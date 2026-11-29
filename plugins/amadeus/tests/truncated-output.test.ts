@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DeliveryRuns } from '../src/delivery-runs.js';
-import { decideFinalize, isDegenerateRun, isFragmentText, isIncompleteJsonText, registerTruncatedOutputGuard, RETRY_INSTRUCTION } from '../src/truncated-output.js';
+import { decideFinalize, isDegenerateRun, isFragmentText, isIncompleteJsonText, registerTruncatedOutputGuard, RETRY_INSTRUCTION, FORMAT_RETRY_INSTRUCTION } from '../src/truncated-output.js';
 
 const GROUP = 'agent:main:whatsapp:group:120363000000000000@g.us:thread:whatsapp-account-secondary';
 const DM = 'agent:main:whatsapp:secondary:direct:contact';
 const withUsage = (output: number) => [{ role: 'user', content: 'q' }, { role: 'assistant', usage: { output }, content: [{ type: 'text', text: 'x' }] }];
+
+test('a balanced malformed group envelope gets one repair attempt, while valid and internal replies do not', () => {
+  const invalid = '{"version":2,"silent":false,"parts":[{"kind":"voice","text":"你好"}]}';
+  const event = { runId: 'invalid-group', sessionKey: GROUP, lastAssistantMessage: invalid, messages: withUsage(100) };
+  const attempts = new Map<string, number>();
+  assert.deepEqual(decideFinalize(event, attempts), { action: 'revise', reason: 'invalid_structured_answer', retry: { instruction: FORMAT_RETRY_INSTRUCTION, maxAttempts: 1 } });
+  assert.equal(decideFinalize(event, attempts).action, 'continue');
+  assert.equal(isDegenerateRun('invalid-group'), false);
+  assert.equal(decideFinalize({ ...event, runId: 'valid-group', lastAssistantMessage: '{"version":2,"silent":false,"parts":[{"kind":"text","text":"你好"}]}' }, new Map()).action, 'continue');
+  assert.equal(decideFinalize({ ...event, runId: 'group-cron', trigger: 'cron' }, new Map()).action, 'continue');
+  assert.equal(decideFinalize({ ...event, runId: 'direct', sessionKey: DM }, new Map()).action, 'continue');
+});
 
 test('fragments are 1-3 character cut-offs including short JSON stubs; reaction tags and whitespace do not count', () => {
   for (const text of ['先', '上一', '绑定', ' 先 ', '先[react:👍]', '{"', '{', '[', '`', '[x', '```']) assert.equal(isFragmentText(text), true, text);

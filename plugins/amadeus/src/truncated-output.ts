@@ -1,9 +1,11 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { onceLogger } from './dm-digest.js';
 import { chatKind } from './remember.js';
+import { decodeAgentReply } from './delivery-decoder.js';
 
 /** Retry incomplete final output once before it reaches the delivery decoder. */
 export const RETRY_INSTRUCTION = '你上一次的结构化回复没有完整输出。请重新回答用户最后那条消息，并完整输出 DeliveryEnvelope v2 JSON。';
+export const FORMAT_RETRY_INSTRUCTION = '你上一次的回复不符合格式要求。请重新回答用户最后一条消息，仅输出有效的 DeliveryEnvelope v2 JSON：{"version":2,"silent":false,"parts":[{"kind":"text","text":"回复内容"}]}。不要添加额外字段、代码块或 JSON 之外的文字。';
 const MAX_FRAGMENT_CHARS = 3;
 const MARKED_MAX = 512;
 
@@ -79,6 +81,7 @@ export interface FinalizeEventLike {
   sessionKey?: string | undefined;
   lastAssistantMessage?: string | undefined;
   messages?: unknown[] | undefined;
+  trigger?: string | undefined;
 }
 
 export type FinalizeDecision = { action: 'revise'; reason: string; retry: { instruction: string; maxAttempts: number } } | { action: 'continue' };
@@ -90,16 +93,21 @@ export type FinalizeDecision = { action: 'revise'; reason: string; retry: { inst
  */
 export function decideFinalize(event: FinalizeEventLike, attempts: Map<string, number>): FinalizeDecision {
   const incompleteJson = isIncompleteJsonText(event.lastAssistantMessage);
-  if (chatKind(event.sessionKey) === 'other' || (!incompleteJson && !isFragmentText(event.lastAssistantMessage))) return { action: 'continue' };
+  const kind = chatKind(event.sessionKey);
+  if (kind === 'other') return { action: 'continue' };
+  const malformedGroup = kind === 'group' && !['cron', 'heartbeat', 'internal'].includes(event.trigger ?? '')
+    && typeof event.lastAssistantMessage === 'string' && event.lastAssistantMessage.trim().length > 0
+    && decodeAgentReply({ runId: event.runId ?? 'format-check', sessionKey: event.sessionKey!, channel: 'whatsapp', origin: 'external_user' }, event.lastAssistantMessage).status === 'malformed';
+  if (!incompleteJson && !isFragmentText(event.lastAssistantMessage) && !malformedGroup) return { action: 'continue' };
   const output = lastAssistantUsageOutput(event.messages);
-  if (!incompleteJson && output !== undefined && output > 0) return { action: 'continue' };
+  if (!incompleteJson && !malformedGroup && output !== undefined && output > 0) return { action: 'continue' };
   const key = event.runId ?? event.sessionKey!;
   const seen = attempts.get(key) ?? 0;
-  if (event.runId) markDegenerateRun(event.runId);
+  if (event.runId && (incompleteJson || isFragmentText(event.lastAssistantMessage))) markDegenerateRun(event.runId);
   if (seen >= 1) return { action: 'continue' };
   attempts.set(key, seen + 1);
   if (attempts.size > MARKED_MAX) attempts.delete(attempts.keys().next().value!);
-  return { action: 'revise', reason: 'truncated_final_answer', retry: { instruction: RETRY_INSTRUCTION, maxAttempts: 1 } };
+  return { action: 'revise', reason: malformedGroup && !incompleteJson ? 'invalid_structured_answer' : 'truncated_final_answer', retry: { instruction: malformedGroup && !incompleteJson ? FORMAT_RETRY_INSTRUCTION : RETRY_INSTRUCTION, maxAttempts: 1 } };
 }
 
 export function registerTruncatedOutputGuard(api: OpenClawPluginApi): void {
@@ -112,9 +120,10 @@ export function registerTruncatedOutputGuard(api: OpenClawPluginApi): void {
         sessionKey: event.sessionKey ?? context.sessionKey,
         lastAssistantMessage: event.lastAssistantMessage,
         messages: event.messages,
+        trigger: context.trigger,
       }, attempts);
       if (decision.action === 'revise') {
-        api.logger.warn('amadeus truncated final answer detected; requesting one more model pass');
+        api.logger.warn(`amadeus ${decision.reason} detected; requesting one more model pass`);
         return decision;
       }
       if (event.runId && isDegenerateRun(event.runId)) logOnce('amadeus truncated final answer persisted after retry; it will not be posted');
