@@ -59,9 +59,10 @@ export async function homelabStatus(
   services.OpenWrt = openWrt.ok;
   const unavailable = host.status !== 'ok';
   const anomalies = Array.isArray(host.anomalies) ? host.anomalies : [];
+  const activeAnomalies = anomalies.filter((item) => !item || typeof item !== 'object' || (item as Record<string, unknown>).status !== 'resolved');
   const serviceEntries = Object.entries(services).filter(([name]) => name !== 'OpenWrt');
   const unhealthyServices = serviceEntries.filter(([, ok]) => !ok).map(([name]) => name);
-  const conclusion = unavailable ? '❌ 宿主机遥测不可用' : anomalies.length || unhealthyServices.length || !openWrt.ok ? '⚠️ 需要关注' : '✅ 正常';
+  const conclusion = unavailable ? '❌ 宿主机遥测不可用' : activeAnomalies.length || unhealthyServices.length || !openWrt.ok ? '⚠️ 需要关注' : '✅ 正常';
   const text = renderHomelabReport({ host, unavailable, conclusion, services: Object.fromEntries(serviceEntries), routerOk: openWrt.ok, anomalies });
   let notification: unknown;
   if (notifyOwner) {
@@ -69,7 +70,7 @@ export async function homelabStatus(
     const date = occurredAt.slice(0, 10);
     const period = reportPeriod ?? 'manual';
     const eventKey = reportPeriod ? `mac-host-report:${date}:${reportPeriod}` : `mac-host-report:manual:${occurredAt}`;
-    const allHealthy = !unavailable && Object.values(services).every(Boolean) && !anomalies.length;
+    const allHealthy = !unavailable && Object.values(services).every(Boolean) && !activeAnomalies.length;
     notification = await notifier.notify(ownerEventForContext(adaptWorldlineNotification({
       type: 'worldline_notification_intent',
       eventType: reportPeriod ? `mac_host_report_${reportPeriod}` : 'mac_host_report',
