@@ -13,8 +13,8 @@ export type DeliveryTelemetry = Readonly<{
 export type DeliverySettlementContext = { settled: Map<string, DeliveryTelemetry>; inFlight: Map<string, Promise<DeliveryTelemetry>> };
 export type DeliverySettlementAdapters = Readonly<{
   sendText(part: { kind: 'text'; text: string }): Promise<DeliveryReceipt>;
-  synthesize(input: { text: string; emotion: DeliveryEmotion; deadlineAt: number }): Promise<{ audio: Buffer; mimeType: string }>;
-  sendVoice(part: VoicePart, audio: { audio: Buffer; mimeType: string }): Promise<DeliveryReceipt>;
+  synthesize(input: { text: string; emotion: DeliveryEmotion; deadlineAt: number }): Promise<{ audio: Buffer; mimeType: string; waveform?: Uint8Array }>;
+  sendVoice(part: VoicePart, audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendAttachment(part: AttachmentPart): Promise<DeliveryReceipt & { providerPrimitive: 'image' | 'document' }>;
   now?: () => number; deadlineMs?: number; record?: (telemetry: DeliveryTelemetry) => void;
 }>;
@@ -51,7 +51,7 @@ async function settleOnce(envelope: DeliveryEnvelope, adapters: DeliverySettleme
   let ttsFailed = false;
   for (const part of envelope.parts) {
     if (part.kind === 'voice') {
-      let audio: { audio: Buffer; mimeType: string };
+      let audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array };
       try { audio = await adapters.synthesize({ text: part.speechText, emotion: part.emotion, deadlineAt: now() + (adapters.deadlineMs ?? 110_000) }); }
       catch { ttsFailed = true; continue; }
       try { await adapters.sendVoice(part, audio); primitives.push('voice'); }

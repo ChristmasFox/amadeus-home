@@ -75,9 +75,9 @@ function createWhatsAppReplyPlan(params) {
       await write;
     },
     sendText,
-    sendVoice: async ({ audio, mimeType }) => {
+    sendVoice: async ({ audio, mimeType, waveform }) => {
       const native = await prepareWhatsAppOutboundMedia({ buffer: audio, contentType: mimeType, fileName: mimeType.startsWith('audio/ogg') ? 'kurisu.ogg' : 'kurisu.mp3' });
-      return receipt(await params.transport.sendMedia({ audio: native.buffer, ptt: true, mimetype: native.mimetype }, quote()));
+      return receipt(await params.transport.sendMedia({ audio: native.buffer, ptt: true, mimetype: native.mimetype, ...(waveform ? { waveform } : {}) }, quote()));
     },
     sendImage: async (asset, caption) => receipt(await params.transport.sendMedia({ image: asset.bytes, mimetype: asset.mimeType, ...(caption ? { caption } : {}) }, quote())),
     // Image MIME cannot affect this payload: no image key/optimizer or fallback.

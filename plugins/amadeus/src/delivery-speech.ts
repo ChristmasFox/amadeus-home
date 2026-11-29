@@ -1,5 +1,6 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { DeliveryEmotion } from './delivery-envelope.js';
+import { opusWaveform } from './delivery-waveform.js';
 
 /** One logical speech route: existing authenticated 9Router bridge owns fallback. */
 export function createDeliverySpeech(api: OpenClawPluginApi) {
@@ -26,6 +27,7 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     finally { await reader.cancel(); }
     const audio = Buffer.concat(chunks);
     if (audio.length < 32) throw new Error('speech_audio_invalid');
-    return { audio, mimeType: 'audio/ogg; codecs=opus' };
+    const waveform = await opusWaveform(audio);
+    return { audio, mimeType: 'audio/ogg; codecs=opus', ...(waveform ? { waveform } : {}) };
   };
 }

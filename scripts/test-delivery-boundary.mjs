@@ -108,6 +108,8 @@ await port.sendImage({bytes:Buffer.from('image'),mimeType:'image/png'},'same-bub
 await port.sendText('typed text');assert.deepEqual(provider.at(-1),{text:'typed text'});
 await assert.rejects(port.sendText('[[control]]\nNO_REPLY'),/protocol_text_rejected/u);
 await port.sendVoice({audio:Buffer.from('audio'),mimeType:'audio/mpeg'});assert.equal(provider.at(-1).ptt,true);
+const waveform = Uint8Array.from({ length: 64 }, (_, i) => i);
+await port.sendVoice({audio:Buffer.from('audio'),mimeType:'audio/ogg; codecs=opus',waveform});assert.equal(provider.at(-1).waveform,waveform);assert.equal(provider.at(-1).ptt,true);
 await port.sendReaction('😂');assert.deepEqual(reactions.at(-1).slice(0,3),['chat','m','😂']);assert.equal(reactions.at(-1)[3].fromMe,false);assert.equal('participant' in reactions.at(-1)[3],false);
 // Staged status reactions end on the contextual emoji: never ✅ and never a
 // 👀 restore, in either order of reply-reaction vs dispatch finalize.
