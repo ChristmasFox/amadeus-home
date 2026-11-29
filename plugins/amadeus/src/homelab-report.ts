@@ -144,7 +144,7 @@ export function renderHomelabReport(input: HomelabReportInput): string {
     serviceLines.push('• 最近故障：暂无记录');
   }
   const anomalyLines = input.anomalies.length
-    ? input.anomalies.map((item) => `• ${String(row(item).summary ?? '未知异常')}`)
+    ? input.anomalies.map((item) => `• ${String(row(item).summary ?? '未知异常')}${row(item).status === 'resolved' ? '（已恢复）' : ''}`)
     : ['• 无'];
 
   return [
