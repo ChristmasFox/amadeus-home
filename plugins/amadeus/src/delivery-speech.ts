@@ -16,7 +16,7 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     const response = await fetch(`${config.baseUrl.replace(/\/$/u, '')}/audio/speech`, {
       method: 'POST', signal: AbortSignal.timeout(timeout),
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: config.model, voice: config.speakerVoice, input: text, response_format: 'mp3', style: emotion }),
+      body: JSON.stringify({ model: config.model, voice: config.speakerVoice, input: text, response_format: 'opus', style: emotion }),
     });
     if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) throw new Error('speech_provider_failed');
     const reader = response.body?.getReader();
@@ -26,6 +26,6 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     finally { await reader.cancel(); }
     const audio = Buffer.concat(chunks);
     if (audio.length < 32) throw new Error('speech_audio_invalid');
-    return { audio, mimeType: 'audio/mpeg' };
+    return { audio, mimeType: 'audio/ogg; codecs=opus' };
   };
 }
