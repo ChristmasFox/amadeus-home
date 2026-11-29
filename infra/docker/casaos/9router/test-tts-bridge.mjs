@@ -10,6 +10,7 @@ const VOICE31 = 'qwen-audio-3.1-tts-flash-kurisu-opaque';
 const VOICE30 = 'qwen-audio-3.0-tts-flash-kurisu-opaque';
 const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(80)]);
 const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(72)]);
+const opus = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(80)]);
 
 function response(status, body, headers = {}) {
   return new Response(body, { status, headers });
@@ -132,6 +133,22 @@ assert.equal(calls[1].body.model, 'qwen-audio-3.1-tts-flash');
 assert.equal(calls[1].body.input.voice, VOICE31);
 assert.equal(calls[1].auth, `Bearer ${CLOUD}`);
 await close(qwen31Fallback);
+
+calls = [];
+const opusFallback = createTtsServer({ bridgeKey: BRIDGE, cloudKey: CLOUD, cloudVoiceId31: VOICE31, cloudVoiceId30: VOICE30, localKey: LOCAL,
+  cloudUrl: 'https://workspace.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer',
+  fetchFn: async (url, options) => {
+    calls.push(JSON.parse(options.body));
+    return String(url).includes('18794') ? response(503, '{}') : response(200, cloudPayload(opus));
+  } });
+await running(opusFallback);
+result = await request(opusFallback, { ...base, response_format: 'opus' });
+assert.equal(result.status, 200);
+assert.equal(result.headers['content-type'], 'audio/ogg');
+assert.equal(result.headers['x-amadeus-tts-fallback'], 'cloud');
+assert.equal(result.body.subarray(0, 4).toString(), 'OggS');
+assert.equal(calls[1].input.format, 'opus');
+await close(opusFallback);
 
 calls = [];
 const qwen30Fallback = createTtsServer({ bridgeKey: BRIDGE, cloudKey: CLOUD, cloudVoiceId31: VOICE31, cloudVoiceId30: VOICE30, localKey: LOCAL,

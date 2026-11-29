@@ -76,7 +76,7 @@ function createWhatsAppReplyPlan(params) {
     },
     sendText,
     sendVoice: async ({ audio, mimeType }) => {
-      const native = await prepareWhatsAppOutboundMedia({ buffer: audio, contentType: mimeType, fileName: 'kurisu.mp3' });
+      const native = await prepareWhatsAppOutboundMedia({ buffer: audio, contentType: mimeType, fileName: mimeType.startsWith('audio/ogg') ? 'kurisu.ogg' : 'kurisu.mp3' });
       return receipt(await params.transport.sendMedia({ audio: native.buffer, ptt: true, mimetype: native.mimetype }, quote()));
     },
     sendImage: async (asset, caption) => receipt(await params.transport.sendMedia({ image: asset.bytes, mimetype: asset.mimeType, ...(caption ? { caption } : {}) }, quote())),
