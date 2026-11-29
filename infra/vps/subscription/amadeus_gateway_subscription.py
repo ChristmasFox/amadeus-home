@@ -281,6 +281,55 @@ class SubscriptionServer(ThreadingHTTPServer):
         super().__init__(address, SubscriptionRequestHandler)
 
 
+# Apply private-network routing at delivery so freshly regenerated subscriptions
+# retain the same policy. Existing nodes and account credentials stay in their files.
+PRIVATE_NETWORK_RULES = (
+    "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+    "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+    "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
+    "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+    "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
+    "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
+)
+
+
+def render_clash_delivery(body: bytes) -> bytes:
+    text = body.decode("utf-8")
+    lines = text.splitlines()
+    if not text.startswith("proxies:\n"):
+        raise ValueError("unexpected Clash subscription structure")
+    names = []
+    for line in lines:
+        match = re.match(r'^  - name: ("[^"\n]+")\s*$', line)
+        if match:
+            names.append(json.loads(match.group(1)))
+    if not names:
+        raise ValueError("Clash subscription contains no nodes")
+    rules_indices = [i for i, line in enumerate(lines) if line == "rules:"]
+    if len(rules_indices) > 1:
+        raise ValueError("multiple Clash rules sections")
+    lines = [line for line in lines if line.strip() not in {f"- {rule}" for rule in PRIVATE_NETWORK_RULES}
+             and line.strip() != "- IP-CIDR,192.168.5.0/24,DIRECT,no-resolve"]
+    geo_indices = [i for i, line in enumerate(lines) if line.startswith("geo-auto-update:")]
+    if len(geo_indices) > 1:
+        raise ValueError("multiple GeoSite update settings")
+    if geo_indices:
+        lines[geo_indices[0]] = "geo-auto-update: false"
+    else:
+        lines.append("geo-auto-update: false")
+    rule_lines = [f"- {rule}" for rule in PRIVATE_NETWORK_RULES]
+    if rules_indices:
+        index = lines.index("rules:")
+        lines[index + 1:index + 1] = rule_lines
+    else:
+        # Node-only subscriptions also work as standalone Clash configurations.
+        lines.extend(["mode: rule", "proxy-groups:", "- name: 代理", "  type: select", "  proxies:"])
+        lines.extend(f"  - {json.dumps(name, ensure_ascii=False)}" for name in names)
+        lines.extend(["  - DIRECT", "rules:", *rule_lines, "- MATCH,代理"])
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 class SubscriptionRequestHandler(BaseHTTPRequestHandler):
     server: SubscriptionServer
     server_version = "AmadeusGatewaySubscription/1"
@@ -298,6 +347,12 @@ class SubscriptionRequestHandler(BaseHTTPRequestHandler):
         try:
             target, filename = _subscription_target(self.server.subscription_root, self.path)
             body = target.read_bytes()
+            if filename == "clash.yaml":
+                body = render_clash_delivery(body)
+        except (UnicodeError, ValueError):
+            logging.exception("invalid Clash subscription")
+            self._send_bytes(500, b"invalid subscription\n", "text/plain; charset=utf-8", include_body=include_body)
+            return
         except (FileNotFoundError, OSError):
             self._send_bytes(404, b"not found\n", "text/plain; charset=utf-8", include_body=include_body)
             return

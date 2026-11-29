@@ -18,6 +18,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from amadeus_gateway_subscription import (  # noqa: E402
     SubscriptionServer,
+    render_clash_delivery,
     UsageSnapshot,
     _subscription_target,
     subscription_userinfo,
@@ -79,12 +80,12 @@ class SubscriptionResponderTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 _subscription_target(root, "/../qx.conf")
 
-    def test_existing_url_returns_same_body_and_uniform_filename(self) -> None:
+    def test_existing_url_returns_policy_and_uniform_filename(self) -> None:
         snapshot = UsageSnapshot(42, 100, None, datetime.now(timezone.utc))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "test-token").mkdir()
-            (root / "test-token" / "clash.yaml").write_bytes(b"proxies:\n")
+            (root / "test-token" / "clash.yaml").write_bytes(b'proxies:\n  - name: "test-node"\n    type: vless\n')
             server = SubscriptionServer(
                 ("127.0.0.1", 0),
                 root,
@@ -95,7 +96,9 @@ class SubscriptionResponderTests(unittest.TestCase):
             thread.start()
             try:
                 with urlopen(f"http://127.0.0.1:{server.server_port}/test-token/clash.yaml", timeout=2) as response:
-                    self.assertEqual(response.read(), b"proxies:\n")
+                    body = response.read()
+                    self.assertIn(b"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve", body)
+                    self.assertIn(b"geo-auto-update: false", body)
                     self.assertEqual(response.headers["Content-Disposition"], 'inline; filename="amadeus-gateway"')
                     self.assertIn("download=42", response.headers["Subscription-Userinfo"])
                     self.assertIn("remainingBytes=58", response.headers["X-Amadeus-Gateway-Usage"])
@@ -103,6 +106,15 @@ class SubscriptionResponderTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=2)
+
+    def test_clash_policy_is_idempotent_and_preserves_existing_rules(self) -> None:
+        original = (b'proxies:\n  - name: "node"\n    type: vless\n'
+                    b'geo-auto-update: true\nrules:\n- IP-CIDR,192.168.5.0/24,DIRECT,no-resolve\n- MATCH,node\n')
+        rendered = render_clash_delivery(original)
+        self.assertEqual(render_clash_delivery(rendered), rendered)
+        self.assertNotIn(b"192.168.5.0/24", rendered)
+        self.assertLess(rendered.index(b"192.168.0.0/16"), rendered.index(b"MATCH,node"))
+        self.assertIn(b"geo-auto-update: false", rendered)
 
     def test_missing_subscription_returns_404(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -1,7 +1,7 @@
 mode: rule
 ipv6: true
 geodata-mode: false
-geo-auto-update: true
+geo-auto-update: false
 geo-update-interval: 24
 geox-url:
   geoip: https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip-lite.dat
@@ -412,6 +412,13 @@ rule-providers:
     url: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-bank-jp.mrs
     path: "./ruleset/MetaCubeX/category-bank-jp.mrs"
 rules:
+- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+- IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+- IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+- IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR6,fc00::/7,DIRECT,no-resolve
+- IP-CIDR6,fe80::/10,DIRECT,no-resolve
 - DST-PORT,22,DIRECT
 - DST-PORT,3389,DIRECT
 - DST-PORT,5938,DIRECT
