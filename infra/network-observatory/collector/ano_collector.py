@@ -271,13 +271,12 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def atomic_json(path: Path, payload: dict) -> None:
+def atomic_bytes(path: Path, payload: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".part", dir=path.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False, sort_keys=True, indent=2)
-            stream.write("\n")
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(name, path)
@@ -287,6 +286,27 @@ def atomic_json(path: Path, payload: dict) -> None:
             os.unlink(name)
         except FileNotFoundError:
             pass
+
+
+def atomic_json(path: Path, payload: dict) -> None:
+    encoded = (json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    atomic_bytes(path, encoded)
+
+
+def archive_copy_verified(source: Path, target: Path, expected_hash: str, expected_size: int) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f".{target.name}.part")
+    try:
+        shutil.copyfile(source, part)
+        with part.open("rb") as stream:
+            os.fsync(stream.fileno())
+        copied_hash = hashlib.sha256(part.read_bytes()).hexdigest()
+        if copied_hash != expected_hash or part.stat().st_size != expected_size:
+            raise ValueError("archive copy verification failed")
+        os.replace(part, target)
+        fsync_dir(target.parent)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def snapshot_diff_data(payload: dict, previous: dict | None) -> dict:
@@ -572,18 +592,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("PCAP archive quota exceeded")
             if not archive_marker_ok():
                 raise ValueError("archive volume identity changed before promotion")
-            root.mkdir(parents=True, exist_ok=True)
-            temp_final = root / f".{capture_id}.pcap.part"
-            shutil.copyfile(temp, temp_final)
-            with temp_final.open("rb") as stream:
-                os.fsync(stream.fileno())
-            copied_hash = hashlib.sha256(temp_final.read_bytes()).hexdigest()
-            if copied_hash != digest or temp_final.stat().st_size != size:
-                self._quarantine(temp_final, capture_id, "archive copy verification failed")
-                raise ValueError("archive copy verification failed")
+            archive_copy_verified(temp, final, digest, size)
             manifest_data = self._pcap_manifest_data(capture_id, interface, profile, started_at, ended_at, snaplen, size, digest, final)
-            os.replace(temp_final, final)
-            fsync_dir(root)
             atomic_json(manifest, manifest_data)
             self._json(201, {"status": "verified", "duplicate": False, "sha256": digest, "size": size})
             count("ingest_ok")
@@ -670,14 +680,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("snapshot archive quota exceeded")
             if not archive_marker_ok():
                 raise ValueError("archive volume identity changed before promotion")
-            root.mkdir(parents=True, exist_ok=True)
-            fd, part_name = tempfile.mkstemp(prefix=f".{snapshot_id}.", suffix=".part", dir=root)
-            with os.fdopen(fd, "wb") as output:
-                output.write(canonical)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(part_name, final)
-            fsync_dir(root)
+            atomic_bytes(final, canonical)
             atomic_json(manifest, {
                 "schema_version": 1,
                 "snapshot_id": snapshot_id,
