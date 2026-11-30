@@ -1,0 +1,53 @@
+# ANO-004 — Topology, transport and capture-point map
+
+**Checked:** 2026-11-30 (read-only)
+**Goal revision:** `ef61c3af762c`
+**Status:** User-defined capture scope is all traffic routed through the side router; device inventory is not required.
+
+## Verified path
+
+```text
+Home LAN / primary router
+        |
+        +--- M204 Ethernet (en0)
+        |       |
+        |       +--- UTM vmnet bridged adapter
+        |               |
+        |               +--- ImmortalWrt eth0 -> br-lan
+        |
+        +--- LAN clients (in scope when their default gateway is ImmortalWrt)
+```
+
+ImmortalWrt has one bridged LAN interface and an upstream default route through the primary router. Its own LAN DHCP server is disabled. The operator confirms the primary router is separate from this side router and defines the scope as every packet routed through ImmortalWrt (devices configured to use it as their default gateway). A device roster and simultaneous online status are unnecessary; an available test device is needed only later to validate a bounded capture.
+
+## Capture-point decision
+
+| Point | What it can establish | Limit |
+|---|---|---|
+| ImmortalWrt `br-lan` | Router-originated packets, traffic to router services, and packets from clients whose traffic actually traverses this VM | Does not see unrelated switched-LAN transit merely because the VM is bridged to `en0`; no separate WAN/TUN interface exists |
+| M204 `en0` | M204's own traffic and packets delivered to the host/VM | Do not assume promiscuous visibility into other devices' unicast traffic |
+
+Capture on `br-lan` is the correct candidate for packets entering or leaving ImmortalWrt, including traffic from any device that uses it as the gateway. Traffic that bypasses ImmortalWrt is outside the requested scope. No device-by-device inventory is a prerequisite; validate the capture point with one bounded sample during P2. No persistent capture is enabled in P0.
+
+## Transport and endpoint plan
+
+- Router log forwarding can request TCP or UDP through `logread`; UDP is best-effort. TCP delivery would still not prove durable Loki storage or replay after disconnection. The router has only a 128 KiB volatile system log buffer and no verified durable queue. Define the loss window honestly; do not claim reliable or zero-loss delivery.
+- Candidate endpoints remain Grafana TCP 3000 (management-only), Loki TCP 3100 (Compose-internal), and Alloy Syslog 5514 (router/management network only). They were free during this inspection; recheck before deployment.
+- No ingest port or SSH drop account is selected yet. The transport, authentication, source restriction and source-to-destination integrity protocol need a concrete test before choosing it.
+- The Goal's 5-minute/50–100 MiB segment and 60-minute ring are not approved settings. Current `/tmp` headroom is about 468 MiB and volatile; the 60-minute proposal may require a smaller measured capture profile, faster transfer, a different queue design or more VM RAM. Do not grow VM RAM until packet-volume measurement shows it is necessary.
+
+## Remaining P0 evidence
+
+- Validate `br-lan` packet visibility with one bounded capture and an available test client whose gateway points to ImmortalWrt; device enumeration is unnecessary.
+- Test a router-originated path and the OpenClash redirect/TProxy path safely.
+- Measure actual packet rates before finalizing CPU, memory, buffer and privacy budgets.
+- Confirm NTP sync, main-router firewall behavior and an archive backup plan.
+
+## P0 deployment decisions
+
+- Compose source: `infra/network-observatory/compose.yaml`; CasaOS runtime copy: `/var/lib/casaos/apps/network-observatory/docker-compose.yml`; persistent local state: `/DATA/AppData/network-observatory`; PCAP/snapshot archive: `/Volumes/Avalon/Amadeus/network-observatory`.
+- Candidate target is the running CasaOS machine `nyannyan`, explicitly selected for this Goal. Do not use the absent `example-node` or the host-profile sample default `community`, and do not modify the shared host profile.
+- Use one dedicated `ano_internal` Compose network. Loki and Alloy UI stay internal. Grafana uses an authenticated HTTPS listener published to loopback; router-facing Syslog uses UDP 5514 through a source-filtering relay; PCAP/snapshot ingest uses HTTPS 8443, a router-only source check and an external bearer-token secret. Recheck actual source-address preservation through OrbStack before relying on the source filter. No Cloudflare tunnel or existing application network is attached.
+- Keep the ImmortalWrt VM at 1 GiB for initial rollout. Its current `/tmp` free space is about 468 MiB, so cap total router-side PCAP spool at 256 MiB and preserve at least 128 MiB for other tmpfs use. The proposed 5-minute / 50–100 MiB segments and 60-minute ring do not fit; use measured size rotation and oldest-first eviction. Increase VM RAM only if the bounded capture measurement shows this cap cannot preserve the required outage window.
+- Loki: local CasaOS data path, 14-day retention, 10 GiB planning ceiling. PCAP: Avalon archive, 7-day ordinary / 30-day pinned retention, 20 GiB hard quota. Snapshots/manifests: Avalon with a 2 GiB planning ceiling. The collector must fail closed on missing mount marker and enforce PCAP/snapshot quotas before promotion.
+- Avalon is unencrypted and no Time Machine destination exists; another backup is unknown. Document this in operator procedures and do not describe the archive as backed up.
