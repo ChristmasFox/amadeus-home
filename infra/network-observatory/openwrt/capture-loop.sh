@@ -6,6 +6,17 @@ QUEUE=/tmp/ano/queue
 CAPTURE_LOG=/tmp/ano/capture.log
 mkdir -p "$QUEUE" /tmp/ano/quarantine
 umask 077
+stop_requested=0
+capture_pid=""
+
+request_stop() {
+  stop_requested=1
+  if [ -n "$capture_pid" ] && kill -0 "$capture_pid" 2>/dev/null; then
+    stop_reason=shutdown
+    kill -INT "$capture_pid" 2>/dev/null || true
+  fi
+}
+trap 'request_stop' INT TERM
 
 now_utc() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
 queue_bytes() { du -sk "$QUEUE" 2>/dev/null | awk '{print $1 * 1024}'; }
@@ -29,6 +40,7 @@ trim_quarantine() {
 }
 
 while :; do
+  [ "$stop_requested" -eq 0 ] || exit 0
   if [ ! -d "/sys/class/net/$ANO_CAPTURE_INTERFACE" ]; then
     logger -t ano-capture "interface_unavailable name=$ANO_CAPTURE_INTERFACE"
     sleep 10
@@ -46,6 +58,10 @@ while :; do
       -w "$file" > /dev/null 2> "$stats"
   ) &
   capture_pid=$!
+  if [ "$stop_requested" -eq 1 ]; then
+    stop_reason=shutdown
+    kill -INT "$capture_pid" 2>/dev/null || true
+  fi
   elapsed_seconds=0
   stop_reason=time
   while kill -0 "$capture_pid" 2>/dev/null; do
@@ -66,15 +82,18 @@ while :; do
   ended=$(now_utc)
   size=$(wc -c < "$file" 2>/dev/null || echo 0)
   validation="/tmp/ano/$capture_id.validate"
-  valid_packets=0
-  if [ "$size" -ge 24 ] && tcpdump -r "$file" -n -q >/dev/null 2>"$validation"; then
-    valid_packets=$(awk '/packets? captured/ {print $1; exit}' "$validation")
+  valid_capture=0
+  # tcpdump prints a packet-count summary when capturing live, but not when reading
+  # a saved PCAP. A successful full-file read plus bytes beyond the global header
+  # proves this segment contains at least one complete packet.
+  if [ "$size" -gt 24 ] && tcpdump -r "$file" -n -q >/dev/null 2>"$validation"; then
+    valid_capture=1
   fi
   rm -f "$validation"
-  if [ "$size" -ge 24 ] && [ "${valid_packets:-0}" -gt 0 ]; then
+  if [ "$size" -gt 24 ] && [ "$valid_capture" -eq 1 ]; then
     final="$QUEUE/$capture_id.pcap"
     mv "$file" "$final"
-    dropped=$(sed -n 's/^.*\([0-9][0-9]*\) packets dropped by kernel.*$/\1/p' "$stats" | tail -n 1)
+    dropped=$(awk '/packets dropped by kernel/ {print $1; exit}' "$stats")
     [ -n "$dropped" ] || dropped=unknown
     {
       printf '%s\n' "$started"
@@ -90,5 +109,6 @@ while :; do
     logger -t ano-capture "segment_invalid id=$capture_id bytes=$size"
   fi
   rm -f "$stats"
+  [ "$stop_requested" -eq 0 ] || exit 0
   sleep 1
 done

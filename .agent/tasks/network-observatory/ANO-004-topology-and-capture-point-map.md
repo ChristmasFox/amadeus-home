@@ -18,7 +18,7 @@ Home LAN / primary router
         +--- LAN clients (in scope when their default gateway is ImmortalWrt)
 ```
 
-ImmortalWrt has one bridged LAN interface and an upstream default route through the primary router. Its own LAN DHCP server is disabled. The operator confirms the primary router is separate from this side router and defines the scope as every packet routed through ImmortalWrt (devices configured to use it as their default gateway). A device roster and simultaneous online status are unnecessary; an available test device is needed only later to validate a bounded capture.
+ImmortalWrt has one bridged LAN interface and an upstream default route through the primary router. Its own LAN DHCP server is disabled. The operator confirms the primary/side-router roles; scope is every packet routed through ImmortalWrt by devices configured to use it as their default gateway. A device roster or online client is not required. Addresses remain in the local host instructions and runtime environment, not in this repository.
 
 ## Capture-point decision
 
@@ -27,7 +27,7 @@ ImmortalWrt has one bridged LAN interface and an upstream default route through 
 | ImmortalWrt `br-lan` | Router-originated packets, traffic to router services, and packets from clients whose traffic actually traverses this VM | Does not see unrelated switched-LAN transit merely because the VM is bridged to `en0`; no separate WAN/TUN interface exists |
 | M204 `en0` | M204's own traffic and packets delivered to the host/VM | Do not assume promiscuous visibility into other devices' unicast traffic |
 
-Capture on `br-lan` is the correct candidate for packets entering or leaving ImmortalWrt, including traffic from any device that uses it as the gateway. Traffic that bypasses ImmortalWrt is outside the requested scope. No device-by-device inventory is a prerequisite; validate the capture point with one bounded sample during P2. No persistent capture is enabled in P0.
+Capture on `br-lan` is the correct candidate for packets entering or leaving ImmortalWrt, including traffic from any device that uses it as the gateway. Traffic that bypasses ImmortalWrt is outside the requested scope. No device-by-device inventory or online client is a prerequisite; a bounded sample validates capture mechanics, and a naturally available forwarded flow can add evidence. No persistent capture is enabled in P0.
 
 ## Transport and endpoint plan
 
@@ -38,7 +38,7 @@ Capture on `br-lan` is the correct candidate for packets entering or leaving Imm
 
 ## Remaining P0 evidence
 
-- Validate `br-lan` packet visibility with one bounded capture and an available test client whose gateway points to ImmortalWrt; device enumeration is unnecessary.
+- Validate `br-lan` capture mechanics with a bounded sample; device enumeration and an online client are unnecessary. A forwarded-flow check is optional when such a flow is naturally available.
 - Test a router-originated path and the OpenClash redirect/TProxy path safely.
 - Measure actual packet rates before finalizing CPU, memory, buffer and privacy budgets.
 - Confirm NTP sync, main-router firewall behavior and an archive backup plan.

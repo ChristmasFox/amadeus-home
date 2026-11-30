@@ -19,9 +19,51 @@ capture_section() {
   file="$work/$name"
   if "$@" > "$file" 2>&1; then status=ok; else status=unavailable; fi
   encoded=$(base64 < "$file" | tr -d '\n')
-  digest=$(sha256sum "$file" | awk '{print $1}')
+  signature="$work/$name.signature"
+  if signature_section "$name" > "$signature" 2>/dev/null; then
+    digest=$(sha256sum "$signature" | awk '{print $1}')
+  else
+    digest=$(sha256sum "$file" | awk '{print $1}')
+  fi
   printf '"%s":{"status":"%s","encoding":"base64","sha256":"%s","data_base64":"%s"}' \
     "$name" "$status" "$digest" "$encoded"
+}
+
+# Keep volatile counters in the snapshot data, but exclude them from the hashes
+# used for change events so normal traffic does not trigger a false state change.
+signature_section() {
+  case "$1" in
+    system)
+      cat /etc/openwrt_release 2>/dev/null || true
+      ubus call system board 2>/dev/null || true
+      ;;
+    interfaces)
+      ip -o link show
+      ip -o address show | sed -E 's/ valid_lft [^ ]+ preferred_lft [^ ]+//g'
+      ;;
+    routes_v4) routes4 ;;
+    routes_v6) routes6 ;;
+    firewall)
+      nft -a list ruleset | sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/g; s/expires [0-9]+s/expires <dynamic>/g'
+      ;;
+    conntrack)
+      printf '%s\n' 'summary-only; volatile occupancy excluded from change detection'
+      ;;
+    dns)
+      cat /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null || true
+      if pidof dnsmasq >/dev/null 2>&1; then echo dnsmasq=running; else echo dnsmasq=stopped; fi
+      if pidof unbound >/dev/null 2>&1; then echo unbound=running; else echo unbound=stopped; fi
+      ;;
+    openclash)
+      apk info -v luci-app-openclash 2>/dev/null || true
+      printf 'openclash_enabled='; uci -q get openclash.config.enable 2>/dev/null || echo unavailable
+      printf 'mode='; uci -q get openclash.config.en_mode 2>/dev/null || echo unavailable
+      printf 'dns_mode='; uci -q get openclash.config.dns_mode 2>/dev/null || echo unavailable
+      printf 'log_level='; uci -q get openclash.config.log_level 2>/dev/null || echo unavailable
+      if pidof mihomo >/dev/null 2>&1; then echo mihomo=running; else echo mihomo=stopped; fi
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 system_info() {
@@ -56,8 +98,8 @@ openclash_state() {
   printf 'openclash_enabled='; uci -q get openclash.config.enable 2>/dev/null || echo unavailable
   printf 'mode='; uci -q get openclash.config.en_mode 2>/dev/null || echo unavailable
   printf 'dns_mode='; uci -q get openclash.config.dns_mode 2>/dev/null || echo unavailable
-  printf 'mihomo_pid='; pidof mihomo 2>/dev/null || echo stopped
-  printf 'openclash_log_bytes='; wc -c < /tmp/openclash.log 2>/dev/null || echo unavailable
+  printf 'log_level='; uci -q get openclash.config.log_level 2>/dev/null || echo unavailable
+  if pidof mihomo >/dev/null 2>&1; then echo mihomo_running=yes; else echo mihomo_running=no; fi
 }
 
 first=1
@@ -78,20 +120,26 @@ section_hash_input="$work/section-hashes"
       dns) capture_section "$section" dns_state ;;
       openclash) capture_section "$section" openclash_state ;;
     esac
-    sha256sum "$work/$section" 2>/dev/null | awk '{print $1}' >> "$section_hash_input"
+    if [ -s "$work/$section.signature" ]; then
+      sha256sum "$work/$section.signature" | awk '{print $1}' >> "$section_hash_input"
+    else
+      sha256sum "$work/$section" 2>/dev/null | awk '{print $1}' >> "$section_hash_input"
+    fi
   done
   printf '}}\n'
 } > "$work/$snapshot_id.json"
 
 current_hash=$(sha256sum "$section_hash_input" | awk '{print $1}')
 previous_hash=$(cat /tmp/ano/last-snapshot-hash 2>/dev/null || true)
+previous_snapshot_id=$(cat /tmp/ano/last-snapshot-id 2>/dev/null || true)
 if [ -n "$previous_hash" ] && [ "$previous_hash" != "$current_hash" ] && [ "$trigger" = scheduled ]; then
   trigger=service_event
   # Preserve the reason for a new snapshot without copying unfiltered router configuration.
   sed -i "s/\"trigger\":\"scheduled\"/\"trigger\":\"service_event\"/" "$work/$snapshot_id.json"
 fi
-sed -i "s/\"sections\":/\"state_hash\":\"$current_hash\",\"previous_state_hash\":\"$previous_hash\",\"sections\":/" "$work/$snapshot_id.json"
+sed -i "s/\"sections\":/\"state_hash\":\"$current_hash\",\"previous_state_hash\":\"$previous_hash\",\"previous_snapshot_id\":\"$previous_snapshot_id\",\"sections\":/" "$work/$snapshot_id.json"
 printf '%s\n' "$current_hash" > /tmp/ano/last-snapshot-hash
+printf '%s\n' "$snapshot_id" > /tmp/ano/last-snapshot-id
 
 size=$(wc -c < "$work/$snapshot_id.json")
 if [ "$size" -gt 2097152 ]; then

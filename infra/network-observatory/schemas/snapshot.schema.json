@@ -11,6 +11,9 @@
     "captured_at": {"type": "string", "format": "date-time"},
     "trigger": {"enum": ["scheduled", "interface_event", "service_event", "manual"]},
     "collector_version": {"type": "string"},
+    "state_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "previous_state_hash": {"type": "string"},
+    "previous_snapshot_id": {"type": "string"},
     "sections": {"type": "object", "additionalProperties": {"type": "object"}},
     "related_pcap_ids": {"type": "array", "items": {"type": "string"}},
     "related_event_ids": {"type": "array", "items": {"type": "string"}}
