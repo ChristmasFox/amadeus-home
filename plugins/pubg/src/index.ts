@@ -836,11 +836,11 @@ const entry = defineToolPlugin({
     }),
     tool({
       name: 'pubg_query_stats',
-      description: 'Query deterministic PUBG aggregates and return validated presentation/displayText. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
+      description: 'Query deterministic PUBG aggregates and return validated presentation/displayText. With no explicit period/count, default to recentMatches=5 and no selector. For last-N pass recentMatches=N; for a date or period pass a selector and no recentMatches. Do not replace an explicit no_matches period with recent matches.',
       parameters: QueryStatsParameters,
       factory: ({ config, toolContext }) => makeTool(
         'pubg_query_stats',
-        'Query deterministic PUBG aggregates and return validated presentation/displayText. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
+        'Query deterministic PUBG aggregates and return validated presentation/displayText. With no explicit period/count, default to recentMatches=5 and no selector. For last-N pass recentMatches=N; for a date or period pass a selector and no recentMatches. Do not replace an explicit no_matches period with recent matches.',
         QueryStatsParameters,
         config,
         toolContext,
