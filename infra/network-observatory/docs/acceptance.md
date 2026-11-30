@@ -12,8 +12,11 @@
 - An OpenClash lifecycle check exercised stop/start and observed one core process while active. A real warning/error-level entry reached Loki, and all lifecycle markers were searchable. Snapshot detection now recognizes the installed `clash_meta` executable and its live snapshot reports the core running. The service was returned to its pre-check UCI, policy-route and firewall state and is running with one core process.
 - A Loki range query over a correlated incident window returned 102 lines across two streams without printing any log contents.
 - A controlled `.invalid` lookup returned NXDOMAIN and an unused local TCP port refused one connection. Loki contained both test markers; TShark found one SYN and one RST for the controlled port in the matching verified PCAP. This does not simulate resolver outage/restart.
+- A separate direct DNS query to a reserved test resolver timed out and its start/result markers were searchable in Loki. This router-originated query did not appear in the `br-lan` PCAP, so it does not validate client transit DNS capture.
+- A blackhole route in an otherwise empty, unreferenced test table changed only the `routes_v4` snapshot diff. Removing it returned the state hash to the baseline; the main route and policy rules remained unchanged.
 - Time-window lookup returns overlapping PCAPs, snapshots and Loki time bounds. A PCAP pin wrote a 30-day expiry; unpin restored ordinary retention.
 - Three post-update snapshots passed structure/base64 checks and source/archive manifest integrity checks. Two consecutive snapshots linked by prior ID produced `unchanged` section-only diffs; time-window lookup returned those diff paths.
+- A controlled blackhole route in an unused, unreferenced table changed only the `routes_v4` diff. Removing it restored the baseline state hash; the main route and existing policy rules stayed unchanged. After nftables handle normalization, consecutive live snapshots again reported `unchanged`. A manual snapshot took 0.10 seconds elapsed, 0.07 seconds user CPU and produced a 117,500-byte envelope.
 - Re-uploading an existing PCAP ID with identical content returned a verified duplicate response and left the single archive artifact intact.
 - Synthetic secret-redaction and retention tests pass. Collector/host-relay unit tests: 14 passed. Shell syntax, Python compilation, JSON syntax and `git diff --check` pass.
 - A 60-second normal-load sample measured tcpdump CPU at approximately 0.00%; MemAvailable changed by less than 1 MiB. This is a low-load sample, not a peak measurement.
@@ -24,7 +27,7 @@
 
 - Natural household peak traffic has not been observed. The normal sample and bounded synthetic high-rate sample provide an initial overhead measurement, but the peak budget should be revisited after representative live traffic.
 - No client roster or currently-online device is required. Scope is traffic routed through ImmortalWrt; traffic using the main router bypasses this capture. Live topology inspection found one router interface (`eth0`) in `br-lan`, with the default route also using `br-lan`, which is the configured all-packets capture point.
-- DNS resolver outage/restart, route/interface disruption, router reboot with queued artifacts, Avalon unmount/disk-full behavior, and full household recovery scenarios have not all been exercised. The TCP test covered one local connection refusal, not arbitrary retransmission behavior. Do not induce disruptive household tests without a planned window.
+- DNS resolver restart, interface flap, router reboot with queued artifacts, Avalon unmount/disk-full behavior, and full household recovery scenarios have not been exercised. Route snapshot change/restore was tested in an isolated table. The TCP test covered one local connection refusal, not arbitrary retransmission behavior. Do not induce disruptive household tests without a planned window.
 - The router queue is volatile. A full router reboot loses queued PCAPs/snapshots. UDP Syslog has no replay or durable receipt proof.
 - Avalon backup/encryption status remains unknown.
 
