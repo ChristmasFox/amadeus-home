@@ -1,0 +1,65 @@
+loki.source.syslog "openwrt" {
+  listener {
+    address                         = "0.0.0.0:1514"
+    protocol                        = "udp"
+    syslog_format                   = "rfc5424"
+    use_incoming_timestamp          = true
+    max_message_length              = 8192
+    labels = {
+      device      = "immortalwrt",
+      role        = "gateway",
+      environment = "home",
+      component   = "router",
+    }
+  }
+
+  forward_to = [loki.process.redact.receiver]
+}
+
+loki.source.syslog "relay_health" {
+  listener {
+    address                         = "0.0.0.0:1515"
+    protocol                        = "udp"
+    syslog_format                   = "rfc5424"
+    use_incoming_timestamp          = true
+    max_message_length              = 8192
+    labels = {
+      device      = "ano",
+      role        = "observatory",
+      environment = "home",
+      component   = "syslog-relay",
+    }
+  }
+
+  forward_to = [loki.process.redact.receiver]
+}
+
+loki.process "redact" {
+  stage.regex {
+    expression = "^severity=(?P<severity>emergency|alert|critical|error|warning|notice|info|debug) "
+  }
+
+  stage.labels {
+    values = {
+      severity = "severity",
+    }
+  }
+
+  stage.replace {
+    expression = "(?i)(password|passwd|psk|secret|token|api[_-]?key|authorization|cookie)([=:][[:space:]]*|[[:space:]]+)(bearer[[:space:]]+)?([^[:space:]&;,]+)"
+    replace    = "$1$2<redacted>"
+  }
+
+  stage.replace {
+    expression = "(?i)([a-z][a-z0-9+.-]*://)[^/@[:space:]]+:[^/@[:space:]]+@"
+    replace    = "$1<redacted>@"
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
