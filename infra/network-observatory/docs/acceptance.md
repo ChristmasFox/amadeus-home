@@ -9,6 +9,7 @@
 - A real `br-lan` PCAP was SHA-256/size verified and archived. Wireshark/TShark decoded 24,251 packet records; the first and last packet timestamps fell within the manifest's capture interval.
 - During a deliberate collector stop, a closed PCAP and snapshot remained queued on ImmortalWrt. After collector recovery, both were accepted with verified responses and removed from the source queue.
 - A controlled capture-service stop closed and validated a 43,964-byte PCAP with `stop_reason=shutdown`; M204 verified and archived it. Restart restored a single capture loop/tcpdump. Upgrade handling also reaps only ANO-owned `.pcap.open` and OpenClash-tail processes; interrupted legacy segments are quarantined.
+- An OpenClash lifecycle check exercised stop/start and observed one core process while active. A real warning/error-level entry reached Loki, and all lifecycle markers were searchable. Snapshot detection now recognizes the installed `clash_meta` executable and its live snapshot reports the core running. The service was returned to its pre-check UCI, policy-route and firewall state and is running with one core process.
 - A Loki range query over a correlated incident window returned 102 lines across two streams without printing any log contents.
 - A controlled `.invalid` lookup returned NXDOMAIN and an unused local TCP port refused one connection. Loki contained both test markers; TShark found one SYN and one RST for the controlled port in the matching verified PCAP. This does not simulate resolver outage/restart.
 - Time-window lookup returns overlapping PCAPs, snapshots and Loki time bounds. A PCAP pin wrote a 30-day expiry; unpin restored ordinary retention.
@@ -16,13 +17,13 @@
 - Re-uploading an existing PCAP ID with identical content returned a verified duplicate response and left the single archive artifact intact.
 - Synthetic secret-redaction and retention tests pass. Collector/host-relay unit tests: 14 passed. Shell syntax, Python compilation, JSON syntax and `git diff --check` pass.
 - A 60-second normal-load sample measured tcpdump CPU at approximately 0.00%; MemAvailable changed by less than 1 MiB. This is a low-load sample, not a peak measurement.
+- A bounded 32 MiB transfer over `br-lan` was received in 1.486 seconds (about 190 Mb/s). Its PCAP was verified and readable; TShark found 31,777 frames for the controlled flow. tcpdump used about 0.01 CPU seconds over 1.49 seconds (0.67%); MemAvailable fell by 4.6 MiB, and the closed segment reported zero kernel drops. This is a synthetic high-rate sample, not a natural household peak.
 - Current UTM sizing remains 2 vCPU / 1 GiB RAM. Recent router observation showed about 740 MiB MemAvailable, about 455 MiB free in `/tmp`, and about 109 MiB free overlay.
 
 ## Gaps before full Phase 1 acceptance
 
-- The Mihomo/OpenClash core was stopped during candidate work. The log forwarding/redaction path was exercised synthetically, but actual core warning/error events have not been observed. The candidate does not start or restart OpenClash.
-- Peak-period packet rate and capture overhead have not been measured. The one low-load CPU sample is insufficient to set a peak budget.
-- A real client whose gateway uses ImmortalWrt was not required for deployment and was not identified; the observed capture proves `br-lan` mechanics and packet readability, not every possible forwarded path.
+- Natural household peak traffic has not been observed. The normal sample and bounded synthetic high-rate sample provide an initial overhead measurement, but the peak budget should be revisited after representative live traffic.
+- No client roster or currently-online device is required. Scope is traffic routed through ImmortalWrt; traffic using the main router bypasses this capture. Live topology inspection found one router interface (`eth0`) in `br-lan`, with the default route also using `br-lan`, which is the configured all-packets capture point.
 - DNS resolver outage/restart, route/interface disruption, router reboot with queued artifacts, Avalon unmount/disk-full behavior, and full household recovery scenarios have not all been exercised. The TCP test covered one local connection refusal, not arbitrary retransmission behavior. Do not induce disruptive household tests without a planned window.
 - The router queue is volatile. A full router reboot loses queued PCAPs/snapshots. UDP Syslog has no replay or durable receipt proof.
 - Avalon backup/encryption status remains unknown.
