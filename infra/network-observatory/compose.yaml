@@ -1,0 +1,167 @@
+name: amadeus-network-observatory
+
+services:
+  loki:
+    image: grafana/loki:3.7.8
+    command: ["-config.file=/etc/loki/config.yaml"]
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    mem_limit: 768m
+    cpus: 0.75
+    logging: &bounded_logs
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
+    volumes:
+      - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/loki:/loki
+      - ./loki/config.yaml:/etc/loki/config.yaml:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    networks: [ano_internal]
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    user: "473:473"
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    mem_limit: 256m
+    cpus: 0.50
+    logging: *bounded_logs
+    volumes:
+      - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/alloy:/var/lib/alloy/data
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    ports:
+      - "127.0.0.1:15514:1514/udp"
+      - "127.0.0.1:15515:1515/udp"
+    networks: [ano_internal, ano_ingress]
+    depends_on:
+      loki:
+        condition: service_started
+
+  collector:
+    build:
+      context: ./collector
+    image: local/amadeus-network-observatory-collector:0.1.0
+    restart: unless-stopped
+    user: "10000:10000"
+    group_add: ["10001"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    mem_limit: 256m
+    cpus: 0.50
+    logging: *bounded_logs
+    environment:
+      ANO_MAX_PCAP_BYTES: ${ANO_MAX_PCAP_BYTES:-104857600}
+      ANO_PCAP_QUOTA_BYTES: ${ANO_PCAP_QUOTA_BYTES:-21474836480}
+      ANO_SNAPSHOT_QUOTA_BYTES: ${ANO_SNAPSHOT_QUOTA_BYTES:-2147483648}
+      ANO_QUARANTINE_QUOTA_BYTES: ${ANO_QUARANTINE_QUOTA_BYTES:-536870912}
+      ANO_ALLOWLISTED_INTERFACE: br-lan
+      ANO_LOKI_DATA_DIR: /loki_observe
+      ANO_INGEST_TOKEN_FILE: /run/secrets/router_ingest_token
+      ANO_ARCHIVE_MARKER_FILE: /run/secrets/archive_volume_marker
+      ANO_TLS_CERT_FILE: /run/secrets/tls_server_cert
+      ANO_TLS_KEY_FILE: /run/secrets/tls_server_key
+      ANO_ARCHIVE_DIR: /archive
+      ANO_STATE_DIR: /state
+      ANO_TEMP_DIR: /tmp/ingest
+    volumes:
+      - ${ANO_ARCHIVE_DIR:?set ANO_ARCHIVE_DIR outside Git}:/archive
+      - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/state:/state
+      - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/loki:/loki_observe:ro
+    tmpfs:
+      - /tmp/ingest:rw,noexec,nosuid,size=128m
+    ports:
+      - "127.0.0.1:18444:8443/tcp"
+    secrets:
+      - router_ingest_token
+      - archive_volume_marker
+      - tls_server_cert
+      - tls_server_key
+    networks: [ano_internal, ano_ingress]
+    depends_on:
+      loki:
+        condition: service_started
+      alloy:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import ssl,urllib.request; urllib.request.urlopen('https://127.0.0.1:8443/healthz', context=ssl._create_unverified_context(), timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  grafana:
+    image: grafana/grafana:13.3.0
+    restart: unless-stopped
+    user: "472:472"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    mem_limit: 384m
+    cpus: 0.50
+    logging: *bounded_logs
+    environment:
+      GF_SERVER_PROTOCOL: https
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_SERVER_CERT_FILE: /run/secrets/tls_server_cert
+      GF_SERVER_CERT_KEY: /run/secrets/tls_server_key
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_LOG_MODE: console
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3000:3000/tcp"
+    volumes:
+      - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/grafana:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    secrets:
+      - grafana_admin_password
+      - tls_server_cert
+      - tls_server_key
+    networks: [ano_internal, ano_ingress]
+    depends_on:
+      loki:
+        condition: service_started
+
+networks:
+  ano_internal:
+    name: ano_internal
+    driver: bridge
+    internal: true
+  ano_ingress:
+    name: ano_ingress
+    driver: bridge
+
+secrets:
+  router_ingest_token:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/router-ingest-token
+  archive_volume_marker:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/archive-volume-marker
+  grafana_admin_password:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/grafana-admin-password
+  tls_server_cert:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tls-server.crt
+  tls_server_key:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tls-server.key

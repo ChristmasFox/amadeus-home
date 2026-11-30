@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://amadeus.invalid/ano/pcap-manifest.schema.json",
+  "title": "ANO PCAP manifest",
+  "type": "object",
+  "required": ["schema_version", "capture_id", "source_device", "interface", "profile", "started_at", "ended_at", "snaplen", "file_size", "sha256", "integrity_status", "verified_at", "archive_path"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "capture_id": {"type": "string", "minLength": 1, "maxLength": 96},
+    "source_device": {"const": "immortalwrt"},
+    "interface": {"type": "string", "maxLength": 15},
+    "profile": {"enum": ["br-lan-all-packets-snaplen-96-v1", "br-lan-all-packets-snaplen-128-v1"]},
+    "started_at": {"type": "string", "format": "date-time"},
+    "ended_at": {"type": "string", "format": "date-time"},
+    "snaplen": {"enum": [96, 128]},
+    "file_size": {"type": "integer", "minimum": 24},
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "integrity_status": {"const": "VERIFIED"},
+    "verified_at": {"type": "string", "format": "date-time"},
+    "archive_path": {"type": "string"},
+    "retention": {"enum": ["ordinary", "pinned"]},
+    "router_dropped_packets": {"type": ["string", "integer"]}
+  },
+  "additionalProperties": false
+}
