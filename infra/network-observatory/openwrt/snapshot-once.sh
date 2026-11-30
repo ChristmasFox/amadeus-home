@@ -54,7 +54,7 @@ signature_section() {
     routes_v4) routes4 ;;
     routes_v6) routes6 ;;
     firewall)
-      nft -a list ruleset | sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/g; s/expires [0-9]+s/expires <dynamic>/g'
+      nft -a list ruleset | sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/g; s/expires [0-9]+s/expires <dynamic>/g; s/[[:space:]]+handle [0-9]+//g'
       ;;
     conntrack)
       printf '%s\n' 'summary-only; volatile occupancy excluded from change detection'
