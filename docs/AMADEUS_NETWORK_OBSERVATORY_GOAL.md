@@ -3,7 +3,7 @@
 
 - **Repository:** `ChristmasFox/amadeus-home`
 - **Branch:** `codex/network-observatory`
-- **Status:** Planning baseline (reviewed and revised); implementation has not started
+- **Status:** Candidate deployed; P4 archive/correlation and P5 operational acceptance in progress
 - **Owner:** Amadeus HomeLab
 - **Primary operator:** M204 (Mac mini, OrbStack)
 - **Router-side collector:** ImmortalWrt / OpenWrt running OpenClash
@@ -79,6 +79,8 @@ The primary outcome is not merely a Grafana dashboard. It is the ability to inve
 - The router is referred to as `192.168.5.2` in previous troubleshooting.
 - Avalon is mounted directly on M204 (not a network-mounted NAS).
 - Lab already has a Kurisu private-chat channel, but Phase 1 does not implement notifications.
+- The main router provides DHCP and the default gateway; ImmortalWrt is the side router and ANO observation point.
+- ANO's traffic scope is packets that pass through ImmortalWrt. Traffic routed directly through the main router is outside this capture path. No online-device inventory is needed to define the scope.
 - The household has experienced DNS/IPv4/IPv6, Clash Verge/OpenClash, PUBG image-loading and WhatsApp connectivity incidents.
 
 ### Must be discovered during P0; do not guess

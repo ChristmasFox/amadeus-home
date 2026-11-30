@@ -17,7 +17,9 @@
 - Time-window lookup returns overlapping PCAPs, snapshots and Loki time bounds. A PCAP pin wrote a 30-day expiry; unpin restored ordinary retention.
 - Three post-update snapshots passed structure/base64 checks and source/archive manifest integrity checks. Two consecutive snapshots linked by prior ID produced `unchanged` section-only diffs; time-window lookup returned those diff paths.
 - A controlled blackhole route in an unused, unreferenced table changed only the `routes_v4` diff. Removing it restored the baseline state hash; the main route and existing policy rules stayed unchanged. After nftables handle normalization, consecutive live snapshots again reported `unchanged`. A manual snapshot took 0.10 seconds elapsed, 0.07 seconds user CPU and produced a 117,500-byte envelope.
+- After independent Loki and collector restarts, the collector returned healthy with its archive marker valid; a Loki range query still returned all three route-test marker lines.
 - Re-uploading an existing PCAP ID with identical content returned a verified duplicate response and left the single archive artifact intact.
+- Archive failure-path unit coverage simulates a missing archive marker and `ENOSPC` during PCAP copy and atomic snapshot writes. The missing-marker status degrades, partial files are cleaned up, and no final archive artifact is promoted. These isolated simulations do not fill or unmount the physical Avalon volume.
 - Synthetic secret-redaction and retention tests pass. Collector/host-relay unit tests: 14 passed. Shell syntax, Python compilation, JSON syntax and `git diff --check` pass.
 - A 60-second normal-load sample measured tcpdump CPU at approximately 0.00%; MemAvailable changed by less than 1 MiB. This is a low-load sample, not a peak measurement.
 - A bounded 32 MiB transfer over `br-lan` was received in 1.486 seconds (about 190 Mb/s). Its PCAP was verified and readable; TShark found 31,777 frames for the controlled flow. tcpdump used about 0.01 CPU seconds over 1.49 seconds (0.67%); MemAvailable fell by 4.6 MiB, and the closed segment reported zero kernel drops. This is a synthetic high-rate sample, not a natural household peak.
@@ -26,8 +28,8 @@
 ## Gaps before full Phase 1 acceptance
 
 - Natural household peak traffic has not been observed. The normal sample and bounded synthetic high-rate sample provide an initial overhead measurement, but the peak budget should be revisited after representative live traffic.
-- No client roster or currently-online device is required. Scope is traffic routed through ImmortalWrt; traffic using the main router bypasses this capture. Live topology inspection found one router interface (`eth0`) in `br-lan`, with the default route also using `br-lan`, which is the configured all-packets capture point.
-- DNS resolver restart, interface flap, router reboot with queued artifacts, Avalon unmount/disk-full behavior, and full household recovery scenarios have not been exercised. Route snapshot change/restore was tested in an isolated table. The TCP test covered one local connection refusal, not arbitrary retransmission behavior. Do not induce disruptive household tests without a planned window.
+- No client roster or currently-online device is required. Scope is all traffic that passes through ImmortalWrt; traffic using the main router bypasses this capture path. Live topology inspection found one router interface (`eth0`) in `br-lan`, with the default route also using `br-lan`, which is the configured all-packets capture point.
+- Interface flap, router reboot with queued artifacts, physical Avalon unmount/ENOSPC and full household recovery have not been exercised. The missing-marker and mocked `ENOSPC` paths are unit simulations only. Route snapshot change/restore was tested in an isolated table. The TCP test covered one controlled connection refusal, not arbitrary retransmission behavior. Do not induce disruptive household tests without a planned window.
 - The router queue is volatile. A full router reboot loses queued PCAPs/snapshots. UDP Syslog has no replay or durable receipt proof.
 - Avalon backup/encryption status remains unknown.
 

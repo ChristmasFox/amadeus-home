@@ -77,6 +77,53 @@ class CollectorUnitTests(unittest.TestCase):
             (archive / ".ano-volume-id").write_text("expected-marker\n", encoding="utf-8")
             self.assertTrue(collector.archive_marker_ok())
 
+    def test_missing_archive_mount_reports_degraded_without_fallback_writes(self):
+        archive = _tmp / "archive-unmounted-case"
+        archive.mkdir()
+        secret = _tmp / "marker-unmounted-case"
+        secret.write_text("expected-marker\n", encoding="utf-8")
+        loki = _tmp / "loki-unmounted-case"
+        loki.mkdir()
+        with mock.patch.object(collector, "ARCHIVE", archive), \
+             mock.patch.object(collector, "MARKER_FILE", secret), \
+             mock.patch.object(collector, "LOKI_DATA", loki):
+            report = collector.usage_report()
+        self.assertEqual(report["status"], "degraded")
+        self.assertFalse(report["archive_marker"])
+        self.assertEqual(report["pcap_bytes"], -1)
+        self.assertEqual(report["snapshot_bytes"], -1)
+        self.assertEqual(list(archive.iterdir()), [])
+
+    def test_archive_copy_enospc_removes_partial_and_never_promotes(self):
+        source = _tmp / "upload-source.pcap"
+        source.write_bytes(b"pcap-source")
+        target = _tmp / "archive-enospc" / "pcap" / "capture.pcap"
+
+        def write_partial_then_fail(_source, destination):
+            Path(destination).write_bytes(b"partial")
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(collector.shutil, "copyfile", side_effect=write_partial_then_fail):
+            with self.assertRaises(OSError):
+                collector.archive_copy_verified(
+                    source,
+                    target,
+                    collector.hashlib.sha256(source.read_bytes()).hexdigest(),
+                    source.stat().st_size,
+                )
+
+        self.assertFalse(target.exists())
+        self.assertEqual(list(target.parent.iterdir()), [])
+
+    def test_atomic_archive_write_cleans_partial_after_enospc(self):
+        target = _tmp / "snapshot-enospc" / "snapshot.json"
+        with mock.patch.object(collector.os, "fsync", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                collector.atomic_bytes(target, b"snapshot")
+
+        self.assertFalse(target.exists())
+        self.assertEqual(list(target.parent.iterdir()), [])
+
     def test_snapshot_diff_lists_changed_sections_without_values(self):
         previous = {"sections": {"routes_v4": {"sha256": "old"}, "dns": {"sha256": "same"}}}
         current = {
