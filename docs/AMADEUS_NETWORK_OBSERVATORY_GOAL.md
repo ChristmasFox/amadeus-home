@@ -76,7 +76,7 @@ The primary outcome is not merely a Grafana dashboard. It is the ability to inve
 - The UTM network mode is bridge.
 - DHCP server and M204 default gateway are the main router.
 - ImmortalWrt/OpenWrt runs OpenClash and is the router-side observation point.
-- The router is referred to as `192.168.5.2` in previous troubleshooting.
+- ImmortalWrt is the side router behind the household main router.
 - Avalon is mounted directly on M204 (not a network-mounted NAS).
 - Lab already has a Kurisu private-chat channel, but Phase 1 does not implement notifications.
 - The main router provides DHCP and the default gateway; ImmortalWrt is the side router and ANO observation point.
