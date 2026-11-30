@@ -83,7 +83,7 @@ services:
       - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/state:/state
       - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/loki:/loki_observe:ro
     tmpfs:
-      - /tmp/ingest:rw,noexec,nosuid,size=128m
+      - /tmp/ingest:rw,noexec,nosuid,size=128m,uid=10000,gid=10000,mode=0700
     ports:
       - "127.0.0.1:18444:8443/tcp"
     secrets:

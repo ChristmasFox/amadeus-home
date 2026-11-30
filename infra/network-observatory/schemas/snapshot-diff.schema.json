@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://amadeus.invalid/ano/snapshot-diff.schema.json",
+  "title": "ANO OpenWrt snapshot section diff",
+  "type": "object",
+  "required": ["schema_version", "snapshot_id", "captured_at", "status", "changed_sections", "added_sections", "removed_sections"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "snapshot_id": {"type": "string"},
+    "captured_at": {"type": "string", "format": "date-time"},
+    "previous_snapshot_id": {"type": ["string", "null"]},
+    "state_hash": {"type": "string"},
+    "previous_state_hash": {"type": "string"},
+    "status": {"enum": ["baseline", "previous_missing", "changed", "unchanged"]},
+    "changed_sections": {"type": "array", "items": {"type": "string"}},
+    "added_sections": {"type": "array", "items": {"type": "string"}},
+    "removed_sections": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

@@ -19,7 +19,8 @@
     "verified_at": {"type": "string", "format": "date-time"},
     "archive_path": {"type": "string"},
     "retention": {"enum": ["ordinary", "pinned"]},
-    "router_dropped_packets": {"type": ["string", "integer"]}
+    "router_dropped_packets": {"type": ["string", "integer"]},
+    "stop_reason": {"enum": ["time", "size", "hard_cap", "shutdown", "unknown"]}
   },
   "additionalProperties": false
 }

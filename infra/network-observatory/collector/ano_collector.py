@@ -67,6 +67,12 @@ def safe_interface(value: str) -> str:
     return value
 
 
+def safe_stop_reason(value: str) -> str:
+    if value not in {"time", "size", "hard_cap", "shutdown", "unknown"}:
+        raise ValueError("invalid capture stop reason")
+    return value
+
+
 def utc_day(value: str) -> tuple[str, str]:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
@@ -189,6 +195,8 @@ def retention_sweep() -> dict:
             try:
                 artifact.unlink(missing_ok=True)
                 manifest.unlink(missing_ok=True)
+                if kind == "snapshots":
+                    (ARCHIVE / "indexes" / "snapshot-diffs" / f"{manifest.stem}.json").unlink(missing_ok=True)
                 removed[kind] += 1
             except OSError:
                 pass
@@ -281,6 +289,110 @@ def atomic_json(path: Path, payload: dict) -> None:
             pass
 
 
+def snapshot_diff_data(payload: dict, previous: dict | None) -> dict:
+    previous_sections = previous.get("sections", {}) if isinstance(previous, dict) else {}
+    current_sections = payload.get("sections", {})
+    previous_id = payload.get("previous_snapshot_id") or None
+    if previous is None:
+        status = "previous_missing" if previous_id else "baseline"
+        changed = sorted(current_sections)
+        added = sorted(current_sections)
+        removed = []
+    else:
+        changed = sorted(
+            name for name in current_sections.keys() & previous_sections.keys()
+            if current_sections[name].get("sha256") != previous_sections[name].get("sha256")
+        )
+        added = sorted(current_sections.keys() - previous_sections.keys())
+        removed = sorted(previous_sections.keys() - current_sections.keys())
+        status = "changed" if changed or added or removed else "unchanged"
+    return {
+        "schema_version": 1,
+        "snapshot_id": payload.get("snapshot_id"),
+        "captured_at": payload.get("captured_at"),
+        "previous_snapshot_id": previous_id,
+        "state_hash": payload.get("state_hash", ""),
+        "previous_state_hash": payload.get("previous_state_hash", ""),
+        "status": status,
+        "changed_sections": changed,
+        "added_sections": added,
+        "removed_sections": removed,
+    }
+
+
+def write_snapshot_diff(payload: dict) -> Path:
+    previous = None
+    previous_id = payload.get("previous_snapshot_id")
+    if previous_id:
+        safe_id(previous_id)
+        root = ARCHIVE / "snapshots" / "device=immortalwrt"
+        for path in root.glob(f"date=*/{previous_id}.json"):
+            try:
+                previous = json.loads(path.read_text(encoding="utf-8"))
+                break
+            except (OSError, json.JSONDecodeError):
+                continue
+    diff = snapshot_diff_data(payload, previous)
+    target = ARCHIVE / "indexes" / "snapshot-diffs" / f"{payload['snapshot_id']}.json"
+    atomic_json(target, diff)
+    return target
+
+
+def parse_instant(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("time window must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def find_time_window(start_text: str, end_text: str) -> dict:
+    start = parse_instant(start_text)
+    end = parse_instant(end_text)
+    if end < start:
+        raise ValueError("time window end precedes start")
+
+    pcaps = []
+    for path in (ARCHIVE / "manifests" / "pcap").glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            capture_start = parse_instant(record["started_at"])
+            capture_end = parse_instant(record["ended_at"])
+            if capture_start <= end and capture_end >= start:
+                pcaps.append({key: record.get(key) for key in (
+                    "capture_id", "started_at", "ended_at", "interface", "profile",
+                    "file_size", "sha256", "integrity_status", "retention", "archive_path",
+                )})
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            continue
+
+    snapshots = []
+    for path in (ARCHIVE / "manifests" / "snapshots").glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            captured = parse_instant(record["captured_at"])
+            if start <= captured <= end:
+                item = {key: record.get(key) for key in (
+                    "snapshot_id", "captured_at", "sha256", "integrity_status", "archive_path",
+                )}
+                diff = ARCHIVE / "indexes" / "snapshot-diffs" / f"{record['snapshot_id']}.json"
+                item["diff_path"] = str(diff.relative_to(ARCHIVE)) if diff.is_file() else None
+                snapshots.append(item)
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            continue
+
+    return {
+        "start": start.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "end": end.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "logs": {
+            "loki_query": "{device=\"immortalwrt\"}",
+            "start_ns": str(int(start.timestamp() * 1_000_000_000)),
+            "end_ns": str(int(end.timestamp() * 1_000_000_000)),
+        },
+        "pcaps": sorted(pcaps, key=lambda item: item["started_at"]),
+        "snapshots": sorted(snapshots, key=lambda item: item["captured_at"]),
+    }
+
+
 def redact(value):
     if isinstance(value, dict):
         return {
@@ -363,6 +475,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 else:
                     self._json(404, {"error": "unknown endpoint"})
         except (ValueError, OSError, json.JSONDecodeError) as exc:
+            # A rejected upload may leave unread request bytes on the socket. Do not
+            # let http.server parse those bytes as a second request line.
+            self.close_connection = True
             self._json(400, {"error": str(exc)[:200]})
             count("ingest_rejected")
 
@@ -407,6 +522,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise ValueError("source-to-destination size mismatch")
 
     def _receive_pcap(self, capture_id: str) -> None:
+        safe_stop_reason(self.headers.get("X-ANO-Stop-Reason", "unknown"))
         day, started_at = utc_day(self.headers.get("X-ANO-Started-At", ""))
         _, ended_at = utc_day(self.headers.get("X-ANO-Ended-At", self.headers.get("X-ANO-Started-At", "")))
         if datetime.fromisoformat(ended_at.replace("Z", "+00:00")) < datetime.fromisoformat(started_at.replace("Z", "+00:00")):
@@ -491,6 +607,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "archive_path": str(final.relative_to(ARCHIVE)),
             "retention": "ordinary",
             "router_dropped_packets": self.headers.get("X-ANO-Dropped", "unknown"),
+            "stop_reason": self.headers.get("X-ANO-Stop-Reason", "unknown"),
         }
 
     def _receive_snapshot(self, snapshot_id: str) -> None:
@@ -510,6 +627,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("snapshot trigger is invalid")
             if not isinstance(payload.get("collector_version"), str) or not isinstance(payload.get("sections"), dict):
                 raise ValueError("snapshot requires collector_version and sections")
+            previous_snapshot_id = payload.get("previous_snapshot_id", "")
+            if not isinstance(previous_snapshot_id, str):
+                raise ValueError("previous_snapshot_id must be a string")
+            if previous_snapshot_id:
+                safe_id(previous_snapshot_id)
             redacted = redact(payload)
             canonical = (json.dumps(redacted, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
             digest = hashlib.sha256(canonical).hexdigest()
@@ -532,8 +654,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "source_sha256": source_digest,
                             "integrity_status": "VERIFIED",
                             "archive_path": str(final.relative_to(ARCHIVE)),
+                            "state_hash": redacted.get("state_hash", ""),
+                            "previous_state_hash": redacted.get("previous_state_hash", ""),
+                            "previous_snapshot_id": redacted.get("previous_snapshot_id", ""),
                             "retention": "ordinary",
                         })
+                    write_snapshot_diff(redacted)
                     self._json(200, {"status": "verified", "duplicate": True, "sha256": digest})
                     count("ingest_ok")
                     return
@@ -563,8 +689,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "source_sha256": source_digest,
                 "integrity_status": "VERIFIED",
                 "archive_path": str(final.relative_to(ARCHIVE)),
+                "state_hash": redacted.get("state_hash", ""),
+                "previous_state_hash": redacted.get("previous_state_hash", ""),
+                "previous_snapshot_id": redacted.get("previous_snapshot_id", ""),
                 "retention": "ordinary",
             })
+            write_snapshot_diff(redacted)
             self._json(201, {"status": "verified", "duplicate": False, "sha256": digest})
             count("ingest_ok")
         finally:
@@ -592,6 +722,11 @@ def main() -> None:
     STATE.mkdir(parents=True, exist_ok=True)
     TEMP.mkdir(parents=True, exist_ok=True)
     if len(sys.argv) > 1:
+        if sys.argv[1] == "--time-window" and len(sys.argv) == 4:
+            if not archive_marker_ok():
+                raise SystemExit("archive marker check failed")
+            print(json.dumps(find_time_window(sys.argv[2], sys.argv[3]), ensure_ascii=False, sort_keys=True, indent=2))
+            return
         if sys.argv[1] == "--retention-once":
             print(json.dumps(retention_sweep(), sort_keys=True))
             return
@@ -612,7 +747,7 @@ def main() -> None:
             atomic_json(path, record)
             print(f"{record['capture_id']} retention={record['retention']}")
             return
-        raise SystemExit("usage: ano_collector.py [--retention-once | --pin CAPTURE_ID | --unpin CAPTURE_ID]")
+        raise SystemExit("usage: ano_collector.py [--time-window START END | --retention-once | --pin CAPTURE_ID | --unpin CAPTURE_ID]")
     background_services()
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Handler)
     server.daemon_threads = True

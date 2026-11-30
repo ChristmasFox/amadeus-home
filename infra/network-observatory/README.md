@@ -24,6 +24,20 @@ The scripts are run on the `nyannyan` OrbStack machine. Supply its LAN address a
 
 The initial candidate resource ceilings are 768 MiB Loki, 256 MiB Alloy, 256 MiB collector and 384 MiB Grafana; CPU limits total 2.25. PCAP and snapshot quotas are 20 GiB and 2 GiB. Loki retention is 14 days. These are ceilings, not a request to allocate that memory eagerly.
 
+## Operator queries
+
+To correlate an incident window, run this on the M204 OrbStack guest with UTC timestamps:
+
+```sh
+docker compose --env-file /DATA/AppData/network-observatory/runtime.env \
+  -f /var/lib/casaos/apps/network-observatory/compose.yaml exec -T collector \
+  python3 /app/ano_collector.py --time-window 2026-11-30T11:00:00Z 2026-11-30T11:30:00Z
+```
+
+The result lists overlapping PCAP manifests, snapshots and the Loki query with nanosecond bounds. Run that Loki query in Grafana Explore over the returned time range. Snapshot section changes are written under `indexes/snapshot-diffs/` without copying section contents into the diff.
+
+Pin or unpin a PCAP by capture ID with `python3 /app/ano_collector.py --pin <capture-id>` or `--unpin <capture-id>` using the same `docker compose exec -T collector` prefix. Ordinary PCAP retention is seven days; pinning sets a thirty-day expiry. Run `--retention-once` to request an immediate sweep after reviewing the target archive state.
+
 ## Router deployment
 
 Router changes are kept in `openwrt/` and are applied only after the M204 candidate is healthy. Back up `/etc/config/system`, install the collector certificate and token with mode 0600, then configure remote UDP Syslog and the bounded `br-lan` capture/transfer services. Rollback removes only ANO services and restores the saved system config. Do not change the default route, OpenClash rules, DNS policy, firewall policy or DHCP.
@@ -41,3 +55,12 @@ The router has 1 GiB RAM, about 110 MiB overlay free, and a volatile `/tmp` with
 - Avalon is not confirmed backed up or encrypted. Do not treat this archive as a backup.
 
 See `docs/` for privacy, delivery guarantees, retention, deployment, rollback and acceptance evidence.
+
+## Operator documentation
+
+- [Architecture and observation scope](docs/architecture.md)
+- [Candidate deployment and rollback](docs/deployment.md)
+- [Security and privacy](docs/security-privacy.md)
+- [Storage, queues and retention](docs/storage-retention.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Acceptance evidence and open gaps](docs/acceptance.md)

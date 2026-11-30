@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sys
 import tempfile
@@ -38,6 +39,12 @@ class CollectorUnitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             collector.safe_interface("../../etc")
 
+    def test_capture_stop_reason_is_allowlisted(self):
+        for reason in ("time", "size", "hard_cap", "shutdown", "unknown"):
+            self.assertEqual(collector.safe_stop_reason(reason), reason)
+        with self.assertRaises(ValueError):
+            collector.safe_stop_reason("arbitrary-header-value")
+
     def test_timestamp_requires_timezone_and_normalizes_utc(self):
         day, normalized = collector.utc_day("2026-11-30T20:10:00+08:00")
         self.assertEqual(day, "2026-11-30")
@@ -69,6 +76,84 @@ class CollectorUnitTests(unittest.TestCase):
             self.assertFalse(collector.archive_marker_ok())
             (archive / ".ano-volume-id").write_text("expected-marker\n", encoding="utf-8")
             self.assertTrue(collector.archive_marker_ok())
+
+    def test_snapshot_diff_lists_changed_sections_without_values(self):
+        previous = {"sections": {"routes_v4": {"sha256": "old"}, "dns": {"sha256": "same"}}}
+        current = {
+            "snapshot_id": "current",
+            "captured_at": "2026-11-30T12:00:00Z",
+            "previous_snapshot_id": "previous",
+            "state_hash": "new-state",
+            "previous_state_hash": "old-state",
+            "sections": {"routes_v4": {"sha256": "new"}, "dns": {"sha256": "same"}, "system": {"sha256": "added"}},
+        }
+        result = collector.snapshot_diff_data(current, previous)
+        self.assertEqual(result["status"], "changed")
+        self.assertEqual(result["changed_sections"], ["routes_v4"])
+        self.assertEqual(result["added_sections"], ["system"])
+        self.assertEqual(result["removed_sections"], [])
+        self.assertNotIn("data_base64", repr(result))
+
+    def test_time_window_finds_overlapping_pcap_and_snapshot(self):
+        archive = _tmp / "time-window-archive"
+        pcap_dir = archive / "manifests" / "pcap"
+        snapshot_dir = archive / "manifests" / "snapshots"
+        pcap_dir.mkdir(parents=True)
+        snapshot_dir.mkdir(parents=True)
+        (pcap_dir / "capture.json").write_text(
+            '{"capture_id":"capture","started_at":"2026-11-30T11:59:00Z",'
+            '"ended_at":"2026-11-30T12:01:00Z","interface":"br-lan",'
+            '"profile":"br-lan-all-packets-snaplen-96-v1","file_size":100,'
+            '"sha256":"abc","integrity_status":"VERIFIED","retention":"ordinary",'
+            '"archive_path":"pcap/capture.pcap"}', encoding="utf-8"
+        )
+        (snapshot_dir / "snapshot.json").write_text(
+            '{"snapshot_id":"snapshot","captured_at":"2026-11-30T12:00:00Z",'
+            '"sha256":"def","integrity_status":"VERIFIED","archive_path":"snapshots/snapshot.json"}',
+            encoding="utf-8",
+        )
+        with mock.patch.object(collector, "ARCHIVE", archive):
+            result = collector.find_time_window("2026-11-30T12:00:00Z", "2026-11-30T12:00:30Z")
+        self.assertEqual([item["capture_id"] for item in result["pcaps"]], ["capture"])
+        self.assertEqual([item["snapshot_id"] for item in result["snapshots"]], ["snapshot"])
+        self.assertEqual(result["logs"]["loki_query"], '{device="immortalwrt"}')
+
+    def test_time_window_requires_ordered_timezone_aware_values(self):
+        with self.assertRaises(ValueError):
+            collector.find_time_window("2026-11-30T12:00:00", "2026-11-30T13:00:00Z")
+        with self.assertRaises(ValueError):
+            collector.find_time_window("2026-11-30T13:00:00Z", "2026-11-30T12:00:00Z")
+
+    def test_retention_sweep_removes_expired_ordinary_but_keeps_pinned(self):
+        archive = _tmp / "retention-archive"
+        marker = _tmp / "retention-marker-secret"
+        marker.write_text("expected\n", encoding="utf-8")
+        archive.mkdir()
+        (archive / ".ano-volume-id").write_text("expected\n", encoding="utf-8")
+        pcap_root = archive / "pcap"
+        manifest_root = archive / "manifests" / "pcap"
+        pcap_root.mkdir(parents=True)
+        manifest_root.mkdir(parents=True)
+        expired = pcap_root / "expired.pcap"
+        expired.write_bytes(b"expired")
+        pinned = pcap_root / "pinned.pcap"
+        pinned.write_bytes(b"pinned")
+        now = collector.datetime.now(collector.timezone.utc)
+        old = (now - collector.timedelta(days=10)).isoformat().replace("+00:00", "Z")
+        future = (now + collector.timedelta(days=20)).isoformat().replace("+00:00", "Z")
+        (manifest_root / "expired.json").write_text(
+            json.dumps({"capture_id": "expired", "started_at": old, "archive_path": "pcap/expired.pcap", "retention": "ordinary"}),
+            encoding="utf-8",
+        )
+        (manifest_root / "pinned.json").write_text(
+            json.dumps({"capture_id": "pinned", "started_at": old, "pinned_until": future, "archive_path": "pcap/pinned.pcap", "retention": "pinned"}),
+            encoding="utf-8",
+        )
+        with mock.patch.object(collector, "ARCHIVE", archive), mock.patch.object(collector, "MARKER_FILE", marker):
+            result = collector.retention_sweep()
+        self.assertEqual(result["removed"]["pcap"], 1)
+        self.assertFalse(expired.exists())
+        self.assertTrue(pinned.exists())
 
 
 if __name__ == "__main__":

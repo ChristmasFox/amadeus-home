@@ -19,8 +19,8 @@
 
 ## Open items
 
-- During P2, validate the observed packet path with a bounded test capture and a known gateway client; current nftables hook/action inventory is read-only evidence, not a live packet proof.
+- During P2, validate bounded capture and rotation on `br-lan`; no client roster or online client is a prerequisite. Current nftables hook/action inventory is read-only evidence, not a live packet proof.
 - Measure traffic volume, capture CPU cost and packet drops before choosing snaplen, filters, rotation or ring size.
-- The scope is every packet that actually traverses this side router; no device roster is required. Validate with one available test flow during acceptance.
+- The scope is every packet that actually traverses this side router; no device roster or online client is required. A naturally available test flow can add evidence, but does not define the scope.
 - Select a bounded queue policy that respects the small overlay and volatile `/tmp`; the proposed 60-minute ring is not yet justified.
 - Confirm NTP synchronization and inspect sanitized system/OpenClash log fixtures.
