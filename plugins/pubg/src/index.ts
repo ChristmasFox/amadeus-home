@@ -14,6 +14,7 @@ import { jsonToolResult as sharedJsonToolResult, queryShareFor as sharedQuerySha
 import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@agent/identity';
 import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
 import {
+  businessDayWindow,
   PubgApiClient,
   PubgApiError,
   PubgDomainService,
@@ -800,6 +801,37 @@ function selectorInput(value: unknown): ToolSelectorInput {
   return value as ToolSelectorInput;
 }
 
+function validDateOnly(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** Interpret date-only stats ranges as PUBG business days, not UTC-midnight instants. */
+function normalizeDateOnlyStatsSelector(
+  value: unknown,
+  defaultTimezone: string,
+  defaultBusinessDayStart: string,
+): unknown {
+  const selector = record(value);
+  if (selector?.type !== 'time_range' || !validDateOnly(selector.from) || !validDateOnly(selector.to)) return value;
+  const timezone = typeof selector.timezone === 'string' ? selector.timezone : defaultTimezone;
+  const businessDayStart = typeof selector.businessDayStart === 'string'
+    ? selector.businessDayStart
+    : defaultBusinessDayStart;
+  const fromWindow = businessDayWindow(selector.from, timezone, businessDayStart);
+  const endMs = selector.from === selector.to
+    ? fromWindow.endMs
+    : businessDayWindow(selector.to, timezone, businessDayStart).startMs;
+  return {
+    ...selector,
+    from: new Date(fromWindow.startMs).toISOString(),
+    to: new Date(endMs).toISOString(),
+    timezone,
+    businessDayStart,
+  };
+}
+
 const entry = defineToolPlugin({
   id: PLUGIN_ID,
   name: 'PUBG Stats',
@@ -836,21 +868,27 @@ const entry = defineToolPlugin({
     }),
     tool({
       name: 'pubg_query_stats',
-      description: 'Query deterministic PUBG aggregates and return validated presentation/displayText. With no explicit date/period/count, default to recentMatches=5. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches. Do not replace an explicit no_matches period with recent matches.',
+      description: 'Query deterministic PUBG aggregates and return validated presentation/displayText. For 今日/昨天 use a relative_period selector (today/yesterday), not a same-day from/to time_range. Date-only time_range endpoints are interpreted at the configured PUBG business-day boundary, with to exclusive. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
       parameters: QueryStatsParameters,
       factory: ({ config, toolContext }) => makeTool(
         'pubg_query_stats',
-        'Query deterministic PUBG aggregates and return validated presentation/displayText. With no explicit date/period/count, default to recentMatches=5. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches. Do not replace an explicit no_matches period with recent matches.',
+        'Query deterministic PUBG aggregates and return validated presentation/displayText. For 今日/昨天 use a relative_period selector (today/yesterday), not a same-day from/to time_range. Date-only time_range endpoints are interpreted at the configured PUBG business-day boundary, with to exclusive. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
         QueryStatsParameters,
         config,
         toolContext,
         true,
         async (service, input, sessionId, signal) => {
           const { selector, recentMatches } = input as QueryStatsParameters;
+          const timezone = configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai';
+          const businessDayStart = configString(config, 'businessDayStart', 'PUBG_BUSINESS_DAY_START') ?? '06:00';
           const envelope = await service.queryStats({
             ...omitRecentMatches(input as QueryStatsParameters),
             sessionId,
-            selector: selectorInput(statsSelector(selector, recentMatches)),
+            selector: selectorInput(normalizeDateOnlyStatsSelector(
+              statsSelector(selector, recentMatches),
+              timezone,
+              businessDayStart,
+            )),
             metrics: (input as QueryStatsParameters).metrics as Metric[],
             ...(signal ? { signal } : {}),
           } as StatsToolInput);
