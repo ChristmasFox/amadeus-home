@@ -89,6 +89,7 @@ function diskLine(name: string, disk: Row): string {
   const usedPercent = finite(disk.usedPercent);
   const full = usedPercent !== null && usedPercent >= 95 ? ' ⚠️ 空间紧张' : '';
   const mounted = disk.mounted === true;
+  if (disk.mounted !== true && disk.mounted !== false) return `• ${name}：**状态未知**`;
   if (!mounted) return `• ${name}：**未挂载**`;
   const usage = used !== null && total !== null
     ? `已用 ${formatCapacity(used)} / ${formatCapacity(total)}（${percent(usedPercent)}）`
@@ -141,11 +142,11 @@ export function renderHomelabReport(input: HomelabReportInput): string {
     const when = localStamp(incident.resolvedAt) ?? (typeof incident.id === 'string' ? localStamp(incident.id.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\d*Z$/, '$1-$2-$3T$4:$5:$6Z')) : null);
     serviceLines.push(`• 最近故障：${incident.reason}；${result}（自动恢复 ${Number(incident.attempts) || 0} 次${when ? `，${when}` : ''}）`);
   } else {
-    serviceLines.push('• 最近故障：暂无记录');
+    serviceLines.push(input.unavailable || monitorStatus === 'unavailable' ? '• 最近故障：状态未知' : '• 最近故障：暂无记录');
   }
   const anomalyLines = input.anomalies.length
     ? input.anomalies.map((item) => `• ${String(row(item).summary ?? '未知异常')}${row(item).status === 'resolved' ? '（已恢复）' : ''}`)
-    : ['• 无'];
+    : [input.unavailable ? '• 状态未知' : '• 无'];
 
   return [
     `**结论：** ${input.conclusion}`,
