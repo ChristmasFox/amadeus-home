@@ -1,7 +1,7 @@
 # ANO-019 — Candidate live acceptance
 
 **Phase:** P5
-**Status:** Candidate deployed; controlled reboot recovery verified; operational residuals remain.
+**Status:** Candidate deployed; controlled reboot and isolated interface-state detection verified; operational residuals remain.
 
 The isolated M204 stack and ImmortalWrt capture/transfer services are running. Collector health and router-to-archive evidence flow are verified. A graceful capture stop/restart produced and archived a shutdown segment, with exactly one capture process after restart. No routing, firewall, DHCP or DNS policy was changed. Existing Lab, Gate and 9Router services were not modified.
 
@@ -11,6 +11,10 @@ The latest archive-write failure fix was deployed by rebuilding and recreating o
 
 The OpenWrt reboot scenario was exercised with one dedicated manual snapshot queued while transfer and scheduled snapshot loops were stopped. The queued test snapshot disappeared on reboot and was not archived, confirming the documented `/tmp` queue-loss behavior; no closed production PCAP was pending. SSH returned in about 15 seconds. The main next hop and a public IP were reachable, and a router-originated DNS lookup succeeded. OpenClash, its core, one tcpdump process and all ANO loops resumed. A post-boot PCAP and snapshot were verified in Avalon, and Loki retained both the pre- and post-reboot test markers. This verifies router/collector recovery, not client transit DNS or full household client traffic.
 
+An isolated interface-state test created a temporary empty bridge, captured snapshots while it was up, down and up again, then deleted it. Snapshot diffs reported the interface and IPv6-route changes; after deletion, the state hash matched the baseline. This verifies detection of an isolated virtual interface state change, not a physical link fault or household traffic interruption.
+
+A live game-stutter report was correlated with router logs and PCAP around the reported time. The client diagnostic showed 10% local packet loss and normal DNS; Loki returned 54 router entries with no warning/error or PUBG/Tencent/timeout message. Seven overlapping PCAPs were verified and each reported zero tcpdump kernel drops. A header-only packet summary showed a large TCP throughput burst aligned with the local speed test, but cannot identify PUBG traffic or measure client-side packet loss. OpenClash runs at warning-level logging, so no per-connection route decision was available. This evidence does not establish the game's route or root cause.
+
 A controlled `.invalid` DNS lookup returned NXDOMAIN; a separate direct query to a reserved test resolver timed out. Their test markers appeared in Loki. The `.invalid` query is a negative answer rather than a resolver outage test; the timeout was router-originated and did not appear in the `br-lan` PCAP. Wireshark/TShark found one SYN and one RST for the selected controlled TCP test port in its matching archived segment.
 
-Core lifecycle, DNS failure/recovery, isolated route change, controlled TCP failure, M204 collector outage/recovery, Loki/collector restart, synthetic high-rate capture and router reboot recovery are now exercised. Router queue loss across reboot is confirmed. Physical Avalon unavailability/ENOSPC, interface flap and full household client-traffic recovery remain untested; archive failure paths have unit-level simulations only. Do not claim full Phase 1 acceptance while critical operational limits remain. See [acceptance evidence](../../../infra/network-observatory/docs/acceptance.md).
+Core lifecycle, DNS failure/recovery, isolated route change, isolated interface-state detection, controlled TCP failure, M204 collector outage/recovery, Loki/collector restart, synthetic high-rate capture and router reboot recovery are now exercised. Router queue loss across reboot is confirmed. Physical Avalon unavailability/ENOSPC and full household client-traffic recovery remain untested; archive failure paths have unit-level simulations only. Do not claim full Phase 1 acceptance while critical operational limits remain. See [acceptance evidence](../../../infra/network-observatory/docs/acceptance.md).
