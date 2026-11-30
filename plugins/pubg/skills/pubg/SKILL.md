@@ -40,14 +40,6 @@ PUBG tool directly with `team=true` and the period selector. Do not call
 `identity_resolve` first for it. Never carry a player from earlier chat into
 such a request; the plugin also forces `team=true` on a bare record turn.
 
-When a record request has no explicit period or match count (for example,
-“查一下 PUBG 战绩” or “某某的战绩”), use the latest 5 matches. For a request
-without a named person or “我”, call `pubg_query_stats` with `team=true` and
-`recentMatches=5`; for “我” or a resolved nickname, pass the canonical
-`personId` and `recentMatches=5`. Do not stop after identity resolution. Do not
-reinterpret an unspecified period as today/yesterday, and do not replace an
-explicit date query that returns `no_matches` with recent matches.
-
 A bare **战报** (“昨日战报”“昨天战报”“今日战报”, also “日报”) is the same thing: the
 team's record card, not one person's. It also uses `team=true` and only
 `team=true` — never `personIds`, `playerIds` or `playerNames` next to it (mixing them
@@ -133,10 +125,8 @@ Tool rules:
   `time_range` uses the half-open interval `[from,to)` and IANA timezone
   `Asia/Shanghai` unless the user specifies another timezone. PUBG's canonical
   business day runs from `06:00` through the next `06:00`; preserve that
-  boundary when resolving date-based selectors. If the user gives no period or
-  count, default to `last_n_matches` with 5 matches; an explicit “最近 N 场” uses
-  that N. `last_n_matches` is bounded to at most 100 matches per call. Omit
-  `refresh` or set `refresh: true` for a
+  boundary when resolving date-based selectors. `last_n_matches` is bounded to
+  at most 100 matches per call. Omit `refresh` or set `refresh: true` for a
   new query; the default refreshes the upstream match list before reading the
   persistent cache. Use `refresh: false` only when the user explicitly asks
   for cache-only data.
