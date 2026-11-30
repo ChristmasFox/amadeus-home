@@ -31,6 +31,16 @@ capture_section() {
 
 # Keep volatile counters in the snapshot data, but exclude them from the hashes
 # used for change events so normal traffic does not trigger a false state change.
+openclash_core_process() {
+  for process in mihomo clash_meta clash; do
+    if pidof "$process" >/dev/null 2>&1; then
+      printf '%s\n' "$process"
+      return 0
+    fi
+  done
+  printf '%s\n' stopped
+}
+
 signature_section() {
   case "$1" in
     system)
@@ -60,7 +70,9 @@ signature_section() {
       printf 'mode='; uci -q get openclash.config.en_mode 2>/dev/null || echo unavailable
       printf 'dns_mode='; uci -q get openclash.config.dns_mode 2>/dev/null || echo unavailable
       printf 'log_level='; uci -q get openclash.config.log_level 2>/dev/null || echo unavailable
-      if pidof mihomo >/dev/null 2>&1; then echo mihomo=running; else echo mihomo=stopped; fi
+      core_process=$(openclash_core_process)
+      printf 'core_process=%s\n' "$core_process"
+      if [ "$core_process" = stopped ]; then echo mihomo_running=no; else echo mihomo_running=yes; fi
       ;;
     *) return 1 ;;
   esac
@@ -99,7 +111,9 @@ openclash_state() {
   printf 'mode='; uci -q get openclash.config.en_mode 2>/dev/null || echo unavailable
   printf 'dns_mode='; uci -q get openclash.config.dns_mode 2>/dev/null || echo unavailable
   printf 'log_level='; uci -q get openclash.config.log_level 2>/dev/null || echo unavailable
-  if pidof mihomo >/dev/null 2>&1; then echo mihomo_running=yes; else echo mihomo_running=no; fi
+  core_process=$(openclash_core_process)
+  printf 'core_process=%s\n' "$core_process"
+  if [ "$core_process" = stopped ]; then echo mihomo_running=no; else echo mihomo_running=yes; fi
 }
 
 first=1
