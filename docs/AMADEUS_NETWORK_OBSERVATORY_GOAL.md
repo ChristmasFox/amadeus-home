@@ -3,7 +3,7 @@
 
 - **Repository:** `ChristmasFox/amadeus-home`
 - **Branch:** `codex/network-observatory`
-- **Status:** Planning baseline; implementation has not started
+- **Status:** Planning baseline (reviewed and revised); implementation has not started
 - **Owner:** Amadeus HomeLab
 - **Primary operator:** M204 (Mac mini, OrbStack)
 - **Router-side collector:** ImmortalWrt / OpenWrt running OpenClash
@@ -60,7 +60,7 @@ The primary outcome is not merely a Grafana dashboard. It is the ability to inve
 5. **Offline tolerance.** Loss of M204 or Avalon must not stop router-side collection immediately or block packet forwarding.
 6. **Separate data classes.** Text logs go to Loki; binary PCAP files go to the archive; structured snapshots and manifests go to the archive/index. Do not put PCAP binary data into Loki.
 7. **Least privilege.** Restrict listener exposure, SSH access, file permissions and dashboard access to the management network/operator.
-8. **Privacy by default.** Capture packet headers/metadata by default; full payload capture is disabled unless separately justified and explicitly enabled for a bounded diagnostic window.
+8. **Privacy by default.** Use a deliberately limited capture profile by default. A snaplen limit only caps the number of bytes retained per packet; it does not guarantee header-only capture. Treat captured bytes as potentially containing application data unless a separately tested capture/filtering method proves otherwise. Full-payload capture is disabled unless separately justified and explicitly enabled for a bounded diagnostic window.
 9. **Reversible deployment.** No production router configuration is changed during discovery. All later router changes must have backups, a rollback procedure and a maintenance window.
 10. **Existing systems remain independent.** ANO must not become a dependency for Lab, Gate, 9Router, DNS, routing or internet access.
 
@@ -226,10 +226,32 @@ Do not assume every DNS query is present in the resolver log. PCAP is the indepe
 
 - Prefer the simplest transport actually supported by the installed OpenWrt build.
 - Verify whether logd supports UDP or TCP forwarding before configuring Alloy.
-- If using UDP Syslog, document its at-most-best-effort nature and rely on PCAP/local source logs for evidence that may be lost during network interruption.
-- If reliable delivery is required and router resources allow it, evaluate a local queueing forwarder rather than pretending UDP is lossless.
+- UDP Syslog is best-effort only: it has no receiver acknowledgement or retransmission, and messages can be lost during congestion, packet loss or M204 outage. It must never be described as reliable delivery.
+- TCP Syslog improves transport delivery while a connection is healthy, but a successful TCP write/connection does not prove that Alloy or Loki durably stored the message. It also does not by itself provide replay after a disconnection.
+- P0 must decide whether the installed router can support a bounded persistent local queue/forwarder without unacceptable flash wear, RAM use or CPU overhead. Evaluate queue durability, acknowledgement semantics, retry behavior, queue-full policy and crash recovery before selecting it.
+- If no safe persistent queue is viable on the router, explicitly document the resulting loss window and best-effort guarantee. Consider complementary local log retention/pull-based recovery where supported, but do not claim complete recovery unless the source can prove which records remain available.
+- Define a measurable delivery contract: what is acknowledged (transport receipt vs durable Loki persistence), maximum offline buffer duration/bytes, retry/backoff behavior, duplicate handling, and expected/maximum loss under queue exhaustion. Add sequence/gap detection only if the source can generate stable sequence identifiers; do not infer missing records from timestamps alone.
 - Parse the actual RFC3164/RFC5424 or BusyBox-specific format emitted by the router; test with captured sample messages.
 - Keep the Syslog listener private and source-restricted.
+
+### 5.2.1 Delivery guarantees, buffering and loss accounting
+
+ANO must publish an explicit delivery contract for router logs. Do not use the unqualified word “reliable” for a transport that cannot prove durable receipt.
+
+The contract must separately describe:
+
+1. **Source retention:** how long the original router log records remain available locally and what happens on reboot.
+2. **Transport receipt:** whether the receiver acknowledged a message or only accepted bytes on a socket.
+3. **Durable ingestion:** what evidence proves Alloy/Loki has persisted the record; a TCP acknowledgement alone is not this proof.
+4. **Offline buffering:** maximum bytes/records and duration retained while M204 is unavailable.
+5. **Queue exhaustion:** whether oldest records are dropped, newest records are rejected, or capture/logging is throttled; the policy must be explicit and observable.
+6. **Replay and duplicates:** how queued records are resent and how duplicate delivery is handled.
+7. **Loss detection:** stable source sequence numbers or queue counters where available. Timestamps alone are not a reliable sequence/gap detector.
+8. **Crash recovery:** whether the queue survives router service restart and full router reboot.
+
+P0 must inspect available RAM, writable flash, external storage and installed packages before choosing a queue. Avoid high-frequency persistent writes to internal flash unless endurance and write volume are assessed. A bounded RAM queue may protect against brief receiver outages but will not survive reboot; this limitation must be stated.
+
+Acceptance tests must interrupt the M204 receiver, restore it, restart the forwarding process and reboot the router where safe. Record which messages are recovered, duplicated or lost. If the chosen source cannot provide durable replay, Phase 1 must document the residual loss window rather than claim zero-loss logging.
 
 ### 5.3 Log labels and cardinality
 
@@ -296,12 +318,26 @@ Document duplication and NAT implications. Do not assume M204 sees all transit t
 
 ### 6.3 Default privacy profile
 
-- Default to header/metadata capture with a conservative snaplen (initial candidate 128–256 bytes, to be verified against link/encapsulation needs).
-- Do not capture full payload by default.
-- Use capture filters selected from measured requirements: DNS, ICMP/ICMPv6, TCP connection setup/teardown indicators, and selected traffic metadata.
-- A broad header-only capture can be evaluated only after measuring throughput, CPU and storage. Do not silently deploy unrestricted full-packet capture.
+- Default to a conservative, measured snaplen (128–256 bytes may be evaluated as an initial candidate, not treated as a guarantee of header-only capture).
+- Snaplen means the maximum number of bytes retained from each packet. Depending on link encapsulation, IP options/extensions, transport headers and packet layout, the retained bytes may extend beyond protocol headers into application payload. DNS names, HTTP metadata or other sensitive content may therefore be present even with a small snaplen.
+- Do not describe a snaplen-limited capture as “headers only” unless a separate, tested mechanism actually enforces that property.
+- Do not capture full payload by default. Use capture filters selected from measured requirements: DNS, ICMP/ICMPv6, TCP connection setup/teardown indicators, and selected traffic metadata.
+- If strict header-only capture is required, design and test an explicit packet-truncation/filtering method against IPv4, IPv6, VLAN, IPv4 options, IPv6 extension headers, TCP options and relevant tunnel encapsulations. Document cases it cannot safely parse. Otherwise describe the profile honestly as “snaplen-limited packet capture; payload bytes may be included.”
+- Measure throughput, CPU, storage and privacy impact before enabling a broad capture. Do not silently deploy unrestricted full-packet capture.
 - Never decrypt TLS or collect credentials.
 - Protect PCAP files as sensitive household data; restrict read access and never commit them to Git.
+
+### 6.3.1 Snaplen semantics and privacy verification
+
+Snaplen is a byte-count truncation limit per packet, not a protocol-aware header selector. For example, a snaplen of 128 bytes can retain bytes beyond the Ethernet/IP/TCP headers and into application data. The exact boundary varies with VLAN tags, IPv4 options, IPv6 extension headers, TCP options, tunnels and encapsulation.
+
+Therefore:
+- Use “snaplen-limited capture” in configuration and documentation unless strict header-only behavior has been demonstrated.
+- Maintain a documented test corpus of representative Ethernet, VLAN, IPv4, IPv6, TCP, UDP, DNS and tunnel packets.
+- Inspect captured output to determine which payload bytes remain at the selected snaplen.
+- Confirm that the chosen profile does not unintentionally retain credentials, tokens, cookies or sensitive application content.
+- If strict header-only capture is a requirement, implement a protocol-aware truncation stage or a sufficiently precise capture mechanism and test malformed/unusual packets. Do not assume a fixed snaplen achieves it.
+- Store the effective snaplen and capture profile identifier in each PCAP manifest.
 
 ### 6.4 Rotation and bounded buffers
 
@@ -329,13 +365,34 @@ Rules:
 
 - Never transfer a file while tcpdump is still writing it.
 - Write a sidecar manifest only after the file is closed.
-- Calculate SHA-256 on the router if feasible; otherwise calculate on M204 and verify via a second read/checksum strategy appropriate to the transport.
+- Calculate the source SHA-256 on OpenWrt after the PCAP is closed and before transfer; include it in the sidecar manifest together with source file size and capture ID.
+- Calculate SHA-256 independently on M204 after the transfer completes. Compare destination size and digest against the source manifest before marking the artifact VERIFIED.
+- A second read/checksum of the destination alone proves only that the destination can be read consistently; it does not prove that it matches the original source. Never describe destination-only re-reading as end-to-end integrity verification.
+- If source-side hashing is not feasible on the router, P0/P2 must specify and test an alternative protocol that provides equivalent source-to-destination integrity evidence. If no such method is implemented, mark the artifact integrity as UNVERIFIED and do not silently promote it to VERIFIED.
 - Use temporary destination names during transfer, then atomically rename after validation.
 - Make ingestion idempotent using source device + capture ID + checksum.
 - Do not delete the router copy until the destination is verified and the configured local retention permits deletion.
 - Preserve a bounded queue during M204 outage.
 - If the queue reaches its cap, follow a documented oldest-first or priority policy and emit a local warning; never allow unbounded growth.
 - Record tcpdump dropped-packet counters where available.
+
+### 6.5.1 End-to-end integrity protocol
+
+The integrity state machine must distinguish at least `SOURCE_HASHED`, `TRANSFERRED`, `VERIFIED`, `UNVERIFIED` and `QUARANTINED`.
+
+Required protocol:
+
+1. Stop/close the capture segment and ensure tcpdump no longer has it open.
+2. Record source file size and calculate source SHA-256 on OpenWrt.
+3. Write a manifest containing capture ID, source path, size, SHA-256, timestamps, interface, snaplen and capture profile.
+4. Transfer the closed file and manifest to a temporary M204 staging name.
+5. M204 calculates its own SHA-256 and file size.
+6. Compare both values with the source manifest.
+7. Only on exact match, atomically promote the file to the final archive path and mark it `VERIFIED`.
+8. On mismatch, preserve diagnostic metadata, quarantine the destination and retry from the source if it remains available.
+9. Delete the source copy only after verified archive state and local-retention rules permit deletion.
+
+A destination checksum calculated twice without a source digest does not establish that the transfer preserved the original source bytes. If router-side hashing is too expensive, benchmark it; if it is not viable, propose an alternative with equivalent end-to-end integrity semantics and test it before implementation. Do not silently downgrade verification.
 
 ### 6.6 PCAP archive layout
 
@@ -608,6 +665,16 @@ Retention must be quota-aware and configurable. Keep headroom for existing HomeL
 
 ## 11. Reliability and recovery
 
+### 11.0 Log delivery failure model
+
+- The system must expose the selected log transport's actual guarantee: best-effort datagram, ordered connection delivery, or durable queued/replayable delivery.
+- A healthy TCP socket is not proof of durable Loki persistence.
+- If logs are queued on OpenWrt, bound the queue by bytes and age, record queue depth and oldest-record age, and expose overflow/drop counters.
+- On recovery, replay queued records in a bounded manner so log delivery does not overload the router or Loki.
+- Make ingestion tolerant of duplicates; do not promise exactly-once delivery unless a concrete deduplication key and persistence protocol prove it.
+- When the queue overflows or source retention expires, emit an explicit loss event/counter where possible and record the estimated loss window.
+- The router's packet forwarding must remain independent of log forwarding health.
+
 ### 11.1 M204 unavailable
 
 - OpenWrt keeps bounded local logs and PCAP segments.
@@ -742,9 +809,10 @@ Do not overbuild dashboards before real data is flowing. Start with useful Explo
 - System, kernel, network and OpenClash events are searchable in Loki.
 - Test log messages preserve timestamp, source and severity.
 - PCAP segments rotate and remain within configured count/byte caps.
+- Capture profile documentation accurately distinguishes snaplen-limited capture from strict header-only capture; privacy tests/inspection confirm the actual retained bytes.
 - Capture failure does not interrupt packet forwarding.
 - M204 offline does not immediately destroy the router-side evidence queue.
-- A completed PCAP is not deleted before destination verification.
+- A completed PCAP is not deleted before source-to-destination size and SHA-256 verification (or a documented equivalent integrity protocol) succeeds.
 - Captured packets can be opened by Wireshark and show correct timestamps/interface metadata.
 - Capture overhead is measured under normal and peak traffic.
 
@@ -775,7 +843,7 @@ Do not overbuild dashboards before real data is flowing. Start with useful Explo
 
 **Acceptance**
 
-- Each PCAP has a validated manifest and SHA-256.
+- Each PCAP has a validated manifest containing the source-side SHA-256; M204 independently computes and compares the destination SHA-256 and size before marking the artifact verified. Destination-only checksums are insufficient.
 - Each snapshot has an ID, timestamp, schema version and checksum.
 - Re-uploading the same artifact is idempotent.
 - Partial/corrupt files are quarantined and never shown as verified.
@@ -880,10 +948,10 @@ All destructive commands must state their scope and require an explicit operator
 
 Phase 1 is complete only when:
 
-1. OpenWrt logs reliably reach Loki under the verified transport and are searchable.
+1. OpenWrt logs reach Loki under a documented, tested delivery contract. The contract distinguishes best-effort UDP, connected TCP transport and durable downstream persistence; offline buffering, loss detection and recovery limitations are explicit.
 2. OpenClash/Mihomo logs are included without leaking credentials.
-3. Rolling PCAP operates within measured router CPU/RAM/storage limits.
-4. PCAP files are transferred, checksum-verified and archived on Avalon.
+3. Rolling PCAP operates within measured router CPU/RAM/storage limits, and its privacy description accurately reflects snaplen behavior and any application bytes retained.
+4. PCAP files are transferred and verified end-to-end by comparing source-side and destination-side SHA-256 and size (or an explicitly tested equivalent), then archived on Avalon.
 5. State snapshots cover interfaces, IPv4/IPv6 routes, policy rules, firewall, conntrack summary, DNS and OpenClash safe metadata.
 6. Logs, PCAP and snapshots can be correlated by a requested time window.
 7. Offline buffering and recovery work for M204 and Avalon interruption scenarios.
@@ -908,3 +976,16 @@ Phase 1 is complete only when:
 7. Stop before modifying router runtime configuration or starting persistent capture. Await the operator's review of P0 findings before P1/P2 deployment.
 
 **The first Codex session is a discovery and planning session, not a deployment session.**
+
+
+---
+
+## 19. Review revision — reliability and capture semantics
+
+This revision addresses the three design-review findings raised before P0:
+
+1. **Snaplen is not header-only capture.** The privacy and PCAP sections now explicitly define snaplen as a byte limit, warn that application bytes may be retained, and require protocol-aware tests before using the phrase “header-only.”
+2. **PCAP integrity is end-to-end.** The source file must be hashed after closure on OpenWrt; M204 independently hashes the received file and compares both digest and size before promotion. Destination-only re-reading is explicitly not accepted as source-to-destination verification.
+3. **Syslog delivery guarantees are explicit.** UDP is best-effort; TCP connection delivery is not proof of durable Loki persistence. P0 must choose and test buffering/replay semantics, bounded queues, overflow/loss accounting and crash recovery. If zero-loss replay cannot be proven, the residual loss window must be documented.
+
+No runtime code, router configuration, deployment or persistent capture has been started by this document revision. P0 remains the next execution phase.
