@@ -1,0 +1,308 @@
+{
+  "schema": "amadeus-performance-fixed-model-gateway-baseline/v1",
+  "capturedOn": "2026-12-01",
+  "source": {
+    "gitSha": "9f0b0ce01878107e7e9e2d14c4bbb1a8cef5e057",
+    "sourceState": "clean",
+    "candidatePluginSha": "45671b68bc9bf58bac19ac16c270bd8461f2256f",
+    "runtime": "OpenClaw 2026.9.4 isolated Gateway",
+    "harness": "scripts/performance/run-fixed-model-gateway-benchmark.mjs; captured with its same temporary driver before promoting the runner into the repository",
+    "profile": "temporary HOME/state/workspace, fixed model profile, Amadeus observation plugin only",
+    "host": {
+      "model": "Mac18,5",
+      "os": "macOS 27.2.1",
+      "build": "26B131",
+      "architecture": "arm64",
+      "memoryBytes": 25769803776
+    },
+    "toolchain": {
+      "node": "v24.21.0",
+      "pnpm": "11.19.0"
+    },
+    "profileConfigSha256": "8258dd3118316f26ee7abdbff3c4be931c23c9220d0cafb78e26b6154074dac6"
+  },
+  "scenario": {
+    "fixtureId": "openclaw-2026.9.4-gateway-agent-synthetic-v1",
+    "entry": "openclaw agent --agent main via temporary loopback Gateway RPC",
+    "warmupIterations": 5,
+    "measurementIterations": 20,
+    "concurrency": 1,
+    "coldWarm": "one warm Gateway process; new CLI process and unique synthetic session per iteration",
+    "toolDefinitions": 0,
+    "channelsConfigured": false,
+    "deliveryRequested": false,
+    "memorySearch": false,
+    "compaction": false,
+    "heartbeat": "0m",
+    "cron": false,
+    "prompt": "synthetic single-word reply request; prompt body not stored in trace"
+  },
+  "networkProfile": {
+    "policy": "macOS sandbox-exec process-tree egress restriction",
+    "allowed": "one ephemeral loopback broker port and one ephemeral loopback Gateway port",
+    "otherNetwork": "denied; no channel adapter or external message transport configured",
+    "upstream": "local 9Router http://127.0.0.1:20128/v1/"
+  },
+  "modelContract": {
+    "status": "valid",
+    "expectedRequests": 25,
+    "observedRequests": 25,
+    "observedResponses": 25,
+    "modelId": "gpt-6.1-terra",
+    "reasoningEffort": "low",
+    "routeAlias": "cx/gpt-6.1-terra",
+    "auxiliaryModelCallCount": 0,
+    "fallbackCount": 0,
+    "brokerEgressAuditValid": true,
+    "gatewayPluginFetchAuditRecords": 0,
+    "evidenceNote": "Every process-tree model request was forced through the strict broker; broker request and upstream response evidence matched the fixed model contract. The Amadeus plugin global-fetch audit emitted no rows for this provider path."
+  },
+  "measurement": {
+    "sampleCount": 20,
+    "errorCount": 0,
+    "errorRate": 0,
+    "percentileMethod": "nearest rank",
+    "p99Stability": "unstable at n=20; p99 is the maximum observation",
+    "gatewayAgentCliElapsedMs": {
+      "sampleCount": 20,
+      "minMs": 6514.722,
+      "p50Ms": 7075.693,
+      "p95Ms": 16570.287,
+      "p99Ms": 24744.293,
+      "maxMs": 24744.293
+    },
+    "upstreamModelRoundTripMs": {
+      "sampleCount": 20,
+      "minMs": 6121.306,
+      "p50Ms": 6639.156,
+      "p95Ms": 16158.397,
+      "p99Ms": 24345.989,
+      "maxMs": 24345.989
+    },
+    "outsideUpstreamElapsedMs": {
+      "sampleCount": 20,
+      "minMs": 392.388,
+      "p50Ms": 409.319,
+      "p95Ms": 642.106,
+      "p99Ms": 657.646,
+      "maxMs": 657.646
+    },
+    "gatewayModelWaitHookMs": {
+      "sampleCount": 20,
+      "minMs": 6125,
+      "p50Ms": 6642,
+      "p95Ms": 16161,
+      "p99Ms": 24349,
+      "maxMs": 24349
+    },
+    "upstreamShareOfGatewayAgentCli": {
+      "medianOfPairedSampleRatiosPercent": 94.235
+    },
+    "pairedSamples": [
+      {
+        "iteration": 0,
+        "gatewayAgentCliElapsedMs": 6928.972,
+        "upstreamModelRoundTripMs": 6533.02,
+        "outsideUpstreamElapsedMs": 395.952,
+        "gatewayModelWaitHookMs": 6536,
+        "timeToFirstByteMs": 6472
+      },
+      {
+        "iteration": 1,
+        "gatewayAgentCliElapsedMs": 6851.185,
+        "upstreamModelRoundTripMs": 6432.538,
+        "outsideUpstreamElapsedMs": 418.647,
+        "gatewayModelWaitHookMs": 6436,
+        "timeToFirstByteMs": 6329
+      },
+      {
+        "iteration": 2,
+        "gatewayAgentCliElapsedMs": 15083.354,
+        "upstreamModelRoundTripMs": 14674.035,
+        "outsideUpstreamElapsedMs": 409.319,
+        "gatewayModelWaitHookMs": 14677,
+        "timeToFirstByteMs": 14603
+      },
+      {
+        "iteration": 3,
+        "gatewayAgentCliElapsedMs": 7459.502,
+        "upstreamModelRoundTripMs": 6801.856,
+        "outsideUpstreamElapsedMs": 657.646,
+        "gatewayModelWaitHookMs": 6805,
+        "timeToFirstByteMs": 6736
+      },
+      {
+        "iteration": 4,
+        "gatewayAgentCliElapsedMs": 6857.533,
+        "upstreamModelRoundTripMs": 6423.889,
+        "outsideUpstreamElapsedMs": 433.644,
+        "gatewayModelWaitHookMs": 6428,
+        "timeToFirstByteMs": 6334
+      },
+      {
+        "iteration": 5,
+        "gatewayAgentCliElapsedMs": 6514.722,
+        "upstreamModelRoundTripMs": 6121.306,
+        "outsideUpstreamElapsedMs": 393.416,
+        "gatewayModelWaitHookMs": 6125,
+        "timeToFirstByteMs": 6109
+      },
+      {
+        "iteration": 6,
+        "gatewayAgentCliElapsedMs": 8057.066,
+        "upstreamModelRoundTripMs": 7624.35,
+        "outsideUpstreamElapsedMs": 432.716,
+        "gatewayModelWaitHookMs": 7634,
+        "timeToFirstByteMs": 7457
+      },
+      {
+        "iteration": 7,
+        "gatewayAgentCliElapsedMs": 10211.673,
+        "upstreamModelRoundTripMs": 9817.238,
+        "outsideUpstreamElapsedMs": 394.435,
+        "gatewayModelWaitHookMs": 9820,
+        "timeToFirstByteMs": 9639
+      },
+      {
+        "iteration": 8,
+        "gatewayAgentCliElapsedMs": 24744.293,
+        "upstreamModelRoundTripMs": 24345.989,
+        "outsideUpstreamElapsedMs": 398.304,
+        "gatewayModelWaitHookMs": 24349,
+        "timeToFirstByteMs": 24285
+      },
+      {
+        "iteration": 9,
+        "gatewayAgentCliElapsedMs": 6974.031,
+        "upstreamModelRoundTripMs": 6515.404,
+        "outsideUpstreamElapsedMs": 458.627,
+        "gatewayModelWaitHookMs": 6518,
+        "timeToFirstByteMs": 6362
+      },
+      {
+        "iteration": 10,
+        "gatewayAgentCliElapsedMs": 6712.652,
+        "upstreamModelRoundTripMs": 6306.378,
+        "outsideUpstreamElapsedMs": 406.274,
+        "gatewayModelWaitHookMs": 6309,
+        "timeToFirstByteMs": 6220
+      },
+      {
+        "iteration": 11,
+        "gatewayAgentCliElapsedMs": 6713.652,
+        "upstreamModelRoundTripMs": 6310.588,
+        "outsideUpstreamElapsedMs": 403.064,
+        "gatewayModelWaitHookMs": 6314,
+        "timeToFirstByteMs": 6227
+      },
+      {
+        "iteration": 12,
+        "gatewayAgentCliElapsedMs": 7031.544,
+        "upstreamModelRoundTripMs": 6639.156,
+        "outsideUpstreamElapsedMs": 392.388,
+        "gatewayModelWaitHookMs": 6642,
+        "timeToFirstByteMs": 6587
+      },
+      {
+        "iteration": 13,
+        "gatewayAgentCliElapsedMs": 16570.287,
+        "upstreamModelRoundTripMs": 16158.397,
+        "outsideUpstreamElapsedMs": 411.89,
+        "gatewayModelWaitHookMs": 16161,
+        "timeToFirstByteMs": 15871
+      },
+      {
+        "iteration": 14,
+        "gatewayAgentCliElapsedMs": 6884.125,
+        "upstreamModelRoundTripMs": 6483.764,
+        "outsideUpstreamElapsedMs": 400.361,
+        "gatewayModelWaitHookMs": 6486,
+        "timeToFirstByteMs": 6434
+      },
+      {
+        "iteration": 15,
+        "gatewayAgentCliElapsedMs": 7362.726,
+        "upstreamModelRoundTripMs": 6966.254,
+        "outsideUpstreamElapsedMs": 396.472,
+        "gatewayModelWaitHookMs": 6970,
+        "timeToFirstByteMs": 6751
+      },
+      {
+        "iteration": 16,
+        "gatewayAgentCliElapsedMs": 14951.898,
+        "upstreamModelRoundTripMs": 14542.544,
+        "outsideUpstreamElapsedMs": 409.354,
+        "gatewayModelWaitHookMs": 14545,
+        "timeToFirstByteMs": 14466
+      },
+      {
+        "iteration": 17,
+        "gatewayAgentCliElapsedMs": 7784.984,
+        "upstreamModelRoundTripMs": 7142.878,
+        "outsideUpstreamElapsedMs": 642.106,
+        "gatewayModelWaitHookMs": 7145,
+        "timeToFirstByteMs": 7034
+      },
+      {
+        "iteration": 18,
+        "gatewayAgentCliElapsedMs": 15204.768,
+        "upstreamModelRoundTripMs": 14785.472,
+        "outsideUpstreamElapsedMs": 419.296,
+        "gatewayModelWaitHookMs": 14788,
+        "timeToFirstByteMs": 14683
+      },
+      {
+        "iteration": 19,
+        "gatewayAgentCliElapsedMs": 7075.693,
+        "upstreamModelRoundTripMs": 6569.05,
+        "outsideUpstreamElapsedMs": 506.643,
+        "gatewayModelWaitHookMs": 6581,
+        "timeToFirstByteMs": 6075
+      }
+    ],
+    "definition": "Gateway agent CLI elapsed includes CLI process startup, Gateway RPC, Gateway agent execution, and response handling. Outside-upstream elapsed is paired CLI elapsed minus the broker upstream round trip; it is not pure non-model or channel end-to-end latency."
+  },
+  "trace": {
+    "status": "captured",
+    "observedSpans": 25,
+    "correlatedSpans": 25,
+    "stages": {
+      "model.wait": 25
+    },
+    "missingStages": [
+      "message.received_hook",
+      "queue.wait",
+      "context.preparation",
+      "tool.execution",
+      "agent.total",
+      "delivery.transport_send"
+    ],
+    "rawTraceBytes": 10489,
+    "privateEvidenceDirectory": "/var/folders/3c/z2hm94w113l7bhkqbjs21mp40000gn/T/amadeus-p0-gateway-736e6b57-a31d-47da-9bab-6f4107a85ce4",
+    "note": "The agent CLI Gateway RPC scenario produced one correlated model.wait span per run. It did not emulate a channel ingress or request delivery."
+  },
+  "discardedAttempts": [
+    {
+      "scenario": "first formal Gateway batch",
+      "expectedIterations": 25,
+      "completedRequests": 18,
+      "completedResponses": 18,
+      "usedAsBaseline": false,
+      "reason": "The first runner version had a 150-second outer watchdog. The suite was stopped after 18 successful iterations and the partial distribution was discarded."
+    }
+  ],
+  "labImpact": {
+    "labApplicationMessageSent": false,
+    "labConfigurationChanged": false,
+    "labRestarted": false,
+    "labRuntimeTraceMode": "off",
+    "labStatusAfterRun": "running healthy",
+    "gateState": "stopped per operator; not inspected or started"
+  },
+  "limitations": [
+    "This is an isolated Gateway agent RPC baseline, not a Lab channel ingress-to-delivery baseline.",
+    "Only model.wait was observed in the Gateway trace. Queue, context preparation, tool execution, agent total, and transport delivery remain unmeasured.",
+    "No real media-organizer adapter, filesystem I/O, scan, preview, move, verify, or owner notification was run.",
+    "The result does not identify a code hotspot or prove an optimization; model service waiting dominates this synthetic agent scenario."
+  ]
+}

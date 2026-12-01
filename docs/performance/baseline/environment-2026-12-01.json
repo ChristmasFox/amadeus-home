@@ -39,7 +39,25 @@
       "modelResponses": 25,
       "errorRate": 0,
       "modelLockValid": true
+    },
+    "fixedModelGateway": {
+      "baseline": "fixed-model-nine-router-gateway-2026-12-01.json",
+      "sourceSha": "9f0b0ce01878107e7e9e2d14c4bbb1a8cef5e057",
+      "warmupCount": 5,
+      "sampleCount": 20,
+      "modelRequests": 25,
+      "modelResponses": 25,
+      "correlatedTraceEvents": 25,
+      "traceStages": [
+        "model.wait"
+      ],
+      "errorRate": 0,
+      "modelLockValid": true,
+      "gatewayAgentCliElapsedP50Ms": 7075.693,
+      "gatewayAgentCliElapsedP95Ms": 16570.287,
+      "upstreamRoundTripP50Ms": 6639.156,
+      "upstreamRoundTripP95Ms": 16158.397
     }
   },
-  "measurementStatus": "synthetic_media_orchestrator_fixture_baseline_added; isolated_nine_router_fixed_model_25_request_baseline_verified; P0_hooks_candidate_live_trace_off; correlated_lab_gateway_trace_and_media_adapter_io_pending"
+  "measurementStatus": "synthetic_media_orchestrator_fixture_baseline_added; isolated_nine_router_fixed_model_25_request_baseline_verified; isolated_gateway_25_request_model_wait_trace_verified; Lab_message_trace_and_media_adapter_io_pending"
 }
