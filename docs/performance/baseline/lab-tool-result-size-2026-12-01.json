@@ -1,0 +1,65 @@
+{
+  "schema": "amadeus-performance-baseline/v1",
+  "capturedOn": "2026-12-01",
+  "runId": "4d84a888-4a03-4287-87fb-7f8d671ac633",
+  "profile": "engineering",
+  "scenario": "lab.tool_result_size.synthetic",
+  "scenarioDescription": "One call to the Lab resultBytes helper over a deterministic synthetic 138200-character JSON result; no model, database, or network access.",
+  "source": {
+    "gitSha": "e7fae7b31d0a0e8c245c167b5808f9f2c8e1f8fa",
+    "sourceState": "dirty",
+    "configFingerprint": "8d879c69473dee85818d3c2d4908d4341b368de92940b632c901d71d85ed28aa",
+    "environmentFingerprint": "f5189f9a68e873e5420b8bf68782ae23c662021a3c3e2a11f6d01f3c838f25e7",
+    "suite": "scripts/performance/scenarios/lab-tool-result-size.mjs",
+    "implementation": "plugins/amadeus/src/tool-budget.ts"
+  },
+  "environment": {
+    "hostModel": "Mac18,5",
+    "cpuModel": "Apple M6",
+    "cpuCount": 12,
+    "memoryBytes": 25769803776,
+    "os": "macOS 27.2.1 (26B131)",
+    "architecture": "arm64",
+    "node": "v24.21.0",
+    "pnpm": "11.19.0",
+    "concurrency": 1,
+    "fixtureId": "lab-tool-result-size-v1",
+    "coldWarm": "warm"
+  },
+  "warmups": 5,
+  "samples": 100,
+  "outcomes": {
+    "errors": 0,
+    "errorRate": 0
+  },
+  "durationMs": {
+    "min": 0.126417,
+    "max": 0.383291,
+    "p50": 0.131542,
+    "p95": 0.188459,
+    "p99": 0.285292
+  },
+  "processCpuMsPerSample": {
+    "user": { "p50": 0.124, "p95": 0.171, "p99": 0.295 },
+    "system": { "p50": 0.007, "p95": 0.036, "p99": 0.08 }
+  },
+  "processMemoryBytes": {
+    "rss": { "min": 55967744, "p50": 57360384, "p95": 58408960, "max": 58556416 },
+    "heapUsed": { "min": 6899824, "p50": 8153968, "p95": 9081640, "max": 9522632 }
+  },
+  "garbageCollection": {
+    "events": 6,
+    "durationMs": 0.666542
+  },
+  "eventLoopLag": {
+    "p95Ms": 9.068543,
+    "samples": 1,
+    "validity": "insufficient_samples"
+  },
+  "limitations": [
+    "This is a host-side helper microbenchmark, not a Lab message or media organization end-to-end baseline.",
+    "The worktree was dirty; the harness config fingerprint includes the runner, benchmark library, fixture, and compiled helper hashes.",
+    "The P99 is a small-sample estimate and is not an SLO or a bottleneck ranking.",
+    "Raw JSONL was written to a private temporary directory and removed after verification; this sanitized summary is retained."
+  ]
+}

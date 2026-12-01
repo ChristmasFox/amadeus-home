@@ -1,0 +1,67 @@
+{
+  "schema": "amadeus-performance-baseline/v1",
+  "capturedOn": "2026-12-01",
+  "runId": "4bf40b63-2abd-4c5c-b446-7e7552efefd0",
+  "startedAt": "2026-12-01T11:05:20.882Z",
+  "profile": "engineering",
+  "scenario": "media.organize.scan_preview_execute_fixture",
+  "fixtureId": "media-organize-scan-preview-execute-v1",
+  "source": {
+    "gitSha": "e7fae7b31d0a0e8c245c167b5808f9f2c8e1f8fa",
+    "sourceState": "dirty",
+    "configFingerprint": "d31c1c4e075df3e4ed9e1c59f0b3ba23c77673a015ada9dea5b0eada8f05be43",
+    "environmentFingerprint": "f8ad05d0affc79688ad19651d23685c7937b87ce8e7f94e0d206c615f79bafa0"
+  },
+  "environment": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "cpuModel": "Apple M6",
+    "cpuCount": 12,
+    "memoryBytes": 25769803776,
+    "node": "v24.21.0",
+    "pnpm": "11.19.0",
+    "concurrency": 1,
+    "coldWarm": "warm",
+    "cacheState": "fixture-only",
+    "networkProfile": "network-disabled"
+  },
+  "sampling": {
+    "warmups": 20,
+    "measurements": 1000,
+    "errors": 0,
+    "errorRate": 0,
+    "eventLoopLagSampleCount": 4,
+    "eventLoopLagValid": false
+  },
+  "endToEndHostOrchestratorMs": {
+    "min": 0.012125,
+    "p50": 0.014458,
+    "p95": 0.026625,
+    "p99": 0.037667,
+    "max": 0.065042
+  },
+  "measurementSpansMs": {
+    "media.organize.scan": { "count": 1000, "p50": 0.002166, "p95": 0.003709, "p99": 0.009417 },
+    "media.adapter.scan": { "count": 1000, "p50": 0.001041, "p95": 0.001791, "p99": 0.003709 },
+    "media.organize.preview": { "count": 1000, "p50": 0.001708, "p95": 0.003042, "p99": 0.005084 },
+    "media.adapter.preview": { "count": 1000, "p50": 0.000584, "p95": 0.001333, "p99": 0.001958 },
+    "media.organize.execute": { "count": 1000, "p50": 0.005375, "p95": 0.009167, "p99": 0.015542 },
+    "media.adapter.execute": { "count": 1000, "p50": 0.000584, "p95": 0.001292, "p99": 0.001667 },
+    "media.owner_notification": { "count": 1000, "p50": 0.00025, "p95": 0.0005, "p99": 0.001167 }
+  },
+  "reproduction": {
+    "command": "bash scripts/performance/run-engineering-benchmark-sandboxed.sh --profile engineering --suite $PWD/scripts/performance/scenarios/media-organize-fixture.mjs --out-dir <private-output-dir>",
+    "rawRunDirectory": "/private/tmp/amadeus-media-performance-linked-20261201/run-2026-12-01T11-05-20.870Z-30783f16-49c3-4941-a752-f4214a26e745"
+  },
+  "scope": {
+    "measured": "Amadeus host-side scan, preview, execute, and owner-notification orchestration with deterministic in-process fixtures.",
+    "notMeasured": [
+      "media adapter implementation or transport latency",
+      "filesystem scans, media moves, or verification I/O",
+      "real owner notification delivery",
+      "Lab or Gate runtime behavior",
+      "model requests"
+    ],
+    "interpretation": "This fixture validates stage decomposition and provides a reproducible host-orchestrator component baseline. Its sub-millisecond timings do not estimate end-to-end media organization latency."
+  }
+}

@@ -131,6 +131,18 @@ importers:
         specifier: 5.9.2
         version: 5.9.2
 
+  packages/performance:
+    devDependencies:
+      '@types/node':
+        specifier: 22.18.6
+        version: 22.18.6
+      tsx:
+        specifier: 4.23.13
+        version: 4.23.13
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
   plugins/amadeus:
     dependencies:
       longbridge:
@@ -140,6 +152,9 @@ importers:
       '@agent/identity':
         specifier: workspace:*
         version: link:../../packages/identity
+      '@agent/performance':
+        specifier: workspace:*
+        version: link:../../packages/performance
       '@rine-kit/presentation':
         specifier: 0.2.2
         version: 0.2.2
