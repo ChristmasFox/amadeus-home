@@ -22,8 +22,18 @@ const mediaScanFixtureMode = scenarioName === 'media-scan-fixture';
 if (!['gateway-agent', 'media-scan-fixture'].includes(scenarioName)) {
   throw new Error('performance_scenario_invalid');
 }
+function sampleCount(name, fallback) {
+  const raw = argument(name);
+  const value = raw === undefined ? fallback : Number(raw);
+  if (!Number.isInteger(value) || value < 0 || value > 100) throw new Error('performance_sample_count_invalid');
+  return value;
+}
+const warmupIterations = sampleCount('--warmups', 5);
+const measurementIterations = sampleCount('--measurements', 20);
+if (measurementIterations < 1) throw new Error('performance_measurement_count_invalid');
+const totalIterations = warmupIterations + measurementIterations;
 const requestsPerAgent = mediaScanFixtureMode ? 2 : 1;
-const expectedModelRequestCount = 25 * requestsPerAgent;
+const expectedModelRequestCount = totalIterations * requestsPerAgent;
 const nonce = randomUUID();
 const root = join(tmpdir(), 'amadeus-p0-gateway-' + nonce);
 mkdirSync(root, { mode: 0o700 });
@@ -40,6 +50,7 @@ const configPath = join(root, 'openclaw.json');
 const tracePath = join(root, 'trace.jsonl');
 const auditPath = join(root, 'broker-audit.jsonl');
 const pluginAuditPath = join(root, 'plugin-audit.jsonl');
+const diagnosticPath = join(root, 'runner-diagnostic.log');
 const cliPath = join(repo, 'plugins/amadeus/node_modules/openclaw/dist/index.js');
 const token = randomBytes(32).toString('base64url');
 
@@ -51,7 +62,7 @@ async function freePort() {
   await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   return port;
 }
-async function startMediaScanFixtureServer() {
+async function startMediaScanFixtureServer(expectedRequestCount) {
   let scanRequestCount = 0;
   let unexpectedRequestCount = 0;
   const server = createHttpServer((request, response) => {
@@ -74,7 +85,7 @@ async function startMediaScanFixtureServer() {
     port: server.address().port,
     snapshot() {
       return { scanRequestCount, unexpectedRequestCount,
-        valid: scanRequestCount === 25 && unexpectedRequestCount === 0 };
+        valid: scanRequestCount === expectedRequestCount && unexpectedRequestCount === 0 };
     },
     close() {
       return new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -87,8 +98,9 @@ function privateJson(path, value) {
 }
 function run(command, args, env, timeoutMs = 120000) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: workspace, env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    const child = spawn(command, args, { cwd: workspace, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let output = '';
+    let stderr = '';
     let ended = false;
     const stopProcessTree = (signal) => {
       if (!child.pid) return;
@@ -112,8 +124,12 @@ function run(command, args, env, timeoutMs = 120000) {
         finish(new Error('process_output_limit'));
       }
     });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => {
+      if (stderr.length < 1024 * 1024) stderr += chunk.slice(0, 1024 * 1024 - stderr.length);
+    });
     child.once('error', () => finish(new Error('process_spawn_failed')));
-    child.once('close', (code, signal) => finish(undefined, { code, signal, output }));
+    child.once('close', (code, signal) => finish(undefined, { code, signal, output, stderr }));
   });
 }
 async function waitPort(port, timeoutMs = 30000) {
@@ -144,7 +160,7 @@ let stageSummary = [];
 let mediaFixtureEvidence;
 let runnerFailureCategory;
 try {
-  if (mediaScanFixtureMode) mediaFixtureServer = await startMediaScanFixtureServer();
+  if (mediaScanFixtureMode) mediaFixtureServer = await startMediaScanFixtureServer(totalIterations);
   proxy = await startModelEgressProxy({
     upstreamBaseUrl: 'http://127.0.0.1:20128/v1/',
     upstreamApiKey: apiKey,
@@ -203,20 +219,24 @@ try {
     'let closed=false;',
     "const stop=async()=>{if(closed)return;closed=true;if(gateway.exitCode===null&&gateway.signalCode===null){gateway.kill('SIGTERM');let killTimer;await Promise.race([once(gateway,'close'),new Promise(r=>{killTimer=setTimeout(r,10000)})]);clearTimeout(killTimer)}};",
     "try { let ready=false; const deadline=Date.now()+30000; while(Date.now()<deadline){ if(gateway.exitCode!==null||gateway.signalCode!==null)throw new Error('gateway_exited'); try{await new Promise((resolve,reject)=>{const s=connect({host:'127.0.0.1',port});s.setTimeout(800);s.once('connect',()=>{s.destroy();resolve()});s.once('error',reject);s.once('timeout',()=>{s.destroy();reject(new Error('timeout'))})});ready=true;break}catch{await new Promise(r=>setTimeout(r,150))}} if(!ready)throw new Error('gateway_start_timeout');",
-    'const samples=[];const warmups=5;const measurements=20;',
-    "for(let i=0;i<warmups+measurements;i++){const started=process.hrtime.bigint();const session='agent:main:p0-gateway-" + nonce + "-'+i;const args=[cli,'agent','--agent','main','--session-key',session,'--model','openai/gpt-6.1-terra','--thinking','low','--timeout','90','--json','--message',message];const child=spawn(process.execPath,args,{env,stdio:['ignore','pipe','ignore']});let data='';child.stdout.setEncoding('utf8');child.stdout.on('data',x=>{data+=x;if(data.length>1048576)child.kill('SIGTERM')});let agentTimer;const [code]=await Promise.race([once(child,'close'),new Promise((_,reject)=>{agentTimer=setTimeout(()=>{child.kill('SIGTERM');reject(new Error('agent_timeout'))},100000)})]).finally(()=>clearTimeout(agentTimer));if(code!==0)throw new Error('agent_failed');let envelope;try{envelope=JSON.parse(data)}catch{throw new Error('agent_result_invalid')}if(envelope?.status!=='ok')throw new Error('agent_result_invalid');const elapsedMs=Number(process.hrtime.bigint()-started)/1e6;const rawPayloads=Array.isArray(envelope?.result?.payloads)?envelope.result.payloads:Array.isArray(envelope?.payloads)?envelope.payloads:[];const visible=rawPayloads.filter(p=>p&&p.isError!==true&&p.isReasoning!==true&&typeof p.text==='string'&&p.text.trim());samples.push({sampleType:i<warmups?'warmup':'measurement',iteration:i<warmups?i:i-warmups,elapsedMs,agentStatus:envelope.status,payloadCount:rawPayloads.length,resultBytes:visible.reduce((n,p)=>n+Buffer.byteLength(p.text),0)})}",
+    `const samples=[];const warmups=${warmupIterations};const measurements=${measurementIterations};`,
+    "for(let i=0;i<warmups+measurements;i++){const started=process.hrtime.bigint();const session='agent:main:p0-gateway-" + nonce + "-'+i;const args=[cli,'agent','--agent','main','--session-key',session,'--model','openai/gpt-6.1-terra','--thinking','low','--timeout','90','--json','--message',message];const child=spawn(process.execPath,args,{env,stdio:['ignore','pipe','pipe']});let data='';let agentStderr='';child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');child.stdout.on('data',x=>{data+=x;if(data.length>1048576)child.kill('SIGTERM')});child.stderr.on('data',x=>{if(agentStderr.length<65536)agentStderr+=x.slice(0,65536-agentStderr.length)});let agentTimer;const [code]=await Promise.race([once(child,'close'),new Promise((_,reject)=>{agentTimer=setTimeout(()=>{child.kill('SIGTERM');reject(new Error('agent_timeout'))},100000)})]).finally(()=>clearTimeout(agentTimer));if(code!==0){process.stderr.write(agentStderr);throw new Error('agent_failed')}let envelope;try{envelope=JSON.parse(data)}catch{throw new Error('agent_result_invalid')}if(envelope?.status!=='ok')throw new Error('agent_result_invalid');const elapsedMs=Number(process.hrtime.bigint()-started)/1e6;const rawPayloads=Array.isArray(envelope?.result?.payloads)?envelope.result.payloads:Array.isArray(envelope?.payloads)?envelope.payloads:[];const visible=rawPayloads.filter(p=>p&&p.isError!==true&&p.isReasoning!==true&&typeof p.text==='string'&&p.text.trim());samples.push({sampleType:i<warmups?'warmup':'measurement',iteration:i<warmups?i:i-warmups,elapsedMs,agentStatus:envelope.status,payloadCount:rawPayloads.length,resultBytes:visible.reduce((n,p)=>n+Buffer.byteLength(p.text),0)})}",
     "process.stdout.write(JSON.stringify({status:'probe_ok',warmupIterations:warmups,measurementIterations:measurements,samples})+String.fromCharCode(10));",
     "} catch(e){process.stdout.write(JSON.stringify({status:'probe_failed',category:/^[a-z_]{1,80}$/.test(e.message)?e.message:'probe_failed'})+String.fromCharCode(10));process.exitCode=1;} finally {await stop()}"
   ].join('\n') + '\n';
   const sourceFd = openSync(driverPath, 'wx', 0o600);
   try { writeSync(sourceFd, driverSource); } finally { closeSync(sourceFd); }
   const nodeBin = process.execPath;
-  let sandbox = { code: null, signal: null, output: '' };
+  let sandbox = { code: null, signal: null, output: '', stderr: '' };
   try {
     sandbox = await run('sandbox-exec', ['-p', sandboxProfile, nodeBin, driverPath], baseEnv, 1200000);
   } catch (error) {
     runnerFailureCategory = error instanceof Error && error.message === 'process_timeout'
       ? 'sandbox_process_timeout' : 'sandbox_runner_failed';
+  }
+  if (sandbox.stderr) {
+    const diagnosticFd = openSync(diagnosticPath, 'wx', 0o600);
+    try { writeSync(diagnosticFd, sandbox.stderr); } finally { closeSync(diagnosticFd); }
   }
   let childSummary;
   try { childSummary = JSON.parse(sandbox.output.trim().split(/\r?\n/u).at(-1)); } catch { childSummary = undefined; }
@@ -247,7 +267,7 @@ try {
   const measuredSamples = gatewaySamples.filter(sample => sample.sampleType === 'measurement');
   const modelWaitRows = gatewayTraceRows.filter(event => event.name === 'model.wait');
   const traceIdsInOrder = [...new Set(modelWaitRows.map(event => event.traceId))];
-  const measuredTraceIds = traceIdsInOrder.slice(5, 25);
+  const measuredTraceIds = traceIdsInOrder.slice(warmupIterations, totalIterations);
   const measuredTraceIdSet = new Set(measuredTraceIds);
   const traceRowsById = new Map();
   for (const event of gatewayTraceRows) {
@@ -255,14 +275,14 @@ try {
     rows.push(event);
     traceRowsById.set(event.traceId, rows);
   }
-  const requestGroups = Array.from({ length: 25 }, (_, index) =>
+  const requestGroups = Array.from({ length: totalIterations }, (_, index) =>
     modelRequests.slice(index * requestsPerAgent, (index + 1) * requestsPerAgent));
   const upstreamBySample = requestGroups.map(group => {
     const durations = group.map(request => modelResponses.get(request.requestId)?.upstreamDurationMs);
     return group.length === requestsPerAgent && durations.every(Number.isFinite)
       ? durations.reduce((total, duration) => total + duration, 0) : null;
   });
-  const measuredRequests = requestGroups.slice(5).flat();
+  const measuredRequests = requestGroups.slice(warmupIterations).flat();
   const measuredUpstreamPerCall = measuredRequests
     .map(request => modelResponses.get(request.requestId)?.upstreamDurationMs).filter(Number.isFinite);
   const measuredModelWaitRows = modelWaitRows.filter(event => measuredTraceIdSet.has(event.traceId));
@@ -289,24 +309,24 @@ try {
   const measuredPairedSamples = pairedSamples.filter(sample => sample.sampleType === 'measurement');
   const outsideUpstreamDurations = measuredPairedSamples.map(sample => sample.outsideUpstreamElapsedMs);
   const requiredMediaStages = ['tool.execution', 'amadeus.tool_handler', 'media.organize.scan', 'media.adapter.scan'];
-  const mediaTraceValid = !mediaScanFixtureMode || (traceIdsInOrder.length === 25
-    && requiredMediaStages.every(name => gatewayTraceRows.filter(event => event.name === name).length === 25)
+  const mediaTraceValid = !mediaScanFixtureMode || (traceIdsInOrder.length === totalIterations
+    && requiredMediaStages.every(name => gatewayTraceRows.filter(event => event.name === name).length === totalIterations)
     && traceIdsInOrder.every(traceId => requiredMediaStages.every(name =>
       (traceRowsById.get(traceId) ?? []).filter(event => event.name === name).length === 1))
     && mediaFixtureEvidence?.valid === true);
-  const traceCorrelationValid = traceIdsInOrder.length === 25
+  const traceCorrelationValid = traceIdsInOrder.length === totalIterations
     && modelWaitRows.length === expectedModelRequestCount
     && modelWaitRows.every(event => event.attributes?.traceCorrelation === 'correlated')
-    && (mediaScanFixtureMode || (gatewayTraceRows.length === 25
+    && (mediaScanFixtureMode || (gatewayTraceRows.length === totalIterations
       && gatewayTraceRows.every(event => event.attributes?.traceCorrelation === 'correlated')))
     && mediaTraceValid;
-  const finiteMeasurements = values => values.length === 20
+  const finiteMeasurements = values => values.length === measurementIterations
     && values.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
   const pairedMeasurementsValid = finiteMeasurements(measuredSamples.map(sample => sample.elapsedMs))
     && finiteMeasurements(measuredPairedSamples.map(sample => sample.upstreamModelRoundTripMs))
-    && measuredModelWaitRows.length === 20 * requestsPerAgent
+    && measuredModelWaitRows.length === measurementIterations * requestsPerAgent
     && measuredModelWaitRows.every(event => Number.isFinite(event.durationMs) && event.durationMs >= 0)
-    && outsideUpstreamDurations.length === 20
+    && outsideUpstreamDurations.length === measurementIterations
     && outsideUpstreamDurations.every(value => Number.isFinite(value) && value >= 0);
   const percentile = (sorted, fraction) => sorted.length
     ? sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)] : null;
@@ -327,7 +347,7 @@ try {
     const middle = Math.floor(sorted.length / 2);
     return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
   };
-  const upstreamShareMedian = measuredSamples.length === 20 && pairedMeasurementsValid
+  const upstreamShareMedian = measuredSamples.length === measurementIterations && pairedMeasurementsValid
     ? median(measuredPairedSamples.map(sample =>
       sample.upstreamModelRoundTripMs / sample.gatewayAgentCliElapsedMs * 100)) : null;
   const measuredStageRows = gatewayTraceRows.filter(event => measuredTraceIdSet.has(event.traceId));
@@ -340,10 +360,12 @@ try {
     }));
   const measurementSummary = {
     sampleCount: measuredSamples.length,
-    errorCount: Math.max(0, 20 - measuredSamples.length),
-    errorRate: Math.max(0, 20 - measuredSamples.length) / 20,
+    errorCount: Math.max(0, measurementIterations - measuredSamples.length),
+    errorRate: Math.max(0, measurementIterations - measuredSamples.length) / measurementIterations,
     percentileMethod: 'nearest rank',
-    p99Stability: 'unstable at n=20; p99 is the maximum observation',
+    p99Stability: measurementIterations < 100
+      ? `unstable at n=${measurementIterations}; p99 is the maximum observation`
+      : 'nearest-rank p99',
     gatewayAgentCliElapsedMs: distribution(measuredSamples.map(sample => sample.elapsedMs)),
     upstreamModelRoundTripMs: distribution(measuredPairedSamples
       .map(sample => sample.upstreamModelRoundTripMs).filter(Number.isFinite)),
@@ -367,11 +389,12 @@ try {
       ? 'dirty' : 'clean',
     openClawConfigSha256: createHash('sha256').update(readFileSync(configPath)).digest('hex'),
   };
-  const complete = agentStatus === 'probe_ok' && gatewaySamples.length === 25 && auditValid
+  const validationPassed = agentStatus === 'probe_ok' && gatewaySamples.length === totalIterations && auditValid
     && traceCorrelationValid && pairedMeasurementsValid && sandbox.code === 0;
+  const complete = validationPassed && warmupIterations === 5 && measurementIterations === 20;
   const summary = {
     schema: 'amadeus-performance-fixed-model-gateway-baseline/v1',
-    status: complete ? 'verified' : 'failed',
+    status: complete ? 'verified' : validationPassed ? 'probe_passed' : 'failed',
     gateway: gatewayStatus,
     agent: agentStatus,
     capturedAt: new Date().toISOString(),
@@ -382,8 +405,8 @@ try {
       fixtureId: mediaScanFixtureMode
         ? 'openclaw-2026.9.4-amadeus-media-scan-loopback-fixture-v1'
         : 'openclaw-2026.9.4-gateway-agent-synthetic-v1',
-      warmupIterations: 5,
-      measurementIterations: 20,
+      warmupIterations,
+      measurementIterations,
       concurrency: 1,
       toolDefinitions: mediaScanFixtureMode ? 1 : 0,
       toolActions: mediaScanFixtureMode ? ['scan'] : [],
@@ -437,7 +460,7 @@ try {
   };
   privateJson(join(root, 'summary.json'), summary);
   process.stdout.write(JSON.stringify(summary) + '\n');
-  if (!complete) process.exitCode = 1;
+  if (!validationPassed) process.exitCode = 1;
 } finally {
   if (proxy) {
     try { await proxy.stopAndCollectEvidence(); } catch {}
