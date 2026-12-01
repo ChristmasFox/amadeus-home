@@ -55,6 +55,25 @@ this run, no messages were sent, and Gate was not inspected or started. P0
 remains active; see
 `docs/performance/baseline/fixed-model-nine-router-gateway-media-scan-fixture-2026-12-01.json`.
 
+A live Lab hook probe used a mode-0600 trace file in the container's temporary
+filesystem. The OpenClaw container was recreated once from the same image with
+a one-time Compose override; it returned healthy and WhatsApp remained linked,
+running and connected. No persistent Compose or model/persona configuration
+was changed, and no test message was sent. The capture at 2026-12-01 14:30 UTC
+contains 14 spans across two trace groups: one correlated group has context,
+model-hook and agent-end events; seven tool spans are in a separate untraced
+group. The timestamp coincides with a scheduled automation minute, but the
+trace has no ingress span, so its origin is unconfirmed and its model timings
+are excluded from performance distributions. The Amadeus service context did
+not include the optional `internalDiagnostics` capability; queue wait,
+assembled context, dispatch and transport delivery were unavailable. See
+`docs/performance/baseline/lab-live-hook-probe-2026-12-01.json`. The next
+trace path should use OpenClaw's supported diagnostics exporter rather than
+assuming that a private Amadeus plugin receives trusted internal events. The
+temporary sample window is still open while awaiting the next ordinary Lab
+message; after a sample is collected it will be turned off and the original
+Compose definition restored.
+
 ## 2026-10-17 — Gate-Local autonomous deployment and R5 canary
 
 Gate-Local repo-wide standing authorization and guarded candidate rollout are
