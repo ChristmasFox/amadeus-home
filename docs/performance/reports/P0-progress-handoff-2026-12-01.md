@@ -10,19 +10,16 @@ Branch: `codex/amadeus-performance-p0`
 
 ## Summary
 
-P0 established reproducible, isolated fixed-model evidence, verified the
-official OpenClaw OTEL exporter, confirmed `media-organizer-adapter` provenance
-is absent from GitHub and local Docker, and measured the real `/Volumes/Avalon`
-media storage mount and read-only scan I/O across macOS and the `nyannyan`
-OrbStack VirtioFS boundary. The synthetic Gateway and media-tool paths are
-measurable, and the source-only trace-correlation fix (`048d5ca1`) now has a
-dedicated unit test. A real Lab WhatsApp ingress-to-delivery trace and a real
-`media-organizer-adapter` HTTP/execution path are still missing, so P0 exit
-criteria are not met and P1 optimization must not start yet.
+P0 established reproducible, isolated fixed-model evidence and verified the
+official OpenClaw OTEL exporter. The synthetic Gateway and media-tool paths are
+measurable. A real Lab WhatsApp ingress-to-delivery trace and the real media
+adapter/filesystem path are still missing, so P0 exit criteria are not met and
+P1 optimization should not start yet.
 
-Per operator handoff instructions, Lab remains untouched and available on its
-current healthy candidate (no restart, no config edit, no WhatsApp messages),
-no-reply triage was skipped, and Gate remains stopped and untouched.
+Lab remains available on its current healthy candidate. Trace mode is off. The
+operator reported that Kurisu did not reply to one ordinary WhatsApp message;
+read-only checks could not determine why. Gate is stopped and has not been
+inspected or touched.
 
 ## P0 exit criteria
 
@@ -30,8 +27,8 @@ no-reply triage was skipped, and Gate remains stopped and untouched.
 | --- | --- | --- |
 | Fixed test-model contract is verifiable | Met for isolated profiles | Real 9Router requests and responses match `gpt-6.1-terra / low`; see the fixed-model baselines. |
 | Other model calls are zero | Met for measured isolated runs | Auxiliary calls and fallback were zero; process egress was constrained to the audit broker. This does not certify every live Lab path. |
-| Major request path can be decomposed | Partial | Isolated Gateway model and synthetic tool spans are available, and `048d5ca1` + its unit test verify run-scoped ingress and `toolCallId` correlation locally. Live Lab ingress, queue, context, dispatch, and delivery remain uncorrelated end to end. |
-| Baseline is reproducible | Partial | Fixed isolated scenarios have repeatable 5-warmup/20-sample runs, and `/Volumes/Avalon` read-only storage traversal is baselined on host and `nyannyan` VirtioFS (`media-storage-scan-readonly-2026-12-01.json`). The real `media-organizer-adapter` service and live Lab organizing path remain unmeasured. |
+| Major request path can be decomposed | Partial | Isolated Gateway model and synthetic tool spans are available. Lab ingress, queue, context, dispatch, and delivery are not correlated end to end. |
+| Baseline is reproducible | Partial | Fixed isolated scenarios have repeatable 5-warmup/20-sample runs. The real Lab organizing path and real adapter remain unmeasured. |
 
 The partial criteria keep P0 open.
 
@@ -65,30 +62,8 @@ The partial criteria keep P0 open.
 - Recorded the Kurisu no-reply incident in
   `docs/performance/reports/lab-kurisu-no-reply-triage-2026-12-01.md`. Lab
   Gateway and WhatsApp showed healthy/connected status, but no inbound or
-  outbound timestamp could be correlated to the reported message. Further
-  no-reply triage was explicitly skipped by the operator.
-- Completed GitHub and local provenance search for `media-organizer-adapter`:
-  listed all 14 `@ChristmasFox` repositories and searched code for
-  `media-organizer-adapter` and `8765` (0 matches), checked macOS and `nyannyan`
-  Docker images (no `media-organizer-adapter` image), checked
-  `/var/lib/casaos/apps` (no Compose directory), and inspected
-  `/DATA/AppData/media-organizer-adapter` (`manifests/` and `previews/` state
-  only) plus Operation Skuld backups (`media-organizer-adapter-state.tar.gz`
-  only). No source, Compose, or recoverable image exists in GitHub or on M204.
-- Verified real media storage mounts and ran a strictly read-only filesystem
-  scan baseline (`scripts/performance/scenarios/media-storage-scan-readonly.py`,
-  5 warmups + 20 formal samples, zero files opened/modified): `/Volumes/Avalon`
-  (`downloads/complete`: 8 dirs, 2 files; `media/{movies,music,photos,tv}`:
-  204 dirs, 5,072 files) is shared into `nyannyan` via OrbStack VirtioFS at
-  `/Volumes`. Host P50/P95: `0.084/0.087 ms` (`downloads_complete`) and
-  `7.404/7.566 ms` (`media_library`, cold first probe `822.658 ms`).
-  `nyannyan` VirtioFS P50/P95: `0.290/0.342 ms` (`downloads_complete`) and
-  `11.705/12.247 ms` (`media_library`, first warmup max `57.702 ms`).
-- Added a focused unit test in
-  `plugins/amadeus/tests/performance-observability.test.ts` verifying `048d5ca1`
-  (`message_received` run-scoped correlation and `after_tool_call` fallback via
-  `toolCallId` when `context` lacks `traceId`/`runId`), and prepared the
-  candidate validation plan below without touching Lab.
+  outbound timestamp could be correlated to the reported message. The cause
+  remains unknown. The trace-correlation fix affects observability only.
 
 ## Important artifacts
 
@@ -99,43 +74,32 @@ The partial criteria keep P0 open.
 - `docs/performance/baseline/fixed-model-nine-router-gateway-media-scan-fixture-2026-12-01.json`
 - `docs/performance/baseline/fixed-model-nine-router-gateway-media-scan-otel-2026-12-01.json`
 - `docs/performance/baseline/media-organize-fixture-2026-12-01.json`
-- `docs/performance/baseline/media-storage-scan-readonly-2026-12-01.json`
 - `docs/performance/baseline/lab-live-hook-probe-2026-12-01.json`
 
 The initial readiness report contains the detailed distributions, sample
 limitations, and sanitized measurements. Raw traces/logs were kept outside the
 repository; no message body was saved in the P0 artifacts.
 
-## Candidate validation plan for `048d5ca1` (pending operator authorization)
-
-1. Merge `codex/amadeus-performance-p0` (including `048d5ca1` and the unit test)
-   to `main` only when the operator authorizes a Lab candidate rollout.
-2. Let the standard `release-lab.sh` / `lab-auto-release` candidate pipeline
-   build and switch the Lab OpenClaw image with its normal health and WhatsApp
-   connectivity checks (do not use ad hoc restarts).
-3. During an operator-approved trace window, enable sampled trace mode via the
-   standard Compose override, capture one correlated request path (ingress ->
-   context -> tool -> agent -> delivery), then immediately remove the override
-   and restore the canonical Compose definition.
-
 ## Remaining work, in order
 
-1. ~~No-reply diagnosis~~ — Skipped per operator instruction.
-2. ~~GitHub/registry provenance search for `media-organizer-adapter`~~ — Done
-   (no source, Compose, or image found; only migrated state exists).
-3. ~~Real media storage mount and read-only I/O scan baseline~~ — Done
-   (`media-storage-scan-readonly-2026-12-01.json`). Decision needed from
-   operator on whether to rebuild/replace `media-organizer-adapter` or keep
-   it out of P0 scope.
-4. Execute the candidate validation plan above for `048d5ca1` once Lab
-   candidate deployment and a trace window are authorized.
+1. Continue read-only diagnosis of the no-reply event using session update
+   times and sanitized Gateway logs at the operator's message time. Distinguish
+   inbound acceptance, agent run, 9Router request, and WhatsApp send. Do not
+   infer the root cause from channel connectivity alone.
+2. Search the project's GitHub repositories or registry for a separately
+   maintained media-adapter source/image and its Compose definition. Record
+   provenance before considering recovery or runtime changes.
+3. Determine the real media storage mount and adapter I/O path. Keep the Lab
+   organizer usable and avoid touching media files during performance
+   measurement.
+4. Plan a safe candidate validation for the source-only trace-correlation fix
+   after the no-reply path is understood. Lab trace mode is currently off; do
+   not enable it through an ad hoc restart.
 5. Capture one correlated Lab request path with fixed model, ingress, queue,
    context, tool, agent-total, and delivery evidence. If a user-visible reply
    cannot be established, label delivery as unknown rather than successful.
-6. Re-run the isolated 9Router fixed-model baseline once
-   `AMADEUS_PERFORMANCE_UPSTREAM_API_KEY` is provided in the benchmark runner
-   environment, add real adapter measurements if `media-organizer-adapter` is
-   restored/replaced, and reassess all four P0 exit criteria before starting P1.
+6. Complete representative real-adapter/filesystem measurements and rerun
+   the fixed baseline. Reassess all four P0 exit criteria before starting P1.
 
 ## Handoff boundaries
 
