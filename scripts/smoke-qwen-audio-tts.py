@@ -15,21 +15,51 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, urlunparse
 from urllib.request import Request, urlopen
 
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps/qwen3-tts-service"))
-from kurisu_style import cloud_instruction, load_style
-
 SUPPORTED_TARGET_MODELS = (
     "qwen-audio-3.1-tts-flash",
     "qwen-audio-3.0-tts-flash",
 )
+SUPPORTED_EMOTIONS = frozenset(("default", "irritated", "embarrassed", "angry", "sarcastic", "soft", "sad"))
 TARGET_MODEL = SUPPORTED_TARGET_MODELS[1]
 DEFAULT_ENDPOINT = "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer"
+DEFAULT_STYLE_PATH = Path(__file__).resolve().parents[1] / "apps/qwen3-tts-service/kurisu_style.json"
 MAX_AUDIO = 12 * 1024 * 1024
 # The provider may inline audio as base64, which expands the binary payload.
 MAX_RESPONSE = (MAX_AUDIO * 4 + 2) // 3 + 64 * 1024
 CASES = (("default", "mp3", "短い確認です。"), ("angry", "mp3", "どうしてそんなことをするの。"),
          ("soft", "wav", "無理をしないで、少し休んで。"), ("embarrassed", "wav", "べ、別に心配しているわけじゃないわ。"))
+
+
+def validate_cloud_style(style: object) -> dict:
+    if not isinstance(style, dict):
+        raise RuntimeError("cloud_style_unavailable")
+    persona = style.get("cloudPersona")
+    emotions = style.get("emotions")
+    if not isinstance(persona, str) or not persona.strip() or len(persona) > 1500 or not isinstance(emotions, dict):
+        raise RuntimeError("cloud_style_unavailable")
+    for emotion in SUPPORTED_EMOTIONS:
+        entry = emotions.get(emotion)
+        instruction = entry.get("cloudInstruction") if isinstance(entry, dict) else entry
+        if not isinstance(instruction, str) or not instruction.strip() or len(instruction) > 1000:
+            raise RuntimeError("cloud_style_unavailable")
+    return style
+
+
+def load_cloud_style(path: str | Path = DEFAULT_STYLE_PATH) -> dict:
+    try:
+        style = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError("cloud_style_unavailable") from exc
+    return validate_cloud_style(style)
+
+
+def cloud_instruction(style: dict, emotion: str) -> str:
+    if emotion not in SUPPORTED_EMOTIONS:
+        raise RuntimeError("invalid_style")
+    validated = validate_cloud_style(style)
+    entry = validated["emotions"][emotion]
+    instruction = entry.get("cloudInstruction") if isinstance(entry, dict) else entry
+    return f"{validated['cloudPersona'].strip()}{instruction.strip()}"
 
 
 def protected_read(path: str | Path, name: str, minimum: int = 1, maximum: int = 4096) -> str:
@@ -144,6 +174,7 @@ def main() -> None:
     args = parser.parse_args()
     endpoint = endpoint_ok(args.endpoint)
     validate_target_model(args.target_model)
+    style = load_cloud_style()
     if not args.apply:
         print("MODE=dry-run; no cloud synthesis, audio download or evidence write")
         print("TARGET_MODEL=" + args.target_model)
@@ -153,7 +184,6 @@ def main() -> None:
         if not getattr(args, name): parser.error(f"--apply requires --{name.replace('_', '-')}")
     key = protected_read(args.api_key_file, "qwen_tts_api_key", minimum=20)
     voice = protected_read(args.voice_id_file, "qwen_tts_voice_id", minimum=8, maximum=256)
-    style = load_style()
     rows = []
     for emotion, fmt, text in CASES:
         started = time.monotonic()

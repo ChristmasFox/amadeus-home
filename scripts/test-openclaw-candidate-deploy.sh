@@ -27,19 +27,19 @@ if scripts/deploy-openclaw.sh --dry-run --lineage-bridge >/dev/null 2>&1; then
 fi
 grep -Fxq 'DEPLOYMENT_PHASE=release' <<<"$release"
 grep -Fxq 'MODE=dry-run' <<<"$release"
-grep -Fxq 'DEPLOYMENT_PHASE=automatic-release' <<<"$scoped"
+grep -Fxq 'DEPLOYMENT_PHASE=formal-release' <<<"$scoped"
 grep -Fxq 'DEPLOYMENT_SCOPE=openclaw-only' <<<"$scoped"
 grep -Fxq 'BUILD_MODE=openclaw-only-scoped' <<<"$scoped"
 grep -Fxq 'DEPLOYMENT_SCOPE=openclaw-only' <<<"$automation"
 python3 - <<'PY'
 from pathlib import Path
 s=Path('scripts/deploy-openclaw.sh').read_text()
-assert 'if ((CANDIDATE && OPENCLAW_ONLY == 0)); then assert_candidate_version_unchanged; else assert_release_version_advanced; fi' in s
-assert "Lab candidate deployment is retired" in s
+assert 'if ((CANDIDATE)); then assert_candidate_version_unchanged; else assert_release_version_advanced; fi' in s
+assert "Lab candidate apply is OpenClaw-only; full Lab candidate is not used." in s
 assert "Direct Lab runtime apply is retired" in s
-assert "--auto-release is the single OpenClaw-only Lab main release mode." in s
+assert "--auto-release is the formal OpenClaw-only Lab release mode." in s
 assert "build_images_and_preflight" in s
-assert "if ((BUILD_ONLY || AUTO_RELEASE == 0)); then" in s
+assert "if ((BUILD_ONLY || (AUTO_RELEASE == 0 && CANDIDATE == 0))); then" in s
 assert "--build-only --openclaw-only requires --build-openclaw" in s
 assert "OpenClaw-only apply requires a prebuilt --image and --no-build." in s
 assert "docker compose up -d --no-build --no-deps openclaw" in s
@@ -56,7 +56,7 @@ assert "ACCEPTANCE_KEY=\"amadeus-candidate-deploy:$CHECKPOINT_ID\"" in s
 assert "NOTIFICATION_SOURCE='amadeus-candidate-deploy'" in s
 assert "post_deploy_maintenance='skipped-candidate'" in s
 assert "OWNER_OUTBOX_SMOKE=%s" in s
-assert 'Single OpenClaw candidate runtime ready for real acceptance; not a release.' in s
+assert 'Lab candidate $AMADEUS_VERSION@$SOURCE_REVISION live-verified; formal tag deferred until Arthur approval.' in s
 assert 'checkpoint.mkdir(mode=0o700, parents=True)' in s
 assert "protected checkpoint directory is not mode 0700" in s
 assert "protected checkpoint manifest is not mode 0600" in s
