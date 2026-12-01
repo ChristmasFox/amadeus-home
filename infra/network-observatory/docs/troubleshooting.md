@@ -28,9 +28,20 @@ Every 60 seconds the sampler emits a bounded `route_sampler_summary` health/coun
 Example Loki queries:
 
 ```logql
-{device="immortalwrt"} | json | event="route_sampler_summary"
-{device="immortalwrt"} | json | event="route_flow_observed" | client_id="gaming-pc"
+{device="immortalwrt"} |= "route_sampler_summary"
+  | regexp "(?P<payload>\\{.*)$"
+  | line_format "{{.payload}}"
+  | json
+  | event="route_sampler_summary"
+
+{device="immortalwrt"} |= "route_flow_observed"
+  | regexp "(?P<payload>\\{.*)$"
+  | line_format "{{.payload}}"
+  | json
+  | client_id="gaming-pc"
 ```
+
+The Syslog source leaves its RFC5424 prefix before the JSON payload, so applying `| json` to the whole stored line returns no parsed route fields. Extract the JSON suffix first as shown above. These queries were checked against live Loki data.
 
 Use structured events in Loki and derive dashboard counts there; there is no Prometheus service. Suggested signals are:
 
