@@ -7,21 +7,21 @@
 
 ## 当前证据
 
-操作员已澄清：Lab 正常运行，只有 Gate 停用。2026-12-01 只读核验 Lab 容器 `openclaw` 为 `running healthy`，重启计数为 0，镜像标记为 `local/openclaw-amadeus:git-fa9713d69fb6-20261201075622`。之后的固定模型验证只在本机临时 profile 中经 9Router 运行，没有发送 Lab 应用消息、改 Lab 配置、重启或部署；复核时 Lab 仍为 `running healthy`、重启计数为 0。Gate 保持停用且未检查或启动。当前性能钩子尚未进入 Lab 镜像。
+操作员已澄清：Lab 正常运行，只有 Gate 停用。P0 源码已沿仓库 main 候选路径部署：Lab OpenClaw 1.17.4 运行镜像 `local/openclaw-amadeus:git-45671b68bc9b-20261201124656`，容器 healthy，WhatsApp linked/running/connected，Amadeus 插件注册通过。保护点为 `/DATA/AppData/openclaw/data/deploy-recovery/amadeus-openclaw-20261201124656`，前一镜像为 `local/openclaw-amadeus:git-fa9713d69fb6-20261201075622`。性能 Trace 环境变量未启用；Lab 模型和 persona 配置未改。Gate 保持停用且未检查或启动。
 
 操作员同意继续受控验收，要求不影响 Lab 使用，并允许必要时重启。固定模型 `openclaw-agent-exec` 在临时 HOME/工作区运行，合成输入为 `Reply with the single word OK.`，不注册工具。首次按 30 秒 CLI 超时采集 5 次预热和 20 次正式样本时，有 3 次没有配对上游响应证据（1 次预热、2 次正式），严格模型锁使整批失败并作废。将**隔离 runner**超时提高到 90 秒后，第二批 5 次预热和 20 次正式样本全部完成：25/25 请求与响应配对，实际模型 `gpt-6.1-terra / low`、9Router alias `cx/gpt-6.1-terra` 均匹配，辅助模型调用 0、fallback 0，manifest 与 child summary 对账通过。
 
 20 次正式样本中，单次 `agent exec` 总耗时 min/P50/P95/P99/max 为 7,337.611/8,140.077/16,978.357/31,654.785/31,654.785 ms；broker 上游往返为 5,575.369/6,677.511/15,722.756/30,393.280/30,393.280 ms。逐样本相减后的上游外耗时 P50/P95 为 1,286.706/2,062.197 ms；上游等待占逐样本比例的中位数约 83.36%。这是 `agent exec` 冷进程、无工具、无 channel 的隔离场景；上游外耗时包含 CLI 启动和响应处理，不等同完整的非模型业务耗时。P99 在 n=20 时等于最大值，标记不稳定。早先的直接 9Router 探针约 8.33 秒返回，不纳入正式分布。密钥未显示或写入文件，也未使用官方 OpenAI 直连凭据。机器可读结果见 `baseline/fixed-model-nine-router-agent-exec-2026-12-01.json`。
 
-本地 OpenClaw 2026.9.4 文档 `plugins/amadeus/node_modules/openclaw/docs/gateway/config-extensions.md` 说明插件代码变化需要 Gateway restart。性能包、插件和 runner 的 focused build/tests 已通过；最近一次 `pnpm test:performance` 为 41 项全通过。Lab 当前仍 healthy，性能钩子尚未进入运行镜像。工作树仍在未提交的 P0 功能分支；Lab Gateway trace 仍需按仓库 main 候选发布路径启用短时 instrumentation。到目前为止没有部署、重启或修改 Lab 配置。
+本地 OpenClaw 2026.9.4 文档 `plugins/amadeus/node_modules/openclaw/docs/gateway/config-extensions.md` 说明插件代码变化需要 Gateway restart。性能包、插件和 runner 的 focused build/tests 已通过；`pnpm test:performance` 为 41 项全通过，候选完整 build/typecheck/回归及 live smoke 也通过。首个候选因漏建 `@agent/performance` 而在切换前失败；修复 `build:amadeus` 依赖顺序后，第二个候选成功。候选切换按授权重启了 Lab Gateway；追踪默认关闭，没有采集生产会话。候选验收通过正常发布 smoke，使用现有 `nine_router/arthur-combo`，不计入固定模型基线。标准发布脚本发送 owner notification；Gateway 启动还执行了积压的 2026-11-30 PUBG daily review 并标记为 `sent`。没有向真实 WhatsApp 收件人发送测试消息，也没有触碰 Gate。
 
 只读检查 Lab 配置得到 OpenClaw `2026.9.4`，默认入口为 `nine_router/arthur-combo`，默认 `thinkingDefault` 为 `low`，OpenClaw 显式 fallback 数量为 0，heartbeat 周期为 `0m`，没有 agent 级模型覆盖。9Router combo 内部解析到的模型、实际出站推理参数和 fallback 行为仍未知。该维护者实例配置不是 P0 固定模型 profile，不能用于证明 `gpt-6.1-terra / low`。
 
 进一步的白名单配置盘点发现，Lab 的 `agents.defaults.compaction.model` 指向 `nine_router/Qwen/qwen-plus`；`compaction.enabled` 未显式设置，而 OpenClaw 2026.9.4 schema 默认启用自动 compaction。`memory.search` 指定 `openai-compatible` provider 和 `Qwen/qwen3.7-text-embedding-flash`，`memory-core` 插件当前启用；`memory.search.enabled` 未显式设置。OpenClaw 配置没有 `cron` 段，agent 列表为空，8 个插件入口均启用。因而当前 Lab 除主路由 combo 外还包含 compaction 与 embedding 辅助模型路径；禁止拿这份配置执行 P0 固定模型样本，也没有触发这些路径。
 
-Lab 配置没有显式 `diagnostics` 段；OpenClaw 2026.9.4 的配置 schema 与实现确认缺省为 diagnostics enabled。此设置只表明核心诊断没有被配置关闭；本工作树新增的 internal-diagnostics 订阅服务尚未进入运行镜像，因此当前仍没有 queue/context/delivery 阶段事件样本，也没有变更 Lab 配置。
+Lab 配置没有显式 `diagnostics` 段；OpenClaw 2026.9.4 的配置 schema 与实现确认缺省为 diagnostics enabled。候选镜像已包含 internal-diagnostics 订阅服务，但 Trace mode 关闭，因此仍没有 queue/context/delivery 的真实阶段样本。当前 Lab 默认主路由是 `nine_router/arthur-combo`，另有 Qwen compaction 与 embedding 路径；没有用这个组合配置执行固定模型性能样本，也没有改写模型配置。
 
-本分支新增了可复用的 Trace/Span、JSONL benchmark harness 和模型证据校验器；Lab 插件已接上 OpenClaw 原生阶段钩子。合成插件集成测试已验证脱敏、私有文件权限、发送结果计时和模型锁接线，但这不替代运行时验证。它们尚未构建进运行镜像或在独立 Lab 测试实例启用，因此没有真实 Lab 请求样本。仓库原有局部基准仍使用不同的输入、入口和输出格式，不能直接组成全域基线。
+新增了可复用的 Trace/Span、JSONL benchmark harness 和模型证据校验器；候选镜像已包含 Lab 插件阶段钩子与 internal-diagnostics service。合成插件集成测试验证了脱敏、私有文件权限、发送结果计时和模型锁接线；候选 live smoke 验证插件可注册，但没有开启 Trace，也没有真实 Gateway 阶段样本。仓库原有局部基准仍使用不同的输入、入口和输出格式，不能直接组成全域基线。
 
 已完成一个不依赖运行服务的 Lab 组件基线：对插件中的 resultBytes helper 使用固定 138,200 字符合成结果，5 次预热、100 次正式测量，错误 0/100；P50 0.131542 ms、P95 0.188459 ms、P99 0.285292 ms。CPU、RSS、heap 与 GC 数值见同目录 machine-readable 结果。Event Loop Lag 只有 1 个观测点，标记为无效。该结果只证明这个序列化辅助函数的局部成本，不用于推断完整交互瓶颈。
 
@@ -33,7 +33,7 @@ Lab 的 OpenClaw 2026.9.4 插件钩子提供 trace context、模型时长/TTFB/�
 
 固定模型 loopback egress broker 和 sandbox runner 已加入。固定模型命令通过父进程 broker 向单一 upstream 转发，子进程树只能连接该 loopback TCP 端口；其他 loopback 端口、bind、入站、Unix socket 与 Mach lookup 都被拒绝，子进程继承策略。broker 在场景看到响应前核验响应 model，并记录脱敏请求/响应证据；runner 按预热和正式样本核对精确模型请求预算，父进程复核证据和 child summary。合成 fake upstream 测试验证配置、隔离与多样本审计；真实 9Router 运行补充了 25 条固定模型请求/响应及上游耗时证据。真实样本来自临时 profile，不加载 Lab 配置、会话或凭据。
 
-该 OpenClaw `agent exec` 固定 profile 运行产生空的插件 hook trace 文件：在这个 headless embedded execution 路径中，没有观察到注册的 agent 阶段钩子事件。插件的 callback、脱敏与 `untraced` 行为由独立合成 hook 测试覆盖，但这不证明 Gateway/Lab 实例会发出阶段事件。固定模型请求只发生在临时 profile；Lab 当前容器 healthy，Gate 按操作员确认停用。Lab runtime hook 验证仍未完成。
+该 OpenClaw `agent exec` 固定 profile 运行产生空的插件 hook trace 文件：在这个 headless embedded execution 路径中，没有观察到注册的 agent 阶段钩子事件。插件的 callback、脱敏与 `untraced` 行为由独立合成 hook 测试覆盖。候选版 Gateway 已注册 Amadeus 插件，但 Trace mode 关闭，尚未证明实际 Gateway 会产生可关联阶段事件。固定模型请求仍只发生在隔离 profile；Lab 当前容器 healthy，Gate 按操作员确认停用。Lab runtime trace 验证仍未完成。
 
 新增媒体整理宿主编排 fixture：以确定性 in-process adapter 与 notifier 覆盖 `scan → preview → execute → owner notification`，在工程 profile、网络禁用、并发 1 下运行 20 次 warmup 和 1,000 次正式样本，错误 0。端到端宿主编排 P50/P95/P99 为 0.014458/0.026625/0.037667 ms；scan、preview、execute 以及通知各 stage 的测量值见 `baseline/media-organize-fixture-2026-12-01.json`。另用模拟 OpenClaw 工具注册与钩子验证媒体阶段写入同一 trace、挂在工具父 span 下，并以哈希执行 ID 与 `tool.execution` 关联。该注册测试不代表 Lab 运行时验证。fixture 只测 Amadeus 编排与 trace 开销；没有调用真实 adapter、扫描或移动文件、发送通知，也没有测量网络与磁盘 I/O，所以这些微秒级结果不能代表用户实际整理耗时。Event Loop Lag 仅有 4 个采样点，标记无效。
 
@@ -51,4 +51,4 @@ Lab 的 OpenClaw 2026.9.4 插件钩子提供 trace context、模型时长/TTFB/�
 
 ## 本阶段结论
 
-这是一份局部组件基线与测量缺口记录，不是完整性能基线报告，也不声称 P0 已通过。固定模型合同、进程 egress 审计及隔离 `agent exec` 的模型等待分解已通过 20 个正式样本验证；媒体整理目前仍只有宿主编排 fixture，实际 adapter、磁盘 I/O 和 owner notification 没有样本。下一步需要取得 Lab Gateway ingress/queue/context/tool/delivery 的可关联 trace，并补充整理链路的真实 adapter/I/O 测量，才能完整排序非模型瓶颈。Lab 运行时 instrumentation 尚未发布；任何发布都必须沿仓库 main 候选路径，并维持 Lab 正常使用、Gate 不动。
+这是一份局部组件基线与测量缺口记录，不是完整性能基线报告，也不声称 P0 已通过。固定模型合同、进程 egress 审计及隔离 `agent exec` 的模型等待分解已通过 20 个正式样本验证；Trace/Span 代码已随可回滚候选进入 Lab，但默认关闭。媒体整理目前仍只有宿主编排 fixture，实际 adapter、磁盘 I/O 和 owner notification 没有样本。下一步需要建立不触发 Lab combo、compaction、embedding 等辅助路由的 Gateway 固定模型测试隔离，然后取得可关联 ingress/queue/context/tool/delivery trace；同时需补充整理链路的真实 adapter/I/O 测量，才能完整排序非模型瓶颈。当前候选只证明构建、插件注册、健康与 WhatsApp 连通性，不能替代这些性能证据。
