@@ -1,0 +1,76 @@
+{
+  "schema": "amadeus-performance-lab-live-hook-probe/v1",
+  "capturedAt": "2026-12-01T14:30:15.521Z",
+  "observationWindow": {
+    "firstEventAt": "2026-12-01T14:30:00.316Z",
+    "lastEventAt": "2026-12-01T14:30:15.521Z",
+    "spanCount": 14,
+    "traceGroupCount": 2,
+    "requestOriginConfirmed": false,
+    "coincidesWithScheduledAutomationMinute": true
+  },
+  "runtime": {
+    "openClawVersion": "2026.9.4",
+    "image": "local/openclaw-amadeus:git-45671b68bc9b-20261201124656",
+    "traceMode": "sampled",
+    "sampleRate": 1,
+    "temporaryComposeOverride": true,
+    "persistentComposeChanged": false,
+    "traceFileMode": "0600",
+    "traceFileLocation": "Lab container temporary filesystem"
+  },
+  "spanCounts": {
+    "context.preparation": 1,
+    "model.wait": 4,
+    "model.effective_config": 1,
+    "agent.total": 1,
+    "tool.execution": 7
+  },
+  "traceGroups": [
+    {
+      "correlation": "correlated",
+      "spanCount": 7,
+      "spanCounts": {
+        "context.preparation": 1,
+        "model.wait": 4,
+        "model.effective_config": 1,
+        "agent.total": 1
+      }
+    },
+    {
+      "correlation": "untraced",
+      "spanCount": 7,
+      "spanCounts": {
+        "tool.execution": 7
+      }
+    }
+  ],
+  "internalDiagnostics": {
+    "capabilityProvidedToAmadeusService": false,
+    "serviceWarning": "performance trace diagnostic stream unavailable"
+  },
+  "missingStages": [
+    "message.received_hook",
+    "queue.wait",
+    "context.assembled",
+    "message.dispatch",
+    "delivery.transport_send"
+  ],
+  "performanceBaselineEligible": false,
+  "eligibilityReason": "This was a passive live Lab hook probe, not a fixed-model benchmark or a controlled channel request. Model durations are intentionally excluded.",
+  "labImpact": {
+    "containerRecreatedOnce": true,
+    "containerHealthyAfterRecreation": true,
+    "whatsappLinkedRunningConnectedAfterRecreation": true,
+    "modelConfigChanged": false,
+    "personaChanged": false,
+    "testMessageSent": false,
+    "persistentComposeChanged": false,
+    "gateInspectedOrStarted": false
+  },
+  "privacy": {
+    "chatContentRecorded": false,
+    "traceAndSpanIdsCommitted": false,
+    "rawTraceRetainedInRepository": false
+  }
+}
