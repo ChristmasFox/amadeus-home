@@ -4,11 +4,19 @@ Date: 2026-10-17 (Asia/Shanghai).
 
 ## 2026-12-01 — P0 handoff snapshot
 
-P0 is paused and incomplete. The current evidence, exit-criteria assessment,
-operational boundaries, and ordered handoff steps are recorded in
-`docs/performance/reports/P0-progress-handoff-2026-12-01.md`. Resume from the
-current `codex/amadeus-performance-p0` branch. Preserve Lab availability; Gate
-is stopped and must remain untouched.
+P0 remains in progress on `codex/amadeus-performance-p0`. Continuation work
+verified `media-organizer-adapter` has no GitHub repository, Compose definition,
+or local Docker image under `@ChristmasFox` or `nyannyan` (only migrated state
+at `/DATA/AppData/media-organizer-adapter/{manifests,previews}` and Skuld state
+tarballs exist); mapped the real storage mount (`/Volumes/Avalon/downloads/complete`
+and `/Volumes/Avalon/media/{movies,music,photos,tv}` shared into `nyannyan` via
+OrbStack VirtioFS); recorded a strictly read-only 5-warmup/20-sample scan
+baseline (`docs/performance/baseline/media-storage-scan-readonly-2026-12-01.json`);
+and added a focused unit test in `plugins/amadeus/tests/performance-observability.test.ts`
+covering `048d5ca1` run-scoped ingress and `toolCallId` correlation. Lab was not
+restarted, reconfigured, or messaged; Gate remained stopped and untouched;
+`AMADEUS_PERFORMANCE_UPSTREAM_API_KEY` was unset so no new 9Router run was
+executed. See `docs/performance/reports/P0-progress-handoff-2026-12-01.md`.
 
 ## 2026-12-01 — Amadeus-Home performance P0
 

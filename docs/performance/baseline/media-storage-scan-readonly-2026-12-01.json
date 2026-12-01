@@ -1,0 +1,98 @@
+{
+  "schema": "amadeus-performance-baseline/v1",
+  "capturedOn": "2026-12-01",
+  "profile": "engineering",
+  "scenario": "media.storage.readonly_scan",
+  "source": {
+    "branch": "codex/amadeus-performance-p0",
+    "baseGitSha": "775d28da5787729335c3e08f605d581687924aa4"
+  },
+  "storage": {
+    "hostVolume": "/Volumes/Avalon",
+    "vmMount": "/Volumes (OrbStack VirtioFS mac share in nyannyan)",
+    "downloadsPath": "/Volumes/Avalon/downloads/complete",
+    "mediaPath": "/Volumes/Avalon/media",
+    "mediaSubdirectories": ["movies", "music", "photos", "tv"],
+    "sentinelPresent": true
+  },
+  "runners": [
+    {
+      "runner": "darwin-host",
+      "platform": "darwin",
+      "machine": "arm64",
+      "python": "3.11.16",
+      "coldFirstPassProbeMs": {
+        "downloads_complete": 3.217,
+        "media_library": 822.658
+      },
+      "results": [
+        {
+          "target": "downloads_complete",
+          "dirCount": 8,
+          "fileCount": 2,
+          "warmups": 5,
+          "measurements": 20,
+          "errors": 0,
+          "errorRate": 0.0,
+          "warmupMs": { "min": 0.086, "p50": 0.088, "p95": 0.168, "p99": 0.168, "max": 0.168 },
+          "durationMs": { "min": 0.084, "p50": 0.084, "p95": 0.087, "p99": 0.088, "max": 0.088 }
+        },
+        {
+          "target": "media_library",
+          "dirCount": 204,
+          "fileCount": 5072,
+          "warmups": 5,
+          "measurements": 20,
+          "errors": 0,
+          "errorRate": 0.0,
+          "warmupMs": { "min": 7.514, "p50": 7.672, "p95": 10.256, "p99": 10.256, "max": 10.256 },
+          "durationMs": { "min": 7.355, "p50": 7.404, "p95": 7.566, "p99": 8.421, "max": 8.421 }
+        }
+      ]
+    },
+    {
+      "runner": "orbstack-nyannyan-virtiofs",
+      "platform": "linux",
+      "machine": "aarch64",
+      "python": "3.12.3",
+      "results": [
+        {
+          "target": "downloads_complete",
+          "dirCount": 8,
+          "fileCount": 2,
+          "warmups": 5,
+          "measurements": 20,
+          "errors": 0,
+          "errorRate": 0.0,
+          "warmupMs": { "min": 0.291, "p50": 0.304, "p95": 0.563, "p99": 0.563, "max": 0.563 },
+          "durationMs": { "min": 0.282, "p50": 0.29, "p95": 0.342, "p99": 0.381, "max": 0.381 }
+        },
+        {
+          "target": "media_library",
+          "dirCount": 204,
+          "fileCount": 5072,
+          "warmups": 5,
+          "measurements": 20,
+          "errors": 0,
+          "errorRate": 0.0,
+          "warmupMs": { "min": 11.692, "p50": 12.216, "p95": 57.702, "p99": 57.702, "max": 57.702 },
+          "durationMs": { "min": 11.468, "p50": 11.705, "p95": 12.247, "p99": 12.425, "max": 12.425 }
+        }
+      ]
+    }
+  ],
+  "reproduction": {
+    "hostCommand": "python3 scripts/performance/scenarios/media-storage-scan-readonly.py --label darwin-host --warmups 5 --measurements 20",
+    "vmCommand": "orb -m nyannyan python3 /Users/nyannyan/amadeus-home-codex/scripts/performance/scenarios/media-storage-scan-readonly.py --label orbstack-nyannyan-virtiofs --warmups 5 --measurements 20"
+  },
+  "scope": {
+    "measured": "Read-only os.scandir/lstat metadata traversal of /Volumes/Avalon/downloads/complete and /Volumes/Avalon/media on macOS host and inside the OrbStack nyannyan VM over VirtioFS.",
+    "notMeasured": [
+      "media-organizer-adapter HTTP service (container, image, and Compose absent)",
+      "filename parsing, metadata matching, or preview generation",
+      "file moves, hardlinks, or post-move verification writes",
+      "Lab or Gate runtime behavior"
+    ],
+    "notes": "P99 at n=20 equals max and is marked unstable. Zero files were opened, read, modified, or moved; no filenames or paths were saved."
+  }
+}
