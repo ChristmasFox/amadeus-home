@@ -8,7 +8,7 @@ The runtime target is the `nyannyan` OrbStack machine. The source of truth is th
 2. Copy the project source to the runtime directory.
 3. Validate Compose with the runtime environment file.
 4. Build the local collector image and start the candidate.
-5. Confirm Loki, Alloy, Grafana and collector are healthy; Grafana and ingest ports remain loopback-bound.
+5. Confirm Loki, Alloy, Grafana and collector are healthy. Grafana, Alloy and collector host ports remain loopback-bound; optional LAN access is provided by the host-side forwarder in `host/install-grafana-lan-forwarder.sh`.
 6. Install the host source-filtering relay only after the Compose services are healthy.
 
 Use the existing `scripts/prepare-candidate.sh`, `scripts/deploy-candidate.sh` and `host/install-relay.sh` workflows. Bind addresses are supplied through local environment variables; do not add them or generated secrets to Git.

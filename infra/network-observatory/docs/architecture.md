@@ -19,7 +19,7 @@ The M204 host relay checks the router source before forwarding to loopback-only 
 ## Isolation
 
 - ANO runs as an independent Compose project on `nyannyan`.
-- Grafana is authenticated and loopback-bound. Loki has no published host port.
+- Grafana requires authentication and remains loopback-bound in OrbStack. An optional macOS TCP forwarder can bind only the M204 LAN address and pass TLS through to Grafana. Loki has no published host port.
 - Alloy and the collector use loopback-only host ports behind the source-filtering relay.
 - ANO does not join Lab or Gate networks and is not required for routing or DNS.
 - Archive writes require the Avalon identity marker; a missing or mismatched marker fails closed.

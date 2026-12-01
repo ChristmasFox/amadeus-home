@@ -9,7 +9,7 @@ docker compose --env-file /DATA/AppData/network-observatory/runtime.env \
   -f /var/lib/casaos/apps/network-observatory/compose.yaml ps
 ```
 
-Check collector `/healthz` from its container and Grafana `/api/health` on the M204 loopback endpoint. Check the host relay LaunchAgent status and its bounded logs if router traffic is not reaching Alloy or the collector.
+Check collector `/healthz` from its container and Grafana `/api/health` at `https://127.0.0.1:3000`. If LAN access is enabled, also check the `com.amadeus.network-observatory-grafana-lan` LaunchAgent and request the same endpoint at the M204 LAN address. Check the existing host relay LaunchAgent status and its bounded logs if router traffic is not reaching Alloy or the collector.
 
 ## Log search
 
