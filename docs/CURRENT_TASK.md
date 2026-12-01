@@ -94,6 +94,16 @@ evidence does not confirm the cause. The canonical Compose definition was
 restored immediately. Lab is healthy, WhatsApp is linked/running/connected,
 and trace mode is off; no message content was stored in P0 artifacts.
 
+A read-only Lab config query confirmed
+`channels.whatsapp.pluginHooks.messageReceived=true`, so the privacy default
+was not the reason this capture was empty. The OpenClaw SDK documents `runId`
+on inbound and agent hooks, but the deployed Amadeus `message_received`
+handler required a native `traceId`; it could therefore discard ingress even
+when the hook fired. The P0 branch now hashes the run ID for ingress correlation
+and resolves `after_tool_call` through its existing `toolCallId` trace link.
+Amadeus typecheck passes. This source fix is not deployed or live-verified;
+the running Lab image remains unchanged.
+
 ## 2026-10-17 — Gate-Local autonomous deployment and R5 canary
 
 Gate-Local repo-wide standing authorization and guarded candidate rollout are

@@ -354,12 +354,13 @@ export function registerPerformanceObservability(api: OpenClawPluginApi): Perfor
   });
 
   api.on('message_received', (event, context) => {
-    const traceId = traceIdOf(event, context);
+    const traceId = hookTraceIdOf(event, context);
     if (!traceId || !allow(traceId)) return;
     const now = performance.now();
     start(traceId, now).ingressStartedAt = now;
     emit({ traceId, trace: traceContextOf(event, context), spanKey: traceId + ':ingress',
-      name: 'message.received_hook', startAt: now, endAt: now, attributes: { phase: 'ingress' } });
+      name: 'message.received_hook', startAt: now, endAt: now,
+      attributes: { phase: 'ingress', traceCorrelation: hookTraceCorrelation(event, context) } });
   });
 
   api.on('before_prompt_build', (_event, context) => {
@@ -436,7 +437,8 @@ export function registerPerformanceObservability(api: OpenClawPluginApi): Perfor
   });
 
   api.on('after_tool_call', (event, context) => {
-    const traceId = hookTraceIdOf(event, context);
+    const toolTraceLink = event.toolCallId ? toolTraceLinks.get(event.toolCallId) : undefined;
+    const traceId = toolTraceLink?.traceId ?? hookTraceIdOf(event, context);
     if (!traceId || !allow(traceId) || !event.toolCallId) return;
     const now = performance.now();
     const key = toolStartKey(traceId, event.toolCallId);
@@ -447,7 +449,7 @@ export function registerPerformanceObservability(api: OpenClawPluginApi): Perfor
       name: 'tool.execution', startAt: startedAt, endAt: now, durationMs: event.durationMs,
       status: event.error ? 'error' : 'ok',
       attributes: { toolName: event.toolName, toolExecutionId: nativeSpanId(event.toolCallId),
-        traceCorrelation: hookTraceCorrelation(event, context),
+        traceCorrelation: toolTraceLink?.correlation ?? hookTraceCorrelation(event, context),
         ...(event.error ? { errorCategory: safeErrorCategory(event.error) ?? 'tool_error' } : {}) } });
   });
 
