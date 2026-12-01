@@ -855,7 +855,7 @@ Do not overbuild dashboards before real data is flowing. Start with useful Explo
 
 ### P5 — Integration and operational acceptance
 
-**Current progress (2026-12-01):** The bounded Mihomo route-event sampler is deployed and its health/traffic summaries are reaching Loki. The user confirmed no devices were online during this pass, so the live PUBG chain remains unobserved. Physical Avalon unavailability/unmount and full household recovery still require a planned maintenance window. See [P5 live acceptance](../.agent/tasks/network-observatory/ANO-019-candidate-live-acceptance.md) and [route sampler](../.agent/tasks/network-observatory/ANO-020-route-event-sampler.md).
+**Current progress (2026-12-01):** The bounded Mihomo route-event sampler is deployed and its health/traffic summaries are reaching Loki. The user reported no devices were in use; the live API nevertheless showed non-target active connections, while the configured gaming target remained at zero. No PUBG chain was observed. Physical Avalon unavailability/unmount and full household recovery still require a planned maintenance window. See [P5 live acceptance](../.agent/tasks/network-observatory/ANO-019-candidate-live-acceptance.md) and [route sampler](../.agent/tasks/network-observatory/ANO-020-route-event-sampler.md).
 
 **Test scenarios**
 

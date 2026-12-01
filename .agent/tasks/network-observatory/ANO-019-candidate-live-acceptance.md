@@ -23,7 +23,9 @@ Core lifecycle, DNS failure/recovery, isolated route change, isolated interface-
 
 ## 2026-12-01 route-sampler acceptance
 
-The user confirmed no devices were online during this pass. A filtered live probe returned zero target connections, so no PUBG `chains` value or root cause was observed. The implementation and service are nevertheless deployed for the next gaming session.
+The user reported no devices were in use during this pass. A filtered live probe returned zero gaming-target connections, although aggregate summaries continued to show non-target active connections. No PUBG `chains` value or root cause was observed. The implementation and service are deployed for the next gaming session.
+
+A fresh read-only check at 2026-12-01 11:49 CST found the sampler still running and current route summaries in Loki. The latest record reported 60 successful polls, zero errors, eight active non-target connections (five direct, three proxy; all TCP), and zero gaming-target connections. The target-specific Loki query returned no rows. Loki queries must first extract the JSON suffix after the RFC5424 prefix; the corrected LogQL query was verified against both health and traffic summaries.
 
 The first daemon build exposed a Ucode forward-reference at the first periodic summary and restarted under procd. After correcting it, the sampler produced four valid health and four byte-delta records in Loki after its latest start. The latest window had 60 successful polls, zero poll failures, a fresh snapshot, zero target connections, and zero oversized events. The largest serialized summary was 793 bytes. A separate 300-flow fixture verified the 256-connection cap, 44 target omissions, 50-detail/minute limit, and 206 suppressed records; normal fixture logs stayed below the 850-byte cap and omitted source IP and connection ID.
 
