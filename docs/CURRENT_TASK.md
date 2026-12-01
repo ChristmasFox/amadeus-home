@@ -104,6 +104,17 @@ and resolves `after_tool_call` through its existing `toolCallId` trace link.
 Amadeus typecheck passes. This source fix is not deployed or live-verified;
 the running Lab image remains unchanged.
 
+A follow-up read-only check after the no-reply report found the Lab Gateway and
+WhatsApp healthy and connected, with no current channel error or reconnect.
+The runtime snapshot had no WhatsApp `lastInboundAt` or `lastOutboundAt`, and
+its `lastEventAt` remained at container startup; this does not identify whether
+the operator's message reached the connector. Old failed delivery queues date
+to September and do not correlate with this incident. The reason Kurisu did
+not reply remains unconfirmed; see
+`docs/performance/reports/lab-kurisu-no-reply-triage-2026-12-01.md`. No
+additional Lab changes were made during this follow-up, and Gate remained
+untouched.
+
 ## 2026-10-17 — Gate-Local autonomous deployment and R5 canary
 
 Gate-Local repo-wide standing authorization and guarded candidate rollout are
