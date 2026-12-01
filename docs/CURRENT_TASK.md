@@ -27,7 +27,8 @@ auxiliary calls, and zero fallback. A second isolated 9Router run used a
 temporary OpenClaw Gateway and collected 5 warmups + 20 formal agent RPC
 samples. All 25 model requests/responses and 25 correlated `model.wait` spans
 matched the fixed contract. Gateway agent CLI elapsed P50/P95 was
-7.076/16.570 seconds; the upstream portion was 6.639/16.158 seconds. This
+6.936/23.363 seconds; the upstream portion was 6.505/22.716 seconds, and
+upstream-excluded time was 0.422/0.611 seconds. This
 scenario had no channel ingress, tools, or delivery and is not a Lab or media
 organize end-to-end result. Lab configuration and trace mode were unchanged;
 Lab remains healthy and Gate remains stopped and untouched.
