@@ -108,3 +108,6 @@ backups-*/
 openclaw.json.bak*
 openclaw.json.last-good
 .amadeus-private/
+
+# Local router configuration backups contain private network settings.
+/work/router-backups/

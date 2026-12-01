@@ -1,0 +1,4 @@
+#!/bin/sh
+[ "${ACTION:-}" = ifup ] || exit 0
+[ -x /usr/sbin/ano-snapshot-once ] || exit 0
+/usr/sbin/ano-snapshot-once interface_event >/dev/null 2>&1 &

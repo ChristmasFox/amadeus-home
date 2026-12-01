@@ -1,0 +1,78 @@
+{
+  "annotations": {"list": []},
+  "editable": false,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "description": "Router log records for the selected time range. Use the time picker to correlate with archived PCAP and snapshots.",
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 0},
+      "id": 1,
+      "options": {"dedupStrategy": "none", "enableLogDetails": true, "showCommonLabels": false, "showLabels": true, "showTime": true, "sortOrder": "Descending", "wrapLogMessage": true},
+      "targets": [{"datasource": {"type": "loki", "uid": "ano-loki"}, "expr": "{device=\"immortalwrt\"}", "queryType": "range", "refId": "A"}],
+      "title": "ImmortalWrt logs",
+      "type": "logs"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "description": "Count of warning and error-like log lines. Confirm the underlying evidence in the log panel.",
+      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"}, "unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 12},
+      "id": 2,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": false}, "tooltip": {"mode": "single", "sort": "none"}},
+      "targets": [{"datasource": {"type": "loki", "uid": "ano-loki"}, "expr": "sum(count_over_time({device=\"immortalwrt\"} |~ \"(?i)(warn|error|fail|timeout)\" [$__interval]))", "queryType": "range", "refId": "A"}],
+      "title": "Warning/error-like records",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "fieldConfig": {"defaults": {"unit": "bytes", "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}}, "overrides": []},
+      "gridPos": {"h": 7, "w": 8, "x": 0, "y": 20},
+      "id": 3,
+      "options": {"legend": {"showLegend": false}, "tooltip": {"mode": "single"}},
+      "targets": [{"datasource": {"type": "loki", "uid": "ano-loki"}, "expr": "max_over_time({device=\"ano\",component=\"collector\"} | json | unwrap pcap_bytes [$__range])", "queryType": "range", "refId": "A"}],
+      "title": "PCAP archive bytes",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "fieldConfig": {"defaults": {"unit": "bytes", "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}}, "overrides": []},
+      "gridPos": {"h": 7, "w": 8, "x": 8, "y": 20},
+      "id": 4,
+      "options": {"legend": {"showLegend": false}, "tooltip": {"mode": "single"}},
+      "targets": [{"datasource": {"type": "loki", "uid": "ano-loki"}, "expr": "max_over_time({device=\"ano\",component=\"collector\"} | json | unwrap snapshot_bytes [$__range])", "queryType": "range", "refId": "A"}],
+      "title": "Snapshot archive bytes",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "fieldConfig": {"defaults": {"unit": "bytes", "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}}, "overrides": []},
+      "gridPos": {"h": 7, "w": 8, "x": 16, "y": 20},
+      "id": 5,
+      "options": {"legend": {"showLegend": false}, "tooltip": {"mode": "single"}},
+      "targets": [{"datasource": {"type": "loki", "uid": "ano-loki"}, "expr": "max_over_time({device=\"ano\",component=\"collector\"} | json | unwrap loki_disk_bytes [$__range])", "queryType": "range", "refId": "A"}],
+      "title": "Loki data bytes",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "fieldConfig": {"defaults": {"unit": "short", "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}}, "overrides": []},
+      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 27},
+      "id": 6,
+      "options": {"legend": {"showLegend": false}, "tooltip": {"mode": "single"}},
+      "targets": [{"datasource": {"type": "loki", "uid": "ano-loki"}, "expr": "max_over_time({device=\"ano\",component=\"syslog-relay\"} | logfmt | unwrap syslog_accepted [$__range])", "queryType": "range", "refId": "A"}],
+      "title": "Router Syslog messages accepted by host relay",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["ANO", "network", "router"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "ANO — Home Network",
+  "uid": "ano-home-network",
+  "version": 1
+}
