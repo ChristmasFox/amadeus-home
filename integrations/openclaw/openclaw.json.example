@@ -165,6 +165,9 @@
       }
     }
   },
+  "skills": {
+    "allowBundled": ["healthcheck", "weather"]
+  },
   "tools": {
     "profile": "full",
     "toolSearch": {

@@ -42,7 +42,6 @@ export async function homelabStatus(
   if ((notifyOwner || reportPeriod) && (isGroupContext(context) || !isTrustedOwnerContext(context))) {
     throw new Error('HomeLab owner notification requires direct owner authorization');
   }
-  const host = hostRecord(await macHostStatus(config, context, signal));
   const serviceUrls: Record<string, string> = {
     OpenClaw: 'http://openclaw:18789/healthz',
     ProductRadar: `${config.homeLabServiceBaseUrl}:5315/health`,
@@ -52,10 +51,17 @@ export async function homelabStatus(
   };
   const services: Record<string, boolean> = {};
   const probes: Record<string, { ok: boolean; data?: unknown }> = {};
-  await Promise.all(Object.entries(serviceUrls).map(async ([name, url]) => { probes[name] = await probe(url, signal); services[name] = probes[name]?.ok ?? false; }));
+  const [hostRaw, , openWrt] = await Promise.all([
+    macHostStatus(config, context, signal),
+    Promise.all(Object.entries(serviceUrls).map(async ([name, url]) => {
+      probes[name] = await probe(url, signal);
+      services[name] = probes[name]?.ok ?? false;
+    })),
+    probe(`${config.openWrtBaseUrl}/`, signal),
+  ]);
+  const host = hostRecord(hostRaw);
   // Port 5000 on the Mac host is macOS AirPlay (403), not Changedetection, so Changedetection is judged by Product Radar's own sensor.
   services.Changedetection = changedetectionHealthy(probes.ProductRadar?.data);
-  const openWrt = await probe(`${config.openWrtBaseUrl}/`, signal);
   services.OpenWrt = openWrt.ok;
   const unavailable = host.status !== 'ok';
   const anomalies = Array.isArray(host.anomalies) ? host.anomalies : [];
