@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startModelEgressProxy, verifyModelLockEvidence } from '../../packages/performance/dist/src/index.js';
 import { createOpenClawFixedModelProfile } from './build-openclaw-fixed-model-profile.mjs';
+import { startOtlpTraceReceiver } from './otlp-trace-receiver.mjs';
 
 const repo = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const apiKey = process.env.AMADEUS_PERFORMANCE_UPSTREAM_API_KEY;
@@ -19,6 +20,7 @@ function argument(name) {
 }
 const scenarioName = argument('--scenario') ?? 'gateway-agent';
 const mediaScanFixtureMode = scenarioName === 'media-scan-fixture';
+const officialOtelMode = process.argv.includes('--otel');
 if (!['gateway-agent', 'media-scan-fixture'].includes(scenarioName)) {
   throw new Error('performance_scenario_invalid');
 }
@@ -48,10 +50,14 @@ mkdirSync(stateDir, { mode: 0o700 });
 mkdirSync(workspace, { mode: 0o700 });
 const configPath = join(root, 'openclaw.json');
 const tracePath = join(root, 'trace.jsonl');
+const otelTracePath = join(root, 'otel-spans.jsonl');
+const gatewayLogPath = join(root, 'gateway-log.txt');
 const auditPath = join(root, 'broker-audit.jsonl');
 const pluginAuditPath = join(root, 'plugin-audit.jsonl');
 const diagnosticPath = join(root, 'runner-diagnostic.log');
 const cliPath = join(repo, 'plugins/amadeus/node_modules/openclaw/dist/index.js');
+const openClawPackage = JSON.parse(readFileSync(join(repo, 'plugins/amadeus/node_modules/openclaw/package.json'), 'utf8'));
+const officialOtelPackageSpec = `@openclaw/diagnostics-otel@${openClawPackage.version}`;
 const token = randomBytes(32).toString('base64url');
 
 async function freePort() {
@@ -159,7 +165,12 @@ let agentStatus = 'not_started';
 let stageSummary = [];
 let mediaFixtureEvidence;
 let runnerFailureCategory;
+let otelReceiver;
+let officialOtelEvidence;
+let officialOtelInstallValid = !officialOtelMode;
+let officialOtelInstallVersion;
 try {
+  if (officialOtelMode) otelReceiver = await startOtlpTraceReceiver();
   if (mediaScanFixtureMode) mediaFixtureServer = await startMediaScanFixtureServer(totalIterations);
   proxy = await startModelEgressProxy({
     upstreamBaseUrl: 'http://127.0.0.1:20128/v1/',
@@ -181,9 +192,60 @@ try {
       mediaAdapterBaseUrl: `http://127.0.0.1:${mediaFixtureServer.port}`,
     };
   }
+  if (officialOtelMode) {
+    profile.plugins.allow = [...new Set([...profile.plugins.allow, 'diagnostics-otel'])];
+    profile.plugins.entries['diagnostics-otel'] = { enabled: true };
+    profile.diagnostics = {
+      enabled: true,
+      otel: {
+        enabled: true,
+        traces: true,
+        metrics: false,
+        logs: false,
+        tracesEndpoint: `http://127.0.0.1:${otelReceiver.port}/v1/traces`,
+        protocol: 'http/protobuf',
+        serviceName: 'amadeus-p0-isolated-gateway',
+        sampleRate: 1,
+        captureContent: false,
+      },
+    };
+    officialOtelInstallVersion = openClawPackage.version;
+  }
   profile.gateway = { mode: 'local', port: gatewayPort, bind: 'loopback', auth: { mode: 'token', token } };
-  privateJson(configPath, profile);
   const profileHome = root;
+  privateJson(configPath, profile);
+  if (officialOtelMode) {
+    const proxyEnvironment = Object.fromEntries([
+      'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+      'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+    ].flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]]]));
+    const installEnv = {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: profileHome,
+      TMPDIR: process.env.TMPDIR ?? '/tmp',
+      LANG: process.env.LANG ?? 'en_US.UTF-8',
+      OPENCLAW_CONFIG_PATH: configPath,
+      OPENCLAW_STATE_DIR: stateDir,
+      OPENCLAW_WORKSPACE_DIR: workspace,
+      ...proxyEnvironment,
+    };
+    try {
+      const installation = await run(process.execPath,
+        [cliPath, 'plugins', 'install', officialOtelPackageSpec, '--pin'], installEnv, 300000);
+      if (installation.code !== 0) throw new Error('otel_plugin_install_failed');
+      const listing = await run(process.execPath,
+        [cliPath, 'plugins', 'list', '--json'], installEnv, 60000);
+      if (listing.code !== 0) throw new Error('otel_plugin_status_failed');
+      const registry = JSON.parse(listing.output.trim());
+      const plugin = registry?.plugins?.find?.(entry => entry.id === 'diagnostics-otel');
+      officialOtelInstallValid = plugin?.enabled === true && plugin?.status === 'loaded'
+        && plugin?.trustedOfficialInstall === true;
+      if (!officialOtelInstallValid) throw new Error('otel_plugin_trust_not_verified');
+    } catch {
+      officialOtelInstallValid = false;
+      runnerFailureCategory = 'otel_official_install_unverified';
+    }
+  }
   const baseEnv = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: profileHome,
@@ -202,20 +264,26 @@ try {
   const policyPort = Number(new URL(proxy.baseUrl).port);
   const mediaFixtureNetwork = mediaFixtureServer
     ? `(allow network-outbound (remote tcp "localhost:${mediaFixtureServer.port}"))` : '';
-  const sandboxProfile = `(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:${policyPort}"))(allow network-outbound (remote tcp "localhost:${gatewayPort}"))${mediaFixtureNetwork}(deny network-inbound)(allow network-inbound (local tcp "localhost:${gatewayPort}"))(deny network-bind)(allow network-bind (local tcp "localhost:${gatewayPort}"))(deny network-outbound (remote unix-socket))(deny network-bind (local unix-socket))(deny system-socket (socket-domain AF_UNIX))(deny appleevent-send)(deny mach-lookup)`;
+  const otelReceiverNetwork = otelReceiver
+    ? `(allow network-outbound (remote tcp "localhost:${otelReceiver.port}"))` : '';
+  const sandboxProfile = `(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:${policyPort}"))(allow network-outbound (remote tcp "localhost:${gatewayPort}"))${mediaFixtureNetwork}${otelReceiverNetwork}(deny network-inbound)(allow network-inbound (local tcp "localhost:${gatewayPort}"))(deny network-bind)(allow network-bind (local tcp "localhost:${gatewayPort}"))(deny network-outbound (remote unix-socket))(deny network-bind (local unix-socket))(deny system-socket (socket-domain AF_UNIX))(deny appleevent-send)(deny mach-lookup)`;
   const driverPath = join(root, 'gateway-driver.mjs');
   const prompt = mediaScanFixtureMode
     ? 'Call amadeus_media_organize exactly once with action=scan. Do not call preview, execute, or cancel. After the tool returns, reply only with the candidate count.'
     : 'Reply with the single word OK.';
   const driverSource = [
     "import { spawn } from 'node:child_process';",
+    "import { createWriteStream } from 'node:fs';",
     "import { connect } from 'node:net';",
     "import { once } from 'node:events';",
     `const cli=${JSON.stringify(cliPath)};`,
     `const port=${gatewayPort};`,
     `const message=${JSON.stringify(prompt)};`,
     'const env={...process.env};',
-    "const gateway=spawn(process.execPath,[cli,'gateway','run','--allow-unconfigured','--port',String(port),'--bind','loopback','--auth','token','--ws-log','compact'],{env,stdio:'ignore'});",
+    `const gateway=spawn(process.execPath,[cli,'gateway','run','--allow-unconfigured','--port',String(port),'--bind','loopback','--auth','token','--ws-log','compact'],{env,stdio:${officialOtelMode ? "['ignore','pipe','pipe']" : "'ignore'"}});`,
+    ...(officialOtelMode ? [
+      `const gatewayLog=createWriteStream(${JSON.stringify(gatewayLogPath)},{flags:'wx',mode:0o600});gateway.stdout.pipe(gatewayLog);gateway.stderr.pipe(gatewayLog);gatewayLog.on('error',()=>{});`,
+    ] : []),
     "gateway.on('error',()=>{});",
     'let closed=false;',
     "const stop=async()=>{if(closed)return;closed=true;if(gateway.exitCode===null&&gateway.signalCode===null){gateway.kill('SIGTERM');let killTimer;await Promise.race([once(gateway,'close'),new Promise(r=>{killTimer=setTimeout(r,10000)})]);clearTimeout(killTimer)}};",
@@ -223,17 +291,21 @@ try {
     `const samples=[];const warmups=${warmupIterations};const measurements=${measurementIterations};`,
     "for(let i=0;i<warmups+measurements;i++){const started=process.hrtime.bigint();const session='agent:main:p0-gateway-" + nonce + "-'+i;const args=[cli,'agent','--agent','main','--session-key',session,'--model','openai/gpt-6.1-terra','--thinking','low','--timeout','90','--json','--message',message];const child=spawn(process.execPath,args,{env,stdio:['ignore','pipe','pipe']});let data='';let agentStderr='';child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');child.stdout.on('data',x=>{data+=x;if(data.length>1048576)child.kill('SIGTERM')});child.stderr.on('data',x=>{if(agentStderr.length<65536)agentStderr+=x.slice(0,65536-agentStderr.length)});let agentTimer;const [code]=await Promise.race([once(child,'close'),new Promise((_,reject)=>{agentTimer=setTimeout(()=>{child.kill('SIGTERM');reject(new Error('agent_timeout'))},100000)})]).finally(()=>clearTimeout(agentTimer));if(code!==0){process.stderr.write(agentStderr);throw new Error('agent_failed')}let envelope;try{envelope=JSON.parse(data)}catch{throw new Error('agent_result_invalid')}if(envelope?.status!=='ok')throw new Error('agent_result_invalid');const elapsedMs=Number(process.hrtime.bigint()-started)/1e6;const rawPayloads=Array.isArray(envelope?.result?.payloads)?envelope.result.payloads:Array.isArray(envelope?.payloads)?envelope.payloads:[];const visible=rawPayloads.filter(p=>p&&p.isError!==true&&p.isReasoning!==true&&typeof p.text==='string'&&p.text.trim());samples.push({sampleType:i<warmups?'warmup':'measurement',iteration:i<warmups?i:i-warmups,elapsedMs,agentStatus:envelope.status,payloadCount:rawPayloads.length,resultBytes:visible.reduce((n,p)=>n+Buffer.byteLength(p.text),0)})}",
     "process.stdout.write(JSON.stringify({status:'probe_ok',warmupIterations:warmups,measurementIterations:measurements,samples})+String.fromCharCode(10));",
-    "} catch(e){process.stdout.write(JSON.stringify({status:'probe_failed',category:/^[a-z_]{1,80}$/.test(e.message)?e.message:'probe_failed'})+String.fromCharCode(10));process.exitCode=1;} finally {await stop()}"
+    `} catch(e){process.stdout.write(JSON.stringify({status:'probe_failed',category:/^[a-z_]{1,80}$/.test(e.message)?e.message:'probe_failed'})+String.fromCharCode(10));process.exitCode=1;} finally {await stop();${officialOtelMode ? 'gatewayLog.end();' : ''}}`,
   ].join('\n') + '\n';
   const sourceFd = openSync(driverPath, 'wx', 0o600);
   try { writeSync(sourceFd, driverSource); } finally { closeSync(sourceFd); }
   const nodeBin = process.execPath;
   let sandbox = { code: null, signal: null, output: '', stderr: '' };
-  try {
-    sandbox = await run('sandbox-exec', ['-p', sandboxProfile, nodeBin, driverPath], baseEnv, 1200000);
-  } catch (error) {
-    runnerFailureCategory = error instanceof Error && error.message === 'process_timeout'
-      ? 'sandbox_process_timeout' : 'sandbox_runner_failed';
+  if (officialOtelInstallValid) {
+    try {
+      sandbox = await run('sandbox-exec', ['-p', sandboxProfile, nodeBin, driverPath], baseEnv, 1200000);
+    } catch (error) {
+      runnerFailureCategory = error instanceof Error && error.message === 'process_timeout'
+        ? 'sandbox_process_timeout' : 'sandbox_runner_failed';
+    }
+  } else {
+    sandbox = { code: 1, signal: null, output: '', stderr: '' };
   }
   if (sandbox.stderr) {
     const diagnosticFd = openSync(diagnosticPath, 'wx', 0o600);
@@ -261,6 +333,16 @@ try {
     const lines = readFileSync(tracePath, 'utf8').split(/\r?\n/u).filter(Boolean).map(x => JSON.parse(x));
     gatewayTraceRows = lines;
     stageSummary = [...new Set(lines.map(x => x.name))].sort();
+  }
+  if (otelReceiver) {
+    officialOtelEvidence = otelReceiver.snapshot();
+    await otelReceiver.close();
+    otelReceiver = undefined;
+    const otelFd = openSync(otelTracePath, 'wx', 0o600);
+    try {
+      writeSync(otelFd, officialOtelEvidence.spans.map(span => JSON.stringify(span)).join('\n')
+        + (officialOtelEvidence.spans.length ? '\n' : ''));
+    } finally { closeSync(otelFd); }
   }
   const modelRequests = evidence.filter(event => event.event === 'model_request');
   const modelResponses = new Map(evidence.filter(event => event.event === 'model_response')
@@ -350,6 +432,43 @@ try {
       maxMs: sorted.length ? sorted.at(-1) : null,
     };
   };
+  const otelSpans = officialOtelEvidence?.spans ?? [];
+  const otelStageNames = [...new Set(otelSpans.map(span => span.name))].sort();
+  const otelStageDurationsMs = Object.fromEntries(otelStageNames.map(name => {
+    const spans = otelSpans.filter(span => span.name === name);
+    return [name, { ...distribution(spans.map(span => span.durationMs)),
+      errorCount: spans.filter(span => span.status === 'error').length }];
+  }));
+  const otelSpanIds = new Set(otelSpans.map(span => span.spanId));
+  const otelParentLinksResolved = otelSpans.filter(span => span.parentSpanId && otelSpanIds.has(span.parentSpanId)).length;
+  const officialOtelValid = !officialOtelMode || (
+    officialOtelInstallValid
+    &&
+    officialOtelEvidence?.requestCount > 0
+    && officialOtelEvidence.rejectedRequestCount === 0
+    && otelSpans.length > 0
+    && otelSpans.some(span => span.name === 'openclaw.model.call')
+    && otelSpans.some(span => span.name === 'openclaw.context.assembled')
+    && (!mediaScanFixtureMode || otelSpans.some(span => span.name === 'openclaw.tool.execution'))
+  );
+  const officialOtelSummary = officialOtelMode ? {
+    enabled: true,
+    pluginVersion: officialOtelInstallVersion,
+    officialInstallVerified: officialOtelInstallValid,
+    endpointScope: '127.0.0.1 loopback only',
+    contentCapture: false,
+    tracesOnly: true,
+    exportRequestCount: officialOtelEvidence?.requestCount ?? 0,
+    rejectedRequestCount: officialOtelEvidence?.rejectedRequestCount ?? 0,
+    spanCount: otelSpans.length,
+    traceCount: new Set(otelSpans.map(span => span.traceId)).size,
+    stageCounts: Object.fromEntries(otelStageNames.map(name => [name,
+      otelSpans.filter(span => span.name === name).length])),
+    stageDurationsMs: otelStageDurationsMs,
+    resolvedParentLinkCount: otelParentLinksResolved,
+    requiredStagesObserved: officialOtelValid,
+    privateSpanArtifact: otelTracePath,
+  } : undefined;
   const median = values => {
     const sorted = [...values].sort((left, right) => left - right);
     if (!sorted.length) return null;
@@ -403,7 +522,7 @@ try {
     openClawConfigSha256: createHash('sha256').update(readFileSync(configPath)).digest('hex'),
   };
   const validationPassed = agentStatus === 'probe_ok' && gatewaySamples.length === totalIterations && auditValid
-    && traceCorrelationValid && pairedMeasurementsValid && sandbox.code === 0;
+    && traceCorrelationValid && pairedMeasurementsValid && officialOtelValid && sandbox.code === 0;
   const complete = validationPassed && warmupIterations === 5 && measurementIterations === 20;
   const summary = {
     schema: 'amadeus-performance-fixed-model-gateway-baseline/v1',
@@ -430,8 +549,12 @@ try {
       gatewayProcessPerSuite: 'one warm temporary process',
     },
     networkProfile: mediaScanFixtureMode
-      ? 'darwin-seatbelt-proxy-gateway-and-one-loopback-scan-fixture'
-      : 'darwin-seatbelt-proxy-and-one-loopback-gateway-port',
+      ? officialOtelMode
+        ? 'darwin-seatbelt-proxy-gateway-scan-fixture-and-loopback-otlp-receiver'
+        : 'darwin-seatbelt-proxy-gateway-and-one-loopback-scan-fixture'
+      : officialOtelMode
+        ? 'darwin-seatbelt-proxy-gateway-and-loopback-otlp-receiver'
+        : 'darwin-seatbelt-proxy-and-one-loopback-gateway-port',
     modelContract: {
       valid: auditValid,
       expectedRequests: expectedModelRequestCount,
@@ -461,6 +584,7 @@ try {
     traceArtifact: tracePath,
     egressAuditArtifact: auditPath,
     gatewayPluginAuditArtifact: pluginAuditPath,
+    ...(officialOtelSummary ? { officialOtel: officialOtelSummary } : {}),
     labImpact: {
       labConfigurationChanged: false,
       labRestarted: false,
@@ -475,6 +599,9 @@ try {
   process.stdout.write(JSON.stringify(summary) + '\n');
   if (!validationPassed) process.exitCode = 1;
 } finally {
+  if (otelReceiver) {
+    try { await otelReceiver.close(); } catch {}
+  }
   if (proxy) {
     try { await proxy.stopAndCollectEvidence(); } catch {}
   }
