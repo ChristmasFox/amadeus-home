@@ -62,6 +62,9 @@ assert "protected checkpoint directory is not mode 0700" in s
 assert "protected checkpoint manifest is not mode 0600" in s
 assert 'tar -C "$ROOT_DIR/scripts" -cf -' in s
 assert 'node "$tmp/patch-openclaw-whatsapp-voice-lifecycle.mjs" --whatsapp-root' in s
+assert 'patch-openclaw-whatsapp-live-web-version.mjs' in s
+assert '--whatsapp-root /home/node/.openclaw/npm/projects --apply' in s
+assert 'whatsapp-live-wa-version.before.js' in s
 image=Path('infra/docker/casaos/openclaw/Dockerfile').read_text()
 assert 'COPY scripts/openclaw-voice-*.mjs /tmp/' in image
 assert 'COPY scripts/patch-openclaw-heartbeat-silence.mjs /tmp/patch-openclaw-heartbeat-silence.mjs' in image
