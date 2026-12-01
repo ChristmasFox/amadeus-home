@@ -14,6 +14,25 @@ spec.loader.exec_module(smoke)
 
 
 class SmokeEvidenceTest(unittest.TestCase):
+    def test_canonical_cloud_style_loads_and_covers_every_emotion(self):
+        style = smoke.load_cloud_style()
+        self.assertEqual(set(style["emotions"]), set(smoke.SUPPORTED_EMOTIONS))
+        self.assertEqual(
+            smoke.cloud_instruction(style, "angry"),
+            style["cloudPersona"] + style["emotions"]["angry"]["cloudInstruction"],
+        )
+
+    def test_unknown_emotion_and_incomplete_style_fail_closed(self):
+        with self.assertRaisesRegex(RuntimeError, "invalid_style"):
+            smoke.cloud_instruction(smoke.load_cloud_style(), "free-form prompt")
+        with self.assertRaisesRegex(RuntimeError, "cloud_style_unavailable"):
+            smoke.validate_cloud_style({"cloudPersona": "persona", "emotions": {"default": "instruction"}})
+
+    def test_missing_style_file_is_reported_without_importing_legacy_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(RuntimeError, "cloud_style_unavailable"):
+                smoke.load_cloud_style(Path(tmp) / "missing.json")
+
     def test_evidence_is_atomic_and_protected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "evidence.json"
