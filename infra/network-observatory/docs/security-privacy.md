@@ -11,7 +11,7 @@
 
 - Router tokens, TLS private keys, Grafana credentials, runtime addresses and `.env` files stay outside Git.
 - The router-facing Syslog and TLS listeners are source-filtered by the M204 host relay before OrbStack translation.
-- Grafana requires authentication and is bound to loopback. Loki is Compose-internal. The collector requires TLS and a bearer token.
+- Grafana requires authentication and remains loopback-bound in OrbStack. Optional LAN access uses a host TCP forwarder bound only to the M204 LAN address; clients on that LAN still authenticate to Grafana. Loki is Compose-internal. The collector requires TLS and a bearer token.
 - Router secrets are mode-restricted. OpenClash forwarding drops lines containing credential-bearing field names and redacts URL user-info; line length and rate are capped.
 - Snapshots use allowlisted commands rather than archiving full router configuration or OpenClash profiles. M204 redacts structured fields again before archive promotion.
 

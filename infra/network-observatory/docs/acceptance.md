@@ -4,7 +4,9 @@
 
 ## Verified
 
-- Compose validates; Loki, Alloy, Grafana and collector run independently of Lab/Gate. Published UI/ingest ports are loopback-only and Loki is internal.
+- Compose validates; Loki, Alloy, Grafana and collector run independently of Lab/Gate. Grafana, Alloy and collector are loopback-bound in OrbStack; Loki is internal.
+- Optional LAN access is a macOS host TCP forwarder bound to the configured M204 LAN address and passing TLS through to Grafana. It does not change the container ports, collector/Alloy bindings, Loki exposure, router firewall or OpenWrt listeners.
+- The Grafana LAN forwarder LaunchAgent is running. HTTPS `/api/health` returned `database=ok` both through the host LAN address and from ImmortalWrt over the LAN. Grafana remains bound to loopback inside OrbStack, and its certificate SAN already includes the configured host address.
 - Router Syslog traverses the M204 source-filtering relay; actual system messages and synthetic severity/source fixtures were searchable in Loki.
 - A real `br-lan` PCAP was SHA-256/size verified and archived. Wireshark/TShark decoded 24,251 packet records; the first and last packet timestamps fell within the manifest's capture interval.
 - During a deliberate collector stop, a closed PCAP and snapshot remained queued on ImmortalWrt. After collector recovery, both were accepted with verified responses and removed from the source queue.
