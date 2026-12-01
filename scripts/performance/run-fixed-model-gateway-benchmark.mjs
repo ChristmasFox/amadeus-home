@@ -309,11 +309,19 @@ try {
   const warmupSamples = pairedSamples.filter(sample => sample.sampleType === 'warmup');
   const measuredPairedSamples = pairedSamples.filter(sample => sample.sampleType === 'measurement');
   const outsideUpstreamDurations = measuredPairedSamples.map(sample => sample.outsideUpstreamElapsedMs);
-  const requiredMediaStages = ['tool.execution', 'amadeus.tool_handler', 'media.organize.scan', 'media.adapter.scan'];
+  const requiredMediaStages = ['amadeus.tool_handler', 'media.organize.scan', 'media.adapter.scan'];
+  const mediaToolExecutionRows = gatewayTraceRows.filter(event => event.name === 'tool.execution');
+  const mediaHandlerRows = gatewayTraceRows.filter(event => event.name === 'amadeus.tool_handler');
+  const toolExecutionIds = mediaToolExecutionRows.map(event => event.attributes?.toolExecutionId);
+  const handlerExecutionIds = mediaHandlerRows.map(event => event.attributes?.toolExecutionId);
   const mediaTraceValid = !mediaScanFixtureMode || (traceIdsInOrder.length === totalIterations
     && requiredMediaStages.every(name => gatewayTraceRows.filter(event => event.name === name).length === totalIterations)
     && traceIdsInOrder.every(traceId => requiredMediaStages.every(name =>
       (traceRowsById.get(traceId) ?? []).filter(event => event.name === name).length === 1))
+    && mediaToolExecutionRows.length === totalIterations
+    && toolExecutionIds.every(id => typeof id === 'string' && id.length === 16)
+    && new Set(toolExecutionIds).size === totalIterations
+    && [...toolExecutionIds].sort().every((id, index) => id === [...handlerExecutionIds].sort()[index])
     && mediaFixtureEvidence?.valid === true);
   const traceCorrelationValid = traceIdsInOrder.length === totalIterations
     && modelWaitRows.length === expectedModelRequestCount
@@ -351,7 +359,11 @@ try {
   const upstreamShareMedian = measuredSamples.length === measurementIterations && pairedMeasurementsValid
     ? median(measuredPairedSamples.map(sample =>
       sample.upstreamModelRoundTripMs / sample.gatewayAgentCliElapsedMs * 100)) : null;
-  const measuredStageRows = gatewayTraceRows.filter(event => measuredTraceIdSet.has(event.traceId));
+  const measuredToolExecutionIds = new Set(gatewayTraceRows.filter(event =>
+    event.name === 'amadeus.tool_handler' && measuredTraceIdSet.has(event.traceId))
+    .map(event => event.attributes?.toolExecutionId));
+  const measuredStageRows = gatewayTraceRows.filter(event => measuredTraceIdSet.has(event.traceId)
+    || event.name === 'tool.execution' && measuredToolExecutionIds.has(event.attributes?.toolExecutionId));
   const measuredTraceStageDurationsMs = Object.fromEntries([...new Set(measuredStageRows.map(event => event.name))]
     .sort().map(name => {
       const spans = measuredStageRows.filter(event => event.name === name);
