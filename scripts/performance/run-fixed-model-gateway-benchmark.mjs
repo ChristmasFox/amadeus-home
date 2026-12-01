@@ -175,7 +175,8 @@ try {
     providerApi: 'openai-completions',
   });
   if (mediaScanFixtureMode) {
-    profile.tools.allow = ['amadeus_media_organize'];
+    delete profile.tools.allow;
+    profile.tools.alsoAllow = ['amadeus_media_organize'];
     profile.plugins.entries.amadeus.config = {
       mediaAdapterBaseUrl: `http://127.0.0.1:${mediaFixtureServer.port}`,
     };
