@@ -1,0 +1,275 @@
+{
+  "schema": "amadeus-performance-fixed-model-gateway-otel-validation/v1",
+  "capturedAt": "2026-12-01T15:10:05.271Z",
+  "status": "verified",
+  "source": {
+    "gitSha": "b75a46ceeb7cf8a2b034c5074b858ab4b759b85e",
+    "sourceState": "dirty; isolated OTEL runner changes were under validation"
+  },
+  "scenario": {
+    "runtime": "OpenClaw 2026.9.4 isolated Gateway",
+    "name": "gateway-agent-media-scan-fixture-with-official-otel-exporter",
+    "warmupIterations": 5,
+    "measurementIterations": 20,
+    "concurrency": 1,
+    "modelCallsPerAgent": 2,
+    "toolDefinitions": 1,
+    "toolActions": ["scan"],
+    "configuredChannels": false,
+    "deliveryRequested": false,
+    "gatewayProcessPerSuite": "one warm temporary process",
+    "cliProcessPerIteration": "new process"
+  },
+  "networkProfile": "darwin-seatbelt-proxy-gateway-scan-fixture-and-loopback-otlp-receiver",
+  "modelContract": {
+    "valid": true,
+    "expectedRequests": 50,
+    "observedRequests": 50,
+    "observedResponses": 50,
+    "modelId": "gpt-6.1-terra",
+    "reasoningEffort": "low",
+    "routeAlias": "cx/gpt-6.1-terra",
+    "auxiliaryModelCallCount": 0,
+    "fallbackCount": 0,
+    "brokerEgressAuditValid": true,
+    "pluginFetchAuditRecords": 0
+  },
+  "measurement": {
+    "sampleCount": 20,
+    "errorCount": 0,
+    "errorRate": 0,
+    "percentileMethod": "nearest rank",
+    "p99Stability": "unstable at n=20; p99 is the maximum observation",
+    "gatewayAgentCliElapsedMs": {
+      "sampleCount": 20,
+      "minMs": 15476.64075,
+      "p50Ms": 24591.205917,
+      "p95Ms": 42755.110875,
+      "p99Ms": 54871.56825,
+      "maxMs": 54871.56825
+    },
+    "upstreamModelRoundTripMs": {
+      "sampleCount": 20,
+      "minMs": 14770.115042,
+      "p50Ms": 23842.224541,
+      "p95Ms": 42075.092584,
+      "p99Ms": 54218.226167,
+      "maxMs": 54218.226167
+    },
+    "outsideUpstreamElapsedMs": {
+      "sampleCount": 20,
+      "minMs": 434.156126,
+      "p50Ms": 653.342083,
+      "p95Ms": 742.262958,
+      "p99Ms": 748.981376,
+      "maxMs": 748.981376
+    },
+    "firstModelTimeToFirstByteMs": {
+      "sampleCount": 20,
+      "minMs": 7571,
+      "p50Ms": 9072,
+      "p95Ms": 25549,
+      "p99Ms": 37591,
+      "maxMs": 37591
+    },
+    "medianOfPairedUpstreamSharePercent": 97.325619388355,
+    "customTraceStageDurationsMs": {
+      "amadeus.tool_handler": {
+        "sampleCount": 20,
+        "minMs": 1.468542,
+        "p50Ms": 4.043792,
+        "p95Ms": 4.967583,
+        "p99Ms": 5.430042,
+        "maxMs": 5.430042,
+        "errorCount": 0
+      },
+      "media.adapter.scan": {
+        "sampleCount": 20,
+        "minMs": 1.425708,
+        "p50Ms": 3.91425,
+        "p95Ms": 4.825834,
+        "p99Ms": 5.298375,
+        "maxMs": 5.298375,
+        "errorCount": 0
+      },
+      "media.organize.scan": {
+        "sampleCount": 20,
+        "minMs": 1.447917,
+        "p50Ms": 3.970041,
+        "p95Ms": 4.8905,
+        "p99Ms": 5.3605,
+        "maxMs": 5.3605,
+        "errorCount": 0
+      },
+      "model.wait": {
+        "sampleCount": 40,
+        "minMs": 5677,
+        "p50Ms": 9219,
+        "p95Ms": 24864,
+        "p99Ms": 38309,
+        "maxMs": 38309,
+        "errorCount": 0
+      },
+      "tool.execution": {
+        "sampleCount": 20,
+        "minMs": 4,
+        "p50Ms": 12,
+        "p95Ms": 14,
+        "p99Ms": 15,
+        "maxMs": 15,
+        "errorCount": 0
+      }
+    }
+  },
+  "mediaFixture": {
+    "actualMediaAdapterUsed": false,
+    "filesystemMutationPermitted": false,
+    "scanRequestCount": 25,
+    "unexpectedRequestCount": 0,
+    "valid": true
+  },
+  "officialOtel": {
+    "pluginVersion": "2026.9.4",
+    "officialInstallVerified": true,
+    "enabled": true,
+    "endpointScope": "127.0.0.1 loopback only",
+    "tracesOnly": true,
+    "metricsEnabled": false,
+    "logsEnabled": false,
+    "contentCapture": false,
+    "exportRequestCount": 51,
+    "rejectedRequestCount": 0,
+    "spanCount": 262,
+    "traceCount": 137,
+    "resolvedParentLinkCount": 125,
+    "requiredStagesObserved": true,
+    "stageCountsIncludeWarmups": true,
+    "stageCounts": {
+      "openclaw.context.assembled": 25,
+      "openclaw.diagnostic.phase": 12,
+      "openclaw.gateway.rpc.dispatch": 25,
+      "openclaw.gateway.rpc.handler": 25,
+      "openclaw.gateway.rpc.response": 25,
+      "openclaw.harness.run": 25,
+      "openclaw.model.call": 50,
+      "openclaw.model.usage": 25,
+      "openclaw.run": 25,
+      "openclaw.tool.execution": 25
+    },
+    "stageDurationsMsIncludeWarmups": true,
+    "stageDurationsMs": {
+      "openclaw.context.assembled": {
+        "sampleCount": 25,
+        "minMs": 0,
+        "p50Ms": 0,
+        "p95Ms": 0,
+        "p99Ms": 0,
+        "maxMs": 0,
+        "errorCount": 0
+      },
+      "openclaw.diagnostic.phase": {
+        "sampleCount": 12,
+        "minMs": 0.199951,
+        "p50Ms": 4,
+        "p95Ms": 1265.899902,
+        "p99Ms": 1265.899902,
+        "maxMs": 1265.899902,
+        "errorCount": 0
+      },
+      "openclaw.gateway.rpc.dispatch": {
+        "sampleCount": 25,
+        "minMs": 2.811768,
+        "p50Ms": 3.649902,
+        "p95Ms": 13.368652,
+        "p99Ms": 46.62915,
+        "maxMs": 46.62915,
+        "errorCount": 0
+      },
+      "openclaw.gateway.rpc.handler": {
+        "sampleCount": 25,
+        "minMs": 2.549561,
+        "p50Ms": 3.305908,
+        "p95Ms": 13.083496,
+        "p99Ms": 42.288574,
+        "maxMs": 42.288574,
+        "errorCount": 0
+      },
+      "openclaw.gateway.rpc.response": {
+        "sampleCount": 25,
+        "minMs": 2.640137,
+        "p50Ms": 3.35376,
+        "p95Ms": 13.167236,
+        "p99Ms": 44.049316,
+        "maxMs": 44.049316,
+        "errorCount": 0
+      },
+      "openclaw.harness.run": {
+        "sampleCount": 25,
+        "minMs": 14788,
+        "p50Ms": 23915,
+        "p95Ms": 42158,
+        "p99Ms": 54311,
+        "maxMs": 54311,
+        "errorCount": 0
+      },
+      "openclaw.model.call": {
+        "sampleCount": 50,
+        "minMs": 5677,
+        "p50Ms": 9387,
+        "p95Ms": 24865,
+        "p99Ms": 38309,
+        "maxMs": 38309,
+        "errorCount": 0
+      },
+      "openclaw.model.usage": {
+        "sampleCount": 25,
+        "minMs": 14793,
+        "p50Ms": 23921,
+        "p95Ms": 42164,
+        "p99Ms": 54316,
+        "maxMs": 54316,
+        "errorCount": 0
+      },
+      "openclaw.run": {
+        "sampleCount": 25,
+        "minMs": 14786,
+        "p50Ms": 23914,
+        "p95Ms": 42157,
+        "p99Ms": 54310,
+        "maxMs": 54310,
+        "errorCount": 0
+      },
+      "openclaw.tool.execution": {
+        "sampleCount": 25,
+        "minMs": 1,
+        "p50Ms": 5,
+        "p95Ms": 7,
+        "p99Ms": 12,
+        "maxMs": 12,
+        "errorCount": 0
+      }
+    },
+    "crossPluginTraceIdsOverlap": false,
+    "note": "Exporter core spans have resolved parent links. Core context.assembled is an instant event with zero duration; stage populations include warmups. This validation was isolated and did not enable the exporter in Lab."
+  },
+  "sandboxExitCode": 0,
+  "labImpact": {
+    "labConfigurationChanged": false,
+    "labRestarted": false,
+    "labMessageSent": false,
+    "gateState": "not inspected or started"
+  },
+  "scope": {
+    "measured": "Fixed-model OpenClaw isolated Gateway media scan using the real Amadeus tool with a synthetic loopback HTTP fixture and trusted official OpenClaw diagnostics exporter.",
+    "notMeasured": [
+      "Lab channel ingress or queue wait",
+      "real Lab context assembly and transport delivery",
+      "the deployed media-organizer-adapter or its network latency",
+      "filesystem traversal, reads, moves, or verification I/O",
+      "OTel metrics and queue histograms",
+      "Gate runtime behavior"
+    ],
+    "interpretation": "Exporter spans and parent links were validated in an isolated Gateway. The instrumentation and model latency variability make this run unsuitable for before/after comparison against the non-OTel fixture baseline. This evidence does not complete P0 or justify P1 optimization.",
+    "privateArtifacts": "Raw span IDs, gateway logs, broker audit, and runner summary remain in a permission-restricted system temporary directory."
+  }
+}

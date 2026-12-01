@@ -55,6 +55,20 @@ this run, no messages were sent, and Gate was not inspected or started. P0
 remains active; see
 `docs/performance/baseline/fixed-model-nine-router-gateway-media-scan-fixture-2026-12-01.json`.
 
+The supported OpenClaw `diagnostics-otel` exporter was then validated in a
+separate disposable Gateway profile. Its official install was trusted and
+loaded at OpenClaw 2026.9.4; it exported 262 spans over loopback with content
+capture off, 51 export requests, no rejected requests, and 125 resolved parent
+links. The accompanying 5-warmup/20-measurement media scan used only synthetic
+loopback data and the fixed model through 9Router (50/50 request and response
+evidence, no auxiliary calls or fallback). This is exporter and isolated
+Gateway evidence, not a live Lab message-path baseline: no channel, real
+adapter, filesystem I/O, queue metrics, or delivery was exercised. Lab was not
+changed or restarted; no message was sent, and Gate was not inspected or
+started. Sanitized statistics are in
+`docs/performance/baseline/fixed-model-nine-router-gateway-media-scan-otel-2026-12-01.json`;
+raw spans and logs remain in the private temporary run directory.
+
 A live Lab hook probe used a mode-0600 trace file in the container's temporary
 filesystem. The OpenClaw container was recreated once from the same image with
 a one-time Compose override; it returned healthy and WhatsApp remained linked,
@@ -67,12 +81,18 @@ trace has no ingress span, so its origin is unconfirmed and its model timings
 are excluded from performance distributions. The Amadeus service context did
 not include the optional `internalDiagnostics` capability; queue wait,
 assembled context, dispatch and transport delivery were unavailable. See
-`docs/performance/baseline/lab-live-hook-probe-2026-12-01.json`. The next
-trace path should use OpenClaw's supported diagnostics exporter rather than
-assuming that a private Amadeus plugin receives trusted internal events. The
-temporary sample window is still open while awaiting the next ordinary Lab
-message; after a sample is collected it will be turned off and the original
-Compose definition restored.
+`docs/performance/baseline/lab-live-hook-probe-2026-12-01.json`. The temporary
+sample override has since been removed and the original Compose definition
+restored; sampled trace mode is off and Lab is healthy. The supported
+diagnostics exporter is validated in an isolated Gateway, but has not been
+enabled in Lab. A real channel ingress, queue, and delivery trace remains
+unmeasured. The operator then initiated one ordinary WhatsApp message during
+a short sampled capture requested for P0; the capture wrote zero spans and
+Kurisu did not reply. The message may have overlapped the container restarts
+used to restore and then reopen the temporary trace override, but available
+evidence does not confirm the cause. The canonical Compose definition was
+restored immediately. Lab is healthy, WhatsApp is linked/running/connected,
+and trace mode is off; no message content was stored in P0 artifacts.
 
 ## 2026-10-17 — Gate-Local autonomous deployment and R5 canary
 
