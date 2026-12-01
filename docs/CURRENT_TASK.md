@@ -2,6 +2,14 @@
 
 Date: 2026-10-17 (Asia/Shanghai).
 
+## 2026-12-01 — P0 handoff snapshot
+
+P0 is paused and incomplete. The current evidence, exit-criteria assessment,
+operational boundaries, and ordered handoff steps are recorded in
+`docs/performance/reports/P0-progress-handoff-2026-12-01.md`. Resume from the
+current `codex/amadeus-performance-p0` branch. Preserve Lab availability; Gate
+is stopped and must remain untouched.
+
 ## 2026-12-01 — Amadeus-Home performance P0
 
 The P0 measurement package and Amadeus Gateway hooks were merged to `main`
