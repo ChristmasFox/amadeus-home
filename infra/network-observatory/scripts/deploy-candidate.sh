@@ -6,6 +6,12 @@ RUNTIME_ENV="${ANO_RUNTIME_ENV:-/DATA/AppData/network-observatory/runtime.env}"
 cd "$APP_DIR"
 [[ -s "$RUNTIME_ENV" ]] || { echo "Missing runtime configuration: $RUNTIME_ENV" >&2; exit 2; }
 
+# macOS copies can leave AppleDouble sidecars beside Grafana YAML files;
+# Grafana treats `._*.yaml` as provisioning files and refuses to start.
+if [[ -d "$APP_DIR/grafana/provisioning" ]]; then
+	find "$APP_DIR/grafana/provisioning" -type f \( -name '._*' -o -name '.DS_Store' \) -delete
+fi
+
 dc=(docker compose --env-file "$RUNTIME_ENV" -f "$APP_DIR/compose.yaml")
 "${dc[@]}" config --quiet
 if [[ "${ANO_SKIP_IMAGE_PULL:-0}" == "1" ]]; then
