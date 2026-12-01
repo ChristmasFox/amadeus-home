@@ -308,3 +308,48 @@ test('Lab model lock blocks global fetch when the audit path is missing and rest
     restoreEnvironment();
   }
 });
+
+test('run-scoped inbound hook and toolCallId link correlate spans when native traceId is absent', () => {
+  const restoreEnvironment = saveEnvironment(traceEnvironment);
+  const directory = mkdtempSync(join(tmpdir(), 'amadeus-performance-run-link-'));
+  chmodSync(directory, 0o700);
+  const outputPath = join(directory, 'trace.jsonl');
+  const privateRunId = 'PRIVATE_INBOUND_RUN_ID';
+  const privateToolCallId = 'PRIVATE_TOOL_CALL_ID';
+  try {
+    delete process.env.AMADEUS_PERFORMANCE_MODEL_LOCK;
+    process.env.AMADEUS_PERFORMANCE_TRACE_MODE = 'full';
+    process.env.AMADEUS_PERFORMANCE_TRACE_PATH = outputPath;
+    process.env.AMADEUS_PERFORMANCE_TRACE_SAMPLE_RATE = '1';
+    const { api, hooks } = makeApi();
+    registerPerformanceObservability(api);
+
+    const runContext = { runId: privateRunId, sessionKey: 'PRIVATE_SESSION' };
+    hooks.get('message_received')!({ content: 'PRIVATE_INBOUND_MESSAGE' }, runContext);
+    hooks.get('before_prompt_build')!({}, runContext);
+    hooks.get('llm_input')!({ runId: privateRunId, prompt: 'PRIVATE_PROMPT', historyMessages: [] }, runContext);
+    hooks.get('before_tool_call')!({ toolCallId: privateToolCallId, toolName: 'lab_tool', params: 'PRIVATE_ARGS' }, runContext);
+    hooks.get('after_tool_call')!(
+      { toolCallId: privateToolCallId, toolName: 'lab_tool', result: 'PRIVATE_RESULT', durationMs: 4 },
+      { sessionKey: 'PRIVATE_SESSION' },
+    );
+    hooks.get('agent_end')!({ durationMs: 15, success: true }, runContext);
+    hooks.get('gateway_stop')!({});
+
+    const raw = readFileSync(outputPath, 'utf8');
+    for (const marker of [privateRunId, privateToolCallId, 'PRIVATE_SESSION', 'PRIVATE_INBOUND_MESSAGE', 'PRIVATE_PROMPT', 'PRIVATE_ARGS', 'PRIVATE_RESULT']) {
+      assert.equal(raw.includes(marker), false, `${marker} must not be exported`);
+    }
+    const events = raw.trim().split('\n').map(line => JSON.parse(line));
+    const names = new Set(events.map(event => event.name));
+    for (const name of ['message.received_hook', 'context.preparation', 'tool.execution', 'agent.total']) {
+      assert.equal(names.has(name), true, name);
+    }
+    const traceIds = new Set(events.map(event => event.traceId));
+    assert.equal(traceIds.size, 1, 'ingress, context, tool, and agent spans must share one correlated traceId');
+    assert.ok(events.every(event => event.attributes.traceCorrelation === 'untraced'));
+  } finally {
+    restoreEnvironment();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
