@@ -19,8 +19,10 @@ The isolated 9Router fixed-model baseline contains 5 warmups and 20 formal
 zero auxiliary model calls, and zero fallback. A separate isolated Gateway
 run collected 5 warmups + 20 formal agent RPC samples through 9Router. All
 25 requests/responses and 25 correlated `model.wait` spans matched the fixed
-contract; Gateway agent CLI elapsed P50/P95 was 7.076/16.570 seconds. This
-scenario had no channel ingress, tools, or delivery. P0 remains incomplete:
+contract. The committed-runner batch measured Gateway agent CLI P50/P95 at
+6.936/23.363 seconds and upstream P50/P95 at 6.505/22.716 seconds; its
+upstream-excluded time was 0.422/0.611 seconds. This scenario had no channel
+ingress, tools, or delivery. P0 remains incomplete:
 Lab trace mode stays off, so its real ingress/queue/context/delivery path was
 not sampled. The media organizer adapter container and Compose directory are
 absent; its state directory exists, but real adapter and filesystem I/O
