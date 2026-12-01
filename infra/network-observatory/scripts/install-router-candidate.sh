@@ -54,7 +54,7 @@ EOF
 "${SSH[@]}" "$ROUTER_TARGET" 'rm -rf /tmp/ano/sample'
 
 tar --format=ustar -czf - -C "$OPENWRT_DIR" \
-  capture-loop.sh transfer-loop.sh snapshot-once.sh snapshot-loop.sh openclash-log-loop.sh install-runtime.sh \
+	  capture-loop.sh transfer-loop.sh snapshot-once.sh snapshot-loop.sh openclash-log-loop.sh route-sampler.uc install-runtime.sh \
   init.d hotplug.d | "${SSH[@]}" "$ROUTER_TARGET" 'mkdir -p /tmp/ano-stage; tar -xzf - -C /tmp/ano-stage; chmod 0755 /tmp/ano-stage/install-runtime.sh; /tmp/ano-stage/install-runtime.sh'
 
 printf 'Router candidate installed. Backup: %s\n' "$BACKUP_DIR/system.pre-ano"

@@ -22,3 +22,20 @@ The script allowlists system/firmware metadata, interfaces, routes/rules, nftabl
 Snapshots run every five minutes and on interface `ifup` events. Snapshot sections retain operational counters and measurements, while change-detection hashes normalize or exclude volatile counters, uptime, load, conntrack occupancy and process IDs. A changed stable-state hash marks a scheduled record as `service_event`; snapshots include current/previous state hashes and the previous snapshot ID. M204 writes a section-name-only diff index. The source JSON is redacted again at M204 before durable storage.
 
 OpenClash's `/tmp/openclash.log` is tailed from the current end only. The forwarder accepts Info/Warning/Error lines, drops lines containing credential-bearing field names, redacts URL user-info, limits each line to 700 characters and caps forwarding at 120 messages per minute. It does not export Debug lines or replay the old volatile log after installation.
+
+## Bounded OpenClash route sampling
+
+`ano-route-sampler` reads the running core's config path from its process arguments, loads the API secret locally, and queries only `127.0.0.1` once per second. It uses at most 1 MiB per response, retains state for at most 256 active connections, prioritizes the configured detail client, and caps detailed route events at 50 per minute. Every 60 seconds it emits a health/count record and a separate upload/download byte-delta record to stay below OpenWrt's Syslog message limit. The health record includes sampled outcomes/protocols, poll success/errors, last-success age, target active/sampled/unobserved counts, truncation, suppressed details and oversized-event drops. Byte records include total and target-client deltas by route/protocol. Each serialized event is limited to 850 bytes; an oversized record is replaced with a compact drop marker and counted in the next health record. Counters begin at the first observation; traffic bytes before the initial sample are not attributed to the sampler.
+
+Detailed `route_flow_observed` records contain the configured pseudonymous client label, matched rule and payload, endpoint metadata, and Mihomo `chains`/`providerChains`; they omit raw client IP and connection ID. `DIRECT` in `chains` is direct, `REJECT`/`BLOCK` is rejected, another non-empty chain is proxy, and an empty chain is unknown. Check `chains_truncated` and `provider_chains_truncated`: the bounded record keeps at most four chain names (32 bytes each) and two provider-chain names (24 bytes each). Configure the address-to-label filter only in `/etc/ano/route-sampler.conf`, outside Git. With no filter address, the sampler emits aggregate summaries only. These Syslog records remain best-effort like the rest of the router logs; they are not a durable per-flow archive, and short-lived flows between polls may be missed. The sampler does not change OpenClash, routes, DNS, firewall or packet forwarding.
+
+Install or remove this service without restarting the other ANO loops:
+
+```sh
+ANO_ROUTER_IP=... ANO_SSH_KEY=... \
+  ANO_ROUTE_DETAIL_CLIENT_IP=... ANO_ROUTE_DETAIL_CLIENT_ID=gaming-pc \
+  scripts/install-route-sampler.sh
+ANO_ROUTER_IP=... ANO_SSH_KEY=... scripts/uninstall-route-sampler.sh
+```
+
+Address values are supplied locally and must not be committed. Omit `ANO_ROUTE_DETAIL_CLIENT_IP` to run in aggregate-only mode.

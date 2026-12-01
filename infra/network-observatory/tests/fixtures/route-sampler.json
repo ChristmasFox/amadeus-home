@@ -1,0 +1,80 @@
+{
+  "snapshots": [
+    {
+      "connections": [
+        {
+          "id": "fixture-direct-id",
+          "metadata": {
+            "network": "tcp",
+            "type": "TUN",
+            "sourceIP": "client-a",
+            "host": "direct.example.invalid",
+            "destinationPort": "443"
+          },
+          "upload": 100,
+          "download": 200,
+          "start": "2026-12-01T00:00:00Z",
+          "chains": ["DIRECT"],
+          "providerChains": [],
+          "rule": "DOMAIN",
+          "rulePayload": "direct.example.invalid"
+        },
+        {
+          "id": "fixture-proxy-id",
+          "metadata": {
+            "network": "udp",
+            "type": "TPROXY",
+            "sourceIP": "client-b",
+            "host": "pubg.example.invalid",
+            "destinationPort": 7777
+          },
+          "upload": 500,
+          "download": 900,
+          "start": "2026-12-01T00:00:01Z",
+          "chains": ["node-fixture", "proxy-group-fixture"],
+          "providerChains": ["provider-fixture", ""],
+          "rule": "DOMAIN",
+          "rulePayload": "pubg.example.invalid"
+        }
+      ]
+    },
+    {
+      "connections": [
+        {
+          "id": "fixture-direct-id",
+          "metadata": {
+            "network": "tcp",
+            "type": "TUN",
+            "sourceIP": "client-a",
+            "host": "direct.example.invalid",
+            "destinationPort": "443"
+          },
+          "upload": 110,
+          "download": 220,
+          "start": "2026-12-01T00:00:00Z",
+          "chains": ["DIRECT"],
+          "providerChains": [],
+          "rule": "DOMAIN",
+          "rulePayload": "direct.example.invalid"
+        },
+        {
+          "id": "fixture-proxy-id",
+          "metadata": {
+            "network": "udp",
+            "type": "TPROXY",
+            "sourceIP": "client-b",
+            "host": "pubg.example.invalid",
+            "destinationPort": 7777
+          },
+          "upload": 1500,
+          "download": 2100,
+          "start": "2026-12-01T00:00:01Z",
+          "chains": ["node-fixture", "proxy-group-fixture"],
+          "providerChains": ["provider-fixture", ""],
+          "rule": "DOMAIN",
+          "rulePayload": "pubg.example.invalid"
+        }
+      ]
+    }
+  ]
+}

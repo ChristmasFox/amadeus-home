@@ -21,6 +21,8 @@ Rollback with `scripts/rollback-router-candidate.sh` using the same local enviro
 
 ## Updates
 
+For an already-installed candidate, `scripts/install-route-sampler.sh` adds only the read-only Mihomo route sampler and its procd service. It does not restart capture, transfer, snapshot, logging, OpenClash or the router. Supply `ANO_ROUTER_IP` and `ANO_SSH_KEY`; optionally supply `ANO_ROUTE_DETAIL_CLIENT_IP` and `ANO_ROUTE_DETAIL_CLIENT_ID` in the local environment to retain detailed events for one client label. The filter is stored in `/etc/ano/route-sampler.conf` on ImmortalWrt, never in Git. `scripts/uninstall-route-sampler.sh` removes only this service and config.
+
 Update the checked-in source first, synchronize it to the runtime directory, validate the rendered Compose configuration, rebuild only the changed ANO service, and verify health and queue recovery. Router script updates stop the existing ANO procd services before replacing scripts so old loops cannot continue with stale code.
 
 Do not use `docker compose down -v` when retaining candidate data. A collector restart does not stop router capture; PCAP and snapshot uploads remain queued on the router until a verified response.
