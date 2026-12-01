@@ -17,7 +17,15 @@ function readDirectOnlyNames(filePath) {
 
 const amadeusDirectNames = readDirectOnlyNames(join(root, 'plugins/amadeus/src/shared/register-tool.ts'));
 const pubgDirectNames = readDirectOnlyNames(join(root, 'plugins/pubg/src/index.ts'));
-assert.deepEqual([...amadeusDirectNames].sort(), ['identity_resolve', 'steam_get_playtime']);
+assert.deepEqual([...amadeusDirectNames].sort(), [
+  'amadeus_homelab_status',
+  'amadeus_macos_host_status',
+  'amadeus_nas',
+  'amadeus_vps_report',
+  'amadeus_web_image',
+  'identity_resolve',
+  'steam_get_playtime',
+]);
 assert.deepEqual([...pubgDirectNames].sort(), [
   'pubg_get_review_facts',
   'pubg_query_stats',
