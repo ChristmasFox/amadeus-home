@@ -2,6 +2,32 @@
 
 Date: 2026-10-17 (Asia/Shanghai).
 
+## 2026-12-01 — Amadeus-Home performance P0
+
+The P0 measurement package and Amadeus Gateway hooks were merged to `main`
+at `45671b68bc9bf58bac19ac16c270bd8461f2256f` and deployed as a reversible
+Lab candidate. Lab OpenClaw 1.17.4 runs
+`local/openclaw-amadeus:git-45671b68bc9b-20261201124656`; health is healthy
+and WhatsApp is linked/running/connected. Candidate checkpoint:
+`/DATA/AppData/openclaw/data/deploy-recovery/amadeus-openclaw-20261201124656`.
+The prior image is
+`local/openclaw-amadeus:git-fa9713d69fb6-20261201075622`.
+
+The candidate smoke passed through the existing `nine_router/arthur-combo`
+route. It is ordinary release acceptance and is excluded from fixed-model
+performance evidence. Trace mode is off; Lab model/persona settings were not
+changed. The restart also ran the previously scheduled PUBG daily review for
+2026-11-30, marked `sent`; the standard candidate pipeline sent its owner
+notification. No WhatsApp test message was delivered. Gate remained stopped
+and untouched.
+
+The 9Router isolated profile has 5 warmups + 20 formal
+`gpt-6.1-terra / low` samples with 25/25 request/response evidence, zero
+auxiliary calls, and zero fallback. P0 remains in progress: collect a
+correlated Lab Gateway trace only after a fixed-model test can be isolated
+from Lab's combo, compaction, and embedding routes; measure the real media
+adapter and file I/O when that service is available.
+
 ## 2026-10-17 — Gate-Local autonomous deployment and R5 canary
 
 Gate-Local repo-wide standing authorization and guarded candidate rollout are

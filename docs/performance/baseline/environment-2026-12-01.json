@@ -14,7 +14,14 @@
     "pnpm": "11.19.0"
   },
   "runtimeState": {
-    "labOpenClawGateway": "running healthy; read-only recheck confirmed restart count 0 and image local/openclaw-amadeus:git-fa9713d69fb6-20261201075622",
+    "labOpenClawGateway": "candidate live; running healthy; WhatsApp linked/running/connected; image local/openclaw-amadeus:git-45671b68bc9b-20261201124656; trace mode off",
+    "labCandidate": {
+      "sourceSha": "45671b68bc9bf58bac19ac16c270bd8461f2256f",
+      "version": "1.17.4",
+      "checkpoint": "/DATA/AppData/openclaw/data/deploy-recovery/amadeus-openclaw-20261201124656",
+      "chatSmoke": "passed via existing nine_router/arthur-combo route; excluded from fixed-model performance evidence",
+      "previousImage": "local/openclaw-amadeus:git-fa9713d69fb6-20261201075622"
+    },
     "gate": "stopped per operator; not started, connected, or sampled"
   },
   "measurements": {
@@ -34,5 +41,5 @@
       "modelLockValid": true
     }
   },
-  "measurementStatus": "synthetic_media_orchestrator_fixture_baseline_added; isolated_nine_router_fixed_model_25_request_baseline_verified; lab_gateway_and_media_adapter_trace_pending"
+  "measurementStatus": "synthetic_media_orchestrator_fixture_baseline_added; isolated_nine_router_fixed_model_25_request_baseline_verified; P0_hooks_candidate_live_trace_off; correlated_lab_gateway_trace_and_media_adapter_io_pending"
 }

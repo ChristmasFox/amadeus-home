@@ -6,7 +6,7 @@
 
 ## 运行边界
 
-- 操作员已澄清 Lab 正常运行、只有 Gate 停用。服务盘点只读检查 Lab 容器健康状态和挂载配置白名单字段；后续另从本机一次性 fixed-model profile 经 9Router 发出受审计请求，没有向 Lab Agent 发应用请求。未改变 Lab 配置或重启服务；Gate 配置和进程未读取。
+- 操作员已澄清 Lab 正常运行、只有 Gate 停用。部署前服务盘点只读检查 Lab 容器健康状态和挂载配置白名单字段；固定模型请求从本机一次性 profile 经 9Router 发出并受审计。随后性能钩子沿 Lab main 候选路径部署；标准候选 smoke 在隔离的 group-shaped session 中通过现有 `nine_router/arthur-combo` 路由，不含 WhatsApp delivery，也不计入固定模型性能证据。Lab 当前为 running/healthy、WhatsApp linked/running/connected；Trace mode 关闭，模型/persona 配置未改。Gate 配置和进程未读取或改变。
 - 其他本机或独立服务的当前运行状态没有在本轮核实；仓库声明、部署模板和历史记录都不等同于实时健康证据。
 - 因而表中的“代码路径”只说明服务具备哪些调用路径；没有列出任何未经当前运行态证据确认的模型 ID、密钥、容器状态或活动请求。
 
@@ -14,7 +14,7 @@
 
 | 服务/边界 | 源码与部署入口 | 代码中可达的模型/后台路径 | 本轮状态证据 |
 | --- | --- | --- | --- |
-| Lab / OpenClaw | `infra/docker/casaos/openclaw`、`integrations/openclaw`、`plugins/amadeus`、`plugins/pubg` | 主 agent 由 OpenClaw provider 配置；当前挂载配置白名单字段显示 `nine_router/arthur-combo` 主路由、Qwen compaction 与 Qwen embedding 路径。Amadeus 插件另有 owner DM digest 直连 9Router 和图片生命周期 `subagent.complete` 路径。 | `openclaw` 容器只读状态为 running/healthy，镜像标记 `local/openclaw-amadeus:git-fa9713d69fb6-20261201075622`。本轮未发 Lab 应用消息；独立 fixed-model profile 的真实请求证据见 P0 readiness 与单样本记录。 |
+| Lab / OpenClaw | `infra/docker/casaos/openclaw`、`integrations/openclaw`、`plugins/amadeus`、`plugins/pubg` | 主 agent 由 OpenClaw provider 配置；当前挂载配置白名单字段显示 `nine_router/arthur-combo` 主路由、Qwen compaction 与 Qwen embedding 路径。Amadeus 插件另有 owner DM digest 直连 9Router 和图片生命周期 `subagent.complete` 路径。 | 候选镜像 `local/openclaw-amadeus:git-45671b68bc9b-20261201124656`，容器 running/healthy，WhatsApp linked/running/connected；Trace mode off。标准候选 smoke 走 `arthur-combo`，不计入 fixed-model 样本。独立 fixed-model profile 的真实请求证据见 P0 readiness 与样本记录。 |
 | Gate / PUBG SaaS | `apps/pubg-saas/src/gateway.ts`、`public-sync-worker.ts`、CasaOS Gate-Local 模板 | `MODEL_BASE_URL` / `MODEL_ID` / `MODEL_API_KEY` 构造 public agent；同一 agent model 可供记忆意图分类和 auto-learn consolidation 使用。独立 `GATE_MEMORY_EMBEDDING_*` provider 可供检索和索引 worker 使用；embedding 可由 `GATE_MEMORY_EMBEDDING_ENABLED=0` 显式关闭。 | Gate 停用；本轮没有读取 env、连接 PostgreSQL 或运行 worker。源码默认值不能证明部署 feature flags。 |
 | Gate memory admin worker | `apps/pubg-saas/src/gate-memory-admin.ts` | 管理任务在需要 embedding 时单独创建 embedding provider；不是固定模型 profile 的一部分。 | 未运行；Gate 停用。 |
 | Product Radar | `apps/product-radar`、`infra/docker/casaos/product-radar` | 周期 feed 扫描、SQLite、Changedetection webhook；similarity watch 可请求本机 FashionSigLIP 图像 embedding，并以 Sharp 特征作恢复路径。不是对话 LLM。 | 本轮未查看运行态；部署模板和 README 仅提供代码路径证据。 |
@@ -47,4 +47,4 @@
 4. Gate memory model/embedding 的部署 feature flags 与积压索引任务未知；不将源码配置路径当作活动状态。
 5. media-organizer-adapter 没有本仓库可重建运行时；scan、preview、execute 的真实传输、文件 I/O、校验和通知时间未知。
 
-本盘点扩大了静态 P0 覆盖面，没有改变生产配置、启动服务或连接数据库。后续 fixed-model 请求只在本机一次性 profile 中经 9Router 运行；Lab 复核为 running/healthy、重启计数 0，Gate 未启动或检查。当前 P0 已有隔离真实模型 egress 证据，但仍需 Lab Gateway runtime hook 样本与可关联请求阶段的测量，才能评估 Exit criteria；任何插件部署和重启都必须遵守候选发布路径并维持 Lab 可用。
+本盘点扩大了静态 P0 覆盖面。候选发布更新了 Lab OpenClaw 镜像并按发布流程执行了重启；未改模型/persona 配置、未连接数据库，也未向真实 WhatsApp 收件人发送测试消息。候选 chat smoke 使用 `arthur-combo`，不是 fixed-model 样本。当前 P0 已有隔离真实模型 egress 证据和运行时插件注册证据，但 Trace mode 关闭，仍需安全隔离的 Gateway fixed-model profile 与可关联阶段测量，才能评估 Exit criteria；Gate 未启动、检查或改变。

@@ -1,5 +1,29 @@
 # Project State — 2026-10-17
 
+## 2026-12-01 — Amadeus performance P0 candidate
+
+P0 measurement code and the Lab Amadeus performance hooks were merged at
+`45671b68bc9bf58bac19ac16c270bd8461f2256f` and deployed as a reversible
+candidate. Lab OpenClaw 1.17.4 runs
+`local/openclaw-amadeus:git-45671b68bc9b-20261201124656`, is healthy, and
+WhatsApp is linked/running/connected. The protected minimal Compose checkpoint
+is `/DATA/AppData/openclaw/data/deploy-recovery/amadeus-openclaw-20261201124656`;
+the prior image is
+`local/openclaw-amadeus:git-fa9713d69fb6-20261201075622`. The candidate's
+ordinary chat smoke passed via `nine_router/arthur-combo`; it is excluded from
+the fixed-model baseline. Trace mode is off and model/persona configuration
+was not changed.
+
+The isolated 9Router fixed-model baseline contains 5 warmups and 20 formal
+`gpt-6.1-terra / low` samples, with 25/25 matched request/response evidence,
+zero auxiliary model calls, and zero fallback. P0 is not complete: no
+correlated live Gateway trace has been collected because the current Lab
+runtime also exposes combo, compaction, and embedding routes; real media
+adapter and filesystem I/O measurements are also pending. The candidate
+restart ran a scheduled PUBG daily review for 2026-11-30 (marked `sent`) and
+the release pipeline sent its owner notification. No WhatsApp test message
+was delivered. Gate remained stopped and untouched.
+
 ## Lab OpenClaw PUBG Intelligence archive — formal release
 
 PR #21 passed Lab regression, documentation privacy, and production-permission
