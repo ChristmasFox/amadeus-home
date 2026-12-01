@@ -41,6 +41,20 @@ tool, agent-total, and delivery stages remain unmeasured. See
 `docs/performance/baseline/fixed-model-nine-router-gateway-2026-12-01.json` and
 `docs/performance/reports/P0-initial-readiness.md`.
 
+An additional isolated Gateway scenario now invokes the real Amadeus
+`amadeus_media_organize` scan tool against a synthetic HTTP fixture bound only
+to loopback. Five warmups and 20 formal samples produced 50/50
+`gpt-6.1-terra / low` model request/response pairs and 25/25 correlated
+`tool.execution` spans, with zero errors and fallback. Gateway agent CLI
+elapsed P50/P95 was 23.124/40.837 seconds; the upstream portion was
+22.451/40.177 seconds, while fixture-backed scan spans were about 3.8/3.9 ms
+P50 and 5.1/5.2 ms P95 across adapter/organizer stages. This confirms the
+tool-to-trace path only; it does not measure the absent Lab adapter, real
+filesystem I/O, Lab ingress, or delivery. Lab was not changed or restarted for
+this run, no messages were sent, and Gate was not inspected or started. P0
+remains active; see
+`docs/performance/baseline/fixed-model-nine-router-gateway-media-scan-fixture-2026-12-01.json`.
+
 ## 2026-10-17 — Gate-Local autonomous deployment and R5 canary
 
 Gate-Local repo-wide standing authorization and guarded candidate rollout are

@@ -61,7 +61,31 @@
       "upstreamExcludedP95Ms": 610.925,
       "timeToFirstByteP50Ms": 6358,
       "timeToFirstByteP95Ms": 22653
+    },
+    "fixedModelGatewayMediaScanFixture": {
+      "baseline": "fixed-model-nine-router-gateway-media-scan-fixture-2026-12-01.json",
+      "sourceSha": "f97d7a166685b193acf337d1fc5bee5bff3778c1",
+      "warmupCount": 5,
+      "sampleCount": 20,
+      "modelRequests": 50,
+      "modelResponses": 50,
+      "scanFixtureRequests": 25,
+      "correlatedToolExecutionSpans": 25,
+      "gatewayAgentCliElapsedP50Ms": 23123.915,
+      "gatewayAgentCliElapsedP95Ms": 40837.227,
+      "upstreamRoundTripP50Ms": 22451.437,
+      "upstreamRoundTripP95Ms": 40177.205,
+      "outsideUpstreamP50Ms": 660.022,
+      "outsideUpstreamP95Ms": 715.381,
+      "mediaOrganizeScanP50Ms": 3.855,
+      "mediaOrganizeScanP95Ms": 5.208,
+      "toolExecutionP50Ms": 12,
+      "toolExecutionP95Ms": 15,
+      "errorRate": 0,
+      "modelLockValid": true,
+      "actualAdapterUsed": false,
+      "filesystemIoMeasured": false
     }
   },
-  "measurementStatus": "synthetic_media_orchestrator_fixture_baseline_added; isolated_nine_router_fixed_model_25_request_baseline_verified; isolated_gateway_25_request_model_wait_trace_verified; Lab_message_trace_and_media_adapter_io_pending"
+  "measurementStatus": "synthetic_media_orchestrator_and_gateway_media_scan_fixture_baselines_added; isolated_nine_router_fixed_model_agent_exec_and_gateway_baselines_verified; Lab_real_message_trace_and_media_adapter_filesystem_io_pending"
 }

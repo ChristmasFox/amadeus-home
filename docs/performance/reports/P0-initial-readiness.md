@@ -13,6 +13,8 @@
 
 这是 Gateway `agent` RPC 的合成请求路径：没有 channel ingress、message dispatch、工具执行或 delivery。实际 trace 只出现 25 条相关联的 `model.wait`；`message.received_hook`、`queue.wait`、`context.preparation`、`tool.execution`、`agent.total` 和 `delivery.transport_send` 均未出现。Gateway agent CLI 外部耗时减去上游往返不等同纯非模型业务时间。一次先行正式批次因 runner 外层时限误设为 150 秒，在完成 18/25 后被截断，整批未纳入分布；修正时限后的完整批次才作为基线。Amadeus 插件内 global-fetch audit 记录为 0；目标 profile 的全部模型流量由严格 broker 观察并受进程树网络白名单约束。
 
+再增加一组隔离 Gateway 媒体扫描链路样本：5 次预热、20 次正式样本，使用唯一可选工具 `amadeus_media_organize` 的 `scan` action；媒体 adapter URL 指向 sandbox 允许的本机 loopback fixture，由 fixture 返回合成候选信息。50/50 个模型请求与响应均通过 9Router，实际为 `gpt-6.1-terra / low`，辅助调用与 fallback 均为 0；25 次扫描请求全部命中 fixture，无意外请求，sandbox 退出码为 0。20 个正式样本中，Gateway agent CLI 耗时 P50/P95 为 23.124/40.837 秒，上游往返为 22.451/40.177 秒，上游外耗时为 660/715 ms，配对上游等待占比中位数为 97.09%。真实 Amadeus 工具和 Trace 阶段已贯通：`tool.execution` P50/P95 12/15 ms，`media.organize.scan` 3.855/5.208 ms，`media.adapter.scan` 3.799/5.123 ms。模型等待占主要时长；这些 adapter stage 数值仅代表 loopback fixture 的传输与编排，不代表真实 adapter 或磁盘 I/O。采集结果见 `baseline/fixed-model-nine-router-gateway-media-scan-fixture-2026-12-01.json`；原始 JSONL 和汇总留在私有临时目录。该场景没有 channel ingress、真实文件操作、用户通知或 Gate；未修改、重启或发送消息到 Lab。
+
 操作员同意继续受控验收，要求不影响 Lab 使用，并允许必要时重启。固定模型 `openclaw-agent-exec` 在临时 HOME/工作区运行，合成输入为 `Reply with the single word OK.`，不注册工具。首次按 30 秒 CLI 超时采集 5 次预热和 20 次正式样本时，有 3 次没有配对上游响应证据（1 次预热、2 次正式），严格模型锁使整批失败并作废。将**隔离 runner**超时提高到 90 秒后，第二批 5 次预热和 20 次正式样本全部完成：25/25 请求与响应配对，实际模型 `gpt-6.1-terra / low`、9Router alias `cx/gpt-6.1-terra` 均匹配，辅助模型调用 0、fallback 0，manifest 与 child summary 对账通过。
 
 20 次正式样本中，单次 `agent exec` 总耗时 min/P50/P95/P99/max 为 7,337.611/8,140.077/16,978.357/31,654.785/31,654.785 ms；broker 上游往返为 5,575.369/6,677.511/15,722.756/30,393.280/30,393.280 ms。逐样本相减后的上游外耗时 P50/P95 为 1,286.706/2,062.197 ms；上游等待占逐样本比例的中位数约 83.36%。这是 `agent exec` 冷进程、无工具、无 channel 的隔离场景；上游外耗时包含 CLI 启动和响应处理，不等同完整的非模型业务耗时。P99 在 n=20 时等于最大值，标记不稳定。早先的直接 9Router 探针约 8.33 秒返回，不纳入正式分布。密钥未显示或写入文件，也未使用官方 OpenAI 直连凭据。机器可读结果见 `baseline/fixed-model-nine-router-agent-exec-2026-12-01.json`。
@@ -50,10 +52,10 @@ Lab 的 OpenClaw 2026.9.4 插件钩子提供 trace context、模型时长/TTFB/�
 3. WhatsApp/Telegram 首个可见响应和 transport send result 的时延未通过真实请求关联到 trace；OpenClaw hook 不证明用户侧收到或已读。
 4. 非模型组件的真实负载输入、缓存命中/未命中、并发配置与系统资源快照尚未固定。
 5. 固定模型隔离 `agent exec` 基线已通过 5 次预热 + 20 次正式样本验证：25 个请求/响应均为 `gpt-6.1-terra / low`，目标路由别名匹配，辅助调用与 fallback 均为 0。该 headless profile 没有产生 hook trace。
-6. 固定模型隔离 Gateway agent RPC 也完成 5 次预热 + 20 次正式样本，25/25 模型请求与响应匹配，25/25 `model.wait` trace 相关联。Gateway agent CLI 耗时 P50/P95 为 6.936/23.363 秒，上游往返为 6.505/22.716 秒；这是合成 CLI-to-Gateway 场景，不含 WhatsApp ingress、队列、context、工具和交付阶段。
-7. 媒体整理目前只有宿主编排 fixture 基线；adapter 容器和 Compose 目录缺失，扫描、文件操作、校验和真实通知阶段仍没有性能样本。
+6. 固定模型隔离 Gateway agent RPC 已完成 5 次预热 + 20 次正式样本；只含 `model.wait` 的 CLI 场景不含 WhatsApp ingress、队列、context 或交付。另完成 Gateway 经真实 `amadeus_media_organize` scan tool 调用本机 synthetic fixture 的 5+20 样本，确认工具阶段 trace 可关联；模型请求/响应 50/50 合同有效。两者都不是 Lab 的真实消息链路。
+7. 媒体宿主 fixture 和 Gateway loopback scan fixture 均已测量，但 Lab 的 adapter 容器与 Compose 目录仍缺失。实际 adapter、filesystem traversal/read/move/verify、存储挂载和真实通知仍无性能样本。
 8. Gate 当前停用，Gate/PostgreSQL 路径本轮不产生性能样本；恢复运行后再单独建立基线。
 
 ## 本阶段结论
 
-这是一份局部组件基线与测量缺口记录，不是完整性能基线报告，也不声称 P0 已通过。固定模型合同、严格进程 egress 审计、隔离 `agent exec` 基线和隔离 Gateway agent RPC 基线已有 20 个正式样本；隔离 Gateway 实际产生 25 条相关联的 `model.wait` trace，但 ingress、queue、context、tool、agent total 和 delivery 没有出现。Lab 候选中的 Trace/Span 默认关闭，未采集生产会话。媒体整理仍只有宿主 fixture；adapter 容器和 Compose 目录缺失，真实 adapter、磁盘 I/O 和 owner notification 没有样本。当前瓶颈证据仍不足以开始 P1 代码优化。完成 P0 还需要在安全恢复 adapter 与存储挂载后测量真实整理组件，并取得可关联的请求主路径阶段数据；Gate 保持停用且未触碰。
+这是一份局部组件基线与测量缺口记录，不是完整性能基线报告，也不声称 P0 已通过。固定模型合同、严格进程 egress 审计、隔离 `agent exec`、Gateway agent RPC 和 Gateway media scan fixture 均有正式样本。合成媒体场景证明真实 Amadeus tool handler 与 scan trace 可关联，但 adapter 是 loopback fixture。Lab 候选中的 Trace/Span 默认关闭，未采集真实消息会话；channel ingress、queue、session/context、delivery，以及真实 adapter 与磁盘 I/O 均没有样本。当前证据仍不足以开始 P1 代码优化。完成 P0 还需要在不影响 Lab 使用的前提下取得真实请求主路径阶段数据，并找回或安全恢复 adapter 与存储挂载后测量真实整理组件；Gate 保持停用、未检查且未触碰。

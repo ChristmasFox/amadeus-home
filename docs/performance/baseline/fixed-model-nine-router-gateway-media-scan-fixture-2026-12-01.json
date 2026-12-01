@@ -1,0 +1,165 @@
+{
+  "schema": "amadeus-performance-fixed-model-gateway-baseline/v1",
+  "capturedAt": "2026-12-01T14:13:21.801Z",
+  "status": "verified",
+  "source": {
+    "gitSha": "f97d7a166685b193acf337d1fc5bee5bff3778c1",
+    "sourceState": "clean",
+    "openClawConfigSha256": "e9483f0df622bcfc088bdc33d874f5a16b708f9428b56a0454879539e62f5fe1"
+  },
+  "scenario": {
+    "runtime": "OpenClaw 2026.9.4 isolated Gateway",
+    "name": "gateway-agent-media-scan-fixture",
+    "fixtureId": "openclaw-2026.9.4-amadeus-media-scan-loopback-fixture-v1",
+    "warmupIterations": 5,
+    "measurementIterations": 20,
+    "concurrency": 1,
+    "modelCallsPerAgent": 2,
+    "toolDefinitions": 1,
+    "toolActions": ["scan"],
+    "configuredChannels": false,
+    "deliveryRequested": false,
+    "newSessionPerIteration": true,
+    "cliProcessPerIteration": "new process",
+    "gatewayProcessPerSuite": "one warm temporary process"
+  },
+  "networkProfile": "darwin-seatbelt-proxy-gateway-and-one-loopback-scan-fixture",
+  "modelContract": {
+    "valid": true,
+    "expectedRequests": 50,
+    "observedRequests": 50,
+    "observedResponses": 50,
+    "modelId": "gpt-6.1-terra",
+    "reasoningEffort": "low",
+    "routeAlias": "cx/gpt-6.1-terra",
+    "auxiliaryModelCallCount": 0,
+    "fallbackCount": 0,
+    "brokerEgressAuditValid": true,
+    "pluginFetchAuditRecords": 0
+  },
+  "measurement": {
+    "sampleCount": 20,
+    "errorCount": 0,
+    "errorRate": 0,
+    "percentileMethod": "nearest rank",
+    "p99Stability": "unstable at n=20; p99 is the maximum observation",
+    "gatewayAgentCliElapsedMs": {
+      "sampleCount": 20,
+      "minMs": 15746.759541,
+      "p50Ms": 23123.914958,
+      "p95Ms": 40837.226875,
+      "p99Ms": 43179.112833,
+      "maxMs": 43179.112833
+    },
+    "upstreamModelRoundTripMs": {
+      "sampleCount": 20,
+      "minMs": 15113.738499,
+      "p50Ms": 22451.436625,
+      "p95Ms": 40177.205126,
+      "p99Ms": 42480.816917,
+      "maxMs": 42480.816917
+    },
+    "outsideUpstreamElapsedMs": {
+      "sampleCount": 20,
+      "minMs": 480.672916,
+      "p50Ms": 660.021749,
+      "p95Ms": 715.381292,
+      "p99Ms": 717.322333,
+      "maxMs": 717.322333
+    },
+    "firstModelTimeToFirstByteMs": {
+      "sampleCount": 20,
+      "minMs": 7582,
+      "p50Ms": 8608,
+      "p95Ms": 16818,
+      "p99Ms": 24299,
+      "maxMs": 24299
+    },
+    "medianOfPairedUpstreamSharePercent": 97.092683139764,
+    "measuredTraceStageDurationsMs": {
+      "amadeus.tool_handler": {
+        "sampleCount": 20,
+        "minMs": 3.047208,
+        "p50Ms": 3.919125,
+        "p95Ms": 5.272542,
+        "p99Ms": 5.722125,
+        "maxMs": 5.722125,
+        "errorCount": 0
+      },
+      "media.adapter.scan": {
+        "sampleCount": 20,
+        "minMs": 2.920584,
+        "p50Ms": 3.79925,
+        "p95Ms": 5.123,
+        "p99Ms": 5.548958,
+        "maxMs": 5.548958,
+        "errorCount": 0
+      },
+      "media.organize.scan": {
+        "sampleCount": 20,
+        "minMs": 2.97125,
+        "p50Ms": 3.855417,
+        "p95Ms": 5.207958,
+        "p99Ms": 5.639833,
+        "maxMs": 5.639833,
+        "errorCount": 0
+      },
+      "model.wait": {
+        "sampleCount": 40,
+        "minMs": 6034,
+        "p50Ms": 9089,
+        "p95Ms": 24963,
+        "p99Ms": 33386,
+        "maxMs": 33386,
+        "errorCount": 0
+      },
+      "tool.execution": {
+        "sampleCount": 20,
+        "minMs": 9,
+        "p50Ms": 12,
+        "p95Ms": 15,
+        "p99Ms": 17,
+        "maxMs": 17,
+        "errorCount": 0
+      }
+    }
+  },
+  "trace": {
+    "stageCounts": {
+      "amadeus.tool_handler": 25,
+      "media.adapter.scan": 25,
+      "media.organize.scan": 25,
+      "model.wait": 50,
+      "tool.execution": 25
+    },
+    "correlationValid": true,
+    "eventCount": 150,
+    "correlatedEventCount": 75
+  },
+  "mediaFixture": {
+    "actualMediaAdapterUsed": false,
+    "filesystemMutationPermitted": false,
+    "scanRequestCount": 25,
+    "unexpectedRequestCount": 0,
+    "valid": true
+  },
+  "sandboxExitCode": 0,
+  "labImpact": {
+    "labConfigurationChanged": false,
+    "labRestarted": false,
+    "labMessageSent": false,
+    "gateState": "not inspected or started"
+  },
+  "scope": {
+    "measured": "Isolated Gateway agent flow through the real Amadeus media-organize scan tool and its trace hooks, using a synthetic scan response served over loopback.",
+    "notMeasured": [
+      "real media-organizer-adapter implementation or transport latency",
+      "filesystem traversal, media reads, moves, or verification I/O",
+      "channel ingress, queue wait, session/history load, or context preparation from a real Lab message",
+      "real owner notification delivery",
+      "Gate runtime behavior"
+    ],
+    "interpretation": "This verifies model locking, synthetic tool invocation, loopback fixture handling, and trace correlation. Fixture scan timings do not estimate actual adapter or filesystem latency. Model wait dominates the measured Gateway flow; P99 is unstable at n=20.",
+    "privateArtifacts": "The sanitized runner summary and raw JSONL trace/audit remain in the mode-restricted system temporary run directory."
+  }
+}
