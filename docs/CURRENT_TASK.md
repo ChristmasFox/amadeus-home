@@ -23,10 +23,22 @@ and untouched.
 
 The 9Router isolated profile has 5 warmups + 20 formal
 `gpt-6.1-terra / low` samples with 25/25 request/response evidence, zero
-auxiliary calls, and zero fallback. P0 remains in progress: collect a
-correlated Lab Gateway trace only after a fixed-model test can be isolated
-from Lab's combo, compaction, and embedding routes; measure the real media
-adapter and file I/O when that service is available.
+auxiliary calls, and zero fallback. A second isolated 9Router run used a
+temporary OpenClaw Gateway and collected 5 warmups + 20 formal agent RPC
+samples. All 25 model requests/responses and 25 correlated `model.wait` spans
+matched the fixed contract. Gateway agent CLI elapsed P50/P95 was
+7.076/16.570 seconds; the upstream portion was 6.639/16.158 seconds. This
+scenario had no channel ingress, tools, or delivery and is not a Lab or media
+organize end-to-end result. Lab configuration and trace mode were unchanged;
+Lab remains healthy and Gate remains stopped and untouched.
+
+P0 remains in progress. The media organizer adapter container and Compose
+directory are absent in Lab; only its state directory is present. The real
+adapter, filesystem I/O, and notification stages therefore have no samples.
+The isolated Gateway trace contains only model wait; ingress, queue, context,
+tool, agent-total, and delivery stages remain unmeasured. See
+`docs/performance/baseline/fixed-model-nine-router-gateway-2026-12-01.json` and
+`docs/performance/reports/P0-initial-readiness.md`.
 
 ## 2026-10-17 — Gate-Local autonomous deployment and R5 canary
 

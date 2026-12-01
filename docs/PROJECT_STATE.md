@@ -16,13 +16,20 @@ was not changed.
 
 The isolated 9Router fixed-model baseline contains 5 warmups and 20 formal
 `gpt-6.1-terra / low` samples, with 25/25 matched request/response evidence,
-zero auxiliary model calls, and zero fallback. P0 is not complete: no
-correlated live Gateway trace has been collected because the current Lab
-runtime also exposes combo, compaction, and embedding routes; real media
-adapter and filesystem I/O measurements are also pending. The candidate
-restart ran a scheduled PUBG daily review for 2026-11-30 (marked `sent`) and
-the release pipeline sent its owner notification. No WhatsApp test message
-was delivered. Gate remained stopped and untouched.
+zero auxiliary model calls, and zero fallback. A separate isolated Gateway
+run collected 5 warmups + 20 formal agent RPC samples through 9Router. All
+25 requests/responses and 25 correlated `model.wait` spans matched the fixed
+contract; Gateway agent CLI elapsed P50/P95 was 7.076/16.570 seconds. This
+scenario had no channel ingress, tools, or delivery. P0 remains incomplete:
+Lab trace mode stays off, so its real ingress/queue/context/delivery path was
+not sampled. The media organizer adapter container and Compose directory are
+absent; its state directory exists, but real adapter and filesystem I/O
+measurements are pending. The candidate restart ran a scheduled PUBG daily
+review for 2026-11-30 (marked `sent`) and the release pipeline sent its owner
+notification. No WhatsApp test message was delivered. Gate remained stopped
+and untouched. Full results are in
+`docs/performance/baseline/fixed-model-nine-router-gateway-2026-12-01.json`
+and `docs/performance/reports/P0-initial-readiness.md`.
 
 ## Lab OpenClaw PUBG Intelligence archive — formal release
 
