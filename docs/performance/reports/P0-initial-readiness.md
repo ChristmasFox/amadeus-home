@@ -43,6 +43,8 @@ Lab 的 OpenClaw 2026.9.4 插件钩子提供 trace context、模型时长/TTFB/�
 
 之后操作员授权采集一条普通 Lab WhatsApp 消息。短时 sampled trace override 使用 100% 抽样率、只写阶段 span 的容器临时目录；没有配置 exporter，也没有记录正文。该窗口中的 trace 文件仍为空，操作员报告 Kurisu 未回复。采样期间 WhatsApp 查询为 linked/running/connected，容器 healthy；日志统计有一条 timeout 和一条 error，但旧容器在恢复原 Compose 时被替换，无法把它们可靠关联到该消息。采样 override 随即移除，容器按原始 Compose 重建并恢复 healthy，WhatsApp 仍为 linked/running/connected，Trace 环境变量已清除。容器重启与消息时间重合可能导致这次请求没有处理，但没有证据确认根因；此消息没有形成可用 ingress/agent/delivery 样本，内容未进入基线文件。
 
+只读查询确认当前 Lab `channels.whatsapp.pluginHooks.messageReceived=true`；因此不能用 WhatsApp 默认关闭 plugin hook 来解释空 trace。OpenClaw SDK 类型文档注明 inbound `message_received` 与 agent hooks 会带 `runId`，但该候选版 Amadeus `message_received` handler 只接受原生 `traceId`，会在没有该字段时提前退出。另一个实际关联缺口是 `after_tool_call` 未使用 `before_tool_call` 已按 `toolCallId` 保存的 trace link。P0 分支已对这两处做局部观测修正：用带进程作用域的 SHA-256 派生 ingress trace ID，并在结束工具钩子从原映射取回 trace ID/correlation；不会把正文、run ID 或工具参数写入 trace。Amadeus 插件 TypeScript typecheck 已通过。修正未合并/部署到 Lab，也尚无新 live 样本；运行镜像仍为既有候选版。上述 trace 缺口不能解释 Kurisu 未回复，原因仍未确认。
+
 新增 fixed-model profile 配置预检脚本，并以合成配置验证合法 profile 通过；当前 Lab 类型的 combo/Qwen 路由、utility/image/PDF/voice/subagent 辅助路由、compaction memory flush、非官方 provider endpoint、额外 provider 模型、媒体模型、内部后台 hook 和非白名单插件会失败，错误输出只包含违规代码。该脚本没有改写或应用 Lab 配置，也不能替代真实运行时审计。
 
 固定模型 loopback egress broker 和 sandbox runner 已加入。固定模型命令通过父进程 broker 向单一 upstream 转发，子进程树只能连接该 loopback TCP 端口；其他 loopback 端口、bind、入站、Unix socket 与 Mach lookup 都被拒绝，子进程继承策略。broker 在场景看到响应前核验响应 model，并记录脱敏请求/响应证据；runner 按预热和正式样本核对精确模型请求预算，父进程复核证据和 child summary。合成 fake upstream 测试验证配置、隔离与多样本审计；真实 9Router 运行补充了 25 条固定模型请求/响应及上游耗时证据。真实样本来自临时 profile，不加载 Lab 配置、会话或凭据。
