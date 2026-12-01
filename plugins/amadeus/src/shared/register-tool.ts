@@ -9,6 +9,11 @@ type Params<S extends TSchema> = Static<S>;
 const DIRECT_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'identity_resolve',
   'steam_get_playtime',
+  'amadeus_homelab_status',
+  'amadeus_macos_host_status',
+  'amadeus_nas',
+  'amadeus_vps_report',
+  'amadeus_web_image',
 ]);
 
 function failure(error: unknown): unknown {
