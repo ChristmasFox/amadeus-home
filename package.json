@@ -46,7 +46,7 @@
     "test:pubg-saas": "pnpm --filter @agent/pubg-saas test",
     "migrate:pubg-data": "pnpm --filter @agent/pubg-plugin exec tsx ../../scripts/migrate-pubg-data.ts",
     "build:product-radar": "pnpm --filter @agent/product-radar build",
-    "build:amadeus": "pnpm --filter @agent/identity build && pnpm --filter @agent/amadeus-plugin build",
+    "build:amadeus": "pnpm --filter @agent/identity build && pnpm --filter @agent/performance build && pnpm --filter @agent/amadeus-plugin build",
     "typecheck:product-radar": "pnpm --filter @agent/product-radar typecheck",
     "typecheck:amadeus": "pnpm --filter @agent/identity typecheck && pnpm --filter @agent/amadeus-plugin typecheck",
     "test:product-radar": "pnpm --filter @agent/product-radar test",
