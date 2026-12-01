@@ -3,13 +3,13 @@
 
 - **Repository:** `ChristmasFox/amadeus-home`
 - **Branch:** `codex/network-observatory`
-- **Status:** Candidate deployed; P4 archive/correlation and P5 operational acceptance in progress
+- **Status:** Candidate deployed; P0–P4 complete; P5 operational acceptance in progress (bounded route sampler live; game-chain and recovery checks remain)
 - **Owner:** Amadeus HomeLab
 - **Primary operator:** M204 (Mac mini, OrbStack)
 - **Router-side collector:** ImmortalWrt / OpenWrt running OpenClash
 - **Persistent archive:** Avalon, directly mounted on M204
 - **Notification integration:** Existing Lab / Kurisu private-chat path; explicitly deferred from Phase 1
-- **Last updated:** 2026-11-30
+- **Last updated:** 2026-12-01
 
 ---
 
@@ -854,6 +854,8 @@ Do not overbuild dashboards before real data is flowing. Start with useful Explo
 - Pinned incident evidence survives normal retention cleanup.
 
 ### P5 — Integration and operational acceptance
+
+**Current progress (2026-12-01):** The bounded Mihomo route-event sampler is deployed and its health/traffic summaries are reaching Loki. The user confirmed no devices were online during this pass, so the live PUBG chain remains unobserved. Physical Avalon unavailability/unmount and full household recovery still require a planned maintenance window. See [P5 live acceptance](../.agent/tasks/network-observatory/ANO-019-candidate-live-acceptance.md) and [route sampler](../.agent/tasks/network-observatory/ANO-020-route-event-sampler.md).
 
 **Test scenarios**
 

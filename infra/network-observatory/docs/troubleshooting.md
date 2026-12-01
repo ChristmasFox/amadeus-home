@@ -17,27 +17,36 @@ In Grafana Explore, start with `{device="immortalwrt"}` and restrict the time ra
 
 ## OpenClash route decisions
 
-The candidate runs Mihomo at `warning` level. That level omits ordinary informational output. The ANO forwarder tails only new lines from `/tmp/openclash.log`, accepts Info/Warning/Error, drops Debug, and caps forwarding at 120 messages per minute. Raising the level to `info` may add operational messages, but does not provide a durable per-flow route record; do not use global Debug logging as the route audit.
+Mihomo is configured at `warning` level. Its ordinary per-connection decisions are informational messages, so this level records warnings/errors without showing whether a successful flow used `DIRECT` or a proxy node. The ANO forwarder also drops Debug and caps OpenClash log forwarding at 120 messages per minute. Raising global logging to `info` would add noise and still would not make a historical route archive; global Debug is not the route audit.
 
-For a live route decision, use the authenticated Mihomo `GET /connections` API. Each active connection can include `metadata`, `rule`, `rulePayload`, `chains`, `providerChains`, `start`, and byte counters. The list is ephemeral: poll or stream it while the target flow is active, and detect new/closed connection IDs to write bounded route events. `/rules` may expose aggregate rule hit counts; `/traffic` is core-wide; `/proxies` exposes proxy health and delay history. The controller has no Prometheus `/metrics` endpoint in this candidate; the local authenticated probe returned 404. Keep its secret out of logs and repositories. The listener is wildcard-bound and was reachable from M204 with authentication required, so check firewall scope before adding a poller.
+The authenticated Mihomo `GET /connections` API returns active connection metadata, `rule`, `rulePayload`, `chains`, `providerChains`, `start`, and byte counters. It is a live view, not history. The candidate has no Prometheus `/metrics` endpoint; the authenticated local probe returned 404. ANO therefore runs a bounded sampler on ImmortalWrt itself. It polls `127.0.0.1` once per second using a credential file in `/tmp` with mode `0600`; no controller firewall rule or new listening port is added. It selects at most 256 connections, prioritizes the configured target client, emits at most 50 detailed route records per minute, and sends a summary every 60 seconds through the existing Syslog-to-Loki path.
 
-For route visibility, the controller's authenticated `/connections` endpoint (or WebSocket) is the source of truth: each active record exposes connection metadata, byte counters, `start`, `rule`, `rulePayload`, `chains` and `providerChains`. These records are transient. Sample while the flow is alive, emit one structured event when a connection is first observed, then emit byte-counter deltas from subsequent samples. On disappearance, record the last observed totals and mark the unsampled final interval as unknown. A one-second WebSocket interval is a reasonable starting point for a bounded sampler; measure router CPU/memory and missed short-lived connections before making it permanent. Keep the controller credential on ImmortalWrt and review firewall scope before any remote poller is introduced.
+`route_flow_observed` contains a pseudonymous client label, protocol/type, destination metadata, matched rule and payload, the `chains` and `providerChains`, and flow start time. It omits the source IP and Mihomo connection ID. `chains` is the field that exposes the actual selected path: a `DIRECT` chain is direct; another non-empty chain is proxy; `REJECT`/`BLOCK` is rejected; an empty chain is unknown. Check `chains_truncated` and `provider_chains_truncated` before relying on the full names: the bounded record keeps up to four chain names (32 bytes each) and two provider-chain names (24 bytes each). Keep the detailed Loki event access restricted because destination and rule data may identify a service. The address-to-label filter exists only in `/etc/ano/route-sampler.conf` on the router.
 
-The candidate has no Prometheus `/metrics` endpoint or Prometheus service. Start with structured route events in the existing Loki path and derive dashboard counts there. Suggested signals are:
+Every 60 seconds the sampler emits a bounded `route_sampler_summary` health/count record and a `route_sampler_traffic_summary` byte-delta record. The health record exposes freshness and omissions (`polls_ok`, `polls_error`, `last_success_age_seconds`, `snapshot_fresh`, truncation, suppressed detail and oversized-event counts), sampled outcomes/protocols, and target active/sampled/unobserved connections plus target outcomes/protocols. The traffic record exposes upload/download byte deltas by outcome/protocol, including target-only deltas. Each serialized record is capped at 850 bytes to stay below the router Syslog message limit; an oversized event is replaced with a small drop marker and counted in the next health record. Byte counters start at the first poll; traffic before that observation and after a flow disappears is unknown. Short-lived flows between polls may be missed. The health record explicitly reports target connections that exceed the 256-connection cap and detail records suppressed by the rate cap.
+
+Example Loki queries:
+
+```logql
+{device="immortalwrt"} | json | event="route_sampler_summary"
+{device="immortalwrt"} | json | event="route_flow_observed" | client_id="gaming-pc"
+```
+
+Use structured events in Loki and derive dashboard counts there; there is no Prometheus service. Suggested signals are:
 
 | Signal | Meaning | Safe dimensions |
 | --- | --- | --- |
-| `route_connections_active` | Current active connection count | protocol, outcome (`direct`, `proxy`, `reject`, `other`) |
-| `route_connections_started_total` | Newly observed flows by matched rule and final route | protocol, rule type, outcome |
-| `route_bytes_total` | Per-flow upload/download byte deltas | direction, protocol, outcome |
-| `route_sampler_polls_total`, `route_sampler_last_success_age_seconds`, `route_events_dropped_total` | Sampler health, staleness and bounded-queue loss | result or drop reason |
+| `route_sampler_summary.sampled_by_outcome` / `sampled_by_network` | Sampled current active counts | protocol, outcome (`direct`, `proxy`, `reject`, `unknown`) |
+| `route_flow_observed` | First sampled route decision, including matched rule and exact chain | protocol, rule type, outcome; count records in Loki |
+| `route_sampler_traffic_summary.*_bytes_delta_by_outcome` / `*_by_network` | Upload/download byte-counter deltas, including target-only counters | direction, protocol, outcome |
+| `polls_ok`, `polls_error`, `last_success_age_seconds`, `snapshot_fresh`, truncation/suppression fields | Sampler health, staleness and bounded-sampling loss | result or omission reason |
 | `proxy_alive`, `proxy_delay_ms` | Selected proxy health and reported delay from `/proxies` | configured proxy name |
 | `client_gateway_rtt_ms`, `client_gateway_jitter_ms`, `client_gateway_packet_loss_ratio` | Client-to-gateway quality during a stutter | probe target only |
-| `capture_dropped_packets_total`, `router_queue_bytes` | Capture drops and transfer backlog | capture interface or queue type |
+| `capture_dropped_packets_total`, interface RX/TX errors, queue drops/length, conntrack occupancy | Capture and router forwarding pressure | capture interface or queue type |
 
 Keep destination host, connection ID, rule payload and client IP out of metric labels. If a specific flow must be correlated, put those values only in a restricted structured Loki event, with a pseudonymous client ID where possible. The exact final chain can be retained in that event; aggregate metrics should classify `DIRECT` versus proxy/reject/other without using destination or flow identifiers as labels. Do not infer the final route from a fake-IP address alone.
 
-For game stutter, router-side PCAP drop counters do not measure client-to-gateway loss. A client-side probe is needed for gateway RTT, jitter and packet loss; correlate it with the live route event and the router interface/capture counters.
+For game stutter, the route record answers which chain was selected; it does not prove that the chain was healthy or explain packet loss. Correlate the route event with proxy alive/delay, client-side gateway RTT/jitter/loss, router interface and qdisc drops, conntrack pressure, and capture counters. Router-side PCAP drop counters do not measure client-to-gateway loss.
 
 ## Router queues
 
