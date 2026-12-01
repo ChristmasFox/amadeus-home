@@ -24,7 +24,7 @@ contract_spec.loader.exec_module(contract)
 
 
 # Runtime patch scripts change the deployed OpenClaw image/plugin, so they are Lab changes.
-for lab_path in ("scripts/patch-openclaw-whatsapp-image-burst.mjs", "scripts/test-patch-openclaw-whatsapp-image-burst.mjs", "scripts/openclaw-voice-lease.mjs"):
+for lab_path in ("scripts/patch-openclaw-whatsapp-image-burst.mjs", "scripts/test-patch-openclaw-whatsapp-image-burst.mjs", "scripts/patch-openclaw-whatsapp-live-web-version.mjs", "scripts/test-patch-openclaw-whatsapp-live-web-version.mjs", "scripts/openclaw-voice-lease.mjs"):
     assert any(lab_path.startswith(prefix) for prefix in auto.LAB_PATH_PREFIXES), lab_path
 assert not any("scripts/pubg-saas-version.sh".startswith(prefix) for prefix in auto.LAB_PATH_PREFIXES)
 

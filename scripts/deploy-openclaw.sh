@@ -613,6 +613,7 @@ VOICE_PATCH_RUNTIME="$ROOT_DIR/scripts/patch-openclaw-voice-failure.mjs"
 MEDIA_AGENT_PATCH_RUNTIME="$ROOT_DIR/scripts/patch-openclaw-whatsapp-media-agent.mjs"
 IMAGE_BURST_PATCH_RUNTIME="$ROOT_DIR/scripts/patch-openclaw-whatsapp-image-burst.mjs"
 VOICE_LIFECYCLE_PATCH_RUNTIME="$ROOT_DIR/scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs"
+LIVE_WA_VERSION_PATCH_RUNTIME="$ROOT_DIR/scripts/patch-openclaw-whatsapp-live-web-version.mjs"
 for source in \
   "$ROOT_DIR/infra/docker/casaos/openclaw/docker-compose.example.yml" \
   "$ROOT_DIR/infra/docker/casaos/product-radar/docker-compose.example.yml" \
@@ -623,6 +624,7 @@ for source in \
   "$ROOT_DIR/scripts/patch-openclaw-memory-provenance.mjs" \
   "$ROOT_DIR/scripts/patch-openclaw-memory-corpus.mjs" \
   "$ROOT_DIR/scripts/patch-openclaw-session-history-projection.mjs" \
+  "$LIVE_WA_VERSION_PATCH_RUNTIME" \
   "$ROOT_DIR/scripts/openclaw-voice-markers.mjs" \
   "$ROOT_DIR/scripts/openclaw-voice-lease.mjs" \
   "$ROOT_DIR/integrations/openclaw/workspace-seed/AGENTS.seed.md" \
@@ -833,6 +835,13 @@ tar -C "$ROOT_DIR/scripts" -cf - \
     cat > "$tmp"
     node "$tmp" /home/node/.openclaw/npm/projects
   ' < "$ROOT_DIR/scripts/patch-whatsapp-reconnect.mjs"
+  tar -C "$ROOT_DIR/scripts" -cf - patch-openclaw-whatsapp-live-web-version.mjs | \
+    orb -m "$MACHINE" -u root docker exec -i openclaw sh -ec '
+      tmp=$(mktemp -d /tmp/amadeus-wa-version.XXXXXX)
+      trap "rm -rf $tmp" EXIT
+      tar -C "$tmp" -xf -
+      node "$tmp/patch-openclaw-whatsapp-live-web-version.mjs" --whatsapp-root /home/node/.openclaw/npm/projects --apply
+    '
 }
 # Fails (and so rolls back) when the live module lacks any template hook.
 verify_whatsapp_boundary_live() {
@@ -843,9 +852,16 @@ verify_whatsapp_boundary_live() {
       tar -C "$tmp" -xf -
       node "$tmp/install.mjs" --whatsapp-root /home/node/.openclaw/npm/projects --verify
     '
+  tar -C "$ROOT_DIR/scripts" -cf - patch-openclaw-whatsapp-live-web-version.mjs | \
+    orb -m "$MACHINE" -u root docker exec -i openclaw sh -ec '
+      tmp=$(mktemp -d /tmp/amadeus-wa-version-verify.XXXXXX)
+      trap "rm -rf $tmp" EXIT
+      tar -C "$tmp" -xf -
+      node "$tmp/patch-openclaw-whatsapp-live-web-version.mjs" --whatsapp-root /home/node/.openclaw/npm/projects --verify
+    '
 }
 WHATSAPP_MONITOR_GLOB='config/npm/projects/*/node_modules/@openclaw/whatsapp/dist/monitor-DaIAK4fT.js'
-# Auto-release checkpoints stay tiny: keep only the single patched monitor.
+# Auto-release checkpoints retain only the small patched WhatsApp runtime modules.
 backup_whatsapp_monitor() {
   orb -m "$MACHINE" -u root python3 - "$OPENCLAW_DATA_DIR" "$WHATSAPP_MONITOR_GLOB" "$CHECKPOINT_DIR/whatsapp-monitor.before.js" <<'PY'
 import glob, os, shutil, sys
@@ -856,7 +872,11 @@ controllers = [p for p in glob.glob(os.path.join(sys.argv[1], 'config/npm/projec
 if len(controllers) != 1: raise SystemExit('whatsapp reconnect controller count mismatch')
 target = os.path.join(os.path.dirname(sys.argv[3]), 'whatsapp-controller.before.js')
 shutil.copy2(controllers[0], target); open(target + '.path', 'w').write(controllers[0])
-print('WHATSAPP_MONITOR_CHECKPOINT=saved')
+sessions = [p for p in glob.glob(os.path.join(sys.argv[1], 'config/npm/projects/*/node_modules/@openclaw/whatsapp/dist/session.runtime-*.js')) if b'fetchLatestBaileysVersion: () => fetchLatestBaileysVersion' in open(p, 'rb').read() or b'amadeus-whatsapp-live-web-version-v1' in open(p, 'rb').read()]
+if len(sessions) != 1: raise SystemExit('whatsapp session runtime module count mismatch')
+target = os.path.join(os.path.dirname(sys.argv[3]), 'whatsapp-live-wa-version.before.js')
+shutil.copy2(sessions[0], target); open(target + '.path', 'w').write(sessions[0])
+print('WHATSAPP_RUNTIME_CHECKPOINT=saved')
 PY
 }
 rollback_openclaw_candidate() {
@@ -899,7 +919,7 @@ PY
       orb -m "$MACHINE" -u root python3 - "$CHECKPOINT_DIR/whatsapp-monitor.before.js" <<'PY'
 import os, shutil, sys
 from pathlib import Path
-for source in (Path(sys.argv[1]), Path(sys.argv[1]).with_name('whatsapp-controller.before.js')):
+for source in (Path(sys.argv[1]), Path(sys.argv[1]).with_name('whatsapp-controller.before.js'), Path(sys.argv[1]).with_name('whatsapp-live-wa-version.before.js')):
     marker = Path(str(source) + '.path')
     if source.is_file() and marker.is_file():
         destination = Path(marker.read_text())
