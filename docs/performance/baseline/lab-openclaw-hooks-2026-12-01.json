@@ -1,0 +1,96 @@
+{
+  "schema": "amadeus-performance-baseline/v1",
+  "capturedOn": "2026-12-01",
+  "profile": "engineering",
+  "scenario": "lab.openclaw_hooks.synthetic",
+  "scenarioDescription": "Synthetic OpenClaw 2026.9.4 lifecycle through ingress, prompt/context preparation, plugin and native model-call diagnostics, tool hooks, queue and dispatch diagnostics, agent completion, first payload start, and transport send result. Measures Amadeus callbacks, event construction, and private JSONL span writes under macOS sandbox-exec with inbound, outbound, and bind networking denied; no gateway message or model request.",
+  "source": {
+    "gitSha": "e7fae7b31d0a0e8c245c167b5808f9f2c8e1f8fa",
+    "sourceState": "dirty",
+    "configFingerprint": "a27a159067689c0428ee0a055f5cf1275729b55f7b36531a5bab5616d9538d98",
+    "environmentFingerprint": "60dd70d55b51da1bdedf2dae23cdae7c139d0423769d23c073768a2445b76419",
+    "suite": "scripts/performance/scenarios/lab-openclaw-hooks.mjs",
+    "implementation": [
+      "plugins/amadeus/src/performance-observability.ts",
+      "packages/performance/src/benchmark.ts",
+      "packages/performance/src/private-jsonl.ts",
+      "scripts/performance/run-benchmark.mjs",
+      "scripts/performance/assert-network-denied.mjs",
+      "scripts/performance/run-engineering-benchmark-sandboxed.sh"
+    ]
+  },
+  "environment": {
+    "hostModel": "Mac18,5",
+    "cpuModel": "Apple M6",
+    "cpuCount": 12,
+    "memoryBytes": 25769803776,
+    "os": "darwin",
+    "architecture": "arm64",
+    "node": "v24.21.0",
+    "pnpm": "11.19.0",
+    "fixtureId": "lab-openclaw-2026.9.4-hooks-v2",
+    "concurrency": 1,
+    "coldWarm": "warm",
+    "networkProfile": "darwin-sandbox-deny-all"
+  },
+  "workload": {
+    "warmupsPerRun": 5,
+    "measurementsPerRun": 1000,
+    "replicates": 3,
+    "totalMeasurements": 3000,
+    "syntheticResultBytes": 256,
+    "actualModelRequests": 0,
+    "externalNetworkAccess": "not used"
+  },
+  "runs": [
+    {
+      "runId": "1f6fc09f-e06e-4c7a-83c5-86fd9cdb5af8",
+      "durationMs": { "min": 0.05425, "max": 0.270291, "p50": 0.06275, "p95": 0.097833, "p99": 0.123167 },
+      "errorRate": 0,
+      "gcCount": 40,
+      "gcDurationMs": 2.638543,
+      "eventLoopLag": { "p95Ms": 10.084351, "samples": 9, "validity": "insufficient_samples" },
+      "privateArtifactMode": "0600"
+    },
+    {
+      "runId": "9ae50475-4879-47aa-840c-d36385d47ca1",
+      "durationMs": { "min": 0.054125, "max": 0.149667, "p50": 0.062042, "p95": 0.096708, "p99": 0.119292 },
+      "errorRate": 0,
+      "gcCount": 40,
+      "gcDurationMs": 2.589415,
+      "eventLoopLag": { "p95Ms": 10.051583, "samples": 9, "validity": "insufficient_samples" },
+      "privateArtifactMode": "0600"
+    },
+    {
+      "runId": "3f5dea90-3b01-4581-ad27-54fcb7f81c15",
+      "durationMs": { "min": 0.053792, "max": 0.156542, "p50": 0.06125, "p95": 0.095333, "p99": 0.116334 },
+      "errorRate": 0,
+      "gcCount": 40,
+      "gcDurationMs": 2.627665,
+      "eventLoopLag": { "p95Ms": 10.043391, "samples": 9, "validity": "insufficient_samples" },
+      "privateArtifactMode": "0600"
+    }
+  ],
+  "aggregate": {
+    "method": "median of the three run-level percentile estimates",
+    "errorRate": 0,
+    "durationMs": { "min": 0.054125, "max": 0.156542, "p50": 0.062042, "p95": 0.096708, "p99": 0.119292 },
+    "processCpuMsPerSample": {
+      "user": { "p50": 0.041, "p95": 0.134, "p99": 0.365 },
+      "system": { "p50": 0.021, "p95": 0.033, "p99": 0.047 }
+    },
+    "processMemoryBytes": {
+      "rss": { "p50": 62095360, "p95": 69173248, "p99": 69222400 },
+      "heapUsed": { "p50": 8731944, "p95": 11120344, "p99": 11504176 }
+    },
+    "garbageCollection": { "eventsPerRun": 40, "medianDurationMsPerRun": 2.627665 },
+    "eventLoopLag": { "samplesPerRun": 9, "validity": "insufficient_samples" }
+  },
+  "limitations": [
+    "This is a host-side synthetic hook fixture, not a live Lab Gateway, channel, or end-to-end interaction measurement.",
+    "Synthetic model hook and core diagnostic events only validate instrumentation; there were zero actual model requests and no proof of outbound model identity or reasoning level.",
+    "P99 describes this local hook fixture only and is not an SLO or a ranking of production bottlenecks.",
+    "The working tree was dirty; the configuration fingerprint binds the macOS sandbox probe and wrapper, runner, performance package, plugin hook source/build, and scenario.",
+    "Raw sample, trace, and summary files were private temporary artifacts and removed after extracting this sanitized summary."
+  ]
+}

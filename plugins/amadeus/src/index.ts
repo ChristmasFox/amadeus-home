@@ -24,6 +24,7 @@ import { registerMemoryOwnerOnly } from './memory-owner-only.js';
 import { registerPrivateMemoryGuard } from './private-memory.js';
 import { registerOwnerDmPreferences } from './owner-dm-preferences.js';
 import { registerRepairObservation } from './repair-observation.js';
+import { registerPerformanceObservability } from './performance-observability.js';
 
 const entry = definePluginEntry({
   id: 'amadeus',
@@ -39,6 +40,7 @@ const entry = definePluginEntry({
     registerOwnerNotificationWorker(api, config);
     registerRealtimeFacts(api);
     registerRepairObservation(api);
+    const performanceTrace = registerPerformanceObservability(api);
     registerRemember(api);
     registerTruncatedOutputGuard(api);
     registerDmDigest(api);
@@ -47,7 +49,7 @@ const entry = definePluginEntry({
     registerPrivateMemoryGuard(api);
     registerIdentity(api);
     registerProductRadar(api);
-    registerMedia(api);
+    registerMedia(api, performanceTrace);
     registerNas(api);
     registerHomeLab(api);
     registerKook(api);

@@ -20,7 +20,8 @@ function makeTool<S extends TSchema>(
   name: string,
   description: string,
   parameters: S,
-  handler: (params: Params<S>, context: OpenClawPluginToolContext, notifier: OwnerNotifier, signal?: AbortSignal) => Promise<unknown>,
+  handler: (params: Params<S>, context: OpenClawPluginToolContext, notifier: OwnerNotifier,
+    signal?: AbortSignal, toolCallId?: string) => Promise<unknown>,
 ): (context: OpenClawPluginToolContext) => AnyAgentTool {
   return (context) => ({
     name,
@@ -28,10 +29,10 @@ function makeTool<S extends TSchema>(
     description,
     ...(DIRECT_ONLY_TOOL_NAMES.has(name) ? { catalogMode: 'direct-only' as const } : {}),
     parameters,
-    async execute(_toolCallId, rawParams, signal) {
+    async execute(toolCallId, rawParams, signal) {
       try {
         const notifier = new OwnerNotifier(api, configFor(api));
-        return jsonResult(await handler(rawParams as Params<S>, context, notifier, signal));
+        return jsonResult(await handler(rawParams as Params<S>, context, notifier, signal, toolCallId));
       } catch (error) {
         api.logger.warn(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
         return jsonResult(failure(error));
@@ -45,7 +46,8 @@ export function registerTool<S extends TSchema>(
   name: string,
   description: string,
   parameters: S,
-  handler: (params: Params<S>, context: OpenClawPluginToolContext, notifier: OwnerNotifier, signal?: AbortSignal) => Promise<unknown>,
+  handler: (params: Params<S>, context: OpenClawPluginToolContext, notifier: OwnerNotifier,
+    signal?: AbortSignal, toolCallId?: string) => Promise<unknown>,
 ): void {
   api.registerTool(makeTool(api, name, description, parameters, handler), { name });
 }

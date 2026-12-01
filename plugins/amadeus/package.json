@@ -22,6 +22,7 @@
     "longbridge": "5.1.0"
   },
   "devDependencies": {
+    "@agent/performance": "workspace:*",
     "@agent/identity": "workspace:*",
     "@rine-kit/presentation": "0.2.2",
     "@rine-kit/pubg-domain": "0.2.2",

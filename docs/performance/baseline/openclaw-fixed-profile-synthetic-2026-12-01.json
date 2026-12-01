@@ -1,0 +1,49 @@
+{
+  "schema": "amadeus-performance-synthetic-model-contract/v1",
+  "capturedOn": "2026-12-01",
+  "baseGitSha": "e7fae7b31d0a0e8c245c167b5808f9f2c8e1f8fa",
+  "sourceState": "dirty",
+  "runtime": {
+    "openClawVersion": "2026.9.4",
+    "entrypoint": "openclaw agent exec",
+    "profile": "isolated fixed-model profile",
+    "state": "temporary isolated HOME/state/workspace"
+  },
+  "upstream": {
+    "kind": "local fake HTTP server",
+    "realModelRequests": 0,
+    "manifestStatus": "synthetic_only"
+  },
+  "requestContract": {
+    "expectedModelRequests": 1,
+    "observedModelRequests": 1,
+    "observedResponses": 1,
+    "modelId": "gpt-6.1-terra",
+    "reasoningEffort": "low",
+    "toolDefinitions": 0,
+    "auxiliaryModelCalls": 0,
+    "egressAuditValid": true
+  },
+  "profileIsolation": {
+    "modelFallbacks": [],
+    "compaction": false,
+    "memoryFlush": false,
+    "memorySearch": false,
+    "memoryCorePlugin": false,
+    "cron": false,
+    "subagentSpawnTool": false,
+    "sessionStatusTool": false,
+    "channelsConfigured": false,
+    "pluginAllowlist": ["amadeus"]
+  },
+  "pluginHookTrace": {
+    "status": "empty",
+    "observedSpans": 0,
+    "note": "OpenClaw 2026.9.4 headless embedded agent exec did not emit plugin hook events in this run."
+  },
+  "limitations": [
+    "Synthetic request evidence does not prove the real upstream response identity.",
+    "This does not validate plugin hook delivery on a Lab Gateway or channel request.",
+    "This is not a message-chain latency baseline."
+  ]
+}

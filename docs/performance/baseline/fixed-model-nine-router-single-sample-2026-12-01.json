@@ -1,0 +1,69 @@
+{
+  "schema": "amadeus-performance-fixed-model-route-smoke/v1",
+  "capturedOn": "2026-12-01",
+  "source": {
+    "gitSha": "e7fae7b31d0a0e8c245c167b5808f9f2c8e1f8fa",
+    "sourceState": "dirty",
+    "runtime": "OpenClaw 2026.9.4 agent exec",
+    "profile": "temporary isolated HOME/state/workspace"
+  },
+  "upstream": {
+    "route": "local 9Router",
+    "endpoint": "http://127.0.0.1:20128/v1/",
+    "modelAlias": "cx/gpt-6.1-terra"
+  },
+  "requestContract": {
+    "expectedRequests": 1,
+    "observedRequests": 1,
+    "observedResponses": 1,
+    "modelId": "gpt-6.1-terra",
+    "reasoningEffort": "low",
+    "fallback": false,
+    "auxiliaryModelCalls": 0,
+    "toolDefinitions": 0,
+    "modelLockValid": true,
+    "egressAuditValid": true,
+    "childSummaryValid": true
+  },
+  "measurement": {
+    "warmupIterations": 0,
+    "sampleCount": 1,
+    "errorCount": 0,
+    "durationMs": 17011.536,
+    "scope": "cold isolated agent exec including process startup and model wait",
+    "distributionBaseline": false,
+    "percentiles": "not reported; one sample is insufficient"
+  },
+  "pluginHookTrace": {
+    "status": "empty",
+    "observedSpans": 0,
+    "note": "The headless embedded agent exec path emitted no plugin lifecycle spans."
+  },
+  "separateRouteSmoke": {
+    "includedInMeasurement": false,
+    "httpStatus": 200,
+    "requestedAlias": "cx/gpt-6.1-terra",
+    "returnedModelId": "gpt-6.1-terra",
+    "reasoningEffort": "low",
+    "elapsedMs": 8332.36,
+    "usageTokens": {
+      "prompt": 2496,
+      "completion": 5,
+      "total": 2501
+    }
+  },
+  "labImpact": {
+    "labApplicationMessageSent": false,
+    "labConfigurationChanged": false,
+    "labRestarted": false,
+    "labStateAtReadOnlyRecheck": "running healthy",
+    "labRestartCountAtReadOnlyRecheck": 0,
+    "gateState": "stopped; not inspected or started"
+  },
+  "localEvidenceDirectory": "/private/tmp/amadeus-p0-9router-20261201",
+  "limitations": [
+    "This is a single isolated model-route and egress-audit sample, not a latency distribution or Lab message-chain baseline.",
+    "The request stages were not decomposed into queue, context, model, tool, and delivery spans.",
+    "The empty trace does not validate Gateway hooks or the Lab runtime model configuration."
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "schema": "amadeus-performance-fixed-model-agent-exec-baseline/v1",
+  "capturedOn": "2026-12-01",
+  "source": {
+    "gitSha": "e7fae7b31d0a0e8c245c167b5808f9f2c8e1f8fa",
+    "sourceState": "dirty",
+    "runtime": "OpenClaw 2026.9.4 agent exec",
+    "profile": "temporary isolated HOME/state/workspace"
+  },
+  "scenario": {
+    "fixtureId": "openclaw-2026.9.4-agent-exec-synthetic-v2-timeout-90s",
+    "coldWarm": "new CLI process per invocation; temporary state directory reused across the suite",
+    "warmupIterations": 5,
+    "measurementIterations": 20,
+    "processTimeoutSeconds": 90,
+    "outerWatchdogSeconds": 95,
+    "toolDefinitions": 0,
+    "channelsConfigured": false
+  },
+  "upstream": {
+    "route": "local 9Router",
+    "endpoint": "http://127.0.0.1:20128/v1/",
+    "modelAlias": "cx/gpt-6.1-terra"
+  },
+  "modelContract": {
+    "status": "valid",
+    "expectedRequests": 25,
+    "observedRequests": 25,
+    "observedResponses": 25,
+    "modelId": "gpt-6.1-terra",
+    "reasoningEffort": "low",
+    "fallbackCount": 0,
+    "auxiliaryModelCallCount": 0,
+    "brokerEgressAuditValid": true,
+    "childSummaryValid": true
+  },
+  "measurement": {
+    "sampleCount": 20,
+    "errorCount": 0,
+    "errorRate": 0,
+    "percentileMethod": "nearest rank",
+    "p99Stability": "unstable at n=20; p99 is the maximum observation",
+    "agentExecElapsedMs": {
+      "min": 7337.611,
+      "p50": 8140.077,
+      "p95": 16978.357,
+      "p99": 31654.785,
+      "max": 31654.785
+    },
+    "upstreamModelRoundTripMs": {
+      "min": 5575.369,
+      "p50": 6677.511,
+      "p95": 15722.756,
+      "p99": 30393.280,
+      "max": 30393.280
+    },
+    "outsideUpstreamElapsedMs": {
+      "min": 1224.220,
+      "p50": 1286.706,
+      "p95": 2062.197,
+      "p99": 2095.584,
+      "max": 2095.584
+    },
+    "upstreamShareOfAgentExec": {
+      "medianOfPairedSampleRatiosPercent": 83.361
+    },
+    "decomposition": "outsideUpstreamElapsed is each paired agent exec duration minus its single broker upstream response duration; it includes CLI startup and response processing and is not Gateway ingress-to-delivery latency"
+  },
+  "initialDiscardedAttempt": {
+    "profileTimeoutSeconds": 30,
+    "attempts": 25,
+    "completedModelResponses": 22,
+    "missingModelResponses": 3,
+    "failedWarmups": 1,
+    "failedMeasurements": 2,
+    "measurementErrorRate": 0.1,
+    "modelLockValid": false,
+    "usedAsBaseline": false,
+    "reason": "three isolated CLI iterations reached the configured 30-second timeout without paired upstream response evidence; the strict egress gate invalidated the run"
+  },
+  "pluginHookTrace": {
+    "status": "empty",
+    "observedSpans": 0,
+    "note": "The headless embedded agent exec path emitted no plugin lifecycle spans."
+  },
+  "labImpact": {
+    "labApplicationMessageSent": false,
+    "labConfigurationChanged": false,
+    "labRestarted": false,
+    "gateState": "stopped; not inspected or started"
+  },
+  "localEvidenceDirectory": "/private/tmp/amadeus-p0-9router-20261201-25-90s",
+  "limitations": [
+    "This is an isolated default text agent exec baseline, not a Lab Gateway or messaging transport baseline.",
+    "The profile has no tools and does not measure media organizer adapter, filesystem, notification, queue, or delivery work.",
+    "The upstream share identifies a large external wait for this scenario; it does not imply the same share for Lab messages or media sorting."
+  ]
+}

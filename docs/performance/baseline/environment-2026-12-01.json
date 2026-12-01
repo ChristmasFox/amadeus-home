@@ -1,0 +1,38 @@
+{
+  "schema": "amadeus-performance-environment/v1",
+  "capturedOn": "2026-12-01",
+  "gitSha": "e7fae7b31d0a0e8c245c167b5808f9f2c8e1f8fa",
+  "host": {
+    "model": "Mac18,5",
+    "os": "macOS 27.2.1",
+    "build": "26B131",
+    "architecture": "arm64",
+    "memoryBytes": 25769803776
+  },
+  "toolchain": {
+    "node": "v24.21.0",
+    "pnpm": "11.19.0"
+  },
+  "runtimeState": {
+    "labOpenClawGateway": "running healthy; read-only recheck confirmed restart count 0 and image local/openclaw-amadeus:git-fa9713d69fb6-20261201075622",
+    "gate": "stopped per operator; not started, connected, or sampled"
+  },
+  "measurements": {
+    "mediaOrganizerFixture": {
+      "baseline": "media-organize-fixture-2026-12-01.json",
+      "runId": "4bf40b63-2abd-4c5c-b446-7e7552efefd0",
+      "sampleCount": 1000,
+      "errorRate": 0
+    },
+    "fixedModelAgentExec": {
+      "baseline": "fixed-model-nine-router-agent-exec-2026-12-01.json",
+      "warmupCount": 5,
+      "sampleCount": 20,
+      "modelRequests": 25,
+      "modelResponses": 25,
+      "errorRate": 0,
+      "modelLockValid": true
+    }
+  },
+  "measurementStatus": "synthetic_media_orchestrator_fixture_baseline_added; isolated_nine_router_fixed_model_25_request_baseline_verified; lab_gateway_and_media_adapter_trace_pending"
+}
