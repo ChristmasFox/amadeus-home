@@ -383,7 +383,7 @@ def release_commits(root: Path, sha: str) -> list[tuple[str, str]]:
 
 
 _PRIVATE_NOTE = __import__("re").compile(
-    r"私聊|隐私|私人|个人信息|人设|人格|设定|记忆|会话内容|凭据|密钥|密码|token|secret|private|soul|persona|memory",
+    r"私聊|隐私|私人|个人信息|人设|人格|设定|记忆|会话内容|凭据|密钥|密码|token|secret|private[\s_-]+(?:chat|conversation|messages?|information|info|data|credentials?|keys?|identity|profile|persona|memory)|soul|persona|memory",
     __import__("re").IGNORECASE,
 )
 
