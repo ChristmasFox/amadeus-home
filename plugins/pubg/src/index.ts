@@ -828,7 +828,8 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
   const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share);
   const displayText = compactTeamDamageDisplayText(shared, envelope);
   if (displayText === undefined) return jsonResult(shared);
-  return jsonResult({ ...shared, displayText, replyGuide: compactTeamDamageReplyGuide });
+  const { displayText: _display, replyGuide: _guide, ...rest } = shared as Record<string, unknown>;
+  return jsonResult({ displayText, replyGuide: compactTeamDamageReplyGuide, ...rest });
 }
 
 const shareStores = new Map<string, SqlitePubgRepository>();

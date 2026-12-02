@@ -85,6 +85,9 @@ test('team damage chat output groups short direction rows under descending actor
   assert.match(output.replyGuide, /不要压缩掉分层/u);
   assert.match(output.replyGuide, /未知不是 0/u);
   assert.deepEqual(output.presentation.directions.map((direction) => direction.damage), [null, null, null]);
+  const serialized = (result as { content?: Array<{ text?: string }> }).content?.[0]?.text ?? '';
+  assert.ok(serialized.indexOf('"displayText"') >= 0 && serialized.indexOf('"displayText"') < serialized.indexOf('"data"'));
+  assert.ok(serialized.indexOf('"replyGuide"') >= 0 && serialized.indexOf('"replyGuide"') < serialized.indexOf('"data"'));
 });
 
 test('complete team damage rows retain every direction damage required by reply-check', async () => {
