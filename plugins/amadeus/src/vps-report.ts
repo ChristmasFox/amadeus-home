@@ -11,7 +11,7 @@ import type { AmadeusConfig } from './config.js';
 import { isGroupContext } from './machost.js';
 import { isTrustedOwnerContext, ownerEventForContext, type OwnerNotifier } from './owner.js';
 import { formatBytes } from './shared/units.js';
-import { getVpsLiveStatus, getVpsServices, getVpsSubscriptionOverview, getVpsSystemStatus, getVpsTrafficFuseStatus, getVpsUsage } from './vps.js';
+import { getVpsLiveStatus, getVpsSubscriptionOverview, getVpsSystemAndServices, getVpsTrafficFuseStatus, getVpsUsage } from './vps.js';
 
 type Row = Record<string, unknown>;
 
@@ -261,14 +261,14 @@ export async function vpsReport(
   if ((notifyOwner || reportPeriod) && (isGroupContext(context) || !isTrustedOwnerContext(context))) {
     throw new Error('VPS owner notification requires direct owner authorization');
   }
-  const [live, usage, system, services, overview, fuse] = await Promise.all([
+  const [live, usage, sshCombined, overview, fuse] = await Promise.all([
     settle(() => getVpsLiveStatus(config, signal)),
     settle(() => getVpsUsage(config, signal)),
-    settle(() => getVpsSystemStatus(config, signal)),
-    settle(() => getVpsServices(config, signal)),
+    getVpsSystemAndServices(config, signal),
     settle(() => getVpsSubscriptionOverview(config, context, signal)),
     settle(() => getVpsTrafficFuseStatus(config, context, signal)),
   ]);
+  const { system, services } = sshCombined;
   const card = renderVpsReport({ live, usage, system, services, overview, fuse });
   let notification: unknown;
   if (notifyOwner) {

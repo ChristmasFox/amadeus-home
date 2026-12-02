@@ -228,8 +228,7 @@ async function withTarget(deps: SteamToolDependencies, caller: SteamCaller, pers
   if (!('links' in target)) return target;
   return guarded(deps, async () => {
     if (target.links.length === 1) return work(target.links[0]!);
-    const accounts = [];
-    for (const link of target.links) accounts.push({ account: link.personaName, result: await work(link) });
+    const accounts = await Promise.all(target.links.map(async (link) => ({ account: link.personaName, result: await work(link) })));
     return { status: 'ok', accountCount: accounts.length, accounts };
   });
 }
@@ -547,8 +546,10 @@ export async function libraryOf(deps: SteamToolDependencies, links: SteamLink[])
   const accounts: LibraryResult['accounts'] = [];
   let readable = 0;
   let totalMinutes = 0;
-  for (const link of links) {
-    const owned = unknownValue(await ownedFor(deps, link.steamId));
+  const ownedResults = await Promise.all(links.map((link) => ownedFor(deps, link.steamId)));
+  for (let index = 0; index < links.length; index += 1) {
+    const link = links[index]!;
+    const owned = unknownValue(ownedResults[index]!);
     if (!owned.known) { accounts.push({ account: link.personaName, known: false }); continue; }
     readable += 1;
     const minutes = owned.value.reduce((sum, game) => sum + game.totalMinutes, 0);
@@ -580,8 +581,8 @@ export function steamGetOwnedGames(deps: SteamToolDependencies, caller: SteamCal
       }
       const ranked: Array<{ name: string; gameCount: number; totalHours: number; accountCount: number; topGame?: string }> = [];
       const hidden: string[] = [];
-      for (const { name, links } of byPerson.values()) {
-        const library = await libraryOf(deps, links);
+      const libraries = await Promise.all([...byPerson.values()].map(async ({ name, links }) => ({ name, links, library: await libraryOf(deps, links) })));
+      for (const { name, links, library } of libraries) {
         if (!library.readable) { hidden.push(name); continue; }
         const top = library.games[0];
         const topGame = top?.name ? gameLabel(String(top.appId), top.name) : undefined;
@@ -654,12 +655,14 @@ export function steamGetAchievements(deps: SteamToolDependencies, caller: SteamC
   return withTarget(deps, caller, params.person, async (link) => {
     const chosen = await achievementGame(deps, link, params.game);
     if (!('appId' in chosen)) return chosen.status === 'ok' ? { status: 'ok', achievements: { known: false, reason: chosen.reason } } : chosen;
-    const result = await client.playerAchievements!(link.steamId, chosen.appId);
+    const [result, entry] = await Promise.all([
+      client.playerAchievements!(link.steamId, chosen.appId),
+      catalog.lookup(chosen.appId),
+    ]);
     const shownName = gameLabel(chosen.appId, chosen.name);
     const publicGame = { appId: chosen.appId, ...(shownName ? { name: shownName } : {}) };
     if (!result.known) return { status: 'ok', game: publicGame, achievements: { known: false, reason: result.reason } };
     if (!result.value.length) return { status: 'ok', game: publicGame, achievements: { known: false, reason: 'not_available' } };
-    const entry = await catalog.lookup(chosen.appId);
     return { status: 'ok', game: publicGame, achievements: { known: true, value: summariseAchievements(result.value, entry, params.mode ?? 'summary', limit) } };
   });
 }
@@ -698,8 +701,8 @@ export async function steamFriendsStatus(deps: SteamToolDependencies, caller: St
       const merged = new Set<string>();
       let hidden = 0;
       let privateReason = 'friend_list_private';
-      for (const link of own) {
-        const list = await deps.client.friendList(link.steamId);
+      const lists = await Promise.all(own.map((link) => deps.client.friendList(link.steamId)));
+      for (const list of lists) {
         if (!list.known) { hidden += 1; privateReason = list.reason; continue; }
         for (const id of list.value) if (!mine.has(id)) merged.add(id);
       }

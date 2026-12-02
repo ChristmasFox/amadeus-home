@@ -109,6 +109,7 @@ const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTim
 export class SteamClient {
   private key: string | undefined;
   private lastRequestAt = 0;
+  private throttleChain: Promise<void> = Promise.resolve();
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -146,9 +147,7 @@ export class SteamClient {
     url.searchParams.set('key', key);
     const maxRetries = this.options.maxRetries ?? 2;
     for (let attempt = 0; ; attempt += 1) {
-      const wait = (this.options.minIntervalMs ?? 250) - (this.now() - this.lastRequestAt);
-      if (wait > 0) await this.sleep(wait);
-      this.lastRequestAt = this.now();
+      await this.acquireThrottleSlot();
       let status: number | undefined;
       try {
         const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(this.options.timeoutMs ?? 10_000), headers: { accept: 'application/json' } });
@@ -167,6 +166,20 @@ export class SteamClient {
       }
       if (attempt >= maxRetries) throw new SteamApiError(status === 429 ? 'rate_limited' : 'http_error', status);
       await this.sleep(500 * 2 ** attempt);
+    }
+  }
+
+  private async acquireThrottleSlot(): Promise<void> {
+    const previous = this.throttleChain;
+    let release!: () => void;
+    this.throttleChain = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      const wait = (this.options.minIntervalMs ?? 250) - (this.now() - this.lastRequestAt);
+      if (wait > 0) await this.sleep(wait);
+      this.lastRequestAt = this.now();
+    } finally {
+      release();
     }
   }
 

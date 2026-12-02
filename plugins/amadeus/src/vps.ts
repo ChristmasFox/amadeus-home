@@ -582,6 +582,20 @@ export async function getVpsServices(config: AmadeusConfig, signal?: AbortSignal
   }
 }
 
+export async function getVpsSystemAndServices(config: AmadeusConfig, signal?: AbortSignal): Promise<{ system: unknown; services: unknown }> {
+  const checkedAt = new Date().toISOString();
+  try {
+    const raw = await runReadOnlySsh(config, READONLY_PROBE_COMMAND, signal);
+    return {
+      system: parseVpsSystemProbe(raw, checkedAt),
+      services: parseVpsServicesProbe(raw, checkedAt),
+    };
+  } catch (error) {
+    const envelope = { status: 'error', source: 'ssh', checkedAt, error: safeError(error, 'ssh') } satisfies VpsEnvelope;
+    return { system: envelope, services: envelope };
+  }
+}
+
 export interface VpsTrafficFuseEvent {
   eventKey: string;
   eventType: 'warning' | 'engaged' | 'released' | 'apply-failed' | 'release-failed';
