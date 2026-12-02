@@ -120,7 +120,8 @@ function createInboundDebouncer(params) {
 
 const calls = [];
 const factory = new Function('createInboundDebouncer', 'shouldDebounceTextInbound', 'toInboundMediaFactsWithMetadata', 'rememberBaileysMessage', `${patched}; return { createWhatsAppInboundMessageDebouncer, shouldDebounce, build, handleMessagesUpsert, makeInbound, amadeusAlbumIdOf, inspectWhatsAppIngressMessage, createWhatsAppIngressMonitor };`);
-const run = factory(createInboundDebouncer, ({ text, hasMedia }) => !hasMedia && Boolean(text), async (list) => { calls.push(list); return list; }, () => {});
+const remembered = [];
+const run = factory(createInboundDebouncer, ({ text, hasMedia }) => !hasMedia && Boolean(text), async (list) => { calls.push(list); return list; }, (jid, id) => remembered.push(`${jid}:${id}`));
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 const dispatched = [];
@@ -272,4 +273,19 @@ assert.equal(one.status, 0, one.stderr);
 assert.match(one.stdout, /WHATSAPP_IMAGE_BURST_PATCH=applied/);
 assert.match(cli().stdout, /already-applied/);
 assert.ok((await readFile(join(dist, 'monitor-fixture.js'), 'utf8')).includes(MARKER));
+
+// Dual-quality HD image deduplication: standard-res followed by HD-res of the same photo/caption within 15s is skipped.
+remembered.length = 0;
+const hdMsg = (id, width, height, caption) => ({
+  key: { remoteJid: CHAT, participant: '263376739561510@lid', id },
+  message: { imageMessage: { width, height, ...(caption !== undefined ? { caption } : {}) } },
+});
+await run.handleMessagesUpsert({ messages: [hdMsg('STD1', 1080, 608, '我没有 是它掐我')] });
+await run.handleMessagesUpsert({ messages: [hdMsg('HD1', 2560, 1440, '我没有 是它掐我')] });
+// Same-resolution distinct photo is NOT skipped.
+await run.handleMessagesUpsert({ messages: [hdMsg('HD2', 2560, 1440, '我没有 是它掐我')] });
+// Different caption IS NOT skipped.
+await run.handleMessagesUpsert({ messages: [hdMsg('STD2', 1080, 608, '另一张')] });
+assert.deepEqual(remembered, [`${CHAT}:STD1`, `${CHAT}:HD2`, `${CHAT}:STD2`]);
+
 console.log('WHATSAPP_IMAGE_BURST_FIXTURE=passed');

@@ -10,21 +10,52 @@ import { chmod, readdir, readFile, rename, stat, writeFile } from 'node:fs/promi
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const MARKER = 'amadeus-whatsapp-image-album-v4';
+export const MARKER = 'amadeus-whatsapp-image-album-v5';
 // The parent announces how many images to wait for; wait for all of them (their
 // downloads can be many seconds apart) up to a generous cap. Without an
 // announcement fall back to a quiet window.
 export const ALBUM_QUIET_MS = 12_000;
 export const ALBUM_MAX_MS = 20_000;
 export const ALBUM_EXPECTED_MAX_MS = 45_000;
+export const HD_DUP_WINDOW_MS = 15_000;
 
 const helpers = `// ${MARKER}
 const AMADEUS_ALBUM_QUIET_MS = ${ALBUM_QUIET_MS};
 const AMADEUS_ALBUM_MAX_MS = ${ALBUM_MAX_MS};
 const AMADEUS_ALBUM_EXPECTED_MAX_MS = ${ALBUM_EXPECTED_MAX_MS};
+const AMADEUS_HD_DUP_WINDOW_MS = ${HD_DUP_WINDOW_MS};
 const amadeusAlbumParents = new Map();
+const amadeusRecentSingleImages = new Map();
 function amadeusUnwrapMessage(message) {
 	return message?.ephemeralMessage?.message ?? message?.viewOnceMessage?.message ?? message;
+}
+function amadeusIsDuplicateHdImage(msg) {
+	if (!msg || msg.key?.fromMe) return false;
+	const remoteJid = msg.key?.remoteJid?.trim();
+	if (!remoteJid || amadeusAlbumIdOf(msg)) return false;
+	const img = amadeusUnwrapMessage(msg.message)?.imageMessage;
+	if (!img) return false;
+	const width = Number(img.width ?? 0);
+	const height = Number(img.height ?? 0);
+	if (!(width > 0 && height > 0)) return false;
+	const sender = (msg.key?.participant ?? remoteJid).trim();
+	const caption = typeof img.caption === "string" ? img.caption.trim() : "";
+	const key = \`\${remoteJid}\\u0000\${sender}\\u0000\${caption}\`;
+	const now = Date.now();
+	for (const [k, v] of amadeusRecentSingleImages) if (now - v.at > AMADEUS_HD_DUP_WINDOW_MS) amadeusRecentSingleImages.delete(k);
+	const prev = amadeusRecentSingleImages.get(key);
+	if (prev && now - prev.at <= AMADEUS_HD_DUP_WINDOW_MS) {
+		const ratioDiff = Math.abs(prev.width / prev.height - width / height);
+		const prevMax = Math.max(prev.width, prev.height);
+		const curMax = Math.max(width, height);
+		if (ratioDiff <= 0.02 && prev.width !== width && prev.height !== height && Math.min(prevMax, curMax) <= 1600 && Math.max(prevMax, curMax) >= 1920) {
+			amadeusRecentSingleImages.delete(key);
+			amadeusAlbumLog(\`deduped dual-quality image \${prev.width}x\${prev.height} -> \${width}x\${height} in \${remoteJid}\`);
+			return true;
+		}
+	}
+	amadeusRecentSingleImages.set(key, { width, height, at: now });
+	return false;
 }
 // Child images name their album; the parent message announces the expected count.
 function amadeusAlbumIdOf(raw) {
@@ -91,7 +122,7 @@ export function patchWhatsAppMonitorSource(original) {
   result = replaceOnce(result, '\t\t\t\t\t\t\t\t...last.payload,\n\t\t\t\t\t\t\t\tbody: combinedBody,', '\t\t\t\t\t\t\t\t...last.payload,\n\t\t\t\t\t\t\t\tmediaList: orderedEntries.flatMap((entry) => amadeusPayloadMediaList(entry.payload) ?? []),\n\t\t\t\t\t\t\t\tbody: combinedBody,', 'merged album media list');
   result = replaceOnce(result, 'const shouldDebounce = (msg) => shouldDebounceTextInbound({', 'const shouldDebounce = (msg) => amadeusIsAlbumChild(msg) || shouldDebounceTextInbound({', 'album debounce gate');
   result = replaceOnce(result, '\t\t\t\tchannelStructuredContext: channelStructuredContext.length > 0 ? channelStructuredContext : void 0,\n\t\t\t\tmedia\n\t\t\t},', '\t\t\t\tchannelStructuredContext: channelStructuredContext.length > 0 ? channelStructuredContext : void 0,\n\t\t\t\tmedia,\n\t\t\t\talbumId: media ? amadeusAlbumIdOf(msg) : void 0\n\t\t\t},', 'album id on inbound payload');
-  result = replaceOnce(result, '\t\tfor (const msg of upsert.messages ?? []) {\n\t\t\trememberBaileysMessage(msg.key?.remoteJid, msg.key?.id, msg.message);', '\t\tfor (const msg of upsert.messages ?? []) {\n\t\t\tamadeusRememberAlbumParent(msg);\n\t\t\trememberBaileysMessage(msg.key?.remoteJid, msg.key?.id, msg.message);', 'album parent announcement');
+  result = replaceOnce(result, '\t\tfor (const msg of upsert.messages ?? []) {\n\t\t\trememberBaileysMessage(msg.key?.remoteJid, msg.key?.id, msg.message);', '\t\tfor (const msg of upsert.messages ?? []) {\n\t\t\tamadeusRememberAlbumParent(msg);\n\t\t\tif (amadeusIsDuplicateHdImage(msg)) continue;\n\t\t\trememberBaileysMessage(msg.key?.remoteJid, msg.key?.id, msg.message);', 'album parent announcement');
   result = replaceOnce(result, 'const media = await toInboundMediaFactsWithMetadata(params.msg.payload.media ? [{\n\t\tpath: params.msg.payload.media?.path,\n\t\turl: params.msg.payload.media?.url ?? params.msg.payload.media?.path,\n\t\tcontentType: params.msg.payload.media?.type,\n\t\tkind: params.msg.payload.media?.kind\n\t}] : void 0,', 'const media = await toInboundMediaFactsWithMetadata(amadeusPayloadMediaList(params.msg.payload)?.map((item) => ({\n\t\tpath: item.path,\n\t\turl: item.url ?? item.path,\n\t\tcontentType: item.type,\n\t\tkind: item.kind\n\t})),', 'inbound media facts');
   return result;
 }

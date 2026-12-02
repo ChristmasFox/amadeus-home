@@ -235,8 +235,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
               try { await port.beginImageStatus?.(); } catch { /* reaction failure does not cancel generation */ }
             }
           }
-          const message = await lifecycleMessageEnricher(lifecycleSemanticInput(input, 'accepted'));
-          await sendLifecycleNotice(input, 'accepted', message);
+          // Only set the 🎨 status reaction here; the Turn-1 model itself replies
+          // in context to comment and let the user know generation has started.
         });
       } catch {
         api.logger.warn(`amadeus image lifecycle ${JSON.stringify({ task_id: input.taskId, stage: 'accepted', final_status: 'notification_failed' })}`);
@@ -301,6 +301,12 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     async finishImageGeneration(input: ImageGenerationLifecycleInput): Promise<void> {
       if (!validLifecycleInput(input)) throw new Error('image_completion_identity_invalid');
       const runId = `image_generate:${input.taskId}:typed-completion`;
+      if (deliveryRuns.isMediaCompletionSettled(input.taskId)) {
+        api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_duplicate_ignored', task_id: input.taskId, delivery_id: `image-completion:${input.taskId}` })}`);
+        taskRequestContexts.delete(input.taskId);
+        deliveryRuns.releaseMediaCompletion(runId);
+        return;
+      }
       if (!deliveryRuns.has(runId)) deliveryRuns.start({ runId, sessionKey: input.sessionKey, channel: input.channel, origin: 'media_completion', deliveryId: `image-completion:${input.taskId}` }, { bindSession: false });
       if (!deliveryRuns.mediaCompletionFor(runId)) deliveryRuns.claimMediaCompletion(runId, `image_generate:${input.taskId}`);
       const envelope = await deliveryRuns.prepareToolOnly(runId);
@@ -316,6 +322,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         finally { await endImageStatus(input.taskId, '❌'); }
       }
       else await settleTelegramDelivery(api, envelope, { ...(input.accountId ? { accountId: input.accountId } : {}), conversationId: input.conversationId!, ...(input.threadId !== undefined ? { threadId: input.threadId } : {}) });
+      deliveryRuns.markMediaCompletionSettled(input.taskId);
       taskRequestContexts.delete(input.taskId);
       deliveryRuns.releaseMediaCompletion(runId);
       api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', task_id: input.taskId, delivery_id: envelope.deliveryId, caption_source: 'none' })}`);

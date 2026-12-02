@@ -29,6 +29,11 @@ function failureCode(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
   return /^[a-z0-9_:.-]{1,80}$/u.test(message) ? message : 'unknown';
 }
+function releaseSettledMediaCompletion(runId: string): void {
+  const completion = deliveryRuns.mediaCompletionFor(runId);
+  if (completion?.taskId) deliveryRuns.markMediaCompletionSettled(completion.taskId);
+  deliveryRuns.releaseMediaCompletion(runId);
+}
 export function originFor(context: { trigger?: string; inputProvenance?: { kind?: string; sourceTool?: string; sourceSessionKey?: string } }): DeliveryOrigin {
   if (context.trigger === 'heartbeat' || context.inputProvenance?.kind === 'heartbeat') return 'heartbeat';
   if (context.trigger === 'cron' || context.inputProvenance?.kind === 'cron' || context.inputProvenance?.sourceTool === 'cron') return 'cron';
@@ -119,6 +124,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
         try {
           await boundary.settleWhatsAppCompletion(prepared);
           const captionSource = deliveryRuns.captionSourceFor(prepared.runId) ?? 'none';
+          releaseSettledMediaCompletion(prepared.runId);
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: captionSource === 'native_completion' ? 'image_completion_caption_ready' : 'image_completion_caption_fallback', run_id: prepared.runId, delivery_id: prepared.deliveryId, channel, caption_source: captionSource })}`);
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', run_id: prepared.runId, delivery_id: prepared.deliveryId, channel, caption_source: captionSource })}`);
           return { cancel: true, reason: 'delivery_settled' };
@@ -137,6 +143,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
         await settleTelegramDelivery(api, envelope, { ...context, ...(event.payload.replyToId ? { replyToId: event.payload.replyToId } : {}) });
         if (envelope.origin === 'media_completion') {
           const captionSource = deliveryRuns.captionSourceFor(envelope.runId) ?? 'none';
+          releaseSettledMediaCompletion(envelope.runId);
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: captionSource === 'native_completion' ? 'image_completion_caption_ready' : 'image_completion_caption_fallback', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel, caption_source: captionSource })}`);
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel, caption_source: captionSource })}`);
         }
@@ -145,6 +152,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       if (envelope.origin === 'media_completion') {
         await boundary.settleWhatsAppCompletion(envelope);
         const captionSource = deliveryRuns.captionSourceFor(envelope.runId) ?? 'none';
+        releaseSettledMediaCompletion(envelope.runId);
         api.logger.info(`amadeus image completion ${JSON.stringify({ event: captionSource === 'native_completion' ? 'image_completion_caption_ready' : 'image_completion_caption_fallback', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel, caption_source: captionSource })}`);
         api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel, caption_source: captionSource })}`);
         return { cancel: true, reason: 'delivery_settled' };
