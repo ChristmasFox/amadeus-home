@@ -600,7 +600,7 @@ function runtimeError(error: unknown): ToolEnvelope {
   };
 }
 
-const compactTeamDamageReplyGuide = '把 displayText 原样发出，不要再改写成更长的对账战报，也不要压缩掉分层。每个方向的次数和伤害数字都要保留。数据不完整时说明总量未知，未知不是 0。若有 🔗 分享链接，原样保留在最后一行。';
+const compactTeamDamageReplyGuide = '把 displayText 原样发出，不要压缩掉分层或改动其中数字；可在卡片上方或下方附 1～2 句简短的 Kurisu 风格吐槽或点评（严禁编造未出现的次数、伤害或原因）。数据不完整时说明总量未知，未知不是 0。若有 🔗 分享链接，原样保留在最后一行。';
 
 type UnknownRecord = Record<string, unknown>;
 type DamageDirectionLine = {
