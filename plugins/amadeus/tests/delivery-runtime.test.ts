@@ -64,12 +64,12 @@ for(const [mimeType,source] of [['image/png','upscale'],['image/jpeg','upscale']
       assert.deepEqual(imageStatuses,['🎨'],'accepted tasks show the generation reaction');
       await assert.rejects(boundary.completeImageGeneration({...lifecycleInput,attachments:[{type:'image',path:join(root,'missing-generated.bin'),mimeType}] }));
       assert.deepEqual(imageStatuses,['🎨','❌'],'asset preparation failure ends the generation reaction');
-      assert.deepEqual(sends.map(x=>x.kind),[]);assert.equal(captionInputs.length,0);assert.equal(requests.filter(x=>x.path==='/v1/assets/bind-delivery').length,0);
+      assert.deepEqual(sends.map(x=>x.kind),['text']);assert.equal(captionInputs.length,0);assert.equal(requests.filter(x=>x.path==='/v1/assets/bind-delivery').length,0);
     }else if(source!=='failure'){
       await boundary.acceptImageGeneration(lifecycleInput);await boundary.acceptImageGeneration(lifecycleInput);
       assert.deepEqual(imageStatuses,['🎨'],'accepted notifications are idempotent');
-      assert.deepEqual(sends.map(x=>x.kind),[],'accepted tasks set status reaction only; Turn-1 model replies in context');
-      assert.equal(lifecycleInputs.length,0);
+      assert.deepEqual(sends.map(x=>x.kind),['text'],'the started receipt itself is not an accepted acknowledgement');
+      assert.equal(lifecycleInputs[0]?.requestContext,expectedRequestContext);assert.equal(lifecycleInputs[0]?.requestLanguage,'chinese');
       const completionClaim=await boundary.completeImageGeneration({...lifecycleInput,...source==='completion'?{modelId:'cx/gpt-image-2.5-flare'}:{},attachments:[{type:'image',path:join(root,'native-generated.bin'),mimeType}]});
       assert.equal(completionClaim.completionImages?.[0]?.type,'image');assert.equal(completionClaim.completionImages?.[0]?.mimeType,mimeType);assert.deepEqual(Buffer.from(completionClaim.completionImages?.[0]?.data??'','base64'),bytes);
       await boundary.completeImageGeneration({...lifecycleInput,attachments:[{type:'image',path:join(root,'native-generated.bin'),mimeType}]});
@@ -89,13 +89,13 @@ for(const [mimeType,source] of [['image/png','upscale'],['image/jpeg','upscale']
       }
       await boundary.failImageGeneration(lifecycleInput);
       assert.deepEqual(imageStatuses,['🎨',source==='completion-fallback'||source==='caption-omitted'||source==='caption-malformed'||source==='caption-error'?'❌':'✅'],'the terminal reaction follows the image and its available review');
-      assert.deepEqual(sends.map(x=>x.kind),['image']);assert.deepEqual(sends[0]?.bytes,bytes);
-      assert.equal(sends[0]?.caption,source==='completion-fallback'||source==='caption-omitted'||source==='caption-malformed'||source==='caption-error'?undefined:source==='completion'?'Completion Agent caption。（模型：cx/gpt-image-2.5-flare）':'Completion Agent caption。');assert.equal(captionInputs.length,0);
+      assert.deepEqual(sends.map(x=>x.kind),['text','image']);assert.equal(sends[0]?.text,'生成を始めたわ。');assert.deepEqual(sends[1]?.bytes,bytes);
+      assert.equal(sends[1]?.caption,source==='completion-fallback'||source==='caption-omitted'||source==='caption-malformed'||source==='caption-error'?undefined:source==='completion'?'Completion Agent caption。（模型：cx/gpt-image-2.5-flare）':'Completion Agent caption。');assert.equal(captionInputs.length,0);
       assert.equal(requests.filter(x=>x.path==='/v1/assets/import').length,1);assert.equal(requests.filter(x=>x.path==='/v1/assets/bind-delivery').length,1);
     }else{
       await boundary.acceptImageGeneration(lifecycleInput);assert.deepEqual(imageStatuses,['🎨']);await boundary.failImageGeneration(lifecycleInput);await boundary.failImageGeneration(lifecycleInput);
       assert.deepEqual(imageStatuses,['🎨','❌'],'generation failure is terminal and idempotent');
-      assert.deepEqual(sends.map(x=>x.kind),['text']);assert.equal(sends[0]?.text,'生成に失敗したわ。');assert.deepEqual(lifecycleInputs.map(({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})=>({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})),[{kind:'failed',taskId,agentId:'main',sessionKey,channel:'whatsapp',requestContext:expectedRequestContext,requestLanguage:'chinese'}]);
+      assert.deepEqual(sends.map(x=>x.kind),['text','text']);assert.equal(sends[0]?.text,'生成を始めたわ。');assert.equal(sends[1]?.text,'生成に失敗したわ。');assert.deepEqual(lifecycleInputs.map(({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})=>({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})),[{kind:'accepted',taskId,agentId:'main',sessionKey,channel:'whatsapp',requestContext:expectedRequestContext,requestLanguage:'chinese'},{kind:'failed',taskId,agentId:'main',sessionKey,channel:'whatsapp',requestContext:expectedRequestContext,requestLanguage:'chinese'}]);
       assert.equal(captionInputs.length,0,'generation failure never runs caption enrichment');assert.equal(requests.filter(x=>x.path==='/v1/assets/import').length,0);
     }
     return;
@@ -151,9 +151,9 @@ test('Telegram accepted/failure lifecycle notices use the original native text r
  for(const hook of hooks.get('before_dispatch')??[])hook({channel:'telegram',sessionKey:input.sessionKey,body:userRequest},{channelId:'telegram',sessionKey:input.sessionKey,conversationId:input.conversationId});
  await boundary.acceptImageGeneration(input);await boundary.acceptImageGeneration(input);
  await boundary.failImageGeneration(input);await boundary.failImageGeneration(input);
- assert.deepEqual(gatewayCalls.map(call=>call.params.message),['画像生成に失敗したわ。']);
+ assert.deepEqual(gatewayCalls.map(call=>call.params.message),['生成を始めたわ。','画像生成に失敗したわ。']);
  assert.ok(gatewayCalls.every(call=>call.method==='send'&&call.params.threadId===42&&call.params.to==='12345'));
- assert.deepEqual(lifecycleInputs.map(({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})=>({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})),[{kind:'failed',taskId:input.taskId,agentId:'main',sessionKey:input.sessionKey,channel:'telegram',requestContext:userRequest,requestLanguage:'chinese'}]);
+ assert.deepEqual(lifecycleInputs.map(({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})=>({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})),[{kind:'accepted',taskId:input.taskId,agentId:'main',sessionKey:input.sessionKey,channel:'telegram',requestContext:userRequest,requestLanguage:'chinese'},{kind:'failed',taskId:input.taskId,agentId:'main',sessionKey:input.sessionKey,channel:'telegram',requestContext:userRequest,requestLanguage:'chinese'}]);
 });
 
 test('WhatsApp final deliver bypass re-runs typed preparation and preserves internal origin', async () => {
@@ -254,11 +254,11 @@ test('image lifecycle recovers original request language from account-scoped con
  for (const hook of hooks.get('before_dispatch') ?? []) hook(inbound, {
   channelId: 'whatsapp', sessionKey: 'inbound-session', accountId: 'secondary', conversationId: 'chat-42',
  });
- const boundary = (globalThis as Record<string, unknown>)[DELIVERY_BOUNDARY_GLOBAL] as { failImageGeneration(input: any): Promise<void> };
- await boundary.failImageGeneration({
+ const boundary = (globalThis as Record<string, unknown>)[DELIVERY_BOUNDARY_GLOBAL] as { acceptImageGeneration(input: any): Promise<void> };
+ await boundary.acceptImageGeneration({
   taskId: '00000000-0000-4000-8000-000000000777', sessionKey: 'detached-task-session', requesterAgentId: 'main',
   channel: 'whatsapp', accountId: 'secondary', conversationId: 'chat-42', requestContext: 'an English model-generated image prompt',
- }).catch(() => undefined);
+ });
  assert.equal(captured[0]?.requestLanguage, 'chinese');
  assert.match(captured[0]?.requestContext, /请生成一张竖屏插画/u);
  assert.match(captured[0]?.requestContext, /English model-generated image prompt/u);
@@ -267,14 +267,14 @@ test('image lifecycle recovers original request language from account-scoped con
  for (const hook of hooks.get('before_dispatch') ?? []) hook(sameSessionInbound, {
   channelId: 'whatsapp', sessionKey: 'same-session', accountId: 'secondary', conversationId: 'chat-43',
  });
- await boundary.failImageGeneration({
+ await boundary.acceptImageGeneration({
   taskId: '00000000-0000-4000-8000-000000000778', sessionKey: 'same-session', requesterAgentId: 'main',
   channel: 'whatsapp', accountId: 'secondary', conversationId: 'chat-43', requestContext: 'English translated prompt',
- }).catch(() => undefined);
+ });
  assert.equal(captured[1]?.requestLanguage, 'japanese');
 });
 
-test('detached image_generate delivers Turn-1 model contextual reply once and blocks duplicate completion fallback', async () => {
+test('detached image_generate delivers accepted start notice without silent-turn fallback and blocks duplicate completion fallback', async () => {
   const root = await mkdtemp(join(tmpdir(), 'delivery-runtime-dup-'));
   await mkdir(join(root, 'derived'));
   const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1]);
@@ -336,14 +336,10 @@ test('detached image_generate delivers Turn-1 model contextual reply once and bl
         { runId: turn1RunId, sessionKey, toolName: 'image_generate', channelId: 'whatsapp' },
       );
     }
-    const replyHook = hooks.get('reply_payload_sending')?.[0];
-    const turn1Result = await replyHook?.(
-      { kind: 'final', runId: turn1RunId, sessionKey, channel: 'whatsapp', payload: { text: JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '好，我这就给你画！' }] }) } },
-      { channelId: 'whatsapp', sessionKey },
-    );
-    await plan.delivery.deliver(turn1Result.payload, { kind: 'final' });
+    // Simulate OpenClaw sessions_yield ending Turn-1 with no queued reply payloads:
+    // acceptImageGeneration already set visible=true, so finalize must not send SILENT_TURN_TEXT.
     assert.equal(plan.finalize({ observedReplyDelivery: false }), true);
-    assert.deepEqual(sends, [{ kind: 'text', text: '好，我这就给你画！' }]);
+    assert.deepEqual(sends, [{ kind: 'text', text: '我先画着，画好发你。' }]);
 
     await boundary.completeImageGeneration({
       taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId: 'chat-dup',
@@ -353,6 +349,7 @@ test('detached image_generate delivers Turn-1 model contextual reply once and bl
     for (const hook of hooks.get('before_prompt_build') ?? []) {
       hook({}, { runId: completionRunId, sessionKey, channel: 'whatsapp', inputProvenance: { kind: 'inter_session', sourceTool: 'image_generate', sourceSessionKey: `image_generate:${taskId}` } });
     }
+    const replyHook = hooks.get('reply_payload_sending')?.[0];
     const settledResult = await replyHook?.(
       { kind: 'final', runId: completionRunId, sessionKey, channel: 'whatsapp', payload: { text: JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '画好了，看看这张。' }] }) } },
       { channelId: 'whatsapp', sessionKey },
@@ -362,7 +359,7 @@ test('detached image_generate delivers Turn-1 model contextual reply once and bl
       taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId: 'chat-dup',
     });
     assert.deepEqual(sends, [
-      { kind: 'text', text: '好，我这就给你画！' },
+      { kind: 'text', text: '我先画着，画好发你。' },
       { kind: 'image', caption: '画好了，看看这张。' },
     ]);
   } finally {

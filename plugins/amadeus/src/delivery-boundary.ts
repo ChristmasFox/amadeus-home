@@ -235,8 +235,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
               try { await port.beginImageStatus?.(); } catch { /* reaction failure does not cancel generation */ }
             }
           }
-          // Only set the 🎨 status reaction here; the Turn-1 model itself replies
-          // in context to comment and let the user know generation has started.
+          const message = await lifecycleMessageEnricher(lifecycleSemanticInput(input, 'accepted'));
+          await sendLifecycleNotice(input, 'accepted', message);
         });
       } catch {
         api.logger.warn(`amadeus image lifecycle ${JSON.stringify({ task_id: input.taskId, stage: 'accepted', final_status: 'notification_failed' })}`);
