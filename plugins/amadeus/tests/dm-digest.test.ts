@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, mkdir, writeFile, readdir } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { DIGEST_HEADER, DIGEST_MAX_CHARS, buildDigestPrompt, buildTranscript, capDigest, digestPath, isOwnerDirectSession, nineRouterCompleter, registerDmDigest, renderDigestContext, updateDigest, validateDigest } from '../src/dm-digest.js';
+import { DIGEST_HEADER, DIGEST_MAX_CHARS, SESSION_DIGEST_HEADER, buildDigestPrompt, buildTranscript, capDigest, digestPath, isOwnerDirectSession, nineRouterCompleter, registerDmDigest, renderDigestContext, sessionDigestFile, updateDigest, validateDigest } from '../src/dm-digest.js';
 import { OWNER_DM_MODEL } from '../src/thinking-level.js';
 
 const OWNER = '15550100123';
@@ -103,23 +103,32 @@ test('digest is injected only into the owner DM, never groups, other DMs or cron
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('reset hook of the owner DM writes the digest; group and other DMs never do', async () => {
+test('reset hook writes per-session isolated digests without cross-session leakage', async () => {
   const dir = await workspace();
   try {
-    const prompts: string[] = [];
-    const hooks = setup(dir, async (prompt) => { prompts.push(prompt); return good; });
-    hooks.get('before_reset')!({ messages }, { sessionKey: GROUP, workspaceDir: dir });
+    const hooks = setup(dir, async (prompt) => (prompt.includes('群聊') ? '- (2026-10-31) 群聊约定今晚四排吃鸡' : good));
+    hooks.get('before_reset')!({ messages: [{ role: 'user', content: '今晚群聊八点钟一起四排吃鸡吗？记得提前上线准备。' }, { role: 'assistant', content: '没问题，八点准时在语音频道集合发车。' }] }, { sessionKey: GROUP, workspaceDir: dir });
     hooks.get('before_reset')!({ messages }, { sessionKey: OTHER_DM, workspaceDir: dir });
     await settle();
-    assert.equal(prompts.length, 0);
     await assert.rejects(readFile(digestPath(dir)));
+    const groupDigest = await readFile(sessionDigestFile(dir, GROUP, false), 'utf8');
+    assert.match(groupDigest, /四排吃鸡/u);
+    assert.equal((await stat(sessionDigestFile(dir, GROUP, false))).mode & 0o777, 0o600);
+    assert.match(await readFile(sessionDigestFile(dir, OTHER_DM, false), 'utf8'), /NAS 硬盘休眠/u);
+
     hooks.get('before_reset')!({ messages }, { sessionKey: DM, workspaceDir: dir });
     await settle();
-    assert.equal(prompts.length, 1);
-    assert.match(prompts[0]!, /NAS/u);
     assert.equal(await readFile(digestPath(dir), 'utf8'), `${good}\n`);
     assert.equal((await stat(digestPath(dir))).mode & 0o777, 0o600);
-    assert.deepEqual(await readdir(join(dir, '.amadeus-private')), ['dm-digest.md']);
+
+    const inject = (sessionKey: string) => hooks.get('before_prompt_build')!({}, { sessionKey, workspaceDir: dir });
+    const groupInjected = inject(GROUP);
+    assert.match(groupInjected.appendSystemContext, /四排吃鸡/u);
+    assert.match(groupInjected.appendSystemContext, new RegExp(SESSION_DIGEST_HEADER.slice(0, 12), 'u'));
+    assert.doesNotMatch(groupInjected.appendSystemContext, /NAS 硬盘休眠/u);
+    const dmInjected = inject(DM);
+    assert.match(dmInjected.appendSystemContext, /NAS 硬盘休眠/u);
+    assert.doesNotMatch(dmInjected.appendSystemContext, /四排吃鸡/u);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

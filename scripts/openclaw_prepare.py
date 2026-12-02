@@ -547,6 +547,10 @@ def main() -> None:
     owner_target_value = owner_candidates[0] if owner_candidates else owner_target.read_text().strip()
     config.setdefault("commands", {})["ownerAllowFrom"] = [owner_target_value]
 
+    session_cfg = config.setdefault("session", {})
+    reset_by_type = session_cfg.setdefault("resetByType", {})
+    reset_by_type["direct"] = {"mode": "daily", "atHour": 4}
+
     tools = config.setdefault("tools", {})
     # web_search is model-chosen (soft hint in plugins/amadeus realtime-facts); it needs a working provider.
     # DuckDuckGo HTML scraping is bot-challenged in production, so the default is the

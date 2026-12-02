@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -28,6 +29,7 @@ const STALE_REFRESH_MS = 6 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 180_000;
 
 export const DIGEST_HEADER = '【近期私聊要点：背景笔记，可能已过时，不要复述，仅在与当前话题相关时参考；最新在前】';
+export const SESSION_DIGEST_HEADER = '【近期本会话要点：仅来自当前会话的历史摘要，可能已过时，不要复述，仅在与当前话题相关时参考；最新在前】';
 
 const SECRET_LINE = /(sk-[A-Za-z0-9]{12,}|api[_-]?key|access[_-]?token|bearer\s+[A-Za-z0-9._-]{12,}|password|passwd|密码|口令|私钥|-----BEGIN|\+?\d[\d\s-]{8,}\d)/iu;
 
@@ -37,9 +39,17 @@ export function digestPath(workspaceDir: string): string {
   return join(workspaceDir, DIGEST_DIR, DIGEST_FILE);
 }
 
-export async function readDigest(workspaceDir: string): Promise<string | undefined> {
+/** Per-session digest file stored outside indexed `memory/**`. Owner DM keeps the legacy path. */
+export function sessionDigestFile(workspaceDir: string, sessionKey: string, isOwnerDm: boolean): string {
+  if (isOwnerDm) return digestPath(workspaceDir);
+  const slug = sessionKey.trim().toLowerCase().replace(/[^a-z0-9._-]+/gu, '_').replace(/^_+|_+$/gu, '').slice(0, 96) || 'session';
+  const hash = createHash('sha256').update(sessionKey).digest('hex').slice(0, 8);
+  return join(workspaceDir, DIGEST_DIR, 'sessions', `${slug}-${hash}.md`);
+}
+
+export async function readDigest(workspaceDir: string, filePath = digestPath(workspaceDir)): Promise<string | undefined> {
   try {
-    const text = (await readFile(digestPath(workspaceDir), 'utf8')).trim();
+    const text = (await readFile(filePath, 'utf8')).trim();
     return text || undefined;
   } catch {
     return undefined;
@@ -66,8 +76,8 @@ export function validateDigest(output: string): string | undefined {
   return capped || undefined;
 }
 
-export function renderDigestContext(digest: string): string {
-  return `${DIGEST_HEADER}\n${capDigest(digest)}`;
+export function renderDigestContext(digest: string, header = DIGEST_HEADER): string {
+  return `${header}\n${capDigest(digest)}`;
 }
 
 function textOf(content: unknown): string {
@@ -95,9 +105,9 @@ export function buildTranscript(messages: unknown[]): string {
   return transcript;
 }
 
-export function buildDigestPrompt(previousDigest: string | undefined, transcript: string, today: string): string {
+export function buildDigestPrompt(previousDigest: string | undefined, transcript: string, today: string, scopeLabel = '与主人私聊'): string {
   return [
-    '你在维护“与主人私聊的近期要点”备忘。把【已有备忘】和【最新对话】合并成更新后的备忘。',
+    `你在维护“${scopeLabel}的近期要点”备忘。把【已有备忘】和【最新对话】合并成更新后的备忘。`,
     '要求：',
     `- 只输出以“- ”开头的条目，每条一行，格式“- (YYYY-MM-DD) 要点”，最新的在前，共 15 到 30 条，总长不超过 ${DIGEST_MAX_CHARS - 300} 个汉字。`,
     '- 记录：近期聊过的主题、做出的决定、待办、情绪或状态变化、新出现的偏好。合并重复，丢弃过时或琐碎的内容。',
@@ -169,21 +179,23 @@ export interface DigestUpdate {
   messages: unknown[];
   complete: Completer;
   now?: Date;
+  filePath?: string;
+  scopeLabel?: string;
 }
 
 /** Summarise and atomically replace the digest; any failure leaves the previous file untouched. */
 export async function updateDigest(update: DigestUpdate): Promise<'updated' | 'skipped' | 'failed'> {
   const transcript = buildTranscript(update.messages);
   if (transcript.length < 40) return 'skipped';
-  const previous = await readDigest(update.workspaceDir);
+  const file = update.filePath ?? digestPath(update.workspaceDir);
+  const previous = await readDigest(update.workspaceDir, file);
   const today = new Date((update.now ?? new Date()).getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const output = await update.complete(buildDigestPrompt(previous, transcript, today), controller.signal);
+    const output = await update.complete(buildDigestPrompt(previous, transcript, today, update.scopeLabel), controller.signal);
     const digest = validateDigest(output);
     if (!digest) return 'failed';
-    const file = digestPath(update.workspaceDir);
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     await atomicWriteFile(file, `${digest}\n`, 0o600);
     return 'updated';
@@ -270,44 +282,51 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
   const lastRun = new Map<string, number>();
   const inFlight = new Set<string>();
 
-  const refresh = async (sessionKey: string | undefined, workspaceDir: string | undefined, messages: unknown[] | undefined, force: boolean): Promise<void> => {
+  const refresh = async (sessionKey: string | undefined, workspaceDir: string | undefined, messages: unknown[] | undefined, mode: 'stale' | 'compact' | 'reset'): Promise<void> => {
     if (!sessionKey || !workspaceDir || !messages?.length) return;
-    if (!isOwnerDirectSession(sessionKey, await resolveOwner())) return;
+    const kind = chatKind(sessionKey);
+    if (kind === 'other') return;
+    const isOwnerDm = isOwnerDirectSession(sessionKey, await resolveOwner());
     const key = `${workspaceDir}\u0000${sessionKey}`;
     const elapsed = now() - (lastRun.get(key) ?? 0);
-    if (inFlight.has(key) || elapsed < (force ? MIN_REGENERATE_MS : STALE_REFRESH_MS)) return;
+    const minInterval = mode === 'reset' ? 0 : mode === 'compact' ? MIN_REGENERATE_MS : STALE_REFRESH_MS;
+    if (inFlight.has(key) || elapsed < minInterval) return;
     inFlight.add(key);
     lastRun.set(key, now());
     try {
-      const outcome = await updateDigest({ workspaceDir, messages, complete, now: new Date(now()) });
-      api.logger.info(`amadeus dm digest ${outcome}`);
+      const filePath = sessionDigestFile(workspaceDir, sessionKey, isOwnerDm);
+      const scopeLabel = isOwnerDm ? '与主人私聊' : kind === 'group' ? '当前群聊' : '当前私聊';
+      const outcome = await updateDigest({ workspaceDir, messages, complete, now: new Date(now()), filePath, scopeLabel });
+      api.logger.info(`amadeus session digest scope=${isOwnerDm ? 'owner_dm' : kind} ${outcome}`);
     } catch {
-      api.logger.warn('amadeus dm digest failed');
+      api.logger.warn('amadeus session digest failed');
     } finally {
       inFlight.delete(key);
     }
   };
 
-  api.on('before_reset', (event, context) => { void refresh(context.sessionKey, context.workspaceDir, event.messages, true); });
-  api.on('before_compaction', (event, context) => { void refresh(context.sessionKey, context.workspaceDir, event.messages, true); });
+  api.on('before_reset', (event, context) => { void refresh(context.sessionKey, context.workspaceDir, event.messages, 'reset'); });
+  api.on('before_compaction', (event, context) => { void refresh(context.sessionKey, context.workspaceDir, event.messages, 'compact'); });
   api.on('agent_end', (event, context) => {
-    if (event.success) void refresh(context.sessionKey, context.workspaceDir, event.messages, false);
+    if (event.success) void refresh(context.sessionKey, context.workspaceDir, event.messages, 'stale');
   });
   // Synchronous on purpose: the owner number is cached after the first lookup (the first turn after a restart may
   // run without the digest), and the digest is one small local file.
   const owner = cachedOwnerDigits(resolveOwner);
   const logOnce = onceLogger(api);
   api.on('before_prompt_build', (_event, context) => {
-    if (!isOwnerDirectSession(context.sessionKey, owner())) return;
+    const sessionKey = context.sessionKey;
+    if (!sessionKey || chatKind(sessionKey) === 'other') return;
+    const isOwnerDm = isOwnerDirectSession(sessionKey, owner());
     try {
       const candidates = workspaceCandidates(api, context.workspaceDir);
-      if (!candidates.length) { logOnce('amadeus dm digest skipped reason=no-workspace'); return; }
+      if (!candidates.length) { logOnce('amadeus session digest skipped reason=no-workspace'); return; }
       const digest = firstWorkspaceText(candidates, (dir) => {
-        try { return readFileSync(digestPath(dir), 'utf8').trim() || undefined; } catch { return undefined; }
+        try { return readFileSync(sessionDigestFile(dir, sessionKey, isOwnerDm), 'utf8').trim() || undefined; } catch { return undefined; }
       });
-      if (!digest) { logOnce('amadeus dm digest skipped reason=no-file'); return; }
-      logOnce(`amadeus dm digest injected chars=${digest.length}`);
-      return { appendSystemContext: renderDigestContext(digest) };
+      if (!digest) { logOnce('amadeus session digest skipped reason=no-file'); return; }
+      logOnce(`amadeus session digest injected scope=${isOwnerDm ? 'owner_dm' : chatKind(sessionKey)} chars=${digest.length}`);
+      return { appendSystemContext: renderDigestContext(digest, isOwnerDm ? DIGEST_HEADER : SESSION_DIGEST_HEADER) };
     } catch {
       return undefined;
     }
