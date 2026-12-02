@@ -895,11 +895,11 @@ const entry = defineToolPlugin({
     }),
     tool({
       name: 'pubg_query_stats',
-      description: 'Query deterministic PUBG aggregates and return validated presentation/displayText. For 今日/昨天 use a relative_period selector (today/yesterday), not a same-day from/to time_range. Date-only time_range endpoints are interpreted at the configured PUBG business-day boundary, with to exclusive. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
+      description: 'Query deterministic PUBG aggregates and return validated presentation/displayText. For human nicknames (e.g. Arthur), pass personAliases directly without calling identity_resolve first; for 我/本人 omit subject fields. For 今日/昨天 use a relative_period selector (today/yesterday), not a same-day from/to time_range. Date-only time_range endpoints are interpreted at the configured PUBG business-day boundary, with to exclusive. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
       parameters: QueryStatsParameters,
       factory: ({ config, toolContext }) => makeTool(
         'pubg_query_stats',
-        'Query deterministic PUBG aggregates and return validated presentation/displayText. For 今日/昨天 use a relative_period selector (today/yesterday), not a same-day from/to time_range. Date-only time_range endpoints are interpreted at the configured PUBG business-day boundary, with to exclusive. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
+        'Query deterministic PUBG aggregates and return validated presentation/displayText. For human nicknames (e.g. Arthur), pass personAliases directly without calling identity_resolve first; for 我/本人 omit subject fields. For 今日/昨天 use a relative_period selector (today/yesterday), not a same-day from/to time_range. Date-only time_range endpoints are interpreted at the configured PUBG business-day boundary, with to exclusive. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
         QueryStatsParameters,
         config,
         toolContext,
