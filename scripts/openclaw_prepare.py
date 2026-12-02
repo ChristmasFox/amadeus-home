@@ -550,6 +550,8 @@ def main() -> None:
     session_cfg = config.setdefault("session", {})
     reset_by_type = session_cfg.setdefault("resetByType", {})
     reset_by_type["direct"] = {"mode": "daily", "atHour": 4}
+    memory_cfg = config.setdefault("memory", {}).setdefault("search", {}).setdefault("query", {})
+    memory_cfg["minScore"] = 0.16
 
     tools = config.setdefault("tools", {})
     # web_search is model-chosen (soft hint in plugins/amadeus realtime-facts); it needs a working provider.
