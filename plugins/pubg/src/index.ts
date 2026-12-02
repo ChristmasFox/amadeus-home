@@ -627,6 +627,63 @@ function participantName(value: unknown): string | undefined {
   return typeof row?.name === 'string' ? row.name : typeof row?.playerId === 'string' ? row.playerId : undefined;
 }
 
+const TEAM_DAMAGE_RANK_BADGE = ['🥇', '🥈', '🥉'] as const;
+
+type ActionBucket = { label: string; count: number };
+
+function teamDamageActionText(source: unknown, meleeKind: unknown): { key: string; verb: string; unit: string; emoji: string } {
+  if (source === 'MELEE') {
+    if (meleeKind === 'KICK') return { key: 'MELEE:KICK', verb: '踢', unit: '脚', emoji: '🦵' };
+    if (meleeKind === 'PUNCH') return { key: 'MELEE:PUNCH', verb: '打', unit: '拳', emoji: '👊' };
+    return { key: 'MELEE:OTHER', verb: '近战', unit: '次', emoji: '🔪' };
+  }
+  if (source === 'GUN') return { key: 'GUN', verb: '枪击', unit: '次', emoji: '🔫' };
+  if (source === 'EXPLOSIVE') return { key: 'EXPLOSIVE', verb: '炸', unit: '次', emoji: '💣' };
+  if (source === 'VEHICLE') return { key: 'VEHICLE', verb: '撞', unit: '次', emoji: '🚗' };
+  return { key: 'OTHER', verb: '误伤', unit: '次', emoji: '💥' };
+}
+
+function directionActionsByPair(rawData: UnknownRecord, rawDirections: UnknownRecord[]): Map<string, ActionBucket[]> {
+  const idToName = new Map<string, string>();
+  for (const row of rawDirections) {
+    const actor = record(row.actor);
+    const victim = record(row.victim);
+    if (typeof actor?.playerId === 'string' && typeof actor.name === 'string') idToName.set(actor.playerId, actor.name);
+    if (typeof victim?.playerId === 'string' && typeof victim.name === 'string') idToName.set(victim.playerId, victim.name);
+  }
+  const byPair = new Map<string, Map<string, { verb: string; unit: string; emoji: string; count: number }>>();
+  const matches = Array.isArray(rawData.matches) ? rawData.matches : [];
+  for (const match of matches) {
+    const matchRow = record(match);
+    const facts = Array.isArray(matchRow?.teamDamage) ? matchRow.teamDamage : [];
+    for (const rawFact of facts) {
+      const fact = record(rawFact);
+      if (!fact) continue;
+      const actorId = typeof fact.actorPlayerId === 'string' ? fact.actorPlayerId : undefined;
+      const victimId = typeof fact.victimPlayerId === 'string' ? fact.victimPlayerId : undefined;
+      const actorName = (actorId ? idToName.get(actorId) : undefined) ?? participantName(fact.actor) ?? actorId;
+      const victimName = (victimId ? idToName.get(victimId) : undefined) ?? participantName(fact.victim) ?? victimId;
+      const hits = finite(fact.hitCount);
+      if (!actorName || !victimName || !hits || hits <= 0) continue;
+      const pairKey = `${actorName}\u0000${victimName}`;
+      const pairMap = byPair.get(pairKey) ?? new Map();
+      const action = teamDamageActionText(fact.source, fact.meleeKind);
+      const bucket = pairMap.get(action.key) ?? { verb: action.verb, unit: action.unit, emoji: action.emoji, count: 0 };
+      bucket.count += Math.round(hits);
+      pairMap.set(action.key, bucket);
+      byPair.set(pairKey, pairMap);
+    }
+  }
+  const result = new Map<string, ActionBucket[]>();
+  for (const [pairKey, pairMap] of byPair) {
+    const sorted = [...pairMap.values()]
+      .sort((left, right) => right.count - left.count || left.verb.localeCompare(right.verb))
+      .map((item) => ({ label: `${item.emoji}${item.verb}${item.count}${item.unit}`, count: item.count }));
+    result.set(pairKey, sorted);
+  }
+  return result;
+}
+
 function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelope): string | undefined {
   const candidate = record(reply.presentation);
   if (candidate?.type !== 'pubg_team_damage') return undefined;
@@ -725,18 +782,24 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
   const orderedActors = [...actors.values()].sort((left, right) =>
     (right.knownCount ?? Number.NEGATIVE_INFINITY) - (left.knownCount ?? Number.NEGATIVE_INFINITY) ||
     (right.knownDamage ?? Number.NEGATIVE_INFINITY) - (left.knownDamage ?? Number.NEGATIVE_INFINITY) || left.actor.localeCompare(right.actor));
+  const actionMap = directionActionsByPair(rawData, rawDirections);
   if (orderedActors.length) {
     lines.push('', '🎯 **误伤明细**');
     orderedActors.forEach((actor, actorIndex) => {
       if (actorIndex > 0) lines.push('');
       const actorComplete = complete && actor.complete;
-      lines.push(`**${actor.actor}** · ${countText(actor.count, actor.knownCount, actorComplete)} / ${damageText(actor.damage, actor.knownDamage, actorComplete)}`);
+      const badge = TEAM_DAMAGE_RANK_BADGE[actorIndex] ?? '🏅';
+      lines.push(`${badge} **${actor.actor}** · ${countText(actor.count, actor.knownCount, actorComplete)} / ${damageText(actor.damage, actor.knownDamage, actorComplete)}`);
       actor.directions.sort((left, right) =>
         (right.knownCount ?? Number.NEGATIVE_INFINITY) - (left.knownCount ?? Number.NEGATIVE_INFINITY) ||
         (right.knownDamage ?? Number.NEGATIVE_INFINITY) - (left.knownDamage ?? Number.NEGATIVE_INFINITY) || left.victim.localeCompare(right.victim));
       for (const direction of actor.directions) {
         const directionComplete = complete && direction.complete;
-        lines.push(`  └ → ${direction.victim}：${countText(direction.count, direction.knownCount, directionComplete)} · ${damageText(direction.damage, direction.knownDamage, directionComplete)}`);
+        const actions = actionMap.get(`${direction.actor}\u0000${direction.victim}`);
+        const hitSummary = actions?.length
+          ? `${directionComplete ? '' : '已确认'}${actions.map((item) => item.label).join('、')}`
+          : countText(direction.count, direction.knownCount, directionComplete);
+        lines.push(`  └ 👉 ${direction.victim}：${hitSummary} · 💥${damageText(direction.damage, direction.knownDamage, directionComplete)}`);
       }
     });
   } else {
