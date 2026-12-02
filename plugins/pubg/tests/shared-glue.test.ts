@@ -40,7 +40,14 @@ for (const [name, fixture] of Object.entries(FIXTURES)) {
         // The Lab wrapper changes only this chat display block and its guide; shared facts stay byte-identical.
         const expected = JSON.parse(expectedText) as Record<string, unknown>;
         assert.deepEqual({ ...actual, displayText: expected.displayText, replyGuide: expected.replyGuide }, expected);
-      } else assert.equal(`${JSON.stringify(actual, null, 2)}\n`, expectedText);
+      } else {
+        assert.equal(`${JSON.stringify(actual, null, 2)}\n`, expectedText);
+        if (fixture.tool === 'pubg_query_stats' && typeof actual.displayText === 'string' && actual.displayText.trim()) {
+          const modelText = (result as { content?: Array<{ text?: string }> }).content?.[0]?.text ?? '';
+          assert.ok(modelText.includes('"displayText"'));
+          assert.equal(modelText.includes('"data"'), false);
+        }
+      }
     });
   }
 }

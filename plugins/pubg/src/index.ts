@@ -825,10 +825,29 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
  * Presentation and share construction stay in @rine-kit/pubg-reply. Lab applies a compact chat-only rendering for
  * team damage after that shared result is built; the original envelope and presentation remain intact.
  */
+const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats']);
+
 export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender): ReturnType<typeof jsonResult> {
-  const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share);
+  const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share) as Record<string, unknown>;
   const displayText = compactTeamDamageDisplayText(shared, envelope);
-  if (displayText === undefined) return jsonResult(shared);
+  if (displayText === undefined) {
+    if (SLIM_PUBG_DISPLAY_TOOLS.has(name) && typeof shared.displayText === 'string' && shared.displayText.trim()) {
+      const modelPayload = {
+        displayText: shared.displayText,
+        ...(typeof shared.replyGuide === 'string' ? { replyGuide: shared.replyGuide } : {}),
+        status: shared.status,
+        asOf: shared.asOf,
+        metricVersion: shared.metricVersion,
+        ...(shared.coverage !== undefined ? { coverage: shared.coverage } : {}),
+        ...(shared.presentation !== undefined ? { presentation: shared.presentation } : {}),
+      };
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify(modelPayload, null, 2) }],
+        details: shared,
+      };
+    }
+    return jsonResult(shared);
+  }
   const { displayText: _display, replyGuide: _guide, ...rest } = shared as Record<string, unknown>;
   const fullDetails = { displayText, replyGuide: compactTeamDamageReplyGuide, ...rest };
   const rawData = record(rest.data);
