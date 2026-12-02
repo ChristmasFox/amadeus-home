@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+/**
+ * Version-pinned OpenClaw 2026.9.4 direct utility tool exposure.
+ *
+ * Keeps frequently used trusted OpenClaw utility tools (`memory_search`,
+ * `memory_get`, `web_search`, `web_fetch`) directly visible in directory mode
+ * so ordinary memory/search turns avoid extra tool_search/tool_call round-trips.
+ */
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const MARKER = 'codex-amadeus-direct-utility-tools-v1';
+export const PIN = Object.freeze({
+  version: '2026.9.4',
+  module: 'local-model-lean-Ct7p3GNL.mjs',
+  moduleSha256: '60697630833df1d60069ae2e15e1fc3814aa226365edef55f14f4dac98892534',
+});
+
+const TARGET = `function isDirectVisibleCatalogTool(tool, directToolNames) {
+\tconst classified = classifyTool(tool);
+\treturn classified.source === "openclaw" && (directToolNames.has(tool.name) || isCoreCodingSurfaceToolName(tool.name) && classified.sourceName === "core");
+}`;
+
+const REPLACEMENT = `// ${MARKER}
+const AMADEUS_DIRECT_UTILITY_TOOLS = new Set(["memory_search", "memory_get", "web_search", "web_fetch"]);
+function isDirectVisibleCatalogTool(tool, directToolNames) {
+\tconst classified = classifyTool(tool);
+\treturn classified.source === "openclaw" && (directToolNames.has(tool.name) || AMADEUS_DIRECT_UTILITY_TOOLS.has(tool.name) || isCoreCodingSurfaceToolName(tool.name) && classified.sourceName === "core");
+}`;
+
+export function patchDirectToolsSource(original) {
+  if (original.includes(MARKER)) {
+    if (!original.includes('AMADEUS_DIRECT_UTILITY_TOOLS.has(tool.name)')) {
+      throw new Error('incomplete direct utility tools patch');
+    }
+    return original;
+  }
+  const count = original.split(TARGET).length - 1;
+  if (count !== 1) throw new Error(`pinned direct-tools anchor count=${count}; refusing to patch`);
+  return original.replace(TARGET, REPLACEMENT);
+}
+
+function main(argv = process.argv.slice(2)) {
+  let coreRoot;
+  let apply = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--core-root') coreRoot = argv[++index];
+    else if (arg === '--apply') apply = true;
+    else throw new Error(`unknown option ${arg}`);
+  }
+  if (!coreRoot || !path.isAbsolute(coreRoot)) throw new Error('--core-root must be an absolute path');
+  const modulePath = path.join(coreRoot, PIN.module);
+  if (!fs.statSync(modulePath).isFile()) throw new Error('pinned local-model-lean module missing');
+  const original = fs.readFileSync(modulePath, 'utf8');
+  const digest = createHash('sha256').update(original).digest('hex');
+  if (digest !== PIN.moduleSha256 && !original.includes(MARKER)) {
+    throw new Error('pinned local-model-lean module digest mismatch');
+  }
+  const patched = patchDirectToolsSource(original);
+  if (apply && patched !== original) {
+    const mode = fs.statSync(modulePath).mode & 0o777;
+    const temporary = `${modulePath}.direct-tools-tmp-${process.pid}`;
+    fs.writeFileSync(temporary, patched);
+    fs.chmodSync(temporary, mode);
+    fs.renameSync(temporary, modulePath);
+  }
+  console.log(`OPENCLAW_DIRECT_TOOLS=${apply ? 'applied' : 'patchable'} module=${PIN.module}`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main();
