@@ -19,6 +19,7 @@ export class DeliveryRuns {
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
+  private settledMediaCompletions = new Set<string>();
   private readonly mediaCompletionTtlMs = 5 * 60_000;
 
   /** A runtime-owned image claim waiting for the native completion turn. */
@@ -95,6 +96,13 @@ export class DeliveryRuns {
     const run = this.runs.get(runId);
     if (run && !run.prepared && !run.preparing) run.replyLink = link;
   }
+  /** Records that a detached image-generation task's completion image has been settled. */
+  markMediaCompletionSettled(taskId: string): void {
+    this.settledMediaCompletions.delete(taskId);
+    this.settledMediaCompletions.add(taskId);
+    while (this.settledMediaCompletions.size > 1024) this.settledMediaCompletions.delete(this.settledMediaCompletions.values().next().value!);
+  }
+  isMediaCompletionSettled(taskId: string): boolean { return this.settledMediaCompletions.has(taskId); }
   has(runId: string): boolean { return this.runs.has(runId); }
   markAgentFailure(runId: string): void {
     const run = this.runs.get(runId);

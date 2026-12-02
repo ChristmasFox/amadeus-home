@@ -204,11 +204,11 @@ test('request context is untrusted context only and cannot replace runtime-owned
   } finally { await rm(f.root,{recursive:true,force:true}); }
 });
 
-test('image-generation Skill prevents a second final-reply acknowledgement for accepted detached work', async()=>{
+test('image-generation Skill instructs Turn-1 model to reply once in context when detached generation starts', async()=>{
   const skill=await readFile(new URL('../skills/image-generation/SKILL.md',import.meta.url),'utf8');
-  assert.ok(skill.includes('typed image-generation lifecycle coordinator'));
-  assert.ok(skill.includes('Do not echo a second start'));
-  assert.ok(skill.includes('Return a silent DeliveryEnvelope'));
+  assert.ok(skill.includes('reply once in character with a normal text DeliveryEnvelope'));
+  assert.ok(skill.includes('comment on the request in the current conversation context'));
+  assert.ok(skill.includes('do not claim the image is already complete, and do not emit a second message'));
   assert.ok(skill.includes('Never infer this lifecycle from started-receipt prose'));
   assert.ok(skill.includes('Make at most one `image_generate` call for one current user request.'));
   assert.ok(skill.includes('A lifecycle start/failure notification, quoted earlier status, or previous image prompt is not by itself a new image request.'));

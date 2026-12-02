@@ -572,6 +572,10 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
     if (event.error || (event.toolName !== 'image_generate' && event.toolName !== 'amadeus_image_upscale' && event.toolName !== 'amadeus_web_image' && event.toolName !== 'luckin_confirm_order')) return;
     const runId = event.runId ?? hookContext.runId ?? (hookContext.sessionKey ? deliveryRuns.runIdFor(hookContext.sessionKey) : undefined);
     if (!runId) throw new Error('image_delivery_run_missing');
+    if (event.toolName === 'image_generate') {
+      const result = resultObject(event.result);
+      if (result?.async === true && result?.status === 'started') return;
+    }
     const config = configFor(api);
     const current = currentContextFor(hookContext.sessionKey);
     const origin: ImageAssetOrigin = { ...current, runId };
