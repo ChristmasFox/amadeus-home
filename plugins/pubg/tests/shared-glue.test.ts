@@ -88,6 +88,8 @@ test('team damage chat output groups short direction rows under descending actor
   const serialized = (result as { content?: Array<{ text?: string }> }).content?.[0]?.text ?? '';
   assert.ok(serialized.indexOf('"displayText"') >= 0 && serialized.indexOf('"displayText"') < serialized.indexOf('"data"'));
   assert.ok(serialized.indexOf('"replyGuide"') >= 0 && serialized.indexOf('"replyGuide"') < serialized.indexOf('"data"'));
+  assert.equal(serialized.includes('"matches"'), false);
+  assert.equal(serialized.includes('"matchIds"'), false);
 });
 
 test('complete team damage rows retain every direction damage required by reply-check', async () => {

@@ -311,6 +311,7 @@ const PrefetchTelemetryParameters = Type.Object({
   maxMatches: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
   maxFetches: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
   concurrency: Type.Optional(Type.Integer({ minimum: 1, maximum: 4 })),
+  reason: Type.Optional(Type.String()),
 }, { additionalProperties: false });
 
 const TelemetrySyncReportParameters = Type.Object({
@@ -829,7 +830,30 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
   const displayText = compactTeamDamageDisplayText(shared, envelope);
   if (displayText === undefined) return jsonResult(shared);
   const { displayText: _display, replyGuide: _guide, ...rest } = shared as Record<string, unknown>;
-  return jsonResult({ displayText, replyGuide: compactTeamDamageReplyGuide, ...rest });
+  const fullDetails = { displayText, replyGuide: compactTeamDamageReplyGuide, ...rest };
+  const rawData = record(rest.data);
+  const slimData = rawData
+    ? {
+        totalHitCount: rawData.totalHitCount,
+        totalDamage: rawData.totalDamage,
+        knownHitCount: rawData.knownHitCount,
+        knownDamage: rawData.knownDamage,
+        complete: rawData.complete,
+      }
+    : rest.data;
+  const modelPayload = {
+    displayText,
+    replyGuide: compactTeamDamageReplyGuide,
+    status: rest.status,
+    asOf: rest.asOf,
+    metricVersion: rest.metricVersion,
+    presentation: rest.presentation,
+    ...(slimData !== undefined ? { data: slimData } : {}),
+  };
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify(modelPayload, null, 2) }],
+    details: fullDetails,
+  };
 }
 
 const shareStores = new Map<string, SqlitePubgRepository>();
@@ -1082,10 +1106,13 @@ const entry = defineToolPlugin({
         config,
         toolContext,
         false,
-        (service, input) => service.prefetchTelemetry({
-          ...(input as PrefetchTelemetryParameters),
-          trigger: 'hourly',
-        } as PrefetchTelemetryInput),
+        (service, input) => {
+          const { reason: _reason, ...prefetchParams } = input as PrefetchTelemetryParameters;
+          return service.prefetchTelemetry({
+            ...prefetchParams,
+            trigger: 'hourly',
+          } as PrefetchTelemetryInput);
+        },
       ),
     }),
     tool({

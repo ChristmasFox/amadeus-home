@@ -564,6 +564,8 @@ def main() -> None:
     search.setdefault("timeoutSeconds", 30)
     plugins = config.setdefault("plugins", {})
     allow = plugins.setdefault("allow", [])
+    if "duckduckgo" in allow:
+        allow.remove("duckduckgo")
     for name in ("openai", "browser", "searxng"):
         if name not in allow:
             allow.append(name)
