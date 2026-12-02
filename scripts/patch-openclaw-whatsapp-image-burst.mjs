@@ -10,7 +10,7 @@ import { chmod, readdir, readFile, rename, stat, writeFile } from 'node:fs/promi
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const MARKER = 'amadeus-whatsapp-image-album-v5';
+export const MARKER = 'amadeus-whatsapp-image-album-v6';
 // The parent announces how many images to wait for; wait for all of them (their
 // downloads can be many seconds apart) up to a generous cap. Without an
 // announcement fall back to a quiet window.
@@ -24,42 +24,121 @@ const AMADEUS_ALBUM_QUIET_MS = ${ALBUM_QUIET_MS};
 const AMADEUS_ALBUM_MAX_MS = ${ALBUM_MAX_MS};
 const AMADEUS_ALBUM_EXPECTED_MAX_MS = ${ALBUM_EXPECTED_MAX_MS};
 const AMADEUS_HD_DUP_WINDOW_MS = ${HD_DUP_WINDOW_MS};
+const AMADEUS_PAIRED_ASSOCIATION_TYPES = new Set([
+	5, "HD_VIDEO_DUAL_UPLOAD",
+	10, "HD_IMAGE_DUAL_UPLOAD",
+	12, "MOTION_PHOTO",
+	19, "HEVC_VIDEO_DUAL_UPLOAD",
+]);
+const AMADEUS_PAIRED_CHILD_MEDIA_TYPES = new Set([
+	2, "HD_VIDEO_CHILD",
+	4, "HD_IMAGE_CHILD",
+	6, "MOTION_PHOTO_CHILD",
+	8, "HEVC_VIDEO_CHILD",
+]);
 const amadeusAlbumParents = new Map();
 const amadeusRecentSingleImages = new Map();
-function amadeusUnwrapMessage(message) {
-	return message?.ephemeralMessage?.message ?? message?.viewOnceMessage?.message ?? message;
+function amadeusNextWrappedMessage(message) {
+	const wrapper = message?.ephemeralMessage
+		?? message?.viewOnceMessage
+		?? message?.documentWithCaptionMessage
+		?? message?.viewOnceMessageV2
+		?? message?.viewOnceMessageV2Extension
+		?? message?.editedMessage
+		?? message?.associatedChildMessage
+		?? message?.groupStatusMessage
+		?? message?.groupStatusMessageV2;
+	return wrapper?.message;
 }
-function amadeusIsDuplicateHdImage(msg) {
+function amadeusMessageChain(message) {
+	const chain = [];
+	let current = message;
+	for (let depth = 0; current && typeof current === "object" && depth < 6; depth++) {
+		chain.push(current);
+		const next = amadeusNextWrappedMessage(current);
+		if (!next || chain.includes(next)) break;
+		current = next;
+	}
+	return chain;
+}
+function amadeusUnwrapMessage(message) {
+	const chain = amadeusMessageChain(message);
+	return chain.length > 0 ? chain[chain.length - 1] : message;
+}
+function amadeusAssociationOf(raw) {
+	for (const layer of amadeusMessageChain(raw?.message)) {
+		const association = layer?.messageContextInfo?.messageAssociation;
+		if (association) return association;
+	}
+	return void 0;
+}
+function amadeusIsPairedCompanionMessage(msg) {
 	if (!msg || msg.key?.fromMe) return false;
 	const remoteJid = msg.key?.remoteJid?.trim();
 	if (!remoteJid || amadeusAlbumIdOf(msg)) return false;
-	const img = amadeusUnwrapMessage(msg.message)?.imageMessage;
-	if (!img) return false;
-	const width = Number(img.width ?? 0);
-	const height = Number(img.height ?? 0);
-	if (!(width > 0 && height > 0)) return false;
+	const chain = amadeusMessageChain(msg.message);
+	if (chain.length === 0) return false;
 	const sender = (msg.key?.participant ?? remoteJid).trim();
-	const caption = typeof img.caption === "string" ? img.caption.trim() : "";
-	const key = \`\${remoteJid}\\u0000\${sender}\\u0000\${caption}\`;
+	const senderKey = \`\${remoteJid}\\u0000\${sender}\`;
 	const now = Date.now();
 	for (const [k, v] of amadeusRecentSingleImages) if (now - v.at > AMADEUS_HD_DUP_WINDOW_MS) amadeusRecentSingleImages.delete(k);
-	const prev = amadeusRecentSingleImages.get(key);
-	if (prev && now - prev.at <= AMADEUS_HD_DUP_WINDOW_MS) {
-		const ratioDiff = Math.abs(prev.width / prev.height - width / height);
-		const prevMax = Math.max(prev.width, prev.height);
-		const curMax = Math.max(width, height);
-		if (ratioDiff <= 0.02 && prev.width !== width && prev.height !== height && Math.min(prevMax, curMax) <= 1600 && Math.max(prevMax, curMax) >= 1920) {
-			amadeusRecentSingleImages.delete(key);
-			amadeusAlbumLog(\`deduped dual-quality image \${prev.width}x\${prev.height} -> \${width}x\${height} in \${remoteJid}\`);
+	const association = amadeusAssociationOf(msg);
+	if (association && AMADEUS_PAIRED_ASSOCIATION_TYPES.has(association.associationType)) {
+		amadeusRecentSingleImages.delete(senderKey);
+		amadeusAlbumLog(\`skipped paired association=\${String(association.associationType)} parent=\${association.parentMessageKey?.id ?? "?"} in \${remoteJid}\`);
+		return true;
+	}
+	const content = chain[chain.length - 1];
+	const mediaNode = content?.imageMessage ?? content?.videoMessage ?? content?.ptvMessage ?? content?.documentMessage;
+	const pairedMediaType = mediaNode?.contextInfo?.pairedMediaType;
+	if (pairedMediaType !== void 0 && pairedMediaType !== null && AMADEUS_PAIRED_CHILD_MEDIA_TYPES.has(pairedMediaType)) {
+		amadeusRecentSingleImages.delete(senderKey);
+		amadeusAlbumLog(\`skipped pairedMediaType=\${String(pairedMediaType)} id=\${msg.key?.id ?? "?"} in \${remoteJid}\`);
+		return true;
+	}
+	if (chain.some((layer) => Boolean(layer?.associatedChildMessage?.message))) {
+		amadeusRecentSingleImages.delete(senderKey);
+		amadeusAlbumLog(\`skipped associatedChildMessage id=\${msg.key?.id ?? "?"} in \${remoteJid}\`);
+		return true;
+	}
+	const prev = amadeusRecentSingleImages.get(senderKey);
+	const img = content?.imageMessage;
+	if (img) {
+		const width = Number(img.width ?? 0);
+		const height = Number(img.height ?? 0);
+		if (!(width > 0 && height > 0)) return false;
+		const caption = typeof img.caption === "string" ? img.caption.trim() : "";
+		if (prev && now - prev.at <= AMADEUS_HD_DUP_WINDOW_MS && prev.caption === caption) {
+			const ratioDiff = Math.abs(prev.width / prev.height - width / height);
+			const prevMax = Math.max(prev.width, prev.height);
+			const curMax = Math.max(width, height);
+			if (ratioDiff <= 0.02 && prev.width !== width && prev.height !== height && Math.max(prevMax, curMax) / Math.min(prevMax, curMax) >= 1.2) {
+				amadeusRecentSingleImages.delete(senderKey);
+				amadeusAlbumLog(\`deduped dual-quality image \${prev.width}x\${prev.height} -> \${width}x\${height} in \${remoteJid}\`);
+				return true;
+			}
+		}
+		amadeusRecentSingleImages.set(senderKey, { width, height, caption, at: now });
+		return false;
+	}
+	const vid = content?.videoMessage;
+	if (vid && prev && now - prev.at <= AMADEUS_HD_DUP_WINDOW_MS) {
+		const seconds = Number(vid.seconds ?? 0);
+		const width = Number(vid.width ?? 0);
+		const height = Number(vid.height ?? 0);
+		const caption = typeof vid.caption === "string" ? vid.caption.trim() : "";
+		const ratioMatch = !(width > 0 && height > 0) || Math.abs(prev.width / prev.height - width / height) <= 0.03;
+		if (seconds > 0 && seconds <= 4 && (caption === "" || caption === prev.caption) && ratioMatch) {
+			amadeusRecentSingleImages.delete(senderKey);
+			amadeusAlbumLog(\`skipped companion motion clip \${width}x\${height} (\${seconds}s) in \${remoteJid}\`);
 			return true;
 		}
 	}
-	amadeusRecentSingleImages.set(key, { width, height, at: now });
 	return false;
 }
 // Child images name their album; the parent message announces the expected count.
 function amadeusAlbumIdOf(raw) {
-	const association = amadeusUnwrapMessage(raw?.message)?.messageContextInfo?.messageAssociation;
+	const association = amadeusAssociationOf(raw);
 	if (!association) return void 0;
 	const type = association.associationType;
 	if (type !== 1 && type !== "MEDIA_ALBUM") return void 0;
@@ -122,7 +201,7 @@ export function patchWhatsAppMonitorSource(original) {
   result = replaceOnce(result, '\t\t\t\t\t\t\t\t...last.payload,\n\t\t\t\t\t\t\t\tbody: combinedBody,', '\t\t\t\t\t\t\t\t...last.payload,\n\t\t\t\t\t\t\t\tmediaList: orderedEntries.flatMap((entry) => amadeusPayloadMediaList(entry.payload) ?? []),\n\t\t\t\t\t\t\t\tbody: combinedBody,', 'merged album media list');
   result = replaceOnce(result, 'const shouldDebounce = (msg) => shouldDebounceTextInbound({', 'const shouldDebounce = (msg) => amadeusIsAlbumChild(msg) || shouldDebounceTextInbound({', 'album debounce gate');
   result = replaceOnce(result, '\t\t\t\tchannelStructuredContext: channelStructuredContext.length > 0 ? channelStructuredContext : void 0,\n\t\t\t\tmedia\n\t\t\t},', '\t\t\t\tchannelStructuredContext: channelStructuredContext.length > 0 ? channelStructuredContext : void 0,\n\t\t\t\tmedia,\n\t\t\t\talbumId: media ? amadeusAlbumIdOf(msg) : void 0\n\t\t\t},', 'album id on inbound payload');
-  result = replaceOnce(result, '\t\tfor (const msg of upsert.messages ?? []) {\n\t\t\trememberBaileysMessage(msg.key?.remoteJid, msg.key?.id, msg.message);', '\t\tfor (const msg of upsert.messages ?? []) {\n\t\t\tamadeusRememberAlbumParent(msg);\n\t\t\tif (amadeusIsDuplicateHdImage(msg)) continue;\n\t\t\trememberBaileysMessage(msg.key?.remoteJid, msg.key?.id, msg.message);', 'album parent announcement');
+  result = replaceOnce(result, '\t\tfor (const msg of upsert.messages ?? []) {\n\t\t\trememberBaileysMessage(msg.key?.remoteJid, msg.key?.id, msg.message);', '\t\tfor (const msg of upsert.messages ?? []) {\n\t\t\tamadeusRememberAlbumParent(msg);\n\t\t\tif (amadeusIsPairedCompanionMessage(msg)) continue;\n\t\t\trememberBaileysMessage(msg.key?.remoteJid, msg.key?.id, msg.message);', 'album parent announcement');
   result = replaceOnce(result, 'const media = await toInboundMediaFactsWithMetadata(params.msg.payload.media ? [{\n\t\tpath: params.msg.payload.media?.path,\n\t\turl: params.msg.payload.media?.url ?? params.msg.payload.media?.path,\n\t\tcontentType: params.msg.payload.media?.type,\n\t\tkind: params.msg.payload.media?.kind\n\t}] : void 0,', 'const media = await toInboundMediaFactsWithMetadata(amadeusPayloadMediaList(params.msg.payload)?.map((item) => ({\n\t\tpath: item.path,\n\t\turl: item.url ?? item.path,\n\t\tcontentType: item.type,\n\t\tkind: item.kind\n\t})),', 'inbound media facts');
   return result;
 }

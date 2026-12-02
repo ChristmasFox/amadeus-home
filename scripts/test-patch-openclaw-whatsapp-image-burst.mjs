@@ -119,7 +119,7 @@ function createInboundDebouncer(params) {
 }
 
 const calls = [];
-const factory = new Function('createInboundDebouncer', 'shouldDebounceTextInbound', 'toInboundMediaFactsWithMetadata', 'rememberBaileysMessage', `${patched}; return { createWhatsAppInboundMessageDebouncer, shouldDebounce, build, handleMessagesUpsert, makeInbound, amadeusAlbumIdOf, inspectWhatsAppIngressMessage, createWhatsAppIngressMonitor };`);
+const factory = new Function('createInboundDebouncer', 'shouldDebounceTextInbound', 'toInboundMediaFactsWithMetadata', 'rememberBaileysMessage', `${patched}; return { createWhatsAppInboundMessageDebouncer, shouldDebounce, build, handleMessagesUpsert, makeInbound, amadeusAlbumIdOf, amadeusUnwrapMessage, amadeusIsPairedCompanionMessage, inspectWhatsAppIngressMessage, createWhatsAppIngressMonitor };`);
 const remembered = [];
 const run = factory(createInboundDebouncer, ({ text, hasMedia }) => !hasMedia && Boolean(text), async (list) => { calls.push(list); return list; }, (jid, id) => remembered.push(`${jid}:${id}`));
 
@@ -274,10 +274,11 @@ assert.match(one.stdout, /WHATSAPP_IMAGE_BURST_PATCH=applied/);
 assert.match(cli().stdout, /already-applied/);
 assert.ok((await readFile(join(dist, 'monitor-fixture.js'), 'utf8')).includes(MARKER));
 
-// Dual-quality HD image deduplication: standard-res followed by HD-res of the same photo/caption within 15s is skipped.
+// Dual-quality HD image & Motion Photo (Live Photo) paired companion filtering.
 remembered.length = 0;
-const hdMsg = (id, width, height, caption) => ({
-  key: { remoteJid: CHAT, participant: '263376739561510@lid', id },
+const SENDER = '263376739561510@lid';
+const hdMsg = (id, width, height, caption, participant = SENDER) => ({
+  key: { remoteJid: CHAT, participant, id },
   message: { imageMessage: { width, height, ...(caption !== undefined ? { caption } : {}) } },
 });
 await run.handleMessagesUpsert({ messages: [hdMsg('STD1', 1080, 608, '我没有 是它掐我')] });
@@ -286,6 +287,198 @@ await run.handleMessagesUpsert({ messages: [hdMsg('HD1', 2560, 1440, '我没有 
 await run.handleMessagesUpsert({ messages: [hdMsg('HD2', 2560, 1440, '我没有 是它掐我')] });
 // Different caption IS NOT skipped.
 await run.handleMessagesUpsert({ messages: [hdMsg('STD2', 1080, 608, '另一张')] });
-assert.deepEqual(remembered, [`${CHAT}:STD1`, `${CHAT}:HD2`, `${CHAT}:STD2`]);
+// Cropped sub-1920 dual-quality upload is also deduped.
+await run.handleMessagesUpsert({ messages: [hdMsg('STD3', 960, 720, '')] });
+await run.handleMessagesUpsert({ messages: [hdMsg('HD3', 1440, 1080, '')] });
+assert.deepEqual(remembered, [`${CHAT}:STD1`, `${CHAT}:HD2`, `${CHAT}:STD2`, `${CHAT}:STD3`]);
+
+// Wrapper chain unwrapping & association preservation across WAProto FutureProofMessage layers.
+const nestedWrapped = {
+  ephemeralMessage: {
+    message: {
+      viewOnceMessageV2: {
+        message: {
+          associatedChildMessage: {
+            message: { imageMessage: { mimetype: 'image/jpeg', width: 2560, height: 1920 } },
+          },
+        },
+      },
+    },
+  },
+};
+assert.equal(run.amadeusUnwrapMessage(nestedWrapped)?.imageMessage?.width, 2560);
+// Album child wrapped in ephemeralMessage (with outer or inner messageContextInfo) preserves MEDIA_ALBUM and is NOT skipped.
+const ephemeralAlbumChildOuter = {
+  key: { remoteJid: CHAT, participant: SENDER, id: 'EA1' },
+  message: {
+    ephemeralMessage: { message: { imageMessage: { mimetype: 'image/jpeg', width: 1080, height: 810 } } },
+    messageContextInfo: { messageAssociation: { associationType: 'MEDIA_ALBUM', parentMessageKey: { id: 'PA1' } } },
+  },
+};
+const associatedAlbumChild = {
+  key: { remoteJid: CHAT, participant: SENDER, id: 'EA2' },
+  message: {
+    associatedChildMessage: {
+      message: {
+        imageMessage: { mimetype: 'image/jpeg', width: 1080, height: 810 },
+        messageContextInfo: { messageAssociation: { associationType: 1, parentMessageKey: { id: 'PA1' } } },
+      },
+    },
+  },
+};
+assert.equal(run.amadeusAlbumIdOf(ephemeralAlbumChildOuter), albumId('PA1'));
+assert.equal(run.amadeusAlbumIdOf(associatedAlbumChild), albumId('PA1'));
+assert.equal(run.amadeusIsPairedCompanionMessage(ephemeralAlbumChildOuter), false);
+assert.equal(run.amadeusIsPairedCompanionMessage(associatedAlbumChild), false);
+
+// WAProto MOTION_PHOTO (iOS Live Photo: imageMessage parent + associatedChildMessage videoMessage child).
+remembered.length = 0;
+const livePhotoParent = {
+  key: { remoteJid: CHAT, participant: '155835103731945@lid', id: '3A650CE3AB234AA06181' },
+  message: {
+    imageMessage: {
+      mimetype: 'image/jpeg', width: 2560, height: 1920,
+      contextInfo: { pairedMediaType: 5 /* MOTION_PHOTO_PARENT */ },
+    },
+  },
+};
+const livePhotoChildNumeric = {
+  key: { remoteJid: CHAT, participant: '155835103731945@lid', id: '3A573954D42A138C0276' },
+  message: {
+    associatedChildMessage: {
+      message: {
+        videoMessage: {
+          mimetype: 'video/mp4', width: 960, height: 720, seconds: 2,
+          contextInfo: { pairedMediaType: 6 /* MOTION_PHOTO_CHILD */ },
+        },
+      },
+    },
+    messageContextInfo: {
+      messageAssociation: {
+        associationType: 12 /* MOTION_PHOTO */,
+        parentMessageKey: { remoteJid: CHAT, fromMe: false, id: '3A650CE3AB234AA06181' },
+      },
+    },
+  },
+};
+const livePhotoChildString = {
+  key: { remoteJid: CHAT, participant: '155835103731945@lid', id: 'LP_STR_CHILD' },
+  message: {
+    ephemeralMessage: {
+      message: {
+        videoMessage: {
+          mimetype: 'video/mp4', width: 960, height: 720, seconds: 3,
+          contextInfo: { pairedMediaType: 'MOTION_PHOTO_CHILD' },
+        },
+        messageContextInfo: {
+          messageAssociation: {
+            associationType: 'MOTION_PHOTO',
+            parentMessageKey: { id: '3A650CE3AB234AA06181' },
+          },
+        },
+      },
+    },
+  },
+};
+await run.handleMessagesUpsert({ messages: [livePhotoParent, livePhotoChildNumeric, livePhotoChildString] });
+assert.deepEqual(remembered, [`${CHAT}:3A650CE3AB234AA06181`]);
+
+// WAProto HD_IMAGE_DUAL_UPLOAD wrapped in associatedChildMessage (even when child omits parent's caption or uses sub-1920 dimensions).
+remembered.length = 0;
+const sdParent = {
+  key: { remoteJid: CHAT, participant: SENDER, id: 'WA_SD_1' },
+  message: {
+    imageMessage: {
+      mimetype: 'image/jpeg', width: 800, height: 600, caption: '带文字的图',
+      contextInfo: { pairedMediaType: 3 /* SD_IMAGE_PARENT */ },
+    },
+  },
+};
+const hdChildWrapped = {
+  key: { remoteJid: CHAT, participant: SENDER, id: 'WA_HD_1' },
+  message: {
+    associatedChildMessage: {
+      message: {
+        imageMessage: {
+          mimetype: 'image/jpeg', width: 1600, height: 1200,
+          contextInfo: { pairedMediaType: 4 /* HD_IMAGE_CHILD */ },
+        },
+      },
+    },
+    messageContextInfo: {
+      messageAssociation: {
+        associationType: 10 /* HD_IMAGE_DUAL_UPLOAD */,
+        parentMessageKey: { remoteJid: CHAT, fromMe: false, id: 'WA_SD_1' },
+      },
+    },
+  },
+};
+const hdChildPairedTypeOnly = {
+  key: { remoteJid: CHAT, participant: SENDER, id: 'WA_HD_2' },
+  message: {
+    imageMessage: {
+      mimetype: 'image/jpeg', width: 2560, height: 1920,
+      contextInfo: { pairedMediaType: 'HD_IMAGE_CHILD' },
+    },
+  },
+};
+const hdVideoChild = {
+  key: { remoteJid: CHAT, participant: SENDER, id: 'WA_HD_VID_1' },
+  message: {
+    associatedChildMessage: {
+      message: { videoMessage: { mimetype: 'video/mp4', seconds: 12, contextInfo: { pairedMediaType: 2 } } },
+    },
+    messageContextInfo: {
+      messageAssociation: { associationType: 5 /* HD_VIDEO_DUAL_UPLOAD */, parentMessageKey: { id: 'VID_P1' } },
+    },
+  },
+};
+const hevcVideoChild = {
+  key: { remoteJid: CHAT, participant: SENDER, id: 'WA_HEVC_VID_1' },
+  message: {
+    videoMessage: { mimetype: 'video/mp4', seconds: 12 },
+    messageContextInfo: {
+      messageAssociation: { associationType: 19 /* HEVC_VIDEO_DUAL_UPLOAD */, parentMessageKey: { id: 'VID_P2' } },
+    },
+  },
+};
+const bareAssociatedChild = {
+  key: { remoteJid: CHAT, participant: SENDER, id: 'WA_ASSOC_BARE' },
+  message: {
+    associatedChildMessage: {
+      message: { videoMessage: { mimetype: 'video/mp4', seconds: 2 } },
+    },
+  },
+};
+await run.handleMessagesUpsert({
+  messages: [sdParent, hdChildWrapped, hdChildPairedTypeOnly, hdVideoChild, hevcVideoChild, bareAssociatedChild],
+});
+assert.deepEqual(remembered, [`${CHAT}:WA_SD_1`]);
+
+// Untagged Live Photo fallback vs real standalone / long videos.
+remembered.length = 0;
+const standaloneShortVideo = {
+  key: { remoteJid: CHAT, participant: 'other@lid', id: 'STANDALONE_V1' },
+  message: { videoMessage: { mimetype: 'video/mp4', width: 960, height: 720, seconds: 2 } },
+};
+const untaggedPhoto = hdMsg('UNTAGGED_LP_IMG', 2560, 1920, '', 'untagged@lid');
+const untaggedMotionClip = {
+  key: { remoteJid: CHAT, participant: 'untagged@lid', id: 'UNTAGGED_LP_VID' },
+  message: { videoMessage: { mimetype: 'video/mp4', width: 960, height: 720, seconds: 2 } },
+};
+const photoBeforeLongVideo = hdMsg('PHOTO_BEFORE_LONG_V', 2560, 1920, '', 'longvid@lid');
+const realLongVideo = {
+  key: { remoteJid: CHAT, participant: 'longvid@lid', id: 'REAL_LONG_V' },
+  message: { videoMessage: { mimetype: 'video/mp4', width: 960, height: 720, seconds: 10 } },
+};
+await run.handleMessagesUpsert({
+  messages: [standaloneShortVideo, untaggedPhoto, untaggedMotionClip, photoBeforeLongVideo, realLongVideo],
+});
+assert.deepEqual(remembered, [
+  `${CHAT}:STANDALONE_V1`,
+  `${CHAT}:UNTAGGED_LP_IMG`,
+  `${CHAT}:PHOTO_BEFORE_LONG_V`,
+  `${CHAT}:REAL_LONG_V`,
+]);
 
 console.log('WHATSAPP_IMAGE_BURST_FIXTURE=passed');
