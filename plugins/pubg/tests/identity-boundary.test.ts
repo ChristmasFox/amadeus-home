@@ -151,3 +151,23 @@ test('PUBG boundary maps the corrected confirmed external account to the configu
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('PUBG boundary resolves personAliases in-process and fails closed when unknown', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'pubg-identity-person-aliases-'));
+  const identityPath = join(directory, 'identity.sqlite');
+  const presetsPath = join(directory, 'presets.json');
+  await writeFile(presetsPath, JSON.stringify({ persons: [{ personId: 'wang', displayName: '小王', aliases: ['王哥'], externalAccounts: [{ provider: 'pubg', externalId: 'p1' }] }] }));
+  const config = { identityDatabasePath: identityPath, identityPresetsFile: presetsPath } as PluginConfig;
+  const service = new PubgDomainService({ teamContext: TEAM_CONTEXT, repository: new SqlitePubgRepositoryAdapter(new SqlitePubgRepository(join(directory, 'pubg.sqlite')), TEAM_CONTEXT) });
+  try {
+    const resolved = await prepareIdentitySubject(service, config, { personAliases: ['王哥'] }, toolContext(), 'telegram-person-aliases-turn');
+    assert.deepEqual(resolved, { playerIds: ['p1'] });
+
+    const missing = await prepareIdentitySubject(service, config, { personAliases: ['不存在'] }, toolContext(), 'telegram-person-aliases-miss');
+    assert.equal('status' in missing && missing.status, 'error');
+    if ('status' in missing) assert.equal(missing.error?.code, 'identity_alias_unresolved');
+  } finally {
+    (service.repository as SqlitePubgRepositoryAdapter).sqlite.db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

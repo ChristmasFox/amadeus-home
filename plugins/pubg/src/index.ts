@@ -81,7 +81,12 @@ const PlayerNames = Type.Optional(Type.Array(Type.String({
 const PersonIds = Type.Optional(Type.Array(Type.String({
   minLength: 1,
   maxLength: 128,
-  description: 'Canonical Person IDs returned by identity_resolve. For a human nickname in a PUBG request, call identity_resolve first and pass its resolved personId here; never use a channel display name, phone number, or JID.',
+  description: 'Canonical Person IDs from identity_resolve. For human nicknames, prefer passing personAliases directly to avoid an extra round-trip; never use a channel display name, phone number, or JID.',
+}), { maxItems: MAX_SUBJECT_ITEMS }));
+const PersonAliases = Type.Optional(Type.Array(Type.String({
+  minLength: 1,
+  maxLength: 128,
+  description: 'Human nicknames/aliases (e.g. Arthur, 小王) resolved in-process via IdentityStore without an extra identity_resolve call.',
 }), { maxItems: MAX_SUBJECT_ITEMS }));
 const ExplicitTeam = Type.Optional(Type.Boolean({
   description: 'Explicitly request the configured PUBG team. This is never an implicit fallback for an unbound sender.',
@@ -91,6 +96,7 @@ const SubjectProperties = {
   playerIds: PlayerIds,
   playerNames: PlayerNames,
   personIds: PersonIds,
+  personAliases: PersonAliases,
   team: ExplicitTeam,
 };
 
@@ -327,6 +333,7 @@ export type IdentitySubjectInput = {
   playerIds?: string[];
   playerNames?: string[];
   personIds?: string[];
+  personAliases?: string[];
   team?: boolean;
 };
 
@@ -436,8 +443,8 @@ function identityFor(config: PluginConfig): IdentityStore {
   return store;
 }
 
-function stripIdentityFields(input: IdentitySubjectInput): Omit<IdentitySubjectInput, 'personIds' | 'team'> {
-  const { personIds: _personIds, team: _team, ...rest } = input;
+function stripIdentityFields(input: IdentitySubjectInput): Omit<IdentitySubjectInput, 'personIds' | 'personAliases' | 'team'> {
+  const { personIds: _personIds, personAliases: _personAliases, team: _team, ...rest } = input;
   return rest;
 }
 
@@ -521,15 +528,35 @@ export async function prepareIdentitySubject(
   const explicitPlayerIds = input.playerIds?.length ?? 0;
   const explicitPlayerNames = input.playerNames?.length ?? 0;
   const explicitPersons = input.personIds?.length ?? 0;
+  const explicitAliases = input.personAliases?.length ?? 0;
   if (input.team === true) {
-    if (explicitPlayerIds || explicitPlayerNames || explicitPersons) return subjectError('identity_subject_conflict', 'team cannot be combined with another subject');
+    if (explicitPlayerIds || explicitPlayerNames || explicitPersons || explicitAliases) return subjectError('identity_subject_conflict', 'team cannot be combined with another subject');
     return { ...stripIdentityFields(input), playerIds: service.team.players.map((player) => player.id) };
   }
   if (explicitPlayerIds || explicitPlayerNames) {
-    if (explicitPersons) return subjectError('identity_subject_conflict', 'personIds cannot be combined with playerIds or playerNames');
+    if (explicitPersons || explicitAliases) return subjectError('identity_subject_conflict', 'personIds/personAliases cannot be combined with playerIds or playerNames');
     return stripIdentityFields(input);
   }
+  if (explicitPersons && explicitAliases) {
+    return subjectError('identity_subject_conflict', 'personIds cannot be combined with personAliases');
+  }
   let personIds = input.personIds;
+  if (!personIds?.length && explicitAliases) {
+    const context = openClawConversationAdapter.adapt(toolContext, sessionId).identityContext;
+    const store = identityFor(config);
+    const resolvedIds: string[] = [];
+    for (const rawAlias of input.personAliases ?? []) {
+      const alias = rawAlias.trim();
+      if (!alias) continue;
+      const resolution = store.resolve({ type: 'alias', alias }, context);
+      if (resolution.status !== 'resolved' || !resolution.person) {
+        return subjectError('identity_alias_unresolved', resolution.reason ?? alias);
+      }
+      resolvedIds.push(resolution.person.personId);
+    }
+    if (!resolvedIds.length) return subjectError('identity_alias_unresolved', 'empty_person_aliases');
+    personIds = [...new Set(resolvedIds)];
+  }
   if (!personIds?.length) {
     const context = openClawConversationAdapter.adapt(toolContext, sessionId).identityContext;
     const resolution: IdentityResolution = identityFor(config).resolve({ type: 'self' }, context);
