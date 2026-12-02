@@ -23,7 +23,7 @@ export type ImageGenerationMessageLimits = Readonly<{
 
 export const IMAGE_LIFECYCLE_SEMANTIC_TIMEOUT_MS = 30_000;
 export const IMAGE_LIFECYCLE_MODEL_TIMEOUT_MS = 27_000;
-const MAX_MESSAGE_LENGTH = 220;
+const MAX_MESSAGE_LENGTH = 360;
 const SEMANTIC_MARGIN_MS = 1_000;
 const MAX_LIFECYCLE_SEMANTIC_ATTEMPTS = 2;
 
@@ -114,7 +114,7 @@ export function createImageGenerationMessageEnricher(
       const semanticResult = await withTimeout((async () => {
         const { persona } = await resolveKurisuPersona(api, input.agentId);
         const intent = input.kind === 'accepted'
-          ? 'The image-generation task has actually been accepted and detached. Naturally tell the user it has started; do not imply it is complete.'
+          ? 'The image-generation task has actually been accepted and detached. Respond naturally in character: briefly comment on what the user asked to draw or edit in context (their idea, details, or vibe) and naturally let them know the image generation has started; do not imply it is complete.'
           : input.failureReason === 'safety_refusal'
             ? 'The image-generation task was refused by an image safety policy. Clearly and naturally suggest a safer, non-sensitive reformulation. Do not suggest bypassing or evading safeguards, and do not expose internal failure details.'
             : input.failureReason === 'provider_unavailable' || input.failureReason === 'account_unavailable'
@@ -130,9 +130,12 @@ export function createImageGenerationMessageEnricher(
           const providerTimeoutMs = remainingModelBudget(startedAt, now, overallTimeoutMs, modelTimeoutMs);
           if (providerTimeoutMs <= 0) throw Object.assign(new Error('lifecycle_message_timeout'), { code: 'timeout' });
           attemptCount++;
+          const lengthGuidance = input.kind === 'accepted'
+            ? 'Write naturally in the current Kurisu voice, not a canned or mechanical phrase. Keep it concise (1-2 natural sentences) and return only the user-visible reply.'
+            : 'Write naturally in the current Kurisu voice, not a canned phrase. Return one brief safe user-visible sentence only.';
           const generated = await api.runtime.subagent.complete({
             agentId: input.agentId,
-            message: `${intent}\n${userRequest}\n${imageRequestLanguageInstruction(requestContext, input.requestLanguage)} Write naturally in the current Kurisu voice, not a canned phrase. Return one brief safe user-visible sentence only. Do not mention task IDs, sessions, providers, exceptions, URLs, or internal systems.`,
+            message: `${intent}\n${userRequest}\n${imageRequestLanguageInstruction(requestContext, input.requestLanguage)} ${lengthGuidance} Do not mention task IDs, sessions, providers, exceptions, URLs, or internal systems.`,
             ...(persona ? { extraSystemPrompt: `Follow this current Kurisu persona guidance for style only:\n${persona}` } : {}),
             timeoutMs: providerTimeoutMs,
             signal: controller.signal,
