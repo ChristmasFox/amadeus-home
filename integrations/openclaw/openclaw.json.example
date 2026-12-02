@@ -58,7 +58,7 @@
         }
       },
       "query": {
-        "minScore": 0.25
+        "minScore": 0.16
       },
       "rememberAcrossConversations": false
     }
