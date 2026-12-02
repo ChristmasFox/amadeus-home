@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { rememberFact, SECTION_BUDGET, FILE_BUDGET, type ProvenanceMarker } from '../src/memory-store.js';
-import { TurnTrustRegistry, authorizeRemember, chatKind, runRemember, registerRemember, REMEMBER_RULE } from '../src/remember.js';
+import { TurnTrustRegistry, authorizeRemember, chatKind, groupMemoryRelativePath, runRemember, registerRemember, REMEMBER_RULE } from '../src/remember.js';
 
 const DM = 'agent:main:whatsapp:secondary:direct:+15550100123';
 const GROUP = 'agent:main:whatsapp:secondary:group:120363000000000000@g.us';
@@ -232,5 +232,24 @@ test('a failing recorder never blocks the write and a failed write rolls provena
     const marker: ProvenanceMarker = async () => async () => { rolledBack = true; };
     await assert.rejects(rememberFact({ workspaceDir: join(dir, 'missing-dir'), scope: 'private', action: 'add', text: '目录不存在', markProvenance: marker }));
     assert.equal(rolledBack, true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('group remember writes into per-group isolated file under memory/sessions instead of USER.md', async () => {
+  const dir = await workspace();
+  try {
+    const res = await runRemember(
+      { logger: logger() },
+      { text: '本群每周五晚上八点固定四排吃鸡', scope: 'public' },
+      ctx(dir, GROUP, false),
+      { registry: trusted(GROUP), markProvenance: async () => undefined },
+    );
+    assert.equal(res.ok, true);
+    const expectedPath = groupMemoryRelativePath(GROUP);
+    if (res.ok) assert.equal(res.file, expectedPath);
+    const content = await readFile(join(dir, expectedPath), 'utf8');
+    assert.match(content, new RegExp(`Session Key: ${GROUP.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'));
+    assert.match(content, /每周五晚上八点固定四排吃鸡/u);
+    await assert.rejects(readFile(join(dir, 'USER.md')));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

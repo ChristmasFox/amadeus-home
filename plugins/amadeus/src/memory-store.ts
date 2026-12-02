@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chown, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { chown, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 export type MemoryScope = 'private' | 'public';
@@ -37,6 +37,8 @@ export interface RememberRequest {
   now?: Date;
   sessionId?: string;
   sessionKey?: string;
+  relativePath?: string;
+  initialHeader?: string;
   markProvenance?: ProvenanceMarker | undefined;
 }
 
@@ -231,13 +233,14 @@ export async function atomicWriteFile(file: string, content: string, mode: numbe
  * budget, atomicity and provenance only. Memory text is never logged or thrown in errors.
  */
 export function rememberFact(request: RememberRequest): Promise<RememberResult> {
-  const file = join(request.workspaceDir, FILE_FOR_SCOPE[request.scope]);
+  const relativePath = request.relativePath ?? FILE_FOR_SCOPE[request.scope];
+  const file = join(request.workspaceDir, relativePath);
   return serialized(file, async () => {
     const cleaned = sanitizeEntry(request.text, request.scope);
     if ('reason' in cleaned) return refuse(cleaned.reason);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const existing = await readIfExists(file);
-      const before = existing?.content ?? '';
+      const before = existing?.content ?? request.initialHeader ?? '';
       const section = splitSection(before);
       let bullets = section.bullets;
       let compacted = false;
@@ -249,7 +252,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         removed = outcome.removed;
       } else {
         if (bullets.some((bullet) => isNearDuplicate(bulletText(bullet), cleaned.text))) {
-          return { ok: true, status: 'duplicate', file: FILE_FOR_SCOPE[request.scope], scope: request.scope, provenance: 'recorded' };
+          return { ok: true, status: 'duplicate', file: relativePath, scope: request.scope, provenance: 'recorded' };
         }
         bullets = [...bullets, `- (${dateStamp(request.now ?? new Date())}) ${cleaned.text}`];
         const fitted = compactBullets(bullets, SECTION_BUDGET[request.scope]);
@@ -258,7 +261,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
       }
       const after = assemble(section, bullets);
       if (request.action === 'add' && after.length > FILE_BUDGET[request.scope]) return refuse('file_too_large');
-      if (after === before) return refuse('not_found');
+      if (after === (existing?.content ?? '')) return refuse('not_found');
 
       let rollback: (() => Promise<void>) | undefined;
       let provenance: ProvenanceStatus = 'unavailable';
@@ -266,7 +269,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         try {
           rollback = await request.markProvenance({
             workspaceDir: request.workspaceDir,
-            relativePath: FILE_FOR_SCOPE[request.scope],
+            relativePath,
             contentAfter: after,
             observedAt: (request.now ?? new Date()).getTime(),
             ...(request.sessionId ? { sessionId: request.sessionId } : {}),
@@ -279,11 +282,12 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
       }
       // Detect an external edit between our read and the rename; retry on the fresh content instead of clobbering it.
       const current = await readIfExists(file);
-      if ((current?.content ?? '') !== before) {
+      if ((current?.content ?? '') !== (existing?.content ?? '')) {
         await rollback?.();
         continue;
       }
       try {
+        if (request.relativePath) await mkdir(dirname(file), { recursive: true, mode: 0o755 });
         await atomicWriteFile(file, after, existing?.mode ?? 0o644, existing ? { uid: existing.uid, gid: existing.gid } : undefined);
       } catch (error) {
         await rollback?.();
@@ -292,7 +296,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
       return {
         ok: true,
         status: request.action === 'forget' ? 'forgotten' : 'added',
-        file: FILE_FOR_SCOPE[request.scope],
+        file: relativePath,
         scope: request.scope,
         provenance,
         ...(compacted ? { compacted: true } : {}),
