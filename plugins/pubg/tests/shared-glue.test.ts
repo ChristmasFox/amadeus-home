@@ -72,15 +72,14 @@ test('team damage chat output groups short direction rows under descending actor
   } as never, 'Asia/Shanghai', share as never);
   const output = payload(result) as { displayText: string; replyGuide: string; presentation: { directions: Array<{ damage: number | null }> } };
   const lines = output.displayText.split('\n');
-  assert.match(lines[0]!, /^🥊 /u);
-  assert.ok(lines.includes('已确认：7次 · 已知110伤害（完整总量未知）'));
-  assert.ok(lines.includes('覆盖说明：只列已确认数据，未知总量不按 0 处理。'));
-  const actorA = lines.indexOf('成员甲  已确认5次（总次数未知） · 已知90伤害（总量未知）');
-  const actorB = lines.indexOf('成员乙  已确认2次（总次数未知） · 已知20伤害（总量未知）');
+  assert.match(lines[0]!, /^🥊 \*\*/u);
+  assert.ok(lines.includes('📊 **已确认：** **7次** · **已知110伤害**（完整总量未知，未知不按 0 处理）'));
+  const actorA = lines.indexOf('**成员甲** · 已确认5次 / 已知90伤害');
+  const actorB = lines.indexOf('**成员乙** · 已确认2次 / 已知20伤害');
   assert.ok(actorA >= 0 && actorB > actorA, 'actors are ordered by their known hit totals');
-  assert.ok(lines.includes('└ 成员乙  已确认4次（总次数未知） · 已知80伤害（总量未知）'));
-  assert.ok(lines.includes('└ 成员丙  已确认1次（总次数未知） · 已知10伤害（总量未知）'));
-  assert.ok(lines.includes('└ 成员甲  已确认2次（总次数未知） · 已知20伤害（总量未知）'));
+  assert.ok(lines.includes('  └ → 成员乙：已确认4次 · 已知80伤害'));
+  assert.ok(lines.includes('  └ → 成员丙：已确认1次 · 已知10伤害'));
+  assert.ok(lines.includes('  └ → 成员甲：已确认2次 · 已知20伤害'));
   assert.ok(output.displayText.endsWith('🔗 https://share.example/s/AAAAAAAAAAAAAAAAAAAAAA'));
   assert.match(output.replyGuide, /把 displayText 原样发出/u);
   assert.match(output.replyGuide, /不要压缩掉分层/u);
@@ -114,10 +113,10 @@ test('complete team damage rows retain every direction damage required by reply-
     evidenceRefs: { matchIds: [], playerIds: ['subject.a', 'subject.b', 'subject.c'], fields: [], calculation: 'fixture' },
   } as never);
   const output = payload(result) as { displayText: string; presentation: unknown };
-  assert.match(output.displayText, /成员甲  5次 · 90伤害/u);
-  assert.match(output.displayText, /└ 成员乙  4次 · 80伤害/u);
-  assert.match(output.displayText, /└ 成员丙  1次 · 10伤害/u);
-  assert.match(output.displayText, /└ 成员甲  2次 · 20伤害/u);
+  assert.match(output.displayText, /\*\*成员甲\*\* · 5次 \/ 90伤害/u);
+  assert.match(output.displayText, /└ → 成员乙：4次 · 80伤害/u);
+  assert.match(output.displayText, /└ → 成员丙：1次 · 10伤害/u);
+  assert.match(output.displayText, /└ → 成员甲：2次 · 20伤害/u);
   const { missingReplyFacts } = await import('@rine-kit/presentation');
   assert.deepEqual(missingReplyFacts(output.presentation as never, output.displayText), []);
 });

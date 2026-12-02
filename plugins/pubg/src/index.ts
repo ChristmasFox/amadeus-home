@@ -697,13 +697,13 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
   }
 
   const countText = (value: number | undefined, known: number | undefined, isComplete: boolean): string =>
-    isComplete && value !== undefined ? `${Math.round(value)}次` : known !== undefined ? `已确认${Math.round(known)}次（总次数未知）` : '次数未知';
+    isComplete && value !== undefined ? `${Math.round(value)}次` : known !== undefined ? `已确认${Math.round(known)}次` : '次数未知';
   const damageText = (value: number | undefined, known: number | undefined, isComplete: boolean): string =>
-    isComplete && value !== undefined ? `${formatMetricNumber('damage', value)}伤害` : known !== undefined ? `已知${formatMetricNumber('damage', known)}伤害（总量未知）` : '伤害未知';
+    isComplete && value !== undefined ? `${formatMetricNumber('damage', value)}伤害` : known !== undefined ? `已知${formatMetricNumber('damage', known)}伤害` : '伤害未知';
   const dataRange = record(reply.dataSourceRange);
   const rangeText = typeof dataRange?.fromLocal === 'string' && typeof dataRange.toLocal === 'string'
-    ? `数据范围：${dataRange.fromLocal} 至 ${dataRange.toLocal}` : undefined;
-  const updatedText = typeof reply.dataUpdatedAtLocal === 'string' ? `数据更新时间：${reply.dataUpdatedAtLocal}` : undefined;
+    ? `${dataRange.fromLocal} ~ ${dataRange.toLocal}` : undefined;
+  const updatedText = typeof reply.dataUpdatedAtLocal === 'string' ? reply.dataUpdatedAtLocal : undefined;
   const rawKnownCount = finite(rawData.knownHitCount);
   const rawKnownDamage = finite(rawData.knownDamage);
   const knownTotalCount = rawKnownCount ?? (directions.length && directions.every((direction) => direction.knownCount !== undefined)
@@ -712,38 +712,43 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
     ? directions.reduce((sum, direction) => sum + (direction.knownDamage ?? 0), 0) : undefined);
   const totalCount = complete ? finite(rawData.totalHitCount) : undefined;
   const totalDamage = complete ? finite(rawData.totalDamage) : undefined;
-  const lines = [title, '', complete && totalCount !== undefined && totalDamage !== undefined
-    ? `总计：${Math.round(totalCount)}次 · ${formatMetricNumber('damage', totalDamage)}伤害`
-    : incomplete ? `已确认：${knownTotalCount === undefined ? '次数未知' : `${Math.round(knownTotalCount)}次`} · ${knownTotalDamage === undefined ? '伤害未知' : `已知${formatMetricNumber('damage', knownTotalDamage)}伤害`}（完整总量未知）`
-      : '总计：没有队友误伤记录'];
-  if (rangeText) lines.push(rangeText);
-  if (updatedText) lines.push(updatedText);
-  if (incomplete) lines.push('覆盖说明：只列已确认数据，未知总量不按 0 处理。');
+  const headlineText = title.replace(/^🥊\s*/u, '');
+  const lines = [`🥊 **${headlineText}**`, '', complete && totalCount !== undefined && totalDamage !== undefined
+    ? `📊 **总计：** **${Math.round(totalCount)}次** · **${formatMetricNumber('damage', totalDamage)}伤害**`
+    : incomplete ? `📊 **已确认：** **${knownTotalCount === undefined ? '次数未知' : `${Math.round(knownTotalCount)}次`}** · **${knownTotalDamage === undefined ? '伤害未知' : `已知${formatMetricNumber('damage', knownTotalDamage)}伤害`}**（完整总量未知，未知不按 0 处理）`
+      : '📊 **总计：** 没有队友误伤记录'];
+  if (rangeText || updatedText) {
+    const metaParts = [rangeText ? `范围 ${rangeText}` : undefined, updatedText ? `更新 ${updatedText}` : undefined].filter(Boolean);
+    lines.push(`🕒 ${metaParts.join(' · ')}`);
+  }
 
   const orderedActors = [...actors.values()].sort((left, right) =>
     (right.knownCount ?? Number.NEGATIVE_INFINITY) - (left.knownCount ?? Number.NEGATIVE_INFINITY) ||
     (right.knownDamage ?? Number.NEGATIVE_INFINITY) - (left.knownDamage ?? Number.NEGATIVE_INFINITY) || left.actor.localeCompare(right.actor));
   if (orderedActors.length) {
-    lines.push('');
-    for (const actor of orderedActors) {
+    lines.push('', '🎯 **误伤明细**');
+    orderedActors.forEach((actor, actorIndex) => {
+      if (actorIndex > 0) lines.push('');
       const actorComplete = complete && actor.complete;
-      lines.push(`${actor.actor}  ${countText(actor.count, actor.knownCount, actorComplete)} · ${damageText(actor.damage, actor.knownDamage, actorComplete)}`);
+      lines.push(`**${actor.actor}** · ${countText(actor.count, actor.knownCount, actorComplete)} / ${damageText(actor.damage, actor.knownDamage, actorComplete)}`);
       actor.directions.sort((left, right) =>
         (right.knownCount ?? Number.NEGATIVE_INFINITY) - (left.knownCount ?? Number.NEGATIVE_INFINITY) ||
         (right.knownDamage ?? Number.NEGATIVE_INFINITY) - (left.knownDamage ?? Number.NEGATIVE_INFINITY) || left.victim.localeCompare(right.victim));
       for (const direction of actor.directions) {
         const directionComplete = complete && direction.complete;
-        lines.push(`└ ${direction.victim}  ${countText(direction.count, direction.knownCount, directionComplete)} · ${damageText(direction.damage, direction.knownDamage, directionComplete)}`);
+        lines.push(`  └ → ${direction.victim}：${countText(direction.count, direction.knownCount, directionComplete)} · ${damageText(direction.damage, direction.knownDamage, directionComplete)}`);
       }
-    }
+    });
   } else {
-    lines.push('', incomplete ? '没有确认到误伤方向；覆盖不完整，未知不是 0。' : '这段时间没有记录到队友误伤。');
+    lines.push('', incomplete ? '⚠️ 没有确认到误伤方向；覆盖不完整，未知不是 0。' : '✨ 这段时间没有记录到队友误伤。');
   }
 
+  const extras: string[] = [];
   if (complete && presentation.ledger?.highlights.length) {
-    for (const highlight of presentation.ledger.highlights) lines.push(`名场面：${highlight.label} · ${highlight.hitCount}次 / ${formatMetricNumber('damage', highlight.damage)}伤害`);
+    for (const highlight of presentation.ledger.highlights) extras.push(`🔥 **名场面：** ${highlight.label} · ${highlight.hitCount}次 / ${formatMetricNumber('damage', highlight.damage)}伤害`);
   }
-  if (complete && presentation.ledger?.quiet.length) lines.push(`清白：${presentation.ledger.quiet.join('、')}（0次主动队内输出）`);
+  if (complete && presentation.ledger?.quiet.length) extras.push(`😇 **清白：** ${presentation.ledger.quiet.join('、')}（0次主动队内输出）`);
+  if (extras.length) lines.push('', ...extras);
   if (shareLine) lines.push('', shareLine);
   else {
     const replyLink = record(reply.replyLink);
