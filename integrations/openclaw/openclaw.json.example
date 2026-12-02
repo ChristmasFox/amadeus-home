@@ -177,7 +177,7 @@
     "web": {
       "search": {
         "provider": "searxng",
-        "maxResults": 5,
+        "maxResults": 3,
         "timeoutSeconds": 30
       }
     },
