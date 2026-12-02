@@ -76,20 +76,20 @@ const PlayerIds = Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength
 const PlayerNames = Type.Optional(Type.Array(Type.String({
   minLength: 1,
   maxLength: 128,
-  description: 'An explicit PUBG in-game name or configured alias only; never a channel sender/profile name, phone number, or JID.',
+  description: 'PUBG in-game name/alias only; never channel name/phone/JID.',
 }), { maxItems: MAX_SUBJECT_ITEMS }));
 const PersonIds = Type.Optional(Type.Array(Type.String({
   minLength: 1,
   maxLength: 128,
-  description: 'Canonical Person IDs from identity_resolve. For human nicknames, prefer passing personAliases directly to avoid an extra round-trip; never use a channel display name, phone number, or JID.',
+  description: 'Canonical Person IDs; for human nicknames pass personAliases directly.',
 }), { maxItems: MAX_SUBJECT_ITEMS }));
 const PersonAliases = Type.Optional(Type.Array(Type.String({
   minLength: 1,
   maxLength: 128,
-  description: 'Human nicknames/aliases (e.g. Arthur, 小王) resolved in-process via IdentityStore without an extra identity_resolve call.',
+  description: 'Human nicknames (e.g. Arthur) resolved in-process without calling identity_resolve.',
 }), { maxItems: MAX_SUBJECT_ITEMS }));
 const ExplicitTeam = Type.Optional(Type.Boolean({
-  description: 'Explicitly request the configured PUBG team. This is never an implicit fallback for an unbound sender.',
+  description: 'Query whole configured PUBG team (never implicit fallback).',
 }));
 const SubjectProperties = {
   sessionId: SessionId,
@@ -213,7 +213,7 @@ const QueryStatsParameters = Type.Object({
   ...SubjectProperties,
   recentMatches: Type.Optional(Type.Integer({
     minimum: 1, maximum: 100,
-    description: 'The squad\'s most recent N competitive matches (近5场/最近10场/最近三局战绩), with NO date. Mutually exclusive with selector: send EITHER recentMatches OR selector, never both. Never copy recentMatches from an earlier call into a call that has a date or period (昨日/今日/time range); if a selector is sent anyway, recentMatches is ignored.',
+    description: 'Last N matches (近N场), with NO date. Mutually exclusive with selector.',
   })),
   selector: Type.Optional(Selector),
   metrics: Type.Array(Metrics, { minItems: 1, maxItems: 16 }),
@@ -224,7 +224,7 @@ const QueryStatsParameters = Type.Object({
   groupBy: Type.Optional(GroupBySchema),
   orderBy: Type.Optional(OrderBy),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
-  refresh: Type.Optional(Type.Boolean({ description: 'Default is true: refresh the upstream match list, then read cached Match/Telemetry facts. Set false only for an explicit cache-only request; never answer from conversation context.' })),
+  refresh: Type.Optional(Type.Boolean({ description: 'Default true; false for cache-only.' })),
 }, { additionalProperties: false });
 
 const CompareParameters = Type.Object({
@@ -253,10 +253,10 @@ const SearchMatchesParameters = Type.Object({
   timezone: Type.Optional(Type.String({ maxLength: 128 })),
   gameMode: Type.Optional(Type.String({ maxLength: 64 })),
   mapName: Type.Optional(Type.String({ maxLength: 128 })),
-  sort: Type.Optional(Type.Union([Type.Literal('asc'), Type.Literal('desc')], { description: 'Period reviews should use asc for chronological play order; recentN/latest-match lookups use desc.' })),
+  sort: Type.Optional(Type.Union([Type.Literal('asc'), Type.Literal('desc')], { description: 'asc for period reviews; desc for recentN.' })),
   page: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
-  pageSize: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: "Maximum results per page; use pageSize, not limit. For a full period review use 50 and omit recentN." })),
-  recentN: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Use only for latest/recent-match lookups; omit for a full period review so the Domain defaults to chronological order.' })),
+  pageSize: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: 'Results per page (50 for full period review).' })),
+  recentN: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Latest-match lookup only; omit for period review.' })),
   refresh: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 
@@ -294,16 +294,16 @@ const TeamDamageParameters = Type.Object({
   actorPlayer: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 128,
-    description: 'Configured PUBG player name, alias, or account ID. Provide together with victimPlayer for one direction; omit both for all directions.',
+    description: 'Player name/alias/ID; pair with victimPlayer or omit both.',
   })),
   victimPlayer: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 128,
-    description: 'Configured PUBG player name, alias, or account ID. Provide together with actorPlayer for one direction; omit both for all directions.',
+    description: 'Player name/alias/ID; pair with actorPlayer or omit both.',
   })),
   source: Type.Optional(TeamDamageSource),
   meleeKind: Type.Optional(TeamDamageMeleeKind),
-  refresh: Type.Optional(Type.Boolean({ description: 'Default is true: refresh match discovery and ensure Telemetry for every match in the resolved period.' })),
+  refresh: Type.Optional(Type.Boolean({ description: 'Default true: refresh match & telemetry.' })),
 }, { additionalProperties: false });
 
 const PrefetchTelemetryParameters = Type.Object({

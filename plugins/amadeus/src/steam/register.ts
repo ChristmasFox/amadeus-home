@@ -41,12 +41,12 @@ const EmptyParameters = Type.Object({}, { additionalProperties: false });
 const ProfileParameters = Type.Object({ person: PersonParameters }, { additionalProperties: false });
 const PlaytimeParameters = Type.Object({
   person: Type.Optional(PersonParameters),
-  people: Type.Optional(Type.Array(PersonParameters, { minItems: 2, maxItems: 8, description: '一次查询多个人时把每个人都列在这里，只调用一次；此时不要填 person，必须带 period 或 start/end。结果是一张按本地记录总时长降序排列的合并卡片。' })),
-  game: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: '只看某个游戏时填游戏名（部分匹配）。' })),
-  period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('yesterday'), Type.Literal('this_week'), Type.Literal('last_week'), Type.Literal('date')], { description: '快捷窗口：today=今天，yesterday=昨天，this_week=本周（周一开始），last_week=上一完整业务周（上周一 06:00 到本周一 06:00），date=配合 date 指定某天。统计/排序必须用本地轮询采样。若提供 start/end，自定义闭区间优先，忽略 period/date。' })),
-  date: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '指定某一天，格式 YYYY-MM-DD（period 可省略或填 date）。' })),
-  start: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '自然语言日期区间的开始业务日，YYYY-MM-DD；必须与 end 同时提供。start/end 是含首尾的业务日期，窗口为 start 当天 06:00 到 end 次日 06:00，最多 366 天。模型按当前日期和 PUBG 业务日历换算，不要传短语；例如“最近三天”从今天业务日往前两个业务日开始。' })),
-  end: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '自然语言日期区间的结束业务日，YYYY-MM-DD；必须与 start 同时提供。start/end 是含首尾的业务日期，窗口为 start 当天 06:00 到 end 次日 06:00，最多 366 天。模型按当前日期和 PUBG 业务日历换算，不要传短语；例如“这个月”到今天业务日；“上周末”填周日业务日期，窗口在紧随其后的周一 06:00 结束。' })),
+  people: Type.Optional(Type.Array(PersonParameters, { minItems: 2, maxItems: 8, description: '多人合查；此时不填 person，须带 period 或 start/end。' })),
+  game: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: '游戏名（部分匹配）。' })),
+  period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('yesterday'), Type.Literal('this_week'), Type.Literal('last_week'), Type.Literal('date')], { description: 'today/yesterday/this_week/last_week（上周须用 last_week）/date；start/end 优先。' })),
+  date: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '单日 YYYY-MM-DD。' })),
+  start: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '闭区间开始业务日（YYYY-MM-DD，06:00 切日，须与 end 同传）。' })),
+  end: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '闭区间结束业务日（YYYY-MM-DD，窗口至次日 06:00，须与 start 同传）。' })),
 }, { additionalProperties: false });
 const FriendsParameters = Type.Object({
   person: Type.Optional(PersonParameters),
@@ -145,7 +145,7 @@ export function registerSteamTools(api: OpenClawPluginApi): void {
     async (params, context) => steamSetBroadcast(deps(), caller(context), params as Static<typeof BroadcastParameters>));
   registerTool(api, 'steam_get_profile', '查某个已绑定 Steam 的人的资料：昵称、当前在线状态与正在玩的游戏、账号创建时间。资料不公开的字段会返回 known:false，不要编造。', ProfileParameters,
     async (params, context) => steamGetProfile(deps(), caller(context), { person: person(params as { person: unknown }) }));
-  registerTool(api, 'steam_get_playtime', '凡是问今天、昨天、本周、上周、指定日期或任意自然语言区间的时长统计/排序，必须在当轮调用本工具并使用本地轮询记录（steam_play_sessions），不是当场调用 Steam 接口。上周必须 period=last_week（上一完整业务周：上周一 06:00 至本周一 06:00），绝不能用 this_week；date 用于指定单日。自然语言区间由模型按当前日期换算为 start/end 的 YYYY-MM-DD 业务日期，工具不解析短语；start/end 同时提供时按闭区间统计，从 start 当天 06:00 到 end 次日 06:00，并优先于 period/date，最长 366 个业务日。例：“这个月”从本月 1 日到今天业务日；“上周末”取上一个完整周末的周六和周日两个业务日，end 填周日（窗口至紧随其后的周一 06:00）；“最近三天”从今天业务日往前两个业务日到今天；“11月1号到10号”根据当前日期确定年份后填 11-01 至 11-10。与 PUBG 日历共用业务日，每天 06:00 切日；结果回显实际区间、首尾业务日和切日。没有采样记录就如实说没有记录，不要声称“没有历史接口”。不带 period 才查询 Steam 官方生涯总时长；steam_get_recent_games 是 Steam 官方近两周数据，这两种来源都不能代替今天/昨天/本周/上周/自定义区间统计或排序。多人时用 people 一次调用，本地时长合并卡片按总分钟降序；结果带 displayText 时必须原样发出，不要改写或复述旧的失败/错误周期结论。默认时长周期含义：没有说生涯、总共、一共、入坑以来、累计这类意思时，问的是今天：用 period=today，不要用不带 period 的总时长顶替。', PlaytimeParameters,
+  registerTool(api, 'steam_get_playtime', '查今天/昨天/本周/上周/指定日期或区间的本地游戏时长（steam_play_sessions，06:00 切日）。上周必须 period=last_week；自定义区间按当前日期换算 start/end（YYYY-MM-DD）；不带 period 才查 Steam 生涯总时长。没有说生涯、总共等意思时默认问今天：用 period=today，不要用不带 period 的总时长顶替。多人用 people 一次合查；带 displayText 原样发出。', PlaytimeParameters,
     async (params, context) => {
       const typed = params as Static<typeof PlaytimeParameters>;
       return steamGetPlaytime(deps(), caller(context), { ...(typed.person ? { person: typed.person as Person } : {}), ...(typed.people ? { people: typed.people as Person[] } : {}), ...(typed.game ? { game: typed.game } : {}), ...(typed.period ? { period: typed.period } : {}), ...(typed.date ? { date: typed.date } : {}), ...(typed.start !== undefined ? { start: typed.start } : {}), ...(typed.end !== undefined ? { end: typed.end } : {}) });
