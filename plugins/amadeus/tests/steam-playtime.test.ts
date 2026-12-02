@@ -346,25 +346,30 @@ function dailyEnv() {
   return { store, setTracking, names };
 }
 
-test('the standalone morning message: Amadeus shape, one line per person with per-game times and a total for several games', () => {
+test('the standalone morning message: Amadeus shape, sorted descending by total playtime with per-game breakdown', () => {
   const { store, setTracking, names } = dailyEnv();
   const window = { startMs: D9 - 24 * HOUR, endMs: D9 };
   const links = store.broadcastMembers(GROUP);
   assert.equal(steamPlaytimeSection(CAL, store, links, window, D9 + 4 * HOUR, names), undefined, 'nobody played: nothing is sent');
+  play(store, ID3, { appId: '578080', name: 'PUBG: BATTLEGROUNDS' }, D9 - 4 * HOUR, 240);
   play(store, ID1, { appId: '578080', name: 'PUBG: BATTLEGROUNDS' }, D9 - 10 * HOUR, 130);
   play(store, ID2, { appId: '271590', name: 'Grand Theft Auto V' }, D9 - 5 * HOUR, 95);
-  play(store, ID3, { appId: '578080', name: 'PUBG: BATTLEGROUNDS' }, D9 - 4 * HOUR, 40);
   assert.equal(steamPlaytimeSection(CAL, store, links, window, D9 + 4 * HOUR, names), [
-    'Amadeus · 昨日游戏时长汇总 📊',
+    '🎮 **Amadeus · 昨日游戏时长汇总**',
     '',
-    '- 时段：业务日 2026-11-08（Asia/Shanghai 06:00 → 次日 06:00）',
-    '- Member A：PUBG 2 小时 10 分钟，GTA5 1 小时 35 分钟（合计 3 小时 45 分钟）',
-    '- Member B：PUBG 40 分钟',
+    '🕒 业务日 2026-11-08（Asia/Shanghai 06:00 → 次日 06:00）',
+    '',
+    '🥇 **Member B** · 4 小时',
+    '  └ PUBG：4 小时',
+    '',
+    '🥈 **Member A** · 3 小时 45 分钟',
+    '  └ PUBG：2 小时 10 分钟',
+    '  └ GTA5：1 小时 35 分钟',
     '',
     'El Psy Kongroo.',
   ].join('\n'));
   setTracking(D9 - 12 * HOUR);
-  assert.match(steamPlaytimeSection(CAL, store, links, window, D9 + 4 * HOUR, names)!, /- 记录起点：.*，之前的部分没有数据/u);
+  assert.match(steamPlaytimeSection(CAL, store, links, window, D9 + 4 * HOUR, names)!, /⚠️ 记录起点：.*，之前的部分没有数据/u);
   setTracking(D9 + HOUR);
   assert.equal(steamPlaytimeSection(CAL, store, links, window, D9 + 4 * HOUR, names), undefined, 'recording began after the day: nothing invented');
   assert.equal(steamPlaytimeSection(CAL, new SteamStore(':memory:'), [], window, D9, names), undefined);
@@ -382,9 +387,9 @@ test('the 09:30 Singapore job: once per group per day, only that group\'s member
   assert.deepEqual(await run(at0930), { sent: 2, skipped: 0, failed: 0 });
   assert.equal(sent.length, 2);
   const mine = sent.find((entry) => entry.group === GROUP)!.text;
-  assert.match(mine, /- Member A：PUBG 2 小时 10 分钟$/mu);
+  assert.match(mine, /🥇 \*\*Member A\*\* · 2 小时 10 分钟\n  └ PUBG：2 小时 10 分钟/u);
   assert.doesNotMatch(mine, /Member C|GTA5/u, 'another group\'s member does not leak into this group');
-  assert.match(sent.find((entry) => entry.group !== GROUP)!.text, /- Member C：GTA5 1 小时/u);
+  assert.match(sent.find((entry) => entry.group !== GROUP)!.text, /🥇 \*\*Member C\*\* · 1 小时\n  └ GTA5：1 小时/u);
   assert.deepEqual(await run(at0930 + 5 * MIN), { sent: 0, skipped: 0, failed: 0 });             // already done today
   // the next day nobody played: skipped once, not sent
   const next = at0930 + 24 * HOUR;

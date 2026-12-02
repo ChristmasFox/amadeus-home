@@ -1,6 +1,6 @@
 import type { BusinessCalendar } from './business-day.js';
 import { gameLabel } from './game-aliases.js';
-import { renderLayout, type CardFact } from './layout.js';
+import { BRAND, SIGN_OFF } from './layout.js';
 import { minutesText } from './notify.js';
 import type { SteamLink, SteamStore } from './store.js';
 import { aggregatePlay } from './tools.js';
@@ -8,11 +8,12 @@ import { aggregatePlay } from './tools.js';
 /** How long after 09:30 a late start may still send that morning's message. */
 export const DAILY_PLAYTIME_CATCH_UP_MINUTES = 180;
 
+const RANK_BADGE = ['🥇', '🥈', '🥉'] as const;
+
 /**
  * The 游戏时长 block of the 09:30 report, as a deterministic Amadeus message (no model): for the business day that just
- * ended (06:00 → 06:00) each recorded member's time per game and in total, accounts of one person merged. Nothing is
- * sent when nobody played, or when recording only began after the day ended; members without play are named briefly,
- * and a window that began before recording says so instead of inventing hours.
+ * ended (06:00 → 06:00) each recorded member's time per game and in total, accounts of one person merged, sorted by
+ * total playtime descending. Nothing is sent when nobody played, or when recording only began after the day ended.
  */
 export function steamPlaytimeSection(calendar: BusinessCalendar, store: SteamStore, links: SteamLink[], window: { startMs: number; endMs: number }, now: number, nameOf: (personId: string | undefined, fallback: string) => string): string | undefined {
   if (!links.length) return undefined;
@@ -25,18 +26,36 @@ export function steamPlaytimeSection(calendar: BusinessCalendar, store: SteamSto
     entry.ids.push(link.steamId);
     people.set(key, entry);
   }
-  const facts: CardFact[] = [];
+  const rows: Array<{ name: string; totalMinutes: number; games: Array<{ appId?: string; name: string; minutes: number }> }> = [];
   for (const { name, ids } of people.values()) {
     const { games, totalMinutes } = aggregatePlay(calendar, store.playSessions(ids, window.startMs, window.endMs, now), window.startMs, window.endMs);
     if (!totalMinutes) continue;
-    const perGame = games.map((game) => `${gameLabel(game.appId, game.name) ?? game.name} ${minutesText(game.minutes)}`).join('，');
-    facts.push({ label: name, value: games.length > 1 ? `${perGame}（合计 ${minutesText(totalMinutes)}）` : perGame });
+    rows.push({
+      name,
+      totalMinutes,
+      games: [...games].sort((left, right) => right.minutes - left.minutes || left.name.localeCompare(right.name)),
+    });
   }
-  if (!facts.length) return undefined;
+  if (!rows.length) return undefined;
+  rows.sort((left, right) => right.totalMinutes - left.totalMinutes || left.name.localeCompare(right.name));
+
   const partial = window.startMs < trackingSince;
-  const header: CardFact[] = [{ label: '时段', value: `业务日 ${calendar.label(window.startMs)}（${calendar.timezone} ${calendar.start} → 次日 ${calendar.start}）` }];
-  const tail: CardFact[] = partial ? [{ label: '记录起点', value: `${calendar.format(trackingSince)}，之前的部分没有数据` }] : [];
-  return renderLayout('📊', '昨日游戏时长汇总', [...header, ...facts, ...tail]);
+  const lines = [
+    `🎮 **${BRAND} · 昨日游戏时长汇总**`,
+    '',
+    `🕒 业务日 ${calendar.label(window.startMs)}（${calendar.timezone} ${calendar.start} → 次日 ${calendar.start}）`,
+  ];
+  if (partial) lines.push(`⚠️ 记录起点：${calendar.format(trackingSince)}，之前的部分没有数据`);
+
+  rows.forEach((row, index) => {
+    const badge = RANK_BADGE[index] ?? '•';
+    lines.push('', `${badge} **${row.name}** · ${minutesText(row.totalMinutes)}`);
+    for (const game of row.games) {
+      lines.push(`  └ ${gameLabel(game.appId, game.name) ?? game.name}：${minutesText(game.minutes)}`);
+    }
+  });
+  lines.push('', SIGN_OFF);
+  return lines.join('\n');
 }
 
 export interface DailyPlaytimeDependencies {
