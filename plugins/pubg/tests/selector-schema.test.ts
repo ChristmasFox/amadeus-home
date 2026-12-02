@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { Value } from 'typebox/value';
+import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
+import { getToolPluginMetadata } from 'openclaw/plugin-sdk/tool-plugin';
+import entry, { ToolOutputSchema, type PluginConfig } from '../src/index.js';
+
+function collectUnionPaths(node: unknown, path = '$'): string[] {
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) {
+    return node.flatMap((item, index) => collectUnionPaths(item, `${path}[${index}]`));
+  }
+  const obj = node as Record<string, unknown>;
+  const found: string[] = [];
+  if ('anyOf' in obj) found.push(`${path}.anyOf`);
+  if ('oneOf' in obj) found.push(`${path}.oneOf`);
+  for (const [key, value] of Object.entries(obj)) {
+    found.push(...collectUnionPaths(value, `${path}.${key}`));
+  }
+  return found;
+}
+
+function createRegisteredTools(config: PluginConfig, toolContext: OpenClawPluginToolContext): Map<string, AnyAgentTool> {
+  const tools = new Map<string, AnyAgentTool>();
+  const api = {
+    pluginConfig: config,
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    on() {},
+    registerService() {},
+    registerTool(toolOrFactory: unknown) {
+      const built = typeof toolOrFactory === 'function'
+        ? (toolOrFactory as (ctx: OpenClawPluginToolContext) => AnyAgentTool | AnyAgentTool[] | null | undefined)(toolContext)
+        : toolOrFactory;
+      const list = Array.isArray(built) ? built : built ? [built] : [];
+      for (const item of list) {
+        if (item && typeof item === 'object' && 'name' in item && typeof item.name === 'string') {
+          tools.set(item.name, item as AnyAgentTool);
+        }
+      }
+    },
+  } as unknown as OpenClawPluginApi;
+  entry.register(api);
+  return tools;
+}
+
+test('PUBG tool parameter schemas avoid anyOf/oneOf unions so Gemini/9Router translators keep all selector kinds and enums', () => {
+  const metadata = getToolPluginMetadata(entry);
+  assert.ok(metadata);
+  for (const tool of metadata.tools) {
+    assert.deepEqual(collectUnionPaths(tool.parameters), [], `${tool.name} must not emit anyOf/oneOf unions`);
+  }
+
+  const stats = metadata.tools.find((tool) => tool.name === 'pubg_query_stats')!;
+  const statsProps = stats.parameters.properties as Record<string, any>;
+  assert.equal(statsProps.selector.type, 'object');
+  assert.deepEqual(statsProps.selector.properties.type.enum, ['relative_period', 'time_range', 'last_n_matches', 'result_set']);
+  assert.equal(statsProps.selector.properties.value.type, 'string');
+  assert.equal(statsProps.selector.properties.from.type, 'string');
+  assert.equal(statsProps.selector.properties.to.type, 'string');
+  assert.equal(statsProps.selector.properties.count.type, 'integer');
+  assert.equal(statsProps.selector.properties.resultSetId.type, 'string');
+  assert.ok(statsProps.metrics.items.enum.includes('kills'));
+  assert.ok(statsProps.metrics.items.enum.includes('damage'));
+  assert.ok(statsProps.operation.enum.includes('strongest'));
+  assert.ok(statsProps.groupBy.enum.includes('team'));
+  assert.deepEqual(statsProps.orderBy.properties.direction.enum, ['asc', 'desc']);
+
+  const search = metadata.tools.find((tool) => tool.name === 'pubg_search_matches')!;
+  const searchProps = search.parameters.properties as Record<string, any>;
+  assert.deepEqual(searchProps.selector.properties.type.enum, ['relative_period', 'time_range']);
+  assert.deepEqual(searchProps.sort.enum, ['asc', 'desc']);
+
+  const teamDamage = metadata.tools.find((tool) => tool.name === 'pubg_query_team_damage')!;
+  const teamDamageProps = teamDamage.parameters.properties as Record<string, any>;
+  assert.deepEqual(teamDamageProps.selector.properties.type.enum, ['relative_period', 'time_range']);
+  assert.deepEqual(teamDamageProps.source.enum, ['MELEE', 'GUN', 'EXPLOSIVE', 'VEHICLE']);
+  assert.deepEqual(teamDamageProps.meleeKind.enum, ['KICK', 'PUNCH', 'OTHER']);
+
+  const compare = metadata.tools.find((tool) => tool.name === 'pubg_compare_stats')!;
+  const compareProps = compare.parameters.properties as Record<string, any>;
+  assert.deepEqual(compareProps.segments.items.properties.selector.properties.type.enum, ['relative_period', 'time_range', 'last_n_matches', 'result_set']);
+});
+
+test('pubg_query_stats returns recoverable invalid_selector (not SOURCE_UNAVAILABLE) when selector and recentMatches are omitted or malformed, and executes relative_period today', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'pubg-selector-validation-'));
+  const teamConfigFile = join(directory, 'team.json');
+  const identityDatabasePath = join(directory, 'identity.sqlite');
+  const identityPresetsFile = join(directory, 'presets.json');
+  const databasePath = join(directory, 'pubg.sqlite');
+  const telemetryArchiveDir = join(directory, 'archive');
+  await writeFile(teamConfigFile, JSON.stringify({
+    id: 'test-team',
+    label: 'Test Squad',
+    platform: 'steam',
+    players: [
+      { id: 'account.a', name: 'SG_LabmemNo007', aliases: ['007'] },
+      { id: 'account.b', name: 'SG_LabmemNo008', aliases: ['008'] },
+    ],
+  }));
+  await writeFile(identityPresetsFile, JSON.stringify({ persons: [] }));
+  const config: PluginConfig = {
+    databasePath,
+    telemetryArchiveDir,
+    teamConfigFile,
+    identityDatabasePath,
+    identityPresetsFile,
+    timezone: 'Asia/Shanghai',
+    businessDayStart: '06:00',
+  };
+  const toolContext = {
+    messageChannel: 'whatsapp',
+    agentAccountId: 'secondary',
+    nativeChannelId: '120363412330136379@g.us',
+    requesterSenderId: '8613279112887',
+    sessionKey: 'agent:main:whatsapp:group:120363412330136379@g.us',
+  } as OpenClawPluginToolContext;
+
+  try {
+    const tools = createRegisteredTools(config, toolContext);
+    const statsTool = tools.get('pubg_query_stats')!;
+    const searchTool = tools.get('pubg_search_matches')!;
+    const compareTool = tools.get('pubg_compare_stats')!;
+    const teamDamageTool = tools.get('pubg_query_team_damage')!;
+    assert.ok(statsTool && searchTool && compareTool && teamDamageTool);
+
+    // Exact reproduction of the Lab group chat failure: model omitted selector and recentMatches.
+    const missing = await statsTool.execute('call-missing', {
+      team: true,
+      metrics: ['matches'],
+      operation: 'report',
+      refresh: false,
+    }) as { content: Array<{ text: string }>; details: Record<string, any> };
+    assert.deepEqual([...Value.Errors(ToolOutputSchema, missing.details)], []);
+    assert.equal(missing.details.status, 'error');
+    assert.equal(missing.details.coverage.status, 'OK');
+    assert.equal(missing.details.coverage.sourceUnavailable, false);
+    assert.equal(missing.details.error.code, 'invalid_selector');
+    assert.equal(missing.details.error.retryable, true);
+    const modelPayload = JSON.parse(missing.content[0]!.text) as Record<string, any>;
+    assert.equal(modelPayload.error?.code, 'invalid_selector');
+    assert.match(modelPayload.replyGuide ?? '', /修正参数/u);
+    assert.doesNotMatch(modelPayload.replyGuide ?? '', /稍后再试/u);
+
+    // Malformed flat selector (relative_period missing value).
+    const missingValue = await statsTool.execute('call-bad-relative', {
+      team: true,
+      metrics: ['matches'],
+      selector: { type: 'relative_period' },
+      refresh: false,
+    }) as { details: Record<string, any> };
+    assert.equal(missingValue.details.error?.code, 'invalid_selector');
+    assert.equal(missingValue.details.coverage?.sourceUnavailable, false);
+
+    // Malformed time_range selector (missing to) on search / team damage / compare.
+    for (const [tool, params] of [
+      [searchTool, { team: true, selector: { type: 'time_range', from: '2026-12-02' }, refresh: false }],
+      [teamDamageTool, { selector: { type: 'time_range', from: '2026-12-02' }, refresh: false }],
+      [compareTool, {
+        team: true,
+        metrics: ['matches'],
+        segments: [
+          { label: 'today', selector: { type: 'relative_period', value: 'today' } },
+          { label: 'bad', selector: { type: 'time_range', from: '2026-12-01' } },
+        ],
+        refresh: false,
+      }],
+    ] as const) {
+      const bad = await tool.execute('call-bad', params) as { details: Record<string, any> };
+      assert.equal(bad.details.error?.code, 'invalid_selector', tool.name);
+      assert.equal(bad.details.coverage?.sourceUnavailable, false, tool.name);
+    }
+
+    // Valid relative_period "today" query succeeds through the flat selector schema.
+    const today = await statsTool.execute('call-today', {
+      team: true,
+      metrics: ['matches', 'kills', 'damage'],
+      operation: 'report',
+      selector: { type: 'relative_period', value: 'today' },
+      refresh: false,
+    }) as { content: Array<{ text: string }>; details: Record<string, any> };
+    assert.deepEqual([...Value.Errors(ToolOutputSchema, today.details)], []);
+    assert.equal(today.details.status, 'no_matches');
+    assert.equal(today.details.error, undefined);
+    assert.equal(today.details.queryResolved?.resolvedSelector?.type, 'time_range');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
