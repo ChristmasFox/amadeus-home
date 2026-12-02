@@ -13,8 +13,8 @@ config = json.loads((root / "integrations/openclaw/openclaw.json.example").read_
 session = config.get("session")
 assert session["dmScope"] == "per-account-channel-peer"
 assert session["groupScope"] == "per-group"
-# Direct chats never reset automatically (context carries over); groups keep the daily/idle reset.
-assert session["resetByType"]["direct"] == {"mode": "none"}
+# Direct and group chats reset daily at 04:00 after saving their per-session digest.
+assert session["resetByType"]["direct"] == {"mode": "daily", "atHour": 4}
 assert session["resetByType"]["group"] == {"mode": "daily", "atHour": 4, "idleMinutes": 360}
 assert config.get("tools", {}).get("sessions", {}).get("visibility") == "self"
 script = (root / "scripts/deploy-openclaw.sh").read_text()

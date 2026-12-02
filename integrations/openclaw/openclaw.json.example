@@ -33,7 +33,8 @@
         "idleMinutes": 360
       },
       "direct": {
-        "mode": "none"
+        "mode": "daily",
+        "atHour": 4
       }
     }
   },
