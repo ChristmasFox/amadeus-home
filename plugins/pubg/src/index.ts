@@ -100,50 +100,72 @@ const SubjectProperties = {
   team: ExplicitTeam,
 };
 
-const TimeRangeSelector = Type.Object({
-  type: Type.Literal('time_range'),
-  from: Type.String({ minLength: 1, maxLength: 128 }),
-  to: Type.String({ minLength: 1, maxLength: 128 }),
+function stringEnum<const T extends readonly [string, ...string[]]>(
+  values: T,
+  options?: { description?: string },
+) {
+  return Type.Unsafe<T[number]>({
+    type: 'string',
+    enum: [...values],
+    ...(options?.description ? { description: options.description } : {}),
+  });
+}
+
+const ALL_SELECTOR_TYPES = ['relative_period', 'time_range', 'last_n_matches', 'result_set'] as const;
+const SEARCH_SELECTOR_TYPES = ['relative_period', 'time_range'] as const;
+type SelectorKind = (typeof ALL_SELECTOR_TYPES)[number];
+
+// Keep tool selector schemas flat (no JSON Schema anyOf/oneOf unions) so providers that flatten unions
+// (such as Gemini tool-schema translators) preserve every selector kind and enum value.
+const Selector = Type.Object({
+  type: stringEnum(ALL_SELECTOR_TYPES, {
+    description: 'Selector kind: relative_period (value), time_range (from/to), last_n_matches (count), or result_set (resultSetId).',
+  }),
+  value: Type.Optional(Type.String({
+    minLength: 1,
+    maxLength: 128,
+    description: 'Required when type=relative_period (e.g. today, yesterday, day_before_yesterday); do not calculate timestamps here.',
+  })),
+  label: Type.Optional(Type.String({ maxLength: 128 })),
+  from: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: 'Required when type=time_range.' })),
+  to: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: 'Required when type=time_range.' })),
+  timezone: Type.Optional(Type.String({ maxLength: 128 })),
+  businessDayStart: Type.Optional(Type.String({ pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$' })),
+  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Required when type=last_n_matches.' })),
+  offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000 })),
+  resultSetId: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: 'Required when type=result_set.' })),
+}, { additionalProperties: false });
+
+const SearchSelector = Type.Object({
+  type: stringEnum(SEARCH_SELECTOR_TYPES, {
+    description: 'Selector kind: relative_period (value) or time_range (from/to).',
+  }),
+  value: Type.Optional(Type.String({
+    minLength: 1,
+    maxLength: 128,
+    description: 'Required when type=relative_period (e.g. today, yesterday, day_before_yesterday); do not calculate timestamps here.',
+  })),
+  label: Type.Optional(Type.String({ maxLength: 128 })),
+  from: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: 'Required when type=time_range.' })),
+  to: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: 'Required when type=time_range.' })),
   timezone: Type.Optional(Type.String({ maxLength: 128 })),
   businessDayStart: Type.Optional(Type.String({ pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$' })),
 }, { additionalProperties: false });
-const RelativePeriodSelector = Type.Object({
-  type: Type.Literal('relative_period'),
-  value: Type.String({ minLength: 1, maxLength: 128, description: 'Semantic period such as today, yesterday, day_before_yesterday, or a user-specified relative period; do not calculate timestamps here.' }),
-  label: Type.Optional(Type.String({ maxLength: 128 })),
-}, { additionalProperties: false });
-const LastMatchesSelector = Type.Object({
-  type: Type.Literal('last_n_matches'),
-  count: Type.Integer({ minimum: 1, maximum: 100 }),
-  offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000 })),
-}, { additionalProperties: false });
-const ResultSetSelector = Type.Object({
-  type: Type.Literal('result_set'),
-  resultSetId: Type.String({ minLength: 1, maxLength: 256 }),
-}, { additionalProperties: false });
-const Selector = Type.Union([TimeRangeSelector, RelativePeriodSelector, LastMatchesSelector, ResultSetSelector]);
-const SearchSelector = Type.Union([TimeRangeSelector, RelativePeriodSelector]);
-const TeamDamageSource = Type.Union([
-  Type.Literal('MELEE'), Type.Literal('GUN'), Type.Literal('EXPLOSIVE'), Type.Literal('VEHICLE'),
-]);
-const TeamDamageMeleeKind = Type.Union([
-  Type.Literal('KICK'), Type.Literal('PUNCH'), Type.Literal('OTHER'),
-]);
 
-const Metrics = Type.Union([
-  Type.Literal('matches'), Type.Literal('kills'), Type.Literal('assists'), Type.Literal('damage'),
-  Type.Literal('avg_damage'), Type.Literal('kd'), Type.Literal('deaths'), Type.Literal('wins'),
-  Type.Literal('top10'), Type.Literal('rank'), Type.Literal('dbnos'), Type.Literal('revives'),
-  Type.Literal('headshot_kills'), Type.Literal('survival_time'), Type.Literal('longest_kill'),
-  Type.Literal('performance_score'), Type.Literal('chicken_index'),
+const TeamDamageSource = stringEnum(['MELEE', 'GUN', 'EXPLOSIVE', 'VEHICLE']);
+const TeamDamageMeleeKind = stringEnum(['KICK', 'PUNCH', 'OTHER']);
+
+const Metrics = stringEnum([
+  'matches', 'kills', 'assists', 'damage',
+  'avg_damage', 'kd', 'deaths', 'wins',
+  'top10', 'rank', 'dbnos', 'revives',
+  'headshot_kills', 'survival_time', 'longest_kill',
+  'performance_score', 'chicken_index',
 ]);
-const GroupBySchema = Type.Union([
-  Type.Literal('player'), Type.Literal('match'), Type.Literal('day'), Type.Literal('map'),
-  Type.Literal('mode'), Type.Literal('team'),
-]);
+const GroupBySchema = stringEnum(['player', 'match', 'day', 'map', 'mode', 'team']);
 const OrderBy = Type.Object({
   metric: Metrics,
-  direction: Type.Union([Type.Literal('asc'), Type.Literal('desc')]),
+  direction: stringEnum(['asc', 'desc']),
 }, { additionalProperties: false });
 
 const ToolOutputStatus = Type.Union([
@@ -217,10 +239,7 @@ const QueryStatsParameters = Type.Object({
   })),
   selector: Type.Optional(Selector),
   metrics: Type.Array(Metrics, { minItems: 1, maxItems: 16 }),
-  operation: Type.Optional(Type.Union([
-    Type.Literal('report'), Type.Literal('detail'), Type.Literal('rank'), Type.Literal('strongest'),
-    Type.Literal('weakest'), Type.Literal('trend'), Type.Literal('list'),
-  ])),
+  operation: Type.Optional(stringEnum(['report', 'detail', 'rank', 'strongest', 'weakest', 'trend', 'list'])),
   groupBy: Type.Optional(GroupBySchema),
   orderBy: Type.Optional(OrderBy),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
@@ -234,7 +253,7 @@ const CompareParameters = Type.Object({
     selector: Selector,
   }, { additionalProperties: false }), { minItems: 2, maxItems: 2 }),
   metrics: Type.Array(Metrics, { minItems: 1, maxItems: 16 }),
-  groupBy: Type.Optional(Type.Union([Type.Literal('player'), Type.Literal('day'), Type.Literal('map'), Type.Literal('mode'), Type.Literal('team')])),
+  groupBy: Type.Optional(stringEnum(['player', 'day', 'map', 'mode', 'team'])),
   orderBy: Type.Optional(OrderBy),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
   refresh: Type.Optional(Type.Boolean({ description: 'Default is true: refresh both compared segments before reading persistent cached facts; never use prior conversation text as data.' })),
@@ -253,7 +272,7 @@ const SearchMatchesParameters = Type.Object({
   timezone: Type.Optional(Type.String({ maxLength: 128 })),
   gameMode: Type.Optional(Type.String({ maxLength: 64 })),
   mapName: Type.Optional(Type.String({ maxLength: 128 })),
-  sort: Type.Optional(Type.Union([Type.Literal('asc'), Type.Literal('desc')], { description: 'asc for period reviews; desc for recentN.' })),
+  sort: Type.Optional(stringEnum(['asc', 'desc'], { description: 'asc for period reviews; desc for recentN.' })),
   page: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
   pageSize: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: 'Results per page (50 for full period review).' })),
   recentN: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Latest-match lookup only; omit for period review.' })),
@@ -575,6 +594,123 @@ function contextSessionId(input: { sessionId?: string }, toolContext: OpenClawPl
   return openClawConversationAdapter.adapt(toolContext, input.sessionId).sessionId;
 }
 
+function argumentError(toolName: string, code: string, reason: string): ToolEnvelope {
+  const now = new Date().toISOString();
+  return {
+    status: 'error',
+    data: {},
+    coverage: {
+      status: 'OK',
+      complete: false,
+      coverageStart: null,
+      coverageEnd: null,
+      checkedAt: now,
+      failedMatchIds: [],
+      sourceUnavailable: false,
+      freshness: 'unknown',
+    },
+    asOf: now,
+    metricVersion: 'pubg-metrics-v1',
+    queryResolved: { tool: toolName },
+    evidenceRefs: { matchIds: [], playerIds: [], fields: [], calculation: 'pubg_plugin_validation' },
+    error: { code, retryable: true, reason },
+  };
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function validateSelector(
+  toolName: string,
+  raw: unknown,
+  allowedTypes: readonly SelectorKind[],
+): { selector: ToolSelectorInput } | { error: ToolEnvelope } {
+  const candidate = record(raw);
+  const type = typeof candidate?.type === 'string' ? candidate.type : undefined;
+  if (!candidate || !type || !(allowedTypes as readonly string[]).includes(type)) {
+    return {
+      error: argumentError(
+        toolName,
+        'invalid_selector',
+        `selector.type must be one of ${allowedTypes.join(', ')}`,
+      ),
+    };
+  }
+  if (type === 'relative_period') {
+    const value = nonEmptyString(candidate.value);
+    if (!value) {
+      return {
+        error: argumentError(
+          toolName,
+          'invalid_selector',
+          'selector with type="relative_period" requires a non-empty value (e.g. "today" or "yesterday")',
+        ),
+      };
+    }
+    const label = nonEmptyString(candidate.label);
+    return { selector: { type: 'relative_period', value, ...(label ? { label } : {}) } };
+  }
+  if (type === 'time_range') {
+    const from = nonEmptyString(candidate.from);
+    const to = nonEmptyString(candidate.to);
+    if (!from || !to) {
+      return {
+        error: argumentError(
+          toolName,
+          'invalid_selector',
+          'selector with type="time_range" requires non-empty from and to',
+        ),
+      };
+    }
+    const timezone = nonEmptyString(candidate.timezone);
+    const businessDayStart = nonEmptyString(candidate.businessDayStart);
+    return {
+      selector: {
+        type: 'time_range',
+        from,
+        to,
+        ...(timezone ? { timezone } : {}),
+        ...(businessDayStart ? { businessDayStart } : {}),
+      },
+    };
+  }
+  if (type === 'last_n_matches') {
+    const count = candidate.count;
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 100) {
+      return {
+        error: argumentError(
+          toolName,
+          'invalid_selector',
+          'selector with type="last_n_matches" requires an integer count in 1..100',
+        ),
+      };
+    }
+    const offset = candidate.offset;
+    if (offset !== undefined && (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > 1000)) {
+      return {
+        error: argumentError(
+          toolName,
+          'invalid_selector',
+          'selector with type="last_n_matches" requires an integer offset in 0..1000',
+        ),
+      };
+    }
+    return { selector: { type: 'last_n_matches', count, ...(offset !== undefined ? { offset } : {}) } };
+  }
+  const resultSetId = nonEmptyString(candidate.resultSetId);
+  if (!resultSetId) {
+    return {
+      error: argumentError(
+        toolName,
+        'invalid_selector',
+        'selector with type="result_set" requires a non-empty resultSetId',
+      ),
+    };
+  }
+  return { selector: { type: 'result_set', resultSetId } };
+}
+
 function runtimeError(error: unknown): ToolEnvelope {
   const apiError = error instanceof PubgApiError;
   const errorDetails = apiError
@@ -829,6 +965,9 @@ const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats
 
 export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender): ReturnType<typeof jsonResult> {
   const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share) as Record<string, unknown>;
+  if (envelope.error?.code === 'invalid_selector') {
+    shared.replyGuide = `工具参数缺少或无效（${envelope.error.reason}）：请修正参数后立即重新调用工具（例如今日/昨日传 selector: { type: "relative_period", value: "today" }），不要把参数错误说成官方数据源故障。`;
+  }
   const displayText = compactTeamDamageDisplayText(shared, envelope);
   if (displayText === undefined) {
     if (SLIM_PUBG_DISPLAY_TOOLS.has(name) && typeof shared.displayText === 'string' && shared.displayText.trim()) {
@@ -840,6 +979,7 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
         metricVersion: shared.metricVersion,
         ...(shared.coverage !== undefined ? { coverage: shared.coverage } : {}),
         ...(shared.presentation !== undefined ? { presentation: shared.presentation } : {}),
+        ...(shared.error !== undefined ? { error: shared.error } : {}),
       };
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(modelPayload, null, 2) }],
@@ -1002,7 +1142,15 @@ const entry = defineToolPlugin({
         config,
         toolContext,
         true,
-        (service, input, sessionId) => service.searchMatches({ ...(input as SearchMatchesParameters), sessionId } as SearchMatchesInput),
+        async (service, input, sessionId) => {
+          const params = input as SearchMatchesParameters;
+          if (params.selector !== undefined) {
+            const validated = validateSelector('pubg_search_matches', params.selector, SEARCH_SELECTOR_TYPES);
+            if ('error' in validated) return validated.error;
+            return service.searchMatches({ ...params, selector: validated.selector, sessionId } as SearchMatchesInput);
+          }
+          return service.searchMatches({ ...params, sessionId } as SearchMatchesInput);
+        },
       ),
     }),
     tool({
@@ -1018,13 +1166,25 @@ const entry = defineToolPlugin({
         true,
         async (service, input, sessionId, signal) => {
           const { selector, recentMatches } = input as QueryStatsParameters;
+          let rawSelector: unknown;
+          try {
+            rawSelector = statsSelector(selector, recentMatches);
+          } catch {
+            return argumentError(
+              'pubg_query_stats',
+              'invalid_selector',
+              'pubg_query_stats requires either selector (e.g. { type: "relative_period", value: "today" }) or recentMatches (1..100)',
+            );
+          }
+          const validated = validateSelector('pubg_query_stats', rawSelector, ALL_SELECTOR_TYPES);
+          if ('error' in validated) return validated.error;
           const timezone = configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai';
           const businessDayStart = configString(config, 'businessDayStart', 'PUBG_BUSINESS_DAY_START') ?? '06:00';
           const envelope = await service.queryStats({
             ...omitRecentMatches(input as QueryStatsParameters),
             sessionId,
             selector: selectorInput(normalizeDateOnlyStatsSelector(
-              statsSelector(selector, recentMatches),
+              validated.selector,
               timezone,
               businessDayStart,
             )),
@@ -1049,13 +1209,22 @@ const entry = defineToolPlugin({
         config,
         toolContext,
         true,
-        (service, input, sessionId, signal) => service.compareStats({
-          ...(input as CompareParameters),
-          sessionId,
-          segments: (input as CompareParameters).segments.map((segment) => ({ ...segment, selector: selectorInput(segment.selector) })),
-          metrics: (input as CompareParameters).metrics as Metric[],
-          ...(signal ? { signal } : {}),
-        } as CompareToolInput),
+        async (service, input, sessionId, signal) => {
+          const params = input as CompareParameters;
+          const segments: Array<{ label: string; selector: ToolSelectorInput }> = [];
+          for (const segment of params.segments) {
+            const validated = validateSelector('pubg_compare_stats', segment.selector, ALL_SELECTOR_TYPES);
+            if ('error' in validated) return validated.error;
+            segments.push({ label: segment.label, selector: validated.selector });
+          }
+          return service.compareStats({
+            ...params,
+            sessionId,
+            segments,
+            metrics: params.metrics as Metric[],
+            ...(signal ? { signal } : {}),
+          } as CompareToolInput);
+        },
       ),
     }),
     tool({
@@ -1111,7 +1280,17 @@ const entry = defineToolPlugin({
         config,
         toolContext,
         false,
-        (service, input, sessionId, signal) => service.queryTeamDamage({ ...(input as TeamDamageParameters), sessionId, ...(signal ? { signal } : {}) } as TeamDamageQueryInput),
+        async (service, input, sessionId, signal) => {
+          const params = input as TeamDamageParameters;
+          const validated = validateSelector('pubg_query_team_damage', params.selector, SEARCH_SELECTOR_TYPES);
+          if ('error' in validated) return validated.error;
+          return service.queryTeamDamage({
+            ...params,
+            selector: validated.selector,
+            sessionId,
+            ...(signal ? { signal } : {}),
+          } as TeamDamageQueryInput);
+        },
       ),
     }),
     tool({
