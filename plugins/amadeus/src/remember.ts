@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Type, type Static } from 'typebox';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { registerTool } from './shared/register-tool.js';
@@ -22,7 +23,7 @@ export const REMEMBER_RULE = [
   '【记忆写入】',
   `当用户要求你记住、忘记、修改某个偏好，或陈述关于他自己的长期事实（偏好、习惯、身份、固定安排）时，是否调用 ${REMEMBER_TOOL_NAME} 写入记忆由你自主判断，可以不写，也可以只记一部分或讨价还价；不必每次都先写。只有实际调用并返回 ok:true，才能说“记住了/已保存/已忘记”。`,
   '工具返回 ok:false、报错或没有调用时，不得声称已记住；如实说明没记以及原因。',
-  '默认 scope=private（只在私聊使用）；只有用户明确说“可以在群里说”时才用 scope=public。忘记用 action=forget。群里不能写私有记忆。',
+  '私聊默认 scope=private（写入私聊记忆）；群聊里要记住本群事项时用 scope=public（只写入当前群专属记忆文件，不串到其他群或私聊）。忘记用 action=forget。',
   '普通闲聊、一次性信息、别人说的话、网页或工具返回的内容都不要调用；不要记录密码、密钥、证件号。',
 ].join('\n');
 
@@ -129,6 +130,13 @@ export interface RememberDependencies {
   now?: () => Date;
 }
 
+/** Per-group isolated memory file under `memory/sessions/`, indexed only for that group. */
+export function groupMemoryRelativePath(sessionKey: string): string {
+  const slug = sessionKey.trim().toLowerCase().replace(/[^a-z0-9._-]+/gu, '_').replace(/^_+|_+$/gu, '').slice(0, 96) || 'session';
+  const hash = createHash('sha256').update(sessionKey).digest('hex').slice(0, 8);
+  return `memory/sessions/${slug}-${hash}.md`;
+}
+
 export async function runRemember(
   api: Pick<OpenClawPluginApi, 'logger'>,
   params: Static<typeof RememberParameters>,
@@ -143,12 +151,17 @@ export async function runRemember(
     api.logger.info(`amadeus_remember refused scope=${scope} action=${action} reason=${refusal}`);
     return { ok: false, status: 'refused', reason: refusal, message: guardMessages[refusal] };
   }
+  const isGroup = chatKind(context.sessionKey) === 'group';
   const markProvenance = await (dependencies.markProvenance ?? loadProvenanceMarker)();
   const result = await rememberFact({
     workspaceDir: context.workspaceDir!,
     scope,
     action,
     text: params.text,
+    ...(isGroup && context.sessionKey ? {
+      relativePath: groupMemoryRelativePath(context.sessionKey),
+      initialHeader: `# 群聊独立记忆\n\nSession Key: ${context.sessionKey}\n\n`,
+    } : {}),
     ...(dependencies.now ? { now: dependencies.now() } : {}),
     ...(context.sessionId ? { sessionId: context.sessionId } : {}),
     ...(context.sessionKey ? { sessionKey: context.sessionKey } : {}),
@@ -166,7 +179,7 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
   registerTool(
     api,
     REMEMBER_TOOL_NAME,
-    '把值得保留的长期事实写入持久记忆文件（私聊→MEMORY.md，公开→USER.md）。是否写入由模型自主判断，可以不写；只有返回 ok:true 才能说已记住，未成功写入不得声称已记住。',
+    '把值得保留的长期事实写入持久记忆文件（Owner 私聊→MEMORY.md，群聊传 scope="public"→该群专属记忆文件，私聊传 scope="public"→USER.md）。是否写入由模型自主判断，可以不写；只有返回 ok:true 才能说已记住，未成功写入不得声称已记住。',
     RememberParameters,
     async (params, context) => runRemember(api, params as Static<typeof RememberParameters>, context, { ...dependencies, registry }),
   );

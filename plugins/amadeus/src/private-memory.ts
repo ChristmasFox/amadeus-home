@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { cachedOwnerDigits, isOwnerDirectSession, ownerDigits, workspaceCandidates } from './dm-digest.js';
-import { chatKind } from './remember.js';
+import { chatKind, groupMemoryRelativePath } from './remember.js';
 
 /**
  * Owner private memory stays in the owner's own direct session.
@@ -93,8 +93,17 @@ export interface Redaction {
   removed: number;
 }
 
+function sessionFileHidden(reference: string, callerKey: unknown): boolean | undefined {
+  const normalized = reference.replaceAll('\\', '/').replace(/^\.\//u, '').trim();
+  if (!normalized.startsWith('memory/sessions/')) return undefined;
+  if (typeof callerKey !== 'string' || chatKind(callerKey) !== 'group') return true;
+  return groupMemoryRelativePath(callerKey) !== normalized;
+}
+
 function referenceHidden(reference: string, pathIsPrivate: (path: string) => boolean, callerKey: unknown, owner: string | undefined): boolean {
   if (reference.includes(':direct:')) return privateSessionTargetHidden(callerKey, reference, owner);
+  const perSession = sessionFileHidden(reference, callerKey);
+  if (perSession !== undefined) return perSession;
   return pathIsPrivate(reference);
 }
 
@@ -228,7 +237,7 @@ export function registerPrivateMemoryGuard(api: OpenClawPluginApi, dependencies:
     const toolName = event.toolName;
     if (toolName === 'memory_get') {
       const path = memoryPath(event.params);
-      if (path && classify(path)) return { block: true, blockReason: 'private memory is not available in this session' };
+      if (path && referenceHidden(path, classify, context.sessionKey, digits)) return { block: true, blockReason: 'private memory is not available in this session' };
     }
     if ((PRIVATE_SESSION_TOOLS as readonly string[]).includes(toolName) && privateSessionTargetHidden(context.sessionKey, targetSessionKey(event.params), digits)) {
       return { block: true, blockReason: 'private session history is not available in this session' };
