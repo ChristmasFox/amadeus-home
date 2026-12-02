@@ -68,13 +68,57 @@ const IdentityConfirmCandidateParameters = Type.Object({
   candidateId: Type.String({ minLength: 1, maxLength: 128 }),
 }, { additionalProperties: false });
 
+function compactPerson(person: unknown): unknown {
+  if (!person || typeof person !== 'object') return person;
+  const p = person as Record<string, unknown>;
+  const aliases = Array.isArray(p.aliases)
+    ? p.aliases.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const a = item as Record<string, unknown>;
+        const name = typeof a.alias === 'string' ? a.alias : '';
+        const scope = typeof a.scope === 'string' && a.scope !== 'global' ? a.scope : '';
+        return scope ? `${name} (${scope})` : name;
+      }).filter(Boolean)
+    : undefined;
+  const externalAccounts = Array.isArray(p.externalAccounts)
+    ? p.externalAccounts.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const e = item as Record<string, unknown>;
+        return { provider: e.provider, externalId: e.externalId, ...(e.displayName ? { displayName: e.displayName } : {}) };
+      })
+    : undefined;
+  const channelIdentities = Array.isArray(p.channelIdentities)
+    ? p.channelIdentities.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const c = item as Record<string, unknown>;
+        return { channel: c.channel, ...(c.accountId ? { accountId: c.accountId } : {}), externalId: c.externalId };
+      })
+    : undefined;
+  return {
+    personId: p.personId,
+    displayName: p.displayName,
+    ...(aliases ? { aliases } : {}),
+    ...(externalAccounts?.length ? { externalAccounts } : {}),
+    ...(channelIdentities?.length ? { channelIdentities } : {}),
+  };
+}
+
+function compactIdentityResolveResult(result: unknown): unknown {
+  if (!result || typeof result !== 'object') return result;
+  const r = result as Record<string, unknown>;
+  return {
+    ...r,
+    ...(r.person ? { person: compactPerson(r.person) } : {}),
+  };
+}
+
 export function registerIdentity(api: OpenClawPluginApi): void {
   registerGroupRoster(api);
   registerThinkingLevel(api);
   registerToolBudget(api);
   registerMemoryCorpus(api);
   registerMemoryRecallRule(api);
-  registerTool(api, 'identity_resolve', 'MANDATORY FIRST ROUTE for identity questions (except PUBG queries, where pubg_* tools accept personAliases or omit subject for self directly without calling identity_resolve first): before any memory_search or memory_get, call this once for every named alias with reference=alias and alias=X, and for 我/我的/本人 with reference=self. Never use USER.md to answer 我是谁, never substitute Arthur/owner for an unbound sender, and never treat a tool failure as not_found. Scoped facts stay in the current direct or group session; never widen recall across conversations, and missing scope means unavailable. Only when an alias is not_found and the question is about past conversation may you call same-session sessions_search then sessions_history; retrieval failure is unknown, not absence. Resolve a canonical Person from trusted sender metadata, a preloaded/confirmed alias, or a person id. Alias resolution checks group aliases before global presets. This tool never treats a channel display name, phone number, or JID as a PUBG account.', IdentityResolveParameters, async (params, context) => identityResolve(configFor(api), params as Static<typeof IdentityResolveParameters> as IdentityResolveInput, context));
+  registerTool(api, 'identity_resolve', 'MANDATORY FIRST ROUTE for identity questions (except PUBG queries, where pubg_* tools accept personAliases or omit subject for self directly without calling identity_resolve first): before any memory_search or memory_get, call this once for every named alias with reference=alias and alias=X, and for 我/我的/本人 with reference=self. Never use USER.md to answer 我是谁, never substitute Arthur/owner for an unbound sender, and never treat a tool failure as not_found. Scoped facts stay in the current direct or group session; never widen recall across conversations, and missing scope means unavailable. Only when an alias is not_found and the question is about past conversation may you call same-session sessions_search then sessions_history; retrieval failure is unknown, not absence. Resolve a canonical Person from trusted sender metadata, a preloaded/confirmed alias, or a person id. Alias resolution checks group aliases before global presets. This tool never treats a channel display name, phone number, or JID as a PUBG account.', IdentityResolveParameters, async (params, context) => compactIdentityResolveResult(await identityResolve(configFor(api), params as Static<typeof IdentityResolveParameters> as IdentityResolveInput, context)));
   registerTool(api, 'identity_get_person', 'Read one canonical Person, including confirmed aliases, channel bindings, and provider-neutral external accounts.', IdentityGetPersonParameters, async (params) => identityGetPerson(configFor(api), params as Static<typeof IdentityGetPersonParameters> as IdentityGetPersonInput));
   registerTool(api, 'identity_bind_channel', 'Owner-confirm a trusted current sender, mention, or replied sender as a canonical Person. Channel identity comes only from OpenClaw metadata, never from tool text.', IdentityBindChannelParameters, async (params, context) => identityBindChannel(configFor(api), params as Static<typeof IdentityBindChannelParameters> as IdentityBindChannelInput, context));
   registerTool(api, 'identity_add_alias', 'Add a confirmed alias or a group-scoped observed alias candidate. Observed candidates never become reliable without confirmation.', IdentityAddAliasParameters, async (params, context) => identityAddAlias(configFor(api), params as Static<typeof IdentityAddAliasParameters> as IdentityAddAliasInput, context));
