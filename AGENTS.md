@@ -62,12 +62,12 @@ from text. This bootstrap applies to Codex and other repository-aware agents.
 
 ## Codex 工作树与任务分发
 
-日常协同开发主要发生在 **Lab** 这条线。`~/amadeus-home` 只保留 **`main`**，供人工查看与 Lab 自动发布对照；**禁止** Codex 在主树里直接改代码。Codex 是唯一的编码代理。
+日常协同开发主要发生在 **Lab** 这条线。`~/future-gadget-lab/amadeus-home` 只保留 **`main`**，供人工查看与 Lab 自动发布对照；**禁止** Codex 在主树里直接改代码。Codex 是唯一的编码代理。
 
 | 工作树 | 分支约定 | 谁用 |
 | --- | --- | --- |
-| `~/amadeus-home` | 只跟踪 `main` | 人 / M204 Manager；不做功能开发 |
-| `~/amadeus-home-codex` | 默认 `codex/active`；功能分支 `codex/<topic>` | Codex（zellij `codex` / Codex CLI） |
+| `~/future-gadget-lab/amadeus-home` | 只跟踪 `main` | 人 / M204 Manager；不做功能开发 |
+| Orca 按任务选择的独立工作树 | 独立功能分支 | Codex；不在主树开发 |
 | Lab release-worktree | detached，由 LaunchAgent 管理 | `com.amadeus.lab-auto-release` 专用，勿手改 |
 
 ### 任务分发
@@ -76,7 +76,7 @@ from text. This bootstrap applies to Codex and other repository-aware agents.
 - 编码任务交给 Codex。
 - `packages/pubg-domain`、`packages/presentation` 等共享包同一时间只在一条功能线上改。
 - 完成后：路径无冲突的小改可 rebase/merge 进 `main` 并 push（仍遵守上方 solo-development 规则）；有冲突或共享包改动先经 Manager 协调再合入。合入 `main` 且命中 Lab 路径前缀后，现有 Lab 自动发布继续生效。
-- 新会话启动目录必须是对应 worktree，**不要** `cd ~/amadeus-home` 开干。
+- 新会话启动目录必须是对应 worktree，**不要** `cd ~/future-gadget-lab/amadeus-home` 开干。
 
 ### 硬规矩
 
