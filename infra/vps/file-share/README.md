@@ -1,7 +1,7 @@
 # Temporary file shares
 
 This small service creates read-only, high-entropy bearer links through the existing
-`file.nyannyan.top` Caddy HTTPS site. It adds no listener, public port, database,
+`share.nyannyan.top` Caddy HTTPS site. It adds no listener, public port, database,
 container or web UI. Caddy's default access log remains off so bearer tokens do
 not land in request logs.
 
@@ -15,7 +15,7 @@ infra/vps/file-share/install.sh --apply
 ```
 
 The apply path installs `/usr/local/libexec/amadeus-file-share.py`, enables the
-15-minute cleanup timer and configures the dedicated `file.nyannyan.top`
+15-minute cleanup timer and configures the dedicated `share.nyannyan.top`
 Caddy site after validating the full config. Files live
 in `/var/lib/caddy/file-share/<token>/<filename>`; expiration metadata and upload
 staging live under `/var/lib/amadeus-file-share/`. Caddy can read published files;
