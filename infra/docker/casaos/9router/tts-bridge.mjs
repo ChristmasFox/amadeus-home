@@ -193,7 +193,9 @@ export function buildCloudRequest({ text, voiceId, format, emotion = 'default' }
   if (!(emotion in directions)) throw new Error('invalid_style');
   const input = emotion === 'angry'
     ? text.replace(/\[(?:angry|shouting|shout|screaming|scream|flustered shout)\]/giu, '[tsundere, slightly flustered and indignant, conversational volume]').replace(/\[tsk\]/giu, '').trim()
-    : text.trim();
+    : emotion === 'embarrassed'
+      ? text.replace(/\[(?:shouting|shout|screaming|scream|flustered shout)\]/giu, '[flustered, indignant, conversational volume]').trim()
+      : text.trim();
   const direction = directions[emotion];
   return { model: `${CLOUD_MODEL}/${voiceId}`, input: direction && !/^\s*\[[^\]\r\n]+\]/u.test(input) ? `[${direction}] ${input}` : input, response_format: format };
 }

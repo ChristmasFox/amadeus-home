@@ -45,6 +45,10 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(fish_emotion.prepare('[angry] 違う！[tsk]', 'angry'), ('[shy] 違う！', ['shy']))
         self.assertEqual(fish_emotion.prepare('[tsk] 違う！', 'default'), ('[tsk] 違う！', ['tsk']))
 
+    def test_embarrassed_shouting_is_shy_without_affecting_other_emotions(self):
+        self.assertEqual(fish_emotion.prepare('[shouting] バカ岡部！', 'embarrassed'), ('[shy] バカ岡部！', ['shy']))
+        self.assertEqual(fish_emotion.prepare('[shouting] やった！', 'default'), ('[shouting] やった！', ['shouting']))
+
     def test_tag_only_or_unknown_style_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'invalid_input'):
             fish_emotion.prepare('[sigh]', 'default')
