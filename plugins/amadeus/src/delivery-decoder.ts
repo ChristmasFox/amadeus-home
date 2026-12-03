@@ -224,10 +224,19 @@ export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentR
     const text = part.kind === 'text' ? part.text : part.kind === 'voice' ? part.speechText : undefined;
     if (isControlSentinel(text)) return { envelope: createSilentDelivery(context), status: 'silent' };
   }
+  // Accept common expressive aliases without widening the typed emotion contract.
+  // Preserve the acting cue for Fish; `delight` is also supported by local S2.
+  const emotionAliases: Record<string, string> = { delighted: 'delight', happy: 'delight', excited: 'excited' };
+  const parts = wire.parts.map((part: Record<string, unknown>) => {
+    const cue = part.kind === 'voice' && typeof part.emotion === 'string' && Object.hasOwn(emotionAliases, part.emotion) ? emotionAliases[part.emotion] : undefined;
+    if (!cue || typeof part.speechText !== 'string' || part.clipId !== undefined) return part;
+    const speechText = /^\s*\[[^\]\r\n]+\]/u.test(part.speechText) ? part.speechText : `[${cue}] ${part.speechText}`;
+    return { ...part, speechText, emotion: 'default' };
+  });
   try {
     const envelope = createDeliveryEnvelope({
       ...context, deliveryId: context.deliveryId ?? `${context.runId}:delivery`,
-      silent: wire.silent, parts: wire.parts as DeliveryPart[],
+      silent: wire.silent, parts: parts as DeliveryPart[],
       source: wire.silent ? 'system_silent' : context.origin === 'inbound_voice' ? 'inbound_voice_policy' : 'agent_structured_output',
     });
     if (context.origin === 'inbound_voice' && !envelope.silent && !envelope.parts.some((part) => part.kind === 'voice')) return fail();
