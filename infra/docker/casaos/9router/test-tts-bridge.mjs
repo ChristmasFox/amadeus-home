@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createTtsServer, CLOUD_MODELS, LOCAL_PROVIDER } from './tts-bridge.mjs';
+import { createTtsServer, buildCloudRequest, CLOUD_MODELS, LOCAL_PROVIDER } from './tts-bridge.mjs';
 
 const key = 'k'.repeat(40), voice = 'a'.repeat(32);
+assert.equal(buildCloudRequest({ text: 'ティーナって言うな。', voiceId: voice, format: 'mp3', emotion: 'angry' }).input, '[firm but controlled, natural volume] ティーナって言うな。');
+assert.equal(buildCloudRequest({ text: '[shouting] それは違う！', voiceId: voice, format: 'mp3', emotion: 'angry' }).input, '[shouting] それは違う！');
 const audio = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(100)]);
 const requests = [];
 let cloudStatus = 200;
