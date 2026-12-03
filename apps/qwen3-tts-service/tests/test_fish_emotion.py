@@ -22,7 +22,7 @@ class PrepareTest(unittest.TestCase):
             self.assertIn(fish_emotion.EMOTION_TAGS[name], fish_emotion.ALLOWED_INLINE)
 
     def test_emotion_becomes_a_leading_tag(self):
-        self.assertEqual(fish_emotion.prepare('いい加減にして', 'angry'), ('[angry] いい加減にして', ['angry']))
+        self.assertEqual(fish_emotion.prepare('いい加減にして', 'angry'), ('[shy] いい加減にして', ['shy']))
         self.assertEqual(fish_emotion.prepare('そう', 'default'), ('そう', []))
 
     def test_inline_tags_are_allowlisted_deduplicated_and_capped(self):
@@ -39,7 +39,11 @@ class PrepareTest(unittest.TestCase):
 
     def test_model_tag_matching_the_emotion_is_not_doubled(self):
         text, tags = fish_emotion.prepare('[angry] 来なさい', 'angry')
-        self.assertEqual((text, tags), ('[angry] 来なさい', ['angry']))
+        self.assertEqual((text, tags), ('[shy] 来なさい', ['shy']))
+
+    def test_angry_delivery_removes_tongue_click_without_changing_other_styles(self):
+        self.assertEqual(fish_emotion.prepare('[angry] 違う！[tsk]', 'angry'), ('[shy] 違う！', ['shy']))
+        self.assertEqual(fish_emotion.prepare('[tsk] 違う！', 'default'), ('[tsk] 違う！', ['tsk']))
 
     def test_tag_only_or_unknown_style_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'invalid_input'):

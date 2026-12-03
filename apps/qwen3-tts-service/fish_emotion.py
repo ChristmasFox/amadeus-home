@@ -10,7 +10,7 @@ EMOTION_TAGS: dict[str, str] = {
     "default": "",
     "irritated": "irritated tone",
     "embarrassed": "shy",
-    "angry": "angry",
+    "angry": "shy",
     "sarcastic": "sarcastic tone",
     "soft": "low voice",
     "sad": "sad",
@@ -54,6 +54,9 @@ def prepare(text: str, emotion: str) -> tuple[str, list[str]]:
     """Return the text to synthesize and the tags that took effect (emotion tag first)."""
     if emotion not in EMOTION_TAGS:
         raise ValueError("unsupported_style")
+    if emotion == "angry":
+        text = re.sub(r"\[(?:angry|shouting|shout|screaming|scream|flustered shout)\]", "[shy]", text, flags=re.IGNORECASE)
+        text = re.sub(r"\[tsk\]", "", text, flags=re.IGNORECASE)
     body, inline = sanitize(text)
     prefix = EMOTION_TAGS[emotion]
     tags = list(inline)
