@@ -16,7 +16,10 @@ test('a balanced malformed group envelope gets one repair attempt, while valid a
   assert.equal(isDegenerateRun('invalid-group'), false);
   assert.equal(decideFinalize({ ...event, runId: 'valid-group', lastAssistantMessage: '{"version":2,"silent":false,"parts":[{"kind":"text","text":"你好"}]}' }, new Map()).action, 'continue');
   assert.equal(decideFinalize({ ...event, runId: 'group-cron', trigger: 'cron' }, new Map()).action, 'continue');
-  assert.equal(decideFinalize({ ...event, runId: 'direct', sessionKey: DM }, new Map()).action, 'continue');
+  const directAttempts = new Map<string, number>();
+  const direct = { ...event, runId: 'direct', sessionKey: DM };
+  assert.equal(decideFinalize(direct, directAttempts).action, 'revise');
+  assert.equal(decideFinalize(direct, directAttempts).action, 'continue');
 });
 
 test('fragments are 1-3 character cut-offs including short JSON stubs; reaction tags and whitespace do not count', () => {
@@ -138,4 +141,23 @@ test('a complete revised answer replaces a cached fragment', async () => {
   decideFinalize({ runId: 'late-revised', sessionKey: DM, lastAssistantMessage: '这', messages: withUsage(0) }, new Map());
   const result = await runs.prepare('late-revised', '这是一条完整回复。');
   assert.match(JSON.stringify(result.parts), /这是一条完整回复/u);
+});
+
+test('private mismatched voice subtitles retry once even when output usage is present', () => {
+  const attempts = new Map<string, number>();
+  const reply = JSON.stringify({ version: 2, silent: false, parts: [
+    { kind: 'voice', speechText: '[soft] こんにちは。', emotion: 'soft' },
+    { kind: 'text', text: '中文：你好。\n\n日本語：さようなら。' },
+  ] });
+  const event = { runId: 'subtitle-mismatch', sessionKey: DM, lastAssistantMessage: reply, messages: withUsage(100) };
+  assert.equal(decideFinalize(event, attempts).action, 'revise');
+  assert.equal(decideFinalize(event, attempts).action, 'continue');
+});
+
+test('private output with trailing prose requests a retry instead of silently discarding it', () => {
+  const reply = '{"version":2,"silent":false,"parts":[{"kind":"text","text":"正文"}]}\n重要补充';
+  const attempts = new Map<string, number>();
+  const event = { runId: 'trailing-prose', sessionKey: DM, lastAssistantMessage: reply, messages: withUsage(100) };
+  assert.equal(decideFinalize(event, attempts).action, 'revise');
+  assert.equal(decideFinalize(event, attempts).action, 'continue');
 });
