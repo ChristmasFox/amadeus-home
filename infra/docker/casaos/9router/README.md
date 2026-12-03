@@ -34,3 +34,6 @@ emotion is used as a default cue when no leading direction is supplied. The
 local S2 fallback accepts its existing supported set of inline tags and may
 omit free-form directions. Voice clip `tuturu-v1` is owner-provided runtime data;
 install it using `scripts/install-lab-voice-clip.sh --apply /absolute/path/to/audio.ogg`.
+
+S3 audio is attenuated by 3 dB after synthesis, including when the source and
+requested formats match. Local S2 fallback and saved voice clips are unchanged.

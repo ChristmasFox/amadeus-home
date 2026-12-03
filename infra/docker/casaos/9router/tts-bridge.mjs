@@ -13,6 +13,7 @@ import { Readable } from 'node:stream';
 
 export const CLOUD_MODELS = Object.freeze(['fish-audio/s3-pro']);
 export const CLOUD_MODEL = CLOUD_MODELS[0];
+export const CLOUD_GAIN_DB = -3;
 
 export const LOCAL_MODEL = 'Fish-Audio-S2-Pro-8bit';
 export const LOCAL_PROVIDER = 'fish-s2-pro-mlx';
@@ -117,10 +118,11 @@ async function fetchWithDeadline(fetchFn, url, options, deadlineAt) {
   } finally { clearTimeout(timer); }
 }
 
-async function convertAudio(audio, inputFormat, outputFormat, deadlineAt, spawnFn = spawn) {
-  if (inputFormat === outputFormat && validAudio(audio, outputFormat)) return audio;
+export async function convertAudio(audio, inputFormat, outputFormat, deadlineAt, spawnFn = spawn, gainDb = 0) {
+  if (inputFormat === outputFormat && gainDb === 0 && validAudio(audio, outputFormat)) return audio;
   if (remainingMs(deadlineAt) <= 0) throw Object.assign(new Error('deadline_exceeded'), { category: 'deadline_exceeded' });
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', inputFormat === 'opus' ? 'ogg' : inputFormat, '-i', 'pipe:0', '-ac', '1'];
+  if (gainDb !== 0) args.push('-af', `volume=${gainDb}dB`);
   if (outputFormat === 'wav') args.push('-ar', '24000', '-f', 'wav', 'pipe:1');
   else if (outputFormat === 'opus') args.push('-ar', '48000', '-c:a', 'libopus', '-b:a', '64k', '-f', 'ogg', 'pipe:1');
   else args.push('-c:a', 'libmp3lame', '-b:a', '96k', '-f', 'mp3', 'pipe:1');
@@ -215,7 +217,7 @@ export function classifyLocalFailure(error) {
   return { fallback: false, result: failure(502, 'provider_unavailable') };
 }
 
-export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, fetchFn = fetch, spawnFn = spawn, cloudTimeoutMs = CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS }) {
+export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, fetchFn = fetch, spawnFn = spawn, cloudTimeoutMs = CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB }) {
   if (!bridgeKey || bridgeKey.length < 32 || !cloudKey || cloudKey.length < 20 || !/^[a-f0-9]{32}$/u.test(cloudVoiceId || '') || !localKey || localKey.length < 32) throw new Error('protected_tts_keys_required');
   validateCloudStyle(style); const endpoint = validCloudEndpoint(cloudUrl); const localEndpoint = new URL(localUrl);
   if (localEndpoint.protocol !== 'http:' || localEndpoint.port !== '18794' || localEndpoint.pathname !== '/v1/audio/speech') throw new Error('invalid_local_tts_endpoint');
@@ -252,7 +254,7 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, localKey, c
         const raw = await readBounded(response.body && typeof response.body.getReader === 'function' ? Readable.fromWeb(response.body) : response.body, MAX_AUDIO, cloudDeadline);
         const detected = detectAudioFormat(raw);
         if (!detected) throw Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' });
-        const audio = await convertAudio(raw, detected, format, cloudDeadline, spawnFn);
+        const audio = await convertAudio(raw, detected, format, cloudDeadline, spawnFn, cloudGainDb);
         sendAudio(audio, format, CLOUD_MODEL, false);
         console.info(JSON.stringify({ run_id: runId, tts_provider: CLOUD_MODEL, provider_ms: Date.now() - cloudStarted, final_status: 'success' }));
         return;
