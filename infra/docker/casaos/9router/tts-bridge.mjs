@@ -189,13 +189,21 @@ function cloudError(status) {
 export function buildCloudRequest({ text, voiceId, format, emotion = 'default' }) {
   if (!/^[a-f0-9]{32}$/u.test(voiceId)) throw new Error('cloud_voice_id_invalid');
   if (!CLOUD_FORMATS.has(format)) throw new Error('unsupported_format');
-  const directions = { default: '', irritated: 'exasperated, expressive natural voice', embarrassed: 'slightly embarrassed, gentle voice', angry: 'tsundere, slightly flustered and indignant, conversational volume', sarcastic: 'dry, witty and expressive', soft: 'gentle', sad: 'sad' };
+  const directions = {
+    default: '',
+    irritated: 'mildly exasperated, brief pause before a restrained retort, conversational volume, no long sigh',
+    embarrassed: 'hesitant start, slightly faster defensive retort, softer short ending, conversational volume, no exaggerated stammer',
+    angry: 'composed, proud, slightly indignant, clear articulation, firm ending, conversational volume, no shouting',
+    sarcastic: 'dry intelligent sarcasm, steady tone, subtle pause before punchline, light contrast stress, no forced laugh',
+    soft: 'slightly slower, softer clear voice, natural pause, earnest, no whisper, no overly sweet tone',
+    sad: 'slightly slower, longer pauses, narrow pitch range, calm restrained sadness, gentle ending, no sobbing',
+  };
   if (!(emotion in directions)) throw new Error('invalid_style');
   const direction = directions[emotion];
   const noShout = (value, replacement) => value.replace(/\[[^\]\r\n]*\b(?:shouting|shout|screaming|scream|yelling|yell|shrieking|shriek)\b[^\]\r\n]*\]/giu, replacement);
   const input = emotion === 'angry'
-    ? noShout(text, '[tsundere, slightly flustered and indignant, conversational volume]')
-      .replace(/\[angry\]/giu, '[tsundere, slightly flustered and indignant, conversational volume]')
+    ? noShout(text, `[${directions.angry}]`)
+      .replace(/\[angry\]/giu, `[${directions.angry}]`)
       .replace(/\[tsk\]/giu, '')
       .trim()
     : emotion === 'embarrassed'
