@@ -124,7 +124,7 @@ MAIN_TREE_SERVICES = ("com.amadeus.pubg-intelligence-lab",)
 
 
 def main_worktree(root: Path) -> Path:
-    """The primary checkout (~/amadeus-home), whichever worktree this script runs from."""
+    """The primary checkout, whichever worktree this script runs from."""
     common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     return Path(common).parent
 

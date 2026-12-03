@@ -69,7 +69,9 @@ PY
 # The protected account policy lives outside Git (docs/PRODUCTION_9ROUTER_POLICY_MIGRATION.md).
 # Prefer this checkout's .local copy, then the primary checkout's, unless the caller set a path.
 if [[ -z "${AMADEUS_9ROUTER_PRIVATE_POLICY_FILE:-}" ]]; then
-  for candidate in "$ROOT/.local/9router-production-policy.json" "$HOME/amadeus-home/.local/9router-production-policy.json"; do
+  common_dir="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
+  primary_root="$(dirname "$common_dir")"
+  for candidate in "$ROOT/.local/9router-production-policy.json" "$primary_root/.local/9router-production-policy.json"; do
     if [[ -r "$candidate" ]]; then export AMADEUS_9ROUTER_PRIVATE_POLICY_FILE="$candidate"; break; fi
   done
 fi
