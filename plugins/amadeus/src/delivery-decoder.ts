@@ -204,10 +204,24 @@ export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentR
   }
   const wireRaw: string = legacyWire ?? raw;
   let value: unknown;
+  let voicePreface: string | undefined;
   try {
     value = parseWire(wireRaw);
   } catch {
-    return fail();
+    // Recover a normal explanatory paragraph followed by a complete voice
+    // envelope. Never recover protocol-shaped prose, attachments or silence.
+    const match = /^(.*?)\n\s*(\{[\s\S]*\})\s*$/su.exec(wireRaw);
+    const prefix = match?.[1]?.trim();
+    if (!prefix || prefix.length > 1200 || looksLikeProtocolText(prefix) || !['external_user', 'inbound_voice'].includes(context.origin)) return fail();
+    try {
+      const candidate = match![2]!;
+      try { value = JSON.parse(candidate); }
+      catch { const escaped = escapeControlCharactersInStrings(candidate); if (!escaped) return fail(); value = JSON.parse(escaped); }
+      const object = value as Record<string, unknown>;
+      if (!object || object.silent !== false || !Array.isArray(object.parts) || object.parts.length !== 2
+        || object.parts[0]?.kind !== 'voice' || object.parts[1]?.kind !== 'text') return fail();
+      voicePreface = prefix;
+    } catch { return fail(); }
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
   const wire = value as Record<string, unknown>;
@@ -228,6 +242,7 @@ export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentR
   // Preserve the acting cue for Fish; `delight` is also supported by local S2.
   const emotionAliases: Record<string, string> = { delighted: 'delight', happy: 'delight', excited: 'excited' };
   const parts = wire.parts.map((part: Record<string, unknown>) => {
+    if (voicePreface && part.kind === 'text' && typeof part.text === 'string') return { ...part, text: `${voicePreface}\n\n${part.text}` };
     const cue = part.kind === 'voice' && typeof part.emotion === 'string' && Object.hasOwn(emotionAliases, part.emotion) ? emotionAliases[part.emotion] : undefined;
     if (!cue || typeof part.speechText !== 'string' || part.clipId !== undefined) return part;
     const speechText = /^\s*\[[^\]\r\n]+\]/u.test(part.speechText) ? part.speechText : `[${cue}] ${part.speechText}`;

@@ -280,3 +280,18 @@ test('expressive emotion aliases preserve the bilingual reply and become Fish di
     assert.equal(result.envelope.parts[1]?.kind, 'text');
   }
 });
+
+
+test('prose before a complete voice envelope is preserved without exposing protocol', () => {
+  const prefix = '可以，我来用语音说一段。';
+  const bilingual = '中文：我们赢了！\n\n日本語：私たち、勝ったんだよ！';
+  const raw = prefix + '\n\n' + wire([{ kind: 'voice', speechText: '[holding back tears] 私たち、勝ったんだよ！', emotion: 'sad' }, { kind: 'text', text: bilingual }]);
+  const decoded = decodeAgentReply(context, raw);
+  assert.equal(decoded.status, 'structured');
+  assert.deepEqual(decoded.envelope.parts[1], { kind: 'text', text: `${prefix}\n\n${bilingual}` });
+  for (const badPrefix of ['version: 2', '[[secret]]', '```json']) {
+    assert.equal(decodeAgentReply(context, badPrefix + '\n' + wire([voice, text])).status, 'malformed');
+  }
+  assert.equal(decodeAgentReply(context, prefix + '\n' + wire([text])).status, 'malformed');
+  assert.equal(decodeAgentReply(context, prefix + '\n' + wire([voice, text]) + '\nextra').status, 'malformed');
+});
