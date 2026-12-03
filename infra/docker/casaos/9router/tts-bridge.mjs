@@ -191,12 +191,16 @@ export function buildCloudRequest({ text, voiceId, format, emotion = 'default' }
   if (!CLOUD_FORMATS.has(format)) throw new Error('unsupported_format');
   const directions = { default: '', irritated: 'exasperated, expressive natural voice', embarrassed: 'slightly embarrassed, gentle voice', angry: 'tsundere, slightly flustered and indignant, conversational volume', sarcastic: 'dry, witty and expressive', soft: 'gentle', sad: 'sad' };
   if (!(emotion in directions)) throw new Error('invalid_style');
-  const input = emotion === 'angry'
-    ? text.replace(/\[(?:angry|shouting|shout|screaming|scream|flustered shout)\]/giu, '[tsundere, slightly flustered and indignant, conversational volume]').replace(/\[tsk\]/giu, '').trim()
-    : emotion === 'embarrassed'
-      ? text.replace(/\[(?:shouting|shout|screaming|scream|flustered shout)\]/giu, '[flustered, indignant, conversational volume]').trim()
-      : text.trim();
   const direction = directions[emotion];
+  const noShout = (value, replacement) => value.replace(/\[[^\]\r\n]*\b(?:shouting|shout|screaming|scream|yelling|yell|shrieking|shriek)\b[^\]\r\n]*\]/giu, replacement);
+  const input = emotion === 'angry'
+    ? noShout(text, '[tsundere, slightly flustered and indignant, conversational volume]')
+      .replace(/\[angry\]/giu, '[tsundere, slightly flustered and indignant, conversational volume]')
+      .replace(/\[tsk\]/giu, '')
+      .trim()
+    : emotion === 'embarrassed'
+      ? noShout(text, '[flustered, indignant, conversational volume]').trim()
+      : noShout(text, '[emphatic, conversational volume]').trim();
   return { model: `${CLOUD_MODEL}/${voiceId}`, input: direction && !/^\s*\[[^\]\r\n]+\]/u.test(input) ? `[${direction}] ${input}` : input, response_format: format };
 }
 
