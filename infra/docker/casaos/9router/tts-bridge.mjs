@@ -187,7 +187,7 @@ function cloudError(status) {
 export function buildCloudRequest({ text, voiceId, format, emotion = 'default' }) {
   if (!/^[a-f0-9]{32}$/u.test(voiceId)) throw new Error('cloud_voice_id_invalid');
   if (!CLOUD_FORMATS.has(format)) throw new Error('unsupported_format');
-  const directions = { default: '', irritated: 'mildly exasperated, calm speaking voice', embarrassed: 'slightly embarrassed, gentle voice', angry: 'firm but controlled, natural volume', sarcastic: 'dry teasing, calm voice', soft: 'gentle', sad: 'sad' };
+  const directions = { default: '', irritated: 'exasperated, expressive natural voice', embarrassed: 'slightly embarrassed, gentle voice', angry: 'angry, expressive natural voice', sarcastic: 'dry, witty and expressive', soft: 'gentle', sad: 'sad' };
   if (!(emotion in directions)) throw new Error('invalid_style');
   const input = text.trim();
   const direction = directions[emotion];
