@@ -23,7 +23,7 @@ ALLOWED_INLINE: frozenset[str] = frozenset({
     "pause", "short pause", "emphasis", "volume down", "low volume", "whisper", "low voice",
     "laughing", "laughing tone", "chuckle", "chuckling", "inhale", "exhale", "sigh",
     "clearing throat", "tsk", "excited", "excited tone", "surprised", "shocked", "delight",
-    "angry", "sad", "shouting", "shy", "gentle", "irritated tone", "sarcastic tone", "soft tone",
+    "angry", "sad", "shy", "gentle", "irritated tone", "sarcastic tone", "soft tone",
 })
 MAX_TAGS = 3
 
@@ -55,7 +55,9 @@ def prepare(text: str, emotion: str) -> tuple[str, list[str]]:
     if emotion not in EMOTION_TAGS:
         raise ValueError("unsupported_style")
     if emotion in ("angry", "embarrassed"):
-        text = re.sub(r"\[(?:shouting|shout|screaming|scream|flustered shout)\]", "[shy]", text, flags=re.IGNORECASE)
+        text = re.sub(r"\[[^\]\r\n]*\b(?:shouting|shout|screaming|scream|yelling|yell|shrieking|shriek)\b[^\]\r\n]*\]", "[shy]", text, flags=re.IGNORECASE)
+    else:
+        text = re.sub(r"\[[^\]\r\n]*\b(?:shouting|shout|screaming|scream|yelling|yell|shrieking|shriek)\b[^\]\r\n]*\]", "[emphasis]", text, flags=re.IGNORECASE)
     if emotion == "angry":
         text = re.sub(r"\[angry\]", "[shy]", text, flags=re.IGNORECASE)
         text = re.sub(r"\[tsk\]", "", text, flags=re.IGNORECASE)
