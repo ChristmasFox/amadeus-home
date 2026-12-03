@@ -266,3 +266,17 @@ test('selected recorded voice clip reaches the voice synthesis adapter', async (
   assert.equal(result.final_status, 'sent');
   assert.equal(chosen, 'tuturu-v1');
 });
+
+
+test('expressive emotion aliases preserve the bilingual reply and become Fish directions', () => {
+  for (const [emotion, cue] of [['delighted', 'delight'], ['happy', 'delight'], ['excited', 'excited']] as const) {
+    const input = JSON.stringify({ version: 2, silent: false, parts: [
+      { kind: 'voice', speechText: 'じゅわっとジューシー、からあげナンバーワン！', emotion },
+      { kind: 'text', text: '中文：多汁炸鸡，No.1！\n\n日本語：じゅわっとジューシー、からあげナンバーワン！' },
+    ] });
+    const result = decodeAgentReply(context, input);
+    assert.equal(result.status, 'structured');
+    assert.deepEqual(result.envelope.parts[0], { kind: 'voice', speechText: `[${cue}] じゅわっとジューシー、からあげナンバーワン！`, emotion: 'default' });
+    assert.equal(result.envelope.parts[1]?.kind, 'text');
+  }
+});
