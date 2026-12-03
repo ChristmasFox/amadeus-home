@@ -128,7 +128,8 @@ export class DeliveryRuns {
     const run = this.runs.get(runId); if (!run) throw new Error('delivery_run_missing');
     const cachedTruncation = run.context.origin === 'external_user' && isDegenerateRun(runId)
       && (isFragmentText(run.raw) || isIncompleteJsonText(run.raw));
-    if (run.envelope && !cachedTruncation) return run.envelope;
+    const revisedMalformed = run.decodeStatus === 'malformed' && typeof raw === 'string' && raw !== run.raw;
+    if (run.envelope && !cachedTruncation && !revisedMalformed) return run.envelope;
     // A run flagged as truncated after its one retry never posts the fragment
     // or a partial JSON object, and gets a distinct bounded outcome.
     const candidate = raw ?? run.raw;

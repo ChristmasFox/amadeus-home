@@ -5,7 +5,7 @@ import { decodeAgentReply } from './delivery-decoder.js';
 
 /** Retry incomplete final output once before it reaches the delivery decoder. */
 export const RETRY_INSTRUCTION = '你上一次的结构化回复没有完整输出。请重新回答用户最后那条消息，并完整输出 DeliveryEnvelope v2 JSON。';
-export const FORMAT_RETRY_INSTRUCTION = '你上一次的回复不符合格式要求。请重新回答用户最后一条消息，仅输出有效的 DeliveryEnvelope v2 JSON：{"version":2,"silent":false,"parts":[{"kind":"text","text":"回复内容"}]}。不要添加额外字段、代码块或 JSON 之外的文字。';
+export const FORMAT_RETRY_INSTRUCTION = '你上一次的回复不符合格式要求。请重新回答用户最后一条消息，仅输出有效的 DeliveryEnvelope v2 JSON。若本次需要语音，输出语音部分及对应的中文和日文文字；日本語一行须与去掉表演标签后的语音原文一致。否则输出文字部分。不要添加额外字段、代码块或 JSON 之外的文字。';
 const MAX_FRAGMENT_CHARS = 3;
 const MARKED_MAX = 512;
 
@@ -95,19 +95,19 @@ export function decideFinalize(event: FinalizeEventLike, attempts: Map<string, n
   const incompleteJson = isIncompleteJsonText(event.lastAssistantMessage);
   const kind = chatKind(event.sessionKey);
   if (kind === 'other') return { action: 'continue' };
-  const malformedGroup = kind === 'group' && !['cron', 'heartbeat', 'internal'].includes(event.trigger ?? '')
+  const malformedReply = (kind === 'group' || kind === 'direct') && !['cron', 'heartbeat', 'internal'].includes(event.trigger ?? '')
     && typeof event.lastAssistantMessage === 'string' && event.lastAssistantMessage.trim().length > 0
     && decodeAgentReply({ runId: event.runId ?? 'format-check', sessionKey: event.sessionKey!, channel: 'whatsapp', origin: 'external_user' }, event.lastAssistantMessage).status === 'malformed';
-  if (!incompleteJson && !isFragmentText(event.lastAssistantMessage) && !malformedGroup) return { action: 'continue' };
+  if (!incompleteJson && !isFragmentText(event.lastAssistantMessage) && !malformedReply) return { action: 'continue' };
   const output = lastAssistantUsageOutput(event.messages);
-  if (!incompleteJson && !malformedGroup && output !== undefined && output > 0) return { action: 'continue' };
+  if (!incompleteJson && !malformedReply && output !== undefined && output > 0) return { action: 'continue' };
   const key = event.runId ?? event.sessionKey!;
   const seen = attempts.get(key) ?? 0;
   if (event.runId && (incompleteJson || isFragmentText(event.lastAssistantMessage))) markDegenerateRun(event.runId);
   if (seen >= 1) return { action: 'continue' };
   attempts.set(key, seen + 1);
   if (attempts.size > MARKED_MAX) attempts.delete(attempts.keys().next().value!);
-  return { action: 'revise', reason: malformedGroup && !incompleteJson ? 'invalid_structured_answer' : 'truncated_final_answer', retry: { instruction: malformedGroup && !incompleteJson ? FORMAT_RETRY_INSTRUCTION : RETRY_INSTRUCTION, maxAttempts: 1 } };
+  return { action: 'revise', reason: malformedReply && !incompleteJson ? 'invalid_structured_answer' : 'truncated_final_answer', retry: { instruction: malformedReply && !incompleteJson ? FORMAT_RETRY_INSTRUCTION : RETRY_INSTRUCTION, maxAttempts: 1 } };
 }
 
 export function registerTruncatedOutputGuard(api: OpenClawPluginApi): void {

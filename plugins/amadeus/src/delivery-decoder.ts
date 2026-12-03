@@ -69,14 +69,12 @@ function restoreMissingTextKey(raw: string): string | undefined {
 
 
 /**
- * A model can emit one complete v2 envelope and then append another part or
- * leftover closers (JSON.parse fails with Extra data after a closed
- * object). Only the first complete top-level JSON value is kept; the result
- * still goes through JSON parsing and the strict envelope validator. Fields
- * are never guessed, and a single complete value with no trailing tokens is
- * left to the ordinary parse.
+ * A model can append redundant closing braces after a complete envelope.
+ * Repair only those punctuation-only leftovers; never silently discard prose,
+ * additional parts or another JSON value. The result still goes through the
+ * strict envelope validator.
  */
-function leadingJsonValue(raw: string): string | undefined { // amadeus-leading-json-value-20261120
+function leadingJsonValue(raw: string, allowContent = false): string | undefined { // amadeus-leading-json-value-20261120
   const text = raw.trim();
   if (!text.startsWith('{') && !text.startsWith('[')) return undefined;
   let inString = false;
@@ -97,7 +95,7 @@ function leadingJsonValue(raw: string): string | undefined { // amadeus-leading-
       if (depth < 0) return undefined;
       if (depth === 0) {
         const trailing = text.slice(i + 1);
-        if (!trailing.trim()) return undefined;
+        if (!trailing.trim() || (!allowContent && !/^[\s\]}]+$/u.test(trailing))) return undefined;
         return text.slice(0, i + 1);
       }
     }
@@ -181,6 +179,28 @@ export function truncatedReply(context: DeliveryContext): AgentReplyDecode {
   };
 }
 
+/** Validate user-visible subtitles against the speech, ignoring acting/reaction tags. */
+function voiceSubtitleFallback(context: DeliveryContext, envelope: DeliveryEnvelope): AgentReplyDecode | undefined {
+  const voice = envelope.parts.find((part) => part.kind === 'voice');
+  if (!voice) return undefined;
+  const visible = envelope.parts.filter((part) => part.kind === 'text').map((part) => part.text).join('\n\n');
+  const spoken = voice.speechText.replace(/\[[^\[\]\r\n]{1,160}\]/gu, '').trim();
+  const chinese = /(?:^|\n)[ \t]*中文[ \t]*[:：][ \t]*([^\n]+)/u.exec(visible)?.[1]?.trim();
+  const japanese = /(?:^|\n)[ \t]*日本語[ \t]*[:：][ \t]*([^\n]+)/u.exec(visible)?.[1]?.replace(/\[react:[^\]\r\n]+\]/gu, '').trim();
+  const comparable = (value: string): string => value.normalize('NFC').replace(/\s+/gu, '');
+  if (chinese && japanese && spoken && comparable(japanese) === comparable(spoken)) return undefined;
+  if (!spoken) return { envelope: createTextDelivery(context, `语音内容为空，本次先以文字回复：\n\n${visible}`, { source: 'agent_structured_output', fallbackReason: 'invalid_structured_output' }), status: 'malformed' };
+  const withoutReaction = visible.replace(/\[react:[^\]\r\n]+\]/gu, '').trim();
+  const japaneseLine = `日本語：${spoken}`;
+  const fixed = /(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u.test(withoutReaction)
+    ? withoutReaction.replace(/(^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u, (_match, before: string) => `${before}${japaneseLine}`)
+    : `${withoutReaction}\n\n${japaneseLine}`;
+  return {
+    envelope: createTextDelivery(context, `语音与文字未能对齐，本次先以文字回复：\n\n${fixed}`, { source: 'agent_structured_output', fallbackReason: 'invalid_structured_output' }),
+    status: 'malformed',
+  };
+}
+
 /** Sole Agent protocol decoder. The wire object cannot supply asset ids/paths. */
 export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentReplyDecode {
   // External turns must receive a typed response even when the model violates
@@ -208,6 +228,19 @@ export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentR
   try {
     value = parseWire(wireRaw);
   } catch {
+    // If a complete validated reply is followed by ordinary prose, retry first;
+    // if it persists, preserve both pieces in a text-only fallback. Never show
+    // the serialized envelope or recover another protocol object as prose.
+    const head = leadingJsonValue(wireRaw, true);
+    const trailing = head ? wireRaw.trim().slice(head.length).trim() : '';
+    if (head && trailing && trailing.length <= 4000 && !looksLikeProtocolText(trailing)
+      && ['external_user', 'inbound_voice'].includes(context.origin)) {
+      const decoded = decodeAgentReply(context, head);
+      if (decoded.status === 'structured' && !decoded.envelope.silent) {
+        const visible = decoded.envelope.parts.filter((part) => part.kind === 'text').map((part) => part.text).join('\n\n');
+        if (visible) return { envelope: createTextDelivery(context, `回复格式未完全对齐，本次先以文字呈现：\n\n${visible}\n\n${trailing}`, { source: 'agent_structured_output', fallbackReason: 'invalid_structured_output' }), status: 'malformed' };
+      }
+    }
     // Recover a normal explanatory paragraph followed by a complete voice
     // envelope. Never recover protocol-shaped prose, attachments or silence.
     const match = /^(.*?)\n\s*(\{[\s\S]*\})\s*$/su.exec(wireRaw);
@@ -255,6 +288,8 @@ export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentR
       source: wire.silent ? 'system_silent' : context.origin === 'inbound_voice' ? 'inbound_voice_policy' : 'agent_structured_output',
     });
     if (context.origin === 'inbound_voice' && !envelope.silent && !envelope.parts.some((part) => part.kind === 'voice')) return fail();
+    const subtitleFallback = voiceSubtitleFallback(context, envelope);
+    if (subtitleFallback) return subtitleFallback;
     // Only typed parts escape this function; `raw`/`wire` are not retained.
     return { envelope, status: envelope.silent ? 'silent' : 'structured' };
   } catch { return fail(); }
