@@ -241,3 +241,28 @@ test('image completion fallback reclaims unprepared assets without hijacking the
 test('silent envelope cannot contain parts or accept v1 contract',()=>{
   const env=createSilentDelivery(context);assert.equal(validateDeliveryEnvelope({...env,version:1}),false);assert.throws(()=>createDeliveryEnvelope({...env,version:1} as never),/invalid_delivery_version/u);assert.equal(validateDeliveryEnvelope({...env,parts:[text]}),false);assert.equal(validateDeliveryEnvelope({...env,silent:false}),false);
 });
+
+
+test('recorded voice clip is accepted only for its exact spoken phrase', () => {
+  const voice = { kind: 'voice', speechText: 'トゥットゥルー。', emotion: 'default', clipId: 'tuturu-v1' } as const;
+  const text = { kind: 'text', text: '中文：嘟嘟噜。\n\n日本語：トゥットゥルー。' } as const;
+  assert.equal(decodeAgentReply(context, wire([voice, text])).status, 'structured');
+  assert.equal(decodeAgentReply(context, wire([{ ...voice, speechText: 'こんにちは。' }, text])).status, 'malformed');
+  assert.equal(decodeAgentReply(context, JSON.stringify({ version: 2, silent: false, parts: [{ ...voice, clipId: '../secret' }, text] })).status, 'malformed');
+});
+
+test('selected recorded voice clip reaches the voice synthesis adapter', async () => {
+  const decoded = decodeAgentReply(context, wire([
+    { kind: 'voice', speechText: 'トゥットゥルー。', emotion: 'default', clipId: 'tuturu-v1' },
+    { kind: 'text', text: '中文：嘟嘟噜。\n\n日本語：トゥットゥルー。' },
+  ]));
+  assert.equal(decoded.status, 'structured');
+  let chosen: string | undefined;
+  const result = await settleDelivery(decoded.envelope, {
+    synthesize: async (input) => { chosen = input.clipId; return { audio: Buffer.from('OggS'), mimeType: 'audio/ogg' }; },
+    sendVoice: async () => ({}), sendText: async () => ({}),
+    sendAttachment: async () => ({ providerPrimitive: 'document' as const }),
+  }, createDeliverySettlementContext());
+  assert.equal(result.final_status, 'sent');
+  assert.equal(chosen, 'tuturu-v1');
+});

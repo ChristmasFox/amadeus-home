@@ -28,3 +28,9 @@ Gate hostname and state remain stable. The Dockerfile pins upstream 0.5.116 by
 digest, applies all five local patches, and retains the ASR/TTS bridges and
 launcher. The application env file is
 `9router.env`; it stays separate from the non-secret Compose interpolation file.
+
+S3 speech text may carry short square-bracket acting directions; the typed
+emotion is used as a default cue when no leading direction is supplied. The
+local S2 fallback accepts its existing supported set of inline tags and may
+omit free-form directions. Voice clip `tuturu-v1` is owner-provided runtime data;
+install it using `scripts/install-lab-voice-clip.sh --apply /absolute/path/to/audio.ogg`.

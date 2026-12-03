@@ -282,3 +282,10 @@ authoritative; this record is not a runtime registry.
   ingress, AI, ingestion, measured load, restore, policy review and release
   evidence are tracked in the active Goal. No additional TODO tracker is
   created until a concrete operator-only or externally blocked action remains.
+
+## Planning record — natural voice delivery (2026-12-03)
+
+- The existing Lab reply planner may select a normal text reply or a voice part based on conversation; inbound voice retains its existing delivery contract. No keyword router, new agent, sender, or SOUL workflow is introduced.
+- `voice-reply` owns the guidance; the existing delivery envelope, decoder, settlement and WhatsApp/Telegram ports own validation and delivery. S3 Pro receives bracketed acting directions; local S2 retains its existing supported-tag sanitizer.
+- One optional `tuturu-v1` clip has an exact matching transcript. The fixed ID maps to `/data/voice-clips/tuturu-v1.ogg`; no model-supplied filesystem path is accepted. The owner-provided clip stays outside Git, and `scripts/install-lab-voice-clip.sh --apply` restores it. Missing or invalid clip falls back to ordinary speech synthesis.
+- Existing delivery IDs and settlement ledger handle retries. The 9Router and Lab deployment checkpoints restore previous images/configuration; local voice assets and secrets stay untouched. Proof covers cloud request directions, local fallback, strict clip decoding, delivery settlement, package typecheck, secrets scan, and actual Lab/9Router health after deployment.

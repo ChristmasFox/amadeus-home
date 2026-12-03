@@ -1,11 +1,21 @@
+import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { DeliveryEmotion } from './delivery-envelope.js';
 import { opusWaveform } from './delivery-waveform.js';
 
 /** One logical speech route: existing authenticated 9Router bridge owns fallback. */
 export function createDeliverySpeech(api: OpenClawPluginApi) {
-  return async ({ text, emotion, deadlineAt }: { text: string; emotion: DeliveryEmotion; deadlineAt: number }) => {
+  return async ({ text, emotion, clipId, deadlineAt }: { text: string; emotion: DeliveryEmotion; clipId?: 'tuturu-v1'; deadlineAt: number }) => {
     if (!text || text.length > 1200) throw new Error('speech_text_limit');
+    if (clipId === 'tuturu-v1') {
+      try {
+        const audio = await readFile('/data/voice-clips/tuturu-v1.ogg');
+        if (audio.length >= 64 && audio.length <= 1024 * 1024 && audio.subarray(0, 4).toString() === 'OggS') {
+          const waveform = await opusWaveform(audio);
+          return { audio, mimeType: 'audio/ogg; codecs=opus', ...(waveform ? { waveform } : {}) };
+        }
+      } catch { /* The ordinary TTS route remains available when the optional clip is absent. */ }
+    }
     const config = api.config.tts?.providers?.openai as Record<string, unknown> | undefined;
     if (!config || typeof config.baseUrl !== 'string' || config.model !== 'amadeus-tts' || config.speakerVoice !== 'kurisu-v1') throw new Error('speech_route_invalid');
     const credential = config.apiKey;
