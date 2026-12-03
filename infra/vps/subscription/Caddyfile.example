@@ -1,5 +1,12 @@
 # Replace the token with a random value generated on the VPS.
 sub.example.com {
+    handle_path /share/* {
+        root * /var/lib/caddy/file-share
+        header Cache-Control no-store
+        header Content-Disposition attachment
+        file_server
+    }
+
     @subscription path /REPLACE_WITH_RANDOM_TOKEN/qx.conf /REPLACE_WITH_RANDOM_TOKEN/server.snippet /REPLACE_WITH_RANDOM_TOKEN/clash.yaml /REPLACE_WITH_RANDOM_TOKEN/shadowrocket.txt
     handle @subscription {
         reverse_proxy 127.0.0.1:8787

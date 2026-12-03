@@ -1,0 +1,6 @@
+[Unit]
+Description=Remove expired Amadeus file shares
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/amadeus-file-share.py _cleanup

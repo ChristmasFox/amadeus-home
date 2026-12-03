@@ -1,0 +1,7 @@
+# Token paths are unguessable bearer links. No directory browse or access log.
+handle_path /share/* {
+    root * /var/lib/caddy/file-share
+    header Cache-Control no-store
+    header Content-Disposition attachment
+    file_server
+}

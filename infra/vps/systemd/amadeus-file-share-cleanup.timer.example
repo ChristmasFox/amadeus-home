@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly cleanup for expired Amadeus file shares
+
+[Timer]
+OnCalendar=*-*-* *:0/15:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
