@@ -9,30 +9,34 @@ install -D -o root -g root -m 0644 /tmp/amadeus-file-share-cleanup.service /etc/
 install -D -o root -g root -m 0644 /tmp/amadeus-file-share-cleanup.timer /etc/systemd/system/amadeus-file-share-cleanup.timer
 install -d -o root -g caddy -m 0750 "$ROOT"
 install -d -o root -g root -m 0700 "$META" "$INBOX"
-python3 - <<'PY'
+backup=$(mktemp /etc/caddy/Caddyfile.file-share-backup.XXXXXX)
+candidate=$(mktemp /etc/caddy/Caddyfile.file-share-candidate.XXXXXX)
+cp -p /etc/caddy/Caddyfile "$backup"
+trap 'rm -f "$candidate"' EXIT
+python3 - "$candidate" <<'PYCODE'
 from pathlib import Path
-import re
-p=Path('/etc/caddy/Caddyfile')
-s=p.read_text()
+import sys
+s=Path('/etc/caddy/Caddyfile').read_text()
 start='# BEGIN amadeus-file-share\n'
 end='# END amadeus-file-share\n'
-if start in s or end in s:
-    if s.count(start)!=1 or s.count(end)!=1: raise SystemExit('file_share_marker_mismatch')
-else:
-    block='sub.nyannyan.top {\n'
-    if s.count(block)!=1: raise SystemExit('expected_exactly_one_sub_domain_site')
-    snippet=Path('/tmp/share.caddy').read_text()
-    if not snippet.endswith('\n'): snippet+='\n'
-    s=s.replace(block,block+start+snippet+end,1)
-# Remove the one-off link route and its scheduled cleanup from the previous handoff.
-s=re.sub(r'\n\t@kurisu_temp_[A-Za-z0-9_-]+ path /[A-Za-z0-9_-]+/kurisu-v1-reference\.wav\n\thandle @kurisu_temp_[A-Za-z0-9_-]+ \{.*?\n\t\}\n','\n',s,flags=re.S)
-p.write_text(s)
-PY
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+if (start in s) != (end in s) or s.count(start)>1 or s.count(end)>1:
+    raise SystemExit('file_share_marker_mismatch')
+if start in s:
+    i=s.index(start); j=s.index(end,i)+len(end)
+    s=s[:i]+s[j:]
+if 'file.nyannyan.top {' in s:
+    raise SystemExit('file_domain_already_configured')
+snippet=Path('/tmp/share.caddy').read_text().rstrip()
+s += '\nfile.nyannyan.top {\n' + start + snippet + '\n' + end + '    handle {\n        respond 404\n    }\n}\n'
+Path(sys.argv[1]).write_text(s)
+PYCODE
+caddy validate --config "$candidate" --adapter caddyfile
+install -o root -g root -m 0644 "$candidate" /etc/caddy/Caddyfile
+if ! systemctl reload caddy; then
+  cp -p "$backup" /etc/caddy/Caddyfile
+  systemctl reload caddy || true
+  exit 1
+fi
 systemctl daemon-reload
 systemctl enable --now amadeus-file-share-cleanup.timer
-systemctl reload caddy
-systemctl stop 'kurisu-temp-download-cleanup-vxMRQG_5LEnIsj80kNTOFZCU7rqwK7z5.timer' 2>/dev/null || true
-rm -f /etc/caddy/Caddyfile.pre-kurisu-download-vxMRQG_5LEnIsj80kNTOFZCU7rqwK7z5
-rm -rf /var/lib/caddy/temporary-downloads/vxMRQG_5LEnIsj80kNTOFZCU7rqwK7z5
-rm -f /run/kurisu-download-cleanup-vxMRQG_5LEnIsj80kNTOFZCU7rqwK7z5.sh /tmp/amadeus-file-share.py /tmp/amadeus-file-share-cleanup.service /tmp/amadeus-file-share-cleanup.timer /tmp/share.caddy
+rm -f /tmp/amadeus-file-share.py /tmp/amadeus-file-share-cleanup.service /tmp/amadeus-file-share-cleanup.timer /tmp/share.caddy

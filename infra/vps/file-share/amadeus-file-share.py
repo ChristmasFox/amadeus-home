@@ -14,7 +14,7 @@ import sys
 import time
 
 HOST = "amadeus-gateway"
-BASE_URL = "https://sub.nyannyan.top/share"
+BASE_URL = "https://file.nyannyan.top/share"
 ROOT = Path("/var/lib/caddy/file-share")
 META = Path("/var/lib/amadeus-file-share/metadata")
 INBOX = Path("/var/lib/amadeus-file-share/inbox")
