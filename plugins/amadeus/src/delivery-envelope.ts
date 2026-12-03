@@ -49,6 +49,7 @@ export type VoicePart = Readonly<{
   kind: 'voice';
   speechText: string;
   emotion: DeliveryEmotion;
+  clipId?: 'tuturu-v1';
 }>;
 
 export type AttachmentDisposition = 'inline' | 'document';
@@ -194,7 +195,7 @@ export function validateDeliveryEnvelope(value: unknown): value is DeliveryEnvel
     if (candidate.kind === 'text') {
       if (!nonEmpty(candidate.text) || containsControlToken(candidate.text)) return false;
     } else if (candidate.kind === 'voice') {
-      if (!nonEmpty(candidate.speechText) || !EMOTIONS.has(candidate.emotion as DeliveryEmotion) || !/[\u3040-\u30ff]/u.test(candidate.speechText) || containsControlToken(candidate.speechText)) return false;
+      if ((candidate.clipId !== undefined && (candidate.clipId !== 'tuturu-v1' || candidate.speechText !== 'トゥットゥルー。')) || !nonEmpty(candidate.speechText) || !EMOTIONS.has(candidate.emotion as DeliveryEmotion) || !/[\u3040-\u30ff]/u.test(candidate.speechText) || containsControlToken(candidate.speechText)) return false;
     } else if (candidate.kind === 'attachment') {
       if (!validAttachment(part)) return false;
     } else return false;

@@ -217,7 +217,7 @@ export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentR
   if (wire.parts.some((part: Record<string, unknown>) => part.kind === 'text'
     ? Object.keys(part).some((key) => !['kind', 'text'].includes(key))
     : part.kind === 'voice'
-      ? Object.keys(part).some((key) => !['kind', 'speechText', 'emotion'].includes(key))
+      ? Object.keys(part).some((key) => !['kind', 'speechText', 'emotion', 'clipId'].includes(key))
       : true)) return fail();
   if (wire.parts.length === 1) {
     const part = wire.parts[0] as Record<string, unknown>;

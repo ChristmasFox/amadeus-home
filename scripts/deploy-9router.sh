@@ -147,6 +147,8 @@ s=re.sub(r'(?m)^[ \t]*AMADEUS_TTS_CLOUD_URL:.*\n', '', s)
 s=s.replace('AMADEUS_TTS_CLOUD_API_KEY_FILE: /run/secrets/tts_cloud_api_key', 'AMADEUS_TTS_CLOUD_URL: http://127.0.0.1:20128/v1/audio/speech\n      AMADEUS_TTS_ROUTER_API_KEY_FILE: /run/secrets/tts_router_api_key')
 s=re.sub(r'(?m)^[ \t]*AMADEUS_TTS_CLOUD_VOICE_ID_31_FILE:.*\n', '', s)
 s=s.replace('AMADEUS_TTS_CLOUD_VOICE_ID_FILE: /run/secrets/tts_cloud_voice_id', 'AMADEUS_TTS_FISH_VOICE_ID_FILE: /run/secrets/tts_fish_voice_id')
+if 'AMADEUS_TTS_CLOUD_URL:' not in s:
+    s=s.replace('AMADEUS_TTS_ROUTER_API_KEY_FILE:', 'AMADEUS_TTS_CLOUD_URL: http://127.0.0.1:20128/v1/audio/speech\n      AMADEUS_TTS_ROUTER_API_KEY_FILE:', 1)
 s=re.sub(r'(?m)^([ \t]*)- [^\n]*:/run/secrets/tts_cloud_api_key:ro$', r'\1- /DATA/AppData/9router/secrets/tts-router-api-key:/run/secrets/tts_router_api_key:ro', s)
 s=re.sub(r'(?m)^[ \t]*- [^\n]*:/run/secrets/tts_cloud_voice_id_31:ro\n', '', s)
 s=re.sub(r'(?m)^([ \t]*)- [^\n]*:/run/secrets/tts_cloud_voice_id:ro$', r'\1- /DATA/AppData/9router/secrets/tts-fish-voice-id:/run/secrets/tts_fish_voice_id:ro', s)

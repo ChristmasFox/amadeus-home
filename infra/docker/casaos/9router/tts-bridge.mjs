@@ -184,10 +184,14 @@ function cloudError(status) {
   return { fallback: false, result: failure(502, 'provider_unavailable') };
 }
 
-export function buildCloudRequest({ text, voiceId, format }) {
+export function buildCloudRequest({ text, voiceId, format, emotion = 'default' }) {
   if (!/^[a-f0-9]{32}$/u.test(voiceId)) throw new Error('cloud_voice_id_invalid');
   if (!CLOUD_FORMATS.has(format)) throw new Error('unsupported_format');
-  return { model: `${CLOUD_MODEL}/${voiceId}`, input: stripInlineTags(text), response_format: format };
+  const directions = { default: '', irritated: 'irritated', embarrassed: 'embarrassed', angry: 'angry', sarcastic: 'sarcastic', soft: 'gentle', sad: 'sad' };
+  if (!(emotion in directions)) throw new Error('invalid_style');
+  const input = text.trim();
+  const direction = directions[emotion];
+  return { model: `${CLOUD_MODEL}/${voiceId}`, input: direction && !/^\s*\[[^\]\r\n]+\]/u.test(input) ? `[${direction}] ${input}` : input, response_format: format };
 }
 
 export function classifyCloudFailure(error) {
@@ -238,7 +242,7 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, localKey, c
     const cloudStarted = Date.now();
     const cloudDeadline = Math.min(deadlineAt - RESERVE_MS, cloudStarted + Math.min(cloudTimeoutMs, CLOUD_BUDGET_MS));
     try {
-      const response = await fetchWithDeadline(fetchFn, endpoint, { method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${cloudKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(buildCloudRequest({ text: data.input, voiceId: cloudVoiceId, format })) }, cloudDeadline);
+      const response = await fetchWithDeadline(fetchFn, endpoint, { method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${cloudKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(buildCloudRequest({ text: data.input, voiceId: cloudVoiceId, format, emotion })) }, cloudDeadline);
       if (!response.ok) {
         if (![402, 408, 429, 500, 502, 503, 504].includes(response.status)) return sendJson(502, failure(502, 'cloud_request_failed').body);
         lastReason = response.status === 402 || response.status === 429 ? 'quota_or_rate_limit' : 'provider_unavailable';
