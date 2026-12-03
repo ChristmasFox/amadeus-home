@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createTtsServer, buildCloudRequest, CLOUD_MODELS, LOCAL_PROVIDER } from './tts-bridge.mjs';
+import { createTtsServer, buildCloudRequest, convertAudio, CLOUD_GAIN_DB, CLOUD_MODELS, LOCAL_PROVIDER } from './tts-bridge.mjs';
 
 const key = 'k'.repeat(40), voice = 'a'.repeat(32);
 assert.equal(buildCloudRequest({ text: 'ティーナって言うな。', voiceId: voice, format: 'mp3', emotion: 'angry' }).input, '[tsundere, slightly flustered and indignant, conversational volume] ティーナって言うな。');
 assert.equal(buildCloudRequest({ text: '[angry] 違う！[tsk]', voiceId: voice, format: 'mp3', emotion: 'angry' }).input, '[tsundere, slightly flustered and indignant, conversational volume] 違う！');
 assert.equal(buildCloudRequest({ text: '[excited] やった！', voiceId: voice, format: 'mp3', emotion: 'default' }).input, '[excited] やった！');
 const audio = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(100)]);
+assert.equal(CLOUD_GAIN_DB, -3);
+// A real PCM WAV verifies the transform instead of assuming ffmpeg received a flag.
+const pcm = Buffer.alloc(3200); for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(10000, i);
+const wav = Buffer.alloc(44 + pcm.length); wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(pcm.length, 40); pcm.copy(wav, 44);
+const adjusted = await convertAudio(wav, 'wav', 'wav', Date.now() + 10000, undefined, CLOUD_GAIN_DB);
+const dataOffset = adjusted.indexOf(Buffer.from('data')) + 8;
+assert.ok(dataOffset >= 8); assert.ok(Math.abs(adjusted.readInt16LE(dataOffset + 100) - 7079) < 10);
 const requests = [];
 let cloudStatus = 200;
 const mockFetch = async (url, options) => {
@@ -15,7 +22,7 @@ const mockFetch = async (url, options) => {
   if (String(url).includes(':20128/')) return new Response(cloudStatus === 200 ? audio : '', { status: cloudStatus, headers: { 'content-type': 'audio/mpeg' } });
   return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
 };
-const server = createTtsServer({ bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, fetchFn: mockFetch });
+const server = createTtsServer({ bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, fetchFn: mockFetch, cloudGainDb: 0 });
 server.listen(0, '127.0.0.1'); await once(server, 'listening');
 const base = `http://127.0.0.1:${server.address().port}`;
 const request = () => fetch(base + '/v1/audio/speech', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'amadeus-tts', voice: 'kurisu-v1', input: '短いテストです。', style: 'soft', response_format: 'mp3' }) });
@@ -32,3 +39,16 @@ try {
   requests.length = 0; cloudStatus = 401; result = await request(); assert.equal(result.status, 502); assert.equal(requests.length, 1);
   console.log('TTS routing checks passed');
 } finally { server.close(); }
+
+const realGainServer = createTtsServer({ bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key,
+  fetchFn: async () => new Response(wav, { status: 200, headers: { 'content-type': 'audio/wav' } }) });
+realGainServer.listen(0, '127.0.0.1'); await once(realGainServer, 'listening');
+try {
+  const response = await fetch(`http://127.0.0.1:${realGainServer.address().port}/v1/audio/speech`, {
+    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'amadeus-tts', voice: 'kurisu-v1', input: 'こんにちは。', response_format: 'wav' }),
+  });
+  assert.equal(response.status, 200);
+  const result = Buffer.from(await response.arrayBuffer()); const offset = result.indexOf(Buffer.from('data')) + 8;
+  assert.ok(offset >= 8); assert.ok(Math.abs(result.readInt16LE(offset + 100) - 7079) < 10);
+} finally { realGainServer.close(); }
