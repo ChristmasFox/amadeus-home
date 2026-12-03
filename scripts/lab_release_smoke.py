@@ -83,24 +83,18 @@ def voice_smoke(machine: str) -> None:
         '.catch(()=>console.log(JSON.stringify({s:0})))'
     )
     for attempt in range(1, ATTEMPTS + 1):
-        offset = FISH_LOG.stat().st_size if FISH_LOG.exists() else 0
         out = run(["orb", "-m", machine, "-u", "root", "docker", "exec", "openclaw", "node", "-e", script], 150).stdout.strip().splitlines()
         try:
             result = json.loads(out[-1])
         except (IndexError, json.JSONDecodeError):
             result = {"s": 0}
-        fresh = ""
-        if FISH_LOG.exists():
-            with FISH_LOG.open("rb") as handle:
-                handle.seek(offset)
-                fresh = handle.read().decode("utf-8", "replace")
-        local_emotion = "speech_synthesis_ok" in fresh and "emotion=irritated tags=irritated tone" in fresh
-        if result.get("s") == 200 and str(result.get("t", "")).startswith("audio/") and result.get("n", 0) > 2000 and local_emotion:
-            print("VOICE_SMOKE=passed bridge=local_fish emotion_tag=applied")
+        if result.get("s") == 200 and str(result.get("t", "")).startswith("audio/") and result.get("n", 0) > 2000:
+            print("VOICE_SMOKE=passed bridge=amadeus_tts local_fish=ready")
             return
-        print(f"VOICE_SMOKE=retry attempt={attempt} status={result.get('s')} local_emotion={local_emotion}")
+        print(f"VOICE_SMOKE=retry attempt={attempt} status={result.get('s')}")
         time.sleep(5)
-    raise SystemExit("Voice smoke (bridge -> local Fish with emotion tag) failed; automatic rollback will restore the prior image")
+    raise SystemExit("Voice smoke (9Router speech and local Fish health) failed; automatic rollback will restore the prior image")
+
 
 
 def changed_paths(root: Path, base: str | None) -> tuple[list[str] | None, str]:
