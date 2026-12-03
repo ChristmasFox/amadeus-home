@@ -1,23 +1,13 @@
 # 9Router Amadeus speech bridges
 
-The staged TTS bridge listens on container loopback `127.0.0.1:20130` and
-preserves the single logical `amadeus-tts` connection and model alias. Every
-valid request, including the Kurisu emotions (`irritated`, `embarrassed`,
-`angry`, `sarcastic`, `soft`, `sad`), tries the authenticated Mac-local Fish
-Audio S2 Pro service at `host.docker.internal:18794` first; the local service
-turns the emotion into a Fish tag and sanitizes inline `[tags]` in the text.
-Operational local failures fall through to Qwen Audio 3.1, then Qwen Audio 3.0;
-there the emotion becomes the cloud `instruction` and inline tags are stripped
-so the cloud voice never reads them. Local configuration, authentication, and
-contract errors fail closed. `AMADEUS_TTS_EMOTIONS_ENABLED=false` restores the
-old default-only policy.
-
-Bridge health reports `emotionControlsEnabled=true`, `localProvider=fish-s2-pro-mlx`,
-`localModel=Fish-Audio-S2-Pro-8bit`, and the deterministic fallback
-order. Logs contain bounded provider/category/timing/size facts only; text,
-audio, authorization values, API keys, and model-bound voice IDs are not logged.
-The bridge reads protected 9Router secret files and does not own cloud
-credentials.
+The Lab TTS bridge listens on `127.0.0.1:20130` and keeps the logical
+`amadeus-tts` route. It calls the existing 9Router Fish Audio S3 Pro provider
+with the protected cloned voice ID first. Quota, rate limit and operational
+failures fall back to the authenticated Mac-local Fish S2 Pro service on
+port 18794. Authentication and invalid cloud requests fail closed. Local Fish
+continues to apply the requested emotion. Cloud text has inline tags removed.
+The router API key and Fish voice ID are protected files outside the repository.
+Logs do not contain text, audio, credentials or the voice ID.
 
 ## Gate-Local runtime
 
