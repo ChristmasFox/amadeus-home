@@ -94,6 +94,6 @@ test('Okabe receives its own voice-reply instructions without Kurisu persona', (
  const hooks=setup();
  const result=hooks.get('before_prompt_build')?.({}, {runId:'okabe-prompt',sessionKey:'agent:okabe:whatsapp:group:example@g.us',channel:'whatsapp'});
  assert.match(result.appendSystemContext,/Okabe voice replies/u);
- assert.match(result.appendSystemContext,/one voice part followed by one visible text part/u);
+ assert.match(result.appendSystemContext,/one voice part followed by one visible\s+text part/u);
  assert.doesNotMatch(result.appendSystemContext,/Kurisu/u);
 });
