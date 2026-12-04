@@ -72,7 +72,7 @@ export function registerOwnerDmPreferences(api: OpenClawPluginApi, dependencies:
   api.on('before_prompt_build', (_event, context) => {
     try {
       if (!isOwnerDirectSession(context.sessionKey, owner())) return;
-      const candidates = workspaceCandidates(api, context.workspaceDir);
+      const candidates = workspaceCandidates(api, context.workspaceDir, context.sessionKey);
       if (!candidates.length) { logOnce('amadeus owner dm preferences skipped reason=no-workspace'); return; }
       const text = firstWorkspaceText(candidates, readOwnerDmPreferences);
       if (!text) { logOnce('amadeus owner dm preferences skipped reason=no-file'); return; }

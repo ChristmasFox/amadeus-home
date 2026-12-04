@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Run the deploy's actual configuration validator on a synthetic Okabe config."""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+prepare_path = Path('scripts/openclaw_prepare.py')
+spec = importlib.util.spec_from_file_location('prepare', prepare_path)
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
+config = json.loads(Path('integrations/openclaw/openclaw.json.example').read_text())
+config.setdefault('commands', {})['ownerAllowFrom'] = ['whatsapp:+15550100000']
+config['tools']['toolsBySender'] = {'*': {'allow': [*prepare.NON_OWNER_TOOL_ALLOWLIST, *prepare.LUCKIN_TOOL_ALLOWLIST]}, 'e164:+15550100000': {'allow': ['*']}}
+config['channels']['whatsapp']['accounts']['secondary'].update({'dmPolicy': 'open', 'allowFrom': ['*']})
+config = prepare.configure_okabe(config)
+source = Path('scripts/deploy-openclaw.sh').read_text()
+anchor = 'orb -m "$MACHINE" -u root python3 - "$OPENCLAW_DATA_DIR/config/openclaw.json" <<\'PY\'\n'
+assert source.count(anchor) >= 1
+validator = source.rsplit(anchor, 1)[1].split('\nPY\n', 1)[0]
+with TemporaryDirectory() as tmp:
+    path = Path(tmp) / 'openclaw.json'
+    path.write_text(json.dumps(config))
+    result = subprocess.run([sys.executable, '-', str(path)], input=validator, text=True, capture_output=True)
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    assert 'OWNER_TOOL_POLICY=group_scoped' in result.stdout
+    config['channels']['whatsapp']['accounts']['okabe']['groups']['*']['requireMention'] = False
+    path.write_text(json.dumps(config))
+    result = subprocess.run([sys.executable, '-', str(path)], input=validator, text=True, capture_output=True)
+    assert result.returncode != 0 and 'Okabe group policy' in result.stderr
+print('OKABE_DEPLOY_CONFIG_VALIDATOR=passed')

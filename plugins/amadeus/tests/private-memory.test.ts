@@ -143,3 +143,24 @@ test('an unknown owner hides private memory', async () => {
   const before = hooks.get('before_tool_call')!;
   assert.equal((await before({ toolName: 'memory_get', params: { path: 'MEMORY.md' } }, { sessionKey: DM }))?.block, true);
 });
+
+test('same-named memory is classified in the current agent workspace', async () => {
+  const kurisu = await mkdtemp(join(tmpdir(), 'kurisu-memory-'));
+  const okabe = await mkdtemp(join(tmpdir(), 'okabe-memory-'));
+  try {
+    for (const dir of [kurisu, okabe]) await mkdir(join(dir, 'memory'));
+    await writeFile(join(kurisu, 'memory', '2026-10-31-1032.md'), `- **Session Key**: ${GROUP}\n`);
+    await writeFile(join(okabe, 'memory', '2026-10-31-1032.md'), `- **Session Key**: ${DM.replace('agent:main:', 'agent:okabe:')}\n`);
+    const hooks = new Map<string, (...args: any[]) => any>();
+    const api = { config: { agents: { defaults: { workspace: kurisu }, entries: { okabe: { workspace: okabe } } } }, logger: { info() {} }, on: (name: string, handler: (...args: any[]) => any) => hooks.set(name, handler) } as unknown as OpenClawPluginApi;
+    registerPrivateMemoryGuard(api, { ownerDigits: async () => OWNER });
+    await settle();
+    const before = hooks.get('before_tool_call')!;
+    const event = { toolName: 'memory_get', params: { path: 'memory/2026-10-31-1032.md' } };
+    assert.equal(await before(event, { sessionKey: GROUP }), undefined);
+    assert.equal((await before(event, { sessionKey: GROUP.replace('agent:main:', 'agent:okabe:') }))?.block, true);
+  } finally {
+    await rm(kurisu, { recursive: true, force: true });
+    await rm(okabe, { recursive: true, force: true });
+  }
+});

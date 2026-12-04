@@ -170,3 +170,18 @@ test('missing everywhere injects nothing and logs each skip reason once', async 
     await rm(empty, { recursive: true, force: true });
   }
 });
+
+test('Okabe never inherits private preferences from Kurisu workspace', async () => {
+  const kurisu = await workspace('KURISU-PRIVATE');
+  const okabe = await workspace();
+  try {
+    const inject = await setup(async () => OWNER, { agents: { defaults: { workspace: kurisu }, entries: { okabe: { workspace: okabe } } } });
+    const dm = DM.replace('agent:main:', 'agent:okabe:');
+    assert.equal(inject(dm, okabe), undefined);
+    assert.equal(inject(dm, undefined), undefined);
+    assert.equal(inject(dm, kurisu), undefined);
+  } finally {
+    await rm(kurisu, { recursive: true, force: true });
+    await rm(okabe, { recursive: true, force: true });
+  }
+});

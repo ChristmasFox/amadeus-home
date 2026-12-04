@@ -697,6 +697,7 @@ if ((AUTO_RELEASE || CANDIDATE)); then
     "$CHECKPOINT_DIR"
     "$OPENCLAW_COMPOSE_FILE" openclaw-compose.before.yml
     "$OPENCLAW_APP_DIR/.env" openclaw-compose.env.before
+    "$OPENCLAW_DATA_DIR/config/openclaw.json" openclaw-config.before.json
   )
 fi
 orb -m "$MACHINE" -u root python3 - "${CHECKPOINT_ARGS[@]}" <<'PY'
@@ -830,6 +831,12 @@ tar -C "$ROOT_DIR/scripts" -cf - \
     node "$tmp/patch-openclaw-whatsapp-voice-lifecycle.mjs" --whatsapp-root /home/node/.openclaw/npm/projects
   '
   orb -m "$MACHINE" -u root docker exec -i openclaw sh -ec '
+    tmp=$(mktemp /tmp/amadeus-okabe-mention.XXXXXX.mjs)
+    trap "rm -f $tmp" EXIT
+    cat > "$tmp"
+    node "$tmp" /home/node/.openclaw/npm/projects
+  ' < "$ROOT_DIR/scripts/patch-openclaw-okabe-mention.mjs"
+  orb -m "$MACHINE" -u root docker exec -i openclaw sh -ec '
     tmp=$(mktemp /tmp/amadeus-reconnect.XXXXXX.mjs)
     trap "rm -f $tmp" EXIT
     cat > "$tmp"
@@ -891,11 +898,12 @@ rollback_openclaw_candidate() {
     fi
     orb -m "$MACHINE" -u root python3 - \
       "$CHECKPOINT_DIR/openclaw-compose.before.yml" "$OPENCLAW_COMPOSE_FILE" \
-      "$CHECKPOINT_DIR/openclaw-compose.env.before" "$OPENCLAW_APP_DIR/.env" <<'PY'
+      "$CHECKPOINT_DIR/openclaw-compose.env.before" "$OPENCLAW_APP_DIR/.env" \
+      "$CHECKPOINT_DIR/openclaw-config.before.json" "$OPENCLAW_DATA_DIR/config/openclaw.json" <<'PY'
 import os, sys, tempfile
 from pathlib import Path
-compose_source, compose_destination, env_source, env_destination = map(Path, sys.argv[1:])
-def restore(source, destination, required):
+compose_source, compose_destination, env_source, env_destination, config_source, config_destination = map(Path, sys.argv[1:])
+def restore(source, destination, required, node_owner=False):
     if source.is_symlink(): raise SystemExit('checkpoint configuration source is a symlink')
     if not source.exists():
         if required: raise SystemExit('checkpoint Compose source is unavailable')
@@ -910,9 +918,11 @@ def restore(source, destination, required):
         stream.flush()
         os.fsync(stream.fileno())
     os.chmod(temporary, source.stat().st_mode & 0o777)
+    if node_owner: os.chown(temporary, 1000, 1000)
     os.replace(temporary, destination)
 restore(compose_source, compose_destination, True)
 restore(env_source, env_destination, False)
+restore(config_source, config_destination, True, node_owner=True)
 PY
     restore_status=$?
     if ((restore_status == 0)); then
@@ -1262,6 +1272,26 @@ for name in ['pubg','amadeus','voice-reply','market','macos-host','image-upscale
 print('OPENCLAW_PREFLIGHT=passed')
 PY
 
+# Seed the isolated workspace only when Okabe is enabled. Existing runtime files
+# are never overwritten, including files or symlinks created by the user.
+orb -m "$MACHINE" -u root python3 - "$ROOT_DIR/scripts/openclaw_prepare.py" "$OPENCLAW_DATA_DIR" "$ROOT_DIR/integrations/openclaw/okabe-workspace-seed" <<'PYCODE'
+import importlib.util, json, sys
+from pathlib import Path
+prepare_path, data_dir, source = map(Path, sys.argv[1:])
+spec = importlib.util.spec_from_file_location('openclaw_prepare', prepare_path)
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
+config_path = data_dir / 'config' / 'openclaw.json'
+config = json.loads(config_path.read_text())
+if prepare.okabe_requested(data_dir, config):
+    seeds = {name + '.md': (source / (name + '.seed.md')).read_bytes()
+             for name in ('AGENTS', 'SOUL', 'USER', 'MEMORY', 'IDENTITY')}
+    created, preserved = prepare.seed_workspace_missing_only(data_dir / 'config' / 'workspace-okabe', seeds)
+    print(f'OKABE_WORKSPACE_SEEDS_CREATED={created} PRESERVED={preserved}')
+else:
+    print('OKABE_WORKSPACE=disabled')
+PYCODE
+
 # --openclaw-only skips openclaw_prepare.py; still migrate the group tool policy, directory-mode tool search, and other source-managed settings.
 orb -m "$MACHINE" -u root python3 - "$ROOT_DIR/scripts/openclaw_prepare.py" "$OPENCLAW_DATA_DIR/config/openclaw.json" <<'PY'
 import importlib.util, json, os, sys, time
@@ -1278,14 +1308,16 @@ if len(owners) != 1 or not str(owners[0]).startswith("whatsapp:+"):
 phone = str(owners[0]).split(":", 1)[1]
 keys = prepare.owner_tool_policy_keys(phone)
 whatsapp = config.setdefault("channels", {}).setdefault("whatsapp", {})
-before = json.dumps([whatsapp.get("groups", {}), config.get("channels", {}).get("telegram", {}).get("groups", {}), config.get("agents", {}).get("defaults", {}).get("heartbeat"), config.get("models", {}).get("providers", {}).get("nine_router"), config.get("tools", {}).get("toolsBySender"), config.get("tools", {}).get("toolSearch")], sort_keys=True)
+before = json.dumps(config, sort_keys=True)
 prepare.ensure_group_image_policies(whatsapp, keys)
 prepare.ensure_group_image_policies(config.setdefault("channels", {}).setdefault("telegram", {}))
 prepare.ensure_heartbeat_disabled(config)
 prepare.ensure_arthur_combo_thinking_levels(config)
 prepare.ensure_non_owner_luckin_tools(config)
 prepare.ensure_tool_search_directory_mode(config)
-after = json.dumps([whatsapp.get("groups", {}), config.get("channels", {}).get("telegram", {}).get("groups", {}), config.get("agents", {}).get("defaults", {}).get("heartbeat"), config.get("models", {}).get("providers", {}).get("nine_router"), config.get("tools", {}).get("toolsBySender"), config.get("tools", {}).get("toolSearch")], sort_keys=True)
+if prepare.okabe_requested(path.parent.parent, config):
+    config = prepare.configure_okabe(config)
+after = json.dumps(config, sort_keys=True)
 if before != after:
     backup = path.with_name(path.name + f".bak-owner-group-tools-{time.strftime('%Y%m%d%H%M%S')}")
     backup.write_bytes(path.read_bytes())
@@ -1342,7 +1374,11 @@ if sender_policies.get('e164:' + owner_phone, {}).get('allow') != ['*']:
 whatsapp = config.get('channels', {}).get('whatsapp', {})
 if whatsapp.get('dmPolicy') != 'open' or whatsapp.get('allowFrom') != ['*']:
     raise SystemExit('WhatsApp DM policy is not open for all senders')
-for account in whatsapp.get('accounts', {}).values():
+for account_id, account in whatsapp.get('accounts', {}).items():
+    if account_id == 'okabe':
+        if account.get('dmPolicy') != 'pairing' or account.get('allowFrom') != []:
+            raise SystemExit('Okabe DM policy must require pairing')
+        continue
     if isinstance(account, dict) and (account.get('dmPolicy') != 'open' or account.get('allowFrom') != ['*']):
         raise SystemExit('WhatsApp account DM policy is not open for all senders')
 if config.get('agents', {}).get('defaults', {}).get('mediaModels', {}).get('image', {}).get('primary') != 'openai/amadeus-image':
@@ -1352,7 +1388,11 @@ expected_group_tools = ['web_search', 'web_fetch', 'image_generate', 'pubg_resol
 for channel in ('whatsapp', 'telegram'):
     channel_config = config.get('channels', {}).get(channel, {})
     scopes = [channel_config.get('groups', {})]
-    scopes.extend(a['groups'] for a in channel_config.get('accounts', {}).values() if isinstance(a, dict) and 'groups' in a)
+    scopes.extend(a['groups'] for account_id, a in channel_config.get('accounts', {}).items() if not (channel == 'whatsapp' and account_id == 'okabe') and isinstance(a, dict) and 'groups' in a)
+    if channel == 'whatsapp' and 'okabe' in channel_config.get('accounts', {}):
+        okabe_group = channel_config['accounts']['okabe'].get('groups')
+        if okabe_group != {'*': {'requireMention': True, 'tools': {'allow': ['memory_search', 'memory_get', 'amadeus_remember']}}}:
+            raise SystemExit('Okabe group policy must require a mention and keep the narrow tool set')
     for groups in scopes:
         if not isinstance(groups, dict):
             raise SystemExit('channel group map must be an object')

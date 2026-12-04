@@ -11,6 +11,7 @@ import secrets
 import stat
 import sys
 import errno
+from copy import deepcopy
 from pathlib import Path
 
 
@@ -407,7 +408,10 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
     scopes = [groups]
     accounts = channel.get("accounts", {})
     if isinstance(accounts, dict):
-        for account in accounts.values():
+        for account_id, account in accounts.items():
+            # Okabe has a distinct, deliberately narrower account-level policy.
+            if account_id == "okabe":
+                continue
             if isinstance(account, dict) and "groups" in account:
                 if not isinstance(account["groups"], dict):
                     raise SystemExit("account groups must be an object")
@@ -441,6 +445,94 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
             group["tools"] = {"allow": list(GROUP_IMAGE_TOOL_ALLOWLIST)}
             # One tool set for every sender: the recognised per-sender owner rule is removed, not rewritten.
             group.pop("toolsBySender", None)
+
+
+OKABE_WORKSPACE = '/home/node/.openclaw/workspace-okabe'
+OKABE_AGENT_DIR = '/home/node/.openclaw/agents/okabe/agent'
+OKABE_TOOLS = ['memory_search', 'memory_get', 'amadeus_remember']
+
+
+def okabe_requested(data_dir: Path, config: dict) -> bool:
+    marker = data_dir / 'config' / 'enable-okabe'
+    if marker.is_symlink():
+        raise ValueError('Okabe enable marker must not be a symlink')
+    if marker.exists():
+        if not marker.is_file() or marker.read_text().strip() != 'enable-okabe-v1':
+            raise ValueError('invalid Okabe enable marker')
+        return True
+    return 'okabe' in config.get('channels', {}).get('whatsapp', {}).get('accounts', {})
+
+
+def configure_okabe(original: dict) -> dict:
+    config = deepcopy(original)
+    agents = config.setdefault('agents', {})
+    entries = agents.setdefault('entries', {})
+    if not isinstance(entries, dict):
+        raise ValueError('agents.entries must be an object')
+    if any(name != 'main' and isinstance(entry, dict) and entry.get('default') for name, entry in entries.items()):
+        raise ValueError('another default agent exists')
+    main = entries.setdefault('main', {})
+    if not isinstance(main, dict):
+        raise ValueError('main agent must be an object')
+    main.pop('default', None)
+    if agents.get('ownership') not in (None, 'explicit'):
+        raise ValueError('unexpected agent ownership')
+    agents['ownership'] = 'explicit'
+    defaults = agents.setdefault('defaults', {})
+    for owner_key in ('systemAgent', 'authInheritance'):
+        owner = defaults.get(owner_key)
+        if owner not in (None, {'agentId': 'main'}):
+            raise ValueError(f'unexpected {owner_key} owner')
+        defaults[owner_key] = {'agentId': 'main'}
+    desired = {
+        'name': 'Okabe',
+        'workspace': OKABE_WORKSPACE,
+        'agentDir': OKABE_AGENT_DIR,
+        'identity': {'name': 'Okabe'},
+        'groupChat': {'mentionPatterns': []},
+        'skills': [],
+        'tools': {'profile': 'minimal', 'alsoAllow': OKABE_TOOLS, 'deny': ['group:runtime', 'group:fs', 'group:sessions', 'group:automation', 'message', 'browser', 'nodes', 'canvas']},
+        'memory': {'search': {'sources': ['memory'], 'extraPaths': [], 'rememberAcrossConversations': False}},
+    }
+    if 'okabe' in entries and entries['okabe'] != desired:
+        raise ValueError('existing Okabe agent differs; refusing to overwrite')
+    entries['okabe'] = desired
+    tools = config.setdefault('tools', {})
+    if not isinstance(tools, dict):
+        raise ValueError('tools must be an object')
+    # Session tools cannot browse the other agent's history.
+    sessions = tools.setdefault('sessions', {})
+    if sessions.get('visibility') != 'self':
+        sessions['visibility'] = 'agent'
+    tools.setdefault('agentToAgent', {})['enabled'] = False
+    bindings = config.setdefault('bindings', [])
+    if not isinstance(bindings, list):
+        raise ValueError('bindings must be a list')
+    target = {'agentId': 'okabe', 'match': {'channel': 'whatsapp', 'accountId': 'okabe'}}
+    main_whatsapp = {'agentId': 'main', 'match': {'channel': 'whatsapp', 'accountId': '*'}}
+    main_telegram = {'agentId': 'main', 'match': {'channel': 'telegram', 'accountId': '*'}}
+    for binding in bindings:
+        if not isinstance(binding, dict):
+            raise ValueError('invalid agent binding')
+        match = binding.get('match', {})
+        if not isinstance(match, dict):
+            raise ValueError('invalid agent binding match')
+        if match.get('channel') == 'whatsapp' and match.get('accountId') in (None, '*', 'okabe') and binding not in (target, main_whatsapp):
+            raise ValueError('existing WhatsApp binding could conflict with Okabe')
+    for binding in (target, main_whatsapp, main_telegram):
+        if binding not in bindings:
+            bindings.append(binding)
+    whatsapp = config.setdefault('channels', {}).setdefault('whatsapp', {})
+    accounts = whatsapp.setdefault('accounts', {})
+    if not isinstance(accounts, dict):
+        raise ValueError('WhatsApp accounts must be an object')
+    account = {'enabled': True, 'dmPolicy': 'pairing', 'allowFrom': [], 'groupPolicy': 'open',
+               'groups': {'*': {'requireMention': True, 'tools': {'allow': OKABE_TOOLS}}}, 'pluginHooks': {'messageReceived': True}, 'configWrites': False}
+    if 'okabe' in accounts and accounts['okabe'] != account:
+        raise ValueError('existing Okabe account differs; refusing to overwrite')
+    accounts['okabe'] = account
+    return config
+
 
 def main() -> None:
     if len(sys.argv) != 9:
@@ -586,7 +678,10 @@ def main() -> None:
     whatsapp["configWrites"] = False
     accounts = whatsapp.get("accounts")
     if isinstance(accounts, dict):
-        for account in accounts.values():
+        for account_id, account in accounts.items():
+            # Do not overwrite a separately paired agent's direct-message policy.
+            if account_id == "okabe":
+                continue
             if isinstance(account, dict):
                 account["dmPolicy"] = "open"
                 account["allowFrom"] = ["*"]
@@ -595,6 +690,8 @@ def main() -> None:
     ensure_heartbeat_disabled(config)
     ensure_arthur_combo_thinking_levels(config)
     ensure_group_image_policies(config.setdefault("channels", {}).setdefault("telegram", {}))
+    if okabe_requested(data_dir, config):
+        config = configure_okabe(config)
 
     temporary = config_dir / "openclaw.json.codex-tmp"
     temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")

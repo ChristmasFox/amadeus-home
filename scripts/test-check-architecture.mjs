@@ -55,6 +55,11 @@ try {
   assert.ok(nestedErrors.some((error) => error.includes('amadeus source contains unscoped prompt enrichment:')));
 
   rmSync(nestedPromptPath, { force: true });
+  const timingPath = join(fixture, 'plugins/amadeus/src/performance-observability.ts');
+  const timingSource = readFileSync(timingPath, 'utf8');
+  writeFileSync(timingPath, timingSource + '\nconst forbidden = { appendSystemContext: \"leak\" };\n');
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('amadeus source contains unscoped prompt enrichment: plugins/amadeus/src/performance-observability.ts')));
+  writeFileSync(timingPath, timingSource);
   const pubgIndexPath = join(fixture, 'plugins/pubg/src/index.ts');
   writeFileSync(pubgIndexPath, `${readFileSync(pubgIndexPath, 'utf8')}\nconst unmapped = { name: 'pubg_unmapped_tool' };\n`);
   const registryErrors = checkArchitecture(fixture);

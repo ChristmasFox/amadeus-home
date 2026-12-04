@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configFor } from './config.js';
 import { readRequiredFile } from './config.js';
@@ -218,13 +218,24 @@ export async function ownerDigits(api: OpenClawPluginApi): Promise<string | unde
 }
 
 /** Ordered, de-duplicated workspace candidates: the configured default workspace first, then the hook context's. */
-export function workspaceCandidates(api: Pick<OpenClawPluginApi, 'config'>, contextDir?: string): string[] {
+export function workspaceCandidates(api: Pick<OpenClawPluginApi, 'config'>, contextDir?: string, sessionKey?: string): string[] {
   const found: string[] = [];
   try {
     const configured = (api.config as { agents?: { defaults?: { workspace?: unknown } } } | undefined)?.agents?.defaults?.workspace;
     if (typeof configured === 'string') found.push(configured);
   } catch {
     // an unreadable config simply contributes no candidate
+  }
+  // A non-main agent must never fall back to the default agent workspace.
+  // Missing or mismatched workspace metadata fails closed.
+  const agent = /^agent:([^:]+):/u.exec(sessionKey ?? '')?.[1];
+  if (agent && agent !== 'main') {
+    const candidate = typeof contextDir === 'string' ? contextDir.trim() : '';
+    const entries = (api.config as { agents?: { entries?: Record<string, { workspace?: unknown }> } } | undefined)?.agents?.entries;
+    const expected = entries?.[agent]?.workspace;
+    if (!candidate || typeof expected !== 'string' || !expected.trim()) return [];
+    if (resolve(candidate) !== resolve(expected.trim()) || found.some((entry) => resolve(entry.trim()) === resolve(candidate))) return [];
+    return [candidate];
   }
   if (typeof contextDir === 'string') found.push(contextDir);
   return [...new Set(found.map((entry) => entry.trim()).filter(Boolean))];
@@ -319,7 +330,7 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
     if (!sessionKey || chatKind(sessionKey) === 'other') return;
     const isOwnerDm = isOwnerDirectSession(sessionKey, owner());
     try {
-      const candidates = workspaceCandidates(api, context.workspaceDir);
+      const candidates = workspaceCandidates(api, context.workspaceDir, sessionKey);
       if (!candidates.length) { logOnce('amadeus session digest skipped reason=no-workspace'); return; }
       const digest = firstWorkspaceText(candidates, (dir) => {
         try { return readFileSync(sessionDigestFile(dir, sessionKey, isOwnerDm), 'utf8').trim() || undefined; } catch { return undefined; }
