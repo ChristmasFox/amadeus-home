@@ -526,7 +526,7 @@ def configure_okabe(original: dict) -> dict:
     accounts = whatsapp.setdefault('accounts', {})
     if not isinstance(accounts, dict):
         raise ValueError('WhatsApp accounts must be an object')
-    account = {'enabled': True, 'dmPolicy': 'pairing', 'allowFrom': [], 'groupPolicy': 'open',
+    account = {'enabled': True, 'dmPolicy': 'open', 'allowFrom': ['*'], 'groupPolicy': 'open',
                'groups': {'*': {'requireMention': True, 'tools': {'allow': OKABE_TOOLS}}}, 'pluginHooks': {'messageReceived': True}, 'configWrites': False}
     if 'okabe' in accounts and accounts['okabe'] != account:
         raise ValueError('existing Okabe account differs; refusing to overwrite')
@@ -679,7 +679,7 @@ def main() -> None:
     accounts = whatsapp.get("accounts")
     if isinstance(accounts, dict):
         for account_id, account in accounts.items():
-            # Do not overwrite a separately paired agent's direct-message policy.
+            # Okabe's direct-message policy is set explicitly by configure_okabe below.
             if account_id == "okabe":
                 continue
             if isinstance(account, dict):

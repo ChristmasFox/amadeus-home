@@ -1375,10 +1375,6 @@ whatsapp = config.get('channels', {}).get('whatsapp', {})
 if whatsapp.get('dmPolicy') != 'open' or whatsapp.get('allowFrom') != ['*']:
     raise SystemExit('WhatsApp DM policy is not open for all senders')
 for account_id, account in whatsapp.get('accounts', {}).items():
-    if account_id == 'okabe':
-        if account.get('dmPolicy') != 'pairing' or account.get('allowFrom') != []:
-            raise SystemExit('Okabe DM policy must require pairing')
-        continue
     if isinstance(account, dict) and (account.get('dmPolicy') != 'open' or account.get('allowFrom') != ['*']):
         raise SystemExit('WhatsApp account DM policy is not open for all senders')
 if config.get('agents', {}).get('defaults', {}).get('mediaModels', {}).get('image', {}).get('primary') != 'openai/amadeus-image':

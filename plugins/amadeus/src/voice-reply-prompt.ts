@@ -51,6 +51,7 @@ export const WHATSAPP_REACT_INSTRUCTION = 'End the last text part with exactly o
 export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions: DeliveryBoundaryOptions = {}): void {
   const root = api.rootDir ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const skill = readFileSync(resolve(root, 'skills/voice-reply/SKILL.md'), 'utf8');
+  const okabeSkill = readFileSync(resolve(root, 'skills/voice-reply-okabe/SKILL.md'), 'utf8');
   const boundary = registerDeliveryBoundary(api, boundaryOptions);
   const loggedInvalidRuns = new Set<string>();
   const warnInvalidStructuredOutput = (runId: string, envelope: { fallbackReason?: string; channel: string }, raw: unknown): void => {
@@ -83,7 +84,8 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
     if (origin !== 'external_user' && origin !== 'inbound_voice') return;
     if (typeof context.sessionKey === 'string' && /^agent:okabe:/u.test(context.sessionKey)) {
       return { appendSystemContext: [
-        'Return ONLY the DeliveryEnvelope v2 Agent wire object: {\"version\":2,\"silent\":false,\"parts\":[{\"kind\":\"text\",\"text\":\"<answer>\"}]}. Escape control characters inside JSON strings. Use text only.',
+        okabeSkill,
+        'Use the Okabe voice profile selected by the runtime for this agent. Never emit a voice ID or provider detail in user-visible text. Follow the exact DeliveryEnvelope v2 formats in the Okabe voice skill.',
         ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION] : []),
       ].join('\n\n') };
     }

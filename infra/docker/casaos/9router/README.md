@@ -37,3 +37,10 @@ install it using `scripts/install-lab-voice-clip.sh --apply /absolute/path/to/au
 
 S3 audio is attenuated by 3 dB after synthesis, including when the source and
 requested formats match. Local S2 fallback and saved voice clips are unchanged.
+
+Kurisu's cloud clone id remains in its existing protected file. Okabe can use
+an independent cloud clone by setting the non-secret
+`AMADEUS_TTS_OKABE_FISH_VOICE_ID` value in the protected `9router.env`; each
+agent's cloud request uses its own clone id and speech direction. If the Okabe
+id is unset, his request stays local-only and still cannot fall back to
+Kurisu's voice.

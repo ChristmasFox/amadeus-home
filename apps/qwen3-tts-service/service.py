@@ -9,10 +9,12 @@ from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import secrets
+import stat
 import subprocess
 import threading
 import time
 import wave
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dataclasses import dataclass, replace
 from concurrent.futures import CancelledError, Future
@@ -23,6 +25,8 @@ MODEL_ID = "qwen3-tts-1.7b"
 FISH_MODEL_ID = "fish-audio-s2-pro"
 MODEL_ALIASES = frozenset((MODEL_ID, FISH_MODEL_ID, "amadeus-tts"))
 VOICE_ID = "kurisu-v1"
+OKABE_VOICE_ID = "Okabe-v1"
+SUPPORTED_VOICE_IDS = frozenset((VOICE_ID, OKABE_VOICE_ID))
 UPSTREAM_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
 MAX_TEXT = 1200
 MAX_BODY = 8192
@@ -32,17 +36,44 @@ MAX_PENDING_INFERENCES = 2
 QUEUE_START_TIMEOUT_S = 5  # fail closed before the upstream 120s TTS window
 
 
+def _voice_profile_ready(profile: Path, *, require_private: bool = False) -> bool:
+    if profile.is_symlink() or not profile.is_dir():
+        return False
+    try:
+        directory = profile.stat()
+        audio = (profile / "reference.wav").lstat()
+        transcript = (profile / "reference.txt").lstat()
+        if not stat.S_ISREG(audio.st_mode) or not stat.S_ISREG(transcript.st_mode):
+            return False
+        if require_private and (
+            stat.S_IMODE(directory.st_mode) & 0o077
+            or stat.S_IMODE(audio.st_mode) & 0o077
+            or stat.S_IMODE(transcript.st_mode) & 0o077
+        ):
+            return False
+        return bool((profile / "reference.txt").read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeError):
+        return False
+
+
 class QwenEngine:
     """Emergency source-level PyTorch MPS recovery engine; not production selected."""
 
     def __init__(self, profile: Path, model_path: str = UPSTREAM_MODEL, on_warmup=None,
+                 voice_profiles: Mapping[str, Path] | None = None,
                  *, language: str = "Auto", x_vector_only_mode: bool = False,
                  shared_model=None, warmup: bool = True):
-        if not profile.is_dir() or not (profile / "reference.wav").is_file():
-            raise ValueError("voice_profile_unavailable")
-        reference_text = (profile / "reference.txt").read_text(encoding="utf-8").strip()
-        if not reference_text:
-            raise ValueError("voice_profile_unavailable")
+        profiles = {VOICE_ID: profile, **dict(voice_profiles or {})}
+        profile_texts: dict[str, tuple[str, str]] = {}
+        for voice_id, voice_profile in profiles.items():
+            audio_path = voice_profile / "reference.wav"
+            transcript_path = voice_profile / "reference.txt"
+            if not voice_profile.is_dir() or not audio_path.is_file() or not transcript_path.is_file():
+                raise ValueError("voice_profile_unavailable")
+            reference_text = transcript_path.read_text(encoding="utf-8").strip()
+            if not reference_text:
+                raise ValueError("voice_profile_unavailable")
+            profile_texts[voice_id] = (str(audio_path), reference_text)
         import torch
         import soundfile as sf
         from qwen_tts import Qwen3TTSModel
@@ -53,10 +84,13 @@ class QwenEngine:
         self._model = shared_model if shared_model is not None else Qwen3TTSModel.from_pretrained(
             model_path, device_map="mps", dtype=torch.float16
         )
-        self._prompt = self._model.create_voice_clone_prompt(
-            ref_audio=str(profile / "reference.wav"), ref_text=reference_text,
-            x_vector_only_mode=x_vector_only_mode
-        )
+        self._prompts = {
+            voice_id: self._model.create_voice_clone_prompt(
+                ref_audio=audio_path, ref_text=reference_text,
+                x_vector_only_mode=x_vector_only_mode
+            )
+            for voice_id, (audio_path, reference_text) in profile_texts.items()
+        }
         self._language = language
         self._lock = threading.Lock()
         if warmup:
@@ -65,16 +99,19 @@ class QwenEngine:
             # Real synthesis before production readiness; benchmark opts out to measure first call.
             self.synthesize("你好，我已经准备好了。")
 
-    def synthesize(self, text: str) -> tuple[bytes, int]:
-        wav, rate, _ = self.synthesize_timed(text)
+    def synthesize(self, text: str, voice_id: str = VOICE_ID) -> tuple[bytes, int]:
+        wav, rate, _ = self.synthesize_timed(text, voice_id)
         return wav, rate
 
-    def synthesize_timed(self, text: str) -> tuple[bytes, int, SynthesisTiming]:
+    def synthesize_timed(self, text: str, voice_id: str = VOICE_ID) -> tuple[bytes, int, SynthesisTiming]:
+        prompt = self._prompts.get(voice_id)
+        if prompt is None:
+            raise ValueError("voice_profile_unavailable")
         queued_at = time.monotonic_ns()
         with self._lock:
             locked_at = time.monotonic_ns()
             samples, rate = self._model.generate_voice_clone(
-                text=text, language=self._language, voice_clone_prompt=self._prompt
+                text=text, language=self._language, voice_clone_prompt=prompt
             )
             generated_at = time.monotonic_ns()
             output = io.BytesIO()
@@ -115,6 +152,7 @@ class InferenceJob:
     admitted_ns: int
     started: threading.Event
     result: Future[tuple[bytes, int, SynthesisTiming]]
+    voice_id: str = VOICE_ID
 
 class InferenceWorker:
     """One MLX model worker with a bounded FIFO queue."""
@@ -128,12 +166,12 @@ class InferenceWorker:
         self.thread = threading.Thread(target=self._run, name="qwen-inference", daemon=True)
         self.thread.start()
 
-    def submit(self, text: str) -> tuple[bytes, int, SynthesisTiming]:
+    def submit(self, text: str, voice_id: str = VOICE_ID) -> tuple[bytes, int, SynthesisTiming]:
         with self.admission_lock:
             if self.closed.is_set():
                 raise TtsBusyError()
             self.sequence += 1
-            job = InferenceJob(text, time.monotonic_ns(), threading.Event(), Future())
+            job = InferenceJob(text, time.monotonic_ns(), threading.Event(), Future(), voice_id)
             try:
                 self.pending.put_nowait((self.sequence, job))
             except queue.Full as exc:
@@ -161,7 +199,10 @@ class InferenceWorker:
                 engine = self.server.engine
                 if engine is None or self.server.state != "ready":
                     raise TtsBusyError()
-                wav, rate, timing = engine.synthesize_timed(job.text)
+                if job.voice_id == VOICE_ID:
+                    wav, rate, timing = engine.synthesize_timed(job.text)
+                else:
+                    wav, rate, timing = engine.synthesize_timed(job.text, job.voice_id)
                 wait_ms = (begun_ns - job.admitted_ns) / 1_000_000
                 job.result.set_result((wav, rate, replace(timing, queue_wait_ms=wait_ms + timing.queue_wait_ms)))
                 LOG.info("inference_completed")
@@ -184,22 +225,23 @@ class InferenceWorker:
         # An in-flight model call cannot safely be interrupted; the worker is daemonized.
         self.thread.join(timeout=0.5)
 
-def create_engine(profile: Path, model_path: str, on_warmup=None) -> SpeechEngine:
+def create_engine(profile: Path, model_path: str, on_warmup=None,
+                  voice_profiles: Mapping[str, Path] | None = None) -> SpeechEngine:
     backend = os.environ.get("AMADEUS_TTS_ENGINE", "mlx")
     if backend == "mps":
-        return QwenEngine(profile, model_path, on_warmup=on_warmup)
+        return QwenEngine(profile, model_path, on_warmup=on_warmup, voice_profiles=voice_profiles)
     if backend == "fish":
         model_id = os.environ.get("AMADEUS_TTS_FISH_MODEL")
         if not model_id:
             raise ValueError("fish_model_required")
         from fish_engine import FishMlxEngine
-        return FishMlxEngine(profile, model_id, on_warmup=on_warmup)
+        return FishMlxEngine(profile, model_id, on_warmup=on_warmup, voice_profiles=voice_profiles)
     if backend == "mlx":
         explicit_path = os.environ.get("AMADEUS_TTS_MLX_MODEL_PATH")
         if not explicit_path:
             raise ValueError("mlx_model_path_required")
         from mlx_engine import QwenMlxEngine
-        return QwenMlxEngine(profile, Path(explicit_path), on_warmup=on_warmup)
+        return QwenMlxEngine(profile, Path(explicit_path), on_warmup=on_warmup, voice_profiles=voice_profiles)
     raise ValueError("unsupported_speech_engine")
 
 class SpeechServer(ThreadingHTTPServer):
@@ -213,6 +255,7 @@ class SpeechServer(ThreadingHTTPServer):
         self.model_id = FISH_MODEL_ID if backend == "fish" else MODEL_ID
         self.model_revision = os.environ.get("AMADEUS_TTS_MODEL_REVISION", "e7dd0585652209fa0d7783659aad4e8a324de11c")
         self.engine: SpeechEngine | None = None
+        self.voice_profiles: dict[str, Path] = {}
         self.state = "starting"
         self.started = time.monotonic()
         self.inference = InferenceWorker(self)
@@ -225,7 +268,8 @@ class SpeechServer(ThreadingHTTPServer):
             close()
         super().server_close()
 
-    def load(self, profile: Path, model_path: str = UPSTREAM_MODEL) -> None:
+    def load(self, profile: Path, model_path: str = UPSTREAM_MODEL,
+             voice_profiles: Mapping[str, Path] | None = None) -> None:
         self.state = "loading_model"
         def expired() -> None:
             self.state = "failed"
@@ -235,9 +279,18 @@ class SpeechServer(ThreadingHTTPServer):
         watchdog.daemon = True
         watchdog.start()
         try:
+            profiles = {VOICE_ID: profile}
+            for voice_id, voice_profile in (voice_profiles or {}).items():
+                if voice_id in SUPPORTED_VOICE_IDS and voice_id != VOICE_ID:
+                    if _voice_profile_ready(voice_profile, require_private=(voice_id == OKABE_VOICE_ID)):
+                        profiles[voice_id] = voice_profile
+            self.voice_profiles = profiles
             # The selected Qwen engine performs real synthesis before readiness.
-            self.engine = create_engine(profile, model_path,
-                                        on_warmup=lambda: setattr(self, "state", "warming_up") if self.state != "failed" else None)
+            warmup = lambda: setattr(self, "state", "warming_up") if self.state != "failed" else None
+            if len(profiles) > 1:
+                self.engine = create_engine(profile, model_path, on_warmup=warmup, voice_profiles=profiles)
+            else:
+                self.engine = create_engine(profile, model_path, on_warmup=warmup)
             if self.state != "failed":
                 self.state = "ready"
         except Exception as exc:
@@ -275,10 +328,10 @@ class SpeechHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/healthz":
             state = self.server.state
-            self._json(200 if state == "ready" else 503, {"status": state, "provider": self.server.engine_name, "engine": "mlx" if self.server.engine_name.endswith("-mlx") else "mps", "model": os.environ.get("AMADEUS_TTS_FISH_MODEL", "Fish-Audio-S2-Pro") if self.server.engine_name.startswith("fish") else "Qwen3-TTS-12Hz-1.7B-Base-8bit" if self.server.engine_name.endswith("-mlx") else MODEL_ID, "voice": VOICE_ID, "language": "auto"})
+            self._json(200 if state == "ready" else 503, {"status": state, "provider": self.server.engine_name, "engine": "mlx" if self.server.engine_name.endswith("-mlx") else "mps", "model": os.environ.get("AMADEUS_TTS_FISH_MODEL", "Fish-Audio-S2-Pro") if self.server.engine_name.startswith("fish") else "Qwen3-TTS-12Hz-1.7B-Base-8bit" if self.server.engine_name.endswith("-mlx") else MODEL_ID, "voice": VOICE_ID, "availableVoices": list(self.server.voice_profiles), "language": "auto"})
         elif self.path == "/v1/voices":
             if self._authorized():
-                self._json(200, {"object": "list", "data": [{"id": VOICE_ID, "model": self.server.model_id}]})
+                self._json(200, {"object": "list", "data": [{"id": voice_id, "model": self.server.model_id} for voice_id in self.server.voice_profiles]})
         else:
             self._error(404, "not_found")
 
@@ -309,8 +362,12 @@ class SpeechHandler(BaseHTTPRequestHandler):
         if set(data) & {"baseline", "emotion_delta", "instruct", "generation_options", "options", "seed", "temperature", "top_k", "top_p", "max_new_tokens", "speed_factor", "repetition_penalty"}:
             self._error(400, "unsupported_production_field")
             return
-        if data.get("voice") != VOICE_ID:
+        voice_id = data.get("voice")
+        if voice_id not in SUPPORTED_VOICE_IDS:
             self._error(400, "unknown_voice")
+            return
+        if voice_id not in self.server.voice_profiles:
+            self._error(503, "voice_profile_unavailable")
             return
         text = data.get("input")
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
@@ -336,7 +393,7 @@ class SpeechHandler(BaseHTTPRequestHandler):
             return
         started = time.monotonic()
         try:
-            wav, _, timing = self.server.inference.submit(text)
+            wav, _, timing = self.server.inference.submit(text, voice_id)
             if not wav or len(wav) > MAX_AUDIO:
                 raise RuntimeError("invalid_audio")
             with wave.open(io.BytesIO(wav), "rb") as reader:
@@ -362,7 +419,7 @@ class SpeechHandler(BaseHTTPRequestHandler):
             "audio_ms=%d queue_wait_ms=%.1f generate_or_model_ms=%.1f "
             "decode_stage=inside_model_api wav_serialize_ms=%.1f engine_inside_lock_ms=%.1f "
             "encode_ms=%d total_ms=%d rtf=%.3f emotion=%s tags=%s",
-            self.server.model_id, VOICE_ID, fmt, input_bucket, audio_duration_ms,
+            self.server.model_id, voice_id, fmt, input_bucket, audio_duration_ms,
             timing.queue_wait_ms, timing.generate_or_model_ms, timing.wav_serialize_ms,
             timing.engine_inside_lock_ms, encode_ms, total_ms, rtf, style, ','.join(effective_tags) or '-',
         )
@@ -383,8 +440,12 @@ def main() -> None:
     if len(token) < 32 or token_file.stat().st_mode & 0o077:
         raise ValueError("protected_tts_token_required")
     profile = Path(os.environ["AMADEUS_TTS_VOICE_DIR"])
+    voice_profiles = {VOICE_ID: profile}
+    okabe_profile = profile.parent / OKABE_VOICE_ID
+    if _voice_profile_ready(okabe_profile, require_private=True):
+        voice_profiles[OKABE_VOICE_ID] = okabe_profile
     server = SpeechServer((os.environ.get("AMADEUS_TTS_BIND", "127.0.0.1"), int(os.environ.get("AMADEUS_TTS_PORT", "18794"))), token)
-    threading.Thread(target=server.load, args=(profile, os.environ.get("AMADEUS_TTS_MODEL_PATH", UPSTREAM_MODEL)), daemon=True).start()
+    threading.Thread(target=server.load, args=(profile, os.environ.get("AMADEUS_TTS_MODEL_PATH", UPSTREAM_MODEL), voice_profiles), daemon=True).start()
     try:
         server.serve_forever(poll_interval=0.5)
     finally:

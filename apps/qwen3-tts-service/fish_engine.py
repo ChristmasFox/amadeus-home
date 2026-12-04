@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import threading
 import time
+from collections.abc import Mapping
 
 from engine_contract import SynthesisTiming
 
@@ -19,14 +20,19 @@ def _quantize_everything_with_scales(_cls, _path, _module) -> bool:
 
 
 class FishMlxEngine:
-    """Fish Audio S2 Pro zero-shot clone of the kurisu-v1 profile (tags pass through the text)."""
+    """One Fish Audio S2 Pro model shared by isolated per-agent voice profiles."""
 
-    def __init__(self, profile: Path, model_id: str, on_warmup=None):
-        if not profile.is_dir() or not (profile / "reference.wav").is_file():
-            raise ValueError("voice_profile_unavailable")
-        reference_text = (profile / "reference.txt").read_text(encoding="utf-8").strip()
-        if not reference_text:
-            raise ValueError("voice_profile_unavailable")
+    def __init__(self, profile: Path, model_id: str, on_warmup=None,
+                 voice_profiles: Mapping[str, Path] | None = None):
+        profiles = {"kurisu-v1": profile, **dict(voice_profiles or {})}
+        profile_texts: dict[str, tuple[Path, str]] = {}
+        for voice_id, voice_profile in profiles.items():
+            if not voice_profile.is_dir() or not (voice_profile / "reference.wav").is_file():
+                raise ValueError("voice_profile_unavailable")
+            reference_text = (voice_profile / "reference.txt").read_text(encoding="utf-8").strip()
+            if not reference_text:
+                raise ValueError("voice_profile_unavailable")
+            profile_texts[voice_id] = (voice_profile, reference_text)
         import mlx.core as mx
         import numpy as np
         import soundfile as sf
@@ -40,9 +46,10 @@ class FishMlxEngine:
         self._sf = sf
         Model.model_quant_predicate = classmethod(_quantize_everything_with_scales)
         self._model = load_model(model_id)
-        reference = load_audio(str(profile / "reference.wav"), sample_rate=self._model.sample_rate)
-        self._reference_audio = reference[0] if isinstance(reference, tuple) else reference
-        self._reference_text = reference_text
+        self._references: dict[str, tuple[object, str]] = {}
+        for voice_id, (voice_profile, reference_text) in profile_texts.items():
+            reference = load_audio(str(voice_profile / "reference.wav"), sample_rate=self._model.sample_rate)
+            self._references[voice_id] = (reference[0] if isinstance(reference, tuple) else reference, reference_text)
         self._cache_reference_prompt()
         self._lock = threading.Lock()
         if on_warmup is not None:
@@ -54,11 +61,12 @@ class FishMlxEngine:
         # The 46 s reference is re-encoded by the codec on every generate(); the
         # result only depends on the fixed profile, so compute it once.
         original = self._model._prepare_reference_prompt
-        cache: dict[str, tuple] = {}
+        cache: dict[tuple[int, str], tuple] = {}
+        reference_audio_ids = {id(audio) for audio, _ in self._references.values()}
 
         def cached(ref_audio, ref_text):
-            key = ref_text or ""
-            if ref_audio is self._reference_audio:
+            if id(ref_audio) in reference_audio_ids:
+                key = (id(ref_audio), ref_text or "")
                 if key not in cache:
                     cache[key] = original(ref_audio, ref_text)
                 return cache[key]
@@ -66,12 +74,15 @@ class FishMlxEngine:
 
         self._model._prepare_reference_prompt = cached
 
-    def synthesize_timed(self, text: str) -> tuple[bytes, int, SynthesisTiming]:
+    def synthesize_timed(self, text: str, voice_id: str = "kurisu-v1") -> tuple[bytes, int, SynthesisTiming]:
+        reference = self._references.get(voice_id)
+        if reference is None:
+            raise ValueError("voice_profile_unavailable")
         queued_at = time.monotonic_ns()
         with self._lock:
             locked_at = time.monotonic_ns()
-            output = list(self._model.generate(text=text, ref_audio=self._reference_audio,
-                                               ref_text=self._reference_text, verbose=False))
+            output = list(self._model.generate(text=text, ref_audio=reference[0],
+                                               ref_text=reference[1], verbose=False))
             if not output:
                 raise RuntimeError("no_audio_segments")
             samples = self._np.concatenate([self._np.asarray(item.audio, dtype="float32").reshape(-1) for item in output])

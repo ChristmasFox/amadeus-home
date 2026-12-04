@@ -2,13 +2,21 @@
 
 The production local engine is the owner-accepted Qwen3-TTS 1.7B Base through
 pinned `mlx-audio` 0.5.6 with the 8-bit
-`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` model. It uses the original
-operator-owned `kurisu-v1/reference.wav` + matching `reference.txt` profile,
-`lang_code="auto"`, pure ICL cloning, one model worker, and a bounded FIFO
-queue. The local engine does not receive persona/instruction/style/speed/pitch
-controls. Production normalizes valid style/emotion inputs to `default`, so all
-requests try local first. Emotion code remains available behind the explicit
-9Router `AMADEUS_TTS_EMOTIONS_ENABLED=true` opt-in; production sets it false.
+`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` model. Kurisu uses the
+operator-owned `kurisu-v1/reference.wav` and matching `reference.txt` profile.
+Okabe may use a separate `Okabe-v1/reference.wav` and matching
+`reference.txt` profile when those protected local files are installed. One
+model worker serves both profiles; the voice id is selected per request, and
+the service never substitutes one character's profile for the other's.
+In the default macOS layout, install Okabe's files under
+`~/Library/Application Support/Amadeus/voices/Okabe-v1/`; keep the directory
+at mode `700` and both files at mode `600`. The transcript must accurately
+match the Japanese speech in the WAV. Restart the local speech service after
+installing the pair so it registers the profile.
+`lang_code="auto"`, pure ICL cloning, and a bounded FIFO queue remain. The
+local engine does not receive persona/instruction/style/speed/pitch controls.
+Production normalizes valid style/emotion inputs to `default`. Emotion code
+remains available behind the explicit 9Router opt-in.
 
 `infra/macos/qwen3-tts-engine.json` is the declarative source for pinned source,
 model, and dependency revisions. The protected MLX assets remain under the
@@ -21,9 +29,11 @@ The authenticated OpenAI-compatible service binds **only** to
 `127.0.0.1:18794`; the OrbStack 9Router guest reaches the host loopback through
 `host.docker.internal`. `/healthz` exposes readiness and provider/model identity;
 `/v1/audio/speech` and `/v1/voices` require the protected Bearer token. The
-logical bridge order is local `qwen3-tts-mlx`, Qwen Audio 3.1, then Qwen Audio
-3.0. Configuration/auth/contract errors fail closed; operational local errors
-may fall through to cloud.
+Kurisu retains the configured cloud fallback order. Okabe requests are local
+only until a separate Okabe cloud clone is provisioned; local profile absence
+returns a synthesis failure, allowing the ordered text part to be delivered
+without sending audio in Kurisu's voice. Configuration/auth/contract errors
+fail closed.
 
 The live host has a separate Amadeus ImageAssets listener on
 `127.0.0.1:18792`, so the Goal's explicit collision exception selects the
