@@ -1612,11 +1612,12 @@ if ((CANDIDATE)); then
   fi
   DEPLOYMENT_SUMMARY="📡 **Lab 候选世界线已观测部署**（非正式版本发布）
 
-观测时间：${CANDIDATE_TIME}
-目标节点：${MACHINE}
-来源提交：\`${COMMIT}\`
-回滚点：\`${CHECKPOINT_ID}\`
-${CANDIDATE_CHANGE_NOTE:+世界线变动：${CANDIDATE_CHANGE_NOTE}}"
+• 观测时间：${CANDIDATE_TIME}
+• 当前版本：${AMADEUS_VERSION}
+• 目标节点：${MACHINE}
+• 来源提交：\`${COMMIT}\`
+• 回滚点：\`${CHECKPOINT_ID}\`
+${CANDIDATE_CHANGE_NOTE:+• 世界线变动：${CANDIDATE_CHANGE_NOTE}}"
   NOTIFICATION_SOURCE='amadeus-candidate-deploy'
   NOTIFICATION_HEADLINE="Amadeus 候选世界线 · ${COMMIT:0:8}"
   NOTIFICATION_SEVERITY='warning'
@@ -1645,8 +1646,7 @@ for owner_outbox in "$CHECKPOINT_DIR/owner-smoke" "$OPENCLAW_DATA_DIR/notificati
     --severity "$NOTIFICATION_SEVERITY" \
     --significance "$NOTIFICATION_SIGNIFICANCE" \
     --theme "$NOTIFICATION_THEME" \
-    --fact-label 版本 \
-    --fact-value "$AMADEUS_VERSION" \
+    $( ((CANDIDATE)) || printf '%s\n' --fact-label 版本 --fact-value "$AMADEUS_VERSION" ) \
     --worldline-closing
 done
 
