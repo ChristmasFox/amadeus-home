@@ -201,14 +201,15 @@ export function buildCloudRequest({ text, voiceId, format, emotion = 'default' }
   if (!(emotion in directions)) throw new Error('invalid_style');
   const direction = directions[emotion];
   const noShout = (value, replacement) => value.replace(/\[[^\]\r\n]*\b(?:shouting|shout|screaming|scream|yelling|yell|shrieking|shriek)\b[^\]\r\n]*\]/giu, replacement);
-  const input = emotion === 'angry'
+  const normalizeSpokenSymbols = (value) => value.replace(/(\[[^\]\r\n]+\])|([0-9０-９]+(?:\.[0-9０-９]+)?)\s*[%％]/gu, (_, tag, num) => (tag ? tag : `${num}パーセント`));
+  const input = normalizeSpokenSymbols(emotion === 'angry'
     ? noShout(text, `[${directions.angry}]`)
       .replace(/\[angry\]/giu, `[${directions.angry}]`)
       .replace(/\[tsk\]/giu, '')
       .trim()
     : emotion === 'embarrassed'
       ? noShout(text, '[flustered, indignant, conversational volume]').trim()
-      : noShout(text, '[emphatic, conversational volume]').trim();
+      : noShout(text, '[emphatic, conversational volume]').trim());
   return { model: `${CLOUD_MODEL}/${voiceId}`, input: direction && !/^\s*\[[^\]\r\n]+\]/u.test(input) ? `[${direction}] ${input}` : input, response_format: format };
 }
 

@@ -174,6 +174,14 @@ function validAttachment(value: unknown): value is AttachmentPart {
   return true;
 }
 
+function isJapaneseSpeech(value: string): boolean {
+  const spoken = value.replace(/\[[^\]\r\n]+\]/gu, '').trim();
+  const kana = spoken.match(/[\u3040-\u30ff]/gu)?.length ?? 0;
+  if (kana === 0) return false;
+  const han = spoken.match(/[\u4e00-\u9fff]/gu)?.length ?? 0;
+  return han + kana < 15 || kana / (han + kana) >= 0.18;
+}
+
 export function validateDeliveryEnvelope(value: unknown): value is DeliveryEnvelope {
   if (!value || typeof value !== 'object') return false;
   const envelope = value as Record<string, unknown>;
@@ -195,7 +203,7 @@ export function validateDeliveryEnvelope(value: unknown): value is DeliveryEnvel
     if (candidate.kind === 'text') {
       if (!nonEmpty(candidate.text) || containsControlToken(candidate.text)) return false;
     } else if (candidate.kind === 'voice') {
-      if ((candidate.clipId !== undefined && (candidate.clipId !== 'tuturu-v1' || candidate.speechText !== 'トゥットゥルー。')) || !nonEmpty(candidate.speechText) || !EMOTIONS.has(candidate.emotion as DeliveryEmotion) || !/[\u3040-\u30ff]/u.test(candidate.speechText) || containsControlToken(candidate.speechText)) return false;
+      if ((candidate.clipId !== undefined && (candidate.clipId !== 'tuturu-v1' || candidate.speechText !== 'トゥットゥルー。')) || !nonEmpty(candidate.speechText) || !EMOTIONS.has(candidate.emotion as DeliveryEmotion) || !isJapaneseSpeech(candidate.speechText) || containsControlToken(candidate.speechText)) return false;
     } else if (candidate.kind === 'attachment') {
       if (!validAttachment(part)) return false;
     } else return false;

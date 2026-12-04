@@ -9,6 +9,7 @@ assert.equal(buildCloudRequest({ text: '[excited] やった！', voiceId: voice,
 assert.equal(buildCloudRequest({ text: '[embarrassed] 模倣です。[flustered cough] [shouting] バカ岡部！', voiceId: voice, format: 'mp3', emotion: 'embarrassed' }).input, '[embarrassed] 模倣です。[flustered cough] [flustered, indignant, conversational volume] バカ岡部！');
 assert.equal(buildCloudRequest({ text: '[shouting] やった！', voiceId: voice, format: 'mp3', emotion: 'default' }).input, '[emphatic, conversational volume] やった！');
 assert.equal(buildCloudRequest({ text: '[loud screaming] ちょっと待って！', voiceId: voice, format: 'mp3', emotion: 'irritated' }).input, '[emphatic, conversational volume] ちょっと待って！');
+assert.equal(buildCloudRequest({ text: '勝率は40％よ。', voiceId: voice, format: 'mp3', emotion: 'default' }).input, '勝率は40パーセントよ。');
 const audio = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(100)]);
 assert.equal(CLOUD_GAIN_DB, -3);
 // A real PCM WAV verifies the transform instead of assuming ffmpeg received a flag.
