@@ -54,7 +54,7 @@ assert legacy_config["tools"]["toolSearch"] == {"enabled": True, "mode": "direct
 assert "allow" not in legacy_config["tools"]
 deploy_script = (ROOT / "scripts/deploy-openclaw.sh").read_text()
 assert "prepare.ensure_tool_search_directory_mode(config)" in deploy_script
-assert "config.get(\"tools\", {}).get(\"toolSearch\")" in deploy_script
+assert "tool_search = config.get('tools', {}).get('toolSearch', {})" in deploy_script
 assert "wait_for_image_generation_tasks" in deploy_script
 assert "tasks list --json --status running" in deploy_script
 assert c["tools"].get("deny") == ["tts", "message"]
