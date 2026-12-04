@@ -20,10 +20,14 @@ const dataOffset = adjusted.indexOf(Buffer.from('data')) + 8;
 assert.ok(dataOffset >= 8); assert.ok(Math.abs(adjusted.readInt16LE(dataOffset + 100) - 7079) < 10);
 const requests = [];
 let cloudStatus = 200;
+let cloudStatuses = null;
 const mockFetch = async (url, options) => {
   const body = JSON.parse(options.body);
   requests.push({ url: String(url), body });
-  if (String(url).includes(':20128/')) return new Response(cloudStatus === 200 ? audio : '', { status: cloudStatus, headers: { 'content-type': 'audio/mpeg' } });
+  if (String(url).includes(':20128/')) {
+    const status = cloudStatuses ? (cloudStatuses.shift() ?? cloudStatus) : cloudStatus;
+    return new Response(status === 200 ? audio : '', { status, headers: { 'content-type': 'audio/mpeg' } });
+  }
   return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
 };
 const server = createTtsServer({ bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, fetchFn: mockFetch, cloudGainDb: 0 });
@@ -34,12 +38,16 @@ try {
   let health = await (await fetch(base + '/healthz')).json();
   assert.deepEqual(health.fallbackOrder, [...CLOUD_MODELS, LOCAL_PROVIDER]);
   let result = await request(); assert.equal(result.status, 200); assert.equal(result.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[0]);
-  assert.equal(requests.length, 1); assert.equal(requests[0].body.model, `fish-audio/s3-pro/${voice}`); assert.equal(requests[0].body.input, '[slightly slower, softer clear voice, natural pause, earnest, no whisper, no overly sweet tone] 短いテストです。');
+  assert.equal(requests.length, 1); assert.equal(requests[0].body.model, `fish-audio/s3-pro-free/${voice}`); assert.equal(requests[0].body.input, '[slightly slower, softer clear voice, natural pause, earnest, no whisper, no overly sweet tone] 短いテストです。');
   requests.length = 0; const expressive = await fetch(base + '/v1/audio/speech', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({model:'amadeus-tts',voice:'kurisu-v1',input:'[delighted] こんにちは。',response_format:'mp3',style:'default'}) }); assert.equal(expressive.status, 200); assert.equal(requests[0].body.input, '[delighted] こんにちは。');
+  requests.length = 0; cloudStatuses = [429, 200]; result = await request();
+  assert.equal(result.status, 200); assert.equal(result.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[1]); assert.equal(result.headers.get('x-amadeus-tts-fallback'), 'cloud');
+  assert.equal(requests.length, 2); assert.equal(requests[0].body.model, `fish-audio/s3-pro-free/${voice}`); assert.equal(requests[1].body.model, `fish-audio/s3-pro/${voice}`);
+  cloudStatuses = null;
   requests.length = 0; cloudStatus = 402; result = await request();
-  assert.equal(result.status, 200); assert.equal(result.headers.get('x-amadeus-tts-provider'), LOCAL_PROVIDER);
-  assert.equal(requests.length, 2); assert.equal(requests[1].body.style, 'soft');
-  requests.length = 0; cloudStatus = 429; result = await request(); assert.equal(result.headers.get('x-amadeus-tts-provider'), LOCAL_PROVIDER); assert.equal(requests.length, 2);
+  assert.equal(result.status, 200); assert.equal(result.headers.get('x-amadeus-tts-provider'), LOCAL_PROVIDER); assert.equal(result.headers.get('x-amadeus-tts-fallback'), 'local');
+  assert.equal(requests.length, 3); assert.equal(requests[2].body.style, 'soft');
+  requests.length = 0; cloudStatus = 429; result = await request(); assert.equal(result.headers.get('x-amadeus-tts-provider'), LOCAL_PROVIDER); assert.equal(requests.length, 3);
   requests.length = 0; cloudStatus = 401; result = await request(); assert.equal(result.status, 502); assert.equal(requests.length, 1);
   console.log('TTS routing checks passed');
 } finally { server.close(); }

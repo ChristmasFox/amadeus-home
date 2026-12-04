@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 
-export const CLOUD_MODELS = Object.freeze(['fish-audio/s3-pro']);
+export const CLOUD_MODELS = Object.freeze(['fish-audio/s3-pro-free', 'fish-audio/s3-pro']);
 export const CLOUD_MODEL = CLOUD_MODELS[0];
 export const CLOUD_GAIN_DB = -3;
 
@@ -186,7 +186,7 @@ function cloudError(status) {
   return { fallback: false, result: failure(502, 'provider_unavailable') };
 }
 
-export function buildCloudRequest({ text, voiceId, format, emotion = 'default' }) {
+export function buildCloudRequest({ text, voiceId, format, emotion = 'default', model = CLOUD_MODEL }) {
   if (!/^[a-f0-9]{32}$/u.test(voiceId)) throw new Error('cloud_voice_id_invalid');
   if (!CLOUD_FORMATS.has(format)) throw new Error('unsupported_format');
   const directions = {
@@ -210,7 +210,7 @@ export function buildCloudRequest({ text, voiceId, format, emotion = 'default' }
     : emotion === 'embarrassed'
       ? noShout(text, '[flustered, indignant, conversational volume]').trim()
       : noShout(text, '[emphatic, conversational volume]').trim());
-  return { model: `${CLOUD_MODEL}/${voiceId}`, input: direction && !/^\s*\[[^\]\r\n]+\]/u.test(input) ? `[${direction}] ${input}` : input, response_format: format };
+  return { model: `${model}/${voiceId}`, input: direction && !/^\s*\[[^\]\r\n]+\]/u.test(input) ? `[${direction}] ${input}` : input, response_format: format };
 }
 
 export function classifyCloudFailure(error) {
@@ -258,23 +258,30 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, localKey, c
     if (data.language !== undefined && data.language !== 'ja') return sendJson(400, failure(400, 'audio_invalid').body);
     const requested = Number(req.headers['x-amadeus-deadline-ms']); const deadlineMs = Number.isFinite(requested) && requested > 0 ? Math.min(DEFAULT_DEADLINE_MS, requested) : DEFAULT_DEADLINE_MS; const deadlineAt = started + deadlineMs;
     let lastReason = 'provider_unavailable';
-    const cloudStarted = Date.now();
-    const cloudDeadline = Math.min(deadlineAt - RESERVE_MS, cloudStarted + Math.min(cloudTimeoutMs, CLOUD_BUDGET_MS));
-    try {
-      const response = await fetchWithDeadline(fetchFn, endpoint, { method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${cloudKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(buildCloudRequest({ text: data.input, voiceId: cloudVoiceId, format, emotion })) }, cloudDeadline);
-      if (!response.ok) {
-        if (![402, 408, 429, 500, 502, 503, 504].includes(response.status)) return sendJson(502, failure(502, 'cloud_request_failed').body);
-        lastReason = response.status === 402 || response.status === 429 ? 'quota_or_rate_limit' : 'provider_unavailable';
-      } else {
-        const raw = await readBounded(response.body && typeof response.body.getReader === 'function' ? Readable.fromWeb(response.body) : response.body, MAX_AUDIO, cloudDeadline);
-        const detected = detectAudioFormat(raw);
-        if (!detected) throw Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' });
-        const audio = await convertAudio(raw, detected, format, cloudDeadline, spawnFn, cloudGainDb);
-        sendAudio(audio, format, CLOUD_MODEL, false);
-        console.info(JSON.stringify({ run_id: runId, tts_provider: CLOUD_MODEL, provider_ms: Date.now() - cloudStarted, final_status: 'success' }));
-        return;
+    for (let index = 0; index < CLOUD_MODELS.length; index += 1) {
+      const cloudModel = CLOUD_MODELS[index];
+      const cloudStarted = Date.now();
+      const cloudDeadline = Math.min(deadlineAt - RESERVE_MS, cloudStarted + Math.min(cloudTimeoutMs, CLOUD_BUDGET_MS));
+      if (cloudDeadline <= cloudStarted) {
+        lastReason = 'deadline_exceeded';
+        break;
       }
-    } catch (error) { lastReason = classifyCloudFailure(error).category; }
+      try {
+        const response = await fetchWithDeadline(fetchFn, endpoint, { method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${cloudKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(buildCloudRequest({ text: data.input, voiceId: cloudVoiceId, format, emotion, model: cloudModel })) }, cloudDeadline);
+        if (!response.ok) {
+          if (![402, 408, 429, 500, 502, 503, 504].includes(response.status)) return sendJson(502, failure(502, 'cloud_request_failed').body);
+          lastReason = response.status === 402 || response.status === 429 ? 'quota_or_rate_limit' : 'provider_unavailable';
+        } else {
+          const raw = await readBounded(response.body && typeof response.body.getReader === 'function' ? Readable.fromWeb(response.body) : response.body, MAX_AUDIO, cloudDeadline);
+          const detected = detectAudioFormat(raw);
+          if (!detected) throw Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' });
+          const audio = await convertAudio(raw, detected, format, cloudDeadline, spawnFn, cloudGainDb);
+          sendAudio(audio, format, cloudModel, index > 0 ? 'cloud' : false);
+          console.info(JSON.stringify({ run_id: runId, tts_provider: cloudModel, provider_ms: Date.now() - cloudStarted, ...(index > 0 ? { fallback_reason: lastReason } : {}), final_status: 'success' }));
+          return;
+        }
+      } catch (error) { lastReason = classifyCloudFailure(error).category; }
+    }
     const localStarted = Date.now();
     const localDeadline = Math.min(deadlineAt - RESERVE_MS, localStarted + Math.min(localTimeoutMs, LOCAL_BUDGET_MS));
     try {
