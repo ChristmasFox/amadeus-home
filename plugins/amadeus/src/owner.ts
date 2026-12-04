@@ -258,7 +258,7 @@ export class OwnerNotifier {
     const runtime = this.api.runtime.gateway as unknown as GatewayRuntime;
     // A failed send is cached by the gateway under its idempotency key. Do not
     // consume that key during startup before the target listener is available.
-    const status = await runtime.request('channels.status', {}, { timeoutMs: 5_000 }) as {
+    const status = await runtime.request('channels.status', {}, { timeoutMs: 5_000, scopes: ['operator.read'] }) as {
       channelAccounts?: { whatsapp?: Array<{ accountId?: string; linked?: boolean; running?: boolean; connected?: boolean }> };
     } | undefined;
     const accounts = status?.channelAccounts?.whatsapp;
@@ -268,6 +268,7 @@ export class OwnerNotifier {
     }
     return runtime.request('send', {
       channel: 'whatsapp',
+      agentId: 'main',
       to: target,
       accountId: this.config.ownerWhatsappAccountId,
       message: renderOwnerNotification(event, { now: event.occurredAt }),

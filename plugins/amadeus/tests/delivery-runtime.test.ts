@@ -129,7 +129,7 @@ test('Telegram native text and actual Bot API document/photo primitives preserve
   const api={config:{channels:{telegram:{enabled:true,botToken:'123:test-only'}}},pluginConfig:{imageAssetServiceBaseUrl:'http://127.0.0.1:18792',imageAssetServiceTokenFile:join(root,'token'),imageAssetContainerRoot:root},runtime:{gateway:{request:async(_method:string,params:any)=>{gatewayCalls.push(params);}}},logger:{info(){},warn(){}}} as unknown as OpenClawPluginApi;
   const route={conversationId:'12345',threadId:42};
   const textEnv=createDeliveryEnvelope({runId:'telegram-text-run',deliveryId:'telegram-text-id',sessionKey:'telegram-s',channel:'telegram',origin:'external_user',silent:false,source:'agent_structured_output',parts:[{kind:'text',text:'Telegram 文本'}]});
-  await settleTelegramDelivery(api,textEnv,route);assert.equal(gatewayCalls[0].message,'Telegram 文本');assert.equal(gatewayCalls[0].threadId,42);assert.equal(uploads.length,0);
+  await settleTelegramDelivery(api,textEnv,route);assert.equal(gatewayCalls[0].message,'Telegram 文本');assert.equal(gatewayCalls[0].agentId,'main');assert.equal(gatewayCalls[0].threadId,42);assert.equal(uploads.length,0);
   for(const disposition of ['document','inline'] as const){
     const part=createAttachmentPart({assetId:id,mimeType:'image/png',fileName:'file.png',disposition,byteSize:bytes.length,sha256:sha,...(disposition==='inline'?{caption:'Telegram caption'}:{})});
     const env=createDeliveryEnvelope({runId:`telegram-${disposition}-run`,deliveryId:`telegram-${disposition}-id`,sessionKey:'telegram-s',channel:'telegram',origin:'external_user',silent:false,source:'tool_result',parts:[part]});

@@ -97,6 +97,7 @@ export function reviewIdempotencyKey(sessionKey: string, subscription: ReportSub
 export async function sendReview(gateway: ReportGateway, subscription: ReportSubscription, message: string, idempotencyKey: string): Promise<void> {
   await gateway.request('send', {
     channel: subscription.channel,
+    agentId: 'main',
     to: subscription.target,
     accountId: subscription.accountId,
     message,
