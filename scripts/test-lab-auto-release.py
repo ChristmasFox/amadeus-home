@@ -153,8 +153,8 @@ combined = auto.release_note_body([
     ("fix(lab): private soul", "Release-Note: 私聊设定更新。"),
 ], "通用更新。", consolidate=combine)
 assert combined == "- 生图升级到 2.6。" and len(seen_entries) == 2
-assert auto.release_note_body([("feat(lab): image", "")], "通用更新。", consolidate=lambda _: None) == "- 通用更新。"
-assert auto.release_note_body([("feat(lab): image", "")], "通用更新。", consolidate=lambda _: "- 私聊设定。") == "- 通用更新。"
+assert auto.release_note_body([("feat(lab): image", "")], "通用更新。", consolidate=lambda _: None) == "✨ **新功能**\n- image"
+assert auto.release_note_body([("feat(lab): image", "")], "通用更新。", consolidate=lambda _: "- 私聊设定。") == "✨ **新功能**\n- image"
 assert auto.consolidate_notes([{"text": "生图更新。"}], run=lambda *a, **k: Result(0, "- 生图更新。")) == "- 生图更新。"
 assert auto.consolidate_notes([{"text": "生图更新。"}], run=lambda *a, **k: Result(0, "- 私聊设定。")) is None
 with tempfile.TemporaryDirectory(prefix="lab-auto-release-range-") as temporary:

@@ -396,11 +396,11 @@ def consolidate_notes(entries: list[dict[str, Any]], *, run=subprocess.run) -> s
             {"role": "system", "content": "将按时间从旧到新排列的更新条目整合成简短中文发布日志。"
              "同一功能合并为一条，只保留最终状态，删除已被后续变更替代的旧方案；"
              "省略私聊隐私、个人信息、角色设定、记忆和凭据，不推测未提供的事实。"
-             "仅输出最多六条以 - 开头的条目，不加标题。"},
+             "仅输出最多十五条以 - 开头的条目，不加标题。"},
             {"role": "user", "content": "\n".join(entry["text"] for entry in entries)},
         ]}
         encoded = base64.b64encode(json.dumps(request, ensure_ascii=False).encode()).decode()
-        script = _SUMMARY_NODE.replace("REQUEST", json.dumps(encoded)).replace("max_tokens: 160", "max_tokens: 700")
+        script = _SUMMARY_NODE.replace("REQUEST", json.dumps(encoded)).replace("max_tokens: 160", "max_tokens: 1200")
         result = run(["orb", "-m", os.environ.get("ORBSTACK_MACHINE", "nyannyan"), "-u", "root",
                       "docker", "exec", "-i", "openclaw", "node", "-"], input=script, text=True,
                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=SUMMARY_TIMEOUT_SECONDS)
@@ -408,7 +408,7 @@ def consolidate_notes(entries: list[dict[str, Any]], *, run=subprocess.run) -> s
             return None
         output = __import__("re").sub(r"<think>.*?</think>", "", result.stdout, flags=__import__("re").S).strip()
         lines = output.splitlines()
-        if not 1 <= len(lines) <= 6 or len(output) > 1200 or any(
+        if not 1 <= len(lines) <= 15 or len(output) > 2400 or any(
             not line.startswith("- ") or _PRIVATE_NOTE.search(line) for line in lines
         ):
             return None
@@ -430,7 +430,6 @@ def release_note_body(commits: list[tuple[str, str]], fallback: str, summarize=N
                     return result
             except Exception:
                 pass
-        return f"- {fallback}"
     blocks = []
     for kind, heading in NOTE_SECTIONS:
         items = [f"- {entry['text']}" for entry in entries if entry["kind"] == kind]
@@ -810,8 +809,28 @@ def release_once(root: Path) -> None:
         lock.close()
 
 
-def formal_release(root: Path, *, bump: str = "patch") -> None:
+def preview_formal(root: Path, *, bump: str = "patch") -> None:
+    """Print the commits and generated RELEASE_NOTES.md since the last formal tag without mutating Git or runtime."""
+    fetch_main(root)
+    main_sha = git(root, "rev-parse", f"{REMOTE}/{BRANCH}")
+    commits = release_commits(root, main_sha)
+    if not commits and latest_formal_tag(root) is not None:
+        raise AutomationError("no Lab changes since the previous formal tag; refusing empty formal release")
+    tag = latest_formal_tag(root)
+    source_paths = (
+        git(root, "diff", "--name-only", f"{tag}..{main_sha}").splitlines()
+        if tag else git(root, "diff", "--name-only", f"{main_sha}^..{main_sha}").splitlines()
+    )
+    body = release_note_body(commits, release_note_summary(source_paths), budgeted(summarize_commit_zh), consolidate_notes)
+    print(f"FORMAL_PREVIEW_TAG_BASE={tag or 'none'} COMMIT_COUNT={len(commits)} BUMP={bump}")
+    print(body)
+
+
+def formal_release(root: Path, *, bump: str = "patch", dry_run: bool = False) -> None:
     """Arthur-approved formal path: bump VERSION, aggregate notes, deploy, tag."""
+    if dry_run:
+        preview_formal(root, bump=bump)
+        return
     if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
         ensure_private_dir(STATE_ROOT)
         fetch_main(root)
@@ -967,6 +986,8 @@ def main() -> int:
     parser.add_argument("--baseline-sha")
     parser.add_argument("--bump", choices=("patch", "minor", "major"), default="patch",
                         help="SemVer bump for formal (default: patch)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Preview formal release notes without bumping, deploying or tagging")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     if args.operation == "install":
@@ -992,7 +1013,7 @@ def main() -> int:
                 print("PENDING_RELEASE_VERSION=" + str(pending.get("version", "unknown")))
                 print("PENDING_DEPLOYED=" + str(bool(pending.get("deployed"))))
     elif args.operation == "formal":
-        formal_release(root, bump=args.bump)
+        formal_release(root, bump=args.bump, dry_run=args.dry_run)
     else:
         release_once(root)
     return 0
