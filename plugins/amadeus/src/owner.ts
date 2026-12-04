@@ -256,6 +256,16 @@ export class OwnerNotifier {
   private async send(event: OwnerEvent): Promise<unknown> {
     const target = await this.target();
     const runtime = this.api.runtime.gateway as unknown as GatewayRuntime;
+    // A failed send is cached by the gateway under its idempotency key. Do not
+    // consume that key during startup before the target listener is available.
+    const status = await runtime.request('channels.status', {}, { timeoutMs: 5_000 }) as {
+      channelAccounts?: { whatsapp?: Array<{ accountId?: string; linked?: boolean; running?: boolean; connected?: boolean }> };
+    } | undefined;
+    const accounts = status?.channelAccounts?.whatsapp;
+    const matches = Array.isArray(accounts) ? accounts.filter((account) => account.accountId === this.config.ownerWhatsappAccountId) : [];
+    if (matches.length !== 1 || matches[0]?.linked !== true || matches[0]?.running !== true || matches[0]?.connected !== true) {
+      throw new Error('owner WhatsApp account is not ready');
+    }
     return runtime.request('send', {
       channel: 'whatsapp',
       to: target,
