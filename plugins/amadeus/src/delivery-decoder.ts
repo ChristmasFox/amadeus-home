@@ -199,14 +199,16 @@ function voiceSubtitleFallback(context: DeliveryContext, envelope: DeliveryEnvel
     .replace(/\./gu, '。')
     .replace(/:/gu, '：');
   if (chinese && japanese && spoken && comparable(japanese) === comparable(spoken)) return undefined;
-  if (!spoken) return { envelope: createTextDelivery(context, `语音内容为空，本次先以文字回复：\n\n${visible}`, { source: 'agent_structured_output', fallbackReason: 'invalid_structured_output' }), status: 'malformed' };
-  const withoutReaction = visible.replace(/\[react:[^\]\r\n]+\]/gu, '').trim();
-  const japaneseLine = `日本語：${spoken}`;
-  const fixed = /(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u.test(withoutReaction)
-    ? withoutReaction.replace(/(^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u, (_match, before: string) => `${before}${japaneseLine}`)
-    : `${withoutReaction}\n\n${japaneseLine}`;
+  const chineseOnly = chinese || visible
+    .replace(/\[react:[^\]\r\n]+\]/gu, '')
+    .replace(/(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/gu, '')
+    .replace(/(?:^|\n)[ \t]*中文[ \t]*[:：][ \t]*/gu, '$1')
+    .trim();
   return {
-    envelope: createTextDelivery(context, `语音与文字未能对齐，本次先以文字回复：\n\n${fixed}`, { source: 'agent_structured_output', fallbackReason: 'invalid_structured_output' }),
+    envelope: createTextDelivery(context, chineseOnly || visible.replace(/\[react:[^\]\r\n]+\]/gu, '').trim(), {
+      source: 'agent_structured_output',
+      fallbackReason: 'invalid_structured_output',
+    }),
     status: 'malformed',
   };
 }

@@ -179,7 +179,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     // Language identity comes only from runtime-captured inbound text. A model
     // may translate taskLabel for image quality; that prompt is context, not a
     // reliable signal of the user's reply language.
-    const requestLanguage = originalRequest?.language ?? 'unknown';
+    const requestLanguage = originalRequest?.language === 'japanese' ? 'japanese' : 'chinese';
     if (requestContext) storeRequestContext(taskRequestContexts, input.taskId, requestContext, requestLanguage, TASK_REQUEST_CONTEXT_TTL_MS, MAX_TASK_REQUEST_CONTEXTS, now);
     return { ...(requestContext ? { requestContext } : {}), requestLanguage };
   };
