@@ -331,7 +331,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
       let runId = `whatsapp:${port.accountId}:${port.conversationId}:${port.messageId}`;
-      deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' });
+      deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
       const prepare = async (payload: unknown, info: { kind: string }) => {
         if (info.kind !== 'final') return null;
         if (isWhatsAppDirectFallbackNotice('whatsapp', port.sessionKey, payload)) {
@@ -345,7 +345,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           if (prepared.sessionKey !== port.sessionKey || prepared.channel !== 'whatsapp') throw new Error('delivery_route_mismatch');
           return { channelData: { amadeusDelivery: prepared } };
         }
-        const exactRunId = deliveryRuns.runIdFor(port.sessionKey) ?? runId;
+        const exactRunId = deliveryRuns.has(runId) ? runId : (deliveryRuns.runIdFor(port.sessionKey) ?? runId);
         const envelope = await deliveryRuns.prepare(exactRunId, row.text);
         return { channelData: { amadeusDelivery: envelope } };
       };
@@ -411,12 +411,12 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           disableBlockStreaming: true,
           onAgentRunStart: (id: string) => {
             runId = id;
-            deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' });
+            deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
           },
         },
         // A deliberate silent reply from the model (it judged the group chatter not addressed to her) is a finished turn,
         // not a missing reply: the host must not answer it with its canned "didn't catch that" fallback.
-        finalize: (result: { observedReplyDelivery?: boolean }) => visible || result.observedReplyDelivery === true || deliveryRuns.explicitSilenceFor(deliveryRuns.runIdFor(port.sessionKey) ?? runId),
+        finalize: (result: { observedReplyDelivery?: boolean }) => visible || result.observedReplyDelivery === true || deliveryRuns.explicitSilenceFor(deliveryRuns.has(runId) ? runId : (deliveryRuns.runIdFor(port.sessionKey) ?? runId)),
       };
     },
   };

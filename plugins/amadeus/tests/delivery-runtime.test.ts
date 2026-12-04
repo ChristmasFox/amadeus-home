@@ -367,3 +367,44 @@ test('detached image_generate delivers accepted start notice without silent-turn
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('concurrent media_completion and queued WhatsApp plan do not hijack an active turn runId', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amadeus-concurrent-runs-'));
+  const hooks = new Map<string, Array<(...args: any[]) => any>>();
+  const sends: string[] = [];
+  const sessionKey = 'agent:main:whatsapp:group:120363412330136379@g.us:thread:whatsapp-account-secondary';
+  try {
+    const api = {
+      rootDir: join(import.meta.dirname, '..'),
+      pluginConfig: { telegramEnabled: false },
+      logger: { info() {}, warn() {}, error() {} },
+      on(name: string, fn: (...args: any[]) => any) { hooks.set(name, [...(hooks.get(name) ?? []), fn]); },
+    };
+    registerVoiceReplyPrompt(api as any, { tts: async () => { throw new Error('unused'); } });
+    const boundary = (globalThis as any)[DELIVERY_BOUNDARY_GLOBAL];
+    const plan1 = boundary.createWhatsAppPlan({
+      accountId: 'secondary', conversationId: '120363412330136379@g.us', messageId: 'msg-1', sessionKey, inboundVoice: false,
+      start() {}, stop() {}, sendText: async (text) => { sends.push(text); return { messageId: 'sent-1' }; }, sendVoice: async () => ({}), sendImage: async () => ({}), sendDocument: async () => ({}), sendReaction: async () => {},
+    });
+    const run1 = 'active-user-run-1';
+    plan1.replyOptions.onAgentRunStart(run1);
+
+    // Simulate a queued WhatsApp plan and an overlapping media_completion prompt build on the same sessionKey.
+    boundary.createWhatsAppPlan({
+      accountId: 'secondary', conversationId: '120363412330136379@g.us', messageId: 'msg-2', sessionKey, inboundVoice: false,
+      start() {}, stop() {}, sendText: async () => ({}), sendVoice: async () => ({}), sendImage: async () => ({}), sendDocument: async () => ({}), sendReaction: async () => {},
+    });
+    for (const hook of hooks.get('before_prompt_build') ?? []) {
+      hook({}, { runId: 'image_generate:task-99:ok:agent-loop', sessionKey, channel: 'whatsapp', inputProvenance: { kind: 'inter_session', sourceTool: 'image_generate', sourceSessionKey: 'image_generate:task-99' } });
+    }
+
+    const wire = JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '正常回复。' }] });
+    const prepared = await plan1.delivery.preparePayload({ text: wire }, { kind: 'final' });
+    assert.equal(prepared?.channelData?.amadeusDelivery?.runId, run1);
+    await plan1.delivery.deliver(prepared, { kind: 'final' });
+    assert.equal(plan1.finalize({ observedReplyDelivery: false }), true);
+    assert.deepEqual(sends, ['正常回复。']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
