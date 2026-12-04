@@ -57,7 +57,10 @@ test('every turn of that group gets its roster, even after a reset; other conver
     // A reset only changes the session id; the key, and so the roster, stays.
     assert.match(turn(SESSION)?.appendSystemContext ?? '', /Example Push Name/u);
     assert.match(turn('agent:main:whatsapp:group:EXAMPLE_OTHER_ADDRESS@g.us')?.appendSystemContext ?? '', /identity_resolve/u);
-    assert.equal(turn(SESSION.replace('agent:main:', 'agent:okabe:')), undefined, 'another agent does not inherit the Kurisu identity roster');
+    const okabeTurn = turn(SESSION.replace('agent:main:', 'agent:okabe:'))?.appendSystemContext ?? '';
+    assert.match(okabeTurn, /## 本群名册/u, 'Okabe shares the public group addressing roster');
+    assert.doesNotMatch(okabeTurn, /identity_resolve|GROUP_VOICE_ANCHOR|群聊里的 Kurisu 语气/u, 'Okabe does not inherit Kurisu voice anchor or PUBG/identity tool rules');
+    assert.equal(turn(SESSION.replace('agent:main:', 'agent:other:')), undefined, 'unknown agents do not inherit the group roster');
     const direct = turn('agent:main:whatsapp:direct:EXAMPLE_ADDRESS');
     assert.equal(direct, undefined, 'private conversations do not receive the group rule');
   } finally {
