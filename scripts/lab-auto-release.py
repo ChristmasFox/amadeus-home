@@ -264,6 +264,10 @@ fetch('http://9router:20128/v1/chat/completions', {
   const chunks = raw.trimStart().startsWith('data:')
     ? raw.split('\n').filter((l) => l.startsWith('data:') && !l.includes('[DONE]')).map((l) => JSON.parse(l.slice(5)))
     : [JSON.parse(raw)];
+  if (chunks.some((j) => j.choices?.[0]?.finish_reason === 'length')) {
+    process.stderr.write('truncated');
+    process.exit(2);
+  }
   process.stdout.write(chunks.map((j) => j.choices?.[0]?.message?.content ?? j.choices?.[0]?.delta?.content ?? '').join(''));
 })
   .catch((e) => { process.stderr.write(String(e?.message ?? e)); process.exit(1); });
@@ -388,16 +392,18 @@ _PRIVATE_NOTE = __import__("re").compile(
 )
 
 
-def consolidate_notes(entries: list[dict[str, Any]], *, run=subprocess.run) -> str | None:
-    """Combine chronological user-facing entries; fail closed if the model is unavailable."""
+def _consolidate_section(items: list[str], *, run=subprocess.run) -> list[str] | None:
+    """Merge repeated/superseded bullets within one section; return None on any truncation or error."""
+    if len(items) <= 1:
+        return items
     import base64
     try:
         request = {"model": SUMMARY_MODEL, "timeoutMs": (SUMMARY_TIMEOUT_SECONDS - 5) * 1000, "messages": [
-            {"role": "system", "content": "将按时间从旧到新排列的更新条目整合成简短中文发布日志。"
-             "同一功能合并为一条，只保留最终状态，删除已被后续变更替代的旧方案；"
+            {"role": "system", "content": "将按时间从旧到新排列的同一类别更新条目整合成简短中文发布日志。"
+             "同一功能或同一问题反复修改的条目合并为一条，只保留最终结果，删除已被后续变更替代的旧方案；"
              "省略私聊隐私、个人信息、角色设定、记忆和凭据，不推测未提供的事实。"
-             "仅输出最多十五条以 - 开头的条目，不加标题。"},
-            {"role": "user", "content": "\n".join(entry["text"] for entry in entries)},
+             "仅输出最多十条以 - 开头的完整中文条目，不加标题，每条以句号结尾。"},
+            {"role": "user", "content": "\n".join(items)},
         ]}
         encoded = base64.b64encode(json.dumps(request, ensure_ascii=False).encode()).decode()
         script = _SUMMARY_NODE.replace("REQUEST", json.dumps(encoded)).replace("max_tokens: 160", "max_tokens: 4096")
@@ -407,14 +413,27 @@ def consolidate_notes(entries: list[dict[str, Any]], *, run=subprocess.run) -> s
         if result.returncode:
             return None
         output = __import__("re").sub(r"<think>.*?</think>", "", result.stdout, flags=__import__("re").S).strip()
-        lines = output.splitlines()
-        if not 1 <= len(lines) <= 15 or len(output) > 2400 or any(
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        if not 1 <= len(lines) <= 10 or len(output) > 2000 or any(
             not line.startswith("- ") or _PRIVATE_NOTE.search(line) for line in lines
         ):
             return None
-        return _neutral(output)
+        return [_neutral(line) for line in lines]
     except Exception:
         return None
+
+
+def consolidate_notes(entries: list[dict[str, Any]], *, run=subprocess.run) -> str | None:
+    """Consolidate entries per section while preserving NOTE_SECTIONS headings."""
+    blocks = []
+    for kind, heading in NOTE_SECTIONS:
+        raw_items = [entry["text"] for entry in entries if entry["kind"] == kind]
+        if not raw_items:
+            continue
+        merged = _consolidate_section(raw_items, run=run)
+        bullets = merged if merged is not None else [f"- {text}" for text in raw_items]
+        blocks.append(heading + "\n" + "\n".join(bullets))
+    return "\n\n".join(blocks) if blocks else None
 
 
 def release_note_body(commits: list[tuple[str, str]], fallback: str, summarize=None, consolidate=None) -> str:
