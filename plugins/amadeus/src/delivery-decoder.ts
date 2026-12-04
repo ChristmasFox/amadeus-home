@@ -186,8 +186,18 @@ function voiceSubtitleFallback(context: DeliveryContext, envelope: DeliveryEnvel
   const visible = envelope.parts.filter((part) => part.kind === 'text').map((part) => part.text).join('\n\n');
   const spoken = voice.speechText.replace(/\[[^\[\]\r\n]{1,160}\]/gu, '').trim();
   const chinese = /(?:^|\n)[ \t]*中文[ \t]*[:：][ \t]*([^\n]+)/u.exec(visible)?.[1]?.trim();
-  const japanese = /(?:^|\n)[ \t]*日本語[ \t]*[:：][ \t]*([^\n]+)/u.exec(visible)?.[1]?.replace(/\[react:[^\]\r\n]+\]/gu, '').trim();
-  const comparable = (value: string): string => value.normalize('NFC').replace(/\s+/gu, '');
+  const japanese = /(?:^|\n)[ \t]*日本語[ \t]*[:：][ \t]*([^\n]+)/u.exec(visible)?.[1]
+    ?.replace(/\[react:[^\]\r\n]+\]/gu, '')
+    .replace(/\[[^\[\]\r\n]{1,160}\]/gu, '')
+    .trim();
+  const comparable = (value: string): string => value
+    .normalize('NFC')
+    .replace(/\s+/gu, '')
+    .replace(/!/gu, '！')
+    .replace(/\?/gu, '？')
+    .replace(/,/gu, '、')
+    .replace(/\./gu, '。')
+    .replace(/:/gu, '：');
   if (chinese && japanese && spoken && comparable(japanese) === comparable(spoken)) return undefined;
   if (!spoken) return { envelope: createTextDelivery(context, `语音内容为空，本次先以文字回复：\n\n${visible}`, { source: 'agent_structured_output', fallbackReason: 'invalid_structured_output' }), status: 'malformed' };
   const withoutReaction = visible.replace(/\[react:[^\]\r\n]+\]/gu, '').trim();
