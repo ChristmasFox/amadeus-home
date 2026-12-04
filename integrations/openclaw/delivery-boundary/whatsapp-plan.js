@@ -63,6 +63,19 @@ function createWhatsAppReplyPlan(params) {
   let statusFinal;
   let settleContextual;
   const contextualSettled = new Promise((resolve) => { settleContextual = resolve; });
+  const isOkabeGroupVoice = (() => {
+    if (!inboundVoice || params.route.agentId !== 'main' || params.transport.conversationKind !== 'group') return false;
+    if (params.cfg.channels?.whatsapp?.accounts?.okabe?.enabled !== true) return false;
+    try {
+      const okabe = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId: 'okabe' }).authDir);
+      const sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
+      const comparable = (sender?.e164 && okabe?.e164) ? [sender.e164, okabe.e164]
+        : (sender?.lid && okabe?.lid) ? [sender.lid, okabe.lid] : undefined;
+      return Boolean(comparable && comparable[0] === comparable[1]);
+    } catch {
+      return false;
+    }
+  })();
   const plan = boundary.createWhatsAppPlan({
     sessionKey, messageId, inboundVoice,
     accountId: params.route.accountId,
@@ -164,6 +177,10 @@ function createWhatsAppReplyPlan(params) {
     if (params.shouldClearGroupHistory) params.groupHistories.set(params.groupHistoryKey, []);
     return visible;
   };
-  plan.replyResolver = params.replyResolver;
+  plan.replyResolver = isOkabeGroupVoice ? (async () => undefined) : params.replyResolver;
+  if (isOkabeGroupVoice) {
+    plan.afterRecord = () => {};
+    plan.finalize = () => false;
+  }
   return plan;
 }
