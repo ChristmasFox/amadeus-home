@@ -41,15 +41,14 @@ export function renderSpeechMorningSummary(nowMs = Date.now(), metricsPath = SPE
   const lines = [
     '🎙️ 语音合成链路（近 24h）',
     `• 总请求：${rows.length} 次 · 成功 ${okRows.length} · 失败 ${rows.length - okRows.length} · 成功率 ${rate}%`,
-    `• 总合成时长：${formatDurationZh(totalAudioMs)} · 平均时长：${avgAudioSec}s`,
-    `• 总合成耗时：${formatDurationZh(totalSynthMs)} · 平均耗时：${avgSynthSec}s`,
+    `• 总语音时长：${formatDurationZh(totalAudioMs)}（平均 ${avgAudioSec}s/条）`,
+    `• 平均耗时：${avgSynthSec}s`,
   ];
   for (const [model, list] of byModel) {
     const mOk = list.filter((r) => r.ok);
     const mRate = ((mOk.length / list.length) * 100).toFixed(1);
     const mAudioMs = mOk.reduce((sum, r) => sum + (r.audio_ms ?? 0), 0);
-    const mSynthSec = (list.reduce((sum, r) => sum + r.synth_ms, 0) / list.length / 1000).toFixed(1);
-    lines.push(`• ${model}：${list.length} 次（成功 ${mOk.length} / 失败 ${list.length - mOk.length} · ${mRate}% · 语音 ${formatDurationZh(mAudioMs)} · 均耗时 ${mSynthSec}s）`);
+    lines.push(`• ${model}：${list.length} 次（成功 ${mOk.length} / 失败 ${list.length - mOk.length} · ${mRate}% · 语音 ${formatDurationZh(mAudioMs)}）`);
   }
   return lines.join('\n');
 }
