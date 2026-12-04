@@ -83,10 +83,11 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
       throw new Error('speech_audio_invalid');
     }
     const synthMs = Date.now() - synthStart;
+    const providerModel = response.headers.get('x-amadeus-tts-provider')?.trim() || model;
     const audioMs = oggOpusDurationMs(audio);
     const waveform = await opusWaveform(audio);
-    void recordSpeechMetric({ ts: Date.now(), model, voice, ok: true, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs });
-    api.logger?.info?.(`amadeus speech ${JSON.stringify({ model, voice, emotion, audio_bytes: audio.length, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs })}`);
+    void recordSpeechMetric({ ts: Date.now(), model: providerModel, voice, ok: true, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs });
+    api.logger?.info?.(`amadeus speech ${JSON.stringify({ model: providerModel, voice, emotion, audio_bytes: audio.length, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs })}`);
     return { audio, mimeType: 'audio/ogg; codecs=opus', ...(waveform ? { waveform } : {}) };
   };
 }
