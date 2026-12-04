@@ -41,8 +41,8 @@ const FALLBACKS: Record<ImageRequestLanguage, Record<ImageGenerationMessageKind,
     failed: '画像を生成できなかったわ。条件を変えて、もう一度試して。',
   },
   english: {
-    accepted: "Image generation has started. I'll let you know when it's ready.",
-    failed: 'Image generation did not finish. You can try changing the request.',
+    accepted: '图像生成已经开始了，稍等片刻。',
+    failed: '这次图像没有生成成功，可以换个描述再试一次。',
   },
   unknown: {
     accepted: '图像生成已经开始了，稍等片刻。',
