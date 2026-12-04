@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDeliverySpeech } from '../src/delivery-speech.js';
+import { createDeliverySpeech, normalizeSpeechTextForTts } from '../src/delivery-speech.js';
 import { SPEAKER_VOICE_IDS } from '../src/speech-profile.js';
+
+test('normalizeSpeechTextForTts converts frequent Chinese/English terms into Japanese kana', () => {
+  assert.equal(
+    normalizeSpeechTextForTts('Arthurと打工戦士と打工战士、それにLabmem001。'),
+    'アーサーとバイト戦士とバイト戦士、それにラボメンナンバーぜろぜろいち。',
+  );
+});
 
 test('Okabe speech requests select the amadeus-tts-okabe model route while Kurisu keeps amadeus-tts', async () => {
   const originalFetch = globalThis.fetch;
