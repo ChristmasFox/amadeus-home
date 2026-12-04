@@ -179,38 +179,41 @@ export function truncatedReply(context: DeliveryContext): AgentReplyDecode {
   };
 }
 
-/** Validate user-visible subtitles against the speech, ignoring acting/reaction tags. */
-function voiceSubtitleFallback(context: DeliveryContext, envelope: DeliveryEnvelope): AgentReplyDecode | undefined {
+/** Ensure user-visible Japanese subtitles are deterministically derived from `speechText` so they never mismatch. */
+function normalizeVoiceSubtitles(context: DeliveryContext, envelope: DeliveryEnvelope): { envelope: DeliveryEnvelope; fallback?: AgentReplyDecode } {
   const voice = envelope.parts.find((part) => part.kind === 'voice');
-  if (!voice) return undefined;
+  if (!voice) return { envelope };
   const visible = envelope.parts.filter((part) => part.kind === 'text').map((part) => part.text).join('\n\n');
   const spoken = voice.speechText.replace(/\[[^\[\]\r\n]{1,160}\]/gu, '').trim();
   const chinese = /(?:^|\n)[ \t]*中文[ \t]*[:：][ \t]*([^\n]+)/u.exec(visible)?.[1]?.trim();
-  const japanese = /(?:^|\n)[ \t]*日本語[ \t]*[:：][ \t]*([^\n]+)/u.exec(visible)?.[1]
-    ?.replace(/\[react:[^\]\r\n]+\]/gu, '')
-    .replace(/\[[^\[\]\r\n]{1,160}\]/gu, '')
-    .trim();
-  const comparable = (value: string): string => value
-    .normalize('NFC')
-    .replace(/\s+/gu, '')
-    .replace(/!/gu, '！')
-    .replace(/\?/gu, '？')
-    .replace(/,/gu, '、')
-    .replace(/\./gu, '。')
-    .replace(/:/gu, '：');
-  if (chinese && japanese && spoken && comparable(japanese) === comparable(spoken)) return undefined;
-  const chineseOnly = chinese || visible
-    .replace(/\[react:[^\]\r\n]+\]/gu, '')
-    .replace(/(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/gu, '')
-    .replace(/(?:^|\n)[ \t]*中文[ \t]*[:：][ \t]*/gu, '$1')
-    .trim();
-  return {
-    envelope: createTextDelivery(context, chineseOnly || visible.replace(/\[react:[^\]\r\n]+\]/gu, '').trim(), {
-      source: 'agent_structured_output',
-      fallbackReason: 'invalid_structured_output',
-    }),
-    status: 'malformed',
-  };
+  if (!spoken || !chinese) {
+    const chineseOnly = chinese || visible
+      .replace(/\[react:[^\]\r\n]+\]/gu, '')
+      .replace(/(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/gu, '')
+      .replace(/(?:^|\n)[ \t]*中文[ \t]*[:：][ \t]*/gu, '$1')
+      .trim();
+    return {
+      envelope,
+      fallback: {
+        envelope: createTextDelivery(context, chineseOnly || visible.replace(/\[react:[^\]\r\n]+\]/gu, '').trim(), {
+          source: 'agent_structured_output',
+          fallbackReason: 'invalid_structured_output',
+        }),
+        status: 'malformed',
+      },
+    };
+  }
+  const reactMatch = /\[react:[^\]\r\n]+\]/u.exec(visible)?.[0] ?? '';
+  const withoutReact = visible.replace(/\[react:[^\]\r\n]+\]/gu, '').trim();
+  const japaneseLine = `日本語：${spoken}`;
+  const normalizedText = /(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u.test(withoutReact)
+    ? withoutReact.replace(/(^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u, (_m, before: string) => `${before}${japaneseLine}`) + reactMatch
+    : `${withoutReact}\n\n${japaneseLine}${reactMatch}`;
+  const parts = Object.freeze([
+    ...envelope.parts.filter((part) => part.kind !== 'text'),
+    Object.freeze({ kind: 'text' as const, text: normalizedText }),
+  ]);
+  return { envelope: Object.freeze({ ...envelope, parts }) };
 }
 
 /** Sole Agent protocol decoder. The wire object cannot supply asset ids/paths. */
@@ -300,9 +303,9 @@ export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentR
       source: wire.silent ? 'system_silent' : context.origin === 'inbound_voice' ? 'inbound_voice_policy' : 'agent_structured_output',
     });
     if (context.origin === 'inbound_voice' && !envelope.silent && !envelope.parts.some((part) => part.kind === 'voice')) return fail();
-    const subtitleFallback = voiceSubtitleFallback(context, envelope);
-    if (subtitleFallback) return subtitleFallback;
+    const normalized = normalizeVoiceSubtitles(context, envelope);
+    if (normalized.fallback) return normalized.fallback;
     // Only typed parts escape this function; `raw`/`wire` are not retained.
-    return { envelope, status: envelope.silent ? 'silent' : 'structured' };
+    return { envelope: normalized.envelope, status: normalized.envelope.silent ? 'silent' : 'structured' };
   } catch { return fail(); }
 }

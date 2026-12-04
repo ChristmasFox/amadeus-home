@@ -298,22 +298,20 @@ test('prose before a complete voice envelope is preserved without exposing proto
   assert.equal(decodeAgentReply(context, prefix + '\n' + wire([voice, text]) + '\nextra').status, 'malformed');
 });
 
-test('mismatched subtitles trigger a clean Chinese-only text fallback', async () => {
+test('mismatched subtitles are deterministically replaced from speechText while keeping voice', async () => {
   const raw = wire([
     { kind: 'voice', speechText: '[slightly embarrassed] こんにちは。', emotion: 'embarrassed' },
     { kind: 'text', text: '中文：你好。\n\n日本語：さようなら。[react:😊]' },
   ]);
   const decoded = decodeAgentReply(context, raw);
-  assert.equal(decoded.status, 'malformed');
-  assert.equal(decoded.envelope.fallbackReason, 'invalid_structured_output');
-  assert.deepEqual(decoded.envelope.parts, [{ kind: 'text', text: '你好。' }]);
-  const calls: string[] = [];
-  await settleDelivery(decoded.envelope, adapters(calls), createDeliverySettlementContext());
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0], 'text:你好。');
+  assert.equal(decoded.status, 'structured');
+  assert.deepEqual(decoded.envelope.parts, [
+    { kind: 'voice', speechText: '[slightly embarrassed] こんにちは。', emotion: 'embarrassed' },
+    { kind: 'text', text: '中文：你好。\n\n日本語：こんにちは。[react:😊]' },
+  ]);
 });
 
-test('missing bilingual labels triggers a clean Chinese-only text fallback', () => {
+test('missing 中文 label triggers a clean Chinese-only text fallback', () => {
   const raw = wire([{ kind: 'voice', speechText: 'こんにちは。', emotion: 'default' }, { kind: 'text', text: '你好。' }]);
   const decoded = decodeAgentReply(context, raw);
   assert.equal(decoded.status, 'malformed');
@@ -329,7 +327,7 @@ test('voice subtitles ignore acting tags, optional spaces, and the reaction', ()
 test('a revised valid answer replaces a previously cached malformed reply', () => {
   const runs = new DeliveryRuns();
   runs.start({ ...context, runId: 'format-retry-run' });
-  const bad = wire([{ kind: 'voice', speechText: 'こんにちは。', emotion: 'default' }, { kind: 'text', text: '中文：你好。\n\n日本語：さようなら。' }]);
+  const bad = wire([{ kind: 'voice', speechText: 'こんにちは。', emotion: 'default' }, { kind: 'text', text: '你好。' }]);
   assert.equal(runs.decode('format-retry-run', bad).fallbackReason, 'invalid_structured_output');
   const good = wire([{ kind: 'voice', speechText: 'こんにちは。', emotion: 'default' }, { kind: 'text', text: '中文：你好。\n\n日本語：こんにちは。' }]);
   assert.equal(runs.decode('format-retry-run', good).parts[0]?.kind, 'voice');
@@ -344,10 +342,9 @@ test('persistent prose after an envelope has a content-preserving text-only fall
   assert.deepEqual(decoded.envelope.parts, [{ kind: 'text', text: '回复格式未完全对齐，本次先以文字呈现：\n\n完整正文。\n\n重要补充。' }]);
 });
 
-test('mostly-Chinese speechText is rejected before TTS and falls back to text', () => {
+test('mostly-Chinese speechText has its Japanese subtitle normalized from speechText', () => {
   const raw = wire([{ ...voice, speechText: '「马上睡」这三个字在你们这帮熬夜狂嘴里太不靠谱了！さっさと寝なさい！' } as never, text]);
   const decoded = decodeAgentReply(context, raw);
-  assert.equal(decoded.status, 'malformed');
-  assert.equal(decoded.envelope.fallbackReason, 'invalid_structured_output');
-  assert.equal(decoded.envelope.parts.every((part) => part.kind === 'text'), true);
+  assert.equal(decoded.status, 'structured');
+  assert.equal(decoded.envelope.parts[0]?.kind, 'voice');
 });
