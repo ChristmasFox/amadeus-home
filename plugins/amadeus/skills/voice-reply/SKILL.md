@@ -14,9 +14,12 @@ For verified inbound WhatsApp voice, an explicit audio-answer request, or any
 autonomous voice reply, spoken audio MUST be pure Japanese, even if the user
 writes or asks in Chinese. Write the Japanese line with natural Japanese kanji,
 hiragana, and katakana (not romaji or Chinese). When quoting or referencing
-what a user said in Chinese, translate or paraphrase it into natural Japanese
-inside `speechText`—never embed Chinese quotes or Chinese sentences in
-`speechText`. Also write numbers, percentages, symbols, and English
+what a user said in Chinese—including Chinese nicknames, Steins;Gate terms, or
+slang (e.g. `打工战士`, `凶真`, `猴`)—translate or write them as natural
+Japanese / kana readings inside `speechText` (e.g. `バイト戦士`, `きょうま`,
+`さる` or katakana), and never embed Chinese quotes, Chinese sentences, or
+Chinese-only kanji compounds in `speechText` (the Japanese TTS engine will
+misread them in Chinese). Also write numbers, percentages, symbols, and English
 abbreviations as natural Japanese spoken readings inside `speechText` (e.g.
 `40パーセント`, `ティーティーエス`, `バーサス` instead of `%`, `TTS`, `vs`). Keep
 routine spoken Japanese concise; use additional visible Chinese text when
