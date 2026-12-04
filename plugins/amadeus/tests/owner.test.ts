@@ -147,7 +147,7 @@ test('legacy title/message payloads are readable only from pending files, not ac
     }));
     const sent: Array<Record<string, unknown>> = [];
     const api = {
-      runtime: { gateway: { request: async (_method: string, params: Record<string, unknown>) => { sent.push(params); return {}; } } },
+      runtime: { gateway: { request: async (method: string, params: Record<string, unknown>) => { if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'secondary', linked: true, running: true, connected: true }] } }; sent.push(params); return {}; } } },
       logger: { warn() {} },
     } as unknown as OpenClawPluginApi;
     const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'secondary', notificationOutboxDir: directory } as never);
@@ -202,4 +202,29 @@ test('long owner notifications split without losing facts, update time, closing,
   assert.equal(parts.at(-1)?.worldLineClosing, true);
   assert.equal(new Set(parts.map((part) => part.eventKey)).size, parts.length);
   assert.ok(parts.every((part) => part.eventKey.startsWith('long:event:part:')));
+});
+
+test('pending owner notification waits for the target WhatsApp account before using its idempotency key', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'amadeus-owner-ready-'));
+  try {
+    const targetFile = join(directory, 'owner-target');
+    await writeFile(targetFile, 'whatsapp:+15550100000\n');
+    const event = ownerEvent(notification({ eventKey: 'ready:one' }));
+    await enqueueOwnerEvent(event, directory);
+    let ready = false;
+    const calls: string[] = [];
+    const api = { runtime: { gateway: { request: async (method: string) => {
+      calls.push(method);
+      if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'secondary', linked: true, running: true, connected: ready }] } };
+      return {};
+    } } }, logger: { warn() {} } } as unknown as OpenClawPluginApi;
+    const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'secondary', notificationOutboxDir: directory } as never);
+    assert.equal(await notifier.drain(), 0);
+    assert.deepEqual(calls, ['channels.status']);
+    assert.equal((await readdir(directory)).some((name) => name.endsWith('.pending.json')), true);
+    ready = true;
+    assert.equal(await notifier.drain(), 1);
+    assert.deepEqual(calls, ['channels.status', 'channels.status', 'send']);
+    assert.equal((await readdir(directory)).some((name) => name.endsWith('.pending.json')), false);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
