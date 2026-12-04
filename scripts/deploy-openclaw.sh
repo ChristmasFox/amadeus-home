@@ -1605,7 +1605,13 @@ fi
 
 if ((CANDIDATE)); then
   ACCEPTANCE_KEY="amadeus-candidate-deploy:$CHECKPOINT_ID"
-  DEPLOYMENT_SUMMARY="候选 OpenClaw 运行时已部署到当前 CasaOS 主机 ${MACHINE}，等待真实验收；此通知不是版本发布。来源提交 ${COMMIT}，checkpoint ${CHECKPOINT_ID}。"
+  CANDIDATE_CHANGE_NOTE="$(git -C "$ROOT_DIR" log -1 --format=%b "$COMMIT" 2>/dev/null | sed -n 's/^Release-Note:[[:space:]]*//p' | head -n 1 || true)"
+  if [[ -z "$CANDIDATE_CHANGE_NOTE" ]]; then
+    CANDIDATE_CHANGE_NOTE="$(git -C "$ROOT_DIR" log -1 --format=%s "$COMMIT" 2>/dev/null || true)"
+  fi
+  DEPLOYMENT_SUMMARY="候选 OpenClaw 运行时已部署到当前 CasaOS 主机 ${MACHINE}，等待真实验收；此通知不是版本发布。来源提交 ${COMMIT}，checkpoint ${CHECKPOINT_ID}。${CANDIDATE_CHANGE_NOTE:+
+
+变更说明：${CANDIDATE_CHANGE_NOTE}}"
   NOTIFICATION_SOURCE='amadeus-candidate-deploy'
   NOTIFICATION_HEADLINE="Amadeus 候选运行时 · ${CHECKPOINT_ID}"
   NOTIFICATION_SEVERITY='warning'
