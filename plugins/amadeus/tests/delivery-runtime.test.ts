@@ -380,11 +380,11 @@ test('concurrent media_completion and queued WhatsApp plan do not hijack an acti
       logger: { info() {}, warn() {}, error() {} },
       on(name: string, fn: (...args: any[]) => any) { hooks.set(name, [...(hooks.get(name) ?? []), fn]); },
     };
-    registerVoiceReplyPrompt(api as any, { tts: async () => { throw new Error('unused'); } });
+    registerVoiceReplyPrompt(api as any);
     const boundary = (globalThis as any)[DELIVERY_BOUNDARY_GLOBAL];
     const plan1 = boundary.createWhatsAppPlan({
       accountId: 'secondary', conversationId: '120363412330136379@g.us', messageId: 'msg-1', sessionKey, inboundVoice: false,
-      start() {}, stop() {}, sendText: async (text) => { sends.push(text); return { messageId: 'sent-1' }; }, sendVoice: async () => ({}), sendImage: async () => ({}), sendDocument: async () => ({}), sendReaction: async () => {},
+      start() {}, stop() {}, sendText: async (text: string) => { sends.push(text); return { messageId: 'sent-1' }; }, sendVoice: async () => ({}), sendImage: async () => ({}), sendDocument: async () => ({}), sendReaction: async () => {},
     });
     const run1 = 'active-user-run-1';
     plan1.replyOptions.onAgentRunStart(run1);
