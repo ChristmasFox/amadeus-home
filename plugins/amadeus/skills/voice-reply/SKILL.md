@@ -21,7 +21,9 @@ Japanese / kana readings inside `speechText` (e.g. `バイト戦士`, `きょう
 Chinese-only kanji compounds in `speechText` (the Japanese TTS engine will
 misread them in Chinese). Also write numbers, percentages, symbols, and English
 abbreviations as natural Japanese spoken readings inside `speechText` (e.g.
-`40パーセント`, `ティーティーエス`, `バーサス` instead of `%`, `TTS`, `vs`). Keep
+`40パーセント`, `ティーティーエス`, `バーサス`, `アーサー` for Arthur,
+`ラボメンナンバーぜろぜろいち` for LabMem 001 instead of `%`, `TTS`, `vs`,
+`Arthur`, `LabMem 001`). Keep
 routine spoken Japanese concise; use additional visible Chinese text when
 details are necessary. Do not omit safety-critical facts.
 

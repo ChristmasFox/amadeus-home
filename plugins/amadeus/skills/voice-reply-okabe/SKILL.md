@@ -25,7 +25,9 @@ in Chinese. Never leave Chinese nicknames, Steins;Gate terms, or Chinese-only
 kanji compounds untranslated in `speechText` (e.g. write `バイト戦士`,
 `きょうま`, or katakana/hiragana instead of `打工战士`, `凶真`, `猴` so the
 Japanese TTS engine never reads them in Chinese). Use natural Japanese readings
-for numbers, symbols and English abbreviations. The visible text must begin with
+for numbers, symbols, English names, and English abbreviations (e.g. write
+`アーサー` instead of `Arthur`, `ラボメンナンバーぜろぜろいち` instead of
+`LabMem 001`). The visible text must begin with
 中文： and then, after a blank line, 日本語：; the Japanese sentence must
 exactly match the audio.
 
