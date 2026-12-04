@@ -1,4 +1,5 @@
 import type { AttachmentPart, DeliveryEnvelope, DeliveryEmotion, DeliveryPart, VoicePart } from './delivery-envelope.js';
+import type { SpeakerVoiceId } from './speech-profile.js';
 
 export type DeliveryReceipt = Readonly<{ messageId?: string }>;
 export type DeliveryTelemetry = Readonly<{
@@ -13,7 +14,7 @@ export type DeliveryTelemetry = Readonly<{
 export type DeliverySettlementContext = { settled: Map<string, DeliveryTelemetry>; inFlight: Map<string, Promise<DeliveryTelemetry>> };
 export type DeliverySettlementAdapters = Readonly<{
   sendText(part: { kind: 'text'; text: string }): Promise<DeliveryReceipt>;
-  synthesize(input: { text: string; emotion: DeliveryEmotion; clipId?: VoicePart['clipId']; deadlineAt: number }): Promise<{ audio: Buffer; mimeType: string; waveform?: Uint8Array }>;
+  synthesize(input: { text: string; emotion: DeliveryEmotion; clipId?: VoicePart['clipId']; deadlineAt: number; speakerVoice?: SpeakerVoiceId }): Promise<{ audio: Buffer; mimeType: string; waveform?: Uint8Array }>;
   sendVoice(part: VoicePart, audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendAttachment(part: AttachmentPart): Promise<DeliveryReceipt & { providerPrimitive: 'image' | 'document' }>;
   now?: () => number; deadlineMs?: number; record?: (telemetry: DeliveryTelemetry) => void;

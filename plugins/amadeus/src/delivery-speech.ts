@@ -2,12 +2,14 @@ import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { DeliveryEmotion } from './delivery-envelope.js';
 import { opusWaveform } from './delivery-waveform.js';
+import { SPEAKER_VOICE_IDS, type SpeakerVoiceId } from './speech-profile.js';
 
 /** One logical speech route: existing authenticated 9Router bridge owns fallback. */
 export function createDeliverySpeech(api: OpenClawPluginApi) {
-  return async ({ text, emotion, clipId, deadlineAt }: { text: string; emotion: DeliveryEmotion; clipId?: 'tuturu-v1'; deadlineAt: number }) => {
+  return async ({ text, emotion, clipId, deadlineAt, speakerVoice }: { text: string; emotion: DeliveryEmotion; clipId?: 'tuturu-v1'; deadlineAt: number; speakerVoice?: SpeakerVoiceId }) => {
     if (!text || text.length > 1200) throw new Error('speech_text_limit');
     if (clipId === 'tuturu-v1') {
+      if (speakerVoice === SPEAKER_VOICE_IDS.okabe) throw new Error('voice_clip_agent_mismatch');
       try {
         const audio = await readFile('/data/voice-clips/tuturu-v1.ogg');
         if (audio.length >= 64 && audio.length <= 1024 * 1024 && audio.subarray(0, 4).toString() === 'OggS') {
@@ -17,7 +19,9 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
       } catch { /* The ordinary TTS route remains available when the optional clip is absent. */ }
     }
     const config = api.config.tts?.providers?.openai as Record<string, unknown> | undefined;
-    if (!config || typeof config.baseUrl !== 'string' || config.model !== 'amadeus-tts' || config.speakerVoice !== 'kurisu-v1') throw new Error('speech_route_invalid');
+    const voice = speakerVoice ?? config?.speakerVoice;
+    const supportedVoices = new Set<string>(Object.values(SPEAKER_VOICE_IDS));
+    if (!config || typeof config.baseUrl !== 'string' || config.model !== 'amadeus-tts' || typeof voice !== 'string' || !supportedVoices.has(voice)) throw new Error('speech_route_invalid');
     const credential = config.apiKey;
     const key = typeof credential === 'string' ? credential : credential && typeof credential === 'object' && (credential as Record<string, unknown>).source === 'env'
       ? process.env[String((credential as Record<string, unknown>).id)] : undefined;
@@ -27,7 +31,7 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     const response = await fetch(`${config.baseUrl.replace(/\/$/u, '')}/audio/speech`, {
       method: 'POST', signal: AbortSignal.timeout(timeout),
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: config.model, voice: config.speakerVoice, input: text, response_format: 'opus', style: emotion }),
+      body: JSON.stringify({ model: config.model, voice, input: text, response_format: 'opus', style: emotion }),
     });
     if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) throw new Error('speech_provider_failed');
     const reader = response.body?.getReader();

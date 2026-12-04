@@ -9,6 +9,7 @@ import { deliveryRuns } from './delivery-runs.js';
 import { createTextDelivery, validateDeliveryEnvelope, type AttachmentPart, type DeliveryEnvelope } from './delivery-envelope.js';
 import { deliverySettlementState, settleDelivery, type DeliveryReceipt } from './delivery-settlement.js';
 import { createDeliverySpeech } from './delivery-speech.js';
+import { speakerVoiceForSessionKey } from './speech-profile.js';
 import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
 import { reactAfterDelivery } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
@@ -354,7 +355,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         const sendAttachment = createWhatsAppAttachmentSender((part) => resolveRegisteredImageAsset(config, part), port);
         const result = await settleDelivery(envelope, {
           sendText: async (part) => { const receipt = await port.sendText(part.text); visible = true; return receipt; },
-          synthesize: speech,
+          synthesize: (input) => speech({ ...input, speakerVoice: speakerVoiceForSessionKey(envelope.sessionKey) }),
           sendVoice: async (_part, audio) => { const receipt = await port.sendVoice(audio); visible = true; return receipt; },
           sendAttachment: async (part: AttachmentPart) => {
             const receipt = await sendAttachment(part); visible = true;

@@ -78,8 +78,14 @@ for the local fallback. The source cutover disables OpenClaw generic automatic T
 `DeliveryEnvelope v2` owns an explicit voice part and its sole `amadeus-tts`
 synthesis via the existing 9Router bridge. A verified WhatsApp inbound voice
 or a typed explicit voice request can receive Japanese audio and the explicit
-Chinese/Japanese visible text part; ordinary typed input remains text-only.
-`kurisu-v1`, MP3, the 1200-character cap, and bounded deadline remain.
+Chinese/Japanese visible text part. Typed conversations stay text-first, with
+occasional voice replies chosen by each agent's own voice-reply skill.
+Kurisu continues to use kurisu-v1; sessions for agent okabe select Okabe-v1.
+The shared local speech service uses one model worker and selects a protected
+reference.wav/reference.txt profile per request. Okabe uses a local-only TTS
+route so a missing Okabe profile never falls back to Kurisu's voice; the
+accompanying visible text remains available when synthesis fails. The
+1200-character cap and bounded deadline remain.
 The inbound WhatsApp voice lease is a transport fact, never inferred from
 model text. Source is not live until a separately authorized apply.
 
