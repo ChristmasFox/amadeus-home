@@ -143,11 +143,11 @@ test('a complete revised answer replaces a cached fragment', async () => {
   assert.match(JSON.stringify(result.parts), /这是一条完整回复/u);
 });
 
-test('private mismatched voice subtitles retry once even when output usage is present', () => {
+test('private missing 中文 label in voice reply retries once even when output usage is present', () => {
   const attempts = new Map<string, number>();
   const reply = JSON.stringify({ version: 2, silent: false, parts: [
     { kind: 'voice', speechText: '[soft] こんにちは。', emotion: 'soft' },
-    { kind: 'text', text: '中文：你好。\n\n日本語：さようなら。' },
+    { kind: 'text', text: '你好。' },
   ] });
   const event = { runId: 'subtitle-mismatch', sessionKey: DM, lastAssistantMessage: reply, messages: withUsage(100) };
   assert.equal(decideFinalize(event, attempts).action, 'revise');
