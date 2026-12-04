@@ -28,10 +28,11 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     if (!key) throw new Error('speech_credential_unavailable');
     const timeout = Math.min(110_000, deadlineAt - Date.now());
     if (timeout <= 0) throw new Error('speech_deadline_exceeded');
+    const model = voice === SPEAKER_VOICE_IDS.okabe ? 'amadeus-tts-okabe' : config.model;
     const response = await fetch(`${config.baseUrl.replace(/\/$/u, '')}/audio/speech`, {
       method: 'POST', signal: AbortSignal.timeout(timeout),
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: config.model, voice, input: text, response_format: 'opus', style: emotion }),
+      body: JSON.stringify({ model, voice, input: text, response_format: 'opus', style: emotion }),
     });
     if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) throw new Error('speech_provider_failed');
     const reader = response.body?.getReader();
