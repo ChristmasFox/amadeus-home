@@ -345,3 +345,11 @@ test('persistent prose after an envelope has a content-preserving text-only fall
   assert.equal(decoded.envelope.fallbackReason, 'invalid_structured_output');
   assert.deepEqual(decoded.envelope.parts, [{ kind: 'text', text: '回复格式未完全对齐，本次先以文字呈现：\n\n完整正文。\n\n重要补充。' }]);
 });
+
+test('mostly-Chinese speechText is rejected before TTS and falls back to text', () => {
+  const raw = wire([{ ...voice, speechText: '「马上睡」这三个字在你们这帮熬夜狂嘴里太不靠谱了！さっさと寝なさい！' } as never, text]);
+  const decoded = decodeAgentReply(context, raw);
+  assert.equal(decoded.status, 'malformed');
+  assert.equal(decoded.envelope.fallbackReason, 'invalid_structured_output');
+  assert.equal(decoded.envelope.parts.every((part) => part.kind === 'text'), true);
+});
