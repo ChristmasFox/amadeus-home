@@ -1,10 +1,55 @@
+import { readFileSync } from 'node:fs';
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { adaptWorldlineNotification } from '@rine-kit/presentation';
 import type { AmadeusConfig } from './config.js';
+import { SPEECH_METRICS_PATH } from './delivery-speech.js';
 import { assertMacHostQueryContext, isGroupContext, macHostStatus } from './machost.js';
 import { renderHomelabReport } from './homelab-report.js';
 import { requestJson } from './http.js';
 import { isTrustedOwnerContext, ownerEventForContext, type OwnerNotifier } from './owner.js';
+
+function formatDurationZh(ms: number): string {
+  const totalSec = Math.round(ms / 1000);
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return min > 0 ? `${min} 分 ${sec} 秒` : `${sec} 秒`;
+}
+
+export function renderSpeechMorningSummary(nowMs = Date.now(), metricsPath = SPEECH_METRICS_PATH): string {
+  let raw = '';
+  try { raw = readFileSync(metricsPath, 'utf8'); } catch { return '🎙️ 语音合成链路（近 24h）\n• 近 24h 无语音合成请求'; }
+  const cutoff = nowMs - 24 * 60 * 60 * 1000;
+  const rows: Array<{ model: string; ok: boolean; audio_ms?: number; synth_ms: number }> = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as { ts?: number; model?: string; ok?: boolean; audio_ms?: number; synth_ms?: number };
+      if (typeof parsed.ts === 'number' && parsed.ts >= cutoff && typeof parsed.model === 'string') {
+        rows.push({ model: parsed.model, ok: parsed.ok === true, ...(typeof parsed.audio_ms === 'number' ? { audio_ms: parsed.audio_ms } : {}), synth_ms: typeof parsed.synth_ms === 'number' ? parsed.synth_ms : 0 });
+      }
+    } catch { /* ignore malformed lines */ }
+  }
+  if (!rows.length) return '🎙️ 语音合成链路（近 24h）\n• 近 24h 无语音合成请求';
+  const okRows = rows.filter((r) => r.ok);
+  const totalAudioMs = okRows.reduce((sum, r) => sum + (r.audio_ms ?? 0), 0);
+  const avgSynthSec = (rows.reduce((sum, r) => sum + r.synth_ms, 0) / rows.length / 1000).toFixed(1);
+  const rate = ((okRows.length / rows.length) * 100).toFixed(1);
+  const byModel = new Map<string, typeof rows>();
+  for (const r of rows) { const list = byModel.get(r.model) ?? []; list.push(r); byModel.set(r.model, list); }
+  const lines = [
+    '🎙️ 语音合成链路（近 24h）',
+    `• 总请求：${rows.length} 次 · 成功 ${okRows.length} · 失败 ${rows.length - okRows.length} · 成功率 ${rate}%`,
+    `• 总语音时长：${formatDurationZh(totalAudioMs)} · 平均合成耗时：${avgSynthSec}s`,
+  ];
+  for (const [model, list] of byModel) {
+    const mOk = list.filter((r) => r.ok);
+    const mRate = ((mOk.length / list.length) * 100).toFixed(1);
+    const mAudioMs = mOk.reduce((sum, r) => sum + (r.audio_ms ?? 0), 0);
+    const mSynthSec = (list.reduce((sum, r) => sum + r.synth_ms, 0) / list.length / 1000).toFixed(1);
+    lines.push(`• ${model}：${list.length} 次（成功 ${mOk.length} / 失败 ${list.length - mOk.length} · ${mRate}% · 语音 ${formatDurationZh(mAudioMs)} · 均耗时 ${mSynthSec}s）`);
+  }
+  return lines.join('\n');
+}
 
 /** requestJson only resolves for an HTTP 2xx, so an HTML body (Changedetection, qBittorrent, the router login page) is a live service. */
 function healthy(value: unknown): boolean {
@@ -99,7 +144,7 @@ export async function homelabStatus(
         source: 'mac-host-report',
         headline: reportPeriod === 'morning' ? '🖥 M204 晨间状态' : reportPeriod === 'evening' ? '🖥 M204 晚间状态' : '🖥 M204 状态',
         facts: [],
-        summary: text,
+        summary: reportPeriod === 'morning' ? `${text}\n\n${renderSpeechMorningSummary()}` : text,
         ...(typeof host.observedAt === 'string' ? { dataUpdatedAt: host.observedAt } : {}),
         occurredAt,
       }), context));
