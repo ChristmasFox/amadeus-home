@@ -97,3 +97,14 @@ test('Okabe receives its own voice-reply instructions without Kurisu persona', (
  assert.match(result.appendSystemContext,/one voice part followed by one visible\s+text part/u);
  assert.doesNotMatch(result.appendSystemContext,/Kurisu/u);
 });
+
+test('Kurisu WhatsApp group prompt includes natural @Okabe cue only when Okabe account is enabled', () => {
+ const hooks=new Map<string,(...args:any[])=>any>();
+ const api={rootDir:new URL('../',import.meta.url).pathname,config:{channels:{whatsapp:{accounts:{okabe:{enabled:true}}}}},logger:{info(){},warn(){}},on(name:string,handler:(...args:any[])=>any){hooks.set(name,handler);}} as never;
+ registerVoiceReplyPrompt(api);
+ const groupResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-group',sessionKey:'agent:main:whatsapp:group:example@g.us',channel:'whatsapp'});
+ assert.match(groupResult.appendSystemContext,/@Okabe/u);
+ assert.match(groupResult.appendSystemContext,/LabMem 001/u);
+ const dmResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-dm',sessionKey:'agent:main:whatsapp:direct:example',channel:'whatsapp'});
+ assert.doesNotMatch(dmResult.appendSystemContext,/@Okabe/u);
+});
