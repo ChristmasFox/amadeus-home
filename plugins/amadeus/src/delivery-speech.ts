@@ -4,6 +4,14 @@ import type { DeliveryEmotion } from './delivery-envelope.js';
 import { opusWaveform } from './delivery-waveform.js';
 import { SPEAKER_VOICE_IDS, type SpeakerVoiceId } from './speech-profile.js';
 
+/** Deterministic pre-TTS normalization for terms the LLM occasionally leaves in Chinese/English. */
+export function normalizeSpeechTextForTts(text: string): string {
+  return text
+    .replace(/打工[战戦]士/gu, 'バイト戦士')
+    .replace(/\bLab\s*Mem\s*0*1\b/giu, 'ラボメンナンバーぜろぜろいち')
+    .replace(/\bArthur\b/giu, 'アーサー');
+}
+
 /** One logical speech route: existing authenticated 9Router bridge owns fallback. */
 export function createDeliverySpeech(api: OpenClawPluginApi) {
   return async ({ text, emotion, clipId, deadlineAt, speakerVoice }: { text: string; emotion: DeliveryEmotion; clipId?: 'tuturu-v1' | undefined; deadlineAt: number; speakerVoice?: SpeakerVoiceId }) => {
@@ -32,7 +40,7 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     const response = await fetch(`${config.baseUrl.replace(/\/$/u, '')}/audio/speech`, {
       method: 'POST', signal: AbortSignal.timeout(timeout),
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, voice, input: text, response_format: 'opus', style: emotion }),
+      body: JSON.stringify({ model, voice, input: normalizeSpeechTextForTts(text), response_format: 'opus', style: emotion }),
     });
     if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) throw new Error('speech_provider_failed');
     const reader = response.body?.getReader();
