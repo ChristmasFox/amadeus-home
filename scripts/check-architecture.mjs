@@ -177,7 +177,9 @@ export function checkArchitecture(root = REPO_ROOT) {
   ]);
   for (const path of amadeusSourceFiles) {
     const content = readFileSync(path, 'utf8');
-    if (/before_prompt_build|appendSystemContext/iu.test(content) && !scopedPromptEnrichment.has(path)) {
+    // Timing-only observation is permitted; it cannot add prompt context.
+    const timingOnly = path === join(root, 'plugins/amadeus/src/performance-observability.ts') && !/appendSystemContext|prependSystemContext/iu.test(content);
+    if (/before_prompt_build|appendSystemContext|prependSystemContext/iu.test(content) && !scopedPromptEnrichment.has(path) && !timingOnly) {
       errors.push(`amadeus source contains unscoped prompt enrichment: ${path.slice(root.length + 1)}`);
     }
   }

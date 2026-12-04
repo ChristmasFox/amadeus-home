@@ -44,6 +44,8 @@ export { GROUP_VOICE_ANCHOR };
 
 export function registerGroupRoster(api: OpenClawPluginApi): void {
   api.on('before_prompt_build', (_event, context) => {
+    // The identity roster belongs to Kurisu; another agent must not inherit it.
+    if (typeof context.sessionKey === 'string' && /^agent:(?!main:)[^:]+:/u.test(context.sessionKey)) return;
     const groupId = groupIdFromSessionKey(context.sessionKey);
     if (!groupId) return;
     try {

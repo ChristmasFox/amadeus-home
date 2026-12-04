@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { HELPER, MARKER, patch } from './patch-openclaw-okabe-mention.mjs';
+const scope = {};
+vm.runInNewContext(`${HELPER}\nglobalThis.allow = amadeusOkabeNativeMentionAllowed`, scope);
+const overlap = (a, b) => a?.id != null && a.id === b?.id;
+assert.equal(scope.allow('secondary', {id:'bot'}, [], overlap), true);
+assert.equal(scope.allow('okabe', {id:'bot'}, [], overlap), false);
+assert.equal(scope.allow('okabe', {id:'bot'}, [{id:'other'}], overlap), false);
+assert.equal(scope.allow('okabe', {id:'bot'}, [{id:'bot'}], overlap), true);
+assert.equal(scope.allow('okabe', {}, [{id:'bot'}], overlap), false);
+const fixture = 'async function applyGroupGating(params) {\n\tnoteGroupMember(params.groupMemberNames, params.groupHistoryKey, sender.e164 ?? void 0, sender.name ?? void 0);\n}';
+const result = patch(fixture);
+assert.ok(result.includes(MARKER));
+assert.equal(patch(result), result);
+assert.throws(() => patch(fixture.replace('noteGroupMember', 'unknown')), /anchor mismatch/u);
+console.log('OKABE_NATIVE_MENTION_TEST=passed');

@@ -24,8 +24,29 @@ function createWhatsAppReplyPlan(params) {
     cfg: params.cfg, accountId: params.route.accountId, fromMe: false,
     ...(String(params.transport.chatJid ?? '').endsWith('@g.us') && params.transport.senderJid ? { participant: params.transport.senderJid } : {}),
   });
+  // Convert only this explicitly named, configured agent to a native WhatsApp
+  // mention. Provider metadata and the peer account's linked identity are the
+  // authority; unknown identities fail closed. Never bounce an Okabe reply back.
+  const resolveOkabeMention = (text) => {
+    const marker = /@okabe\b/giu;
+    if (!marker.test(text)) return text;
+    marker.lastIndex = 0;
+    let target;
+    try {
+      if (params.route.agentId === 'main' && params.route.accountId === 'secondary' &&
+          params.transport.conversationKind === 'group' && params.cfg.channels?.whatsapp?.accounts?.okabe?.enabled === true) {
+        const okabe = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId: 'okabe' }).authDir);
+        const sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
+        const comparable = (sender?.e164 && okabe?.e164) ? [sender.e164, okabe.e164]
+          : (sender?.lid && okabe?.lid) ? [sender.lid, okabe.lid] : undefined;
+        if (comparable && comparable[0] !== comparable[1] && /^\+?[1-9]\d{6,14}$/u.test(okabe.e164 ?? '')) target = `@${okabe.e164}`;
+      }
+    } catch { /* missing or unstable identities never create a mention */ }
+    return text.replace(marker, target ?? 'Okabe');
+  };
   const sendText = async (text) => {
     if (controlToken.test(text)) throw new Error('whatsapp_protocol_text_rejected');
+    text = resolveOkabeMention(text);
     const chunks = markdownToWhatsAppChunks(text, params.maxMediaTextChunkLimit ?? resolveTextChunkLimit(params.cfg, 'whatsapp'), resolveMarkdownTableMode$1({ cfg: params.cfg, channel: 'whatsapp', accountId: params.route.accountId }), resolveChunkMode(params.cfg, 'whatsapp', params.route.accountId));
     let sent;
     for (const chunk of chunks) sent = receipt(await params.transport.reply(chunk, quote()));

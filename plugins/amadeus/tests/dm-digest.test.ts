@@ -181,3 +181,12 @@ test('digest injection finds the file in the configured workspace when the conte
     await rm(elsewhere, { recursive: true, force: true });
   }
 });
+
+test('a second agent never falls back to the default agent workspace', async () => {
+  const { workspaceCandidates } = await import('../src/dm-digest.js');
+  const api = { config: { agents: { defaults: { workspace: '/work/kurisu' }, entries: { okabe: { workspace: '/work/okabe' } } } } } as Parameters<typeof workspaceCandidates>[0];
+  assert.deepEqual(workspaceCandidates(api, '/work/okabe', 'agent:okabe:whatsapp:direct:example'), ['/work/okabe']);
+  assert.deepEqual(workspaceCandidates(api, undefined, 'agent:okabe:whatsapp:direct:example'), []);
+  assert.deepEqual(workspaceCandidates(api, '/work/kurisu', 'agent:okabe:whatsapp:direct:example'), []);
+  assert.deepEqual(workspaceCandidates(api, undefined, 'agent:main:whatsapp:direct:example'), ['/work/kurisu']);
+});

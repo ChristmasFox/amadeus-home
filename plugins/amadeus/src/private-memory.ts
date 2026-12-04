@@ -227,8 +227,22 @@ export interface PrivateMemoryDependencies {
 export function registerPrivateMemoryGuard(api: OpenClawPluginApi, dependencies: PrivateMemoryDependencies = {}): void {
   const resolveOwner = dependencies.ownerDigits ?? (() => ownerDigits(api));
   const owner = cachedOwnerDigits(resolveOwner);
-  const classify = dependencies.classifyPath ?? createPathClassifier(workspaceCandidates(api, undefined));
+  // Resolve the current agent's workspace at each hook; using the default
+  // workspace for another agent could misclassify same-named memory files.
+  const classifiers = new Map<string, (path: string) => boolean>();
+  const classifier = (sessionKey?: string) => {
+    if (dependencies.classifyPath) return dependencies.classifyPath;
+    const agent = /^agent:([^:]+):/u.exec(sessionKey ?? '')?.[1];
+    const entries = (api.config as { agents?: { entries?: Record<string, { workspace?: unknown }> } } | undefined)?.agents?.entries;
+    const configured = agent && agent !== 'main' ? entries?.[agent]?.workspace : undefined;
+    const dirs = workspaceCandidates(api, typeof configured === 'string' ? configured : undefined, sessionKey);
+    const key = JSON.stringify(dirs);
+    let current = classifiers.get(key);
+    if (!current) { current = createPathClassifier(dirs); classifiers.set(key, current); }
+    return current;
+  };
   api.on('before_tool_call', async (event, context) => {
+    const classify = classifier(context.sessionKey);
     let digits = owner();
     if (!digits) {
       try { digits = await resolveOwner(); } catch { digits = undefined; }
@@ -245,6 +259,7 @@ export function registerPrivateMemoryGuard(api: OpenClawPluginApi, dependencies:
     return undefined;
   });
   api.on('tool_result_persist', (event, context) => {
+    const classify = classifier(context.sessionKey);
     const toolName = event.toolName ?? '';
     const watched = (PRIVATE_MEMORY_TOOLS as readonly string[]).includes(toolName) || (PRIVATE_SESSION_TOOLS as readonly string[]).includes(toolName);
     if (!watched) return undefined;

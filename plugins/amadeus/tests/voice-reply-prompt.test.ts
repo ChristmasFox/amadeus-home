@@ -89,3 +89,10 @@ test('plain text of an envelope: text parts only, nothing for a silent one',()=>
  assert.equal(envelopePlainText({...base,silent:true,parts:[]}),undefined);
  assert.equal(envelopePlainText({...base,silent:false,parts:[{kind:'text',text:'  '}]}),undefined);
 });
+
+test('Okabe receives text delivery instructions without Kurisu voice persona', () => {
+ const hooks=setup();
+ const result=hooks.get('before_prompt_build')?.({}, {runId:'okabe-prompt',sessionKey:'agent:okabe:whatsapp:group:example@g.us',channel:'whatsapp'});
+ assert.match(result.appendSystemContext,/Use text only/u);
+ assert.doesNotMatch(result.appendSystemContext,/Japanese voice part/u);
+});
