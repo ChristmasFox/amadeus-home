@@ -5,8 +5,8 @@ import { SPEAKER_VOICE_IDS } from '../src/speech-profile.js';
 
 test('normalizeSpeechTextForTts converts frequent Chinese/English terms into Japanese kana', () => {
   assert.equal(
-    normalizeSpeechTextForTts('Arthurと打工戦士と打工战士、それにLabmem001。'),
-    'アーサーとバイト戦士とバイト戦士、それにラボメンナンバーぜろぜろいち。',
+    normalizeSpeechTextForTts('Arthurと打工戦士と打工战士、凶真、猴、それにLabmem001。'),
+    'アーサーとバイト戦士とバイト戦士、きょうま、さる、それにラボメンナンバーぜろぜろいち。',
   );
 });
 
