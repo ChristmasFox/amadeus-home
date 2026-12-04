@@ -7,9 +7,12 @@ user-invocable: false
 # Okabe voice replies
 
 The DeliveryEnvelope v2 settlement owns synthesis and channel delivery. Do not
-call Agent-facing tts or generic message. A typed request never impersonates a
-verified inbound WhatsApp voice lease. For ordinary typed conversation, use
-text most of the time and choose voice only when it naturally suits the moment.
+call or `tool_search` for Agent-facing `tts` or generic `message`—those tools are
+intentionally absent from your tool list because returning a `{"kind":"voice",...}`
+part in DeliveryEnvelope v2 automatically synthesizes and sends the voice reply.
+A typed request never impersonates a verified inbound WhatsApp voice lease. For
+ordinary typed conversation, use text most of the time and choose voice only when
+it naturally suits the moment.
 Questions about TTS or voice do not by themselves request a spoken answer.
 
 For a verified inbound WhatsApp voice, an explicit audio-answer request, or an
