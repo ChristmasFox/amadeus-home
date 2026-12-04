@@ -400,7 +400,7 @@ def consolidate_notes(entries: list[dict[str, Any]], *, run=subprocess.run) -> s
             {"role": "user", "content": "\n".join(entry["text"] for entry in entries)},
         ]}
         encoded = base64.b64encode(json.dumps(request, ensure_ascii=False).encode()).decode()
-        script = _SUMMARY_NODE.replace("REQUEST", json.dumps(encoded)).replace("max_tokens: 160", "max_tokens: 1200")
+        script = _SUMMARY_NODE.replace("REQUEST", json.dumps(encoded)).replace("max_tokens: 160", "max_tokens: 4096")
         result = run(["orb", "-m", os.environ.get("ORBSTACK_MACHINE", "nyannyan"), "-u", "root",
                       "docker", "exec", "-i", "openclaw", "node", "-"], input=script, text=True,
                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=SUMMARY_TIMEOUT_SECONDS)
