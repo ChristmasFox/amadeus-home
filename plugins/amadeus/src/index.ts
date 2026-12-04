@@ -22,7 +22,6 @@ import { registerSteamPresenceService, registerSteamTools } from './steam/regist
 import { registerLuckinTools } from './luckin/register.js';
 import { registerMemoryOwnerOnly } from './memory-owner-only.js';
 import { registerPrivateMemoryGuard } from './private-memory.js';
-import { registerOwnerDmPreferences } from './owner-dm-preferences.js';
 import { registerRepairObservation } from './repair-observation.js';
 import { registerPerformanceObservability } from './performance-observability.js';
 
@@ -44,7 +43,6 @@ const entry = definePluginEntry({
     registerRemember(api);
     registerTruncatedOutputGuard(api);
     registerDmDigest(api);
-    registerOwnerDmPreferences(api);
     registerMemoryOwnerOnly(api);
     registerPrivateMemoryGuard(api);
     registerIdentity(api);
