@@ -6,7 +6,7 @@ import { SPEAKER_VOICE_IDS, type SpeakerVoiceId } from './speech-profile.js';
 
 /** One logical speech route: existing authenticated 9Router bridge owns fallback. */
 export function createDeliverySpeech(api: OpenClawPluginApi) {
-  return async ({ text, emotion, clipId, deadlineAt, speakerVoice }: { text: string; emotion: DeliveryEmotion; clipId?: 'tuturu-v1'; deadlineAt: number; speakerVoice?: SpeakerVoiceId }) => {
+  return async ({ text, emotion, clipId, deadlineAt, speakerVoice }: { text: string; emotion: DeliveryEmotion; clipId?: 'tuturu-v1' | undefined; deadlineAt: number; speakerVoice?: SpeakerVoiceId }) => {
     if (!text || text.length > 1200) throw new Error('speech_text_limit');
     if (clipId === 'tuturu-v1') {
       if (speakerVoice === SPEAKER_VOICE_IDS.okabe) throw new Error('voice_clip_agent_mismatch');
