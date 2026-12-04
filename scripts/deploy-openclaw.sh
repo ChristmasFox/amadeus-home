@@ -1605,7 +1605,7 @@ fi
 
 if ((CANDIDATE)); then
   ACCEPTANCE_KEY="amadeus-candidate-deploy:$CHECKPOINT_ID"
-  CANDIDATE_TIME="$(date '+%Y-%m-%d %H:%M:%S %Z')"
+  CANDIDATE_TIME="$(date '+%Y-%m-%d %H:%M:%S (UTC+8)')"
   CANDIDATE_CHANGE_NOTE="$(git -C "$ROOT_DIR" log -1 --format=%b "$COMMIT" 2>/dev/null | sed -n 's/^Release-Note:[[:space:]]*//p' | head -n 1 || true)"
   if [[ -z "$CANDIDATE_CHANGE_NOTE" ]]; then
     CANDIDATE_CHANGE_NOTE="$(git -C "$ROOT_DIR" log -1 --format=%s "$COMMIT" 2>/dev/null || true)"
@@ -1613,10 +1613,13 @@ if ((CANDIDATE)); then
   DEPLOYMENT_SUMMARY="📡 **Lab 候选世界线已观测部署**（非正式版本发布）
 
 - **观测时间**：${CANDIDATE_TIME}
+- **当前版本**：${AMADEUS_VERSION}
 - **目标节点**：${MACHINE}
 - **来源提交**：\`${COMMIT}\`
 - **回滚点**：\`${CHECKPOINT_ID}\`
-${CANDIDATE_CHANGE_NOTE:+- **世界线变动**：${CANDIDATE_CHANGE_NOTE}}"
+${CANDIDATE_CHANGE_NOTE:+- **世界线变动**：${CANDIDATE_CHANGE_NOTE}}
+
+El Psy Kongroo."
   NOTIFICATION_SOURCE='amadeus-candidate-deploy'
   NOTIFICATION_HEADLINE="Amadeus 候选世界线 · ${COMMIT:0:8}"
   NOTIFICATION_SEVERITY='warning'
