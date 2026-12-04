@@ -197,7 +197,7 @@ export function registerSteamPresenceService(api: OpenClawPluginApi): void {
       const { store, client } = steamRuntime(config);
       const sendToGroup = async (groupId: string, message: string, idempotencyKey: string): Promise<void> => {
         await (api.runtime.gateway as unknown as { request(method: string, params: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown> })
-          .request('send', { channel: 'whatsapp', to: groupId, accountId: config.steamWhatsappAccountId, message, idempotencyKey }, { timeoutMs: 20_000 });
+          .request('send', { channel: 'whatsapp', agentId: 'main', to: groupId, accountId: config.steamWhatsappAccountId, message, idempotencyKey }, { timeoutMs: 20_000 });
       };
       const poller = new PresencePoller({
         store,

@@ -27,7 +27,7 @@ export async function settleTelegramDelivery(api: OpenClawPluginApi, envelope: D
   if (!account.enabled || !account.token || !route.conversationId) throw new Error('telegram_route_unavailable');
   // Use the host's native text sender for existing formatting/network policy.
   const sendText = async (text: string) => {
-    await api.runtime.gateway.request('send', { channel: 'telegram', to: route.conversationId, accountId: account.accountId, message: text, ...(route.replyToId ? { replyToId: route.replyToId } : {}), ...(route.threadId ? { threadId: route.threadId } : {}) });
+    await api.runtime.gateway.request('send', { channel: 'telegram', agentId: 'main', to: route.conversationId, accountId: account.accountId, message: text, ...(route.replyToId ? { replyToId: route.replyToId } : {}), ...(route.threadId ? { threadId: route.threadId } : {}) });
     return {};
   };
   const upload = async (primitive: 'sendPhoto' | 'sendDocument' | 'sendAudio', field: string, bytes: Buffer, mimeType: string, fileName: string) => {

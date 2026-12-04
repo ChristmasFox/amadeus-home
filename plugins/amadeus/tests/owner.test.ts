@@ -153,6 +153,7 @@ test('legacy title/message payloads are readable only from pending files, not ac
     const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'secondary', notificationOutboxDir: directory } as never);
     assert.equal(await notifier.drain(), 1);
     assert.match(String(sent[0]?.message), /old message/u);
+    assert.equal(sent[0]?.agentId, 'main');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

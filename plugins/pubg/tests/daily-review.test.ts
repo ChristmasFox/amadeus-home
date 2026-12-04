@@ -157,6 +157,7 @@ test('one message for the whole business day: rich 战绩 card, Kurisu voice, tr
   assert.equal(gateway.sent.length, 1);
   assert.deepEqual(gateway.directoryScopes, [['operator.admin']]);
   const sent = gateway.sent[0]!;
+  assert.equal(sent.agentId, 'main');
   assert.deepEqual([sent.to, sent.accountId, sent.idempotencyKey], [GROUP, 'secondary', `${KEY}:whatsapp:secondary:${GROUP}`]);
   const text = String(sent.message);
   // The text is Markdown for OpenClaw's WhatsApp formatter: **bold** becomes WhatsApp *bold* (a lone *x* would turn into _italic_).
