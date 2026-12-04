@@ -53,6 +53,7 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     const audio = Buffer.concat(chunks);
     if (audio.length < 32) throw new Error('speech_audio_invalid');
     const waveform = await opusWaveform(audio);
+    api.logger?.info?.(`amadeus speech ${JSON.stringify({ model, voice, emotion, audio_bytes: audio.length })}`);
     return { audio, mimeType: 'audio/ogg; codecs=opus', ...(waveform ? { waveform } : {}) };
   };
 }
