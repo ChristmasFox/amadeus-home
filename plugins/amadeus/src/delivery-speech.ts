@@ -8,6 +8,8 @@ import { SPEAKER_VOICE_IDS, type SpeakerVoiceId } from './speech-profile.js';
 export function normalizeSpeechTextForTts(text: string): string {
   return text
     .replace(/打工[战戦]士/gu, 'バイト戦士')
+    .replace(/凶真/gu, 'きょうま')
+    .replace(/猴/gu, 'さる')
     .replace(/\bLab\s*Mem\s*0*1\b/giu, 'ラボメンナンバーぜろぜろいち')
     .replace(/\bArthur\b/giu, 'アーサー');
 }
