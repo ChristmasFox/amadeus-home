@@ -1,8 +1,25 @@
-import { readFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { DeliveryEmotion } from './delivery-envelope.js';
 import { opusWaveform } from './delivery-waveform.js';
 import { SPEAKER_VOICE_IDS, type SpeakerVoiceId } from './speech-profile.js';
+
+export const SPEECH_METRICS_PATH = '/data/speech-metrics.jsonl';
+
+/** Parse exact Ogg Opus playback duration in ms from the last OggS page granule position (48 kHz). */
+export function oggOpusDurationMs(audio: Buffer): number | undefined {
+  const idx = audio.lastIndexOf('OggS');
+  if (idx < 0 || idx + 14 > audio.length) return undefined;
+  const granule = audio.readBigInt64LE(idx + 6);
+  if (granule <= 0n) return undefined;
+  return Math.round(Number(granule) / 48);
+}
+
+async function recordSpeechMetric(entry: { ts: number; model: string; voice: string; ok: boolean; audio_ms?: number; synth_ms: number }): Promise<void> {
+  try {
+    await appendFile(SPEECH_METRICS_PATH, `${JSON.stringify(entry)}\n`, 'utf8');
+  } catch { /* best-effort metric logging must never block speech delivery */ }
+}
 
 /** Deterministic pre-TTS normalization for terms the LLM occasionally leaves in Chinese/English. */
 export function normalizeSpeechTextForTts(text: string): string {
@@ -39,21 +56,37 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     const timeout = Math.min(110_000, deadlineAt - Date.now());
     if (timeout <= 0) throw new Error('speech_deadline_exceeded');
     const model = voice === SPEAKER_VOICE_IDS.okabe ? 'amadeus-tts-okabe' : config.model;
-    const response = await fetch(`${config.baseUrl.replace(/\/$/u, '')}/audio/speech`, {
-      method: 'POST', signal: AbortSignal.timeout(timeout),
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, voice, input: normalizeSpeechTextForTts(text), response_format: 'opus', style: emotion }),
-    });
-    if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) throw new Error('speech_provider_failed');
+    const synthStart = Date.now();
+    let response: Response;
+    try {
+      response = await fetch(`${config.baseUrl.replace(/\/$/u, '')}/audio/speech`, {
+        method: 'POST', signal: AbortSignal.timeout(timeout),
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, voice, input: normalizeSpeechTextForTts(text), response_format: 'opus', style: emotion }),
+      });
+    } catch (err) {
+      void recordSpeechMetric({ ts: Date.now(), model, voice, ok: false, synth_ms: Date.now() - synthStart });
+      throw err;
+    }
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) {
+      void recordSpeechMetric({ ts: Date.now(), model, voice, ok: false, synth_ms: Date.now() - synthStart });
+      throw new Error('speech_provider_failed');
+    }
     const reader = response.body?.getReader();
     if (!reader) throw new Error('speech_body_missing');
     const chunks: Uint8Array[] = []; let size = 0;
     try { for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > 25 * 1024 * 1024) throw new Error('speech_audio_limit'); chunks.push(value); } }
     finally { await reader.cancel(); }
     const audio = Buffer.concat(chunks);
-    if (audio.length < 32) throw new Error('speech_audio_invalid');
+    if (audio.length < 32) {
+      void recordSpeechMetric({ ts: Date.now(), model, voice, ok: false, synth_ms: Date.now() - synthStart });
+      throw new Error('speech_audio_invalid');
+    }
+    const synthMs = Date.now() - synthStart;
+    const audioMs = oggOpusDurationMs(audio);
     const waveform = await opusWaveform(audio);
-    api.logger?.info?.(`amadeus speech ${JSON.stringify({ model, voice, emotion, audio_bytes: audio.length })}`);
+    void recordSpeechMetric({ ts: Date.now(), model, voice, ok: true, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs });
+    api.logger?.info?.(`amadeus speech ${JSON.stringify({ model, voice, emotion, audio_bytes: audio.length, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs })}`);
     return { audio, mimeType: 'audio/ogg; codecs=opus', ...(waveform ? { waveform } : {}) };
   };
 }
