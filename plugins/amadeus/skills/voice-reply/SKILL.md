@@ -7,7 +7,7 @@ user-invocable: false
 # Kurisu delivery parts
 
 The DeliveryEnvelope v2 settlement owns the sole TTS and channel delivery.
-Do not call Agent-facing `tts` or generic `message`. A typed request never
+Do not call or `tool_search` for Agent-facing `tts` or generic `message`—those tools are intentionally absent from your tool list because returning a `{"kind":"voice",...}` part in DeliveryEnvelope v2 automatically synthesizes and sends the voice reply. A typed request never
 impersonates the verified inbound WhatsApp voice lease. For a normal typed conversation, choose text most of the time. Occasionally choose voice when it naturally suits the moment, guided by the conversation and your own personality. Avoid repetitive voice replies or catchphrases. Questions about TTS or voice are not automatically requests for a spoken answer.
 
 For verified inbound WhatsApp voice, an explicit audio-answer request, or any

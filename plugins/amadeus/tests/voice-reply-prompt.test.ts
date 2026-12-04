@@ -105,6 +105,7 @@ test('Kurisu WhatsApp group prompt includes natural @Okabe cue only when Okabe a
  const groupResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-group',sessionKey:'agent:main:whatsapp:group:example@g.us',channel:'whatsapp'});
  assert.match(groupResult.appendSystemContext,/@Okabe/u);
  assert.match(groupResult.appendSystemContext,/LabMem 001/u);
+ assert.match(groupResult.appendSystemContext,/Never call or tool_search for a tts\/voice tool/u);
  const dmResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-dm',sessionKey:'agent:main:whatsapp:direct:example',channel:'whatsapp'});
  assert.doesNotMatch(dmResult.appendSystemContext,/@Okabe/u);
 });
