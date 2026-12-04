@@ -64,7 +64,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
     const channel = context.channel ?? context.messageProvider;
     const origin = hasActiveWhatsAppVoiceLease(channel, context.sessionKey) ? 'inbound_voice' : originFor(context);
     if (context.runId && context.sessionKey && channel) {
-      deliveryRuns.start({ runId: context.runId, sessionKey: context.sessionKey, channel, origin });
+      deliveryRuns.start({ runId: context.runId, sessionKey: context.sessionKey, channel, origin }, { bindSession: origin !== 'media_completion' });
       if (origin === 'media_completion' && context.inputProvenance?.sourceSessionKey) {
         deliveryRuns.claimMediaCompletion(context.runId, context.inputProvenance.sourceSessionKey);
         api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_native_continuation_started', run_id: context.runId, source_session_key_present: true, channel })}`);
@@ -135,7 +135,10 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       }
       return { payload: typedPayload(prepared) };
     }
-    if (!runId) return { cancel: true, reason: 'delivery_run_missing' };
+    if (!runId) {
+      api.logger.warn(`amadeus reply_payload_sending missing run_id channel=${channel} session_present=${Boolean(event.sessionKey ?? context.sessionKey)}`);
+      return { cancel: true, reason: 'delivery_run_missing' };
+    }
     try {
       const envelope = await deliveryRuns.prepare(runId, event.payload.text);
       warnInvalidStructuredOutput(runId, envelope, event.payload.text);
