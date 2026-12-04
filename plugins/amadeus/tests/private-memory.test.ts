@@ -159,6 +159,7 @@ test('same-named memory is classified in the current agent workspace', async () 
     const event = { toolName: 'memory_get', params: { path: 'memory/2026-10-31-1032.md' } };
     assert.equal(await before(event, { sessionKey: GROUP }), undefined);
     assert.equal((await before(event, { sessionKey: GROUP.replace('agent:main:', 'agent:okabe:') }))?.block, true);
+    assert.equal((await before(event, {}))?.block, true, 'missing session metadata cannot fall back to Kurisu classification');
   } finally {
     await rm(kurisu, { recursive: true, force: true });
     await rm(okabe, { recursive: true, force: true });

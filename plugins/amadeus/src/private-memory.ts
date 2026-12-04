@@ -235,7 +235,7 @@ export function registerPrivateMemoryGuard(api: OpenClawPluginApi, dependencies:
     const agent = /^agent:([^:]+):/u.exec(sessionKey ?? '')?.[1];
     const entries = (api.config as { agents?: { entries?: Record<string, { workspace?: unknown }> } } | undefined)?.agents?.entries;
     const configured = agent && agent !== 'main' ? entries?.[agent]?.workspace : undefined;
-    const dirs = workspaceCandidates(api, typeof configured === 'string' ? configured : undefined, sessionKey);
+    const dirs = sessionKey ? workspaceCandidates(api, typeof configured === 'string' ? configured : undefined, sessionKey) : [];
     const key = JSON.stringify(dirs);
     let current = classifiers.get(key);
     if (!current) { current = createPathClassifier(dirs); classifiers.set(key, current); }
