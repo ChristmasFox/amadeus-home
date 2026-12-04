@@ -298,7 +298,7 @@ test('prose before a complete voice envelope is preserved without exposing proto
   assert.equal(decodeAgentReply(context, prefix + '\n' + wire([voice, text]) + '\nextra').status, 'malformed');
 });
 
-test('mismatched subtitles trigger a text-only fallback with the actual spoken Japanese', async () => {
+test('mismatched subtitles trigger a clean Chinese-only text fallback', async () => {
   const raw = wire([
     { kind: 'voice', speechText: '[slightly embarrassed] こんにちは。', emotion: 'embarrassed' },
     { kind: 'text', text: '中文：你好。\n\n日本語：さようなら。[react:😊]' },
@@ -306,20 +306,18 @@ test('mismatched subtitles trigger a text-only fallback with the actual spoken J
   const decoded = decodeAgentReply(context, raw);
   assert.equal(decoded.status, 'malformed');
   assert.equal(decoded.envelope.fallbackReason, 'invalid_structured_output');
-  assert.deepEqual(decoded.envelope.parts, [{ kind: 'text', text: '语音与文字未能对齐，本次先以文字回复：\n\n中文：你好。\n\n日本語：こんにちは。' }]);
+  assert.deepEqual(decoded.envelope.parts, [{ kind: 'text', text: '你好。' }]);
   const calls: string[] = [];
   await settleDelivery(decoded.envelope, adapters(calls), createDeliverySettlementContext());
   assert.equal(calls.length, 1);
-  assert.ok(calls[0]?.includes('日本語：こんにちは。'));
+  assert.equal(calls[0], 'text:你好。');
 });
 
-test('missing bilingual labels triggers a visible text fallback without inventing a translation', () => {
+test('missing bilingual labels triggers a clean Chinese-only text fallback', () => {
   const raw = wire([{ kind: 'voice', speechText: 'こんにちは。', emotion: 'default' }, { kind: 'text', text: '你好。' }]);
   const decoded = decodeAgentReply(context, raw);
   assert.equal(decoded.status, 'malformed');
-  assert.match(JSON.stringify(decoded.envelope.parts), /你好。/u);
-  assert.match(JSON.stringify(decoded.envelope.parts), /日本語：こんにちは。/u);
-  assert.doesNotMatch(JSON.stringify(decoded.envelope.parts), /中文：/u);
+  assert.deepEqual(decoded.envelope.parts, [{ kind: 'text', text: '你好。' }]);
 });
 
 test('voice subtitles ignore acting tags, optional spaces, and the reaction', () => {
