@@ -20,7 +20,8 @@ export const LOCAL_PROVIDER = 'fish-s2-pro-mlx';
 export const MODEL_ALIASES = new Set(['amadeus-tts', 'qwen3-tts-1.7b']);
 export const VOICE_ID = 'kurisu-v1';
 export const OKABE_VOICE_ID = 'Okabe-v1';
-export const VOICE_IDS = Object.freeze([VOICE_ID, OKABE_VOICE_ID]);
+export const MAYURI_VOICE_ID = 'Mayuri-v1';
+export const VOICE_IDS = Object.freeze([VOICE_ID, OKABE_VOICE_ID, MAYURI_VOICE_ID]);
 export const MAX_TEXT = 1200;
 export const MAX_BODY = 8192;
 export const MAX_AUDIO = 12 * 1024 * 1024;
@@ -215,7 +216,9 @@ export function buildCloudRequest({ text, voiceId, format, emotion = 'default', 
       : noShout(text, '[emphatic, conversational volume]').trim());
   const promptedInput = speakerVoice === OKABE_VOICE_ID
     ? input.replace(/^\s*\[([^\]\r\n]+)\]\s*/u, '[confident theatrical Japanese anime acting, deliberate pauses, clear emphasis, playful mad-scientist flair, conversational volume, sincere and steady for serious lines, no shouting; $1] ')
-    : direction && !/^\s*\[[^\]\r\n]+\]/u.test(input) ? `[${direction}] ${input}` : input;
+    : speakerVoice === MAYURI_VOICE_ID
+      ? input.replace(/^\s*\[([^\]\r\n]+)\]\s*/u, '[gentle bright Japanese anime acting, warm, unhurried, cheerful and soft, conversational volume, no shouting; $1] ')
+      : direction && !/^\s*\[[^\]\r\n]+\]/u.test(input) ? `[${direction}] ${input}` : input;
   return { model: `${model}/${voiceId}`, input: promptedInput, response_format: format };
 }
 
@@ -238,8 +241,8 @@ export function classifyLocalFailure(error) {
   return { fallback: false, result: failure(502, 'provider_unavailable') };
 }
 
-export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, fetchFn = fetch, spawnFn = spawn, cloudTimeoutMs = CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB }) {
-  if (!bridgeKey || bridgeKey.length < 32 || !cloudKey || cloudKey.length < 20 || !/^[a-f0-9]{32}$/u.test(cloudVoiceId || '') || (okabeCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(okabeCloudVoiceId)) || !localKey || localKey.length < 32) throw new Error('protected_tts_keys_required');
+export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudVoiceId, mayuriCloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, fetchFn = fetch, spawnFn = spawn, cloudTimeoutMs = CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB }) {
+  if (!bridgeKey || bridgeKey.length < 32 || !cloudKey || cloudKey.length < 20 || !/^[a-f0-9]{32}$/u.test(cloudVoiceId || '') || (okabeCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(okabeCloudVoiceId)) || (mayuriCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(mayuriCloudVoiceId)) || !localKey || localKey.length < 32) throw new Error('protected_tts_keys_required');
   validateCloudStyle(style); const endpoint = validCloudEndpoint(cloudUrl); const localEndpoint = new URL(localUrl);
   if (localEndpoint.protocol !== 'http:' || localEndpoint.port !== '18794' || localEndpoint.pathname !== '/v1/audio/speech') throw new Error('invalid_local_tts_endpoint');
   return createServer(async (req, res) => {
@@ -270,7 +273,9 @@ const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 
     // Each agent has its own cloud clone id. Without Okabe's id, keep his
     // request local-only so it can never fall back to Kurisu's voice.
     const cloudVoiceIdForRequest = data.voice === VOICE_ID ? cloudVoiceId
-      : data.voice === OKABE_VOICE_ID ? okabeCloudVoiceId : undefined;
+      : data.voice === OKABE_VOICE_ID ? okabeCloudVoiceId
+      : data.voice === MAYURI_VOICE_ID ? mayuriCloudVoiceId
+      : undefined;
     const cloudModels = cloudVoiceIdForRequest ? CLOUD_MODELS : [];
     for (let index = 0; index < cloudModels.length; index += 1) {
       const cloudModel = cloudModels[index];
@@ -319,6 +324,7 @@ if (process.argv[1]?.endsWith('/tts-bridge.mjs')) {
   const read = (key, name, options) => { const path = process.env[key]; if (!path) throw new Error(`${name}_file_required`); const stat = fs.lstatSync(path); if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077)) throw new Error(`${name}_file_unprotected`); return readProtected(path, name, options); };
   const stylePath = process.env.AMADEUS_TTS_STYLE_FILE; const style = stylePath ? JSON.parse(fs.readFileSync(stylePath, 'utf8')) : DEFAULT_STYLE;
   const okabeCloudVoiceId = process.env.AMADEUS_TTS_OKABE_FISH_VOICE_ID?.trim() || undefined;
-  const server = createTtsServer({ bridgeKey: read('AMADEUS_TTS_BRIDGE_KEY_FILE', 'tts_bridge_key', { min: 32 }), cloudKey: read('AMADEUS_TTS_ROUTER_API_KEY_FILE', 'tts_router_api_key', { min: 20 }), cloudVoiceId: read('AMADEUS_TTS_FISH_VOICE_ID_FILE', 'tts_fish_voice_id', { min: 32, max: 32 }), okabeCloudVoiceId, localKey: read('AMADEUS_TTS_LOCAL_KEY_FILE', 'tts_local_key', { min: 32 }), cloudUrl: process.env.AMADEUS_TTS_CLOUD_URL, localUrl: process.env.AMADEUS_TTS_LOCAL_URL || 'http://host.docker.internal:18794/v1/audio/speech', style, emotionsEnabled: process.env.AMADEUS_TTS_EMOTIONS_ENABLED !== 'false' });
+  const mayuriCloudVoiceId = process.env.AMADEUS_TTS_MAYURI_FISH_VOICE_ID?.trim() || undefined;
+  const server = createTtsServer({ bridgeKey: read('AMADEUS_TTS_BRIDGE_KEY_FILE', 'tts_bridge_key', { min: 32 }), cloudKey: read('AMADEUS_TTS_ROUTER_API_KEY_FILE', 'tts_router_api_key', { min: 20 }), cloudVoiceId: read('AMADEUS_TTS_FISH_VOICE_ID_FILE', 'tts_fish_voice_id', { min: 32, max: 32 }), okabeCloudVoiceId, mayuriCloudVoiceId, localKey: read('AMADEUS_TTS_LOCAL_KEY_FILE', 'tts_local_key', { min: 32 }), cloudUrl: process.env.AMADEUS_TTS_CLOUD_URL, localUrl: process.env.AMADEUS_TTS_LOCAL_URL || 'http://host.docker.internal:18794/v1/audio/speech', style, emotionsEnabled: process.env.AMADEUS_TTS_EMOTIONS_ENABLED !== 'false' });
   const port = Number(process.env.AMADEUS_TTS_BRIDGE_PORT || DEFAULT_PORT); server.listen(port, '127.0.0.1', () => console.info(`tts bridge listening on container loopback port=${port}`));
 }

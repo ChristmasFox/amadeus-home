@@ -44,14 +44,14 @@ export { GROUP_VOICE_ANCHOR };
 
 export function registerGroupRoster(api: OpenClawPluginApi): void {
   api.on('before_prompt_build', (_event, context) => {
-    const isOkabe = typeof context.sessionKey === 'string' && /^agent:okabe:/u.test(context.sessionKey);
+    const isCompanionAgent = typeof context.sessionKey === 'string' && /^agent:(okabe|mayuri):/u.test(context.sessionKey);
     // The full Kurisu identity rule + voice anchor belongs to Kurisu; other unknown agents get nothing.
-    if (typeof context.sessionKey === 'string' && /^agent:(?!main:|okabe:)[^:]+:/u.test(context.sessionKey)) return;
+    if (typeof context.sessionKey === 'string' && /^agent:(?!main:|okabe:|mayuri:)[^:]+:/u.test(context.sessionKey)) return;
     const groupId = groupIdFromSessionKey(context.sessionKey);
     if (!groupId) return;
     try {
       const roster = renderGroupRoster(groupAddressing(configFor(api), groupId));
-      if (isOkabe) {
+      if (isCompanionAgent) {
         return roster ? { appendSystemContext: roster } : undefined;
       }
       return {
@@ -60,7 +60,7 @@ export function registerGroupRoster(api: OpenClawPluginApi): void {
     } catch {
       // A roster problem must never block the reply; the turn simply has no roster.
       api.logger.warn('amadeus group roster unavailable');
-      if (isOkabe) return undefined;
+      if (isCompanionAgent) return undefined;
       return { appendSystemContext: `${GROUP_CURRENT_TURN_EVIDENCE_RULE}\n\n${GROUP_VOICE_ANCHOR}` };
     }
   });
