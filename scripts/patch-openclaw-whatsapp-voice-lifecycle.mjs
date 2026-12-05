@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// Transport lifecycle only: ingress admission, leases, typing and queue drain.
-// Delivery semantics belong to the version-pinned typed channel boundary.
+// WhatsApp adapter patches: native batching plus the Amadeus transport lifecycle.
+// Reply delivery semantics belong to the version-pinned typed channel boundary.
 import { chmod, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveVoiceFollowup, whatsappHelpers, whatsappIngressQueueHelpers } from './openclaw-voice-lease.mjs';
-import { VOICE_RUNS_GLOBAL, CORE_MARKER, WHATSAPP_MARKER, WHATSAPP_INGRESS_QUEUE_MARKER, WHATSAPP_TYPING_INDICATOR_MARKER } from './openclaw-voice-markers.mjs';
+import { VOICE_RUNS_GLOBAL, CORE_MARKER, WHATSAPP_MARKER, WHATSAPP_INGRESS_QUEUE_MARKER, WHATSAPP_NATIVE_BATCHING_MARKER, WHATSAPP_TYPING_INDICATOR_MARKER } from './openclaw-voice-markers.mjs';
 
 export { resolveVoiceFollowup, whatsappHelpers, whatsappIngressQueueHelpers };
-export { VOICE_RUNS_GLOBAL, CORE_MARKER, WHATSAPP_MARKER, WHATSAPP_INGRESS_QUEUE_MARKER, WHATSAPP_TYPING_INDICATOR_MARKER } from './openclaw-voice-markers.mjs';
+export { VOICE_RUNS_GLOBAL, CORE_MARKER, WHATSAPP_MARKER, WHATSAPP_INGRESS_QUEUE_MARKER, WHATSAPP_NATIVE_BATCHING_MARKER, WHATSAPP_TYPING_INDICATOR_MARKER } from './openclaw-voice-markers.mjs';
 
 function replaceOnce(source, before, after, label) {
   const count = source.split(before).length - 1;
@@ -60,6 +60,41 @@ export function patchWhatsAppIngressQueueSource(original) {
   return result;
 }
 
+export function patchWhatsAppNativeBatchingSource(original) {
+  if (original.includes(WHATSAPP_NATIVE_BATCHING_MARKER)) return original;
+  let result = replaceOnce(
+    original,
+    '\t\tdrain: {\n\t\t\tresolveNonRetryableFailure:',
+    `\t\tdrain: {\n\t\t\t// ${WHATSAPP_NATIVE_BATCHING_MARKER}: let deferred debounce candidates release the conversation lane.\n\t\t\tdeferredLaneOccupancy: "release",\n\t\t\tresolveNonRetryableFailure:`,
+    'WhatsApp debounce lane release',
+  );
+  result = replaceOnce(
+    result,
+    '\tconst buildKey = (msg) => {\n\t\tconst admission = requireWhatsAppInboundAdmission(msg);\n\t\tconst sender = msg.platform.sender;\n\t\tconst senderKey = admission.conversation.kind === "group" ? getPrimaryIdentityId(sender ?? null) ?? msg.platform.senderJid ?? msg.platform.senderE164 ?? msg.platform.senderName ?? admission.sender.id : admission.conversation.id;\n\t\treturn senderKey ? `${admission.accountId}:${admission.conversation.id}:${senderKey}` : null;\n\t};',
+    '\tconst buildKey = (msg) => {\n\t\tconst admission = requireWhatsAppInboundAdmission(msg);\n\t\treturn `${admission.accountId}:${admission.conversation.id}`;\n\t};\n\tconst resolveSenderKey = (msg) => {\n\t\tconst admission = requireWhatsAppInboundAdmission(msg);\n\t\tconst sender = msg.platform.sender;\n\t\treturn admission.conversation.kind === "group" ? getPrimaryIdentityId(sender ?? null) ?? msg.platform.senderJid ?? msg.platform.senderE164 ?? msg.platform.senderName ?? admission.sender.id : admission.conversation.id;\n\t};',
+    'WhatsApp conversation batching key',
+  );
+  result = replaceOnce(
+    result,
+    `\tconst trackKey = (key) => {\n\t\tpendingKeys.set(key, (pendingKeys.get(key) ?? 0) + 1);\n\t};`,
+    `\tconst trackKey = (key, senderKey) => {\n\t\tpendingKeys.set(key, { count: (pendingKeys.get(key)?.count ?? 0) + 1, senderKey });\n\t};`,
+    'WhatsApp debounce sender tracking',
+  );
+  result = replaceOnce(
+    result,
+    `\t\tconst remaining = (pendingKeys.get(entry.debounceKey) ?? 0) - 1;\n\t\tif (remaining > 0) pendingKeys.set(entry.debounceKey, remaining);\n\t\telse pendingKeys.delete(entry.debounceKey);`,
+    `\t\tconst pending = pendingKeys.get(entry.debounceKey);\n\t\tif (pending && pending.count > 1) {\n\t\t\tpending.count -= 1;\n\t\t} else {\n\t\t\tpendingKeys.delete(entry.debounceKey);\n\t\t}`,
+    'WhatsApp debounce sender release',
+  );
+  result = replaceOnce(
+    result,
+    `\t\tif (key) {\n\t\t\tmessage.debounceKey = key;\n\t\t\tif (message.debounceMs > 0 && shouldDebounce(message)) {\n\t\t\t\tmessage.debounceKeyTracked = true;\n\t\t\t\ttrackKey(key);`,
+    `\t\tif (key) {\n\t\t\tmessage.debounceKey = key;\n\t\t\tconst senderKey = resolveSenderKey(message);\n\t\t\tconst pending = pendingKeys.get(key);\n\t\t\t// One conversation lane orders dispatch; sender changes end the current batch.\n\t\t\tif (pending && pending.senderKey !== senderKey) await debouncer.flushKey(key);\n\t\t\tif (message.debounceMs > 0 && shouldDebounce(message)) {\n\t\t\t\tmessage.debounceKeyTracked = true;\n\t\t\t\ttrackKey(key, senderKey);`,
+    'WhatsApp same-sender batching',
+  );
+  return result;
+}
+
 async function patchFile(path, transform) {
   const original = await readFile(path, 'utf8');
   const transformed = transform(original);
@@ -101,6 +136,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (!path) throw new Error('pinned WhatsApp monitor module missing');
     console.log(`WHATSAPP_VOICE_TYPING_PATCH=${await patchFile(path, patchWhatsAppSource)}`);
     console.log(`WHATSAPP_VOICE_INGRESS_QUEUE_PATCH=${await patchFile(path, patchWhatsAppIngressQueueSource)}`);
+    console.log(`WHATSAPP_NATIVE_BATCHING_PATCH=${await patchFile(path, patchWhatsAppNativeBatchingSource)}`);
   }
 }
 

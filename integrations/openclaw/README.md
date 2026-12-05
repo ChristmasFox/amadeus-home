@@ -57,6 +57,10 @@ starting a turn; it applies to all WhatsApp chats. Messages queued during an
 active turn wait for that turn to finish, then compatible inputs are collected
 for one follow-up turn. This does not interrupt or replace a reply already in
 progress; media and control messages retain their native immediate handling.
+The pinned 2026.9.4 WhatsApp adapter also carries the upstream ingress-lane
+release fix: pending messages can reach the debounce window before the prior
+turn is adopted. Group messages from different senders end the current batch
+so participant attribution and conversation order stay intact.
 
 WhatsApp Web pairing state is runtime data under `/DATA/AppData/openclaw`; it
 is never copied into Git. Channel admission remains open groups with
