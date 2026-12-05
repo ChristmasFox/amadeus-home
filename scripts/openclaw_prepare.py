@@ -409,8 +409,8 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
     accounts = channel.get("accounts", {})
     if isinstance(accounts, dict):
         for account_id, account in accounts.items():
-            # Okabe has a distinct, deliberately narrower account-level policy.
-            if account_id == "okabe":
+            # Companion accounts (Okabe, Mayuri) have a distinct, deliberately narrower account-level policy.
+            if account_id in ("okabe", "mayuri"):
                 continue
             if isinstance(account, dict) and "groups" in account:
                 if not isinstance(account["groups"], dict):
