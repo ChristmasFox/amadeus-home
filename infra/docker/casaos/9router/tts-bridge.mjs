@@ -246,7 +246,10 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudV
     const started = Date.now();
     const runId = String(req.headers['x-amadeus-run-id'] || 'unknown').replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 96) || 'unknown';
     const sendJson = (status, body) => { const payload = Buffer.from(JSON.stringify(body)); res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': payload.length }); res.end(payload); };
-    const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 'Content-Type': MIME_BY_FORMAT[format], 'Content-Length': audio.length, 'X-Amadeus-TTS-Provider': provider, ...(fallback ? { 'X-Amadeus-TTS-Fallback': fallback } : {}) }); res.end(audio); };
+const recordTtsMetric = (entry) => {
+  import('node:fs/promises').then(({ appendFile }) => appendFile('/app/data/tts-metrics.jsonl', `${JSON.stringify(entry)}\n`, 'utf8')).catch(() => {});
+};
+const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 'Content-Type': MIME_BY_FORMAT[format], 'Content-Length': audio.length, 'X-Amadeus-TTS-Provider': provider, ...(fallback ? { 'X-Amadeus-TTS-Fallback': fallback } : {}) }); res.end(audio); };
     if (req.url === '/healthz' && req.method === 'GET') return sendJson(200, { status: 'ready', model: 'amadeus-tts', localModel: LOCAL_MODEL, localProvider: LOCAL_PROVIDER, fallbackOrder: [...CLOUD_MODELS, LOCAL_PROVIDER], emotionControlsEnabled: emotionsEnabled, voice: VOICE_ID, supportedVoices: VOICE_IDS, deadlineMs: DEFAULT_DEADLINE_MS });
     if (req.url !== '/v1/audio/speech' || req.method !== 'POST') return sendJson(404, failure(404, 'provider_unavailable').body);
     if (!authMatches(req.headers.authorization, bridgeKey)) return sendJson(401, failure(401, 'provider_unavailable').body);
@@ -288,6 +291,7 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudV
           if (!detected) throw Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' });
           const audio = await convertAudio(raw, detected, format, cloudDeadline, spawnFn, cloudGainDb);
           sendAudio(audio, format, cloudModel, index > 0 ? 'cloud' : false);
+          recordTtsMetric({ ts: Date.now(), model: cloudModel, voice: data.voice, ok: true, synth_ms: Date.now() - cloudStarted });
           console.info(JSON.stringify({ run_id: runId, tts_provider: cloudModel, provider_ms: Date.now() - cloudStarted, ...(index > 0 ? { fallback_reason: lastReason } : {}), final_status: 'success' }));
           return;
         }
@@ -301,6 +305,7 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudV
       const audio = await readBounded(typeof response.body.getReader === 'function' ? Readable.fromWeb(response.body) : response.body, MAX_AUDIO, localDeadline);
       if (!validAudio(audio, format)) throw Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' });
       sendAudio(audio, format, LOCAL_PROVIDER, 'local');
+      recordTtsMetric({ ts: Date.now(), model: LOCAL_PROVIDER, voice: data.voice, ok: true, synth_ms: Date.now() - localStarted });
       console.info(JSON.stringify({ run_id: runId, tts_provider: LOCAL_PROVIDER, provider_ms: Date.now() - localStarted, fallback_reason: lastReason, final_status: 'success' }));
       return;
     } catch (error) { lastReason = classifyLocalFailure(error).category || 'provider_unavailable'; }
