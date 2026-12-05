@@ -6,6 +6,8 @@
  * time, Chinese wording. Unknown, stale or incomplete values stay visible as such and are never filled with zero.
  */
 import { adaptWorldlineNotification } from '@rine-kit/presentation';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import type { AmadeusConfig } from './config.js';
 import { isGroupContext } from './machost.js';
@@ -96,7 +98,7 @@ function unavailable(result: Row): boolean {
   return result.status === 'error' || result.status === 'stale' || result.status === undefined;
 }
 
-export function renderVpsReport(input: VpsReportInput): VpsReportCard {
+export function renderVpsReport(input: VpsReportInput, vpsUsageStateFile?: string): VpsReportCard {
   const live = row(input.live);
   const usageResult = row(input.usage);
   const systemResult = row(input.system);
@@ -148,9 +150,59 @@ export function renderVpsReport(input: VpsReportInput): VpsReportCard {
     sections.push(lines);
   }
 
+function shanghaiDateOffset(daysOffset: number, now = new Date()): string {
+  const shifted = new Date(now.getTime() + daysOffset * 86_400_000);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(shifted);
+}
+
+function updateAndReadYesterdayAccounts(
+  stateFile: string | undefined,
+  accounts: Array<Record<string, unknown>>,
+): { dateLabel: string; rows: Array<{ accountId: string; bytes: number }> } | undefined {
+  if (!stateFile || !accounts.length) return undefined;
+  const dailyFile = join(dirname(stateFile), 'vps-account-daily.json');
+  let store: Record<string, Record<string, number>> = {};
+  try {
+    const raw = JSON.parse(readFileSync(dailyFile, 'utf8')) as unknown;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) store = raw as Record<string, Record<string, number>>;
+  } catch { /* start fresh */ }
+  const today = shanghaiDateOffset(0);
+  const yesterday = shanghaiDateOffset(-1);
+  const dayBefore = shanghaiDateOffset(-2);
+  const todayMap = { ...(store[today] ?? {}) };
+  for (const account of accounts) {
+    const id = typeof account.accountId === 'string' ? account.accountId : '';
+    const val = account.totalsComplete === true ? finite(account.totalMonitoredBytes) : finite(account.knownMonitoredBytes);
+    if (id && val !== undefined && val !== null) todayMap[id] = val;
+  }
+  const pruned: Record<string, Record<string, number>> = {};
+  for (const key of [dayBefore, yesterday, today]) {
+    if (key === today) pruned[key] = todayMap;
+    else if (store[key]) pruned[key] = store[key];
+  }
+  try { writeFileSync(dailyFile, JSON.stringify(pruned), 'utf8'); } catch { /* best-effort */ }
+  const yMap = pruned[yesterday];
+  const bMap = pruned[dayBefore];
+  if (!yMap || !bMap) return undefined;
+  const rows = accounts
+    .filter((a) => typeof a.accountId === 'string')
+    .map((a) => {
+      const id = String(a.accountId);
+      return { accountId: id, bytes: Math.max(0, (yMap[id] ?? 0) - (bMap[id] ?? 0)) };
+    });
+  return rows.length ? { dateLabel: yesterday.slice(5), rows } : undefined;
+}
+
   // 👥 monitored totals per account
   const accounts = Array.isArray(overview.accounts) ? overview.accounts.map(row) : [];
   if (accounts.length) {
+    const yesterdayUsage = updateAndReadYesterdayAccounts(vpsUsageStateFile, accounts);
+    if (yesterdayUsage?.rows.length) {
+      sections.push([
+        `📊 **昨日每人流量**（${yesterdayUsage.dateLabel}）`,
+        ...yesterdayUsage.rows.map((r) => `• ${r.accountId} ${bytes(r.bytes)}`),
+      ]);
+    }
     const labels = accounts.map((account) => {
       const total = account.totalsComplete === true ? bytes(account.totalMonitoredBytes) : bytes(account.knownMonitoredBytes);
       return `${String(account.accountId)} ${total}`;
