@@ -25,6 +25,7 @@ BACKUP_ROOT = Path("/Volumes/Avalon/backups/operation-skuld")
 CHECKPOINT_ROOT = BACKUP_ROOT / "deploy"
 WORKTREE_NAME = "release-worktree"
 CHECK_INTERVAL_SECONDS = 120
+DEFAULT_CANDIDATE_DEBOUNCE_SECONDS = 60
 MAX_DEPLOY_ATTEMPTS = 3
 STATE_SCHEMA_V1 = "lab-main-auto-release/v1"
 STATE_SCHEMA = "lab-main-auto-release/v2"
@@ -703,6 +704,44 @@ def publish_release(root: Path, pending: dict[str, Any], deployment: dict[str, s
     pending["releasedAt"] = datetime.now(timezone.utc).isoformat()
 
 
+def candidate_debounce_seconds() -> int:
+    raw = os.environ.get("AMADEUS_LAB_DEBOUNCE_SECONDS")
+    if raw is None or not raw.strip():
+        return DEFAULT_CANDIDATE_DEBOUNCE_SECONDS
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_CANDIDATE_DEBOUNCE_SECONDS
+
+
+def candidate_debounce_remaining(
+    root: Path,
+    main_sha: str,
+    *,
+    now: float | None = None,
+    debounce_seconds: int | None = None,
+) -> int:
+    debounce = candidate_debounce_seconds() if debounce_seconds is None else max(0, debounce_seconds)
+    if debounce <= 0:
+        return 0
+    commit_ts_raw = git(root, "log", "-1", "--format=%ct", main_sha)
+    commit_ts = int(commit_ts_raw)
+    current = datetime.now(timezone.utc).timestamp() if now is None else now
+    remaining = commit_ts + debounce - current
+    if remaining <= 0:
+        return 0
+    return int(remaining) + (1 if remaining > int(remaining) else 0)
+
+
+def should_supersede_candidate(pending: dict[str, Any] | None, main_sha: str) -> bool:
+    if not isinstance(pending, dict):
+        return False
+    if str(pending.get("kind") or "formal") != "candidate" or pending.get("deployed"):
+        return False
+    source_sha = str(pending.get("sourceSha") or "")
+    return bool(source_sha and source_sha != main_sha)
+
+
 def release_once(root: Path) -> None:
     # Refresh + re-exec BEFORE taking the long lock so the managed worker can lock.
     if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
@@ -746,6 +785,12 @@ def release_once(root: Path) -> None:
             print("LAB_AUTO_RELEASE=initialized")
             return
         pending = state.get("pending")
+        if should_supersede_candidate(pending, main_sha):
+            old_sha = str(pending.get("sourceSha") or "")
+            state["pending"] = None
+            save_state(state)
+            pending = None
+            print(f"LAB_AUTO_RELEASE=candidate_superseded old={old_sha[:12]} new={main_sha[:12]}")
         if pending is None:
             release_version = release_version_from_commit(source_root, main_sha)
             if release_version is not None and state.get("lastProcessedMainSha") != main_sha:
@@ -761,6 +806,10 @@ def release_once(root: Path) -> None:
                     state["lastProcessedMainSha"] = main_sha
                     save_state(state)
                     print("LAB_AUTO_RELEASE=ignored_no_lab_changes sha=" + main_sha[:12])
+                    return
+                remaining = candidate_debounce_remaining(source_root, main_sha)
+                if remaining > 0:
+                    print(f"LAB_AUTO_RELEASE=debouncing sha={main_sha[:12]} remaining={remaining}s")
                     return
                 pending = prepare_candidate(source_root, main_sha, state)
                 print(

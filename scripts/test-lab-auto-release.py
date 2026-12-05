@@ -281,3 +281,23 @@ with tempfile.TemporaryDirectory(prefix="lab-deps-sync-") as temporary:
     with patch.object(auto.subprocess, "run", failing_run):
         auto.sync_main_tree_dependencies(release_tree)  # reported, never raised: a release is not blocked by it
 print("Lab main-tree dependency sync fixtures passed")
+
+# Candidate debounce + auto-supersede of stale failed candidates.
+assert auto.should_supersede_candidate({"kind": "candidate", "deployed": False, "sourceSha": "aaa"}, "bbb") is True
+assert auto.should_supersede_candidate({"kind": "candidate", "deployed": False, "sourceSha": "aaa"}, "aaa") is False
+assert auto.should_supersede_candidate({"kind": "candidate", "deployed": True, "sourceSha": "aaa"}, "bbb") is False
+assert auto.should_supersede_candidate({"kind": "formal", "deployed": False, "sourceSha": "aaa"}, "bbb") is False
+with tempfile.TemporaryDirectory(prefix="lab-debounce-") as temporary:
+    drepo = Path(temporary)
+    subprocess.run(["git", "init", "-q", str(drepo)], check=True)
+    subprocess.run(["git", "-C", str(drepo), "config", "user.name", "fixture"], check=True)
+    subprocess.run(["git", "-C", str(drepo), "config", "user.email", "fixture@example.invalid"], check=True)
+    (drepo / "a.txt").write_text("1\n")
+    subprocess.run(["git", "-C", str(drepo), "add", "a.txt"], check=True)
+    subprocess.run(["git", "-C", str(drepo), "commit", "-qm", "init"], check=True)
+    head_sha = subprocess.run(["git", "-C", str(drepo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    commit_ts = int(subprocess.run(["git", "-C", str(drepo), "log", "-1", "--format=%ct", head_sha], check=True, capture_output=True, text=True).stdout.strip())
+    assert auto.candidate_debounce_remaining(drepo, head_sha, now=commit_ts + 15, debounce_seconds=60) == 45
+    assert auto.candidate_debounce_remaining(drepo, head_sha, now=commit_ts + 60, debounce_seconds=60) == 0
+    assert auto.candidate_debounce_remaining(drepo, head_sha, now=commit_ts + 15, debounce_seconds=0) == 0
+print("Lab candidate debounce and supersede fixtures passed")
