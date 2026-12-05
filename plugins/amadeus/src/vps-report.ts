@@ -281,13 +281,8 @@ function updateAndReadYesterdayAccounts(
   const bad = Object.entries(sources)
     .filter(([name, source]) => !retiredSources.has(name) && row(source).status !== 'ok')
     .map(([name]) => sourceNames[name] ?? '其他监控来源');
-  const reconciliation = row(overview.reconciliation);
   const quality: string[] = ['🔎 **数据状态**'];
   quality.push(bad.length ? `• ⚠️ 监控来源异常或过期：${bad.join('、')}` : '• 当前使用的监控来源均为最新');
-  if (accounts.some((account) => account.totalsComplete !== true)) quality.push('• 部分账号累计用量可能不完整，仅显示已采集到的数据');
-  quality.push(reconciliation.status === 'uncalibrated' || reconciliation.status === undefined
-    ? '• 整机与代理归因的对账：未校准，二者关系未知，不判断是否异常'
-    : `• 整机与代理归因的对账：${String(reconciliation.status)}`);
   sections.push(quality);
 
   const failed = unavailable(usageResult) && unavailable(systemResult);
