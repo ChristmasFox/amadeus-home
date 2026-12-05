@@ -64,3 +64,36 @@ try {
   const result = Buffer.from(await response.arrayBuffer()); const offset = result.indexOf(Buffer.from('data')) + 8;
   assert.ok(offset >= 8); assert.ok(Math.abs(result.readInt16LE(offset + 100) - 7079) < 10);
 } finally { realGainServer.close(); }
+
+// Concurrency control: cloud caps at 2, local caps at 1, excess queues return 503 busy.
+let cloudInFlight = 0, maxCloudInFlight = 0, localInFlight = 0, maxLocalInFlight = 0;
+const concServer = createTtsServer({
+  bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, cloudGainDb: 0,
+  cloudConcurrency: 2, localConcurrency: 1, maxQueued: 1,
+  fetchFn: async (url) => {
+    if (String(url).includes(':20128/')) {
+      cloudInFlight += 1; maxCloudInFlight = Math.max(maxCloudInFlight, cloudInFlight);
+      await new Promise((r) => setTimeout(r, 40));
+      cloudInFlight -= 1;
+      return new Response('', { status: 429 });
+    }
+    localInFlight += 1; maxLocalInFlight = Math.max(maxLocalInFlight, localInFlight);
+    await new Promise((r) => setTimeout(r, 80));
+    localInFlight -= 1;
+    return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+  },
+});
+concServer.listen(0, '127.0.0.1'); await once(concServer, 'listening');
+try {
+  const concBase = `http://127.0.0.1:${concServer.address().port}`;
+  const reqs = Array.from({ length: 6 }, () => fetch(`${concBase}/v1/audio/speech`, {
+    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'amadeus-tts', voice: 'kurisu-v1', input: 'テスト。', response_format: 'mp3' }),
+  }));
+  const results = await Promise.all(reqs);
+  assert.equal(maxCloudInFlight, 2);
+  assert.equal(maxLocalInFlight, 1);
+  assert.ok(results.some((r) => r.status === 200));
+  assert.ok(results.some((r) => r.status === 503));
+  console.log('TTS concurrency checks passed');
+} finally { concServer.close(); }
