@@ -55,7 +55,11 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
     if (!key) throw new Error('speech_credential_unavailable');
     const timeout = Math.min(110_000, deadlineAt - Date.now());
     if (timeout <= 0) throw new Error('speech_deadline_exceeded');
-    const model = voice === SPEAKER_VOICE_IDS.okabe ? 'amadeus-tts-okabe' : config.model;
+    const model = voice === SPEAKER_VOICE_IDS.okabe
+      ? 'amadeus-tts-okabe'
+      : voice === SPEAKER_VOICE_IDS.mayuri
+        ? 'amadeus-tts-mayuri'
+        : config.model;
     const synthStart = Date.now();
     let response: Response;
     try {

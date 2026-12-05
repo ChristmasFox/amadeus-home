@@ -29,6 +29,8 @@ Use this skill when adding a new WhatsApp persona/account (e.g. `okabe`, `mayuri
 1. `plugins/amadeus/src/speech-profile.ts`:
    - Add `<id>: '<VoiceId>'` to `SPEAKER_VOICE_IDS`.
    - Map `agentId === '<id>'` in `speakerVoiceForSessionKey`.
+2. `plugins/amadeus/src/delivery-speech.ts`:
+   - Map `voice === SPEAKER_VOICE_IDS.<id>` to `'amadeus-tts-<id>'` so 9Router routes to the character's voice alias instead of `amadeus-tts` (`kurisu-v1`).
 2. `plugins/amadeus/src/voice-reply-prompt.ts`:
    - Load `skills/voice-reply-<id>/SKILL.md`.
    - Add `/^agent:<id>:/u.test(context.sessionKey)` branch in `before_prompt_build`.
@@ -63,7 +65,7 @@ pnpm check:secrets
 4. **Voice references & 9Router**:
    - Place `<VoiceId>-clean.wav` and `<VoiceId>.txt` under `/Users/nyannyan/Library/Application Support/Amadeus/voices/<VoiceId>/`.
    - Set `AMADEUS_TTS_<ID>_FISH_VOICE_ID=<fish_voice_id>` in `/DATA/AppData/9router/9router.env` on `nyannyan`.
-   - **Important**: `docker compose restart` does NOT reload `env_file` (`9router.env`). Recreate `9router` with `docker compose up -d --no-build` so the new env var takes effect. Also, `9router` mounts `/DATA/AppData/9router/overrides/tts-bridge.mjs` into `/opt/amadeus/tts-bridge.mjs`, so copy `infra/docker/casaos/9router/tts-bridge.mjs` to `/DATA/AppData/9router/overrides/tts-bridge.mjs` on `nyannyan` (do not `docker cp` into the container) and restart `9router`.
+   - **Important**: `docker compose restart` does NOT reload `env_file` (`9router.env`). Recreate `9router` with `docker compose up -d --no-build` so the new env var takes effect. Also, `9router` mounts `/DATA/AppData/9router/overrides/tts-bridge.mjs` into `/opt/amadeus/tts-bridge.mjs`, so copy `infra/docker/casaos/9router/tts-bridge.mjs` to `/DATA/AppData/9router/overrides/tts-bridge.mjs` on `nyannyan` (do not `docker cp` into the container), add the `modelAliases` entry `amadeus-tts-<id> -> "selfhosted-tts/amadeus-tts/<VoiceId>"` in `/DATA/AppData/9router/data/db/data.sqlite` (`kv` table), and restart `9router`.
 5. **Restart & login**:
    ```sh
    orb -m nyannyan -u root bash -lc 'cd /var/lib/casaos/apps/openclaw && docker compose restart'
