@@ -24,29 +24,37 @@ function createWhatsAppReplyPlan(params) {
     cfg: params.cfg, accountId: params.route.accountId, fromMe: false,
     ...(String(params.transport.chatJid ?? '').endsWith('@g.us') && params.transport.senderJid ? { participant: params.transport.senderJid } : {}),
   });
-  // Convert only this explicitly named, configured agent to a native WhatsApp
-  // mention. Provider metadata and the peer account's linked identity are the
-  // authority; unknown identities fail closed. Never bounce an Okabe reply back.
-  const resolveOkabeMention = (text) => {
-    const marker = /@okabe\b/giu;
-    if (!marker.test(text)) return text;
-    marker.lastIndex = 0;
-    let target;
-    try {
-      if (params.route.agentId === 'main' && params.route.accountId === 'secondary' &&
-          params.transport.conversationKind === 'group' && params.cfg.channels?.whatsapp?.accounts?.okabe?.enabled === true) {
-        const okabe = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId: 'okabe' }).authDir);
-        const sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
-        const comparable = (sender?.e164 && okabe?.e164) ? [sender.e164, okabe.e164]
-          : (sender?.lid && okabe?.lid) ? [sender.lid, okabe.lid] : undefined;
-        if (comparable && comparable[0] !== comparable[1] && /^\+?[1-9]\d{6,14}$/u.test(okabe.e164 ?? '')) target = `@${okabe.e164}`;
-      }
-    } catch { /* missing or unstable identities never create a mention */ }
-    return text.replace(marker, target ?? 'Okabe');
+  // Convert explicitly named, configured companion agents to native WhatsApp
+  // mentions. Provider metadata and the peer account's linked identity are the
+  // authority; unknown identities fail closed. Never bounce a self-reply back.
+  const COMPANION_MENTIONS = [
+    { marker: /@okabe\b/giu, accountId: 'okabe', fallback: 'Okabe' },
+    { marker: /@mayuri\b/giu, accountId: 'mayuri', fallback: 'Mayuri' },
+    { marker: /@kurisu\b/giu, accountId: 'secondary', fallback: 'Kurisu' },
+  ];
+  const resolveCompanionMentions = (text) => {
+    if (params.transport.conversationKind !== 'group') return text;
+    let out = text;
+    for (const { marker, accountId, fallback } of COMPANION_MENTIONS) {
+      if (!marker.test(out)) continue;
+      marker.lastIndex = 0;
+      let target;
+      try {
+        if (params.route.accountId !== accountId && params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled === true) {
+          const peer = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir);
+          const sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
+          const comparable = (sender?.e164 && peer?.e164) ? [sender.e164, peer.e164]
+            : (sender?.lid && peer?.lid) ? [sender.lid, peer.lid] : undefined;
+          if (comparable && comparable[0] !== comparable[1] && /^\+?[1-9]\d{6,14}$/u.test(peer.e164 ?? '')) target = `@${peer.e164}`;
+        }
+      } catch { /* missing or unstable identities never create a mention */ }
+      out = out.replace(marker, target ?? fallback);
+    }
+    return out;
   };
   const sendText = async (text) => {
     if (controlToken.test(text)) throw new Error('whatsapp_protocol_text_rejected');
-    text = resolveOkabeMention(text);
+    text = resolveCompanionMentions(text);
     const chunks = markdownToWhatsAppChunks(text, params.maxMediaTextChunkLimit ?? resolveTextChunkLimit(params.cfg, 'whatsapp'), resolveMarkdownTableMode$1({ cfg: params.cfg, channel: 'whatsapp', accountId: params.route.accountId }), resolveChunkMode(params.cfg, 'whatsapp', params.route.accountId));
     let sent;
     for (const chunk of chunks) sent = receipt(await params.transport.reply(chunk, quote()));
@@ -63,18 +71,19 @@ function createWhatsAppReplyPlan(params) {
   let statusFinal;
   let settleContextual;
   const contextualSettled = new Promise((resolve) => { settleContextual = resolve; });
-  const isOkabeGroupVoice = (() => {
+  const isCompanionGroupVoice = (() => {
     if (!inboundVoice || params.route.agentId !== 'main' || params.transport.conversationKind !== 'group') return false;
-    if (params.cfg.channels?.whatsapp?.accounts?.okabe?.enabled !== true) return false;
     try {
-      const okabe = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId: 'okabe' }).authDir);
       const sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
-      const comparable = (sender?.e164 && okabe?.e164) ? [sender.e164, okabe.e164]
-        : (sender?.lid && okabe?.lid) ? [sender.lid, okabe.lid] : undefined;
-      return Boolean(comparable && comparable[0] === comparable[1]);
-    } catch {
-      return false;
-    }
+      for (const accountId of ['okabe', 'mayuri']) {
+        if (params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled !== true) continue;
+        const peer = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir);
+        const comparable = (sender?.e164 && peer?.e164) ? [sender.e164, peer.e164]
+          : (sender?.lid && peer?.lid) ? [sender.lid, peer.lid] : undefined;
+        if (comparable && comparable[0] === comparable[1]) return true;
+      }
+    } catch { /* ignore */ }
+    return false;
   })();
   const plan = boundary.createWhatsAppPlan({
     sessionKey, messageId, inboundVoice,
@@ -177,8 +186,8 @@ function createWhatsAppReplyPlan(params) {
     if (params.shouldClearGroupHistory) params.groupHistories.set(params.groupHistoryKey, []);
     return visible;
   };
-  plan.replyResolver = isOkabeGroupVoice ? (async () => undefined) : params.replyResolver;
-  if (isOkabeGroupVoice) {
+  plan.replyResolver = isCompanionGroupVoice ? (async () => undefined) : params.replyResolver;
+  if (isCompanionGroupVoice) {
     plan.afterRecord = () => {};
     plan.finalize = () => false;
   }
