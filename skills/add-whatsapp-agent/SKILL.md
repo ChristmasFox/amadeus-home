@@ -39,8 +39,8 @@ Use this skill when adding a new WhatsApp persona/account (e.g. `okabe`, `mayuri
    - Include `<id>` in `isCompanionAgent` (`/^agent:(okabe|mayuri|...):/u`) so the agent receives the group roster without Kurisu's PUBG/identity hard rule.
 5. `infra/docker/casaos/9router/tts-bridge.mjs`:
    - Add `<ID>_VOICE_ID` to `VOICE_IDS`, add acting prompt mapping, accept `<id>CloudVoiceId` in `createTtsServer`, and read `process.env.AMADEUS_TTS_<ID>_FISH_VOICE_ID`.
-6. `scripts/openclaw_prepare.py`:
-   - Add `<id>` to `if account_id in ("okabe", "mayuri", ...):` in the group tool policy check so `lab-auto-release` preserves the companion account's narrower `groups["*"].tools` instead of failing with `unexpected group tool policy`.
+6. `scripts/openclaw_prepare.py` & `scripts/deploy-openclaw.sh`:
+   - Add `<id>` to the companion account allowlists (`('okabe', 'mayuri', ...)`) in both `scripts/openclaw_prepare.py` and `scripts/deploy-openclaw.sh` so `lab-auto-release` preserves the companion account's narrower `groups["*"].tools` instead of failing with `unexpected group tool policy` or `group capability policy must be the single sender-independent group tool set`.
 
 ## Verification
 

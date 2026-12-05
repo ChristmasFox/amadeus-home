@@ -1384,11 +1384,13 @@ expected_group_tools = ['web_search', 'web_fetch', 'image_generate', 'pubg_resol
 for channel in ('whatsapp', 'telegram'):
     channel_config = config.get('channels', {}).get(channel, {})
     scopes = [channel_config.get('groups', {})]
-    scopes.extend(a['groups'] for account_id, a in channel_config.get('accounts', {}).items() if not (channel == 'whatsapp' and account_id == 'okabe') and isinstance(a, dict) and 'groups' in a)
-    if channel == 'whatsapp' and 'okabe' in channel_config.get('accounts', {}):
-        okabe_group = channel_config['accounts']['okabe'].get('groups')
-        if okabe_group != {'*': {'requireMention': True, 'tools': {'allow': ['memory_search', 'memory_get', 'amadeus_remember']}}}:
-            raise SystemExit('Okabe group policy must require a mention and keep the narrow tool set')
+    scopes.extend(a['groups'] for account_id, a in channel_config.get('accounts', {}).items() if not (channel == 'whatsapp' and account_id in ('okabe', 'mayuri')) and isinstance(a, dict) and 'groups' in a)
+    if channel == 'whatsapp':
+        for companion_id in ('okabe', 'mayuri'):
+            if companion_id in channel_config.get('accounts', {}):
+                companion_group = channel_config['accounts'][companion_id].get('groups')
+                if companion_group != {'*': {'requireMention': True, 'tools': {'allow': ['memory_search', 'memory_get', 'amadeus_remember']}}}:
+                    raise SystemExit(f'{companion_id} group policy must require a mention and keep the narrow tool set')
     for groups in scopes:
         if not isinstance(groups, dict):
             raise SystemExit('channel group map must be an object')
