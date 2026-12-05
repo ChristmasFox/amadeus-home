@@ -152,7 +152,7 @@ export function renderVpsReport(input: VpsReportInput): VpsReportCard {
   const accounts = Array.isArray(overview.accounts) ? overview.accounts.map(row) : [];
   if (accounts.length) {
     const labels = accounts.map((account) => {
-      const total = account.totalsComplete === true ? bytes(account.totalMonitoredBytes) : `≥ ${bytes(account.knownMonitoredBytes)}（不完整）`;
+      const total = account.totalsComplete === true ? bytes(account.totalMonitoredBytes) : bytes(account.knownMonitoredBytes);
       return `${String(account.accountId)} ${total}`;
     });
     const since = stamp(overview.monitoringStartedAt);
