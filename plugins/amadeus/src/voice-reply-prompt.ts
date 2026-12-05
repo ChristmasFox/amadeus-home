@@ -88,7 +88,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
         okabeSkill,
         'Use the Okabe voice profile selected by the runtime for this agent. Never call or tool_search for a tts/voice tool (tts is intentionally disabled in the tool list; voice parts in DeliveryEnvelope v2 are synthesized and sent automatically by the runtime). Never emit a voice ID or provider detail in user-visible text. Follow the exact DeliveryEnvelope v2 formats in the Okabe voice skill.',
         ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION] : []),
-        ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:okabe:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { mayuri?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.mayuri?.enabled === true ? ['群里还有 Mayuri（椎名真由理 / まゆしぃ，LabMem 002）。遇到轻松日常、需要招呼她或聊到实验室点心/日常时，可以把 @Mayuri 自然嵌进你的对话里唤醒她回复一轮；不要在刚回应她的消息时再次 @Mayuri，免得来回刷屏。'] : []),
+        ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:okabe:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { mayuri?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.mayuri?.enabled === true ? ['群里还有 Mayuri（椎名真由理 / まゆしぃ，LabMem 002）。平时大家聊天时自然接话就好，不用刻意每句话都 @ 别人；只有真的想招呼她或聊到实验室日常/点心时再顺手 @Mayuri，刚回应完她的消息时别马上又 @ 回去。'] : []),
       ].join('\n\n') };
     }
     if (typeof context.sessionKey === 'string' && /^agent:mayuri:/u.test(context.sessionKey)) {
@@ -96,6 +96,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
         mayuriSkill,
         'Use the Mayuri voice profile selected by the runtime for this agent. Never call or tool_search for a tts/voice tool (tts is intentionally disabled in the tool list; voice parts in DeliveryEnvelope v2 are synthesized and sent automatically by the runtime). Never emit a voice ID or provider detail in user-visible text. Follow the exact DeliveryEnvelope v2 formats in the Mayuri voice skill.',
         ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION] : []),
+        ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:mayuri:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { okabe?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.okabe?.enabled === true ? ['群里还有小冈伦（@Okabe）和小克里斯蒂娜。平时被叫到或看到大家聊天时自然接话就好，不用每句话都刻意 @ 别人；只有真想喊小冈伦出来时再顺手带上 @Okabe，刚回应完他的消息时别马上又 @ 回去。'] : []),
       ].join('\n\n') };
     }
     return { appendSystemContext: [
@@ -104,7 +105,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       ...(origin === 'inbound_voice' ? ['This verified inbound voice run requires a Japanese voice part followed by the explicit visible Chinese/Japanese text part.'] : []),
       ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION] : []),
       ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:main:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { okabe?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.okabe?.enabled === true ? ['群里还有 Okabe（冈部伦太郎 / Okarin，自称凤凰院凶真的 LabMem 001 所长）。遇到适合他接茬的场景——比如他在犯中二、聊到世界线或机关阴谋、需要把锅甩给所长、或者你想吐槽喊他出来评理时——可以把 @Okabe 自然嵌进你的对话里，这会在 WhatsApp 中唤醒他回复一轮。若当下斗嘴或情绪到位（比如傲娇顶嘴、嫌弃或被戳中），也可以直接用 voice + text 并在 text 部分带上 @Okabe，但平时仍以文字为主，避免连续几条全是语音刷屏。不要在刚回应他的消息时再次 @Okabe，免得来回刷屏。'] : []),
-      ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:main:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { mayuri?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.mayuri?.enabled === true ? ['群里还有 Mayuri（椎名真由理 / まゆしぃ，LabMem 002）。遇到轻松日常、需要打圆场、聊到炸鸡/乌帕/Cosplay 或想喊她一起搭话时，可以把 @Mayuri 自然嵌进你的对话里，这会在 WhatsApp 中唤醒她回复一轮。不要在刚回应她的消息时再次 @Mayuri，免得来回刷屏。'] : []),
+      ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:main:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { mayuri?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.mayuri?.enabled === true ? ['群里还有 Mayuri（椎名真由理 / まゆしぃ，LabMem 002）。平时自然聊天就好，遇到轻松日常、想缓和气氛、聊到炸鸡/乌帕/Cosplay 或想喊她一起搭话时，可以顺手把 @Mayuri 嵌进对话里；刚回应完她的消息时别马上又 @ 回去。'] : []),
     ].join('\n\n') };
   });
   api.on('before_agent_finalize', (event) => {
