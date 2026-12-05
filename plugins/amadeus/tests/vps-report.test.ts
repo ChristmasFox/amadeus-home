@@ -56,7 +56,7 @@ test('the VPS card is grouped, Chinese, bar-led and in one unit system', () => {
   assert.ok(text.includes('• 保护状态 **正常** · VPS 服务商计量，当天统计完整'));
   assert.ok(text.includes('观察到可疑信号：Reality 回落流量 44 KiB，超过阈值 1 KiB'));
   assert.doesNotMatch(text, /Hysteria2|\bHY2\b/u);
-  assert.ok(text.includes('整机与代理归因的对账：未校准'));
+  assert.doesNotMatch(text, /整机与代理归因的对账/u);
   assert.doesNotMatch(text, /\bGB\b|\bMB\b|\bB\)|UTC|CST|uncalibrated|partial|liveStatus|providerBytes|null|undefined/u);
   assert.equal(boldSpansAreSpaced(text), true);
   assert.ok(text.length < 2_800, `${text.length} characters`);
