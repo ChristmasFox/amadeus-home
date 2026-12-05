@@ -5,9 +5,19 @@ import { isOwnerDirectSession, ownerDigits } from './dm-digest.js';
 /** Only the verified owner's WhatsApp DM pins its thinking level. Other chats inherit OpenClaw's global default. */
 export const OWNER_DM_THINKING_LEVEL = 'low';
 export const OWNER_DM_MODEL = 'kurisu-private-combo';
+export const TEST_GROUP_IDS = new Set([
+  '120363434530752817@g.us',
+  '120363412330136379@g.us',
+]);
 
 export function isOwnerWhatsAppDm(key: unknown, owner: string | undefined): boolean {
   return typeof key === 'string' && /^agent:[^:]+:whatsapp:/u.test(key) && isOwnerDirectSession(key, owner);
+}
+
+export function isTestWhatsAppGroup(key: unknown): boolean {
+  if (typeof key !== 'string') return false;
+  const match = /^agent:[^:]+:whatsapp:group:([^:\s]+@g\.us)(?::|$)/u.exec(key);
+  return Boolean(match?.[1] && TEST_GROUP_IDS.has(match[1]));
 }
 
 const CHAT_SESSION = /^agent:[^:]+:(?:whatsapp|telegram|kook):|^agent:[^:]+:main$/u;
@@ -48,7 +58,7 @@ export function registerThinkingLevel(api: OpenClawPluginApi, store: ThinkingSto
     }
   };
   api.on('before_model_resolve', async (_event, context) => {
-    if (isOwnerWhatsAppDm(context.sessionKey, await resolveOwner())) {
+    if (isOwnerWhatsAppDm(context.sessionKey, await resolveOwner()) || isTestWhatsAppGroup(context.sessionKey)) {
       return { providerOverride: 'nine_router', modelOverride: OWNER_DM_MODEL };
     }
     return undefined;
