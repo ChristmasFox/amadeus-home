@@ -48,3 +48,23 @@ pnpm --dir plugins/amadeus exec tsc --noEmit
 git diff --check
 pnpm check:secrets
 ```
+
+## Runtime Provisioning (after deploying to `nyannyan`)
+
+1. **Add agent & WhatsApp binding**:
+   ```sh
+   orb -m nyannyan -u root docker exec openclaw openclaw agents add <id> --workspace /home/node/.openclaw/workspace-<id> --model nine_router/arthur-combo --bind whatsapp:<id> --non-interactive
+   ```
+2. **Enable WhatsApp account**:
+   ```sh
+   orb -m nyannyan -u root docker exec openclaw openclaw config set channels.whatsapp.accounts.<id> '{"enabled":true,"dmPolicy":"open","allowFrom":["*"],"groupPolicy":"open","groups":{"*":{"requireMention":true,"tools":{"allow":["memory_search","memory_get","amadeus_remember"]}}},"pluginHooks":{"messageReceived":true},"configWrites":false}'
+   ```
+3. **Seed workspace**: copy `IDENTITY.seed.md`, `SOUL.seed.md`, and `AGENTS.seed.md` into `/home/node/.openclaw/workspace-<id>/` as `IDENTITY.md`, `SOUL.md`, and `AGENTS.md`.
+4. **Voice references & 9Router**:
+   - Place `<VoiceId>-clean.wav` and `<VoiceId>.txt` under `/Users/nyannyan/Library/Application Support/Amadeus/voices/<VoiceId>/`.
+   - Set `AMADEUS_TTS_<ID>_FISH_VOICE_ID=<fish_voice_id>` in `/DATA/AppData/9router/9router.env` on `nyannyan` and restart `9router`.
+5. **Restart & login**:
+   ```sh
+   orb -m nyannyan -u root bash -lc 'cd /var/lib/casaos/apps/openclaw && docker compose restart'
+   orb -m nyannyan -u root docker exec -it openclaw openclaw channels login --channel whatsapp --account <id>
+   ```
