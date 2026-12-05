@@ -31,13 +31,13 @@ Use this skill when adding a new WhatsApp persona/account (e.g. `okabe`, `mayuri
    - Map `agentId === '<id>'` in `speakerVoiceForSessionKey`.
 2. `plugins/amadeus/src/delivery-speech.ts`:
    - Map `voice === SPEAKER_VOICE_IDS.<id>` to `'amadeus-tts-<id>'` so 9Router routes to the character's voice alias instead of `amadeus-tts` (`kurisu-v1`).
-2. `plugins/amadeus/src/voice-reply-prompt.ts`:
+3. `plugins/amadeus/src/voice-reply-prompt.ts`:
    - Load `skills/voice-reply-<id>/SKILL.md`.
    - Add `/^agent:<id>:/u.test(context.sessionKey)` branch in `before_prompt_build`.
    - Optionally add a group `@<Name>` cue in Kurisu's WhatsApp group prompt gated on `accounts.<id>.enabled === true`.
-3. `plugins/amadeus/src/group-roster.ts`:
+4. `plugins/amadeus/src/group-roster.ts`:
    - Include `<id>` in `isCompanionAgent` (`/^agent:(okabe|mayuri|...):/u`) so the agent receives the group roster without Kurisu's PUBG/identity hard rule.
-4. `infra/docker/casaos/9router/tts-bridge.mjs`:
+5. `infra/docker/casaos/9router/tts-bridge.mjs`:
    - Add `<ID>_VOICE_ID` to `VOICE_IDS`, add acting prompt mapping, accept `<id>CloudVoiceId` in `createTtsServer`, and read `process.env.AMADEUS_TTS_<ID>_FISH_VOICE_ID`.
 
 ## Verification
@@ -65,7 +65,12 @@ pnpm check:secrets
 4. **Voice references & 9Router**:
    - Place `<VoiceId>-clean.wav` and `<VoiceId>.txt` under `/Users/nyannyan/Library/Application Support/Amadeus/voices/<VoiceId>/`.
    - Set `AMADEUS_TTS_<ID>_FISH_VOICE_ID=<fish_voice_id>` in `/DATA/AppData/9router/9router.env` on `nyannyan`.
-   - **Important**: `docker compose restart` does NOT reload `env_file` (`9router.env`). Recreate `9router` with `docker compose up -d --no-build` so the new env var takes effect. Also, `9router` mounts `/DATA/AppData/9router/overrides/tts-bridge.mjs` into `/opt/amadeus/tts-bridge.mjs`, so copy `infra/docker/casaos/9router/tts-bridge.mjs` to `/DATA/AppData/9router/overrides/tts-bridge.mjs` on `nyannyan` (do not `docker cp` into the container), add the `modelAliases` entry `amadeus-tts-<id> -> "selfhosted-tts/amadeus-tts/<VoiceId>"` in `/DATA/AppData/9router/data/db/data.sqlite` (`kv` table), and restart `9router`.
+   - **Important**: `docker compose restart` does NOT reload `env_file` (`9router.env`). Recreate `9router` with `docker compose up -d --no-build` so `AMADEUS_TTS_<ID>_FISH_VOICE_ID` takes effect.
+   - Update `tts-bridge.mjs` (`/DATA/AppData/9router/overrides/tts-bridge.mjs` and `9router:/opt/amadeus/tts-bridge.mjs` until `9router` image is rebuilt), add the `modelAliases` entry in `/DATA/AppData/9router/data/db/data.sqlite`, and restart `9router`:
+     ```sh
+     orb -m nyannyan -u root sqlite3 /DATA/AppData/9router/data/db/data.sqlite "INSERT OR REPLACE INTO kv (scope, key, value) VALUES ('modelAliases', 'amadeus-tts-<id>', '\"selfhosted-tts/amadeus-tts/<VoiceId>\"');"
+     orb -m nyannyan -u root bash -lc 'cd /var/lib/casaos/apps/9router && docker compose restart'
+     ```
 5. **Restart & login**:
    ```sh
    orb -m nyannyan -u root bash -lc 'cd /var/lib/casaos/apps/openclaw && docker compose restart'
