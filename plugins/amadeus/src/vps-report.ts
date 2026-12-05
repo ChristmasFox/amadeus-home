@@ -276,7 +276,7 @@ function updateAndReadYesterdayAccounts(
   const sources = row(overview.sources);
   const retiredSources = new Set(['hysteria_traffic', 'hysteria_online']);
   const sourceNames: Record<string, string> = {
-    provider: 'VPS 服务商计量', xray: '账号流量统计', xray_online: '账号在线状态', reality_fallback: '安全监测',
+    provider: 'VPS 服务商计量', xray: '账号流量统计', xray_online: '账号在线状态',
   };
   const bad = Object.entries(sources)
     .filter(([name, source]) => !retiredSources.has(name) && row(source).status !== 'ok')
