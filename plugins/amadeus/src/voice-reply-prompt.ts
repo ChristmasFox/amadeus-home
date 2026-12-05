@@ -88,6 +88,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
         okabeSkill,
         'Use the Okabe voice profile selected by the runtime for this agent. Never call or tool_search for a tts/voice tool (tts is intentionally disabled in the tool list; voice parts in DeliveryEnvelope v2 are synthesized and sent automatically by the runtime). Never emit a voice ID or provider detail in user-visible text. Follow the exact DeliveryEnvelope v2 formats in the Okabe voice skill.',
         ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION] : []),
+        ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:okabe:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { mayuri?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.mayuri?.enabled === true ? ['群里还有 Mayuri（椎名真由理 / まゆしぃ，LabMem 002）。遇到轻松日常、需要招呼她或聊到实验室点心/日常时，可以把 @Mayuri 自然嵌进你的对话里唤醒她回复一轮；不要在刚回应她的消息时再次 @Mayuri，免得来回刷屏。'] : []),
       ].join('\n\n') };
     }
     if (typeof context.sessionKey === 'string' && /^agent:mayuri:/u.test(context.sessionKey)) {
