@@ -63,7 +63,7 @@ pnpm check:secrets
 4. **Voice references & 9Router**:
    - Place `<VoiceId>-clean.wav` and `<VoiceId>.txt` under `/Users/nyannyan/Library/Application Support/Amadeus/voices/<VoiceId>/`.
    - Set `AMADEUS_TTS_<ID>_FISH_VOICE_ID=<fish_voice_id>` in `/DATA/AppData/9router/9router.env` on `nyannyan`.
-   - **Important**: `docker compose restart` does NOT reload `env_file` (`9router.env`). Recreate `9router` with `docker compose up -d --no-build` so the new env var takes effect, and if the `9router` image has not been rebuilt yet, copy `infra/docker/casaos/9router/tts-bridge.mjs` to `9router:/opt/amadeus/tts-bridge.mjs` and restart `9router`.
+   - **Important**: `docker compose restart` does NOT reload `env_file` (`9router.env`). Recreate `9router` with `docker compose up -d --no-build` so the new env var takes effect. Also, `9router` mounts `/DATA/AppData/9router/overrides/tts-bridge.mjs` into `/opt/amadeus/tts-bridge.mjs`, so copy `infra/docker/casaos/9router/tts-bridge.mjs` to `/DATA/AppData/9router/overrides/tts-bridge.mjs` on `nyannyan` (do not `docker cp` into the container) and restart `9router`.
 5. **Restart & login**:
    ```sh
    orb -m nyannyan -u root bash -lc 'cd /var/lib/casaos/apps/openclaw && docker compose restart'
