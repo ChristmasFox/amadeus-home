@@ -62,9 +62,12 @@ pnpm check:secrets
 3. **Seed workspace**: copy `IDENTITY.seed.md`, `SOUL.seed.md`, and `AGENTS.seed.md` into `/home/node/.openclaw/workspace-<id>/` as `IDENTITY.md`, `SOUL.md`, and `AGENTS.md`.
 4. **Voice references & 9Router**:
    - Place `<VoiceId>-clean.wav` and `<VoiceId>.txt` under `/Users/nyannyan/Library/Application Support/Amadeus/voices/<VoiceId>/`.
-   - Set `AMADEUS_TTS_<ID>_FISH_VOICE_ID=<fish_voice_id>` in `/DATA/AppData/9router/9router.env` on `nyannyan` and restart `9router`.
+   - Set `AMADEUS_TTS_<ID>_FISH_VOICE_ID=<fish_voice_id>` in `/DATA/AppData/9router/9router.env` on `nyannyan`.
+   - **Important**: `docker compose restart` does NOT reload `env_file` (`9router.env`). Recreate `9router` with `docker compose up -d --no-build` so the new env var takes effect, and if the `9router` image has not been rebuilt yet, copy `infra/docker/casaos/9router/tts-bridge.mjs` to `9router:/opt/amadeus/tts-bridge.mjs` and restart `9router`.
 5. **Restart & login**:
    ```sh
    orb -m nyannyan -u root bash -lc 'cd /var/lib/casaos/apps/openclaw && docker compose restart'
    orb -m nyannyan -u root docker exec -it openclaw openclaw channels login --channel whatsapp --account <id>
+   orb -m nyannyan -u root docker exec openclaw openclaw channels status --probe
    ```
+   - Verify all accounts (`secondary`, `okabe`, `<id>`) show `connected / healthy`. If any existing account shows `logged-out` (`401 conflict` or `Connection Failure`), re-run `openclaw channels login --channel whatsapp --account <account>`.
