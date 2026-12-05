@@ -37,6 +37,8 @@ Use this skill when adding a new WhatsApp persona/account (e.g. `okabe`, `mayuri
    - Optionally add a group `@<Name>` cue in Kurisu's WhatsApp group prompt gated on `accounts.<id>.enabled === true`.
 4. `plugins/amadeus/src/group-roster.ts`:
    - Include `<id>` in `isCompanionAgent` (`/^agent:(okabe|mayuri|...):/u`) so the agent receives the group roster without Kurisu's PUBG/identity hard rule.
+5. `integrations/openclaw/delivery-boundary/whatsapp-plan.js`:
+   - Add `{ marker: /@<id>\b/giu, accountId: '<id>', fallback: '<Name>' }` to `COMPANION_MENTIONS` and add `'<id>'` to `isCompanionGroupVoice` so `@<Name>` resolves to native WhatsApp JID mentions across agents.
 5. `infra/docker/casaos/9router/tts-bridge.mjs`:
    - Add `<ID>_VOICE_ID` to `VOICE_IDS`, add acting prompt mapping, accept `<id>CloudVoiceId` in `createTtsServer`, and read `process.env.AMADEUS_TTS_<ID>_FISH_VOICE_ID`.
 6. `scripts/openclaw_prepare.py` & `scripts/deploy-openclaw.sh`:
