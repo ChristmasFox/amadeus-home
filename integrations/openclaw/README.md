@@ -51,6 +51,13 @@ allowlist and an enabled WhatsApp channel without persisted session secrets.
 files, writes concrete runtime values to the mounted config with a backup, and
 refuses to start if the identities or required secret files are missing.
 
+WhatsApp uses OpenClaw's native 900 ms inbound text debounce and `collect` queue
+mode. The debounce batches rapid text from one sender in one conversation before
+starting a turn; it applies to all WhatsApp chats. Messages queued during an
+active turn wait for that turn to finish, then compatible inputs are collected
+for one follow-up turn. This does not interrupt or replace a reply already in
+progress; media and control messages retain their native immediate handling.
+
 WhatsApp Web pairing state is runtime data under `/DATA/AppData/openclaw`; it
 is never copied into Git. Channel admission remains open groups with
 `requireMention=false`. The owner retains the full native tool profile minus

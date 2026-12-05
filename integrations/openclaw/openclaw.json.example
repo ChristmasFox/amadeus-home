@@ -304,6 +304,16 @@
     }
   },
   "messages": {
+    "inbound": {
+      "byChannel": {
+        "whatsapp": 900
+      }
+    },
+    "queue": {
+      "byChannel": {
+        "whatsapp": "collect"
+      }
+    },
     "ackReaction": "👀",
     "ackReactionScope": "all",
     "statusReactions": {
