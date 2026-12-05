@@ -7,7 +7,6 @@ export const OWNER_DM_THINKING_LEVEL = 'low';
 export const OWNER_DM_MODEL = 'kurisu-private-combo';
 export const TEST_GROUP_IDS = new Set([
   '120363434530752817@g.us',
-  '120363412330136379@g.us',
 ]);
 
 export function isOwnerWhatsAppDm(key: unknown, owner: string | undefined): boolean {
