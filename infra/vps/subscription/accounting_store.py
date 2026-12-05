@@ -827,7 +827,7 @@ class AccountingStore:
         return result
 
     def public_snapshot(
-        self, *, now: datetime | None = None, window_seconds: int = 12 * 60 * 60,
+        self, *, now: datetime | None = None, window_seconds: int = 24 * 60 * 60,
         auth_security: Mapping[str, object] | None = None,
         security_thresholds: Mapping[str, int] | None = None,
     ) -> dict[str, object]:
@@ -1271,7 +1271,7 @@ def collect_active_subscription_token(caddyfile: str, subscription_root: str | P
     return token
 
 
-def recent_window_start(sampled_at: str, seconds: int = 12 * 60 * 60) -> str:
+def recent_window_start(sampled_at: str, seconds: int = 24 * 60 * 60) -> str:
     parsed = _parse_time(sampled_at)
     if parsed is None:
         raise ValueError("sample time is invalid")
