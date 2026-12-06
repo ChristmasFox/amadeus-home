@@ -97,3 +97,37 @@ try {
   assert.ok(results.some((r) => r.status === 503));
   console.log('TTS concurrency checks passed');
 } finally { concServer.close(); }
+
+const mayuriModels = [];
+const mayuriServer = createTtsServer({
+  bridgeKey: key,
+  cloudKey: 'cloud-router-key-123456',
+  cloudVoiceId: 'b56c50230c67421d8fd2d317c86f9ead',
+  mayuriCloudVoiceId: '11111111111111111111111111111111',
+  mayuriV2CloudVoiceId: '22222222222222222222222222222222',
+  localKey: key,
+  cloudUrl: 'http://127.0.0.1:20128/v1/audio/speech',
+  fetchFn: async (_url, init) => {
+    const body = JSON.parse(init.body);
+    mayuriModels.push(body);
+    return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+  },
+});
+mayuriServer.listen(0, '127.0.0.1'); await once(mayuriServer, 'listening');
+try {
+  const mBase = `http://127.0.0.1:${mayuriServer.address().port}`;
+  for (const voice of ['Mayuri-v1', 'Mayuri-v2']) {
+    const r = await fetch(`${mBase}/v1/audio/speech`, {
+      method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'amadeus-tts', voice, style: 'soft', input: '[soft] トゥットゥルー♪', response_format: 'mp3' }),
+    });
+    assert.equal(r.status, 200);
+  }
+  const primaryCalls = mayuriModels.filter((m) => m.model.startsWith(`${CLOUD_MODELS[0]}/`));
+  assert.equal(primaryCalls.length, 2);
+  assert.equal(primaryCalls[0].model, `${CLOUD_MODELS[0]}/11111111111111111111111111111111`);
+  assert.equal(primaryCalls[1].model, `${CLOUD_MODELS[0]}/22222222222222222222222222222222`);
+  assert.match(primaryCalls[0].input, /^\[gentle bright Japanese anime acting/);
+  assert.match(primaryCalls[1].input, /^\[gentle bright Japanese anime acting/);
+  console.log('Mayuri V1/V2 voice routing checks passed');
+} finally { mayuriServer.close(); }
