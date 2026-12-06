@@ -63,7 +63,7 @@ function createWhatsAppReplyPlan(params) {
   };
   // A user-visible WhatsApp turn never ends in silence: when the run queued no reply, say so in text.
   const SILENT_TURN_TEXT = '……刚才没接上话，你再说一遍？';
-  const FAILED_TURN_TEXT = '这次处理出错了，你稍后再试一次？';
+  const FAILED_TURN_TEXT = '……Amadeus 刚才发生了一点同步波动，这次没能顺利传回。你稍后再试一次？';
   let imageStatusPending = false;
   let imageStatusTerminal = false;
   let imageStatusStart;
