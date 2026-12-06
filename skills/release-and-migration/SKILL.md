@@ -20,3 +20,9 @@ description: Prepare a safe repository release or Mac mini/HomeLab migration fro
   `--apply --build` may create the immutable image and switch CasaOS.
 - Update `README.md`, state docs, and a checkpoint; list manual credential rebinding, DNS/Cloudflare,
   architecture, volume steps, exact commit/image/workflow versions, and rollback instructions explicitly.
+
+## Troubleshooting & Gotchas
+
+- **Owner notification outbox path**: Inside `openclaw`, `OwnerNotifier` drains `plugins.entries.amadeus.config.notificationOutboxDir` (`/var/lib/openclaw/notifications`), not `/DATA/AppData/openclaw/data/notifications` (`/data/notifications`). If manually queuing or resending via `scripts/notify-owner.sh`, verify `openclaw config get plugins.entries.amadeus.config.notificationOutboxDir` and ensure `.pending.json` files in `/var/lib/openclaw/notifications` are owned by `node:node` (`0600`).
+- **Lab candidate debounce & stale `pending` supersede**: `scripts/lab-auto-release.py` debounces rapid `main` merges (`60s` default, `AMADEUS_LAB_DEBOUNCE_SECONDS`) and auto-supersedes an undeployed `candidate` `pending` when `main` advances. `formal` releases bypass debounce.
+- **9Router env & `tts-bridge.mjs` updates**: `docker compose restart` does not reload `9router.env`; use `docker compose up -d --no-build` to apply new `env_file` values, and keep `/DATA/AppData/9router/overrides/tts-bridge.mjs` plus `/DATA/AppData/9router/data/db/data.sqlite` (`kv` `modelAliases`) in sync.
