@@ -15,17 +15,46 @@ function formatDurationZh(ms: number): string {
   return min > 0 ? `${min} 分 ${sec} 秒` : `${sec} 秒`;
 }
 
-export function renderSpeechMorningSummary(nowMs = Date.now(), metricsPath = SPEECH_METRICS_PATH): string {
+export const TTS_METRICS_PATH = '/data/tts-metrics.jsonl';
+
+export function renderSpeechMorningSummary(nowMs = Date.now(), metricsPath = SPEECH_METRICS_PATH, ttsMetricsPath = TTS_METRICS_PATH): string {
   let raw = '';
   try { raw = readFileSync(metricsPath, 'utf8'); } catch { return '🎙️ 语音合成链路（近 24h）\n• 近 24h 无语音合成请求'; }
   const cutoff = nowMs - 24 * 60 * 60 * 1000;
+  const ttsRows: Array<{ ts: number; model: string; voice?: string; used?: boolean }> = [];
+  try {
+    const ttsRaw = readFileSync(ttsMetricsPath, 'utf8');
+    for (const line of ttsRaw.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as { ts?: number; model?: string; voice?: string };
+        if (typeof parsed.ts === 'number' && parsed.ts >= cutoff - 60_000 && typeof parsed.model === 'string') {
+          ttsRows.push({ ts: parsed.ts, model: parsed.model, ...(typeof parsed.voice === 'string' ? { voice: parsed.voice } : {}) });
+        }
+      } catch { /* ignore malformed lines */ }
+    }
+  } catch { /* optional 9Router metrics mount may be absent */ }
+  const resolveProviderModel = (ts: number, model: string, voice?: string): string => {
+    if (!model.startsWith('amadeus-tts') || !ttsRows.length) return model;
+    let best: typeof ttsRows[number] | undefined;
+    let bestDelta = 10_001;
+    for (const candidate of ttsRows) {
+      if (candidate.used) continue;
+      if (voice && candidate.voice && candidate.voice !== voice) continue;
+      const delta = Math.abs(ts - candidate.ts);
+      if (delta < bestDelta) { best = candidate; bestDelta = delta; }
+    }
+    if (best) { best.used = true; return best.model; }
+    return model;
+  };
   const rows: Array<{ model: string; ok: boolean; audio_ms?: number; synth_ms: number }> = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
     try {
-      const parsed = JSON.parse(line) as { ts?: number; model?: string; ok?: boolean; audio_ms?: number; synth_ms?: number };
+      const parsed = JSON.parse(line) as { ts?: number; model?: string; voice?: string; ok?: boolean; audio_ms?: number; synth_ms?: number };
       if (typeof parsed.ts === 'number' && parsed.ts >= cutoff && typeof parsed.model === 'string') {
-        rows.push({ model: parsed.model, ok: parsed.ok === true, ...(typeof parsed.audio_ms === 'number' ? { audio_ms: parsed.audio_ms } : {}), synth_ms: typeof parsed.synth_ms === 'number' ? parsed.synth_ms : 0 });
+        const resolvedModel = resolveProviderModel(parsed.ts, parsed.model, typeof parsed.voice === 'string' ? parsed.voice : undefined);
+        rows.push({ model: resolvedModel, ok: parsed.ok === true, ...(typeof parsed.audio_ms === 'number' ? { audio_ms: parsed.audio_ms } : {}), synth_ms: typeof parsed.synth_ms === 'number' ? parsed.synth_ms : 0 });
       }
     } catch { /* ignore malformed lines */ }
   }

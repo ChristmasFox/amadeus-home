@@ -51,6 +51,7 @@ services:
       - ${OPENCLAW_CONFIG_DIR:-/DATA/AppData/openclaw/config}:/home/node/.openclaw
       - ${OPENCLAW_WORKSPACE_DIR:-/DATA/AppData/openclaw/workspace}:/home/node/.openclaw/workspace
       - ${OPENCLAW_PUBG_DATA_DIR:-/DATA/AppData/openclaw/data}:/data
+      - ${NINE_ROUTER_TTS_METRICS_HOST_FILE:-/DATA/AppData/9router/data/tts-metrics.jsonl}:/data/tts-metrics.jsonl:ro
       - ${PUBG_TELEMETRY_ARCHIVE_HOST_DIR:-/DATA/AppData/openclaw/data/pubg-telemetry-archive}:/var/lib/amadeus/pubg-telemetry-archive
       - ${OPENCLAW_LONGBRIDGE_SDK_HOME_HOST_DIR:-/DATA/AppData/openclaw/data/longbridge-sdk-home}/.longbridge:/home/node/.longbridge
       - ${OPENCLAW_TEAM_CONFIG_HOST_FILE:-/DATA/AppData/openclaw/secrets/pubg-team.json}:/run/secrets/pubg_team.json:ro
