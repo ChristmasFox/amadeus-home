@@ -51,6 +51,10 @@ export interface AmadeusConfig {
   steamDatabasePath: string;
   /** 'off' keeps the presence service idle; 'deliver' lets it post to enabled groups. */
   steamBroadcastMode: 'off' | 'deliver';
+  /** 'off' keeps autonomous main-group Lab chatter idle; 'deliver' lets Okabe/Kurisu/Mayuri occasionally start banter in the main group. */
+  labChatterMode: 'off' | 'deliver';
+  /** File containing the main WhatsApp group JID (`...@g.us`) for autonomous Lab chatter. */
+  labChatterGroupTargetFile: string;
   luckinAuthDir: string;
   luckinMcpUrl: string;
   steamWhatsappAccountId: string;
@@ -95,6 +99,8 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   const steamApiKeyFile = optionalFile('steamApiKeyFile', 'STEAM_API_KEY_FILE');
   const steamMode = value.steamBroadcastMode ?? env('STEAM_BROADCAST_MODE') ?? 'off';
   if (steamMode !== 'off' && steamMode !== 'deliver') throw new Error('steamBroadcastMode must be off or deliver');
+  const labChatterMode = value.labChatterMode ?? env('AMADEUS_LAB_CHATTER_MODE') ?? 'off';
+  if (labChatterMode !== 'off' && labChatterMode !== 'deliver') throw new Error('labChatterMode must be off or deliver');
   const ownerDeliverySetting = value.ownerNotificationDeliveryEnabled ?? env('OWNER_NOTIFICATION_DELIVERY_ENABLED');
   let ownerNotificationDeliveryEnabled: boolean;
   if (ownerDeliverySetting === undefined) ownerNotificationDeliveryEnabled = true;
@@ -145,6 +151,8 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     steamApiBaseUrl: file('steamApiBaseUrl', 'STEAM_API_BASE_URL', 'https://api.steampowered.com').replace(/\/$/u, ''),
     steamDatabasePath: file('steamDatabasePath', 'STEAM_DATABASE_PATH', '/data/steam.sqlite'),
     steamBroadcastMode: steamMode,
+    labChatterMode,
+    labChatterGroupTargetFile: file('labChatterGroupTargetFile', 'AMADEUS_LAB_CHATTER_GROUP_TARGET_FILE', '/data/pubg-review-group-target'),
     luckinAuthDir: file('luckinAuthDir', 'LUCKIN_AUTH_DIR', '/data/luckin-auth').replace(/\/$/u, ''),
     luckinMcpUrl: file('luckinMcpUrl', 'LUCKIN_MCP_URL', 'https://gwmcp.lkcoffee.com/order/user/mcp'),
     steamWhatsappAccountId: file('steamWhatsappAccountId', 'STEAM_WHATSAPP_ACCOUNT_ID', file('ownerWhatsappAccountId', 'OWNER_WHATSAPP_ACCOUNT_ID', 'secondary')),

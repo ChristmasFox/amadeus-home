@@ -98,6 +98,82 @@ export function groupAddressing(config: AmadeusConfig, groupId: string): Address
   return identityStore(config).listAddressing('group', groupId);
 }
 
+export interface GroupMemberMention {
+  personId: string;
+  addressAs: string;
+  names: string[];
+  e164: string;
+}
+
+function normalizeWhatsAppE164(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('@lid')) return undefined;
+  const withoutDomain = trimmed.replace(/@s\.whatsapp\.net$/iu, '').replace(/^whatsapp:/iu, '');
+  const digits = withoutDomain.replace(/^\+/u, '');
+  return /^[1-9]\d{6,14}$/u.test(digits) ? `+${digits}` : undefined;
+}
+
+/** Reviewed group members who also have a verified WhatsApp E.164 identity in the identity store. */
+export function groupMemberWhatsAppMentions(config: AmadeusConfig, groupId: string): GroupMemberMention[] {
+  if (!/@g\.us$/u.test(groupId)) return [];
+  const store = identityStore(config);
+  const records = store.listAddressing('group', groupId);
+  if (!records.length) return [];
+  const stmt = store.db.prepare(
+    `SELECT platform_user_id FROM channel_identities WHERE person_id = ? AND channel = 'whatsapp' ORDER BY (conversation_id = ?) DESC, updated_at DESC`,
+  );
+  const members: GroupMemberMention[] = [];
+  for (const record of records) {
+    const rows = stmt.all(record.personId, groupId) as Array<{ platform_user_id?: unknown }>;
+    const e164 = rows.map((row) => normalizeWhatsAppE164(row.platform_user_id)).find(Boolean);
+    if (!e164) continue;
+    const avoid = new Set(record.avoid.map((name) => name.trim().toLocaleLowerCase()));
+    const names = [record.addressAs, record.displayName, ...record.aliases]
+      .map((name) => name.trim())
+      .filter((name) => name.length > 0 && !avoid.has(name.toLocaleLowerCase()))
+      .filter((name, index, all) => all.findIndex((c) => c.toLocaleLowerCase() === name.toLocaleLowerCase()) === index);
+    if (!names.length) continue;
+    members.push({ personId: record.personId, addressAs: record.addressAs, names, e164 });
+  }
+  return members;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+/**
+ * Resolve `@<member name>` tags in group text to native WhatsApp `@+<e164>` mentions.
+ * Leaves email-like tokens (`a@b`) untouched, matches longest names first, and skips
+ * unknown or excluded E.164 targets (fail-closed).
+ */
+export function resolveGroupMemberMentions(
+  text: string,
+  members: readonly GroupMemberMention[],
+  excludeE164?: string,
+): string {
+  if (!text.includes('@') || !members.length) return text;
+  const candidates: Array<{ name: string; e164: string; ascii: boolean }> = [];
+  for (const member of members) {
+    if (!/^\+[1-9]\d{6,14}$/u.test(member.e164)) continue;
+    if (excludeE164 && member.e164 === excludeE164) continue;
+    for (const name of member.names) {
+      candidates.push({ name, e164: member.e164, ascii: /^[\x20-\x7e]+$/u.test(name) });
+    }
+  }
+  candidates.sort((a, b) => b.name.length - a.name.length);
+  let out = text;
+  for (const { name, e164, ascii } of candidates) {
+    const pattern = new RegExp(
+      `(^|[\\s([{\\u3000-\\u303f\\uff00-\\uffef])@${escapeRegExp(name)}${ascii ? '(?![A-Za-z0-9_])' : ''}`,
+      ascii ? 'giu' : 'gu',
+    );
+    out = out.replace(pattern, `$1@${e164}`);
+  }
+  return out;
+}
+
 /**
  * Bridge the host's typed inbound hook to the later plugin-tool context.
  *

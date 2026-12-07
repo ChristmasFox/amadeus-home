@@ -286,6 +286,8 @@
           "identityDatabasePath": "/data/identity.sqlite",
           "steamApiKeyFile": "/run/secrets/steam_web_api_key",
           "steamBroadcastMode": "deliver",
+          "labChatterMode": "deliver",
+          "labChatterGroupTargetFile": "/data/pubg-review-group-target",
           "steamDatabasePath": "/data/steam.sqlite",
           "identityPresetsFile": "/data/identity-presets.json",
           "longbridgeApiBaseUrl": "https://openapi.longbridge.com",

@@ -1,4 +1,5 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
 import { configFor } from './config.js';
 import { bindImageDelivery, resolveRegisteredImageAsset, resolveRegisteredImageModelInput, importGeneratedCompletionAssets, type CompletionImageInput, type GeneratedCompletionAttachment } from './image-assets.js';
 import { createImageCaptionEnricher, type ImageCaptionEnricher } from './image-caption.js';
@@ -419,6 +420,13 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         // not a missing reply: the host must not answer it with its canned "didn't catch that" fallback.
         finalize: (result: { observedReplyDelivery?: boolean }) => visible || result.observedReplyDelivery === true || deliveryRuns.explicitSilenceFor(deliveryRuns.has(runId) ? runId : (deliveryRuns.runIdFor(port.sessionKey) ?? runId)),
       };
+    },
+    resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
+      try {
+        return resolveGroupMemberMentions(text, groupMemberWhatsAppMentions(configFor(api), groupId), excludeE164);
+      } catch {
+        return text;
+      }
     },
   };
   (globalThis as Record<string, unknown>)[DELIVERY_BOUNDARY_GLOBAL] = boundary;

@@ -98,14 +98,19 @@ test('Okabe receives its own voice-reply instructions without Kurisu persona', (
  assert.doesNotMatch(result.appendSystemContext,/Kurisu/u);
 });
 
-test('Kurisu WhatsApp group prompt includes natural @Okabe cue only when Okabe account is enabled', () => {
+test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter when enabled', () => {
  const hooks=new Map<string,(...args:any[])=>any>();
- const api={rootDir:new URL('../',import.meta.url).pathname,config:{channels:{whatsapp:{accounts:{okabe:{enabled:true}}}}},logger:{info(){},warn(){}},on(name:string,handler:(...args:any[])=>any){hooks.set(name,handler);}} as never;
+ const api={rootDir:new URL('../',import.meta.url).pathname,config:{channels:{whatsapp:{accounts:{okabe:{enabled:true},mayuri:{enabled:true}}}}},logger:{info(){},warn(){}},on(name:string,handler:(...args:any[])=>any){hooks.set(name,handler);}} as never;
  registerVoiceReplyPrompt(api);
- const groupResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-group',sessionKey:'agent:main:whatsapp:group:example@g.us',channel:'whatsapp'});
- assert.match(groupResult.appendSystemContext,/@Okabe/u);
- assert.match(groupResult.appendSystemContext,/LabMem 001/u);
- assert.match(groupResult.appendSystemContext,/Never call or tool_search for a tts\/voice tool/u);
+ const kurisuGroup=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-group',sessionKey:'agent:main:whatsapp:group:example@g.us',channel:'whatsapp'});
+ assert.match(kurisuGroup.appendSystemContext,/@Okabe/u);
+ assert.match(kurisuGroup.appendSystemContext,/@Mayuri/u);
+ assert.match(kurisuGroup.appendSystemContext,/LabMem 001/u);
+ assert.match(kurisuGroup.appendSystemContext,/Never call or tool_search for a tts\/voice tool/u);
+ const mayuriGroup=hooks.get('before_prompt_build')?.({}, {runId:'mayuri-group',sessionKey:'agent:mayuri:whatsapp:group:example@g.us',channel:'whatsapp'});
+ assert.match(mayuriGroup.appendSystemContext,/@Okabe/u);
+ const okabeGroup=hooks.get('before_prompt_build')?.({}, {runId:'okabe-group',sessionKey:'agent:okabe:whatsapp:group:example@g.us',channel:'whatsapp'});
+ assert.match(okabeGroup.appendSystemContext,/@Mayuri/u);
  const dmResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-dm',sessionKey:'agent:main:whatsapp:direct:example',channel:'whatsapp'});
  assert.doesNotMatch(dmResult.appendSystemContext,/@Okabe/u);
 });

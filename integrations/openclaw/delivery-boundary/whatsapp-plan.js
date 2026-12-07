@@ -26,35 +26,65 @@ function createWhatsAppReplyPlan(params) {
   });
   // Convert explicitly named, configured companion agents to native WhatsApp
   // mentions. Provider metadata and the peer account's linked identity are the
-  // authority; unknown identities fail closed. Never bounce a self-reply back.
+  // authority; unknown identities fail closed. Never bounce a self-reply back,
+  // and cap consecutive bot-to-bot wakeups per group until a human speaks again.
   const COMPANION_MENTIONS = [
     { marker: /@okabe\b/giu, accountId: 'okabe', fallback: 'Okabe' },
     { marker: /@mayuri\b/giu, accountId: 'mayuri', fallback: 'Mayuri' },
     { marker: /@kurisu\b/giu, accountId: 'secondary', fallback: 'Kurisu' },
   ];
+  const MAX_COMPANION_BOT_CHAIN = 2;
+  const companionChainByGroup = (globalThis.__amadeusCompanionChainV1 ??= new Map());
+  const identitiesMatch = (a, b) => (a?.e164 && b?.e164) ? a.e164 === b.e164 : (a?.lid && b?.lid) ? a.lid === b.lid : false;
   const resolveCompanionMentions = (text) => {
     if (params.transport.conversationKind !== 'group') return text;
+    const chatJid = String(params.transport.chatJid ?? '');
+    let sender;
+    try {
+      sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
+    } catch { /* missing or unstable sender identity fails closed */ }
+    let senderIsCompanion = false;
+    if (sender) {
+      for (const { accountId } of COMPANION_MENTIONS) {
+        if (params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled !== true) continue;
+        try {
+          if (identitiesMatch(sender, readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir))) {
+            senderIsCompanion = true;
+            break;
+          }
+        } catch { /* ignore unreadable peer */ }
+      }
+    }
+    if (chatJid && !senderIsCompanion) companionChainByGroup.set(chatJid, 0);
+    let chainDepth = chatJid ? (companionChainByGroup.get(chatJid) ?? 0) : 0;
+    let wokeAny = false;
     let out = text;
     for (const { marker, accountId, fallback } of COMPANION_MENTIONS) {
       if (!marker.test(out)) continue;
       marker.lastIndex = 0;
       let target;
       try {
-        if (params.route.accountId !== accountId && params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled === true) {
+        if (chainDepth < MAX_COMPANION_BOT_CHAIN && params.route.accountId !== accountId && params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled === true) {
           const peer = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir);
-          const sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
           const comparable = (sender?.e164 && peer?.e164) ? [sender.e164, peer.e164]
             : (sender?.lid && peer?.lid) ? [sender.lid, peer.lid] : undefined;
-          if (comparable && comparable[0] !== comparable[1] && /^\+?[1-9]\d{6,14}$/u.test(peer.e164 ?? '')) target = `@${peer.e164}`;
+          if (comparable && comparable[0] !== comparable[1] && /^\+?[1-9]\d{6,14}$/u.test(peer.e164 ?? '')) {
+            target = `@${peer.e164}`;
+            wokeAny = true;
+          }
         }
       } catch { /* missing or unstable identities never create a mention */ }
       out = out.replace(marker, target ?? fallback);
     }
+    if (chatJid && wokeAny) companionChainByGroup.set(chatJid, chainDepth + 1);
     return out;
   };
   const sendText = async (text) => {
     if (controlToken.test(text)) throw new Error('whatsapp_protocol_text_rejected');
     text = resolveCompanionMentions(text);
+    if (params.transport.conversationKind === 'group' && typeof boundary.resolveGroupMemberMentions === 'function') {
+      text = boundary.resolveGroupMemberMentions(String(params.transport.chatJid ?? ''), text);
+    }
     const chunks = markdownToWhatsAppChunks(text, params.maxMediaTextChunkLimit ?? resolveTextChunkLimit(params.cfg, 'whatsapp'), resolveMarkdownTableMode$1({ cfg: params.cfg, channel: 'whatsapp', accountId: params.route.accountId }), resolveChunkMode(params.cfg, 'whatsapp', params.route.accountId));
     let sent;
     for (const chunk of chunks) sent = receipt(await params.transport.reply(chunk, quote()));
