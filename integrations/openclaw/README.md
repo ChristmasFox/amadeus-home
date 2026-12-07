@@ -145,3 +145,21 @@ The apply path creates a dated remote checkpoint before changing the new
 OpenClaw app or stopping the old PUBG Telegram consumer. It uses the canonical
 CasaOS app directory `/var/lib/casaos/apps/openclaw` and never mounts the old
 PUBG media directories or Docker socket.
+
+## Lab life-state, WhatsApp Status, and main-group chatter
+
+All enabled WhatsApp companion accounts (`secondary`/Kurisu, `okabe`, `mayuri`, and any future agent added via `skills/add-whatsapp-agent`) are discovered dynamically by `plugins/amadeus/src/lab-personas.ts` from `channels.whatsapp.accounts` and `bindings`:
+
+- **WhatsApp Status (`labStatusMode="deliver"`)**: `plugins/amadeus/src/lab-status.ts` generates a daily public mood/activity state per agent and posts 1–2 illustrated Statuses (`status@broadcast`, 70% POV / 30% character) between `09:30–23:00` Asia/Shanghai. Visibility (`statusJidList`) is scoped strictly to verified main-group E.164 members plus the owner and self JID; it never sends DMs.
+- **24h Status awareness (`labLifeStateFile`)**: `plugins/amadeus/src/lab-life-state.ts` persists daily state and 24-hour Status summaries (default `/data/lab-life-state.json`) and injects them via `before_prompt_build` so each persona recognizes replies to its own Status and can riff on peers' public Statuses in groups. Private/DM memories are never shared.
+- **Main-group autonomous chatter (`labChatterMode="deliver"`)**: `plugins/amadeus/src/lab-chatter.ts` posts occasional banter only to `labChatterGroupTargetFile` (default `/data/pubg-review-group-target`) with ~65% photo attachment rate and native `@member` / `@companion` mentions. `MAX_COMPANION_BOT_CHAIN = 3` in `delivery-boundary/whatsapp-plan.js` caps consecutive AI-to-AI wakeups until a human speaks again.
+- **Transport bridge**: `scripts/patch-openclaw-whatsapp-status.mjs` exposes `sendStatus` and `sendGroupImage` from `@openclaw/whatsapp`'s `createWebSendApi` on `globalThis.__amadeusWhatsAppStatusSendersV1` during `deploy-openclaw.sh`.
+
+### Operational lessons
+
+- **Reasoning model token budget**: `arthur-combo` spends tokens on reasoning before emitting visible text; background completions (`lab-chatter`, `lab-status`) must keep `maxTokens >= 1200` to avoid mid-sentence truncation.
+- **Deploy before setting new plugin config keys**: `plugins/amadeus/openclaw.plugin.json` sets `"additionalProperties": false`. Deploy the updated image before running `openclaw config set` for new config fields.
+- **Avoid rapid restarts or broken ESM hot-patches**: Repeated connect/crash loops on a linked WhatsApp Web session can cause WhatsApp to revoke the device (`status: 401`, requiring `openclaw channels login`).
+- **Send generated images as in-memory `Buffer`s**: `openclaw message send --media` enforces `mediaLocalRoots` and blocks loopback HTTP URLs (`LocalMediaAccessError` / SSRF guard); `sendGroupImage` and `sendStatus` pass image `Buffer`s directly to Baileys `sock.sendMessage`.
+- **Container `execFileSync` vs shell**: Inside the container, spawning `openclaw` from `node -e` via `execFileSync` can hit `/usr/bin/env` `libc.so.6` symbol errors due to `LD_LIBRARY_PATH`; invoke `openclaw` from the container shell instead.
+- **Git identity**: Ensure `git config --global user.name` and `user.email` are set on workstations so commits attribute to the intended GitHub account instead of local hostnames.
