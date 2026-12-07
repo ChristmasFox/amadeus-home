@@ -7,7 +7,7 @@ import { checkArchitecture } from './check-architecture.mjs';
 const root = resolve(new URL('..', import.meta.url).pathname);
 const fixture = mkdtempSync(join(tmpdir(), 'amadeus-architecture-'));
 const copies = [
-  'AGENTS.md', 'package.json',
+  'AGENTS.md', 'package.json', 'skills/release-and-migration/SKILL.md',
   'docs/INFRASTRUCTURE_CLASSIFICATION.md', 'docs/OPERATION_SKULD_MIGRATION_MANIFEST.json', 'docs/OPERATION_SKULD_MAC_MINI_MIGRATION_RUNBOOK.md', 'docs/OPERATION_SKULD_SERVICE_INVENTORY.md', 'docs/STORAGE_RETENTION_POLICY.md',
   'scripts/developer-workflow.sh', 'scripts/host-profile.sh', 'scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs', 'scripts/openclaw-voice-markers.mjs', 'scripts/migration-readiness.sh', 'scripts/storage-preflight.sh', 'scripts/migrate-immich-media.sh', 'scripts/reclaim-immich-old-source.sh', 'scripts/storage-maintenance.sh', 'scripts/apply-docker-log-policy.sh', 'scripts/externalize-casaos-secrets.sh', 'scripts/storage-health.sh', 'scripts/install-storage-scheduler-macos.sh', 'scripts/export-9router-runtime.sh', 'scripts/secrets-inventory.sh', 'scripts/export-skuld-secrets.sh', 'scripts/import-skuld-secrets.sh',
   'scripts/plan-destination-bootstrap.sh', 'scripts/plan-skuld-rollback.sh',
@@ -31,6 +31,17 @@ try {
   writeFileSync(agentRules, "当前 Goal 是 `docs/OLD_PERFORMANCE_GOAL.md`。\n" + readFileSync(agentRules, 'utf8'));
   assert.ok(checkArchitecture(fixture).some((error) => error.includes('AGENTS.md hardcodes an active Goal')));
   cpSync(join(root, 'AGENTS.md'), agentRules);
+  writeFileSync(agentRules, readFileSync(agentRules, 'utf8') + '\nCommit finished source directly to main.\n');
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('conflicts with the Orca task-worktree rule')));
+  cpSync(join(root, 'AGENTS.md'), agentRules);
+  writeFileSync(agentRules, readFileSync(agentRules, 'utf8') + '\nGate-Local requires explicit M2 pause clearance.\n');
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('incorrectly makes M2 clearance a Gate-Local candidate prerequisite')));
+  cpSync(join(root, 'AGENTS.md'), agentRules);
+
+  const releaseSkill = join(fixture, 'skills/release-and-migration/SKILL.md');
+  writeFileSync(releaseSkill, `${readFileSync(releaseSkill, 'utf8')}\nDeploy apps/agent-runtime with scripts/deploy-agent-runtime.sh on machine \`ubuntu\`.\n`);
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('release-and-migration skill refers to retired runtime deployment paths or host')));
+  cpSync(join(root, 'skills/release-and-migration/SKILL.md'), releaseSkill);
   writeFileSync(agentRules, readFileSync(agentRules, 'utf8') + "\nThe current Goal is `docs/RETIRED_GOAL.md`.\n");
   assert.ok(checkArchitecture(fixture).some((error) => error.includes('AGENTS.md hardcodes an active Goal')));
   cpSync(join(root, 'AGENTS.md'), agentRules);

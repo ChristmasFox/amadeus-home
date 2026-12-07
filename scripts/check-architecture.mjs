@@ -89,6 +89,19 @@ export function checkArchitecture(root = REPO_ROOT) {
   if (/(?:当前\s*Goal\s*是|current\s+goal\s+is)\s*`?docs\/[^\s`]+_GOAL\.md/i.test(taskRules)) {
     errors.push('AGENTS.md hardcodes an active Goal instead of pointing to CURRENT_TASK');
   }
+  if (/Commit finished source directly to main\./iu.test(taskRules)) {
+    errors.push('AGENTS.md conflicts with the Orca task-worktree rule by requiring direct main commits');
+  }
+  if (/explicit M2 pause clearance|M2 暂停解除/u.test(taskRules)) {
+    errors.push('AGENTS.md incorrectly makes M2 clearance a Gate-Local candidate prerequisite');
+  }
+  const releaseMigrationSkill = text(root, 'skills/release-and-migration/SKILL.md');
+  if (/apps\/agent-runtime|scripts\/deploy-agent-runtime\.sh|machine\s+`ubuntu`/iu.test(releaseMigrationSkill)) {
+    errors.push('release-and-migration skill refers to retired runtime deployment paths or host');
+  }
+  for (const reference of ['pnpm devctl goal status', 'scripts/lab-auto-release.py formal', 'scripts/host-profile.sh']) {
+    if (!releaseMigrationSkill.includes(reference)) errors.push(`release-and-migration skill is missing current workflow reference: ${reference}`);
+  }
   const required = [
     'plugins/amadeus/openclaw.plugin.json',
     'plugins/amadeus/src/index.ts',

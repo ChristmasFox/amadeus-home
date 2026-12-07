@@ -2,9 +2,9 @@
 
 ## 2026-10-17: solo-development rule (overrides old gates below)
 
-Lab, Gate-Local and Intelligence Lab are maintained by one developer. GitHub PRs, required CI checks, staged candidates, per-phase approvals and full per-deploy data backups are NOT prerequisites for ordinary development. Commit finished source directly to main. GitHub Actions are optional manual diagnostics. Focused testing is developer-initiated rather than a deployment gate. Goal phase completion records progress only.
+Lab, Gate-Local and Intelligence Lab are maintained by one developer. GitHub PRs, required CI checks, staged candidates, per-phase approvals and full per-deploy data backups are NOT prerequisites for ordinary development. Use the selected Orca task worktree; merge finished work to `main` through the repository's main-change path. GitHub Actions are optional manual diagnostics. Focused testing is developer-initiated rather than a deployment gate. Goal phase completion records progress only.
 
-Lab runs its own main-change **candidate** deployment without waiting for CI. The automatic path retains minimal Compose configuration for reverting to the previous image, not full SQLite, session, secrets or telemetry copies. Existing data and historical backups must never be erased. Formal SemVer tags and GitHub Releases wait for Arthur's 「正式部署」. Lab work must not trigger Gate checks or PostgreSQL backups. Gate-Local changes can be deployed independently when Gate itself is being worked on; do not promote to staging/production automatically. Handle destructive SQL migrations separately rather than adding gates to unrelated code.
+Lab runs its own main-change **candidate** deployment without waiting for CI. The automatic path retains minimal Compose configuration for reverting to the previous image, not full SQLite, session, secrets or telemetry copies. Existing data and historical backups must never be erased. Formal SemVer tags and GitHub Releases wait for Arthur's 「正式部署」. Lab work must not trigger Gate checks or PostgreSQL backups. Gate-Local candidates are independent, keep M2 PAUSED, and do not require M2 clearance; do not promote to staging/production automatically. Handle destructive SQL migrations separately rather than adding gates to unrelated code.
 
 PUBG Intelligence Lab source (`apps/pubg-intelligence-lab`, `packages/pubg-intelligence`) is already in `main`. All future PUBG algorithm and private research-page development happens directly on `main`, not on the retired `research/pubg-intelligence` branch. The page remains a separately launched local/LAN research app; edits to it do not warrant a Gate deployment or OpenClaw image rebuild.
 
@@ -32,7 +32,7 @@ replacement for an operator-selected Goal; live Git/runtime are factual sources.
 
 Lab's default is automatic *reversible candidate* deployment after Lab-relevant
 main merges (LaunchAgent `com.amadeus.lab-auto-release`); formal `lab/v*` tags
-require Arthur's explicit 「正式部署」. Gate-Local may also auto-deploy a reversible candidate **after its own separate one-time local opt-in**, release safety gates and explicit M2 pause clearance. Gate-Staging/Prod never auto-promote; Gate auto-deploy support must first be implemented and tested.
+require Arthur's explicit 「正式部署」. Gate-Local may also auto-deploy a reversible candidate **after its own separate one-time local opt-in** and release safety gates; M2 remains PAUSED and its clearance is reserved for formal release. Gate-Staging/Prod never auto-promote; Gate auto-deploy support must first be implemented and tested.
 A Goal describes requirements, not default runtime permissions; for old Goals
 with explicit authorization limits, reconcile those limits before deploying.
 Controlled apply still goes through `release-lab.sh`. Never infer OS permissions
@@ -103,7 +103,7 @@ from text. This bootstrap applies to Codex and other repository-aware agents.
 
 - 9Router 的 combo（如 arthur-combo、kurisu-private-combo）由 Arthur 直接在 9Router 中维护；仓库不得定义、下发或校验 combo 成员列表，代码只按名称原样使用，以当前配置为准。
 - Secrets 永远不入库：Bot Token、API Key、Access Token、APP_SECRET、数据库密码、Tunnel Token、n8n credentials、`.env`、真实证书和业务数据都必须在仓库外恢复。
-- Domain 层保持平台无关，不把 Telegram、KOOK、WhatsApp 或 OpenClaw API 细节写入 PUBG/domain package；平台差异放在 plugin、adapter 或 integration 层。
+- Domain 层保持平台无关；平台差异放在 plugin、adapter 或 integration 层。对应的导入边界由 `pnpm check:architecture` 校验。
 - LLM 只位于边界（planner、解释和自然语言入口）；核心 domain、状态转换、协议校验和结果排序必须保持 deterministic、可测试、可回滚。
 - 外部部署和运行时写操作必须明确使用 `--apply` 或等价确认；默认先 dry-run，canonical target 是本地 host profile 指定的 OrbStack CasaOS（M204 当前为 `example-node`）。
 - 产品版本各自管理：Lab 的唯一版本来源是根目录 `VERSION`；Gate 的唯一版本来源是
@@ -171,7 +171,7 @@ Before adding a capability, record the answers in `docs/CAPABILITY_TEMPLATE.md`:
 统一遵守 `docs/ENGINEERING_POLICY.md`，由 `pnpm devctl` 选择编辑/任务/阶段/发行验证等级。
 已有 `developer-workflow.sh` 和 `release-lab.sh` 是被复用的底层执行器；
 不得在每次 Commit 后默认跑全量测试或重启常驻容器。
-Lab Candidate 在独立的一次性本机授权和安全门禁下按阶段自动切换；Gate-Local 也应支持**独立的一次性授权、M2 暂停解除、可恢复备份、健康验证后的自动候选部署和测试通知**，无需每阶段重复人工批准（若工具尚未实现则先实现并验证）。
+Lab Candidate 在独立的一次性本机授权和安全门禁下按阶段自动切换；Gate-Local 候选部署使用其独立授权和备份/健康检查，M2 保持 PAUSED 且不创建或修改 clearance。两条产品部署绝不相互触发。
 Gate-Staging、Gate-Prod 的正式晋级、首次高风险数据库/pgvector 镜像切换、真实付费调用与正式发布仍需分别明确批准。两条产品部署绝不相互触发。
 
 ## Codex Goal 预算（强制）

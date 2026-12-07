@@ -1,28 +1,12 @@
 ---
 name: release-and-migration
-description: Prepare a safe repository release or Mac mini/HomeLab migration from Git source and external state.
+description: Use the repository's current source-controlled release and migration paths.
 ---
 
 # Release and Migration
 
-- Start by classifying the diff with `pnpm workflow:plan`. FAST and RUNTIME work must not be promoted to a
-  Docker build or deployment by default; HomeHub/runtime TypeScript changes remain RUNTIME.
-- RELEASE is explicit. For `apps/agent-runtime`, use `scripts/deploy-agent-runtime.sh`: its default is
-  dry-run, normal apply uses `docker compose up -d --no-build`, and only `--apply --build` may create a new
-  commit-tagged runtime image.
-- Release system definitions from Git; keep secrets, databases, retired-service data, and volumes
-  in an external backup/password workflow. The canonical long-lived services run in OrbStack Linux machine
-  `ubuntu` under CasaOS; do not deploy persistent services to macOS host Docker.
-- The runtime RELEASE sequence is: clean committed tree -> tests -> `pnpm check:secrets` -> host BuildKit
-  image build -> immutable image transfer to Ubuntu -> compose image update -> `docker compose up -d --no-build`
-  -> health + endpoint smoke -> record rollback compose backup and repository checkpoint.
-- Amadeus/OpenClaw releases use `scripts/deploy-openclaw.sh --dry-run`; only an explicit
-  `--apply --build` may create the immutable image and switch CasaOS.
-- Update `README.md`, state docs, and a checkpoint; list manual credential rebinding, DNS/Cloudflare,
-  architecture, volume steps, exact commit/image/workflow versions, and rollback instructions explicitly.
-
-## Troubleshooting & Gotchas
-
-- **Owner notification outbox path**: Inside `openclaw`, `OwnerNotifier` drains `plugins.entries.amadeus.config.notificationOutboxDir` (`/var/lib/openclaw/notifications`), not `/DATA/AppData/openclaw/data/notifications` (`/data/notifications`). If manually queuing or resending via `scripts/notify-owner.sh`, verify `openclaw config get plugins.entries.amadeus.config.notificationOutboxDir` and ensure `.pending.json` files in `/var/lib/openclaw/notifications` are owned by `node:node` (`0600`).
-- **Lab candidate debounce & stale `pending` supersede**: `scripts/lab-auto-release.py` debounces rapid `main` merges (`60s` default, `AMADEUS_LAB_DEBOUNCE_SECONDS`) and auto-supersedes an undeployed `candidate` `pending` when `main` advances. `formal` releases bypass debounce.
-- **9Router env & `tts-bridge.mjs` updates**: `docker compose restart` does not reload `9router.env`; use `docker compose up -d --no-build` to apply new `env_file` values, and keep `/DATA/AppData/9router/overrides/tts-bridge.mjs` plus `/DATA/AppData/9router/data/db/data.sqlite` (`kv` `modelAliases`) in sync.
+- Start with `pnpm devctl goal status` and the affected product's current source; historical runbooks are evidence, not live commands.
+- Lab main changes use the reversible candidate path. Run `python3 scripts/lab-auto-release.py formal` only after Arthur explicitly requests 「正式部署」.
+- Keep Gate-Local work independent from Lab. Never promote Gate-Staging or Gate-Prod without explicit authorization. M2 clearance is reserved for formal release.
+- Keep credentials, databases, and runtime state outside Git. Declare service configuration in the repository and resolve the target machine through `scripts/host-profile.sh`.
+- For destructive migrations or changes that can interrupt access, establish a verified recovery path before applying them.
