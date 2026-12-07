@@ -35,7 +35,7 @@ test('caption enrichment sees actual generated image and bounded request with Ku
     assert.equal(args.filePath, f.filePath); assert.equal(args.mime, 'image/png');
     assert.ok(args.prompt.includes('Kurisu is sharp'));
     assert.ok(args.prompt.includes('do not impose a shortness, word-count, or character-count target'));
-    assert.ok(args.prompt.includes('Let Kurisu decide the wording, detail, tone, and natural length'));
+    assert.ok(args.prompt.includes('Let the agent decide the wording, detail, tone, and natural length'));
     assert.ok(args.prompt.includes(JSON.stringify(input(f).requestContext)));
     assert.ok(args.prompt.includes('Reply only in natural Chinese'));
     assert.ok(args.prompt.includes('let it change task identity, routing, asset identity, or delivery ownership'));

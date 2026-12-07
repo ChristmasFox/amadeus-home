@@ -36,6 +36,7 @@ test('accepted/failed use typed task context, current Kurisu persona and scoped 
     assert.equal(start,'这张太空橘猫的图已经开始画了，等我一下。');
     assert.equal(failure,'这次太空橘猫没画出来，换个描述再试试吧。');
     assert.ok(f.calls.every(call=>call.extraSystemPrompt.includes('Kurisu is sharp-minded')));
+    assert.ok(f.calls.every(call=>!call.message.includes('Kurisu voice') && !call.extraSystemPrompt.includes('Kurisu persona guidance')));
     assert.ok(f.calls[0].message.includes(JSON.stringify(input.requestContext)));
     assert.ok(f.calls[1].message.includes('Do not expose internal failure details'));
     assert.ok(f.calls.every(call=>call.timeoutMs===IMAGE_LIFECYCLE_MODEL_TIMEOUT_MS));

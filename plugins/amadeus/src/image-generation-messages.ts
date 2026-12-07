@@ -131,12 +131,12 @@ export function createImageGenerationMessageEnricher(
           if (providerTimeoutMs <= 0) throw Object.assign(new Error('lifecycle_message_timeout'), { code: 'timeout' });
           attemptCount++;
           const lengthGuidance = input.kind === 'accepted'
-            ? 'Write naturally in the current Kurisu voice, not a canned or mechanical phrase. Do not add a separate trailing wait/time-estimate sentence (never say "give me a few minutes", "稍微给我几分钟", "running in the background", or "please wait patiently"); express starting in one cohesive, casual reaction. Keep it concise (1-2 natural sentences) and return only the user-visible reply.'
-            : 'Write naturally in the current Kurisu voice, not a canned or error-notice phrase. Do not add a separate robotic "please try again later" tail; fuse the reaction and next step into one cohesive, casual reply (1-2 natural sentences) and return only the user-visible reply.';
+            ? 'Write naturally in the current requesting agent’s established voice, not a canned or mechanical phrase. Do not add a separate trailing wait/time-estimate sentence (never say "give me a few minutes", "稍微给我几分钟", "running in the background", or "please wait patiently"); express starting in one cohesive, casual reaction. Keep it concise (1-2 natural sentences) and return only the user-visible reply.'
+            : 'Write naturally in the current requesting agent’s established voice, not a canned or error-notice phrase. Do not add a separate robotic "please try again later" tail; fuse the reaction and next step into one cohesive, casual reply (1-2 natural sentences) and return only the user-visible reply.';
           const generated = await api.runtime.subagent.complete({
             agentId: input.agentId,
             message: `${intent}\n${userRequest}\n${imageRequestLanguageInstruction(requestContext, input.requestLanguage)} ${lengthGuidance} Do not mention task IDs, sessions, providers, exceptions, URLs, or internal systems.`,
-            ...(persona ? { extraSystemPrompt: `Follow this current Kurisu persona guidance for style only:\n${persona}` } : {}),
+            ...(persona ? { extraSystemPrompt: `Follow this current requesting agent persona guidance for style only:\n${persona}` } : {}),
             timeoutMs: providerTimeoutMs,
             signal: controller.signal,
           });
