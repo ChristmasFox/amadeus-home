@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-801067ad",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Shared traversal and formatting implement the fix; tests cover thresholds, invalid values, stale labels, null readings, and chart identity."
+}

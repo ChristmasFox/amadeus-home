@@ -1,0 +1,77 @@
+diff --git a/plugins/amadeus/src/shared/units.ts b/plugins/amadeus/src/shared/units.ts
+index <redacted>..<redacted> 100644
+--- a/plugins/amadeus/src/shared/units.ts
++++ b/plugins/amadeus/src/shared/units.ts
+@@ -14,16 +14,18 @@ export function capacityGiB(value: unknown): number | null {
+ }
+ 
+ export function formatCapacity(gib: number | null): string {
+-  if (gib === null) return '未知';
++  if (gib === null || !Number.isFinite(gib)) return '未知';
+   const size = Math.abs(gib);
+   if (size >= 1024) return `${(gib / 1024).toFixed(2)} TiB`;
+   if (size >= 1) return `${gib.toFixed(2)} GiB`;
+   if (size >= 1 / 1024) return `${Math.round(gib * 1024)} MiB`;
+-  if (size > 0) return `${Math.round(gib * 1024 ** 2)} KiB`;
++  if (size >= 1 / 1024 ** 2) return `${Math.round(gib * 1024 ** 2)} KiB`;
++  if (size > 0) return `${Math.round(gib * 1024 ** 3)} B`;
+   return '0 B';
+ }
+ 
+ export function formatBytes(bytes: number): string {
++  if (!Number.isFinite(bytes)) return '未知';
+   return formatCapacity(bytes / 1024 ** 3);
+ }
+ 
+@@ -51,7 +53,9 @@ export function withByteText<T>(value: T): T {
+   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+     if (key === 'points') { out[key] = item; continue; }
+     out[key] = withByteText(item);
+-    if (/Bytes$/u.test(key) && typeof item === 'number' && Number.isFinite(item) && item >= 0) out[`${key}Text`] = formatBytes(item);
++  }
++  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
++    if (/Bytes$/u.test(key) && typeof item === 'number') out[`${key}Text`] = formatBytes(item);
+   }
+   return out as T;
+ }
+diff --git a/plugins/amadeus/tests/homelab-report.test.ts b/plugins/amadeus/tests/homelab-report.test.ts
+index <redacted>..<redacted> 100644
+--- a/plugins/amadeus/tests/homelab-report.test.ts
++++ b/plugins/amadeus/tests/homelab-report.test.ts
+@@ -36,10 +36,19 @@ test('capacities are relabelled as binary units with fixed precision', () => {
+   assert.equal(formatCapacity(capacityGiB('-514.81 MB')), '-515 MiB');
+   assert.equal(formatCapacity(capacityGiB(25769803776)), '24.00 GiB');
+   assert.equal(formatCapacity(null), '未知');
++  assert.equal(formatCapacity(Number.NaN), '未知');
++  assert.equal(formatCapacity(Number.POSITIVE_INFINITY), '未知');
+   assert.equal(formatBytes(58_044_108_755), '54.06 GiB');
+   assert.equal(formatBytes(1_073_741_824_000), '1000.00 GiB');
+   assert.equal(formatBytes(763_977_080), '729 MiB');
++  assert.equal(formatBytes(1), '1 B');
++  assert.equal(formatBytes(512), '512 B');
++  assert.equal(formatBytes(1023), '1023 B');
++  assert.equal(formatBytes(1024), '1 KiB');
+   assert.equal(formatBytes(0), '0 B');
++  assert.equal(formatBytes(Number.NaN), '未知');
++  assert.equal(formatBytes(Number.POSITIVE_INFINITY), '未知');
++  assert.equal(formatBytes(Number.NEGATIVE_INFINITY), '未知');
+ });
+ 
+ test('byte counters gain an agreed text next to the number and nothing else changes', () => {
+@@ -53,6 +62,16 @@ test('byte counters gain an agreed text next to the number and nothing else chan
+   assert.equal(withByteText('plain'), 'plain');
+ });
+ 
++test('byte text is recalculated from bytes regardless of property order', () => {
++  const bytesFirst = withByteText({ usedBytes: 1024, usedBytesText: 'old label' }) as { usedBytesText: string };
++  const textFirst = withByteText({ usedBytesText: 'old label', usedBytes: 2048 }) as { usedBytesText: string };
++  const invalid = withByteText({ usedBytes: Number.POSITIVE_INFINITY, usedBytesText: 'old label' }) as { usedBytesText: string };
++
++  assert.equal(bytesFirst.usedBytesText, '1 KiB');
++  assert.equal(textFirst.usedBytesText, '2 KiB');
++  assert.equal(invalid.usedBytesText, '未知');
++});
++
+ test('the M204 card is Chinese, grouped, and uses one unit system', () => {
+   const text = renderHomelabReport(input);
+   assert.match(text, /^\*\*结论：\*\* ✅ 正常\n/u);

@@ -1,0 +1,5 @@
+{
+  "exit_code": 1,
+  "failed_on_baseline": true,
+  "tail": "  \n      at TestContext.<anonymous> (/Users/nyannyan/orca/workspaces/amadeus-home/trial-47bc52af9eab/plugins/amadeus/tests/homelab-report.test.ts:71:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '1 KiB',\n    expected: '1023 B',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\nundefined\n/Users/nyannyan/orca/workspaces/amadeus-home/trial-47bc52af9eab/plugins/amadeus:\n[ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL] Command failed with exit code 1: tsx --test tests/homelab-report.test.ts"
+}

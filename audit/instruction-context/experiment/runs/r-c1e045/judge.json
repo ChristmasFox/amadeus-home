@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-cbae9f80",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Fix is centralized in shared units; tests cover small values, invalid inputs, negatives, stale labels, and null-label cleanup."
+}

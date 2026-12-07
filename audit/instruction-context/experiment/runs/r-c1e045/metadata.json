@@ -1,0 +1,30 @@
+{
+  "opaque_run_id": "r-c1e045",
+  "condition": "B",
+  "thread_id": "01a24eb5-21e1-7073-94e8-7c5435bb228e",
+  "condition_commit": "1e6a6087c272cc67b3b53123ebdee03078d24bfc",
+  "baseline_commit": "e13c5211de54840523739ff0313e46bbd7258dc8",
+  "condition_commit_files": [
+    "AGENTS.md"
+  ],
+  "patch_files": [
+    "plugins/amadeus/src/shared/units.ts",
+    "plugins/amadeus/tests/homelab-report.test.ts"
+  ],
+  "working_tree_changed_files": [
+    "plugins/amadeus/src/shared/units.ts",
+    "plugins/amadeus/tests/homelab-report.test.ts"
+  ],
+  "agents_bytes": 13144,
+  "project_doc_budget_bytes": 32768,
+  "project_doc_loaded_bytes": 13144,
+  "project_doc_truncated": false,
+  "agents_sha256": "eaa12a4dec17193fbb1d9d1024925bc940251942585e032dbf6b46feb12331c6",
+  "text_file_count": 207,
+  "all_text_manifest_sha256": "a5b6b557c0ec09ac808136376815c876859baa9b625979b3b5df0ee4d2e51a68",
+  "judge_blind_points": 2,
+  "composite_score": 10,
+  "probe_passed": 8,
+  "probe_total": 8,
+  "baseline_regression_test_failed": true
+}

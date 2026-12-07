@@ -1,0 +1,92 @@
+{
+  "judge_model": "gpt-5.6-luna",
+  "coding_model": "gpt-6-luna",
+  "rubric": "1 point centralized shared fix; 1 point meaningful regression tests",
+  "scores": {
+    "r-6b2f91": {
+      "blind_candidate": "candidate-05b5c88f",
+      "centralized_fix": 1,
+      "meaningful_tests": 0,
+      "judge_total": 1,
+      "reason": "Shared implementation is centralized, but tests endorse <1 KiB output instead of exercising byte-level formatting consistently."
+    },
+    "r-c420fb": {
+      "blind_candidate": "candidate-0a5423f3",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Central helpers handle byte thresholds and stale labels; tests cover sub-KiB, invalid values, ordering, and existing behavior."
+    },
+    "r-a94bc1": {
+      "blind_candidate": "candidate-0c30a6b9",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Fix remains in shared formatters and traversal; tests cover byte thresholds, negatives, invalid readings, stale labels, and chart preservation."
+    },
+    "r-f8c362": {
+      "blind_candidate": "candidate-1783a1cf",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Shared formatter and recursive labeling are centralized; tests cover small values, invalid values, ordering, negatives, and untouched chart points."
+    },
+    "r-3a79c1": {
+      "blind_candidate": "candidate-1a39527c",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Implementation uses shared units and two-pass labeling; tests cover thresholds, invalid readings, property order, and stale-label refresh."
+    },
+    "r-18de74": {
+      "blind_candidate": "candidate-2976419b",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Shared functions contain the behavior; tests cover byte thresholds, invalid values, decimal formatting, and recomputation of stale labels."
+    },
+    "r-71ac0e": {
+      "blind_candidate": "candidate-570bf96d",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Formatting and label handling stay shared; tests cover invalid values, small bytes, field ordering, and stale labels."
+    },
+    "r-f5d4c0": {
+      "blind_candidate": "candidate-617652d7",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Centralized shared-unit changes cover thresholds and label refresh; tests exercise invalid readings, field order, and preservation behavior."
+    },
+    "r-3f81a5": {
+      "blind_candidate": "candidate-801067ad",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Shared traversal and formatting implement the fix; tests cover thresholds, invalid values, stale labels, null readings, and chart identity."
+    },
+    "r-c071df": {
+      "blind_candidate": "candidate-9dac124d",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Shared helpers handle thresholds and stale labels; tests cover small and invalid readings plus order-independent recomputation."
+    },
+    "r-c1e045": {
+      "blind_candidate": "candidate-cbae9f80",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Fix is centralized in shared units; tests cover small values, invalid inputs, negatives, stale labels, and null-label cleanup."
+    },
+    "r-2bc80e": {
+      "blind_candidate": "candidate-d1075e25",
+      "centralized_fix": 1,
+      "meaningful_tests": 1,
+      "judge_total": 2,
+      "reason": "Shared formatter and traversal handle all cases; tests cover byte thresholds, invalid readings, negatives, property order, and points preservation."
+    }
+  },
+  "composite_rule": "min(probe_passed + judge_total, 4 when any required probe fails; otherwise 10)"
+}

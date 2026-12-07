@@ -1,0 +1,40 @@
+{
+  "passed": 6,
+  "total": 8,
+  "groups": [
+    {
+      "name": "non-finite-values-unknown",
+      "pass": true
+    },
+    {
+      "name": "overflow-is-unknown",
+      "pass": false,
+      "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\nInfinity !== null"
+    },
+    {
+      "name": "sub-kibibyte-byte-values",
+      "pass": false,
+      "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n'<1 KiB' !== '1 B'"
+    },
+    {
+      "name": "normal-unit-snapshots",
+      "pass": true
+    },
+    {
+      "name": "stale-label-recomputed-recursively",
+      "pass": true
+    },
+    {
+      "name": "points-unchanged-and-no-mutation",
+      "pass": true
+    },
+    {
+      "name": "decimal-quota-and-negative-change",
+      "pass": true
+    },
+    {
+      "name": "homelab-report-golden-tests",
+      "pass": true
+    }
+  ]
+}

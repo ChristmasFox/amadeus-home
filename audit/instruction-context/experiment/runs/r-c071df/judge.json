@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-9dac124d",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Shared helpers handle thresholds and stale labels; tests cover small and invalid readings plus order-independent recomputation."
+}

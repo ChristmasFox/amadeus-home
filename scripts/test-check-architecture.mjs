@@ -9,7 +9,7 @@ const fixture = mkdtempSync(join(tmpdir(), 'amadeus-architecture-'));
 const copies = [
   'AGENTS.md', 'README.md', 'package.json', 'apps/pubg-saas/README.md',
   'skills/release-and-migration/SKILL.md', 'skills/developer-workflow/SKILL.md',
-  'docs/ARCHITECTURE.md', 'docs/INFRASTRUCTURE_CLASSIFICATION.md', 'docs/OPERATION_SKULD_MIGRATION_MANIFEST.json', 'docs/OPERATION_SKULD_MAC_MINI_MIGRATION_RUNBOOK.md', 'docs/OPERATION_SKULD_SERVICE_INVENTORY.md', 'docs/STORAGE_RETENTION_POLICY.md',
+  'docs/ARCHITECTURE.md', 'docs/GATE_MEMORY_ARCHITECTURE.md', 'docs/INFRASTRUCTURE_CLASSIFICATION.md', 'docs/OPERATION_SKULD_MIGRATION_MANIFEST.json', 'docs/OPERATION_SKULD_MAC_MINI_MIGRATION_RUNBOOK.md', 'docs/OPERATION_SKULD_SERVICE_INVENTORY.md', 'docs/STORAGE_RETENTION_POLICY.md',
   'scripts/developer-workflow.sh', 'scripts/host-profile.sh', 'scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs', 'scripts/openclaw-voice-markers.mjs', 'scripts/migration-readiness.sh', 'scripts/storage-preflight.sh', 'scripts/migrate-immich-media.sh', 'scripts/reclaim-immich-old-source.sh', 'scripts/storage-maintenance.sh', 'scripts/apply-docker-log-policy.sh', 'scripts/externalize-casaos-secrets.sh', 'scripts/storage-health.sh', 'scripts/install-storage-scheduler-macos.sh', 'scripts/export-9router-runtime.sh', 'scripts/secrets-inventory.sh', 'scripts/export-skuld-secrets.sh', 'scripts/import-skuld-secrets.sh',
   'scripts/plan-destination-bootstrap.sh', 'scripts/plan-skuld-rollback.sh',
   'infra/docker/homelab/immich/docker-compose.example.yml',
@@ -28,7 +28,14 @@ try {
   try { symlinkSync(join(root, 'node_modules', '@rine-kit'), join(fixture, 'node_modules', '@rine-kit'), 'dir'); } catch {}
 
   assert.deepEqual(checkArchitecture(fixture), []);
+  const gateMemoryArchitecture = join(fixture, 'docs/GATE_MEMORY_ARCHITECTURE.md');
+  writeFileSync(gateMemoryArchitecture, readFileSync(gateMemoryArchitecture, 'utf8') + '\n`GATE_MEMORY_READ_ENABLED` | missing = disabled\n');
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('Gate Memory architecture duplicates stale feature-flag defaults')));
+  cpSync(join(root, 'docs/GATE_MEMORY_ARCHITECTURE.md'), gateMemoryArchitecture);
   const agentRules = join(fixture, 'AGENTS.md');
+  writeFileSync(agentRules, 'x'.repeat(2049));
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('AGENTS.md exceeds the 2048-byte auto-loaded instruction budget')));
+  cpSync(join(root, 'AGENTS.md'), agentRules);
   writeFileSync(agentRules, "当前 Goal 是 `docs/OLD_PERFORMANCE_GOAL.md`。\n" + readFileSync(agentRules, 'utf8'));
   assert.ok(checkArchitecture(fixture).some((error) => error.includes('AGENTS.md hardcodes an active Goal')));
   cpSync(join(root, 'AGENTS.md'), agentRules);

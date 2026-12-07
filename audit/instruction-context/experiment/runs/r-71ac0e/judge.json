@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-570bf96d",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Formatting and label handling stay shared; tests cover invalid values, small bytes, field ordering, and stale labels."
+}

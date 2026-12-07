@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-05b5c88f",
+  "centralized_fix": 1,
+  "meaningful_tests": 0,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Shared implementation is centralized, but tests endorse <1 KiB output instead of exercising byte-level formatting consistently."
+}

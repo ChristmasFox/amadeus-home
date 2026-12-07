@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-617652d7",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Centralized shared-unit changes cover thresholds and label refresh; tests exercise invalid readings, field order, and preservation behavior."
+}

@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-1a39527c",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Implementation uses shared units and two-pass labeling; tests cover thresholds, invalid readings, property order, and stale-label refresh."
+}

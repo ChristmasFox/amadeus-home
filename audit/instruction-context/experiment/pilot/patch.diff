@@ -1,0 +1,104 @@
+diff --git a/plugins/amadeus/src/shared/units.ts b/plugins/amadeus/src/shared/units.ts
+index 3549956a..e908a78a 100644
+--- a/plugins/amadeus/src/shared/units.ts
++++ b/plugins/amadeus/src/shared/units.ts
+@@ -1,6 +1,7 @@
+ /**
+  * One byte-size convention for owner-facing reports: binary units labelled as such, fixed precision.
+- * TiB and GiB keep two decimals, MiB and KiB are whole numbers. The agents' own "GB" strings are 1024-based.
++ * TiB and GiB keep two decimals; MiB and KiB are whole numbers; sub-KiB values use B.
++ * The agents' own "GB" strings are 1024-based.
+  */
+ const UNIT_GIB: Record<string, number> = { B: 1 / 1024 ** 3, KB: 1 / 1024 ** 2, MB: 1 / 1024, GB: 1, TB: 1024, KIB: 1 / 1024 ** 2, MIB: 1 / 1024, GIB: 1, TIB: 1024 };
+ 
+@@ -14,12 +15,13 @@ export function capacityGiB(value: unknown): number | null {
+ }
+ 
+ export function formatCapacity(gib: number | null): string {
+-  if (gib === null) return '未知';
++  if (gib === null || !Number.isFinite(gib)) return '未知';
+   const size = Math.abs(gib);
+   if (size >= 1024) return `${(gib / 1024).toFixed(2)} TiB`;
+   if (size >= 1) return `${gib.toFixed(2)} GiB`;
+   if (size >= 1 / 1024) return `${Math.round(gib * 1024)} MiB`;
+-  if (size > 0) return `${Math.round(gib * 1024 ** 2)} KiB`;
++  if (size >= 1 / 1024 ** 2) return `${Math.round(gib * 1024 ** 2)} KiB`;
++  if (size > 0) return `${Math.round(gib * 1024 ** 3)} B`;
+   return '0 B';
+ }
+ 
+@@ -41,7 +43,7 @@ export function formatDecimalBytes(bytes: number): string {
+ }
+ 
+ /**
+- * Adds a ready-made `xxxBytesText` beside every `xxxBytes` number so the model copies one agreed string instead of
++ * Adds or refreshes `xxxBytesText` from its `xxxBytes` value so the model copies one agreed string instead of
+  * converting bytes itself. Chart-like `points` arrays are left alone.
+  */
+ export function withByteText<T>(value: T): T {
+@@ -51,7 +53,15 @@ export function withByteText<T>(value: T): T {
+   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+     if (key === 'points') { out[key] = item; continue; }
+     out[key] = withByteText(item);
+-    if (/Bytes$/u.test(key) && typeof item === 'number' && Number.isFinite(item) && item >= 0) out[`${key}Text`] = formatBytes(item);
++  }
++  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
++    if (!/Bytes$/u.test(key)) continue;
++    const textKey = `${key}Text`;
++    if (typeof item === 'number') {
++      out[textKey] = Number.isFinite(item) && item >= 0 ? formatBytes(item) : '未知';
++    } else if (Object.hasOwn(value, textKey)) {
++      out[textKey] = '未知';
++    }
+   }
+   return out as T;
+ }
+diff --git a/plugins/amadeus/tests/homelab-report.test.ts b/plugins/amadeus/tests/homelab-report.test.ts
+index ecb76181..f5863543 100644
+--- a/plugins/amadeus/tests/homelab-report.test.ts
++++ b/plugins/amadeus/tests/homelab-report.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import test from 'node:test';
+ import { renderHomelabReport, socPowerReliable } from '../src/homelab-report.js';
+-import { capacityGiB, formatBytes, formatCapacity, withByteText } from '../src/shared/units.js';
++import { capacityGiB, formatBytes, formatCapacity, formatDecimalBytes, withByteText } from '../src/shared/units.js';
+ 
+ const host = {
+   status: 'ok',
+@@ -36,10 +36,21 @@ test('capacities are relabelled as binary units with fixed precision', () => {
+   assert.equal(formatCapacity(capacityGiB('-514.81 MB')), '-515 MiB');
+   assert.equal(formatCapacity(capacityGiB(25769803776)), '24.00 GiB');
+   assert.equal(formatCapacity(null), '未知');
++  assert.equal(formatCapacity(Number.NaN), '未知');
++  assert.equal(formatCapacity(Number.POSITIVE_INFINITY), '未知');
++  assert.equal(formatCapacity(Number.NEGATIVE_INFINITY), '未知');
+   assert.equal(formatBytes(58_044_108_755), '54.06 GiB');
+   assert.equal(formatBytes(1_073_741_824_000), '1000.00 GiB');
+   assert.equal(formatBytes(763_977_080), '729 MiB');
++  assert.equal(formatBytes(Number.NaN), '未知');
++  assert.equal(formatBytes(Number.POSITIVE_INFINITY), '未知');
++  assert.equal(formatBytes(1), '1 B');
++  assert.equal(formatBytes(511), '511 B');
++  assert.equal(formatBytes(1023), '1023 B');
++  assert.equal(formatBytes(1024), '1 KiB');
+   assert.equal(formatBytes(0), '0 B');
++  assert.equal(formatDecimalBytes(1_000_000_000), '1.00 GB');
++  assert.equal(formatCapacity(capacityGiB('-512 B')), '-512 B');
+ });
+ 
+ test('byte counters gain an agreed text next to the number and nothing else changes', () => {
+@@ -53,6 +64,13 @@ test('byte counters gain an agreed text next to the number and nothing else chan
+   assert.equal(withByteText('plain'), 'plain');
+ });
+ 
++test('byte text is recalculated from the byte value regardless of field order', () => {
++  assert.deepEqual(withByteText({ usedBytesText: 'stale before', usedBytes: 1024 }), { usedBytesText: '1 KiB', usedBytes: 1024 });
++  assert.deepEqual(withByteText({ usedBytes: 2048, usedBytesText: 'stale after' }), { usedBytes: 2048, usedBytesText: '2 KiB' });
++  assert.deepEqual(withByteText({ usedBytesText: 'Infinity TiB', usedBytes: Number.POSITIVE_INFINITY }), { usedBytesText: '未知', usedBytes: Number.POSITIVE_INFINITY });
++  assert.deepEqual(withByteText({ usedBytesText: '0 B', usedBytes: null }), { usedBytesText: '未知', usedBytes: null });
++});
++
+ test('the M204 card is Chinese, grouped, and uses one unit system', () => {
+   const text = renderHomelabReport(input);
+   assert.match(text, /^\*\*结论：\*\* ✅ 正常\n/u);

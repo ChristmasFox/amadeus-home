@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-2976419b",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Shared functions contain the behavior; tests cover byte thresholds, invalid values, decimal formatting, and recomputation of stale labels."
+}

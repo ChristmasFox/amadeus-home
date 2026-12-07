@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-0a5423f3",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Central helpers handle byte thresholds and stale labels; tests cover sub-KiB, invalid values, ordering, and existing behavior."
+}

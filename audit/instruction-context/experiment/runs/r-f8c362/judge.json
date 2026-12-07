@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-1783a1cf",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Shared formatter and recursive labeling are centralized; tests cover small values, invalid values, ordering, negatives, and untouched chart points."
+}

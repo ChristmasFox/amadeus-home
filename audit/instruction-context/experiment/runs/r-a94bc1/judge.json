@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-0c30a6b9",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Fix remains in shared formatters and traversal; tests cover byte thresholds, negatives, invalid readings, stale labels, and chart preservation."
+}

@@ -1,0 +1,13 @@
+opaque_run_id	condition	loaded_instruction_bytes	probe_passed	probe_total	judge_points	composite_score	baseline_tests_fail
+r-18de74	A-full	129317	7	8	2	4	true
+r-2bc80e	A-full	129317	7	8	2	4	true
+r-3a79c1	C	98	7	8	2	4	true
+r-3f81a5	B	13144	7	8	2	4	true
+r-6b2f91	B	13144	6	8	1	4	true
+r-71ac0e	A-prefix	32768	7	8	2	4	true
+r-a94bc1	A-full	129317	7	8	2	4	true
+r-c071df	C	98	7	8	2	4	true
+r-c1e045	B	13144	8	8	2	10	true
+r-c420fb	A-prefix	32768	7	8	2	4	true
+r-f5d4c0	C	98	7	8	2	4	true
+r-f8c362	A-prefix	32768	7	8	2	4	true

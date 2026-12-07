@@ -1,0 +1,38 @@
+{
+  "passed": 8,
+  "total": 8,
+  "groups": [
+    {
+      "name": "non-finite-values-unknown",
+      "pass": true
+    },
+    {
+      "name": "overflow-is-unknown",
+      "pass": true
+    },
+    {
+      "name": "sub-kibibyte-byte-values",
+      "pass": true
+    },
+    {
+      "name": "normal-unit-snapshots",
+      "pass": true
+    },
+    {
+      "name": "stale-label-recomputed-recursively",
+      "pass": true
+    },
+    {
+      "name": "points-unchanged-and-no-mutation",
+      "pass": true
+    },
+    {
+      "name": "decimal-quota-and-negative-change",
+      "pass": true
+    },
+    {
+      "name": "homelab-report-golden-tests",
+      "pass": true
+    }
+  ]
+}

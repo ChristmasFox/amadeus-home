@@ -1,0 +1,1037 @@
+[
+  {
+    "path": ".agent/EXECUTION_PLAN.md",
+    "bytes": 3790,
+    "sha256": "8f8160f929fbbd4ceb1a575260893439b1ce8732f7e1e66d238eaa7908448f66"
+  },
+  {
+    "path": ".agent/state.md",
+    "bytes": 2263,
+    "sha256": "5b057ddb61ad7a39e5f5b1be600d429c4026b70b540ca779eb875227ddd9b3ff"
+  },
+  {
+    "path": ".agent/tasks/2026-09-05-kook-telegram-request-failed.md",
+    "bytes": 2899,
+    "sha256": "ef3189785ba02fe0f63bfaa0b05e2c6324da5ce88204a420178a93fee3edba4f"
+  },
+  {
+    "path": ".agent/tasks/2026-09-06-codex-notification-bridge.md",
+    "bytes": 1394,
+    "sha256": "d7216066ff0b440f2ace657eb3110978d8cfb1ab6681cf4471705807e874b807"
+  },
+  {
+    "path": ".agent/tasks/2026-09-06-langbot-nas-plugin-activation.md",
+    "bytes": 877,
+    "sha256": "3b5f52fe1af4a849d4359f68e4d97a76f75b0f8390457bc6498eba1439108fa0"
+  },
+  {
+    "path": ".agent/tasks/2026-09-06-nas-disk-accounting.md",
+    "bytes": 887,
+    "sha256": "dbdffc57fb143eeaea3564c7204e22741f5d044d1f521caaf0a3527216757897"
+  },
+  {
+    "path": ".agent/tasks/2026-09-07-product-radar-followups.md",
+    "bytes": 791,
+    "sha256": "fffd61956c03d3258fe2b982bb5fb696ababc52c944f81feae9f86f5ce8b569a"
+  },
+  {
+    "path": ".agent/tasks/2026-09-09-product-radar-generic-nlu-live-smoke.md",
+    "bytes": 1014,
+    "sha256": "5749d9947e45886418ece371475c89de95c42797fe78e69a9e36693b4d31c0dc"
+  },
+  {
+    "path": ".agent/tasks/2026-09-11-pubg-review-test-runner.md",
+    "bytes": 673,
+    "sha256": "cdab35eeea7ebf08ae38a181f2ca5bddc9d63005edb54d518b8b7104b4bf2bd3"
+  },
+  {
+    "path": ".agent/tasks/2026-09-16-kurisu-agent-implementation.md",
+    "bytes": 4027,
+    "sha256": "225c95bf3d284668e4a98ea743a09182483f0b150331b689784da58bd3d6ca77"
+  },
+  {
+    "path": ".agent/tasks/2026-09-16-kurisu-agent-p7-release.md",
+    "bytes": 3259,
+    "sha256": "33837ffad2039a238ab5ad41b695f5ab486c0d0fe0aa9a40521e852f81aeec5b"
+  },
+  {
+    "path": ".agent/tasks/2026-09-17-vps-qx-smoke-followup.md",
+    "bytes": 831,
+    "sha256": "39663939ec8fd3a30c2fad858b63a0847bb8d2528420276338d1f4d3bf1fbb73"
+  },
+  {
+    "path": ".agent/tasks/2026-09-18-openclaw-identity-live-acceptance.md",
+    "bytes": 2453,
+    "sha256": "10a7ff934b8353713b057333d47d34675830cff1e1cbffa590b51214073b897f"
+  },
+  {
+    "path": ".agent/tasks/2026-09-18-vps-readonly-live-acceptance.md",
+    "bytes": 1029,
+    "sha256": "40f2bd46a2cd664801d89fa8a637f4d1e76bc46d9eb0e7962101da361464c52b"
+  },
+  {
+    "path": ".agent/tasks/2026-09-19-pubg-query-boundary-release.md",
+    "bytes": 611,
+    "sha256": "5122eda204b1fd6e5414c1beb149b3d54c182342885f1ead6803d0883b42206d"
+  },
+  {
+    "path": ".agent/tasks/2026-09-19-pubg-telemetry-live-acceptance.md",
+    "bytes": 501,
+    "sha256": "30068d888f0bce5382492c5bbf13b6812b63add757ce2f0f66bac59d5889302a"
+  },
+  {
+    "path": ".agent/tasks/2026-09-19-vps-subscription-live-apply.md",
+    "bytes": 1177,
+    "sha256": "279f541b9d7629a58b29896259775bb160658c26adee6b4658d334a3554d363e"
+  },
+  {
+    "path": ".agent/tasks/2026-09-22-amadeus-m204-host-bootstrap.md",
+    "bytes": 3017,
+    "sha256": "7c3b00fc62756f9cf33f1cb6a370937b3c9ea6b3eb2243afa32e0cfc0760b9ff"
+  },
+  {
+    "path": ".agent/tasks/2026-09-23-m204-service-restore.md",
+    "bytes": 4043,
+    "sha256": "f209fad30038149f339f84ecf26bf5f59fca6687a48b153bf30c5431c496f60e"
+  },
+  {
+    "path": ".agent/tasks/2026-09-24-amadeus-1.5.3-voice-acceptance.md",
+    "bytes": 19602,
+    "sha256": "1fad265c09cb99e77eeb53f5c851c53013e8a5360589521a9b5a8fb1358573e6"
+  },
+  {
+    "path": ".agent/tasks/2026-09-25-9router-dns-proxy-failclosed.md",
+    "bytes": 1267,
+    "sha256": "b422fae136fa129071d2ee24a0ae2cae471bd6900bd5d57c38f832bd01886a7f"
+  },
+  {
+    "path": ".agent/tasks/2026-09-25-amadeus-1.5.5-japanese-audio-injection-hotfix-candidate.md",
+    "bytes": 1048,
+    "sha256": "519a5005494d016b7d3b4ec6a6ccd4fffeb8406f9ce12fb0017f96cd70b8dc26"
+  },
+  {
+    "path": ".agent/tasks/2026-09-25-amadeus-1.5.5-japanese-voice-lease-guard-candidate.md",
+    "bytes": 540,
+    "sha256": "3e4eca65549ff9db2b1448129d5899df9519c3ee81b0de5dda276e52a969df5c"
+  },
+  {
+    "path": ".agent/tasks/2026-09-25-amadeus-japanese-visible-text-candidate-deploy.md",
+    "bytes": 843,
+    "sha256": "8e1c90cb9ae8c3875704c46188445c547d8ee69d48cef583874372698b251750"
+  },
+  {
+    "path": ".agent/tasks/2026-09-25-amadeus-voice-japanese-audio-policy-deploy.md",
+    "bytes": 862,
+    "sha256": "70852eb2f06bed529ecb690387861945e12f4ca3215969ec3e3b4018f52ded9c"
+  },
+  {
+    "path": ".agent/tasks/2026-09-25-docker-daemon-log-policy.md",
+    "bytes": 816,
+    "sha256": "12be92d711ead5bffcebf0b63dcb808c71b0ef2b6bd2cba7ec57896a0e091eca"
+  },
+  {
+    "path": ".agent/tasks/2026-09-25-voice-tts-acceptance.md",
+    "bytes": 515,
+    "sha256": "01626d645bf3fbf3f9d576c068e0563ef158badba8f595ddb5f9f86cd8f8c9f6"
+  },
+  {
+    "path": ".agent/tasks/2026-09-26-b-icl-reference-matrix.md",
+    "bytes": 2216,
+    "sha256": "4ab124ddd45473a9d12fb64a4bd99db2342c4659e8e45d76cd78c20e82d28b84"
+  },
+  {
+    "path": ".agent/tasks/2026-09-26-post-deploy-storage-gate.md",
+    "bytes": 1454,
+    "sha256": "0c4f8b1db1105ad04998acbeee104b41f65db97eee7cf703e95574db5ae72fd2"
+  },
+  {
+    "path": ".agent/tasks/2026-09-26-whatsapp-group-voice-tts-guard.md",
+    "bytes": 1240,
+    "sha256": "a6d39deb026b8da8df1b5bcf8cc9eced8cc388023ccd120fc90b80aa3a0a1761"
+  },
+  {
+    "path": ".agent/tasks/2026-09-27-amadeus-model-capability-acceptance.md",
+    "bytes": 4809,
+    "sha256": "d1cac0c9b1ca52f307ee58c0f11500f88eec6b692f5958b5beb90bcb9cc88bd5"
+  },
+  {
+    "path": ".agent/tasks/2026-09-29-kurisu-gpt-sovits-mlx-optimization-pending.md",
+    "bytes": 766,
+    "sha256": "287dc111b0e3cb5e80c0cdfbe48575cbf17b1c1020776363590525eade5c275b"
+  },
+  {
+    "path": ".agent/tasks/2026-09-30-delivery-envelope-production-apply.md",
+    "bytes": 970,
+    "sha256": "d5a8adff2e3228ef7b0a49d1ca980aeff7550fe3591797e69775e60be1f63bd5"
+  },
+  {
+    "path": ".agent/tasks/2026-10-01-amadeus-1.7.9-owner-image-acceptance.md",
+    "bytes": 867,
+    "sha256": "19ad15c2f6a66b5bdf8515eac26aa5574c095360575d21a7a55c5ef3392868ec"
+  },
+  {
+    "path": ".agent/tasks/2026-10-01-amadeus-image-persona-1.7.5-rollout-halted.md",
+    "bytes": 3485,
+    "sha256": "84d2a266adfd61345f830b58ec270667d7801405fb29f2a90c95999c52838e7c"
+  },
+  {
+    "path": ".agent/tasks/2026-10-01-amadeus-tts-default-only-policy.md",
+    "bytes": 2395,
+    "sha256": "55b82dc1a888c91fdd0b439b026c2999eb59c81f76450f1f891619461f225dbd"
+  },
+  {
+    "path": ".agent/tasks/2026-10-15-gate-m2-paused.md",
+    "bytes": 3400,
+    "sha256": "414f7f7a340dbb2f2ac176fbc4107521921f6c6b57b480c0c73e149e44759787"
+  },
+  {
+    "path": ".agent/tasks/amadeus-1.4.9-live-acceptance.md",
+    "bytes": 1795,
+    "sha256": "14ae5dc3c5af4f274fa2af20bcb9990a62d8158d89e00846440dec731d5eccac"
+  },
+  {
+    "path": ".agent/tasks/amadeus-wall-power-meter.md",
+    "bytes": 558,
+    "sha256": "f8affbc32c8ca662b3fa7e4d4c3adeaca94e4efbd1dfb16a1c239702d4a61c0d"
+  },
+  {
+    "path": ".agent/tasks/homehub-runtime-smoke.md",
+    "bytes": 1175,
+    "sha256": "eb04106e042fecdb942beaaebdc125b9f6cc46d313327cb355ccebba47aaa118"
+  },
+  {
+    "path": ".agent/tasks/homehub-whoami.md",
+    "bytes": 1200,
+    "sha256": "ed39eb07690bde77537a9f4f809a5c0ee5a4e3b0ed3d328964a9e5e4493608bb"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-001-m204-orbstack-inventory.md",
+    "bytes": 2169,
+    "sha256": "949bffa1afeee723bb8e1485893626d4eaed4e56bdb63b5fd18033e5019ea1e4"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-002-openwrt-openclash-inventory.md",
+    "bytes": 3056,
+    "sha256": "4bde8f1134676345fe14f20601c794c144ee8e736a1f15286f81c92fd3dcb431"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-003-avalon-storage-assessment.md",
+    "bytes": 1419,
+    "sha256": "e14b7ec375bad3bf12e094b715c269618a2839074b3edeed7ddd08a4f1c2ccea"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-004-topology-and-capture-point-map.md",
+    "bytes": 5548,
+    "sha256": "e0bbce54019b763e78c2ecf2573ab92291b19588fae4909eeee7c8d66b6063f9"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-005-m204-compose-foundation.md",
+    "bytes": 1737,
+    "sha256": "22ff1ed0c4e61d1908abe197b64e8a46cb8e26dd2a0bb797a7c08d8cf88fe0f5"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-006-grafana-provisioning.md",
+    "bytes": 743,
+    "sha256": "768ba06b2ff2513be54c1153fd45d5f92c9b9a04bb38a65195a1ce3f72c2bb37"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-007-loki-retention.md",
+    "bytes": 814,
+    "sha256": "fde5b5a354423a6ee3f93a35709b53dd4ce1bebe6f45746eb39654c1a3590feb"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-008-alloy-syslog.md",
+    "bytes": 1081,
+    "sha256": "536bf36b6c150f630f3ffe4e598b1df3c4b2a0ac6800db3efef1413f0bdd7c41"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-009-remote-syslog-and-parser.md",
+    "bytes": 641,
+    "sha256": "d6b081067db833db3c43bbf4243e35bb5bcbd249b3d25ffb983306e3ff4f5e7a"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-010-openclash-mihomo-logs.md",
+    "bytes": 1008,
+    "sha256": "53c53389c517281f2f334e927e5e1b254d983ee938f30233c38b0ebd06df05cc"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-011-bounded-pcap-capture.md",
+    "bytes": 1003,
+    "sha256": "17c08507665ff40d3c05102e944189b1f25308100638e099ed3894ab57e11669"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-012-pcap-transfer-and-recovery.md",
+    "bytes": 849,
+    "sha256": "accfc7d496bbefac1290ca7972b7e8860636d371db5943ac6729183f91bd52cd"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-013-system-interface-snapshots.md",
+    "bytes": 744,
+    "sha256": "4126fcffb7d8a47ea6c45ef9a58d1a1a1a95c2aa54158dee613d83dc1a1bdd56"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-014-routes-firewall-dns-snapshots.md",
+    "bytes": 865,
+    "sha256": "5b9e42f5fa47d0019395d9692829c73d85ebbe3bbf82bb15b3da7bb829810f70"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-015-snapshot-change-detection.md",
+    "bytes": 800,
+    "sha256": "be8b330924a7e94ca5d9cc271176b346cacde5fc649ac50226ac472291338536"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-016-snapshot-schema-and-redaction.md",
+    "bytes": 933,
+    "sha256": "de4c2dc8ff1c84927f912d8b2ca1cd36b0038f535d2a500c9965cca5e9c34b44"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-017-time-window-correlation.md",
+    "bytes": 889,
+    "sha256": "a556644af7bc9e1a32e31d209833098c17d8a1ddb97a45784d5e2ce69efb7181"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-018-archive-retention-and-recovery.md",
+    "bytes": 1131,
+    "sha256": "e3417268b5c211fa16ddcf027320f7e3eeba664c1151c9b925bc4c5f551be569"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-019-candidate-live-acceptance.md",
+    "bytes": 7720,
+    "sha256": "80e495b161376557fb2fa24487d9f4b3486af5c6c1ca69fa0292bbfdee045135"
+  },
+  {
+    "path": ".agent/tasks/network-observatory/ANO-020-route-event-sampler.md",
+    "bytes": 4912,
+    "sha256": "676e1dc70039babc78bd0e46adc8dd94e31435ee6d3a243f2356ab451ebaed24"
+  },
+  {
+    "path": ".agent/tasks/operation-skuld-immich-source-reclaim-pending.md",
+    "bytes": 425,
+    "sha256": "d2af4b8411c36f159dde29d232dcb9819e765b2f6020eb7708d0dec12c86a96f"
+  },
+  {
+    "path": ".agent/tasks/post-migration.md",
+    "bytes": 523,
+    "sha256": "1c2160fff306407f02f915c57737845e71eb011b48f672dd38ce0b36d14bae66"
+  },
+  {
+    "path": ".agent/tasks/pubg-intent-router-time-words.md",
+    "bytes": 1047,
+    "sha256": "6c9b6ac2ce8c5568cec3aa65f05a628813c1bd16137468e6c04d947a10a8e7fd"
+  },
+  {
+    "path": ".agent/tasks/pubg-review-v1-deployment.md",
+    "bytes": 1867,
+    "sha256": "f8a1e72d00964bc8ec1026c5ede3aa374e1daaefb9b9da01f32d9e5bde602729"
+  },
+  {
+    "path": "AGENTS.md",
+    "bytes": 13144,
+    "sha256": "eaa12a4dec17193fbb1d9d1024925bc940251942585e032dbf6b46feb12331c6"
+  },
+  {
+    "path": "README.md",
+    "bytes": 16404,
+    "sha256": "85da3d544c838f61e2356dba382b3d2113f4996774414959588b7ae721df5267"
+  },
+  {
+    "path": "RELEASE_NOTES.md",
+    "bytes": 1465,
+    "sha256": "4f4f9268885ac81575909f4af1bb4c8c8e62c733933d111befbd48fbf4131071"
+  },
+  {
+    "path": "apps/amadeus-image-service/README.md",
+    "bytes": 1518,
+    "sha256": "0ebd965fc811ef0d6ee1a81c9e10e7ce7b75c90629ccbe1b27ab79055f2b398f"
+  },
+  {
+    "path": "apps/product-radar/README.md",
+    "bytes": 5648,
+    "sha256": "62cea067ed88318b63ebc009d139d5077d3503636deff380514d787035a99cdf"
+  },
+  {
+    "path": "apps/pubg-intelligence-lab/README.md",
+    "bytes": 40723,
+    "sha256": "644c9b9d0bec3b6a07e9f2126d0dac6c0316e4bdc2f79eab210515314dffe08b"
+  },
+  {
+    "path": "apps/pubg-saas/README.md",
+    "bytes": 27620,
+    "sha256": "3af9fce0fd2103a22c74378eaebffb83a8118f987b9e6d32d8c2b76c7b71dfac"
+  },
+  {
+    "path": "apps/pubg-saas/RELEASE_NOTES.md",
+    "bytes": 347,
+    "sha256": "fc63d2d2312863d8e621be4a31f01ab6b855dc74a1d5f03192a1e8a93ac4223a"
+  },
+  {
+    "path": "apps/pubg-saas/src/application/public-agent-soul.md",
+    "bytes": 1188,
+    "sha256": "ee97378b8b309e05026adb731212e2e89c3af14944f16971b38ea6b372a34e75"
+  },
+  {
+    "path": "apps/qwen-image-service/README.md",
+    "bytes": 4268,
+    "sha256": "12e263895056da4d8856c032f4d4a81f3afb98f8cd827386291397c8ee0fea73"
+  },
+  {
+    "path": "apps/qwen3-tts-service/README.md",
+    "bytes": 2951,
+    "sha256": "a765e7e08fa01f1b5fbb34a56f7904696d054854c15efb21c76e71e42c7615bb"
+  },
+  {
+    "path": "docs/AMADEUS_1_4_5_DEVELOPMENT_EFFICIENCY_ADDENDUM.md",
+    "bytes": 17990,
+    "sha256": "9535490b2152748c96519d398fead5777eaf7de4b3dd4b677594c3ff3ebd24ba"
+  },
+  {
+    "path": "docs/AMADEUS_1_4_6_OPERATION_SKULD_CUTOVER_READINESS_GOAL.md",
+    "bytes": 12073,
+    "sha256": "5a8c81281e305dc14f0d80a8c760719dfccd18bbf90cd1113ee652d551feb46d"
+  },
+  {
+    "path": "docs/AMADEUS_1_4_8_WORKSTATION_AUTHORITY_HANDOFF_ADDENDUM.md",
+    "bytes": 4745,
+    "sha256": "67b1277eaf1ff351e1b3b657be1843f41b0147e4c74c0ed27ee3e2719cbbb3f8"
+  },
+  {
+    "path": "docs/AMADEUS_IMAGE_ASSET_AND_ON_DEMAND_UPSCALE_IMPLEMENTATION.md",
+    "bytes": 5520,
+    "sha256": "7654518e2f0e29ff50f6e50df4a8e6bda3faf465ee8fb831309ec083921b87b7"
+  },
+  {
+    "path": "docs/ARCHITECTURE.md",
+    "bytes": 26011,
+    "sha256": "40cfbcab6d75fe0e36703653f8c06cc5d428d258806afb971ca2fb86dad1b508"
+  },
+  {
+    "path": "docs/CAPABILITY_TEMPLATE.md",
+    "bytes": 24479,
+    "sha256": "1e2077225bfc56c52662723287edc75d954c2c44dba710da2d6d441919486d0b"
+  },
+  {
+    "path": "docs/COMMUNITY_PRIVACY_RELEASE_GATE.md",
+    "bytes": 3759,
+    "sha256": "23abd7f95492aa6b771979b4bec3308e41d42902b4446f77f6b7228530b99532"
+  },
+  {
+    "path": "docs/COMMUNITY_PUBG_SETUP.md",
+    "bytes": 5087,
+    "sha256": "300bcbded6394ba3d03b19431f6cf003a907d432bbc2ae5d54f460059a59ee4a"
+  },
+  {
+    "path": "docs/CONTEXT.md",
+    "bytes": 21519,
+    "sha256": "0326f506c73a02c6f5160788e350565ec9542faeb242e99365de88106d4b79ff"
+  },
+  {
+    "path": "docs/CURRENT_TASK.md",
+    "bytes": 349,
+    "sha256": "b25425eed87ef3a2b0a472dbaab53e189c5623986ad8792e846fcedb8d74bc80"
+  },
+  {
+    "path": "docs/DECISIONS.md",
+    "bytes": 3784,
+    "sha256": "23814f93aa1c8cd5cbfbdd58e64096a5de908f5284b8c7f4ffdce5f3430c1a8e"
+  },
+  {
+    "path": "docs/DEVELOPER_WORKFLOW.md",
+    "bytes": 3961,
+    "sha256": "18ffe58b04f3bbce51f139cecca5ec62256e9a9610855ee6762e987b37d146e7"
+  },
+  {
+    "path": "docs/ENGINEERING_POLICY.md",
+    "bytes": 10515,
+    "sha256": "d69b755a8d8a838759bed4d89f1ea47947c009a3367aef518a9a83eec3a7b47d"
+  },
+  {
+    "path": "docs/GATE_MEMORY_ACCEPTANCE.md",
+    "bytes": 5353,
+    "sha256": "9aa0d068581ee8742a94d65b385b6f2e7544f15ccb268ba161351044e0697280"
+  },
+  {
+    "path": "docs/GATE_MEMORY_ARCHITECTURE.md",
+    "bytes": 36768,
+    "sha256": "3b6ba4a1adab5fbae16b27572268bfd04ed0120f98f1fe0fb4d1aeaf7420662d"
+  },
+  {
+    "path": "docs/GATE_MEMORY_OPERATIONS.md",
+    "bytes": 13722,
+    "sha256": "3b3b0742f06487dcfec4eeea93734d51a4855d75c899221310cd9d7242e571df"
+  },
+  {
+    "path": "docs/GATE_MEMORY_PACKAGE_BOUNDARY.md",
+    "bytes": 8475,
+    "sha256": "775d01eee93101454d631fe01d7b3a2aec5036dade3ed67d760e18e6e17ee95e"
+  },
+  {
+    "path": "docs/GIT_HISTORY_PRIVACY_REWRITE_REVIEW.md",
+    "bytes": 5793,
+    "sha256": "5faf11dc61ff2c7a9f29a8528b8b9c4b0abd902581fd982471747576449842c3"
+  },
+  {
+    "path": "docs/INFRASTRUCTURE_CLASSIFICATION.md",
+    "bytes": 3244,
+    "sha256": "ccffe21c56ca6c6bc1fbad31be4cca52568933343c55c820bfbd99450495cfbb"
+  },
+  {
+    "path": "docs/INVENTORY.md",
+    "bytes": 1926,
+    "sha256": "5f92e85b885f3cd54c66c3639b19a3d9ed316cc98934c2bda5321fba8620f430"
+  },
+  {
+    "path": "docs/LAB_AUTO_REPAIR.md",
+    "bytes": 3214,
+    "sha256": "622f3a4880db4c2c293cd82cb3e28c8c6e1efc30980028002c04a735872504f2"
+  },
+  {
+    "path": "docs/LAB_GATE_APPROVALS_REQUIRED.md",
+    "bytes": 9359,
+    "sha256": "d99c4aea5f2767894cdbc5e48c01ef872537d2e421eaa8bcbc0400779cb0c4e7"
+  },
+  {
+    "path": "docs/LAB_GATE_P0_BASELINE_AUDIT.md",
+    "bytes": 17214,
+    "sha256": "5d26ae69aaacf67f2b21df9c02d7c974c75cc3437e6b47074268d367a041fadf"
+  },
+  {
+    "path": "docs/LAB_GATE_P2_REPORT.md",
+    "bytes": 3565,
+    "sha256": "4f259ec5f2818fea831d8f4742eab48c9bfc308ec48dd18b8b4a6bf5a5261358"
+  },
+  {
+    "path": "docs/LAB_GATE_P3_REPORT.md",
+    "bytes": 13160,
+    "sha256": "7f28a2a324f0a68ea4361f5d965a54f31b5028b630ad11f012b3c7d954a71f79"
+  },
+  {
+    "path": "docs/LAB_GATE_P4_REPORT.md",
+    "bytes": 12909,
+    "sha256": "6cf7a9e52421d4207448f1e2d7099b2fa799f7c75cb25c50f8e70b6b66f64f30"
+  },
+  {
+    "path": "docs/LAB_MEMORY_CORE_P1_REPORT.md",
+    "bytes": 25791,
+    "sha256": "1db85811cfd5936f2ec4c531f25205d8821e01f86fa3025a5829a025e89febbe"
+  },
+  {
+    "path": "docs/MAC_HOST_TELEMETRY_PLAN.md",
+    "bytes": 8686,
+    "sha256": "fe45f8b9bddf2dca3f12c131624a17fc2c7228cc00bc57bf9d71986cd3c47434"
+  },
+  {
+    "path": "docs/MAC_HOST_TELEMETRY_V1_IMPLEMENTATION.md",
+    "bytes": 3979,
+    "sha256": "5b4c49b0097bf427da6b7f8e08088622f6856c8165dc5cde88ab71b0f9f8f546"
+  },
+  {
+    "path": "docs/OPENCLAW_STATE_INVENTORY_1_4_8.md",
+    "bytes": 2972,
+    "sha256": "82b2106c74ed22add6f8456257e0d3da5a4d4db4e6ae2b4e227bb2d2f7f26f06"
+  },
+  {
+    "path": "docs/OPERATION_SKULD_MAC_MINI_MIGRATION_RUNBOOK.md",
+    "bytes": 16003,
+    "sha256": "e241a6abac4bcb965d580d328cd57313fa713bc8d64152ff665c75700b7cae19"
+  },
+  {
+    "path": "docs/OPERATION_SKULD_SERVICE_INVENTORY.md",
+    "bytes": 7743,
+    "sha256": "d599b7025391c03f318f99bd2a028ea3e0654e66801c101fa5711cf880cf182e"
+  },
+  {
+    "path": "docs/PRIVACY_RUNTIME_CLASSIFICATION.md",
+    "bytes": 5434,
+    "sha256": "f1cac73dc56b017f8044c2a683431f5df199f5ed13283cba90cfbd0bfd2ba2db"
+  },
+  {
+    "path": "docs/PRIVATE_GIT_HISTORY_CUTOVER_RUNBOOK.md",
+    "bytes": 5090,
+    "sha256": "2d9a5cc7b467d7b238ed5c2b251d78c62df1c378da41915c2440b044a2b7678a"
+  },
+  {
+    "path": "docs/PROACTIVE_NOTIFICATION_PRODUCERS.md",
+    "bytes": 4019,
+    "sha256": "ddae78e52eb657909df0bfcc9961f2b537b1dc9e457bb3c33bedb758c72770aa"
+  },
+  {
+    "path": "docs/PRODUCTION_9ROUTER_POLICY_MIGRATION.md",
+    "bytes": 2443,
+    "sha256": "b9517848980d38f79cb3f8669dedd4f8312d0e23d88aedb86b9e9f19d3b0dc26"
+  },
+  {
+    "path": "docs/PRODUCTION_SAFE_GIT_HISTORY_CUTOVER_ACCEPTANCE.md",
+    "bytes": 8246,
+    "sha256": "ad0ef0bb7b52f33f4237ccefa8a7433d65a232f3282fd657b8fa3ceab97f8c82"
+  },
+  {
+    "path": "docs/PRODUCTION_SAFE_GIT_HISTORY_CUTOVER_PLAN.md",
+    "bytes": 7117,
+    "sha256": "21360755372de43a9d0a907a47f31335183d8bd4061d14613bc74af775bc3679"
+  },
+  {
+    "path": "docs/PROJECT_MAP.md",
+    "bytes": 10619,
+    "sha256": "72e41a2cfff0cac0e8495d7b3a96a6f2574f3a222d3923fc93e4660b2b20ab4e"
+  },
+  {
+    "path": "docs/PROJECT_STATE.md",
+    "bytes": 911,
+    "sha256": "35892a1ebd9238580913864ef3a159d260bf64fcdef41ee4e09dc65751183c8f"
+  },
+  {
+    "path": "docs/PUBLIC_VPS_PRIVACY_RELEASE_GATE.md",
+    "bytes": 2736,
+    "sha256": "7ece5db75325d09c17c2b4f8409a19272e3a7af70dc528111eb5360b490308c6"
+  },
+  {
+    "path": "docs/RELEASE_ENGINEERING.md",
+    "bytes": 8818,
+    "sha256": "23ca3e7689d92d88482a93f115443737b7ee2f0038b4de9bb65654c5fe336f78"
+  },
+  {
+    "path": "docs/STORAGE_RETENTION_POLICY.md",
+    "bytes": 2072,
+    "sha256": "11cbfeda9386a58a9bd0d93ebaf917dc3f2824794e721bd7af4aeb119ad8d446"
+  },
+  {
+    "path": "docs/VALIDATION_MATRIX.md",
+    "bytes": 4815,
+    "sha256": "fa925ec2cbed05154012575fede9f40223c989365bf0aae1633f68bf66973482"
+  },
+  {
+    "path": "docs/performance/methodology/P0.md",
+    "bytes": 11133,
+    "sha256": "60af25f59e2f92bd0197887684e3caedfd74bfba26a093d98c754a678935f39b"
+  },
+  {
+    "path": "docs/performance/reports/P0-initial-readiness.md",
+    "bytes": 22466,
+    "sha256": "da6a5fc2ef0ee156d0d2f83bd548f133c74039842a5c3b73fcbf4b00b94d16a1"
+  },
+  {
+    "path": "docs/performance/reports/P0-progress-handoff-2026-12-01.md",
+    "bytes": 6397,
+    "sha256": "c9191818da34572969e7247e64a4cf4c4dfd7e0f63ed330af45b54884aeed0fa"
+  },
+  {
+    "path": "docs/performance/reports/P0-service-model-inventory-2026-12-01.md",
+    "bytes": 8178,
+    "sha256": "3718011cf43757f90eda7dd1bad6498aebce9b3b60601128af8b374955cd48ad"
+  },
+  {
+    "path": "docs/performance/reports/lab-kurisu-no-reply-triage-2026-12-01.md",
+    "bytes": 2135,
+    "sha256": "1cc22c07b8009a37ec7b7abcf01be7874e0ab1922c10106e1aa1bfa1e0487796"
+  },
+  {
+    "path": "docs/reports/AMADEUS_TTS_PERFORMANCE_2026_09.md",
+    "bytes": 17298,
+    "sha256": "b3e917cc9e216b373ca8d4524f556f5fded5711d42943e205ef7a998519d981d"
+  },
+  {
+    "path": "docs/reports/IRODORI_TTS_EVALUATION_2026_12.md",
+    "bytes": 1614,
+    "sha256": "b3178e2b940c4a54d83ae39064224d31b17e43827df232b0a302fe63fbeac061"
+  },
+  {
+    "path": "docs/reports/OMNIVOICE_EVALUATION_2026_12.md",
+    "bytes": 1088,
+    "sha256": "2f2c7d37e4daa06c3a3162c1bbf2b78d33d0bb6b258be57a48c96dfd7217052c"
+  },
+  {
+    "path": "docs/research/pubg-intelligence/MASTER_PLAN.md",
+    "bytes": 14356,
+    "sha256": "10320175000381e2a53309c5eab19a2ba19751ad629e62e461705aaa79951cc4"
+  },
+  {
+    "path": "docs/research/pubg-intelligence/R1_EVALUATION.md",
+    "bytes": 6880,
+    "sha256": "a2b486edfcb83ed539a69438ca8339a6b0d6c0d1243284a3cecc476e8b342a2d"
+  },
+  {
+    "path": "docs/research/pubg-intelligence/R2_EVALUATION.md",
+    "bytes": 13987,
+    "sha256": "774bdc45f928e8d63793343935067222387aa003c73f8047a7e2f6f3fc5ae398"
+  },
+  {
+    "path": "docs/research/pubg-intelligence/R3_EVALUATION.md",
+    "bytes": 5420,
+    "sha256": "b24260bb52a9bb3bc608580fd301802394215a011fa225a2eb6684965ceb3df1"
+  },
+  {
+    "path": "docs/research/pubg-intelligence/R4_EVALUATION.md",
+    "bytes": 4646,
+    "sha256": "8d3f9499449297999f5558907f540c1d530fffc82a6b703b4e44a66248fb3536"
+  },
+  {
+    "path": "docs/research/pubg-intelligence/R5_EVALUATION.md",
+    "bytes": 8387,
+    "sha256": "30c6cbf6a19d1f240017484118150ec918548a49d91c79eee440319846ef4016"
+  },
+  {
+    "path": "docs/research/pubg-intelligence/RAW_TELEMETRY_ARCHIVE_EVALUATION.md",
+    "bytes": 7503,
+    "sha256": "6404629ee4cf57152599aa92cfa93f3789585e12869b0eccbd930b67d3ac4cc9"
+  },
+  {
+    "path": "docs/research/pubg-intelligence/STATUS.md",
+    "bytes": 18859,
+    "sha256": "e684aa03c6f28e0903731cb51100ccabae55832ed3dc10f3b136086f63e06ed6"
+  },
+  {
+    "path": "infra/9router/README.md",
+    "bytes": 5025,
+    "sha256": "acc067402a77287110bd676761eb1b84c0944089cbcb19f92da59a0fc78a21b6"
+  },
+  {
+    "path": "infra/changedetection/README.md",
+    "bytes": 565,
+    "sha256": "203ffb4b229105ee41aad3415b588a170f5aca7cd9f42d722f9a8fb40d4bf12d"
+  },
+  {
+    "path": "infra/cloudflare/README.md",
+    "bytes": 1530,
+    "sha256": "a68266580a25f101607a3bb3cf38a64b9b07bc9bf80467c65cb53b72329e4ad8"
+  },
+  {
+    "path": "infra/community/README.md",
+    "bytes": 5690,
+    "sha256": "0940caba6731f72e65d672d9489364d773fec228157ac6ad3779cc3359ebe3b0"
+  },
+  {
+    "path": "infra/docker/README.md",
+    "bytes": 791,
+    "sha256": "a08e80b4aa15c8822342a0343d5d9015edb6fc726d81b93496829e606eefdd95"
+  },
+  {
+    "path": "infra/docker/casaos/9router/README.md",
+    "bytes": 2715,
+    "sha256": "ea9d9e6716e3f272935273996c94f9b8b88f66c0f7e03aff63de7bdb3fcf46f5"
+  },
+  {
+    "path": "infra/docker/casaos/README.md",
+    "bytes": 604,
+    "sha256": "ddf3b134471557e20a51fe5b2d087d96a088088d8de57da9112dd3af04483674"
+  },
+  {
+    "path": "infra/docker/homelab/README.md",
+    "bytes": 1646,
+    "sha256": "fad91c763402a9e175c37973e989d81b080179183d6b7008ec0e9b260437229e"
+  },
+  {
+    "path": "infra/macos/README.md",
+    "bytes": 6645,
+    "sha256": "236affb8db4b3d30a9e9bd768e6b49b5d58a10f7cc462429c2c4f88fad92a69c"
+  },
+  {
+    "path": "infra/network-observatory/README.md",
+    "bytes": 6888,
+    "sha256": "5b4725ec42c155e584639bfb84511b7eacbdc7b648b7571129898e6e99dae7a3"
+  },
+  {
+    "path": "infra/network-observatory/docs/acceptance.md",
+    "bytes": 17018,
+    "sha256": "63cb0617c842d3c4e0be7859bdd22660e48f530e3a5bfe460e6a575028018b53"
+  },
+  {
+    "path": "infra/network-observatory/docs/architecture.md",
+    "bytes": 2023,
+    "sha256": "f81535658b3607b736f221edbc4695d3d73fc81502991450fd63ab148daa79ee"
+  },
+  {
+    "path": "infra/network-observatory/docs/deployment.md",
+    "bytes": 3188,
+    "sha256": "b2f08697a6807073fed2623208d807e45e6cde17a5e45ed62bed3b40d054c270"
+  },
+  {
+    "path": "infra/network-observatory/docs/security-privacy.md",
+    "bytes": 1598,
+    "sha256": "1b6af58ba9fe9c44943f46275ebdcbbd4b9378b4026ef5ddf0906961097ec8f7"
+  },
+  {
+    "path": "infra/network-observatory/docs/storage-retention.md",
+    "bytes": 1734,
+    "sha256": "adb378b757301e10152c754f86938093fb93354a62730bbf18d0e34e3fd3a82c"
+  },
+  {
+    "path": "infra/network-observatory/docs/troubleshooting.md",
+    "bytes": 7996,
+    "sha256": "e9749a9c5168fc191520e1e2b92bba57de8d3cb848b380fe910a7b0cb76577cc"
+  },
+  {
+    "path": "infra/network-observatory/host/README.md",
+    "bytes": 1997,
+    "sha256": "7524abfe258809b84c355972933ba8669d1540ffbc99e8e81effa45ceff6918f"
+  },
+  {
+    "path": "infra/network-observatory/openwrt/README.md",
+    "bytes": 6605,
+    "sha256": "de085d7917ceaaeddc92171d3ee6b8c7f6f7148b7df7edf75bd78f35a935d8a7"
+  },
+  {
+    "path": "infra/pubg-saas/BACKUP_RESTORE_REHEARSAL.md",
+    "bytes": 12692,
+    "sha256": "cd2c7b6fc7f67a6beeb7792f786160ddb07f682d976b232f2bdf4efa2e1fe3d5"
+  },
+  {
+    "path": "infra/pubg-saas/README.md",
+    "bytes": 13484,
+    "sha256": "68fd2e5f96df0b486a2997202a8c6dc3f96d64b1c30193917fc37f94353e4b81"
+  },
+  {
+    "path": "infra/vps/README.md",
+    "bytes": 25435,
+    "sha256": "3b700184ed2cdf4f9b3fc1bc1087ee1f248c01f01e2fc4ee17275bd4390c0a87"
+  },
+  {
+    "path": "infra/vps/derp/README.md",
+    "bytes": 3451,
+    "sha256": "b286784d1d91481d7f04a4ef13d27c569469e8b3456ab8d62a5570858c426a7a"
+  },
+  {
+    "path": "infra/vps/file-share/README.md",
+    "bytes": 1826,
+    "sha256": "0f2dd7fe251786439591455673537df8cf32777ca1753ba6c3f588af842aaa4e"
+  },
+  {
+    "path": "infra/vps/proxy/README.md",
+    "bytes": 9005,
+    "sha256": "e5b0980d912a513335c47c6667fddacc2cb05b6f01f05e8291b39f85d8cede10"
+  },
+  {
+    "path": "infra/vps/subscription/README.md",
+    "bytes": 21005,
+    "sha256": "0e749c2d784ea98045c1b1591dd8ee10824e6469bb09cdaf050432120b7a692b"
+  },
+  {
+    "path": "infra/vps/traffic-fuse/README.md",
+    "bytes": 3043,
+    "sha256": "7420867843a668985158d0aa9cf07af96f0048f11d39058ec102aebd87493019"
+  },
+  {
+    "path": "integrations/openclaw/README.md",
+    "bytes": 10464,
+    "sha256": "42e0d239ba3cc989de9f33bf764a747844cba408e52dcef905c4340c08089443"
+  },
+  {
+    "path": "integrations/openclaw/mayuri-workspace-seed/AGENTS.seed.md",
+    "bytes": 431,
+    "sha256": "57d2c89758f9548eeb0f09cf9150ef6d45741b6f0c7e9c457d4c404e83dc97b8"
+  },
+  {
+    "path": "integrations/openclaw/mayuri-workspace-seed/IDENTITY.seed.md",
+    "bytes": 369,
+    "sha256": "65fe2d29dc21b9d86a93ef11b3e9a0f5145fa250c108e87c6283ab50dcca49eb"
+  },
+  {
+    "path": "integrations/openclaw/mayuri-workspace-seed/README.md",
+    "bytes": 530,
+    "sha256": "b18ca490c31cd5f1b0b8919b0d318e1188e2b394a4eacaa3a791bae346aec42e"
+  },
+  {
+    "path": "integrations/openclaw/mayuri-workspace-seed/SOUL.seed.md",
+    "bytes": 2034,
+    "sha256": "6ce4e37f82510d7d4fc28da4ff864af415a12f79aa78325933459fd36a57b5a9"
+  },
+  {
+    "path": "integrations/openclaw/okabe-workspace-seed/AGENTS.seed.md",
+    "bytes": 736,
+    "sha256": "64132b8b2602b8782b93ce7e86302f2fb901327bcf0db63d1d93c7b565d1171b"
+  },
+  {
+    "path": "integrations/openclaw/okabe-workspace-seed/IDENTITY.seed.md",
+    "bytes": 110,
+    "sha256": "07bd6caa55e4125d22d9e57270a0718c82d95d5c03370e55ee033d9dbe4cd49b"
+  },
+  {
+    "path": "integrations/openclaw/okabe-workspace-seed/MEMORY.seed.md",
+    "bytes": 52,
+    "sha256": "a0e7865b81c5549c6590e70a2149fbfde9ea7169d66178357f9f97944e7eaf52"
+  },
+  {
+    "path": "integrations/openclaw/okabe-workspace-seed/README.md",
+    "bytes": 2174,
+    "sha256": "fc2351d7196badb4c117f09fded1fb730b83f11839794fa5c1c134a2be969c90"
+  },
+  {
+    "path": "integrations/openclaw/okabe-workspace-seed/SOUL.seed.md",
+    "bytes": 2531,
+    "sha256": "e8ec88f26596ddda67448e1114df57fd9bb57d942fa0a9e63f47cec17b6bf06b"
+  },
+  {
+    "path": "integrations/openclaw/okabe-workspace-seed/USER.seed.md",
+    "bytes": 230,
+    "sha256": "c7ed551699027184e05668aab8f5e10147b43797a26c6b54963273682cf2b1ee"
+  },
+  {
+    "path": "integrations/openclaw/workspace-seed/AGENTS.seed.md",
+    "bytes": 3980,
+    "sha256": "1b567986620b71e8429301eb88970a35ecc610eefa07c7b033b637a40f513fd6"
+  },
+  {
+    "path": "integrations/openclaw/workspace-seed/IDENTITY.seed.md",
+    "bytes": 197,
+    "sha256": "802aabc7720fdae921a7e67617b0852c1621eae1bd88057b7b1b20d8997851f4"
+  },
+  {
+    "path": "integrations/openclaw/workspace-seed/MEMORY.seed.md",
+    "bytes": 5157,
+    "sha256": "9a31ea1e0762065463066600aec74ea56502a95101e488338b29cfc8085bfbd8"
+  },
+  {
+    "path": "integrations/openclaw/workspace-seed/README.md",
+    "bytes": 687,
+    "sha256": "4bb1014930c2d65dc14a901b6b73f21b248275c29c9d3eebe495863affa9570a"
+  },
+  {
+    "path": "integrations/openclaw/workspace-seed/SOUL.seed.md",
+    "bytes": 17586,
+    "sha256": "03206c311d51c817400a8815f938d50ac2e31706afc281179a4bc4d9a9a780d0"
+  },
+  {
+    "path": "integrations/openclaw/workspace-seed/USER.seed.md",
+    "bytes": 280,
+    "sha256": "895da50f7fcb727f43ff08b23984daa07ee9cd08c6f9b9f5e16443669f07dab8"
+  },
+  {
+    "path": "plugins/amadeus/README.md",
+    "bytes": 8070,
+    "sha256": "e1f406a98ac7f7e23aac39dd86bdd69662ba2ac6291386d4c2b1344bffab7392"
+  },
+  {
+    "path": "plugins/amadeus/skills/amadeus/SKILL.md",
+    "bytes": 973,
+    "sha256": "b248c6a95bcebd755d66fffa715fed1ae5cb596ea9ff9117d91029f345c9ebc5"
+  },
+  {
+    "path": "plugins/amadeus/skills/homelab/SKILL.md",
+    "bytes": 742,
+    "sha256": "ef4ae364acbc3be93b471e88bbf7555d709f42d3948ebc74dba05f469ee3d44e"
+  },
+  {
+    "path": "plugins/amadeus/skills/identity/SKILL.md",
+    "bytes": 6668,
+    "sha256": "c6dac0ed90a93e541785153dfad78fdf934d7152b8e3056407eac20269874dc4"
+  },
+  {
+    "path": "plugins/amadeus/skills/image-generation/SKILL.md",
+    "bytes": 3885,
+    "sha256": "0bfc2afc4bc4aca2da9017fcd0e635cec663a92396a9ab2dc008868c90ab9048"
+  },
+  {
+    "path": "plugins/amadeus/skills/image-upscale/SKILL.md",
+    "bytes": 1544,
+    "sha256": "a1b26c8fe744cf148c04740ffceeed2049910eca8d0f82f64ea83514bac48277"
+  },
+  {
+    "path": "plugins/amadeus/skills/kook/SKILL.md",
+    "bytes": 338,
+    "sha256": "134370b0d5d4f07e5724750eb1db5324fb2592f4585effd844613bed2cac1a76"
+  },
+  {
+    "path": "plugins/amadeus/skills/luckin/SKILL.md",
+    "bytes": 2839,
+    "sha256": "0b65d33fb05ad243f4d1aa5551730ee2b64e4442401d95e83005cbfed342f730"
+  },
+  {
+    "path": "plugins/amadeus/skills/macos-host/SKILL.md",
+    "bytes": 2579,
+    "sha256": "9c26def4cd6dfdc66b8963a784ae1a89c9df311bda4659152b4d04bb462ba3f0"
+  },
+  {
+    "path": "plugins/amadeus/skills/market/SKILL.md",
+    "bytes": 1613,
+    "sha256": "4c0b7acded024b15138770fa0070299edcc329683d69384365e813ece6423ad5"
+  },
+  {
+    "path": "plugins/amadeus/skills/media-organizer/SKILL.md",
+    "bytes": 590,
+    "sha256": "54f53b3d7a495c4f161b7da12308b55f3f991544f4e7fbd29f4408730bb99e2d"
+  },
+  {
+    "path": "plugins/amadeus/skills/my-coffee/CHANGELOG.md",
+    "bytes": 2575,
+    "sha256": "c8ff857b7d894e1718104471d45f35765a09188606bc77498dd5dd88cc2ae7bb"
+  },
+  {
+    "path": "plugins/amadeus/skills/my-coffee/SKILL.md",
+    "bytes": 19174,
+    "sha256": "d14caab6889e59a16332c4eaa26c88b5b84a80dc6ca2e7f5dfcd29bad9f8b30d"
+  },
+  {
+    "path": "plugins/amadeus/skills/nas/SKILL.md",
+    "bytes": 359,
+    "sha256": "c55c348f58a286f884b1fd3994639bdbc41d202b20972fe18086f058c727dda7"
+  },
+  {
+    "path": "plugins/amadeus/skills/owner-notification/SKILL.md",
+    "bytes": 761,
+    "sha256": "7d971c610ffea395bce4744c65f1139c33df2045cdefa2427043f3daca7ea9af"
+  },
+  {
+    "path": "plugins/amadeus/skills/product-radar/SKILL.md",
+    "bytes": 495,
+    "sha256": "944fba234e2c74da4ca00d97c7b0ff5de89b330c42f5cfaed21f02e00dbcc537"
+  },
+  {
+    "path": "plugins/amadeus/skills/steam/SKILL.md",
+    "bytes": 13912,
+    "sha256": "6c4f97a1d523598a866de20c8b994e01d1aa9465e2bb25aa719237da894a2165"
+  },
+  {
+    "path": "plugins/amadeus/skills/voice-reply-mayuri/SKILL.md",
+    "bytes": 3247,
+    "sha256": "46da9c92c7e5d2e9c5b336a66be99aae52ea5e44ba0792356946b6dd93575852"
+  },
+  {
+    "path": "plugins/amadeus/skills/voice-reply-okabe/SKILL.md",
+    "bytes": 3567,
+    "sha256": "3a4a799885c072634523eb19285e6c167b9692d96884020e002202a54946b3ed"
+  },
+  {
+    "path": "plugins/amadeus/skills/voice-reply/SKILL.md",
+    "bytes": 7078,
+    "sha256": "ba96263489e0fc9b503d52ccb53060de216877b8c9cdd35e3b4e218f1b62f585"
+  },
+  {
+    "path": "plugins/amadeus/skills/vps/SKILL.md",
+    "bytes": 9882,
+    "sha256": "69daa5a0e0f572ada756c70e568bc8ba259e49cc0e2915e92b0e2d1223a8a502"
+  },
+  {
+    "path": "plugins/amadeus/skills/web-image/SKILL.md",
+    "bytes": 1521,
+    "sha256": "dc897e57512e8d0516a8d2a8e2ca856ef6d9a87e1feebd1bb28ac857513b57e2"
+  },
+  {
+    "path": "plugins/pubg/README.md",
+    "bytes": 6233,
+    "sha256": "0045dd97aaf6b644ac2c18b5763ac0d574ebc5f60eacfa5e67daaa89ad4737b1"
+  },
+  {
+    "path": "plugins/pubg/skills/pubg/SKILL.md",
+    "bytes": 15343,
+    "sha256": "10942ff46f4479077819e8d098e55cff47b3e2caaa962f01e7809af4d7fee62f"
+  },
+  {
+    "path": "skills/add-whatsapp-agent/SKILL.md",
+    "bytes": 5726,
+    "sha256": "02085a6dade2a5b7b9768cb00d740c97160f5e4bf5ce04877385cb5b8971cd75"
+  },
+  {
+    "path": "skills/agent-checkpoint/SKILL.md",
+    "bytes": 945,
+    "sha256": "26da648db37cb0ee9e502211c93563499aa9e476f7b1b5b31dc2bd161efd20ff"
+  },
+  {
+    "path": "skills/developer-workflow/SKILL.md",
+    "bytes": 1838,
+    "sha256": "d6b89d241f35a5415b479c87942d07038abcc42bb8be23cd2c1d70b6ac99f018"
+  },
+  {
+    "path": "skills/release-and-migration/SKILL.md",
+    "bytes": 909,
+    "sha256": "2a78ab3475096e09469564c8f3eeeec225d2300c8a6d7290df4e063e4281ed73"
+  }
+]

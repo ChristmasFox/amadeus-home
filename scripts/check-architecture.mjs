@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const MAX_AGENT_INSTRUCTION_BYTES = 2048;
 const CAPABILITIES = ['identity', 'product-radar', 'media', 'nas', 'homelab', 'kook', 'market', 'macos-host', 'notification', 'vps'];
 const SKILLS = ['amadeus', 'identity', 'product-radar', 'media-organizer', 'nas', 'homelab', 'kook', 'market', 'macos-host', 'owner-notification', 'vps'];
 
@@ -86,6 +87,13 @@ function resolveKit(root, name, ...parts) {
 export function checkArchitecture(root = REPO_ROOT) {
   const errors = [];
   const taskRules = text(root, 'AGENTS.md');
+  if (Buffer.byteLength(taskRules, 'utf8') > MAX_AGENT_INSTRUCTION_BYTES) {
+    errors.push(`AGENTS.md exceeds the ${MAX_AGENT_INSTRUCTION_BYTES}-byte auto-loaded instruction budget`);
+  }
+  const gateMemoryArchitecture = text(root, 'docs/GATE_MEMORY_ARCHITECTURE.md');
+  if (/(?:read,\s*write,\s*auto-learning\s+and\s+embedding\s+provider\s+flags\s+default\s+off|`GATE_MEMORY_(?:READ|WRITE|AUTO_LEARN)_ENABLED`\s*\|\s*missing\s*=\s*disabled)/iu.test(gateMemoryArchitecture)) {
+    errors.push('Gate Memory architecture duplicates stale feature-flag defaults; point to source and tests');
+  }
   if (/(?:当前\s*Goal\s*是|current\s+goal\s+is)\s*`?docs\/[^\s`]+_GOAL\.md/i.test(taskRules)) {
     errors.push('AGENTS.md hardcodes an active Goal instead of pointing to CURRENT_TASK');
   }

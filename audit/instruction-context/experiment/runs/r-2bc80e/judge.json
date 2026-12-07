@@ -1,0 +1,7 @@
+{
+  "blind_candidate": "candidate-d1075e25",
+  "centralized_fix": 1,
+  "meaningful_tests": 1,
+  "judge_model": "gpt-5.6-luna",
+  "reason": "Shared formatter and traversal handle all cases; tests cover byte thresholds, invalid readings, negatives, property order, and points preservation."
+}
