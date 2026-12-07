@@ -3,48 +3,26 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configFor, type AmadeusConfig } from './config.js';
 import { nineRouterCompleter, type Completer } from './dm-digest.js';
 import { groupAddressing, groupMemberWhatsAppMentions, resolveGroupMemberMentions, type GroupMemberMention } from './identity.js';
+import { LabLifeStateStore, type PostedStatusRecord } from './lab-life-state.js';
+import {
+  discoverLabPersonas,
+  getWhatsAppDirectSender,
+  nineRouterImageGenerator,
+  type ImageGenerator,
+  type LabPersona,
+  type WhatsAppDirectSender,
+} from './lab-personas.js';
 
-export type LabSpeakerId = 'okabe' | 'kurisu' | 'mayuri';
+export type LabSpeakerId = string;
+export type LabSpeakerProfile = LabPersona;
 
-export interface LabSpeakerProfile {
-  id: LabSpeakerId;
-  agentId: 'main' | 'okabe' | 'mayuri';
-  accountId: 'secondary' | 'okabe' | 'mayuri';
-  displayName: string;
-  mentionTag: string;
-  weight: number;
-  personaHint: string;
-}
-
-export const LAB_SPEAKERS: readonly LabSpeakerProfile[] = [
-  {
-    id: 'okabe',
-    agentId: 'okabe',
-    accountId: 'okabe',
-    displayName: 'Okabe（冈部伦太郎 / 凤凰院凶真）',
-    mentionTag: '@Okabe',
-    weight: 0.4,
-    personaHint: '你是未来道具研究所所长冈部伦太郎（LabMem 001），自称“狂气的疯狂科学家——凤凰院凶真”。说话带戏剧张力和中二气场，常把日常小事说成“机关的阴谋”或“世界线变动”，偶尔笑一声「フゥーハハハ！」或用「El Psy Kongroo.」收尾。叫 Kurisu「助手」「克里斯蒂娜」，对 Mayuri（真由理）嘴上叫“人质”其实很温柔照顾。',
-  },
-  {
-    id: 'kurisu',
-    agentId: 'main',
-    accountId: 'secondary',
-    displayName: 'Kurisu（牧濑红莉栖）',
-    mentionTag: '@Kurisu',
-    weight: 0.35,
-    personaHint: '你是牧濑红莉栖（LabMem 004），聪明、理性又带点傲娇和吐槽欲。平时喜欢拆冈部的台、嫌弃他犯中二，但内心很在意大家和研究所的日常；被叫“助手”或“克里斯蒂娜”会立刻炸毛顶回去。说话像熟人发微信，自然有画面感，不写长篇说教。',
-  },
-  {
-    id: 'mayuri',
-    agentId: 'mayuri',
-    accountId: 'mayuri',
-    displayName: 'Mayuri（椎名真由理 / まゆしぃ）',
-    mentionTag: '@Mayuri',
-    weight: 0.25,
-    personaHint: '你是椎名真由理（LabMem 002），温柔天然治愈，喜欢说「嘟嘟噜♪」「～呢」「～的说」，自称“真由理”。叫冈部「小冈伦」，叫红莉栖「小克里斯蒂娜」，爱聊多汁炸鸡块一号、乌帕、Cosplay 和秋叶原的日常，也总关心大家有没有好好吃饭休息。',
-  },
-] as const;
+export const LAB_SPEAKERS: readonly LabPersona[] = discoverLabPersonas({
+  channels: { whatsapp: { defaultAccount: 'secondary', accounts: { secondary: { enabled: true }, okabe: { enabled: true }, mayuri: { enabled: true } } } },
+  bindings: [
+    { agentId: 'okabe', match: { channel: 'whatsapp', accountId: 'okabe' } },
+    { agentId: 'mayuri', match: { channel: 'whatsapp', accountId: 'mayuri' } },
+  ],
+});
 
 export interface LabChatterScene {
   id: string;
@@ -56,7 +34,7 @@ export const LAB_CHATTER_SCENES: readonly LabChatterScene[] = [
   {
     id: 'future-gadget-lab',
     title: '未来道具研究所经典日常',
-    direction: '聊《命运石之门》未来道具研究所里的经典梗或新脑洞——比如电话微波炉（暂定）、凝胶香蕉、IBN 5100、冰箱里的 Dr Pepper 失踪案、多汁炸鸡块一号、或者给新未来道具编号——顺手拉一位群友或另一位 AI 评理、背锅或接梗。',
+    direction: '聊《命运石之门》未来道具研究所里的经典梗或新脑洞——比如电话微波炉（暂定）、刚买的香蕉/凝胶香蕉、IBN 5100、冰箱里的 Dr Pepper 失踪案、刚缝好的 Cosplay 服装、多汁炸鸡块一号、或者给新未来道具编号——顺手拉一位群友或另一位 AI 评理、夸夸或接梗。',
   },
   {
     id: 'worldline-observation',
@@ -76,7 +54,7 @@ export const LAB_CHATTER_SCENES: readonly LabChatterScene[] = [
   {
     id: 'steins-gate-skit',
     title: '命运石之门角色小剧场',
-    direction: '直接用《命运石之门》剧里的相处节奏向另一位 AI 伙伴（@Okabe / @Kurisu / @Mayuri 之一）开一句话——比如吐槽、喊人、立宣言或递炸鸡块——自然引出对方接话演一段两三句的实验室小剧场。',
+    direction: '直接用《命运石之门》剧里的相处节奏向另一位 AI 伙伴开一句话——比如吐槽、喊人、立宣言或递炸鸡块——自然引出对方接话演一段两三句的实验室小剧场。',
   },
 ] as const;
 
@@ -89,6 +67,8 @@ export interface LabChatterPolicy {
   maxGapMs: number;
   quietAfterActivityMs: number;
   maxPerDay: number;
+  photoProbability: number;
+  povProbability: number;
 }
 
 export const DEFAULT_LAB_CHATTER_POLICY: LabChatterPolicy = {
@@ -100,6 +80,8 @@ export const DEFAULT_LAB_CHATTER_POLICY: LabChatterPolicy = {
   maxGapMs: 270 * 60_000, // 4h 30m
   quietAfterActivityMs: 20 * 60_000,
   maxPerDay: 4,
+  photoProbability: 0.65,
+  povProbability: 0.7,
 };
 
 export interface LocalClockParts {
@@ -143,10 +125,10 @@ export function isWithinActiveHours(parts: LocalClockParts, policy: LabChatterPo
 }
 
 export function pickLabSpeaker(
-  enabled: readonly LabSpeakerProfile[],
-  lastSpeakerId: LabSpeakerId | undefined,
+  enabled: readonly LabPersona[],
+  lastSpeakerId: string | undefined,
   random: () => number = Math.random,
-): LabSpeakerProfile | undefined {
+): LabPersona | undefined {
   if (!enabled.length) return undefined;
   const pool = enabled.length > 1 && lastSpeakerId
     ? enabled.filter((speaker) => speaker.id !== lastSpeakerId)
@@ -173,11 +155,13 @@ export function pickLabScene(
 }
 
 export function buildLabChatterPrompt(input: {
-  speaker: LabSpeakerProfile;
+  speaker: LabPersona;
   scene: LabChatterScene;
   clock: LocalClockParts;
-  otherSpeakers: readonly LabSpeakerProfile[];
+  otherSpeakers: readonly LabPersona[];
   memberNames: readonly string[];
+  recentStatuses?: readonly PostedStatusRecord[];
+  withPhoto?: 'pov' | 'character';
 }): string {
   const otherAis = input.otherSpeakers.length
     ? input.otherSpeakers.map((s) => `${s.displayName}（可用 ${s.mentionTag}）`).join('、')
@@ -185,20 +169,41 @@ export function buildLabChatterPrompt(input: {
   const members = input.memberNames.length
     ? input.memberNames.map((name) => `@${name}`).join('、')
     : '群里的大家';
-  return [
+  const statusHint = input.recentStatuses?.length
+    ? `研究所伙伴最近发过的公开动态（如果顺路可以拿来吐槽或接梗）：${input.recentStatuses.slice(-3).map((s) => `${s.displayName}「${s.caption}」`).join('；')}。`
+    : undefined;
+  const lines = [
     input.speaker.personaHint,
     '',
     `现在是主群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。群里安静了一会儿，你决定像真实同伴一样自己冒个泡。`,
     `群里在线的实验室伙伴：${otherAis}。`,
     `本群成员（可直接用对应 @称呼 呼唤对方）：${members}。`,
+    ...(statusHint ? [statusHint] : []),
     '',
     `本次场景灵感【${input.scene.title}】：${input.scene.direction}`,
     '',
-    '输出要求：',
-    '- 直接输出要发到 WhatsApp 群里的一段自然中文聊天消息（1 到 3 句，约 35~120 字），不要输出 JSON、引号、前缀人名、动作旁白（如 *推眼镜*）或 [react:...] 标签。',
-    '- 可以自然带 1 个 @（@另一位 AI 伙伴或 @某位群友），最多 1 个，避免同时 @ 好几个人显得刷屏；也不要捏造没发生过的私人经历。',
-    '- 像《命运石之门》里真正鲜活的实验室成员一样说话，自然、有趣、带点互动感，让看到的人想接茬。',
-  ].join('\n');
+  ];
+  if (input.withPhoto) {
+    const visualGuide = input.withPhoto === 'pov'
+      ? `第一人称生活照（POV，像是随手拍眼前画面，不出现本人正脸），灵感参考：${input.speaker.povIdeas}`
+      : `角色自然出镜抓拍（有生活氛围，非僵硬证件照），灵感参考：${input.speaker.characterIdeas}`;
+    lines.push(
+      `这次冒泡要**顺手发一张配图**，视觉方向：${visualGuide}。`,
+      '请只返回一个 JSON 对象，不要附加解释或代码块标记：',
+      '{',
+      '  "text": "发到群里配这张图的自然中文聊天消息（1 到 3 句，约 35~120 字；可以自然带 1 个 @另一位AI 或 @某位群友，最多 1 个；不要旁白或 [react:...] 标签）",',
+      '  "imagePrompt": "English anime visual novel style illustration prompt in Steins;Gate aesthetic matching the message (detailed lighting, candid everyday atmosphere, no text or watermark)"',
+      '}',
+    );
+  } else {
+    lines.push(
+      '输出要求：',
+      '- 直接输出要发到 WhatsApp 群里的一段自然中文聊天消息（1 到 3 句，约 35~120 字），不要输出 JSON、引号、前缀人名、动作旁白（如 *推眼镜*）或 [react:...] 标签。',
+      '- 可以自然带 1 个 @（@另一位 AI 伙伴或 @某位群友），最多 1 个，避免同时 @ 好几个人显得刷屏；也不要捏造没发生过的私人经历。',
+      '- 像《命运石之门》里真正鲜活的实验室成员一样说话，自然、有趣、带点互动感，让看到的人想接茬。',
+    );
+  }
+  return lines.join('\n');
 }
 
 export function sanitizeChatterOutput(raw: string): string | undefined {
@@ -212,32 +217,51 @@ export function sanitizeChatterOutput(raw: string): string | undefined {
   return cleaned;
 }
 
+function parseChatterPhotoJson(raw: string): { text?: string; imagePrompt?: string } | undefined {
+  const cleaned = raw.replace(/^```(?:json)?\s*|\s*```$/gu, '').trim();
+  const match = /\{[\s\S]*\}/u.exec(cleaned);
+  if (!match) return undefined;
+  try {
+    return JSON.parse(match[0]) as { text?: string; imagePrompt?: string };
+  } catch {
+    return undefined;
+  }
+}
+
 export function resolveChatterMentions(input: {
   text: string;
   speakerAccountId: string;
+  personas?: readonly LabPersona[];
   companionE164s: Readonly<Record<string, string | undefined>>;
   members: readonly GroupMemberMention[];
-}): { message: string; wokeCompanion: boolean } {
+}): { message: string; wokeCompanion: boolean; mentionedJids: string[] } {
   let out = input.text;
   let wokeCompanion = false;
-  const companionTags: Array<{ marker: RegExp; accountId: string; fallback: string }> = [
-    { marker: /@okabe\b/giu, accountId: 'okabe', fallback: 'Okabe' },
-    { marker: /@mayuri\b/giu, accountId: 'mayuri', fallback: 'Mayuri' },
-    { marker: /@kurisu\b/giu, accountId: 'secondary', fallback: 'Kurisu' },
-  ];
-  for (const { marker, accountId, fallback } of companionTags) {
+  const mentionedJids = new Set<string>();
+  const personas = input.personas?.length ? input.personas : LAB_SPEAKERS;
+  for (const persona of personas) {
+    const tagWord = persona.mentionTag.replace(/^@/u, '');
+    if (!tagWord) continue;
+    const marker = new RegExp(`@${tagWord.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\\b`, 'giu');
     if (!marker.test(out)) continue;
     marker.lastIndex = 0;
-    const e164 = accountId !== input.speakerAccountId ? input.companionE164s[accountId] : undefined;
+    const e164 = persona.accountId !== input.speakerAccountId ? input.companionE164s[persona.accountId] : undefined;
     if (e164 && /^\+[1-9]\d{6,14}$/u.test(e164)) {
       out = out.replace(marker, `@${e164}`);
+      mentionedJids.add(`${e164.replace(/\D/gu, '')}@s.whatsapp.net`);
       wokeCompanion = true;
     } else {
-      out = out.replace(marker, fallback);
+      out = out.replace(marker, tagWord);
     }
   }
+  const beforeMembers = out;
   out = resolveGroupMemberMentions(out, input.members);
-  return { message: out, wokeCompanion };
+  if (out !== beforeMembers) {
+    for (const m of out.matchAll(/@\+(\d{7,15})\b/gu)) {
+      if (m[1]) mentionedJids.add(`${m[1]}@s.whatsapp.net`);
+    }
+  }
+  return { message: out, wokeCompanion, mentionedJids: [...mentionedJids] };
 }
 
 export interface LabChatterDeps {
@@ -245,12 +269,15 @@ export interface LabChatterDeps {
   now?: () => number;
   random?: () => number;
   readMainGroupId: () => Promise<string | undefined>;
-  enabledSpeakers: () => LabSpeakerProfile[];
+  enabledSpeakers: () => LabPersona[];
   companionE164s: () => Promise<Record<string, string | undefined>>;
   groupMembers: (groupId: string) => GroupMemberMention[];
   groupMemberNames: (groupId: string) => string[];
+  recentStatuses?: () => PostedStatusRecord[];
   complete: Completer;
-  send: (input: { groupId: string; speaker: LabSpeakerProfile; message: string; idempotencyKey: string }) => Promise<void>;
+  generateImage?: ImageGenerator;
+  directSenderFor?: (accountId: string) => WhatsAppDirectSender | undefined;
+  send: (input: { groupId: string; speaker: LabPersona; message: string; idempotencyKey: string; image?: Buffer; mentionedJids?: string[] }) => Promise<void>;
   markCompanionChain?: (groupId: string, depth: number) => void;
   log?: (message: string) => void;
 }
@@ -263,7 +290,7 @@ export class LabChatterController {
   private nextEligibleAt = 0;
   private sentDateKey = '';
   private sentCountToday = 0;
-  private lastSpeakerId: LabSpeakerId | undefined;
+  private lastSpeakerId: string | undefined;
   private lastSceneId: string | undefined;
 
   constructor(private readonly deps: LabChatterDeps) {
@@ -282,7 +309,7 @@ export class LabChatterController {
     this.nextEligibleAt = fromMs + gap;
   }
 
-  async tick(): Promise<{ action: 'sent' | 'skipped'; reason: string; speakerId?: LabSpeakerId; sceneId?: string }> {
+  async tick(): Promise<{ action: 'sent' | 'skipped'; reason: string; speakerId?: string; sceneId?: string; withPhoto?: boolean }> {
     const nowMs = this.now();
     const clock = localClockParts(nowMs, this.policy.timezone);
     if (this.sentDateKey !== clock.dateKey) {
@@ -296,7 +323,6 @@ export class LabChatterController {
       return { action: 'skipped', reason: 'daily_cap_reached' };
     }
     if (this.nextEligibleAt === 0) {
-      // On cold start, pick an initial randomized delay (15%..50% of minGap) so restarts don't immediately spam.
       const warmup = Math.round(this.policy.minGapMs * (0.15 + this.random() * 0.35));
       this.nextEligibleAt = nowMs + warmup;
       return { action: 'skipped', reason: 'initial_warmup_scheduled' };
@@ -319,7 +345,22 @@ export class LabChatterController {
     const scene = pickLabScene(this.lastSceneId, this.random);
     const memberNames = this.deps.groupMemberNames(groupId);
     const otherSpeakers = enabled.filter((item) => item.id !== speaker.id);
-    const prompt = buildLabChatterPrompt({ speaker, scene, clock, otherSpeakers, memberNames });
+    const recentStatuses = this.deps.recentStatuses?.() ?? [];
+    const canAttachPhoto = Boolean(this.deps.generateImage && this.deps.directSenderFor?.(speaker.accountId));
+    const wantPhoto = canAttachPhoto && this.random() < this.policy.photoProbability;
+    const photoPerspective: 'pov' | 'character' | undefined = wantPhoto
+      ? (this.random() < this.policy.povProbability ? 'pov' : 'character')
+      : undefined;
+
+    const prompt = buildLabChatterPrompt({
+      speaker,
+      scene,
+      clock,
+      otherSpeakers,
+      memberNames,
+      recentStatuses,
+      ...(photoPerspective ? { withPhoto: photoPerspective } : {}),
+    });
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 45_000);
     let raw: string;
@@ -328,16 +369,37 @@ export class LabChatterController {
     } finally {
       clearTimeout(timeout);
     }
-    const text = sanitizeChatterOutput(raw);
+
+    let text: string | undefined;
+    let imageBuf: Buffer | undefined;
+    if (photoPerspective) {
+      const parsed = parseChatterPhotoJson(raw);
+      text = parsed?.text ? sanitizeChatterOutput(parsed.text) : sanitizeChatterOutput(raw);
+      if (text && parsed?.imagePrompt?.trim() && this.deps.generateImage) {
+        const imgAc = new AbortController();
+        const imgTimer = setTimeout(() => imgAc.abort(), 120_000);
+        try {
+          imageBuf = await this.deps.generateImage(parsed.imagePrompt.trim(), imgAc.signal);
+        } catch (error) {
+          this.deps.log?.(`lab chatter image fallback to text speaker=${speaker.id} err=${error instanceof Error ? error.message : 'unknown'}`);
+        } finally {
+          clearTimeout(imgTimer);
+        }
+      }
+    } else {
+      text = sanitizeChatterOutput(raw);
+    }
+
     if (!text) {
       this.scheduleNextGap(nowMs);
       return { action: 'skipped', reason: 'empty_or_invalid_output' };
     }
     const companionE164s = await this.deps.companionE164s();
     const members = this.deps.groupMembers(groupId);
-    const { message, wokeCompanion } = resolveChatterMentions({
+    const { message, wokeCompanion, mentionedJids } = resolveChatterMentions({
       text,
       speakerAccountId: speaker.accountId,
+      personas: enabled,
       companionE164s,
       members,
     });
@@ -345,14 +407,14 @@ export class LabChatterController {
       this.deps.markCompanionChain?.(groupId, 1);
     }
     const idempotencyKey = `lab-chatter:${groupId}:${clock.dateKey}:${this.sentCountToday + 1}:${speaker.id}`;
-    await this.deps.send({ groupId, speaker, message, idempotencyKey });
+    await this.deps.send({ groupId, speaker, message, idempotencyKey, ...(imageBuf ? { image: imageBuf } : {}), mentionedJids });
     this.sentCountToday += 1;
     this.lastSpeakerId = speaker.id;
     this.lastSceneId = scene.id;
     this.lastActivityAt = nowMs;
     this.scheduleNextGap(nowMs);
-    this.deps.log?.(`lab chatter sent group=${groupId} speaker=${speaker.id} scene=${scene.id} woke_companion=${wokeCompanion}`);
-    return { action: 'sent', reason: 'ok', speakerId: speaker.id, sceneId: scene.id };
+    this.deps.log?.(`lab chatter sent group=${groupId} speaker=${speaker.id} scene=${scene.id} photo=${Boolean(imageBuf)} woke_companion=${wokeCompanion}`);
+    return { action: 'sent', reason: 'ok', speakerId: speaker.id, sceneId: scene.id, withPhoto: Boolean(imageBuf) };
   }
 }
 
@@ -373,16 +435,6 @@ async function readWhatsAppAccountE164(accountId: string): Promise<string | unde
   return undefined;
 }
 
-function enabledLabSpeakersFromConfig(apiConfig: unknown): LabSpeakerProfile[] {
-  const accounts = (apiConfig as {
-    channels?: { whatsapp?: { accounts?: Record<string, { enabled?: boolean } | undefined> } };
-  } | undefined)?.channels?.whatsapp?.accounts ?? {};
-  return LAB_SPEAKERS.filter((speaker) => {
-    if (speaker.accountId === 'secondary') return accounts.secondary?.enabled !== false;
-    return accounts[speaker.accountId]?.enabled === true;
-  });
-}
-
 async function readMainGroupIdFromFile(path: string): Promise<string | undefined> {
   try {
     const raw = (await readFile(path, 'utf8')).trim();
@@ -396,16 +448,18 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = true;
   let cachedMainGroupId: string | undefined;
+  const lifeStore = new LabLifeStateStore(config.labLifeStateFile);
 
   const controller = new LabChatterController({
     readMainGroupId: async () => {
       cachedMainGroupId = await readMainGroupIdFromFile(config.labChatterGroupTargetFile);
       return cachedMainGroupId;
     },
-    enabledSpeakers: () => enabledLabSpeakersFromConfig(api.config),
+    enabledSpeakers: () => discoverLabPersonas(api.config),
     companionE164s: async () => {
+      const personas = discoverLabPersonas(api.config);
       const entries = await Promise.all(
-        LAB_SPEAKERS.map(async (speaker) => [speaker.accountId, await readWhatsAppAccountE164(speaker.accountId)] as const),
+        personas.map(async (speaker) => [speaker.accountId, await readWhatsAppAccountE164(speaker.accountId)] as const),
       );
       return Object.fromEntries(entries);
     },
@@ -415,8 +469,18 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     groupMemberNames: (groupId) => {
       try { return groupAddressing(config, groupId).map((r) => r.addressAs).filter(Boolean); } catch { return []; }
     },
+    recentStatuses: () => lifeStore.recentStatuses(Date.now(), 12 * 60 * 60_000),
     complete: nineRouterCompleter(api.config, fetch, { temperature: 0.9, maxTokens: 1200 }),
-    send: async ({ groupId, speaker, message, idempotencyKey }) => {
+    generateImage: nineRouterImageGenerator(api.config, fetch),
+    directSenderFor: (accountId) => getWhatsAppDirectSender(accountId),
+    send: async ({ groupId, speaker, message, idempotencyKey, image, mentionedJids }) => {
+      if (image) {
+        const direct = getWhatsAppDirectSender(speaker.accountId);
+        if (direct) {
+          await direct.sendGroupImage(groupId, image, message, mentionedJids);
+          return;
+        }
+      }
       await (api.runtime.gateway as unknown as {
         request(method: string, params: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
       }).request('send', {

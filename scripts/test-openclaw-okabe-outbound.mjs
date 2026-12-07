@@ -39,10 +39,11 @@ assert.equal(make({ ...base, route: { agentId: 'okabe', accountId: 'okabe' } }, 
 assert.equal(make({ ...base, transport: { conversationKind: 'direct', chatJid: 'human@s.whatsapp.net', senderJid: 'sender' } }, human)('@Okabe'), '@Okabe');
 assert.equal(make(base, human, { okabe: {} })('@Okabe'), 'Okabe');
 assert.equal(make(base, human)('Okarin 和 Okabe'), 'Okarin 和 Okabe');
-// Bot-to-bot chain allows a full 3-member skit (Kurisu -> @Okabe -> @Mayuri) then stops until a human speaks again.
+// Bot-to-bot chain allows up to 3 consecutive companion wakeups then stops until a human speaks again.
 const sharedChain = new Map();
 assert.equal(make(base, human, peers, sharedChain)('别让 @Okabe 听到'), '别让 @+15550100001 听到');
 assert.equal(make({ ...base, route: { agentId: 'okabe', accountId: 'okabe' } }, peers.secondary, peers, sharedChain)('@Mayuri 快拿炸鸡来'), '@+15550100003 快拿炸鸡来');
-assert.equal(make({ ...base, route: { agentId: 'mayuri', accountId: 'mayuri' } }, peers.okabe, peers, sharedChain)('@Kurisu 你看'), 'Kurisu 你看');
+assert.equal(make({ ...base, route: { agentId: 'mayuri', accountId: 'mayuri' } }, peers.okabe, peers, sharedChain)('@Kurisu 一起吃呀'), '@+15550100000 一起吃呀');
+assert.equal(make(base, peers.mayuri, peers, sharedChain)('@Okabe 别抢'), 'Okabe 别抢');
 assert.equal(make(base, human, peers, sharedChain)('再来一次 @Okabe'), '再来一次 @+15550100001');
 console.log('OKABE_OUTBOUND_MENTION_TEST=passed');

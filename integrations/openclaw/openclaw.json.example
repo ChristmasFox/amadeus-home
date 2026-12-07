@@ -288,6 +288,8 @@
           "steamBroadcastMode": "deliver",
           "labChatterMode": "deliver",
           "labChatterGroupTargetFile": "/data/pubg-review-group-target",
+          "labStatusMode": "deliver",
+          "labLifeStateFile": "/data/lab-life-state.json",
           "steamDatabasePath": "/data/steam.sqlite",
           "identityPresetsFile": "/data/identity-presets.json",
           "longbridgeApiBaseUrl": "https://openapi.longbridge.com",

@@ -43,6 +43,8 @@ Use this skill when adding a new WhatsApp persona/account (e.g. `okabe`, `mayuri
    - Add `<ID>_VOICE_ID` to `VOICE_IDS`, add acting prompt mapping, accept `<id>CloudVoiceId` in `createTtsServer`, and read `process.env.AMADEUS_TTS_<ID>_FISH_VOICE_ID`.
 6. `scripts/openclaw_prepare.py` & `scripts/deploy-openclaw.sh`:
    - Add `<id>` to the companion account allowlists (`('okabe', 'mayuri', ...)`) in both `scripts/openclaw_prepare.py` and `scripts/deploy-openclaw.sh` so `lab-auto-release` preserves the companion account's narrower `groups["*"].tools` instead of failing with `unexpected group tool policy` or `group capability policy must be the single sender-independent group tool set`.
+7. **Automatic Lab Status & Main-Group Chatter**:
+   - No extra registration is needed: `plugins/amadeus/src/lab-personas.ts` dynamically discovers every enabled WhatsApp account from `channels.whatsapp.accounts` + `bindings`, reads its `SOUL.md`, and automatically includes it in daily WhatsApp Status posting (`lab-status.ts`), 24h Status prompt awareness (`lab-life-state.ts`), and main-group Lab chatter (`lab-chatter.ts`).
 
 ## Verification
 

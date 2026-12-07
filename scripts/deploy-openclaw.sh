@@ -837,6 +837,12 @@ tar -C "$ROOT_DIR/scripts" -cf - \
     node "$tmp" /home/node/.openclaw/npm/projects
   ' < "$ROOT_DIR/scripts/patch-openclaw-okabe-mention.mjs"
   orb -m "$MACHINE" -u root docker exec -i openclaw sh -ec '
+    tmp=$(mktemp /tmp/amadeus-whatsapp-status.XXXXXX.mjs)
+    trap "rm -f $tmp" EXIT
+    cat > "$tmp"
+    node "$tmp" /home/node/.openclaw/npm/projects
+  ' < "$ROOT_DIR/scripts/patch-openclaw-whatsapp-status.mjs"
+  orb -m "$MACHINE" -u root docker exec -i openclaw sh -ec '
     tmp=$(mktemp /tmp/amadeus-reconnect.XXXXXX.mjs)
     trap "rm -f $tmp" EXIT
     cat > "$tmp"

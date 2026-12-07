@@ -51,10 +51,14 @@ export interface AmadeusConfig {
   steamDatabasePath: string;
   /** 'off' keeps the presence service idle; 'deliver' lets it post to enabled groups. */
   steamBroadcastMode: 'off' | 'deliver';
-  /** 'off' keeps autonomous main-group Lab chatter idle; 'deliver' lets Okabe/Kurisu/Mayuri occasionally start banter in the main group. */
+  /** 'off' keeps autonomous main-group Lab chatter idle; 'deliver' lets enabled Lab personas occasionally start banter in the main group. */
   labChatterMode: 'off' | 'deliver';
-  /** File containing the main WhatsApp group JID (`...@g.us`) for autonomous Lab chatter. */
+  /** File containing the main WhatsApp group JID (`...@g.us`) for autonomous Lab chatter and Status audience discovery. */
   labChatterGroupTargetFile: string;
+  /** 'off' keeps autonomous WhatsApp Status (Stories) idle; 'deliver' lets enabled Lab personas post daily Statuses visible to main-group members. */
+  labStatusMode: 'off' | 'deliver';
+  /** Persistent JSON file storing per-agent daily life state and 24h posted WhatsApp Status history. */
+  labLifeStateFile: string;
   luckinAuthDir: string;
   luckinMcpUrl: string;
   steamWhatsappAccountId: string;
@@ -101,6 +105,8 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   if (steamMode !== 'off' && steamMode !== 'deliver') throw new Error('steamBroadcastMode must be off or deliver');
   const labChatterMode = value.labChatterMode ?? env('AMADEUS_LAB_CHATTER_MODE') ?? 'off';
   if (labChatterMode !== 'off' && labChatterMode !== 'deliver') throw new Error('labChatterMode must be off or deliver');
+  const labStatusMode = value.labStatusMode ?? env('AMADEUS_LAB_STATUS_MODE') ?? 'off';
+  if (labStatusMode !== 'off' && labStatusMode !== 'deliver') throw new Error('labStatusMode must be off or deliver');
   const ownerDeliverySetting = value.ownerNotificationDeliveryEnabled ?? env('OWNER_NOTIFICATION_DELIVERY_ENABLED');
   let ownerNotificationDeliveryEnabled: boolean;
   if (ownerDeliverySetting === undefined) ownerNotificationDeliveryEnabled = true;
@@ -153,6 +159,8 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     steamBroadcastMode: steamMode,
     labChatterMode,
     labChatterGroupTargetFile: file('labChatterGroupTargetFile', 'AMADEUS_LAB_CHATTER_GROUP_TARGET_FILE', '/data/pubg-review-group-target'),
+    labStatusMode,
+    labLifeStateFile: file('labLifeStateFile', 'AMADEUS_LAB_LIFE_STATE_FILE', '/data/lab-life-state.json'),
     luckinAuthDir: file('luckinAuthDir', 'LUCKIN_AUTH_DIR', '/data/luckin-auth').replace(/\/$/u, ''),
     luckinMcpUrl: file('luckinMcpUrl', 'LUCKIN_MCP_URL', 'https://gwmcp.lkcoffee.com/order/user/mcp'),
     steamWhatsappAccountId: file('steamWhatsappAccountId', 'STEAM_WHATSAPP_ACCOUNT_ID', file('ownerWhatsappAccountId', 'OWNER_WHATSAPP_ACCOUNT_ID', 'secondary')),

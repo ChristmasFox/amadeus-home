@@ -20,6 +20,8 @@ import { registerDmDigest } from './dm-digest.js';
 import { registerTruncatedOutputGuard } from './truncated-output.js';
 import { registerSteamPresenceService, registerSteamTools } from './steam/register.js';
 import { registerLabChatterService } from './lab-chatter.js';
+import { registerLabLifeStatePrompt } from './lab-life-state.js';
+import { registerLabStatusService } from './lab-status.js';
 import { registerLuckinTools } from './luckin/register.js';
 import { registerMemoryOwnerOnly } from './memory-owner-only.js';
 import { registerPrivateMemoryGuard } from './private-memory.js';
@@ -58,7 +60,9 @@ const entry = definePluginEntry({
     registerVps(api);
     registerSteamTools(api);
     registerSteamPresenceService(api);
+    registerLabLifeStatePrompt(api, config);
     registerLabChatterService(api, config);
+    registerLabStatusService(api, config);
     registerLuckinTools(api);
     api.logger.info('amadeus native capability plugin registered');
   },

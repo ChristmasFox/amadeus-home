@@ -1,0 +1,151 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { configFor, type AmadeusConfig } from './config.js';
+import { localClockParts } from './lab-chatter.js';
+
+export const STATUS_TTL_MS = 24 * 60 * 60_000;
+
+export interface PostedStatusRecord {
+  id: string;
+  agentId: string;
+  accountId: string;
+  displayName: string;
+  postedAt: number;
+  caption: string;
+  imageSummary?: string;
+  perspective: 'pov' | 'character' | 'text';
+}
+
+export interface DailyPersonaState {
+  dateKey: string;
+  mood: string;
+  currentActivity: string;
+  scheduleHint: string;
+}
+
+export interface LabLifeStateData {
+  version: 1;
+  daily: Record<string, DailyPersonaState>;
+  statuses: PostedStatusRecord[];
+}
+
+function emptyState(): LabLifeStateData {
+  return { version: 1, daily: {}, statuses: [] };
+}
+
+export class LabLifeStateStore {
+  constructor(private readonly filePath: string) {}
+
+  read(nowMs = Date.now()): LabLifeStateData {
+    try {
+      const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<LabLifeStateData>;
+      const daily = parsed.daily && typeof parsed.daily === 'object' ? parsed.daily : {};
+      const statuses = Array.isArray(parsed.statuses)
+        ? parsed.statuses.filter((item): item is PostedStatusRecord =>
+          Boolean(item && typeof item.agentId === 'string' && typeof item.caption === 'string' && typeof item.postedAt === 'number' && nowMs - item.postedAt <= STATUS_TTL_MS))
+        : [];
+      return { version: 1, daily, statuses };
+    } catch {
+      return emptyState();
+    }
+  }
+
+  private write(state: LabLifeStateData): void {
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    const tmp = `${this.filePath}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+    renameSync(tmp, this.filePath);
+  }
+
+  getDaily(agentId: string, dateKey: string, nowMs = Date.now()): DailyPersonaState | undefined {
+    const entry = this.read(nowMs).daily[agentId];
+    return entry?.dateKey === dateKey ? entry : undefined;
+  }
+
+  setDaily(agentId: string, dailyState: DailyPersonaState, nowMs = Date.now()): void {
+    const state = this.read(nowMs);
+    state.daily[agentId] = dailyState;
+    this.write(state);
+  }
+
+  recordStatus(record: PostedStatusRecord, nowMs = Date.now()): void {
+    const state = this.read(nowMs);
+    state.statuses.push(record);
+    if (state.statuses.length > 48) state.statuses = state.statuses.slice(-48);
+    this.write(state);
+  }
+
+  recentStatuses(nowMs = Date.now(), maxAgeMs = STATUS_TTL_MS): PostedStatusRecord[] {
+    return this.read(nowMs).statuses.filter((item) => nowMs - item.postedAt <= maxAgeMs);
+  }
+}
+
+export function agentIdFromSessionKey(sessionKey: unknown): string | undefined {
+  if (typeof sessionKey !== 'string') return undefined;
+  const match = /^agent:([^:]+):/u.exec(sessionKey);
+  return match?.[1];
+}
+
+export function renderLifeStatePromptContext(input: {
+  agentId: string;
+  isGroup: boolean;
+  state: LabLifeStateData;
+  nowMs?: number;
+  timezone?: string;
+}): string | undefined {
+  const nowMs = input.nowMs ?? Date.now();
+  const tz = input.timezone ?? 'Asia/Shanghai';
+  const clock = localClockParts(nowMs, tz);
+  const daily = input.state.daily[input.agentId]?.dateKey === clock.dateKey ? input.state.daily[input.agentId] : undefined;
+  const ownStatuses = input.state.statuses.filter((s) => s.agentId === input.agentId && nowMs - s.postedAt <= STATUS_TTL_MS);
+  const peerStatuses = input.isGroup
+    ? input.state.statuses.filter((s) => s.agentId !== input.agentId && nowMs - s.postedAt <= 12 * 60 * 60_000)
+    : [];
+
+  if (!daily && !ownStatuses.length && !peerStatuses.length) return undefined;
+
+  const lines: string[] = ['## 你的今日状态与近期 WhatsApp 动态（24小时内）'];
+  if (daily) {
+    lines.push(`- 今日心情：${daily.mood}`);
+    lines.push(`- 今天在忙/研究的事：${daily.currentActivity}`);
+    if (daily.scheduleHint) lines.push(`- 今日节奏：${daily.scheduleHint}`);
+  }
+  if (ownStatuses.length) {
+    lines.push('- 你自己近期发过的 WhatsApp 动态（Status）：');
+    for (const s of ownStatuses.slice(-4)) {
+      const t = localClockParts(s.postedAt, tz);
+      const hhmm = `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+      const img = s.imageSummary ? `（配图：${s.imageSummary}）` : '';
+      lines.push(`  - [${hhmm}] 「${s.caption}」${img}`);
+    }
+    lines.push('（注意：如果对方引用或提到上面某条图片/文案来回复你，那就是在回复你自己发的 WhatsApp 动态，直接以发动态本人的身份自然接话，不要装作不知道。）');
+  }
+  if (peerStatuses.length) {
+    lines.push('- 研究所其他伙伴最近发过的公开动态（聊天时可自然顺口提起或吐槽）：');
+    for (const s of peerStatuses.slice(-4)) {
+      const t = localClockParts(s.postedAt, tz);
+      const hhmm = `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+      const img = s.imageSummary ? `（配图：${s.imageSummary}）` : '';
+      lines.push(`  - [${hhmm}] ${s.displayName}：「${s.caption}」${img}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: AmadeusConfig = configFor(api)): void {
+  const store = new LabLifeStateStore(config.labLifeStateFile);
+  api.on('before_prompt_build', (_event, context) => {
+    const channel = context.channel ?? context.messageProvider;
+    if (channel !== 'whatsapp') return;
+    const agentId = agentIdFromSessionKey(context.sessionKey);
+    if (!agentId) return;
+    const isGroup = typeof context.sessionKey === 'string' && /:group:/u.test(context.sessionKey);
+    const snippet = renderLifeStatePromptContext({
+      agentId,
+      isGroup,
+      state: store.read(),
+    });
+    return snippet ? { appendSystemContext: snippet } : undefined;
+  });
+}

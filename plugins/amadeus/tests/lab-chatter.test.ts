@@ -76,7 +76,7 @@ test('groupMemberWhatsAppMentions loads only verified E.164 identities for the r
 });
 
 test('active hours, speaker rotation, scene rotation, and mention resolution behave cleanly', () => {
-  const policy = { timezone: 'Asia/Shanghai', activeStartHour: 10, activeEndHour: 23, activeEndMinute: 30, minGapMs: 60_000, maxGapMs: 120_000, quietAfterActivityMs: 20_000, maxPerDay: 4 };
+  const policy = { timezone: 'Asia/Shanghai', activeStartHour: 10, activeEndHour: 23, activeEndMinute: 30, minGapMs: 60_000, maxGapMs: 120_000, quietAfterActivityMs: 20_000, maxPerDay: 4, photoProbability: 0.65, povProbability: 0.7 };
   // 2026-12-07T01:30:00Z = 09:30 Asia/Shanghai (outside)
   assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T01:30:00Z')), policy), false);
   // 2026-12-07T07:00:00Z = 15:00 Asia/Shanghai (inside)
@@ -98,7 +98,7 @@ test('active hours, speaker rotation, scene rotation, and mention resolution beh
   });
   assert.match(prompt, /打破第四面墙/u);
   assert.match(prompt, /@Arthur/u);
-  assert.match(prompt, /@Kurisu/u);
+  assert.match(prompt, /@Okabe/u);
 
   assert.equal(sanitizeChatterOutput('「Okabe：フゥーハハハ！@Kurisu 快看！[react:😂]」'), 'フゥーハハハ！@Kurisu 快看！');
   assert.equal(sanitizeChatterOutput('{"version":2,"silent":false,"parts":[]}'), undefined);
@@ -120,7 +120,7 @@ test('LabChatterController enforces warmup, quiet window, daily cap, and marks c
   const controller = new LabChatterController({
     policy: { minGapMs: 60 * 60_000, maxGapMs: 60 * 60_000, quietAfterActivityMs: 20 * 60_000, maxPerDay: 2 },
     now: () => nowMs,
-    random: () => 0.1,
+    random: () => 0.5,
     readMainGroupId: async () => 'main-lab@g.us',
     enabledSpeakers: () => [...LAB_SPEAKERS],
     companionE164s: async () => ({ secondary: '+8610000000001', okabe: '+8610000000002', mayuri: '+8610000000003' }),

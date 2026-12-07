@@ -51,6 +51,8 @@
       "steamBroadcastMode": { "type": "string", "enum": ["off", "deliver"] },
       "labChatterMode": { "type": "string", "enum": ["off", "deliver"] },
       "labChatterGroupTargetFile": { "type": "string", "maxLength": 1024 },
+      "labStatusMode": { "type": "string", "enum": ["off", "deliver"] },
+      "labLifeStateFile": { "type": "string", "maxLength": 1024 },
       "luckinAuthDir": { "type": "string", "maxLength": 1024 },
       "luckinMcpUrl": { "type": "string", "maxLength": 512 },
       "steamWhatsappAccountId": { "type": "string", "maxLength": 128 },

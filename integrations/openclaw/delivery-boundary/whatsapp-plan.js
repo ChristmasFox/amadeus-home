@@ -33,7 +33,7 @@ function createWhatsAppReplyPlan(params) {
     { marker: /@mayuri\b/giu, accountId: 'mayuri', fallback: 'Mayuri' },
     { marker: /@kurisu\b/giu, accountId: 'secondary', fallback: 'Kurisu' },
   ];
-  const MAX_COMPANION_BOT_CHAIN = 2;
+  const MAX_COMPANION_BOT_CHAIN = 3;
   const companionChainByGroup = (globalThis.__amadeusCompanionChainV1 ??= new Map());
   const identitiesMatch = (a, b) => (a?.e164 && b?.e164) ? a.e164 === b.e164 : (a?.lid && b?.lid) ? a.lid === b.lid : false;
   const resolveCompanionMentions = (text) => {

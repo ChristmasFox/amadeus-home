@@ -47,6 +47,8 @@ function config(directory: string): AmadeusConfig {
     steamBroadcastMode: 'off',
     labChatterMode: 'off',
     labChatterGroupTargetFile: '/tmp/lab-chatter-group-target',
+    labStatusMode: 'off',
+    labLifeStateFile: '/tmp/lab-life-state.json',
     luckinAuthDir: '/tmp/luckin-auth',
     luckinMcpUrl: 'https://gwmcp.lkcoffee.com/order/user/mcp',
     steamWhatsappAccountId: 'secondary',
