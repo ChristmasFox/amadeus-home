@@ -415,7 +415,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     groupMemberNames: (groupId) => {
       try { return groupAddressing(config, groupId).map((r) => r.addressAs).filter(Boolean); } catch { return []; }
     },
-    complete: nineRouterCompleter(api.config, fetch, { temperature: 0.9, maxTokens: 320 }),
+    complete: nineRouterCompleter(api.config, fetch, { temperature: 0.9, maxTokens: 1200 }),
     send: async ({ groupId, speaker, message, idempotencyKey }) => {
       await (api.runtime.gateway as unknown as {
         request(method: string, params: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
