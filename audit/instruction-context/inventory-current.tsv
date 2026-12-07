@@ -76,6 +76,7 @@ apps/pubg-saas/RELEASE_NOTES.md	347	record	tracked
 apps/pubg-saas/src/application/public-agent-soul.md	1188	product-agent	tracked
 apps/qwen-image-service/README.md	4268	shared-reference	tracked
 apps/qwen3-tts-service/README.md	2951	shared-reference	tracked
+audit/instruction-context/EXECUTIVE_SUMMARY_CN.md	2668	spec-or-reference	tracked
 audit/instruction-context/REPORT.md	8585	spec-or-reference	tracked
 audit/instruction-context/REVIEW.md	17784	spec-or-reference	tracked
 audit/instruction-context/REVIEW_RUNTIME_SEEDS.md	13048	spec-or-reference	tracked
