@@ -54,7 +54,7 @@ from text. This bootstrap applies to Codex and other repository-aware agents.
 
 - Lab 是**自托管产品路线**，不是未开源或仅维护者能部署的“私人 Agent”。Lab / Gate 两边源码可开源；**各实例的记忆、会话、文件、凭据和数据不会因源码开源而共享**。
 - 在 Lab 之内 OpenClaw 是唯一 Agent runtime；Gate 是独立的 AI SDK Agent，不属于 Lab 的第二个编排器。旧“OpenClaw 唯一 Agent runtime”规则仅适用于 Lab。
-- Lab 和 Gate 共享 `packages/pubg-domain` 的 PUBG 统计、时间和 Telemetry 业务语义，以及适用的 `packages/presentation` 事实展示契约；两套存储/工具适配可不同，禁止复制核心计算。
+- Lab 和 Gate 通过 `@rine-kit/pubg-domain` 共享 PUBG 统计、时间和 Telemetry 语义，通过 `@rine-kit/presentation` 共享适用的事实展示契约；这些包的源码由 rine-kit 仓库维护，本仓库只维护消费者与适配层。
 - Lab 与 Gate 的运行进程、SQLite/PostgreSQL、权限、Bot/模型/API 凭据、会话/记忆、调度及网络访问严格隔离；相同的 Kurisu 人格风格不构成跨实例数据访问授权。
 - Gate 云迁移后产品名仍为 Gate，正式实例称 Gate-Prod。经授权切换完成后必须停止 Gate-Local 中使用**正式 KOOK Bot 身份**的 Gateway/Worker，禁止双活；本地可用独立测试 Bot 保留按需测试环境。
 - Gate-Prod **不能默认指向现有 `amadeus-gateway` VPS**；云端主机和资源尚未决定。命名本身不构成部署、停服或数据库迁移授权。
@@ -74,7 +74,7 @@ from text. This bootstrap applies to Codex and other repository-aware agents.
 
 - **M204 Manager** 负责协作与任务分发：拆任务、指定工作树、划定可改路径、决定是否直合 `main`。
 - 编码任务交给 Codex。
-- `packages/pubg-domain`、`packages/presentation` 等共享包同一时间只在一条功能线上改。
+- 需要修改 `@rine-kit/pubg-domain` 或 `@rine-kit/presentation` 时，在 rine-kit 仓库的独立功能线上开发，并协调本仓库的消费者更新。
 - 完成后：路径无冲突的小改可 rebase/merge 进 `main` 并 push（仍遵守上方 solo-development 规则）；有冲突或共享包改动先经 Manager 协调再合入。合入 `main` 且命中 Lab 路径前缀后，现有 Lab 自动发布继续生效。
 - 新会话启动目录必须是对应 worktree，**不要** `cd ~/future-gadget-lab/amadeus-home` 开干。
 
@@ -128,15 +128,15 @@ from text. This bootstrap applies to Codex and other repository-aware agents.
 
 ## Architecture ownership matrix
 
-下表主要对应 Lab 的 OpenClaw 与原生插件；Gate 的 AI SDK Agent、KOOK 接入及多租户授权归 `apps/pubg-saas/`。跨产品 PUBG Domain 与展示契约分别归 `packages/pubg-domain`、`packages/presentation`。
+下表主要对应 Lab 的 OpenClaw 与原生插件；Gate 的 AI SDK Agent、KOOK 接入及多租户授权归 `apps/pubg-saas/`。跨产品 PUBG Domain 与展示契约由外部依赖 `@rine-kit/pubg-domain`、`@rine-kit/presentation` 提供。
 
 | Concern | Sole owner | Boundary rule |
 | --- | --- | --- |
 | Persona, tone, and general conversation behavior | `integrations/openclaw/workspace/SOUL.md` | Never place capability workflow, identity policy, or time semantics here. |
 | Cross-capability invariants and safety | `integrations/openclaw/workspace/AGENTS.md` | Keep this file global and platform-neutral; capability details belong to Skills. |
 | Capability intent, tool ordering, and factual limits | The capability's `plugins/*/skills/*/SKILL.md` | Scope instructions to the named capability; do not create keyword routing or a second planner. |
-| Deterministic domain facts and state transitions | `packages/*-domain` | No channel, OpenClaw, sender, or transport imports. |
-| User-facing structured contracts and rendering | `packages/presentation` | Validate before rendering; preserve null/unknown and evidence references. |
+| Deterministic domain facts and state transitions | `@rine-kit/*-domain` source in the rine-kit repo | No channel, OpenClaw, sender, or transport imports. |
+| User-facing structured contracts and rendering | `@rine-kit/presentation` source in the rine-kit repo | Validate before rendering; preserve null/unknown and evidence references. |
 | Native tool registration and platform adapters | `plugins/*/src` | Keep bootstrap thin; platform-specific behavior stays at the plugin boundary. |
 | Owner notification delivery and retry | `plugins/amadeus/src/owner.ts` plus owner outbox | Callers provide a structured event; only the fixed owner WhatsApp path may deliver it. |
 
@@ -188,7 +188,7 @@ Gate-Staging、Gate-Prod 的正式晋级、首次高风险数据库/pgvector 镜
 
 ## 目录与运行时
 
-- `plugins/pubg` 和 `plugins/amadeus` 是当前 OpenClaw 业务 plugin；`packages/pubg-domain` 是 PUBG 领域实现。
+- `plugins/pubg` 和 `plugins/amadeus` 是当前 OpenClaw 业务 plugin；PUBG 领域 API 由 `@rine-kit/pubg-domain` 依赖提供。
 - `integrations/openclaw`、`infra/docker/casaos/openclaw`、`apps/product-radar` 和 `infra/macos` 是当前运行定义；LangBot/n8n 执行源和旧 facade 不在当前树中。
 - 长期 HomeLab 服务部署到 host profile 指定的 OrbStack Linux machine（M204 当前 `example-node`）的 CasaOS，不默认使用 macOS host Docker。
 - CasaOS compose 真正位置：`/var/lib/casaos/apps/<app>/docker-compose.yml`；持久化数据：`/DATA/AppData/<app>`；共享存储：`/Volumes/Avalon/...`。

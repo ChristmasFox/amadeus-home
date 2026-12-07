@@ -102,6 +102,21 @@ export function checkArchitecture(root = REPO_ROOT) {
   for (const reference of ['pnpm devctl goal status', 'scripts/lab-auto-release.py formal', 'scripts/host-profile.sh']) {
     if (!releaseMigrationSkill.includes(reference)) errors.push(`release-and-migration skill is missing current workflow reference: ${reference}`);
   }
+  const activeArchitectureDocs = [
+    'AGENTS.md',
+    'README.md',
+    'apps/pubg-saas/README.md',
+    'docs/ARCHITECTURE.md',
+    'skills/developer-workflow/SKILL.md',
+  ];
+  for (const relative of activeArchitectureDocs) {
+    if (/packages\/(?:pubg-domain|presentation)(?:\/|`|\b)/u.test(text(root, relative))) {
+      errors.push(`${relative} refers to retired local shared-package paths; use the @rine-kit dependencies`);
+    }
+  }
+  if (/smoke-agent-runtime\.sh/u.test(text(root, 'skills/developer-workflow/SKILL.md'))) {
+    errors.push('developer-workflow skill refers to a retired smoke script');
+  }
   const required = [
     'plugins/amadeus/openclaw.plugin.json',
     'plugins/amadeus/src/index.ts',

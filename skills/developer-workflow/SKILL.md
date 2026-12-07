@@ -12,9 +12,10 @@ Use this skill when changing agent-monorepo code, docs, Docker inputs, CasaOS co
    solely from HomeHub or runtime TypeScript source.
 2. FAST covers docs, `.agent`, tests, skills, and small isolated changes. Run targeted checks and
    `git diff --check`; do not build Docker, restart Compose, or deploy by default.
-3. RUNTIME covers `plugins/pubg/**`, `plugins/amadeus/**`, `packages/pubg-domain/**`, and `apps/product-radar/src/**`. Run the affected
-   typecheck/build, mapped targeted tests, and `scripts/smoke-agent-runtime.sh`. RUNTIME still does not
-   build a production image.
+3. RUNTIME covers `plugins/pubg/**`, `plugins/amadeus/**`, and `apps/product-radar/src/**`. Run the affected
+   typecheck/build and mapped targeted tests from `package.json`; use `pnpm devctl check --level task`
+   when the change crosses a task boundary. Shared `@rine-kit/*` package source is maintained in the
+   separate rine-kit repository. RUNTIME does not build a production image.
 4. RELEASE is explicit. Dockerfile, `.dockerignore`, package manifests, and `pnpm-lock.yaml` require a
    RELEASE build only when deployment is requested. Use `scripts/deploy-openclaw.sh`; its default is
    dry-run and every CasaOS recreate uses `docker compose up -d --no-build`. `--apply --build` is the only

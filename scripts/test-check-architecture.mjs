@@ -7,8 +7,9 @@ import { checkArchitecture } from './check-architecture.mjs';
 const root = resolve(new URL('..', import.meta.url).pathname);
 const fixture = mkdtempSync(join(tmpdir(), 'amadeus-architecture-'));
 const copies = [
-  'AGENTS.md', 'package.json', 'skills/release-and-migration/SKILL.md',
-  'docs/INFRASTRUCTURE_CLASSIFICATION.md', 'docs/OPERATION_SKULD_MIGRATION_MANIFEST.json', 'docs/OPERATION_SKULD_MAC_MINI_MIGRATION_RUNBOOK.md', 'docs/OPERATION_SKULD_SERVICE_INVENTORY.md', 'docs/STORAGE_RETENTION_POLICY.md',
+  'AGENTS.md', 'README.md', 'package.json', 'apps/pubg-saas/README.md',
+  'skills/release-and-migration/SKILL.md', 'skills/developer-workflow/SKILL.md',
+  'docs/ARCHITECTURE.md', 'docs/INFRASTRUCTURE_CLASSIFICATION.md', 'docs/OPERATION_SKULD_MIGRATION_MANIFEST.json', 'docs/OPERATION_SKULD_MAC_MINI_MIGRATION_RUNBOOK.md', 'docs/OPERATION_SKULD_SERVICE_INVENTORY.md', 'docs/STORAGE_RETENTION_POLICY.md',
   'scripts/developer-workflow.sh', 'scripts/host-profile.sh', 'scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs', 'scripts/openclaw-voice-markers.mjs', 'scripts/migration-readiness.sh', 'scripts/storage-preflight.sh', 'scripts/migrate-immich-media.sh', 'scripts/reclaim-immich-old-source.sh', 'scripts/storage-maintenance.sh', 'scripts/apply-docker-log-policy.sh', 'scripts/externalize-casaos-secrets.sh', 'scripts/storage-health.sh', 'scripts/install-storage-scheduler-macos.sh', 'scripts/export-9router-runtime.sh', 'scripts/secrets-inventory.sh', 'scripts/export-skuld-secrets.sh', 'scripts/import-skuld-secrets.sh',
   'scripts/plan-destination-bootstrap.sh', 'scripts/plan-skuld-rollback.sh',
   'infra/docker/homelab/immich/docker-compose.example.yml',
@@ -37,6 +38,16 @@ try {
   writeFileSync(agentRules, readFileSync(agentRules, 'utf8') + '\nGate-Local requires explicit M2 pause clearance.\n');
   assert.ok(checkArchitecture(fixture).some((error) => error.includes('incorrectly makes M2 clearance a Gate-Local candidate prerequisite')));
   cpSync(join(root, 'AGENTS.md'), agentRules);
+
+  const architectureDoc = join(fixture, 'docs/ARCHITECTURE.md');
+  writeFileSync(architectureDoc, `${readFileSync(architectureDoc, 'utf8')}\nThe source is in packages/pubg-domain/src.\n`);
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('docs/ARCHITECTURE.md refers to retired local shared-package paths')));
+  cpSync(join(root, 'docs/ARCHITECTURE.md'), architectureDoc);
+
+  const workflowSkill = join(fixture, 'skills/developer-workflow/SKILL.md');
+  writeFileSync(workflowSkill, `${readFileSync(workflowSkill, 'utf8')}\nRun scripts/smoke-agent-runtime.sh.\n`);
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('developer-workflow skill refers to a retired smoke script')));
+  cpSync(join(root, 'skills/developer-workflow/SKILL.md'), workflowSkill);
 
   const releaseSkill = join(fixture, 'skills/release-and-migration/SKILL.md');
   writeFileSync(releaseSkill, `${readFileSync(releaseSkill, 'utf8')}\nDeploy apps/agent-runtime with scripts/deploy-agent-runtime.sh on machine \`ubuntu\`.\n`);

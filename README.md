@@ -22,7 +22,7 @@
 
 **Gate 指产品，不指主机。** Gate-Local 是本地测试环境，Gate-Staging 是未来预发布环境，Gate-Prod 是未来正式生产环境。迁云后 Gate 仍叫 Gate；正式迁移切换后，不能在本地和云端同时运行使用同一正式 KOOK Bot 身份的 Gateway/Worker。
 
-两端只共享 PUBG 源码与适用的事实展示契约：[`packages/pubg-domain`](packages/pubg-domain/) 和 [`packages/presentation`](packages/presentation/)。**各实例的记忆、会话、用户数据、数据库、权限与凭据独立**；源码开源不意味着运行数据共享。
+Lab 与 Gate 通过 `@rine-kit/pubg-domain` 共享 PUBG 领域 API，并按需复用 `@rine-kit/presentation` 展示契约；这些包的源码由独立的 rine-kit 仓库维护。**各实例的记忆、会话、用户数据、数据库、权限与凭据独立**；源码开源不意味着运行数据共享。
 
 ### 独立产品版本
 
@@ -112,7 +112,7 @@ PUBG 统计由确定性 Domain 完成；AI 负责理解你的问题与组织回�
 
 同样需要区分：**5 分钟 `freshnessMs` 不是默认查询的全局 API 免请求时间**。新发起的事实查询通常仍会刷新官方比赛列表，主要节省的是已有 Match 详情及 Telemetry 数据的重复下载；只有明确选择缓存读取时才使用对应的新鲜度判断。
 
-实现参考：[PUBG Domain Service](packages/pubg-domain/src/service/pubg-domain-service.ts) · [SQLite Repository](packages/pubg-domain/src/storage/sqlite-repository.ts) · [Telemetry Worker](packages/pubg-domain/src/review/telemetry.ts) · [PUBG Skill](plugins/pubg/skills/pubg/SKILL.md)
+实现参考：`@rine-kit/pubg-domain` 提供 PUBG Domain 与 Telemetry API；本仓库的 [`PUBG Skill`](plugins/pubg/skills/pubg/SKILL.md) 描述 Lab 原生工具的调用范围。
 
 ## 系统架构
 
@@ -232,9 +232,9 @@ pnpm check:secrets
 | 源码目录 | 用途 |
 | --- | --- |
 | [`plugins/pubg/`](plugins/pubg/) | 10 个 OpenClaw PUBG 工具 |
-| [`packages/pubg-domain/`](packages/pubg-domain/) | Lab / Gate 共用的 PUBG API、统计、时间与 Telemetry |
+| `@rine-kit/pubg-domain` | Lab / Gate 共用的 PUBG API、统计、时间与 Telemetry（源码在 rine-kit 仓库） |
 | [`packages/identity/`](packages/identity/) | 身份与外部游戏账号绑定 |
-| [`packages/presentation/`](packages/presentation/) | 多渠道结果展示 |
+| `@rine-kit/presentation` | 多渠道结果展示（源码在 rine-kit 仓库） |
 | [`infra/community/`](infra/community/) | 社区 Docker / 9Router 模型路由 / 安全默认配置 |
 | [`integrations/openclaw/`](integrations/openclaw/) | OpenClaw 集成 |
 | [`plugins/amadeus/`](plugins/amadeus/) | Lab 可选的 HomeLab 扩展插件 |

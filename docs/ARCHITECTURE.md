@@ -19,12 +19,14 @@ flowchart TB
   KO["KOOK"] --> GATE["Gate · AI SDK Agent"]
   LAB --> LP["原生 PUBG Plugin / SQLite Adapter"]
   GATE --> GP["授权后的公共 PUBG Tools / PostgreSQL Adapter"]
-  LP --> CORE["共享 packages/pubg-domain"]
+  LP --> CORE["依赖 @rine-kit/pubg-domain"]
   GP --> CORE
-  CORE --> PRE["共享 packages/presentation"]
+  CORE --> PRE["依赖 @rine-kit/presentation"]
 ```
 
 **源码共享，部署独立：** 核心 PUBG 统计、时间和 Telemetry 语义集中在同一 Domain 源码；适用的事实展示契约由 Presentation 统一。Lab 和 Gate 可以拥有不同的 Agent、存储适配和界面风格，但不共享会话、记忆、用户数据、授权、模型密钥、服务或进程。
+
+本仓库通过 `@rine-kit/pubg-domain` 和 `@rine-kit/presentation` 消费共享 API；这两个包的源码在独立的 rine-kit 仓库维护，不存在于本仓库的 `packages/` 目录。
 
 Gate 从本地迁到云端不会改变产品身份；正式实例叫 Gate-Prod。获批准的切换完成后，必须停用 Gate-Local 中使用同一**正式 KOOK Bot** 的 Gateway/Worker，以免双活。测试版可使用独立 Bot 按需启动。**Gate-Prod 不是现有 `amadeus-gateway` VPS 的别名**；服务器未选定，命名不代表部署授权。
 
@@ -67,7 +69,7 @@ is configured.
 Product Radar generic core 不持有 Steins;Gate 词汇、transport destination 或
 WhatsApp 语义；severity 与 significance 是两个独立字段。生产者清单见
 `docs/PROACTIVE_NOTIFICATION_PRODUCERS.md`，正式词汇与映射见
-`packages/presentation/src/worldline/`。
+`@rine-kit/presentation`。
 
 当前持久化运行目标是本地 host profile 指定的 OrbStack CasaOS machine（M204 当前为 `example-node`）。OpenClaw 与 Product
 Radar 使用可配置的 `amadeus_network`，主机、Mac control user、FashionSigLIP
@@ -88,7 +90,7 @@ OpenClaw 2026.9.4 / Kurisu workspace / current 9Router
 plugins/pubg                    plugins/amadeus
        │                              │
        ▼                              ├─ Product Radar HTTP service
-packages/pubg-domain             ├─ media-organizer-adapter
+@rine-kit/pubg-domain             ├─ media-organizer-adapter
        │                         ├─ Mac NAS fixed SSH commands
        ▼                         ├─ MacHostAgent / HomeLab service probes
 official PUBG API + SQLite       ├─ KOOK API, current-session only
@@ -101,7 +103,7 @@ Identity 是共享的 native capability：`plugins/amadeus` 暴露工具，platf
 `packages/identity` 持久化 canonical Person、可信 channel binding、群/全局 alias 和
 provider-neutral external account。OpenClaw 只提供可信 channel/account/sender metadata；
 `plugins/pubg` 在边界将 `provider=pubg` account 转换成 Domain 可理解的 player id/name，
-`packages/pubg-domain` 不接触 Telegram/WhatsApp、昵称、手机号或 JID。
+`@rine-kit/pubg-domain` 不接触 Telegram/WhatsApp、昵称、手机号或 JID。
 
 在 **Lab 自托管实例内部**，OpenClaw 是唯一 Agent runtime；没有 LangBot/Mastra/n8n 的替代 runtime、旧 facade、关键词路由、第二个 Lab planner 或业务 fallback。**Gate 是并列的独立 AI SDK Agent**，不是 Lab 内的第二编排器。Lab 的统计、权限、预览确认、状态转换和排序保持 deterministic。
 
@@ -109,7 +111,7 @@ provider-neutral external account。OpenClaw 只提供可信 channel/account/sen
 
 Gate 是独立 Node.js + Vercel AI SDK 应用：正常聊天直接生成自然回复，战绩问题由 `ToolLoopAgent` 选择经服务端授权的 PUBG 工具；授权、实际统计、证据和消息目的地始终由确定性代码控制，而不是由模型自主授予。Gate 的 KOOK Gateway、PostgreSQL、Worker、模型配置与生命周期开辟独立边界，不接入 Lab 的运行时或私人数据。
 
-双方复用 `packages/pubg-domain`、适用的 `packages/presentation`；分别构建、验收和发布，同一源码变更不会自动更新另一实例。
+双方通过 `@rine-kit/pubg-domain`、适用的 `@rine-kit/presentation` 共享接口；分别构建、验收和发布，同一依赖版本变更不会自动更新另一实例。
 
 Gate-Local 已完成 PostgreSQL 多租户、KOOK Gateway、Worker、队列、Agent 工具调用等本地实现，并处于 M2 真人试用阶段；维护者反馈基本 KOOK 交互正常，但**M2 完整验收尚未签署**，Gate-Prod 亦未上线。最新状态见 [`CURRENT_TASK.md`](CURRENT_TASK.md)，历史任务与约束见 `docs/PUBG_KOOK_SAAS_V0_1_GOAL.md`。
 
@@ -182,7 +184,7 @@ OpenClaw restart 的持久 exactly-once journal；asset registry 本身保持持
 `.agent/checkpoints/2026-10-01-amadeus-image-persona-1.7.5-final-release.md`。
 ## Presentation contract 与时间语义
 
-`packages/presentation` 是跨能力的结构化用户输出边界，当前提供
+`@rine-kit/presentation` 是跨能力的结构化用户输出边界，当前提供
 `PubgMatchReview`、`PubgPeriodReview` 和 `OwnerNotification` 三类合同。合同先做运行时校验，
 再交给 deterministic renderer；数字的 `null` 仍表示未知，事实段通过 `evidenceRefs` 追溯，
 不得由 renderer 补成零或猜测成功。
@@ -225,7 +227,7 @@ WhatsApp `runId` 的可信入站 media fact 明确为 audio 时，将唯一权�
 `pubg_search_matches` 的 Match API coverage 当作 Telemetry coverage；不可用对局返回
 `partial` 和 `null`，不静默归零。
 
-\`packages/pubg-domain\` 不导入 OpenClaw、Telegram、WhatsApp、LangBot 或旧 app。它接收
+\`@rine-kit/pubg-domain\` 不导入 OpenClaw、Telegram、WhatsApp、LangBot 或旧 app。它接收
 校验后的 platform-neutral selector，返回 status、coverage、asOf、metricVersion、
 queryResolved 和 evidenceRefs。未绑定 sender 或缺少 PUBG account 时，plugin 返回明确
 identity error，不静默使用默认队伍。
