@@ -1,0 +1,277 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: amadeus-core-alerts
+    folder: Amadeus Observatory
+    interval: 1m
+    rules:
+      - uid: m204-avalon-disk-low
+        title: M204AvalonDiskLow
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          alertname: M204AvalonDiskLow
+          severity: warning
+          service: m204
+        annotations:
+          summary: M204 Avalon disk free space is below 15%
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: m204_disk_bytes{mount="avalon",type="free"} / m204_disk_bytes{mount="avalon",type="total"} < 0.15
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+
+      - uid: m204-critical-anomaly
+        title: M204CriticalAnomaly
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          alertname: M204CriticalAnomaly
+          severity: critical
+          service: m204
+        annotations:
+          summary: M204 reported one or more critical active anomalies
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: m204_active_anomalies{severity="critical"} > 0
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+
+      - uid: tts-busy-or-error-burst
+        title: TtsBusyOrErrorBurst
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          alertname: TtsBusyOrErrorBurst
+          severity: warning
+          service: tts
+        annotations:
+          summary: Amadeus TTS busy or synthesis failure rate exceeded 0.05 req/s over 5m
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: sum(rate(tts_requests_total{status=~"tts_busy|synthesis_failed"}[5m])) > 0.05
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+
+      - uid: vps-daily-usage-warn
+        title: VpsDailyUsageWarn
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          alertname: VpsDailyUsageWarn
+          severity: warning
+          service: vps-traffic-fuse
+        annotations:
+          summary: VPS daily traffic usage reached or exceeded 40 GB warning threshold
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: vps_daily_usage_bytes >= 40000000000
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+
+      - uid: vps-daily-usage-fuse
+        title: VpsDailyUsageFuse
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          alertname: VpsDailyUsageFuse
+          severity: critical
+          service: vps-traffic-fuse
+        annotations:
+          summary: VPS daily traffic usage reached or exceeded 50 GB fuse threshold
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: vps_daily_usage_bytes >= 50000000000
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+
+      - uid: observatory-target-down
+        title: ObservatoryTargetDown
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          alertname: ObservatoryTargetDown
+          severity: critical
+          service: observatory
+        annotations:
+          summary: One or more observatory scrape targets are down
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: up == 0
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
