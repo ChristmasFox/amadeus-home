@@ -3,7 +3,7 @@ apiVersion: 1
 groups:
   - orgId: 1
     name: blackbox-probes
-    folder: ANO Alerts
+    folder: "01 总览与告警"
     interval: 1m
     rules:
       - uid: ano-blackbox-probe-failed

@@ -3,7 +3,7 @@ apiVersion: 1
 groups:
   - orgId: 1
     name: jobs-and-backups
-    folder: Amadeus Observability
+    folder: "01 总览与告警"
     interval: 1m
     rules:
       - uid: backup-job-stale
