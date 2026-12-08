@@ -1,10 +1,15 @@
 import ast
 import datetime as dt
+from http.server import ThreadingHTTPServer
 import importlib.util
+import json
 import pathlib
 import tempfile
+import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 
 SOURCE = pathlib.Path(__file__).with_name("machostagent.py")
 POWER_SOURCE = pathlib.Path(__file__).with_name("machostagent_power.py")
@@ -119,6 +124,172 @@ class MacHostAgentContractTest(unittest.TestCase):
         raw = b'<plist version="1.0"><dict><key>processor</key><dict/></dict></plist>'
         parsed = machostagent_power.power_snapshot(raw)
         self.assertEqual(parsed["status"], "unavailable")
+
+    def test_format_prometheus_metrics_renders_all_families_and_defaults_anomalies(self):
+        snapshot = {
+            "cpu": {"utilizationPercent": 35.5},
+            "memory": {
+                "totalBytes": 24_000_000_000,
+                "usedBytes": 12_000_000_000,
+                "wiredBytes": 3_000_000_000,
+                "compressedBytes": 1_500_000_000,
+                "inactiveBytes": 4_000_000_000,
+                "swap": {"totalBytes": 2_000_000_000, "usedBytes": 500_000_000, "freeBytes": 1_500_000_000},
+            },
+            "power": {"powerWatts": 4.25},
+            "disks": {
+                "internal": {"mounted": True, "totalBytes": 1_000_000, "usedBytes": 400_000, "freeBytes": 600_000},
+                "avalon": {"mounted": False},
+            },
+            "services": {
+                "ssh": {"ok": True},
+                'web"app\\\n': {"ok": False},
+            },
+        }
+        output = machostagent.format_prometheus_metrics(snapshot)
+        self.assertTrue(output.endswith("\n"))
+        self.assertIn("m204_cpu_utilization_ratio 0.355\n", output)
+        self.assertIn('m204_memory_bytes{type="total"} 24000000000\n', output)
+        self.assertIn('m204_memory_bytes{type="used"} 12000000000\n', output)
+        self.assertIn('m204_memory_bytes{type="wired"} 3000000000\n', output)
+        self.assertIn('m204_memory_bytes{type="compressed"} 1500000000\n', output)
+        self.assertIn('m204_memory_bytes{type="inactive"} 4000000000\n', output)
+        self.assertIn('m204_swap_bytes{type="total"} 2000000000\n', output)
+        self.assertIn('m204_swap_bytes{type="used"} 500000000\n', output)
+        self.assertIn('m204_swap_bytes{type="free"} 1500000000\n', output)
+        self.assertIn("m204_soc_power_watts 4.25\n", output)
+        self.assertIn('m204_disk_bytes{mount="internal",type="total"} 1000000\n', output)
+        self.assertIn('m204_disk_bytes{mount="internal",type="used"} 400000\n', output)
+        self.assertIn('m204_disk_bytes{mount="internal",type="free"} 600000\n', output)
+        self.assertIn('m204_disk_mounted{mount="internal"} 1\n', output)
+        self.assertIn('m204_disk_mounted{mount="avalon"} 0\n', output)
+        self.assertIn('m204_service_up{service="ssh"} 1\n', output)
+        self.assertIn('m204_service_up{service="web\\"app\\\\\\n"} 0\n', output)
+        self.assertIn('m204_active_anomalies{severity="warning"} 0\n', output)
+        self.assertIn('m204_active_anomalies{severity="critical"} 0\n', output)
+
+    def test_format_prometheus_metrics_omits_missing_nan_and_inf_values(self):
+        snapshot = {
+            "cpu": {"utilizationPercent": float("nan")},
+            "memory": {
+                "totalBytes": None,
+                "usedBytes": float("inf"),
+                "wiredBytes": float("-inf"),
+                "compressedBytes": 1024,
+                "swap": {"totalBytes": None, "usedBytes": float("nan"), "freeBytes": float("inf")},
+            },
+            "power": {"powerWatts": None},
+            "disks": {
+                "internal": {"mounted": True, "totalBytes": float("nan"), "usedBytes": None, "freeBytes": float("inf")},
+            },
+            "services": {},
+        }
+        output = machostagent.format_prometheus_metrics(snapshot, {"warning": 2, "info": 1})
+        self.assertNotIn("nan", output.lower())
+        for line in output.splitlines():
+            if not line or line.startswith("#"):
+                continue
+            value_token = line.rsplit(" ", 1)[-1]
+            self.assertNotIn("inf", value_token.lower())
+            self.assertNotIn("nan", value_token.lower())
+            self.assertTrue(float(value_token) == float(value_token))
+        self.assertNotIn("m204_cpu_utilization_ratio", output)
+        self.assertNotIn("m204_soc_power_watts", output)
+        self.assertNotIn("m204_swap_bytes", output)
+        self.assertNotIn("m204_disk_bytes", output)
+        self.assertIn('m204_memory_bytes{type="compressed"} 1024\n', output)
+        self.assertIn('m204_disk_mounted{mount="internal"} 1\n', output)
+        self.assertIn('m204_active_anomalies{severity="warning"} 2\n', output)
+        self.assertIn('m204_active_anomalies{severity="critical"} 0\n', output)
+        self.assertIn('m204_active_anomalies{severity="info"} 1\n', output)
+
+    def test_metrics_http_endpoint_requires_bearer_token_and_returns_prometheus(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            token_path = pathlib.Path(tmpdir) / "token"
+            token_path.write_text("secret-test-token\n", encoding="utf-8")
+            db_path = str(pathlib.Path(tmpdir) / "test.sqlite3")
+            connection = machostagent.db_connect(db_path)
+            machostagent.init_db(connection)
+            connection.execute(
+                "INSERT INTO anomaly_events(event_key, observed_at, kind, severity, status, summary, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("avalon_unmounted", "2026-12-08T00:00:00Z", "avalon_unmounted", "critical", "active", "unmounted", "2026-12-08T00:00:00Z"),
+            )
+            connection.execute(
+                "INSERT INTO anomaly_events(event_key, observed_at, kind, severity, status, summary, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("cpu_high", "2026-12-08T00:00:00Z", "cpu_high", "warning", "resolved", "resolved", "2026-12-08T00:00:00Z"),
+            )
+            connection.commit()
+
+            class StubSampler:
+                def __init__(self, conn):
+                    self.connection = conn
+                    self.cached = {
+                        "cpu": {"utilizationPercent": 25.0},
+                        "memory": {"totalBytes": 16_000_000_000, "usedBytes": 8_000_000_000, "swap": {"totalBytes": 0, "usedBytes": 0, "freeBytes": 0}},
+                        "power": {"powerWatts": 3.5},
+                        "disks": {"internal": {"mounted": True, "totalBytes": 500, "usedBytes": 200, "freeBytes": 300}},
+                        "services": {"ssh": {"ok": True}},
+                    }
+
+            class TestHandler(machostagent.Handler):
+                sampler = StubSampler(connection)
+
+            old_token_file = machostagent.TOKEN_FILE
+            machostagent.TOKEN_FILE = str(token_path)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), TestHandler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{port}/metrics"
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(url, timeout=2.0)
+                self.assertEqual(ctx.exception.code, 401)
+                ctx.exception.close()
+
+                req = urllib.request.Request(url, headers={"Authorization": "Bearer secret-test-token"})
+                with urllib.request.urlopen(req, timeout=2.0) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("text/plain; version=0.0.4", resp.headers.get("Content-Type", ""))
+                    body = resp.read().decode("utf-8")
+                self.assertIn("m204_cpu_utilization_ratio 0.25\n", body)
+                self.assertIn("m204_soc_power_watts 3.5\n", body)
+                self.assertIn('m204_active_anomalies{severity="critical"} 1\n', body)
+                self.assertIn('m204_active_anomalies{severity="warning"} 0\n', body)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+                connection.close()
+                machostagent.TOKEN_FILE = old_token_file
+
+    def test_m204_host_status_dashboard_contract(self):
+        dashboard_path = SOURCE.resolve().parents[1] / "network-observatory" / "grafana" / "dashboards" / "m204-host-status.json"
+        dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
+        self.assertEqual(dashboard["uid"], "m204-host-status")
+        self.assertEqual(dashboard["title"], "M204 Host Status")
+        self.assertEqual(dashboard["schemaVersion"], 39)
+        self.assertFalse(dashboard["editable"])
+        self.assertEqual(dashboard["tags"], ["ANO", "m204", "host"])
+        panels = dashboard["panels"]
+        self.assertEqual(len(panels), 6)
+        exprs = []
+        for panel in panels:
+            self.assertEqual(panel["datasource"]["uid"], "ano-vm")
+            self.assertGreaterEqual(len(panel["targets"]), 1)
+            for target in panel["targets"]:
+                self.assertEqual(target["datasource"]["uid"], "ano-vm")
+                exprs.append(target["expr"])
+        for metric in (
+            "m204_cpu_utilization_ratio",
+            "m204_memory_bytes",
+            "m204_swap_bytes",
+            "m204_soc_power_watts",
+            "m204_disk_bytes",
+            "m204_service_up",
+            "m204_active_anomalies",
+        ):
+            self.assertTrue(any(metric in expr for expr in exprs), f"Missing metric {metric} in dashboard")
 
 
 if __name__ == "__main__":

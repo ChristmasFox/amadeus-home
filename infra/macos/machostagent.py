@@ -419,6 +419,133 @@ def anomalies(connection: sqlite3.Connection, start_epoch: float, end_epoch: flo
     return [dict(row) for row in rows]
 
 
+def active_anomaly_counts(connection: sqlite3.Connection) -> dict[str, int]:
+    rows = connection.execute(
+        "SELECT severity, COUNT(*) FROM anomaly_events WHERE status = 'active' GROUP BY severity"
+    ).fetchall()
+    return {str(row[0]): int(row[1]) for row in rows if row[0]}
+
+
+def _escape_prom_label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def _finite_number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _format_prom_value(value: float) -> str:
+    if value.is_integer() and abs(value) < 1e18:
+        return str(int(value))
+    if abs(value) >= 1e-4:
+        return f"{value:.6f}".rstrip("0").rstrip(".")
+    return f"{value:g}"
+
+
+def _prom_labels(labels: dict[str, str]) -> str:
+    if not labels:
+        return ""
+    pairs = ",".join(f'{key}="{_escape_prom_label(val)}"' for key, val in labels.items())
+    return "{" + pairs + "}"
+
+
+def format_prometheus_metrics(
+    snapshot: dict[str, Any],
+    active_anomalies: dict[str, int] | None = None,
+) -> str:
+    lines: list[str] = []
+
+    def emit_family(name: str, help_text: str, samples: list[tuple[dict[str, str], float]]) -> None:
+        if not samples:
+            return
+        lines.append(f"# HELP {name} {help_text}")
+        lines.append(f"# TYPE {name} gauge")
+        for labels, val in samples:
+            lines.append(f"{name}{_prom_labels(labels)} {_format_prom_value(val)}")
+
+    cpu = snapshot.get("cpu") if isinstance(snapshot.get("cpu"), dict) else {}
+    cpu_pct = _finite_number(cpu.get("utilizationPercent"))
+    if cpu_pct is not None:
+        emit_family(
+            "m204_cpu_utilization_ratio",
+            "CPU utilization ratio (0.0 to 1.0).",
+            [({}, max(0.0, min(1.0, cpu_pct / 100.0)))],
+        )
+
+    mem = snapshot.get("memory") if isinstance(snapshot.get("memory"), dict) else {}
+    mem_samples: list[tuple[dict[str, str], float]] = []
+    for label, key in (
+        ("total", "totalBytes"),
+        ("used", "usedBytes"),
+        ("wired", "wiredBytes"),
+        ("compressed", "compressedBytes"),
+        ("inactive", "inactiveBytes"),
+    ):
+        val = _finite_number(mem.get(key))
+        if val is not None:
+            mem_samples.append(({"type": label}, val))
+    emit_family("m204_memory_bytes", "Unified memory breakdown in bytes.", mem_samples)
+
+    swap = mem.get("swap") if isinstance(mem.get("swap"), dict) else {}
+    swap_samples: list[tuple[dict[str, str], float]] = []
+    for label, key in (("total", "totalBytes"), ("used", "usedBytes"), ("free", "freeBytes")):
+        val = _finite_number(swap.get(key))
+        if val is not None:
+            swap_samples.append(({"type": label}, val))
+    emit_family("m204_swap_bytes", "Swap space breakdown in bytes.", swap_samples)
+
+    power_value = snapshot.get("power") if isinstance(snapshot.get("power"), dict) else {}
+    power_watts = _finite_number(power_value.get("powerWatts"))
+    if power_watts is not None:
+        emit_family("m204_soc_power_watts", "Estimated Apple Silicon SoC power in watts.", [({}, power_watts)])
+
+    disks = snapshot.get("disks") if isinstance(snapshot.get("disks"), dict) else {}
+    disk_bytes_samples: list[tuple[dict[str, str], float]] = []
+    disk_mounted_samples: list[tuple[dict[str, str], float]] = []
+    for mount_name in sorted(disks):
+        item = disks[mount_name]
+        if not isinstance(mount_name, str) or not mount_name or not isinstance(item, dict):
+            continue
+        disk_mounted_samples.append(({"mount": mount_name}, 1.0 if item.get("mounted") else 0.0))
+        for label, key in (("total", "totalBytes"), ("used", "usedBytes"), ("free", "freeBytes")):
+            val = _finite_number(item.get(key))
+            if val is not None:
+                disk_bytes_samples.append(({"mount": mount_name, "type": label}, val))
+    emit_family("m204_disk_bytes", "Disk capacity and usage in bytes.", disk_bytes_samples)
+    emit_family("m204_disk_mounted", "Whether a monitored disk is mounted (1=mounted, 0=unmounted).", disk_mounted_samples)
+
+    service_items = snapshot.get("services") if isinstance(snapshot.get("services"), dict) else {}
+    service_samples: list[tuple[dict[str, str], float]] = []
+    for service_name in sorted(service_items):
+        item = service_items[service_name]
+        if not isinstance(service_name, str) or not service_name or not isinstance(item, dict):
+            continue
+        service_samples.append(({"service": service_name}, 1.0 if item.get("ok") else 0.0))
+    emit_family("m204_service_up", "Local service health check status (1=up, 0=down).", service_samples)
+
+    anomaly_counts: dict[str, int] = {"warning": 0, "critical": 0}
+    if isinstance(active_anomalies, dict):
+        for severity, count in active_anomalies.items():
+            if not isinstance(severity, str) or not severity:
+                continue
+            val = _finite_number(count)
+            if val is not None:
+                anomaly_counts[severity] = int(val)
+    ordered_severities = ["warning", "critical"] + sorted(
+        sev for sev in anomaly_counts if sev not in ("warning", "critical")
+    )
+    anomaly_samples = [({"severity": sev}, float(anomaly_counts[sev])) for sev in ordered_severities]
+    emit_family("m204_active_anomalies", "Count of active host anomalies by severity.", anomaly_samples)
+
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
 def public_anomalies(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
@@ -642,6 +769,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_prometheus(self, text: str) -> None:
+        body = text.encode("utf8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def db(self) -> sqlite3.Connection:
         if self.sampler is not None:
             return self.sampler.connection
@@ -658,6 +793,9 @@ class Handler(BaseHTTPRequestHandler):
         connection = self.db()
         if parsed.path == "/health":
             self.send_json(200, {"status": "ok", "host": HOST_NAME, "mode": "read-only", "database": DB_PATH})
+        elif parsed.path == "/metrics":
+            snapshot = self.sampler.cached if self.sampler is not None else current_status()
+            self.send_prometheus(format_prometheus_metrics(snapshot, active_anomaly_counts(connection)))
         elif parsed.path == "/v1/status":
             start, end = day_window()
             if query.get("from") and query.get("to"):
