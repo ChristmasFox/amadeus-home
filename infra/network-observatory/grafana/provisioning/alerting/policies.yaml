@@ -15,4 +15,4 @@ policies:
           - - alertname
             - "="
             - M204AvalonDiskLow
-        repeat_interval: 24h
+        repeat_interval: 720h
