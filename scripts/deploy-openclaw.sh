@@ -45,6 +45,9 @@ and health checks, keeps VERSION unchanged, and does not create lab/v* tags.
 --auto-release is the formal Lab release after Arthur approval: VERSION bump
 commit, live verify, then lab/vX.Y.Z + GitHub Release. Both roll back the prior
 Compose image automatically if post-switch health or smoke checks fail.
+For a candidate whose running image has a non-Git tag, an operator may set
+LAB_APPROVED_LIVE_IMAGE_ID to the exact running sha256 image ID. The candidate
+must still build a fresh image and pass the live VERSION check.
 USAGE
 }
 
@@ -196,10 +199,19 @@ assert_release_version_advanced() {
 }
 
 assert_candidate_version_unchanged() {
-  local live_image live_commit live_version
+  local live_image live_commit live_version live_image_id
   live_image="$(resolve_live_image openclaw)" || fail 'Could not resolve live OpenClaw image for candidate.'
-  live_commit="$(image_source_commit "$live_image")" || fail 'Live OpenClaw image has no Git source tag.'
-  if git -C "$ROOT_DIR" cat-file -e "$live_commit^{commit}" 2>/dev/null; then
+  if ! live_commit="$(image_source_commit "$live_image")"; then
+    # An operator may pin the exact running image when a manually patched
+    # image has no Git tag. A fresh candidate build and checkpoint remain mandatory.
+    [[ "${CANDIDATE:-0}" == 1 && "${BUILD_OPENCLAW:-0}" == 1 && "${LAB_APPROVED_LIVE_IMAGE_ID:-}" =~ ^sha256:[0-9a-f]{64}$ ]] \
+      || fail 'Live OpenClaw image has no Git source tag; an exact approved image ID and fresh candidate build are required.'
+    live_image_id="$(orb -m "$MACHINE" -u root docker inspect --format '{{.Image}}' openclaw)" \
+      || fail 'Could not inspect the live OpenClaw image ID.'
+    [[ "$live_image_id" == "$LAB_APPROVED_LIVE_IMAGE_ID" ]] || fail 'Live OpenClaw image ID does not match the approved image ID.'
+    live_version="$(orb -m "$MACHINE" -u root docker exec openclaw cat /opt/amadeus/VERSION | tr -d '[:space:]')"
+    printf 'LIVE_IMAGE_ID_BRIDGE=validated\n'
+  elif git -C "$ROOT_DIR" cat-file -e "$live_commit^{commit}" 2>/dev/null; then
     live_version="$(git -C "$ROOT_DIR" show "$live_commit:VERSION" 2>/dev/null | tr -d '[:space:]')"
   elif ((LINEAGE_BRIDGE)); then
     live_version="$(orb -m "$MACHINE" -u root docker run --rm --entrypoint cat "$live_image" /opt/amadeus/VERSION | tr -d '[:space:]')"

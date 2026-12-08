@@ -57,6 +57,26 @@ AMADEUS_VERSION=1.9.9
 candidate_output="$(assert_candidate_version_unchanged)"
 grep -Fxq 'LINEAGE_BRIDGE=validated' <<<"$candidate_output"
 
+# A manually patched image is accepted only for a fresh candidate when the
+# operator pins its exact running image ID. No container or image is changed.
+fail() { echo "$*" >&2; exit 2; }
+CANDIDATE=1
+BUILD_OPENCLAW=1
+LINEAGE_BRIDGE=0
+approved_id="sha256:$(printf 'a%.0s' {1..64})"
+LAB_APPROVED_LIVE_IMAGE_ID="$approved_id"
+resolve_live_image() { printf '%s\n' 'local/openclaw-amadeus:custom-build'; }
+orb() {
+  if [[ "$*" == *'docker inspect'* ]]; then printf '%s\n' "$approved_id"; else printf '1.9.9\n'; fi
+}
+candidate_output="$(assert_candidate_version_unchanged)"
+grep -Fxq 'LIVE_IMAGE_ID_BRIDGE=validated' <<<"$candidate_output"
+if (LAB_APPROVED_LIVE_IMAGE_ID="sha256:$(printf 'b%.0s' {1..64})"; assert_candidate_version_unchanged) 2>/dev/null; then exit 1; fi
+if (LAB_APPROVED_LIVE_IMAGE_ID=''; assert_candidate_version_unchanged) 2>/dev/null; then exit 1; fi
+if (BUILD_OPENCLAW=0; assert_candidate_version_unchanged) 2>/dev/null; then exit 1; fi
+if (CANDIDATE=0; assert_candidate_version_unchanged) 2>/dev/null; then exit 1; fi
+if (AMADEUS_VERSION=1.10.4; assert_candidate_version_unchanged) 2>/dev/null; then exit 1; fi
+
 source_text="$(cat "$SCRIPT_ROOT/scripts/deploy-openclaw.sh")"
 grep -Fq -- '--lineage-bridge requires fresh OpenClaw and Product Radar builds' <<<"$source_text"
 grep -Fq 'BUILD_OPENCLAW == 1 && BUILD_RADAR == 1' <<<"$source_text"
