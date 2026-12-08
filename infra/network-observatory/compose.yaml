@@ -60,9 +60,11 @@ services:
     logging: *bounded_logs
     environment:
       ANO_VPS_METRICS_TARGET: "${ANO_VPS_METRICS_TARGET:-100.64.0.1:18799}"
+      ANO_BLACKBOX_TARGETS_JSON: ${ANO_BLACKBOX_TARGETS_JSON:-[]}
     volumes:
       - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/alloy:/var/lib/alloy/data
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ./alloy/blackbox.yml:/etc/alloy/blackbox.yml:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     ports:

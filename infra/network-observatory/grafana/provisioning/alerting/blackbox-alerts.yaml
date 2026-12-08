@@ -1,0 +1,119 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: blackbox-probes
+    folder: ANO Alerts
+    interval: 1m
+    rules:
+      - uid: ano-blackbox-probe-failed
+        title: BlackboxProbeFailed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              datasource:
+                type: prometheus
+                uid: ano-vm
+              editorMode: code
+              expr: probe_success == 0
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Blackbox probe failed for {{ $labels.job }}"
+          description: "Blackbox probe_success == 0 for target {{ $labels.job }}."
+        labels:
+          severity: critical
+          subsystem: blackbox
+
+      - uid: ano-tls-cert-expiring-soon
+        title: TlsCertExpiringSoon
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              datasource:
+                type: prometheus
+                uid: ano-vm
+              editorMode: code
+              expr: probe_ssl_earliest_cert_expiry > 0 and (probe_ssl_earliest_cert_expiry - time()) < 1209600
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1209600
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "TLS certificate expiring within 14 days for {{ $labels.job }}"
+          description: "Earliest TLS certificate expiry for {{ $labels.job }} is below 14 days (1209600s)."
+        labels:
+          severity: warning
+          subsystem: blackbox

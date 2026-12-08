@@ -285,3 +285,34 @@ loki.process "ninerouter" {
 
   forward_to = [loki.write.local.receiver]
 }
+
+prometheus.exporter.blackbox "probes" {
+  config_file = "/etc/alloy/blackbox.yml"
+
+  targets = array.concat(
+    [
+      {
+        name    = "loki_ready",
+        address = "http://loki:3100/ready",
+        module  = "http_2xx",
+      },
+      {
+        name    = "victoriametrics_health",
+        address = "http://victoriametrics:8428/health",
+        module  = "http_2xx",
+      },
+      {
+        name    = "dns_public",
+        address = "1.1.1.1:53",
+        module  = "dns_udp",
+      },
+    ],
+    encoding.from_json(coalesce(sys.env("ANO_BLACKBOX_TARGETS_JSON"), "[]")),
+  )
+}
+
+prometheus.scrape "blackbox" {
+  targets         = prometheus.exporter.blackbox.probes.targets
+  scrape_interval = "60s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
