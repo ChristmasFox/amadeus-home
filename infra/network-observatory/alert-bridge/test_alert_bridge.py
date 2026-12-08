@@ -517,8 +517,11 @@ class ProvisioningAndComposeContractTests(unittest.TestCase):
         exprs = [target["expr"] for panel in panels for target in panel["targets"]]
         self.assertIn('grafana_alerting_alerts{state="alerting"}', exprs)
         self.assertIn('ano_alert_outbox_files{state="pending"}', exprs)
-        targets = next(panel for panel in panels if panel["id"] == 2)["targets"]
-        self.assertTrue(targets[0]["instant"])
+        for panel_id in (2, 11):
+            panel = next(panel for panel in panels if panel["id"] == panel_id)
+            self.assertEqual(panel["type"], "table")
+            self.assertTrue(panel["targets"][0]["instant"])
+            self.assertEqual(panel["targets"][0]["format"], "table")
 
     def test_compose_alert_bridge_hardening_and_grafana_wiring(self):
         proc = subprocess.run(

@@ -797,9 +797,9 @@
     },
     {
       "id": 2,
-      "title": "各采集目标实时状态",
-      "description": "按采集任务展示当前状态。范围内退役的实例不会继续显示。",
-      "type": "stat",
+      "title": "业务与主机采集",
+      "description": "即时抓取状态；同名目标中任一抓取失败即显示离线。",
+      "type": "table",
       "datasource": {
         "type": "prometheus",
         "uid": "ano-vm"
@@ -807,8 +807,8 @@
       "gridPos": {
         "x": 0,
         "y": 17,
-        "w": 24,
-        "h": 7
+        "w": 12,
+        "h": 10
       },
       "targets": [
         {
@@ -816,73 +816,265 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "min by (job) (up)",
-          "legendFormat": "{{job}}",
+          "expr": "min by (job) (up{job=~\"amadeus-image|m204|tts|vps\"})",
           "refId": "A",
           "instant": true,
-          "range": false
+          "range": false,
+          "format": "table"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "noValue": "未采集",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+          "noValue": "未采集"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "采集目标"
+            },
+            "properties": [
               {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "amadeus-image": {
+                        "text": "图片资产服务"
+                      },
+                      "m204": {
+                        "text": "M204 主机"
+                      },
+                      "tts": {
+                        "text": "TTS 回退引擎"
+                      },
+                      "vps": {
+                        "text": "VPS 流量采集"
+                      }
+                    }
+                  }
+                ]
               }
             ]
           },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "未采集"
-                }
-              }
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状态"
             },
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "离线",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "在线",
-                  "color": "green"
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
                 }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "离线",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "在线",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
               }
-            }
-          ],
-          "color": {
-            "mode": "thresholds"
+            ]
           }
-        },
-        "overrides": []
+        ]
       },
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "horizontal",
-        "wideLayout": false,
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "状态",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "job": 0,
+              "Value": 1,
+              "Value #A": 1
+            },
+            "renameByName": {
+              "job": "采集目标",
+              "Value": "状态",
+              "Value #A": "状态"
+            }
+          }
         }
-      }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "观测栈与探针采集",
+      "description": "即时抓取状态；同名目标中任一抓取失败即显示离线。",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 17,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "min by (job) (up{job!~\"amadeus-image|m204|tts|vps\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "未采集"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "采集目标"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "alloy": {
+                        "text": "Alloy 采集器"
+                      },
+                      "grafana-alerting": {
+                        "text": "Grafana 告警引擎"
+                      },
+                      "alert-bridge": {
+                        "text": "Alert Bridge"
+                      },
+                      "integrations/blackbox/dns_public": {
+                        "text": "公网 DNS"
+                      },
+                      "integrations/blackbox/loki_ready": {
+                        "text": "Loki 就绪探针"
+                      },
+                      "integrations/blackbox/victoriametrics_health": {
+                        "text": "VictoriaMetrics 健康探针"
+                      },
+                      "victoriametrics": {
+                        "text": "VictoriaMetrics 采集端"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状态"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "离线",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "在线",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "状态",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "job": 0,
+              "Value": 1,
+              "Value #A": 1
+            },
+            "renameByName": {
+              "job": "采集目标",
+              "Value": "状态",
+              "Value #A": "状态"
+            }
+          }
+        }
+      ]
     }
   ],
   "refresh": "30s",

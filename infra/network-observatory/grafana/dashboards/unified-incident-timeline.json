@@ -1008,8 +1008,8 @@
     {
       "id": 3,
       "title": "当前线路拨测",
-      "description": "显示各拨测的即时结果。",
-      "type": "stat",
+      "description": "即时显示各拨测目标的探测结果。",
+      "type": "table",
       "datasource": {
         "type": "prometheus",
         "uid": "ano-vm"
@@ -1018,7 +1018,7 @@
         "x": 0,
         "y": 27,
         "w": 16,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -1026,73 +1026,117 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "probe_success",
-          "legendFormat": "{{job}}",
+          "expr": "min by (job) (probe_success)",
           "refId": "A",
           "instant": true,
-          "range": false
+          "range": false,
+          "format": "table"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "noValue": "未采集",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+          "noValue": "未采集"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "拨测项目"
+            },
+            "properties": [
               {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "integrations/blackbox/dns_public": {
+                        "text": "公网 DNS"
+                      },
+                      "integrations/blackbox/loki_ready": {
+                        "text": "Loki 就绪探针"
+                      },
+                      "integrations/blackbox/victoriametrics_health": {
+                        "text": "VictoriaMetrics 健康探针"
+                      }
+                    }
+                  }
+                ]
               }
             ]
           },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "未采集"
-                }
-              }
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状态"
             },
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "离线",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "在线",
-                  "color": "green"
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
                 }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "离线",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "在线",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
               }
-            }
-          ],
-          "color": {
-            "mode": "thresholds"
+            ]
           }
-        },
-        "overrides": []
+        ]
       },
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "horizontal",
-        "wideLayout": false,
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "状态",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "job": 0,
+              "Value": 1,
+              "Value #A": 1
+            },
+            "renameByName": {
+              "job": "拨测项目",
+              "Value": "状态",
+              "Value #A": "状态"
+            }
+          }
         }
-      }
+      ]
     },
     {
       "id": 8,
@@ -1107,7 +1151,7 @@
         "x": 16,
         "y": 27,
         "w": 8,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -1190,7 +1234,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 33,
         "w": 24,
         "h": 9
       },
