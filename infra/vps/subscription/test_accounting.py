@@ -32,7 +32,7 @@ from accounting_cli import (
     render_subscription_files,
     render_xray_candidate,
 )
-from accounting_service import AuthFailureTracker, AccountingHTTPServer, ServiceConfig, SourceFailure, XRAY_USER_STATS_PATTERN, _counter_integer, _request_shutdown, parse_hysteria_client_addr, parse_hysteria_online, parse_hysteria_traffic, parse_xray_fallback_stats, parse_xray_online, parse_xray_online_version, parse_xray_stats, xray_online_not_found_is_zero
+from accounting_service import AuthFailureTracker, AccountingHTTPServer, PROMETHEUS_CONTENT_TYPE, ServiceConfig, SourceFailure, XRAY_USER_STATS_PATTERN, _counter_integer, _request_shutdown, format_prometheus_metrics, parse_hysteria_client_addr, parse_hysteria_online, parse_hysteria_traffic, parse_xray_fallback_stats, parse_xray_online, parse_xray_online_version, parse_xray_stats, xray_online_not_found_is_zero
 from accounting_store import (
     ACCOUNT_IDS,
     INITIAL_ACCOUNT_IDS,
@@ -1046,6 +1046,234 @@ class SubscriptionRenderingTests(unittest.TestCase):
             retired_clients = json.loads((root / "candidate-retired.json").read_text(encoding="utf-8"))["inbounds"][0]["settings"]["clients"]
             self.assertEqual(len(retired_clients), len(MANAGED_ACCOUNT_IDS))
             self.assertNotIn(LEGACY.vless_uuid, json.dumps(retired_clients))
+
+
+class PrometheusMetricsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.store = AccountingStore(self.root / "accounts.sqlite")
+        self.store.initialize_accounts(LEGACY, created_at=NOW)
+        self.store.provision_m204(created_at=NOW)
+        self.store.record_provider_sample(
+            counter_bytes=1_000_000, total_bytes=100_000_000_000, reset_at="2026-11-01T00:00:00Z", sampled_at=NOW,
+        )
+        baseline = {account_id: (0, 0) for account_id in MANAGED_ACCOUNT_IDS}
+        self.store.record_counter_sample(
+            source="hysteria_traffic", protocol="hy2", counters=baseline,
+            generation="hy2-1", sampled_at=NOW, baseline=True,
+        )
+        self.store.record_counter_sample(
+            source="xray", protocol="vless", counters=baseline,
+            generation="xray-1", sampled_at=NOW, baseline=True,
+        )
+        self.store.record_provider_sample(
+            counter_bytes=1_500_000, total_bytes=100_000_000_000, reset_at="2026-11-01T00:00:00Z",
+            sampled_at="2026-10-08T04:01:00Z",
+        )
+        hy2_next = dict(baseline)
+        hy2_next["account-001"] = (1200, 3400)
+        vless_next = dict(baseline)
+        vless_next["account-001"] = (500, 900)
+        self.store.record_counter_sample(
+            source="hysteria_traffic", protocol="hy2", counters=hy2_next,
+            generation="hy2-1", sampled_at="2026-10-08T04:01:00Z",
+        )
+        self.store.record_counter_sample(
+            source="xray", protocol="vless", counters=vless_next,
+            generation="xray-1", sampled_at="2026-10-08T04:01:00Z",
+        )
+        self.store.record_reality_fallback_sample(
+            upload=11, download=22, generation="xray-1", sampled_at="2026-10-08T04:01:00Z",
+        )
+        self.store.record_security_event("hy2_auth_failure", "2026-10-08T04:01:10Z")
+        self.store.record_security_event("hy2_auth_failure", "2026-10-08T04:01:20Z")
+        self.store.record_security_event("hy2_auth_rate_limited", "2026-10-08T04:01:30Z")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_format_prometheus_metrics_renders_provider_accounts_security_and_fuse(self) -> None:
+        snapshot = self.store.public_snapshot(now=datetime(2026, 10, 8, 4, 2, tzinfo=timezone.utc))
+        fuse_snapshot = {
+            "version": 1,
+            "day": "2026-10-08",
+            "state": "WARNED",
+            "effectiveBytes": 42_000_000_000,
+            "warningThresholdBytes": 40_000_000_000,
+            "capThresholdBytes": 50_000_000_000,
+        }
+        rendered = format_prometheus_metrics(snapshot, fuse_snapshot)
+
+        self.assertIn("# TYPE vps_provider_bytes_total counter", rendered)
+        self.assertIn('vps_provider_bytes_total{direction="total"} 500000', rendered)
+
+        self.assertIn("# TYPE vps_account_bytes_total counter", rendered)
+        self.assertIn('vps_account_bytes_total{account="account-001",protocol="hy2",direction="rx"} 3400', rendered)
+        self.assertIn('vps_account_bytes_total{account="account-001",protocol="hy2",direction="tx"} 1200', rendered)
+        self.assertIn('vps_account_bytes_total{account="account-001",protocol="hy2",direction="total"} 4600', rendered)
+        self.assertIn('vps_account_bytes_total{account="account-001",protocol="vless",direction="rx"} 900', rendered)
+        self.assertIn('vps_account_bytes_total{account="account-001",protocol="vless",direction="tx"} 500', rendered)
+        self.assertIn('vps_account_bytes_total{account="account-001",protocol="vless",direction="total"} 1400', rendered)
+
+        self.assertIn("# TYPE vps_security_events_total counter", rendered)
+        self.assertIn('vps_security_events_total{event="hy2_auth_failure"} 2', rendered)
+        self.assertIn('vps_security_events_total{event="hy2_auth_rate_limited"} 1', rendered)
+        self.assertIn('vps_security_events_total{event="reality_fallback_bytes"} 33', rendered)
+
+        self.assertIn("# TYPE vps_daily_usage_bytes gauge", rendered)
+        self.assertIn("vps_daily_usage_bytes 42000000000", rendered)
+        self.assertIn('vps_fuse_threshold_bytes{level="warn"} 40000000000', rendered)
+        self.assertIn('vps_fuse_threshold_bytes{level="fuse"} 50000000000', rendered)
+        self.assertIn('vps_fuse_state{state="WARNED"} 1', rendered)
+        self.assertIn('vps_fuse_state{state="NORMAL"} 0', rendered)
+        self.assertIn('vps_fuse_state{state="CAPPED"} 0', rendered)
+
+    def test_format_prometheus_metrics_escapes_labels_and_filters_non_finite_and_bools(self) -> None:
+        rendered = format_prometheus_metrics(
+            {
+                "provider": {"deltaSinceMonitoringStartBytes": True, "lastCounterBytes": float("nan")},
+                "accounts": [
+                    {
+                        "accountId": 'acct\\"line\n1',
+                        "protocols": {
+                            "hy2": {"downloadBytes": 10, "uploadBytes": True, "totalBytes": float("inf")},
+                        },
+                    }
+                ],
+                "security": {},
+            },
+            {"state": "NORMAL", "effectiveBytes": False},
+        )
+        self.assertNotIn("vps_provider_bytes_total", rendered)
+        self.assertNotIn("vps_daily_usage_bytes", rendered)
+        self.assertIn('vps_account_bytes_total{account="acct\\\\\\"line\\n1",protocol="hy2",direction="rx"} 10', rendered)
+        self.assertNotIn('direction="tx"', rendered)
+        self.assertNotIn('direction="total"', rendered)
+
+    def test_metrics_config_env_parsing_is_optional(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            default_cfg = ServiceConfig.from_env()
+        self.assertIsNone(default_cfg.metrics_token_file)
+        self.assertIsNone(default_cfg.traffic_fuse_snapshot_file)
+
+        with patch.dict(
+            os.environ,
+            {
+                "VPS_METRICS_TOKEN_FILE": "/etc/amadeus-accounting/metrics-token",
+                "VPS_TRAFFIC_FUSE_SNAPSHOT_FILE": "/var/lib/amadeus-traffic-fuse/public-snapshot.json",
+            },
+            clear=True,
+        ):
+            configured = ServiceConfig.from_env()
+        self.assertEqual(configured.metrics_token_file, Path("/etc/amadeus-accounting/metrics-token"))
+        self.assertEqual(configured.traffic_fuse_snapshot_file, Path("/var/lib/amadeus-traffic-fuse/public-snapshot.json"))
+
+    def test_http_metrics_fails_closed_when_token_unset(self) -> None:
+        server = AccountingHTTPServer(("127.0.0.1", 0), self.store)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(HTTPError) as error:
+                urlopen(f"http://127.0.0.1:{server.server_port}/metrics", timeout=2)
+            self.assertEqual(error.exception.code, 404)
+            self.assertEqual(json.loads(error.exception.read().decode()), {"status": "not_found"})
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_http_metrics_auth_and_zero_credential_leakage(self) -> None:
+        token_file = self.root / "metrics-token"
+        metrics_token = "test-metrics-bearer-token-secret"
+        token_file.write_text(metrics_token + "\n", encoding="utf-8")
+
+        fuse_file = self.root / "fuse-snapshot.json"
+        fuse_file.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "day": "2026-10-08",
+                    "state": "NORMAL",
+                    "effectiveBytes": 12_345_678,
+                    "warningThresholdBytes": 40_000_000_000,
+                    "capThresholdBytes": 50_000_000_000,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        server = AccountingHTTPServer(
+            ("127.0.0.1", 0),
+            self.store,
+            metrics_token_file=token_file,
+            traffic_fuse_snapshot_file=fuse_file,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/metrics"
+            with self.assertRaises(HTTPError) as missing_err:
+                urlopen(url, timeout=2)
+            self.assertEqual(missing_err.exception.code, 401)
+            self.assertEqual(json.loads(missing_err.exception.read().decode()), {"status": "unauthorized"})
+
+            bad_req = Request(url, headers={"Authorization": "Bearer wrong-token"})
+            with self.assertRaises(HTTPError) as bad_err:
+                urlopen(bad_req, timeout=2)
+            self.assertEqual(bad_err.exception.code, 401)
+
+            good_req = Request(url, headers={"Authorization": f"Bearer {metrics_token}"})
+            with urlopen(good_req, timeout=2) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get("Content-Type"), PROMETHEUS_CONTENT_TYPE)
+                self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+                body = response.read().decode("utf-8")
+
+            self.assertIn('vps_provider_bytes_total{direction="total"} 500000', body)
+            self.assertIn("vps_daily_usage_bytes 12345678", body)
+            self.assertIn('vps_fuse_state{state="NORMAL"} 1', body)
+
+            # Verify zero credential, token, UUID, or metrics bearer token leakage.
+            self.assertNotIn(metrics_token, body)
+            for row in self.store.account_records_for_runtime():
+                for secret_field in ("subscription_token", "hy2_secret", "vless_uuid"):
+                    self.assertNotIn(str(row[secret_field]), body)
+
+            # Corrupt fuse snapshot must degrade gracefully without failing /metrics.
+            fuse_file.write_text("{not-valid-json", encoding="utf-8")
+            with urlopen(good_req, timeout=2) as degraded_response:
+                self.assertEqual(degraded_response.status, 200)
+                degraded_body = degraded_response.read().decode("utf-8")
+            self.assertIn('vps_provider_bytes_total{direction="total"} 500000', degraded_body)
+            self.assertNotIn("vps_daily_usage_bytes", degraded_body)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_vps_traffic_fuse_dashboard_contract(self) -> None:
+        dashboard_path = (
+            SCRIPT_DIR.parents[2]
+            / "infra"
+            / "network-observatory"
+            / "grafana"
+            / "dashboards"
+            / "vps-traffic-fuse.json"
+        )
+        dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
+        self.assertEqual(dashboard["schemaVersion"], 39)
+        self.assertFalse(dashboard["editable"])
+        self.assertEqual(dashboard["uid"], "vps-traffic-fuse")
+        self.assertEqual(dashboard["title"], "VPS Traffic & Fuse")
+        self.assertEqual(dashboard["tags"], ["ANO", "vps", "traffic", "fuse"])
+        panels = dashboard["panels"]
+        self.assertEqual(len(panels), 5)
+        for panel in panels:
+            self.assertEqual(panel["datasource"], {"type": "prometheus", "uid": "ano-vm"})
+            self.assertGreaterEqual(len(panel["targets"]), 1)
+            for target in panel["targets"]:
+                self.assertEqual(target["datasource"], {"type": "prometheus", "uid": "ano-vm"})
 
 
 if __name__ == "__main__":
