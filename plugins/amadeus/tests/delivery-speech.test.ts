@@ -43,7 +43,7 @@ test('Okabe speech requests select the amadeus-tts-okabe model route while Kuris
     assert.deepEqual(requests, [
       { model: 'amadeus-tts', voice: 'kurisu-v1' },
       { model: 'amadeus-tts-okabe', voice: 'Okabe-v1' },
-      { model: 'amadeus-tts-mayuri', voice: 'Mayuri-v1' },
+      { model: 'amadeus-tts-mayuri', voice: 'Mayuri-v2' },
     ]);
   } finally {
     globalThis.fetch = originalFetch;
