@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { IdentityStore } from '@agent/identity';
 import {
   buildLabChatterPrompt,
+  DEFAULT_LAB_CHATTER_POLICY,
   isWithinActiveHours,
   LAB_CHATTER_SCENES,
   LAB_SPEAKERS,
   LabChatterController,
+  labChatterPolicyFromConfig,
   localClockParts,
   pickLabScene,
   pickLabSpeaker,
@@ -17,7 +19,8 @@ import {
   sanitizeChatterOutput,
 } from '../src/lab-chatter.js';
 import { groupMemberWhatsAppMentions, resolveGroupMemberMentions } from '../src/identity.js';
-import type { AmadeusConfig } from '../src/config.js';
+import { configFor, type AmadeusConfig } from '../src/config.js';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 
 test('resolveGroupMemberMentions converts reviewed member @names to native E.164 mentions and ignores emails/unknowns', () => {
   const members = [
@@ -155,4 +158,90 @@ test('LabChatterController enforces warmup, quiet window, daily cap, and marks c
   assert.equal((await controller.tick()).action, 'sent');
   nowMs += 61 * 60_000;
   assert.equal((await controller.tick()).reason, 'daily_cap_reached');
+});
+
+test('DEFAULT_LAB_CHATTER_POLICY uses 06:00-23:00 active window and moderate cadence', () => {
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeStartHour, 6);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeEndHour, 23);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeEndMinute, 0);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.minGapMs, 60 * 60_000);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxGapMs, 120 * 60_000);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.quietAfterActivityMs, 12 * 60_000);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxPerDay, 8);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.photoProbability, 0.85);
+
+  // 05:59 Asia/Shanghai -> outside; 06:00 -> inside; 23:00 -> inside; 23:01 -> outside
+  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T21:59:00Z')), DEFAULT_LAB_CHATTER_POLICY), false);
+  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T22:00:00Z')), DEFAULT_LAB_CHATTER_POLICY), true);
+  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T15:00:00Z')), DEFAULT_LAB_CHATTER_POLICY), true);
+  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T15:01:00Z')), DEFAULT_LAB_CHATTER_POLICY), false);
+});
+
+test('LabChatterController retries empty_or_invalid_output after a short backoff and logs it', async () => {
+  let nowMs = Date.parse('2026-12-07T04:00:00Z'); // 12:00 Asia/Shanghai
+  let attempt = 0;
+  const logs: string[] = [];
+  const sent: string[] = [];
+  const controller = new LabChatterController({
+    now: () => nowMs,
+    random: () => 0.5,
+    readMainGroupId: async () => 'main-lab@g.us',
+    enabledSpeakers: () => [...LAB_SPEAKERS],
+    companionE164s: async () => ({}),
+    groupMembers: () => [],
+    groupMemberNames: () => [],
+    complete: async () => (++attempt === 1 ? '' : '嘟嘟噜♪ 今天天气真好呢！'),
+    send: async ({ message }) => { sent.push(message); },
+    log: (line) => { logs.push(line); },
+  });
+
+  // Warmup is 5~15m (with random=0.5 -> 10m).
+  assert.equal((await controller.tick()).reason, 'initial_warmup_scheduled');
+  assert.ok(logs.some((l) => l.includes('warmup scheduled')));
+
+  nowMs += 10 * 60_000;
+  assert.equal((await controller.tick()).reason, 'empty_or_invalid_output');
+  assert.ok(logs.some((l) => l.includes('empty_or_invalid_output')));
+
+  // 5m later is still waiting; 10m later retries and succeeds (does not burn full 60m gap).
+  nowMs += 5 * 60_000;
+  assert.equal((await controller.tick()).reason, 'waiting_for_next_slot');
+  nowMs += 5 * 60_000;
+  assert.equal((await controller.tick()).action, 'sent');
+  assert.equal(sent.length, 1);
+});
+
+test('configFor parses and validates optional labChatter policy overrides and labChatterPolicyFromConfig maps them', () => {
+  const cfg = configFor({
+    pluginConfig: {
+      labChatterMode: 'deliver',
+      labChatterMinGapMinutes: 45,
+      labChatterMaxGapMinutes: 90,
+      labChatterMaxPerDay: 10,
+      labChatterQuietMinutes: 8,
+      labChatterActiveStartHour: 7,
+      labChatterActiveEndHour: 22,
+      labChatterActiveEndMinute: 30,
+      labChatterPhotoProbability: 0.9,
+    },
+  } as unknown as OpenClawPluginApi);
+
+  const policy = labChatterPolicyFromConfig(cfg);
+  assert.deepEqual(policy, {
+    minGapMs: 45 * 60_000,
+    maxGapMs: 90 * 60_000,
+    maxPerDay: 10,
+    quietAfterActivityMs: 8 * 60_000,
+    activeStartHour: 7,
+    activeEndHour: 22,
+    activeEndMinute: 30,
+    photoProbability: 0.9,
+  });
+
+  // When minGapMinutes exceeds maxGapMinutes (or default max), maxGapMs is clamped up to minGapMs.
+  assert.equal(labChatterPolicyFromConfig({ labChatterMinGapMinutes: 150 }).maxGapMs, 150 * 60_000);
+
+  // Out-of-range values fail fast at config load.
+  assert.throws(() => configFor({ pluginConfig: { labChatterPhotoProbability: 1.5 } } as unknown as OpenClawPluginApi), /between 0 and 1/u);
+  assert.throws(() => configFor({ pluginConfig: { labChatterActiveStartHour: 24 } } as unknown as OpenClawPluginApi), /between 0 and 23/u);
 });

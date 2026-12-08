@@ -73,16 +73,42 @@ export interface LabChatterPolicy {
 
 export const DEFAULT_LAB_CHATTER_POLICY: LabChatterPolicy = {
   timezone: 'Asia/Shanghai',
-  activeStartHour: 10,
+  activeStartHour: 6,
   activeEndHour: 23,
-  activeEndMinute: 30,
-  minGapMs: 135 * 60_000, // 2h 15m
-  maxGapMs: 270 * 60_000, // 4h 30m
-  quietAfterActivityMs: 20 * 60_000,
-  maxPerDay: 4,
-  photoProbability: 0.65,
+  activeEndMinute: 0,
+  minGapMs: 60 * 60_000, // 1h
+  maxGapMs: 120 * 60_000, // 2h
+  quietAfterActivityMs: 12 * 60_000,
+  maxPerDay: 8,
+  photoProbability: 0.85,
   povProbability: 0.7,
 };
+
+export function labChatterPolicyFromConfig(config: Pick<
+  AmadeusConfig,
+  | 'labChatterMinGapMinutes'
+  | 'labChatterMaxGapMinutes'
+  | 'labChatterMaxPerDay'
+  | 'labChatterQuietMinutes'
+  | 'labChatterActiveStartHour'
+  | 'labChatterActiveEndHour'
+  | 'labChatterActiveEndMinute'
+  | 'labChatterPhotoProbability'
+>): Partial<LabChatterPolicy> {
+  const policy: Partial<LabChatterPolicy> = {};
+  if (config.labChatterMinGapMinutes !== undefined) policy.minGapMs = config.labChatterMinGapMinutes * 60_000;
+  if (config.labChatterMaxGapMinutes !== undefined) policy.maxGapMs = config.labChatterMaxGapMinutes * 60_000;
+  const effectiveMin = policy.minGapMs ?? DEFAULT_LAB_CHATTER_POLICY.minGapMs;
+  const effectiveMax = policy.maxGapMs ?? DEFAULT_LAB_CHATTER_POLICY.maxGapMs;
+  if (effectiveMax < effectiveMin) policy.maxGapMs = effectiveMin;
+  if (config.labChatterMaxPerDay !== undefined) policy.maxPerDay = config.labChatterMaxPerDay;
+  if (config.labChatterQuietMinutes !== undefined) policy.quietAfterActivityMs = config.labChatterQuietMinutes * 60_000;
+  if (config.labChatterActiveStartHour !== undefined) policy.activeStartHour = config.labChatterActiveStartHour;
+  if (config.labChatterActiveEndHour !== undefined) policy.activeEndHour = config.labChatterActiveEndHour;
+  if (config.labChatterActiveEndMinute !== undefined) policy.activeEndMinute = config.labChatterActiveEndMinute;
+  if (config.labChatterPhotoProbability !== undefined) policy.photoProbability = config.labChatterPhotoProbability;
+  return policy;
+}
 
 export interface LocalClockParts {
   dateKey: string;
@@ -323,8 +349,11 @@ export class LabChatterController {
       return { action: 'skipped', reason: 'daily_cap_reached' };
     }
     if (this.nextEligibleAt === 0) {
-      const warmup = Math.round(this.policy.minGapMs * (0.15 + this.random() * 0.35));
+      const minWarmup = Math.min(5 * 60_000, Math.round(this.policy.minGapMs * 0.1));
+      const maxWarmup = Math.min(15 * 60_000, Math.round(this.policy.minGapMs * 0.25));
+      const warmup = minWarmup + Math.round(this.random() * Math.max(0, maxWarmup - minWarmup));
       this.nextEligibleAt = nowMs + warmup;
+      this.deps.log?.(`lab chatter warmup scheduled delay_ms=${warmup}`);
       return { action: 'skipped', reason: 'initial_warmup_scheduled' };
     }
     if (nowMs < this.nextEligibleAt) {
@@ -391,7 +420,9 @@ export class LabChatterController {
     }
 
     if (!text) {
-      this.scheduleNextGap(nowMs);
+      const retryDelayMs = Math.min(10 * 60_000, this.policy.minGapMs);
+      this.nextEligibleAt = nowMs + retryDelayMs;
+      this.deps.log?.(`lab chatter skipped reason=empty_or_invalid_output speaker=${speaker.id} scene=${scene.id} photo=${Boolean(photoPerspective)} retry_in_ms=${retryDelayMs}`);
       return { action: 'skipped', reason: 'empty_or_invalid_output' };
     }
     const companionE164s = await this.deps.companionE164s();
@@ -451,6 +482,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
   const lifeStore = new LabLifeStateStore(config.labLifeStateFile);
 
   const controller = new LabChatterController({
+    policy: labChatterPolicyFromConfig(config),
     readMainGroupId: async () => {
       cachedMainGroupId = await readMainGroupIdFromFile(config.labChatterGroupTargetFile);
       return cachedMainGroupId;
