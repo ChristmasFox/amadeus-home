@@ -63,3 +63,33 @@ loki.write "local" {
     url = "http://loki:3100/loki/api/v1/push"
   }
 }
+
+prometheus.scrape "alloy" {
+  targets = [
+    {
+      __address__ = "127.0.0.1:12345",
+      job         = "alloy",
+    },
+  ]
+  metrics_path    = "/metrics"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.scrape "victoriametrics" {
+  targets = [
+    {
+      __address__ = "victoriametrics:8428",
+      job         = "victoriametrics",
+    },
+  ]
+  metrics_path    = "/metrics"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://victoriametrics:8428/api/v1/write"
+  }
+}
