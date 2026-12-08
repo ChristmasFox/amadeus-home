@@ -99,6 +99,7 @@ def account(value, expected_id):
         'protocols': {p: protocol(protocols.get(p)) for p in protocol_ids},
         'totalMonitoredBytes': count(value.get('totalMonitoredBytes')),
         'knownMonitoredBytes': count(value.get('knownMonitoredBytes')),
+        'billingCycleBytes': count(value.get('billingCycleBytes')),
         'totalsComplete': value.get('totalsComplete') is True,
         'windowBytes': count(value.get('windowBytes')),
         'windowComplete': value.get('windowComplete') is True,
@@ -212,6 +213,7 @@ try:
         'generatedAt': timestamp(raw.get('generatedAt')),
         'monitoringStartedAt': timestamp(raw.get('monitoringStartedAt')),
         'accounts': accounts,
+        'billingCycleStartedAt': timestamp(raw.get('billingCycleStartedAt')),
         'legacy': legacy,
         'protocolTotals': {
             p: {

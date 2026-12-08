@@ -89,6 +89,7 @@ interface VpsSubscriptionAccount {
   protocols: Record<'hy2' | 'vless', VpsSubscriptionProtocolUsage>;
   totalMonitoredBytes: number | null;
   knownMonitoredBytes: number | null;
+  billingCycleBytes: number | null;
   totalsComplete: boolean;
   windowBytes: number | null;
   windowComplete: boolean;
@@ -97,6 +98,7 @@ interface VpsSubscriptionAccount {
 interface VpsSubscriptionSnapshot {
   generatedAt: string | null;
   monitoringStartedAt: string | null;
+  billingCycleStartedAt: string | null;
   accounts: VpsSubscriptionAccount[];
   legacy: VpsSubscriptionAccount;
   protocolTotals: Record<'hy2' | 'vless', { knownBytes: number | null; observedAccounts: number | null; complete: boolean; source: Record<string, unknown> }>;
@@ -857,6 +859,7 @@ function sanitizeSubscriptionAccount(value: unknown, expectedId: VpsSubscription
     },
     totalMonitoredBytes: nonnegativeInteger(item.totalMonitoredBytes),
     knownMonitoredBytes: nonnegativeInteger(item.knownMonitoredBytes),
+    billingCycleBytes: nonnegativeInteger(item.billingCycleBytes),
     totalsComplete: item.totalsComplete === true,
     windowBytes: nonnegativeInteger(item.windowBytes),
     windowComplete: item.windowComplete === true,
@@ -997,6 +1000,7 @@ function sanitizedSubscriptionSnapshot(value: unknown, accountMap = defaultVpsAc
   return {
     generatedAt: safeIso(item.generatedAt),
     monitoringStartedAt: safeIso(item.monitoringStartedAt),
+    billingCycleStartedAt: safeIso(item.billingCycleStartedAt),
     accounts: managedIds.map((id) => sanitizeSubscriptionAccount(rows.get(id), id)),
     legacy,
     protocolTotals,

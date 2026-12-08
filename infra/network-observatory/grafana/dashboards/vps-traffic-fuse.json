@@ -1,113 +1,687 @@
 {
-  "annotations": {"list": []},
+  "annotations": {
+    "list": []
+  },
   "editable": false,
   "graphTooltip": 1,
   "panels": [
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Daily cumulative VPS traffic usage against the 40 GB warning and 50 GB fuse thresholds.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "description": "当前计费周期已用流量占总配额的比例（已用 / 总配额）。",
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
-          "unit": "decbytes"
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              },
+              {
+                "color": "#FF9830",
+                "value": 0.7
+              },
+              {
+                "color": "#F2495C",
+                "value": 0.85
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 15,
+          "valueSize": 28
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_provider_cycle_used_bytes / vps_provider_cycle_quota_bytes",
+          "instant": true,
+          "range": false,
+          "legendFormat": "本月配额已用",
+          "refId": "A"
+        }
+      ],
+      "title": "本月流量总配额进度条",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "noValue": "0 B"
         },
         "overrides": [
           {
-            "matcher": {"id": "byName", "options": "Warn threshold"},
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
             "properties": [
-              {"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}},
-              {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}
+              {
+                "id": "displayName",
+                "value": "本月已用"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
             ]
           },
           {
-            "matcher": {"id": "byName", "options": "Fuse threshold"},
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
             "properties": [
-              {"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}},
-              {"id": "custom.lineStyle", "value": {"dash": [6, 6], "fill": "dash"}}
+              {
+                "id": "displayName",
+                "value": "本月总配额"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "近 24h 流量"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#73BF69",
+                      "value": null
+                    },
+                    {
+                      "color": "#FF9830",
+                      "value": 30000000000
+                    },
+                    {
+                      "color": "#F2495C",
+                      "value": 40000000000
+                    }
+                  ]
+                }
+              }
             ]
           }
         ]
       },
-      "gridPos": {"h": 8, "w": 16, "x": 0, "y": 0},
-      "id": 1,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "vps_daily_usage_bytes", "legendFormat": "Daily usage", "refId": "A"},
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "vps_fuse_threshold_bytes{level=\"warn\"}", "legendFormat": "Warn threshold", "refId": "B"},
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "vps_fuse_threshold_bytes{level=\"fuse\"}", "legendFormat": "Fuse threshold", "refId": "C"}
-      ],
-      "title": "Daily cumulative usage vs fuse thresholds",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Current daily traffic-fuse state (1 indicates the active state).",
-      "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {"options": {"0": {"color": "text", "text": "INACTIVE"}, "1": {"color": "green", "text": "ACTIVE"}}, "type": "value"}
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "text", "value": null},
-              {"color": "green", "value": 1}
-            ]
-          },
-          "unit": "none"
-        },
-        "overrides": []
+      "gridPos": {
+        "h": 5,
+        "w": 12,
+        "x": 12,
+        "y": 0
       },
-      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 0},
       "id": 2,
-      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "vps_fuse_state", "legendFormat": "{{state}}", "refId": "A"}],
-      "title": "Fuse state",
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 32
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_provider_cycle_used_bytes",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_provider_cycle_quota_bytes",
+          "instant": true,
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "increase(vps_provider_bytes_total[24h])",
+          "instant": true,
+          "range": false,
+          "refId": "C"
+        }
+      ],
+      "title": "流量概览（已用 / 总配额 / 近 24h）",
       "type": "stat"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Provider counter throughput over a 5-minute window.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "Bps"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
-      "id": 3,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "rate(vps_provider_bytes_total[5m])", "legendFormat": "{{direction}}", "refId": "A"}],
-      "title": "Provider throughput",
-      "type": "timeseries"
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "description": "所有协议按账号合计。首次从启用统计时开始采集，此后随 KiwiVM 账期重置，在确认新周期后的首个采样点归零。",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "color": {
+            "mode": "continuous-BlPu"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "id": 6,
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "valueMode": "text",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "sort_desc(vps_account_cycle_bytes)",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{account}}",
+          "refId": "A"
+        }
+      ],
+      "title": "每账号本计费周期累计流量",
+      "type": "bargauge"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Per-account traffic rate broken down by protocol (HY2 and VLESS).",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "Bps"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "description": "按账号汇总近 24 小时流量增量。",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "color": {
+            "mode": "continuous-GrYlRd"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "id": 7,
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "valueMode": "text",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "sort_desc(sum by (account) (increase(vps_account_bytes_total{direction=\"total\"}[24h])))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{account}}",
+          "refId": "A"
+        }
+      ],
+      "title": "每账号近 24h 流量（合并统计）",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 15,
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "40 GB 预警线"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "50 GB 熔断线"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F2495C"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
       "id": 4,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "sum by (account, protocol) (rate(vps_account_bytes_total{direction=\"total\"}[5m]))", "legendFormat": "{{account}} ({{protocol}})", "refId": "A"}],
-      "title": "Per-account & protocol traffic",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "increase(vps_provider_bytes_total[24h])",
+          "legendFormat": "近 24h 全 VPS 流量",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_daily_usage_bytes",
+          "legendFormat": "熔断口径当日流量",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_fuse_threshold_bytes{level=\"warn\"}",
+          "legendFormat": "40 GB 预警线",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_fuse_threshold_bytes{level=\"fuse\"}",
+          "legendFormat": "50 GB 熔断线",
+          "refId": "D"
+        }
+      ],
+      "title": "每日流量趋势与 40G / 50G 熔断线",
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Rate of sanitized VPS security events and REALITY fallback traffic.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "ops"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 20,
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
       "id": 5,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "sum by (event) (rate(vps_security_events_total[5m]))", "legendFormat": "{{event}}", "refId": "A"}],
-      "title": "Security events rate",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "rate(vps_provider_bytes_total[5m])",
+          "legendFormat": "全 VPS 速率",
+          "refId": "A"
+        }
+      ],
+      "title": "全 VPS 实时流量速率",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "HY2 鉴权失败"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#73BF69",
+                      "value": null
+                    },
+                    {
+                      "color": "#FF9830",
+                      "value": 10
+                    },
+                    {
+                      "color": "#F2495C",
+                      "value": 100
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "HY2 限流拦截"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#73BF69",
+                      "value": null
+                    },
+                    {
+                      "color": "#FF9830",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "REALITY 回落累计"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8AB8FF"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 32
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_security_events_total{event=\"hy2_auth_failure\"}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_security_events_total{event=\"hy2_auth_rate_limited\"}",
+          "instant": true,
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_security_events_total{event=\"reality_fallback_bytes\"}",
+          "instant": true,
+          "range": false,
+          "refId": "C"
+        }
+      ],
+      "title": "安全异常计数",
+      "type": "stat"
     }
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["ANO", "vps", "traffic", "fuse"],
-  "templating": {"list": []},
-  "time": {"from": "now-24h", "to": "now"},
+  "tags": [
+    "Amadeus",
+    "VPS",
+    "流量",
+    "熔断"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
   "timepicker": {},
   "timezone": "browser",
-  "title": "VPS Traffic & Fuse",
+  "title": "02 VPS 流量与熔断（每日与总量）",
   "uid": "vps-traffic-fuse",
   "version": 1
 }

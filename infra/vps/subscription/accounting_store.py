@@ -826,6 +826,35 @@ class AccountingStore:
             }
         return result
 
+    def record_billing_cycle_baseline(self, sampled_at: str) -> None:
+        """Checkpoint cumulative account totals after collecting this sample."""
+        sampled = _parse_time(sampled_at)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            provider = db.execute("SELECT reset_at,last_sample_at FROM provider_state WHERE singleton=1").fetchone()
+            reset = _parse_time(provider["reset_at"])
+            if sampled is None or reset is None or reset <= sampled or provider["last_sample_at"] != sampled_at:
+                return
+            previous = db.execute("SELECT value FROM schema_meta WHERE key='billing_cycle_baseline'").fetchone()
+            if previous:
+                previous_reset = _parse_time(json.loads(previous["value"])["resetAt"])
+                if previous_reset is not None and sampled < previous_reset:
+                    return
+            totals = db.execute(
+                "SELECT account_id,SUM(cumulative_upload_bytes+cumulative_download_bytes) AS bytes "
+                "FROM counter_state GROUP BY account_id"
+            )
+            baseline = {
+                "startedAt": sampled_at,
+                "resetAt": reset.isoformat(),
+                "totals": {row["account_id"]: row["bytes"] for row in totals},
+            }
+            db.execute(
+                "INSERT INTO schema_meta(key,value) VALUES('billing_cycle_baseline',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(baseline),),
+            )
+
     def public_snapshot(
         self, *, now: datetime | None = None, window_seconds: int = 24 * 60 * 60,
         auth_security: Mapping[str, object] | None = None,
@@ -836,6 +865,7 @@ class AccountingStore:
         cutoff_dt = current - timedelta(seconds=max(60, window_seconds))
         cutoff = cutoff_dt.isoformat(timespec="seconds").replace("+00:00", "Z")
         with self._connect() as db:
+            db.execute("BEGIN")
             accounts = db.execute("SELECT account_id,enabled,is_legacy,created_at FROM accounts ORDER BY is_legacy,account_id").fetchall()
             states = {
                 (row["account_id"], row["protocol"]): row
@@ -872,6 +902,9 @@ class AccountingStore:
                 (cutoff,),
             ).fetchall()
         window_by_account = {(row["account_id"], row["protocol"]): row for row in window_rows}
+        cycle = json.loads(meta["billing_cycle_baseline"]) if "billing_cycle_baseline" in meta else None
+        if cycle and current >= _parse_time(cycle["resetAt"]):
+            cycle = None
         started_at = meta.get("accounting_started_at")
         started_dt = _parse_time(started_at)
         account_created_at = {str(row["account_id"]): str(row["created_at"]) for row in accounts}
@@ -993,6 +1026,7 @@ class AccountingStore:
                 "protocols": protocols,
                 "totalMonitoredBytes": sum(known_totals) if complete_protocols else None,
                 "knownMonitoredBytes": sum(known_totals),
+                "billingCycleBytes": max(0, sum(known_totals) - cycle["totals"].get(account_id, 0)) if cycle else None,
                 "totalsComplete": complete_protocols,
                 "windowBytes": sum(recent_totals) if recent_complete else None,
                 "windowComplete": recent_complete,
@@ -1095,6 +1129,7 @@ class AccountingStore:
         common = {
             "generatedAt": generated_at,
             "monitoringStartedAt": started_at,
+            "billingCycleStartedAt": cycle["startedAt"] if cycle else None,
             "accounts": [account_results[a] for a in MANAGED_ACCOUNT_IDS if a in account_results],
             "legacy": account_results.get(LEGACY_ID),
             "protocolTotals": protocol_totals,

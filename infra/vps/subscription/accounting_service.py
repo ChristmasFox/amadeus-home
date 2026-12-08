@@ -25,7 +25,7 @@ from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-from accounting_store import ACCOUNT_IDS, AUTH_IDS, LEGACY_ID, VLESS_EMAILS, AccountingStore, utc_now
+from accounting_store import ACCOUNT_IDS, AUTH_IDS, LEGACY_ID, VLESS_EMAILS, AccountingStore, _parse_time, utc_now
 
 
 MAX_AUTH_BODY_BYTES = 4096
@@ -105,6 +105,7 @@ def format_prometheus_metrics(
     provider_samples: list[tuple[dict[str, str], int | float]] = []
     cycle_used_samples: list[tuple[dict[str, str], int | float]] = []
     cycle_quota_samples: list[tuple[dict[str, str], int | float]] = []
+    cycle_reset_samples: list[tuple[dict[str, str], int | float]] = []
     provider = accounting_snapshot.get("provider")
     if isinstance(provider, Mapping):
         total = _prom_number(provider.get("deltaSinceMonitoringStartBytes"))
@@ -112,6 +113,10 @@ def format_prometheus_metrics(
             total = _prom_number(provider.get("lastCounterBytes"))
         if total is not None:
             provider_samples.append(({"direction": "total"}, total))
+        reset_at = provider.get("resetAt")
+        reset = _parse_time(reset_at) if isinstance(reset_at, str) else None
+        if reset is not None:
+            cycle_reset_samples.append(({}, int(reset.timestamp())))
         cycle_used = _prom_number(provider.get("lastCounterBytes"))
         if cycle_used is not None:
             cycle_used_samples.append(({}, cycle_used))
@@ -140,7 +145,12 @@ def format_prometheus_metrics(
         cycle_quota_samples,
     )
 
+    _append_metric_family(
+        lines, "vps_provider_cycle_reset_timestamp_seconds",
+        "Scheduled billing-cycle reset time as a Unix timestamp.", "gauge", cycle_reset_samples,
+    )
     account_samples: list[tuple[dict[str, str], int | float]] = []
+    cycle_account_samples: list[tuple[dict[str, str], int | float]] = []
     accounts = accounting_snapshot.get("accounts")
     if isinstance(accounts, list):
         for entry in accounts:
@@ -150,6 +160,9 @@ def format_prometheus_metrics(
             protocols = entry.get("protocols")
             if not isinstance(account_id, str) or not account_id or not isinstance(protocols, Mapping):
                 continue
+            cycle_bytes = _prom_number(entry.get("billingCycleBytes"))
+            if cycle_bytes is not None:
+                cycle_account_samples.append(({"account": account_id}, cycle_bytes))
             for protocol in ("hy2", "vless"):
                 proto_data = protocols.get(protocol)
                 if not isinstance(proto_data, Mapping):
@@ -172,6 +185,10 @@ def format_prometheus_metrics(
         account_samples,
     )
 
+    _append_metric_family(
+        lines, "vps_account_cycle_bytes",
+        "Per-account bytes since the billing-cycle accounting checkpoint.", "gauge", cycle_account_samples,
+    )
     security_samples: list[tuple[dict[str, str], int | float]] = []
     security = accounting_snapshot.get("security")
     if isinstance(security, Mapping):
@@ -896,6 +913,7 @@ class AccountingCollector:
             logging.warning("accounting source=xray_online status=error code=%s", code)
 
         try:
+            self.store.record_billing_cycle_baseline(sampled_at)
             group_id = grp.getgrnam(self.config.snapshot_group).gr_gid
             self.store.write_public_snapshot(
                 self.config.snapshot_path,

@@ -203,14 +203,11 @@ function updateAndReadYesterdayAccounts(
         ...yesterdayUsage.rows.map((r) => `• ${r.accountId} ${bytes(r.bytes)}`),
       ]);
     }
-    const labels = accounts.map((account) => {
-      const total = account.totalsComplete === true ? bytes(account.totalMonitoredBytes) : bytes(account.knownMonitoredBytes);
-      return `${String(account.accountId)} ${total}`;
-    });
-    const since = stamp(overview.monitoringStartedAt);
-    const legacy = row(overview.legacy);
-    const lines = [`👥 **账号累计** （${since ? `自监控起点 ${since}` : '自监控起点'}）`, ...labels.map((label) => `• ${label}`)];
-    if ((finite(legacy.totalMonitoredBytes) ?? 0) > 0) lines.push(`• 已下线账号历史用量 ${bytes(legacy.totalMonitoredBytes)}`);
+    const cycleStart = stamp(overview.billingCycleStartedAt);
+    const lines = [`👥 **账号本计费周期累计** （${cycleStart ? `自 ${cycleStart} 起采集` : '等待周期采样'}）`];
+    for (const account of accounts) {
+      lines.push(`• ${String(account.accountId)} ${cycleStart ? bytes(account.billingCycleBytes) : '暂无数据'}`);
+    }
     sections.push(lines);
   }
 

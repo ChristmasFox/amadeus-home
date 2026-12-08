@@ -76,6 +76,42 @@ class AccountingStoreTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(os.stat(self.store.path).st_mode & 0o777, 0o600)
 
+    def test_account_billing_cycle_rolls_over_without_resetting_lifetime_counters(self) -> None:
+        self.store.initialize_accounts(LEGACY, created_at=NOW)
+        account = LABMEM_IDS[0]
+
+        def sample(at, reset, value, generation="original"):
+            self.store.record_provider_sample(
+                counter_bytes=value, total_bytes=1000, reset_at=reset, sampled_at=at,
+            )
+            self.store.record_counter_sample(
+                source="xray", protocol="vless", counters={account: (value, 0)},
+                generation=generation, sampled_at=at,
+            )
+            self.store.record_billing_cycle_baseline(at)
+
+        def usage(at):
+            snapshot = AccountingStore(self.store.path).public_snapshot(now=datetime.fromisoformat(at))
+            entry = next(row for row in snapshot["accounts"] if row["accountId"] == account)
+            return entry["billingCycleBytes"], entry["knownMonitoredBytes"]
+
+        reset = "2026-11-08T04:00:00Z"
+        next_reset = "2026-12-08T04:00:00Z"
+        first = "2026-10-08T04:01:00Z"
+        before = "2026-11-08T03:59:00Z"
+        after = "2026-11-08T04:01:00Z"
+        sample(first, reset, 60)
+        self.assertEqual(usage(first), (0, 60))
+        sample(before, next_reset, 90)
+        self.assertEqual(usage(before), (30, 90))
+        self.assertEqual(usage(reset), (None, 90))
+        sample(after, next_reset, 100)
+        self.store.record_billing_cycle_baseline(after)
+        self.assertEqual(usage(after), (0, 100))
+        following = "2026-11-08T04:02:00Z"
+        sample(following, next_reset, 7, generation="restarted")
+        self.assertEqual(usage(following), (7, 107))
+
     def test_schema_v2_database_migrates_baseline_coverage_field(self) -> None:
         old_path = self.root / "schema-v2.sqlite"
         with sqlite3.connect(old_path) as db:
@@ -1265,10 +1301,13 @@ class PrometheusMetricsTests(unittest.TestCase):
         self.assertEqual(dashboard["schemaVersion"], 39)
         self.assertFalse(dashboard["editable"])
         self.assertEqual(dashboard["uid"], "vps-traffic-fuse")
-        self.assertEqual(dashboard["title"], "VPS Traffic & Fuse")
-        self.assertEqual(dashboard["tags"], ["ANO", "vps", "traffic", "fuse"])
+        self.assertEqual(dashboard["title"], "02 VPS 流量与熔断（每日与总量）")
+        self.assertEqual(dashboard["tags"], ["Amadeus", "VPS", "流量", "熔断"])
         panels = dashboard["panels"]
-        self.assertEqual(len(panels), 5)
+        self.assertEqual(len(panels), 7)
+        cycle = next(panel for panel in panels if panel["id"] == 6)
+        self.assertEqual(cycle["targets"][0]["expr"], "sort_desc(vps_account_cycle_bytes)")
+        self.assertTrue(cycle["targets"][0]["instant"])
         for panel in panels:
             self.assertEqual(panel["datasource"], {"type": "prometheus", "uid": "ano-vm"})
             self.assertGreaterEqual(len(panel["targets"]), 1)

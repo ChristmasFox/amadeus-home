@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { progressBar, renderVpsReport, type VpsReportInput } from '../src/vps-report.js';
 
-const account = (accountId: string, total: number) => ({ accountId, totalsComplete: true, totalMonitoredBytes: total, knownMonitoredBytes: total });
+const account = (accountId: string, total: number) => ({ accountId, totalsComplete: true, totalMonitoredBytes: total, knownMonitoredBytes: total, billingCycleBytes: total });
 const input: VpsReportInput = {
   live: { status: 'partial', live: { state: 'running', cpuThrottled: null } },
   usage: { status: 'ok', usage: { usedBytes: 88_689_600_868, totalBytes: 1_073_741_824_000, remainingBytes: 985_052_223_132, usedPercent: 8.259862742200493, resetAt: '2026-11-17T09:39:14.000Z', deltaSincePreviousSampleBytes: 92_214_195, counterReset: false }, checkedAt: '2026-10-21T02:17:06.272Z' },
@@ -12,7 +12,8 @@ const input: VpsReportInput = {
     status: 'partial',
     data: {
       monitoringStartedAt: '2026-10-17T12:27:16.000Z',
-      accounts: [account('Labmem001', 2_573_490_736), account('Labmem002', 3_900_000_000), account('Labmem003', 0), { accountId: 'Labmem004', totalsComplete: false, totalMonitoredBytes: null, knownMonitoredBytes: 5_000_000_000 }],
+      billingCycleStartedAt: '2026-10-20T00:00:00.000Z',
+      accounts: [account('Labmem001', 2_573_490_736), account('Labmem002', 3_900_000_000), account('Labmem003', 0), { accountId: 'Labmem004', totalsComplete: false, totalMonitoredBytes: null, knownMonitoredBytes: 5_000_000_000, billingCycleBytes: null }],
       legacy: { totalMonitoredBytes: 0 },
       reportWindow: { seconds: 43_200, startAt: '2026-10-20T14:16:20.000Z', endAt: '2026-10-21T02:16:20.000Z', providerBytes: 6_058_572_019, providerComplete: true, providerSampleCount: 720, subscriptionBytes: 2_936_271_736, subscriptionComplete: true, legacyBytes: null, legacyComplete: false, otherServiceBytes: 3_122_300_283, otherServiceStatus: 'uncalibrated', topAccount: { accountId: 'M204-Net-Core', windowBytes: 1_804_904_968 } },
       reconciliation: { status: 'uncalibrated' },
@@ -40,7 +41,7 @@ test('the progress bar fills in tenths and never shows a non-zero share as empty
 test('the VPS card is grouped, Chinese, bar-led and in one unit system', () => {
   const card = renderVpsReport(input);
   const text = card.text;
-  for (const title of ['📊 **流量套餐**', '🕛 **近 12 小时**', '👥 **账号累计**', '🖥️ **主机**', '🛡️ **流量保护与安全**', '🔎 **数据状态**']) assert.ok(text.includes(title), title);
+  for (const title of ['📊 **流量套餐**', '🕛 **近 12 小时**', '👥 **账号本计费周期累计**', '🖥️ **主机**', '🛡️ **流量保护与安全**', '🔎 **数据状态**']) assert.ok(text.includes(title), title);
   assert.ok(text.includes('▓░░░░░░░░░ **8.3%** · 已用 **82.60 GiB** / 1000.00 GiB'));
   assert.ok(text.includes('• 剩余 917.40 GiB · 重置日 **11-17** 17:39'));
   assert.ok(text.includes('• 较上次采样 +88 MiB'));
@@ -48,7 +49,7 @@ test('the VPS card is grouped, Chinese, bar-led and in one unit system', () => {
   assert.ok(text.includes('• 整机 **5.64 GiB** · 订阅账号 2.73 GiB'));
   assert.ok(text.includes('未归因残差（未校准）2.91 GiB'));
   assert.ok(text.includes('• 增长最多：M204-Net-Core 1.68 GiB'));
-  assert.ok(text.includes('• Labmem001 2.40 GiB\n• Labmem002 3.63 GiB\n• Labmem003 0 B\n• Labmem004 4.66 GiB'));
+  assert.ok(text.includes('• Labmem001 2.40 GiB\n• Labmem002 3.63 GiB\n• Labmem003 0 B\n• Labmem004 未知'));
   assert.ok(text.includes('• 运行 3 天 16 小时 · 负载 0.24 / 0.05 / 0.02'));
   assert.ok(text.includes('• 内存 已用 329 MiB / 1024 MiB（32%）'));
   assert.ok(text.includes('• 服务 ✅ Caddy、Xray、frps 全部运行'));
