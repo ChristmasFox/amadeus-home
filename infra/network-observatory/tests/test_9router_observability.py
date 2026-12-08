@@ -209,6 +209,7 @@ class NineRouterDashboardTests(unittest.TestCase):
         image = next(panel for panel in panels if panel["id"] == 6)
         self.assertIn('event="image_attempt"', image["targets"][0]["expr"])
         self.assertEqual(image["targets"][0]["queryType"], "instant")
+        self.assertEqual(image["transformations"][1]["options"]["renameByName"]["Value #A"], "尝试次数")
 
 
 class RuntimeEventTests(unittest.TestCase):

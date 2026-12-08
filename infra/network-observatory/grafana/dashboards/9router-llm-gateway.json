@@ -229,7 +229,7 @@
     },
     {
       "id": 6,
-      "type": "stat",
+      "type": "table",
       "title": "云端生图尝试（所选时间）",
       "datasource": {
         "type": "loki",
@@ -240,19 +240,11 @@
         "x": 0,
         "y": 16,
         "w": 24,
-        "h": 4
+        "h": 6
       },
       "options": {
-        "textMode": "value_and_name",
-        "orientation": "horizontal",
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        }
+        "showHeader": true,
+        "cellHeight": "sm"
       },
       "targets": [
         {
@@ -260,10 +252,53 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "sum by (model, outcome) (count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" [$__range])) or on() (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range])))",
+          "expr": "sum by (card) (count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" | label_format card=`{{.model}} · {{if or (eq .outcome \"success\") (eq .outcome \"ok\")}}成功{{else if eq .outcome \"timeout\"}}超时{{else if eq .outcome \"rate_limited\"}}限流{{else if eq .outcome \"provider_unavailable\"}}上游不可用{{else if or (eq .outcome \"error\") (eq .outcome \"failed\")}}失败{{else}}其他结果{{end}}` [$__range])) or on() label_replace((0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range]))), \"card\", \"无生图尝试\", \"__name__\", \".*\")",
           "refId": "A",
           "queryType": "instant",
-          "legendFormat": "{{model}} · {{outcome}}"
+          "legendFormat": "{{card}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "尝试次数"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "card": 0,
+              "Value": 1,
+              "Value #A": 1
+            },
+            "renameByName": {
+              "card": "模型与结果",
+              "Value": "尝试次数",
+              "Value #A": "尝试次数"
+            }
+          }
         }
       ]
     },
@@ -277,7 +312,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 22
       },
       "id": 5,
       "options": {
