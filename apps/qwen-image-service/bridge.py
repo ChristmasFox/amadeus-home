@@ -491,6 +491,129 @@ def json_bytes(value: dict) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
+IMAGE_DURATION_BUCKETS = (0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0)
+
+
+def _escape_label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def _format_labels(labels: dict[str, str]) -> str:
+    inner = ",".join(f'{k}="{_escape_label(v)}"' for k, v in labels.items())
+    return "{" + inner + "}"
+
+
+def _status_class(http_status: int) -> str:
+    if 200 <= http_status < 300:
+        return "ok"
+    if http_status == 429:
+        return "busy"
+    if 400 <= http_status < 500:
+        return "client_error"
+    return "error"
+
+
+class ImageMetricsRegistry:
+    """Thread-safe Prometheus text metrics registry for local image services."""
+
+    def __init__(self, service: str = "qwen-image", buckets: tuple[float, ...] = IMAGE_DURATION_BUCKETS):
+        self.service = service
+        self.buckets = buckets
+        self._lock = threading.Lock()
+        self._in_flight = 0
+        self._requests: dict[tuple[str, str, str], int] = {}
+        self._duration_buckets: dict[tuple[str, str], list[int]] = {}
+        self._duration_sum: dict[tuple[str, str], float] = {}
+        self._duration_count: dict[tuple[str, str], int] = {}
+
+    def inc_in_flight(self) -> None:
+        with self._lock:
+            self._in_flight += 1
+
+    def dec_in_flight(self) -> None:
+        with self._lock:
+            self._in_flight = max(0, self._in_flight - 1)
+
+    def observe_request(self, route: str, profile: str, status: str, duration_seconds: float) -> None:
+        duration = max(0.0, float(duration_seconds))
+        req_key = (route, profile, status)
+        hist_key = (route, profile)
+        with self._lock:
+            self._requests[req_key] = self._requests.get(req_key, 0) + 1
+            counts = self._duration_buckets.get(hist_key)
+            if counts is None:
+                counts = [0] * len(self.buckets)
+                self._duration_buckets[hist_key] = counts
+            for idx, bound in enumerate(self.buckets):
+                if duration <= bound:
+                    counts[idx] += 1
+            self._duration_sum[hist_key] = self._duration_sum.get(hist_key, 0.0) + duration
+            self._duration_count[hist_key] = self._duration_count.get(hist_key, 0) + 1
+
+    def render(self, backend_ready: bool) -> str:
+        with self._lock:
+            in_flight = self._in_flight
+            requests_snapshot = sorted(self._requests.items())
+            hist_keys = sorted(self._duration_count.keys())
+            hist_snapshot = [
+                (
+                    key,
+                    list(self._duration_buckets[key]),
+                    self._duration_sum[key],
+                    self._duration_count[key],
+                )
+                for key in hist_keys
+            ]
+        svc = _format_labels({"service": self.service})
+        lines = [
+            "# HELP image_backend_ready Whether the image service backend is ready (1) or not (0).",
+            "# TYPE image_backend_ready gauge",
+            f"image_backend_ready{svc} {1 if backend_ready else 0}",
+            "# HELP image_in_flight_requests Current number of in-flight image requests.",
+            "# TYPE image_in_flight_requests gauge",
+            f"image_in_flight_requests{svc} {in_flight}",
+            "# HELP image_requests_total Total image requests processed by route, profile, and status.",
+            "# TYPE image_requests_total counter",
+        ]
+        for (route, profile, status), count in requests_snapshot:
+            lbl = _format_labels({
+                "service": self.service,
+                "route": route,
+                "profile": profile,
+                "status": status,
+            })
+            lines.append(f"image_requests_total{lbl} {count}")
+        lines.extend([
+            "# HELP image_duration_seconds End-to-end image request duration in seconds.",
+            "# TYPE image_duration_seconds histogram",
+        ])
+        for (route, profile), bucket_counts, total_sum, total_count in hist_snapshot:
+            for bound, bcount in zip(self.buckets, bucket_counts):
+                lbl = _format_labels({
+                    "service": self.service,
+                    "route": route,
+                    "profile": profile,
+                    "le": f"{bound:g}",
+                })
+                lines.append(f"image_duration_seconds_bucket{lbl} {bcount}")
+            inf_lbl = _format_labels({
+                "service": self.service,
+                "route": route,
+                "profile": profile,
+                "le": "+Inf",
+            })
+            base_lbl = _format_labels({
+                "service": self.service,
+                "route": route,
+                "profile": profile,
+            })
+            lines.append(f"image_duration_seconds_bucket{inf_lbl} {total_count}")
+            lines.append(f"image_duration_seconds_sum{base_lbl} {total_sum:.6f}")
+            lines.append(f"image_duration_seconds_count{base_lbl} {total_count}")
+        return "\n".join(lines) + "\n"
+
+
 class QwenBridge:
     def __init__(self, profiles: dict[str, dict], token: str, token_path: Path):
         if set(profiles) != ALLOWED_PROFILES:
@@ -514,6 +637,7 @@ class QwenBridge:
         self.last_activity = time.monotonic()
         self.stop_event = threading.Event()
         self.monitor = threading.Thread(target=self._idle_monitor, daemon=True)
+        self.metrics = ImageMetricsRegistry(service="qwen-image")
 
     @property
     def service_port(self) -> int:
@@ -749,53 +873,99 @@ class QwenBridge:
         return secrets.randbelow(1 << 63) if seed == -1 else seed
 
     def generate(self, payload: dict) -> tuple[int, bytes]:
-        if not isinstance(payload, dict) or set(payload) - {"model", "prompt", "n", "profile", "resolution", "seed"}:
-            return 400, safe_failure(400, "qwen_request_invalid")
-        prompt = payload.get("prompt")
-        profile = payload.get("profile")
-        resolution = payload.get("resolution")
+        started = time.monotonic()
+        profile_label = "unknown"
+        status_code = 500
+        self.metrics.inc_in_flight()
         try:
-            seed = self._effective_seed(payload.get("seed"))
-        except ValueError:
-            return 400, safe_failure(400, "qwen_seed_invalid")
-        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_CHARS:
-            return 400, safe_failure(400, "qwen_prompt_invalid")
-        if "<sd_cpp_extra_args>" in prompt or "</sd_cpp_extra_args>" in prompt:
-            return 400, safe_failure(400, "qwen_prompt_invalid")
-        if profile not in ALLOWED_PROFILES:
-            return 400, safe_failure(400, "qwen_profile_unsupported")
-        if not isinstance(resolution, str) or resolution not in ALLOWED_RESOLUTIONS:
-            return 400, safe_failure(400, "qwen_resolution_unsupported")
-        config = self.profiles[profile]
-        if parse_size(resolution, int(config["maxOutputPixels"]), int(config["maxOutputEdge"])) is None:
-            return 400, safe_failure(400, "qwen_resolution_unsupported")
-        if payload.get("model", MODEL_ID) not in {MODEL_ID, "sd-cpp-local"} or payload.get("n", 1) != 1:
-            return 400, safe_failure(400, "qwen_request_invalid")
-        body = json_bytes({
-            "model": "sd-cpp-local",
-            "prompt": profile_prompt(prompt.strip(), config, seed=seed),
-            "n": 1,
-            "size": resolution,
-            "output_format": "png",
-        })
-        return self._request("/v1/images/generations", body, "application/json", profile, resolution, seed)
+            if not isinstance(payload, dict) or set(payload) - {"model", "prompt", "n", "profile", "resolution", "seed"}:
+                status_code = 400
+                return 400, safe_failure(400, "qwen_request_invalid")
+            prompt = payload.get("prompt")
+            profile = payload.get("profile")
+            if isinstance(profile, str) and profile in ALLOWED_PROFILES:
+                profile_label = profile
+            resolution = payload.get("resolution")
+            try:
+                seed = self._effective_seed(payload.get("seed"))
+            except ValueError:
+                status_code = 400
+                return 400, safe_failure(400, "qwen_seed_invalid")
+            if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_CHARS:
+                status_code = 400
+                return 400, safe_failure(400, "qwen_prompt_invalid")
+            if "<sd_cpp_extra_args>" in prompt or "</sd_cpp_extra_args>" in prompt:
+                status_code = 400
+                return 400, safe_failure(400, "qwen_prompt_invalid")
+            if profile not in ALLOWED_PROFILES:
+                status_code = 400
+                return 400, safe_failure(400, "qwen_profile_unsupported")
+            if not isinstance(resolution, str) or resolution not in ALLOWED_RESOLUTIONS:
+                status_code = 400
+                return 400, safe_failure(400, "qwen_resolution_unsupported")
+            config = self.profiles[profile]
+            if parse_size(resolution, int(config["maxOutputPixels"]), int(config["maxOutputEdge"])) is None:
+                status_code = 400
+                return 400, safe_failure(400, "qwen_resolution_unsupported")
+            if payload.get("model", MODEL_ID) not in {MODEL_ID, "sd-cpp-local"} or payload.get("n", 1) != 1:
+                status_code = 400
+                return 400, safe_failure(400, "qwen_request_invalid")
+            body = json_bytes({
+                "model": "sd-cpp-local",
+                "prompt": profile_prompt(prompt.strip(), config, seed=seed),
+                "n": 1,
+                "size": resolution,
+                "output_format": "png",
+            })
+            status_code, response_body = self._request("/v1/images/generations", body, "application/json", profile, resolution, seed)
+            return status_code, response_body
+        finally:
+            self.metrics.dec_in_flight()
+            self.metrics.observe_request(
+                "/v1/images/generations",
+                profile_label,
+                _status_class(status_code),
+                time.monotonic() - started,
+            )
 
     def edit(self, content_type: str, body: bytes) -> tuple[int, bytes]:
+        started = time.monotonic()
+        profile_label = "unknown"
+        status_code = 500
+        self.metrics.inc_in_flight()
         try:
-            payload = parse_multipart(content_type, body)
-            profile = payload["profile"]
-            config = self.profiles[profile]
-            seed = self._effective_seed(payload["seed"])
-            prompt = next(value.decode("utf-8") for name, value in payload["fields"] if name == "prompt")
-            proxied_type, proxied_body = build_multipart(
-                payload,
-                profile_prompt(prompt, config, editing=True, seed=seed),
+            try:
+                payload = parse_multipart(content_type, body)
+                profile = payload["profile"]
+                if profile in ALLOWED_PROFILES:
+                    profile_label = profile
+                config = self.profiles[profile]
+                seed = self._effective_seed(payload["seed"])
+                prompt = next(value.decode("utf-8") for name, value in payload["fields"] if name == "prompt")
+                proxied_type, proxied_body = build_multipart(
+                    payload,
+                    profile_prompt(prompt, config, editing=True, seed=seed),
+                )
+            except (ValueError, UnicodeError, KeyError):
+                status_code = 400
+                return 400, safe_failure(400, "qwen_edit_request_invalid")
+            if len(proxied_body) > MAX_BODY_BYTES + 4096:
+                status_code = 413
+                return 413, safe_failure(413, "qwen_edit_body_too_large")
+            status_code, response_body = self._request("/v1/images/edits", proxied_body, proxied_type, profile, payload["resolution"], seed)
+            return status_code, response_body
+        finally:
+            self.metrics.dec_in_flight()
+            self.metrics.observe_request(
+                "/v1/images/edits",
+                profile_label,
+                _status_class(status_code),
+                time.monotonic() - started,
             )
-        except (ValueError, UnicodeError, KeyError):
-            return 400, safe_failure(400, "qwen_edit_request_invalid")
-        if len(proxied_body) > MAX_BODY_BYTES + 4096:
-            return 413, safe_failure(413, "qwen_edit_body_too_large")
-        return self._request("/v1/images/edits", proxied_body, proxied_type, profile, payload["resolution"], seed)
+
+    def metrics_text(self) -> str:
+        ready = self.health().get("status") == "ready"
+        return self.metrics.render(backend_ready=ready)
 
 
 def auth_ok(handler: BaseHTTPRequestHandler, expected: str) -> bool:
@@ -818,9 +988,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_metrics(self, body: bytes) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", PROMETHEUS_CONTENT_TYPE)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:
         if self.path == "/health":
             self.send_json(200, json_bytes(self.server.bridge.health()))
+            return
+        if self.path == "/metrics":
+            if not auth_ok(self, self.server.bridge.token):
+                self.send_json(401, safe_failure(401, "unauthorized"))
+                return
+            self.send_metrics(self.server.bridge.metrics_text().encode("utf-8"))
             return
         if self.path != "/v1/models":
             self.send_json(404, safe_failure(404, "not_found"))
@@ -839,23 +1023,28 @@ class Handler(BaseHTTPRequestHandler):
             return
         raw_length = self.headers.get("Content-Length", "")
         if not raw_length.isdigit():
+            self.server.bridge.metrics.observe_request(self.path, "unknown", "client_error", 0.0)
             self.send_json(411, safe_failure(411, "content_length_required"))
             return
         length = int(raw_length)
         if length < 1 or length > MAX_BODY_BYTES:
+            self.server.bridge.metrics.observe_request(self.path, "unknown", "client_error", 0.0)
             self.send_json(413, safe_failure(413, "qwen_request_too_large"))
             return
         body = self.rfile.read(length)
         if len(body) != length:
+            self.server.bridge.metrics.observe_request(self.path, "unknown", "client_error", 0.0)
             self.send_json(400, safe_failure(400, "qwen_request_truncated"))
             return
         if self.path.endswith("/generations"):
             if self.headers.get_content_type() != "application/json":
+                self.server.bridge.metrics.observe_request(self.path, "unknown", "client_error", 0.0)
                 self.send_json(415, safe_failure(415, "qwen_content_type_invalid"))
                 return
             try:
                 payload = json.loads(body)
             except (json.JSONDecodeError, UnicodeDecodeError):
+                self.server.bridge.metrics.observe_request(self.path, "unknown", "client_error", 0.0)
                 self.send_json(400, safe_failure(400, "qwen_json_invalid"))
                 return
             status, response_body = self.server.bridge.generate(payload)

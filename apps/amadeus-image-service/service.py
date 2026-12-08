@@ -321,6 +321,142 @@ class RealEsrganMlxEngine:
         image.save(destination, format="PNG", optimize=False)
 
 
+PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
+IMAGE_DURATION_BUCKETS = (0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0)
+
+
+def _escape_label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def _format_labels(labels: dict[str, str]) -> str:
+    inner = ",".join(f'{k}="{_escape_label(v)}"' for k, v in labels.items())
+    return "{" + inner + "}"
+
+
+def _status_class(http_status: int) -> str:
+    if 200 <= http_status < 300:
+        return "ok"
+    if http_status == 429:
+        return "busy"
+    if 400 <= http_status < 500:
+        return "client_error"
+    return "error"
+
+
+class ImageMetricsRegistry:
+    """Thread-safe Prometheus text metrics registry for Amadeus image service."""
+
+    def __init__(self, service: str = "amadeus-image", buckets: tuple[float, ...] = IMAGE_DURATION_BUCKETS):
+        self.service = service
+        self.buckets = buckets
+        self._lock = threading.Lock()
+        self._in_flight = 0
+        self._requests: dict[tuple[str, str, str], int] = {}
+        self._duration_buckets: dict[tuple[str, str], list[int]] = {}
+        self._duration_sum: dict[tuple[str, str], float] = {}
+        self._duration_count: dict[tuple[str, str], int] = {}
+        self._upscale_pixels_total = 0
+
+    def inc_in_flight(self) -> None:
+        with self._lock:
+            self._in_flight += 1
+
+    def dec_in_flight(self) -> None:
+        with self._lock:
+            self._in_flight = max(0, self._in_flight - 1)
+
+    def add_upscale_pixels(self, pixels: int) -> None:
+        if pixels <= 0:
+            return
+        with self._lock:
+            self._upscale_pixels_total += int(pixels)
+
+    def observe_request(self, route: str, profile: str, status: str, duration_seconds: float) -> None:
+        duration = max(0.0, float(duration_seconds))
+        req_key = (route, profile, status)
+        hist_key = (route, profile)
+        with self._lock:
+            self._requests[req_key] = self._requests.get(req_key, 0) + 1
+            counts = self._duration_buckets.get(hist_key)
+            if counts is None:
+                counts = [0] * len(self.buckets)
+                self._duration_buckets[hist_key] = counts
+            for idx, bound in enumerate(self.buckets):
+                if duration <= bound:
+                    counts[idx] += 1
+            self._duration_sum[hist_key] = self._duration_sum.get(hist_key, 0.0) + duration
+            self._duration_count[hist_key] = self._duration_count.get(hist_key, 0) + 1
+
+    def render(self, backend_ready: bool) -> str:
+        with self._lock:
+            in_flight = self._in_flight
+            upscale_pixels = self._upscale_pixels_total
+            requests_snapshot = sorted(self._requests.items())
+            hist_keys = sorted(self._duration_count.keys())
+            hist_snapshot = [
+                (
+                    key,
+                    list(self._duration_buckets[key]),
+                    self._duration_sum[key],
+                    self._duration_count[key],
+                )
+                for key in hist_keys
+            ]
+        svc = _format_labels({"service": self.service})
+        lines = [
+            "# HELP image_backend_ready Whether the image service backend is ready (1) or not (0).",
+            "# TYPE image_backend_ready gauge",
+            f"image_backend_ready{svc} {1 if backend_ready else 0}",
+            "# HELP image_in_flight_requests Current number of in-flight image requests.",
+            "# TYPE image_in_flight_requests gauge",
+            f"image_in_flight_requests{svc} {in_flight}",
+            "# HELP image_requests_total Total image requests processed by route, profile, and status.",
+            "# TYPE image_requests_total counter",
+        ]
+        for (route, profile, status), count in requests_snapshot:
+            lbl = _format_labels({
+                "service": self.service,
+                "route": route,
+                "profile": profile,
+                "status": status,
+            })
+            lines.append(f"image_requests_total{lbl} {count}")
+        lines.extend([
+            "# HELP image_duration_seconds End-to-end image request duration in seconds.",
+            "# TYPE image_duration_seconds histogram",
+        ])
+        for (route, profile), bucket_counts, total_sum, total_count in hist_snapshot:
+            for bound, bcount in zip(self.buckets, bucket_counts):
+                lbl = _format_labels({
+                    "service": self.service,
+                    "route": route,
+                    "profile": profile,
+                    "le": f"{bound:g}",
+                })
+                lines.append(f"image_duration_seconds_bucket{lbl} {bcount}")
+            inf_lbl = _format_labels({
+                "service": self.service,
+                "route": route,
+                "profile": profile,
+                "le": "+Inf",
+            })
+            base_lbl = _format_labels({
+                "service": self.service,
+                "route": route,
+                "profile": profile,
+            })
+            lines.append(f"image_duration_seconds_bucket{inf_lbl} {total_count}")
+            lines.append(f"image_duration_seconds_sum{base_lbl} {total_sum:.6f}")
+            lines.append(f"image_duration_seconds_count{base_lbl} {total_count}")
+        lines.extend([
+            "# HELP image_upscale_pixels_total Total output pixels processed by upscale requests.",
+            "# TYPE image_upscale_pixels_total counter",
+            f"image_upscale_pixels_total{svc} {upscale_pixels}",
+        ])
+        return "\n".join(lines) + "\n"
+
+
 class AssetStore:
     def __init__(self, root: str | Path, engine: UpscaleEngine | None = None, max_input_bytes: int = 24 * 1024 * 1024, max_output_pixels: int = 8192 * 8192, max_concurrency: int = 1, registry_path: str | Path | None = None):
         self.root = Path(root).expanduser().resolve()
@@ -331,6 +467,7 @@ class AssetStore:
         self.max_output_pixels = max_output_pixels
         self.engine = engine or RealEsrganMlxEngine()
         self._semaphore = threading.BoundedSemaphore(max(1, max_concurrency))
+        self.metrics = ImageMetricsRegistry(service="amadeus-image")
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -417,28 +554,39 @@ class AssetStore:
         return asset
 
     def register(self, data: bytes, mime_type: str, source_kind: str, origin: dict[str, str] | None = None, style_hint: str | None = None) -> Asset:
-        if len(data) > self.max_input_bytes:
-            raise ServiceError("image_input_too_large", status=413)
-        mime, width, height = inspect_image(data, mime_type)
-        image_id = f"img_{uuid.uuid4().hex}"
-        created_at = utc_now()
-        extension = MIME_EXT[mime]
-        date = created_at[:7].replace("-", "/")
-        storage_key = f"originals/{date}/{image_id}.{extension}"
-        path = self.path_for(storage_key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._atomic_write(path, data)
-        digest = hashlib.sha256(data).hexdigest()
-        origin_value = dict(origin or {})
-        if style_hint in {"realistic", "anime"}:
-            origin_value.setdefault("styleHint", style_hint)
-        asset = Asset(image_id, "original", source_kind, created_at, mime, width, height, storage_key, len(data), digest, None, None, origin_value, origin_value.get("styleHint"), "ready")
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO assets(image_id, kind, source_kind, created_at, mime_type, width, height, storage_key, byte_size, sha256, parent_image_id, transform_json, origin_json, style_hint, status, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (asset.image_id, asset.kind, asset.source_kind, asset.created_at, asset.mime_type, asset.width, asset.height, asset.storage_key, asset.byte_size, asset.sha256, None, None, json.dumps(asset.origin), asset.style_hint, asset.status, None),
-            )
-        return asset
+        started = time.monotonic()
+        status = "error"
+        self.metrics.inc_in_flight()
+        try:
+            if len(data) > self.max_input_bytes:
+                raise ServiceError("image_input_too_large", status=413)
+            mime, width, height = inspect_image(data, mime_type)
+            image_id = f"img_{uuid.uuid4().hex}"
+            created_at = utc_now()
+            extension = MIME_EXT[mime]
+            date = created_at[:7].replace("-", "/")
+            storage_key = f"originals/{date}/{image_id}.{extension}"
+            path = self.path_for(storage_key)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._atomic_write(path, data)
+            digest = hashlib.sha256(data).hexdigest()
+            origin_value = dict(origin or {})
+            if style_hint in {"realistic", "anime"}:
+                origin_value.setdefault("styleHint", style_hint)
+            asset = Asset(image_id, "original", source_kind, created_at, mime, width, height, storage_key, len(data), digest, None, None, origin_value, origin_value.get("styleHint"), "ready")
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO assets(image_id, kind, source_kind, created_at, mime_type, width, height, storage_key, byte_size, sha256, parent_image_id, transform_json, origin_json, style_hint, status, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (asset.image_id, asset.kind, asset.source_kind, asset.created_at, asset.mime_type, asset.width, asset.height, asset.storage_key, asset.byte_size, asset.sha256, None, None, json.dumps(asset.origin), asset.style_hint, asset.status, None),
+                )
+            status = "ok"
+            return asset
+        except ServiceError as exc:
+            status = _status_class(exc.status)
+            raise
+        finally:
+            self.metrics.dec_in_flight()
+            self.metrics.observe_request("/v1/assets/import", "import", status, time.monotonic() - started)
 
     def _atomic_write(self, destination: Path, data: bytes | None = None, source: Path | None = None) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -481,79 +629,99 @@ class AssetStore:
         return [item for item in updates if item is not None]
 
     def upscale(self, image_id: str | None, conversation_id: str | None, reply_message_id: str | None, scale_value: Any, mode_value: Any, resolution_value: Any = None) -> Asset:
-        resolution = validate_resolution(resolution_value)
-        scale = validate_scale(scale_value)
-        mode = validate_mode(mode_value)
-        parent = self.resolve(image_id, conversation_id, reply_message_id)
-        intermediate_width = parent.width * scale
-        intermediate_height = parent.height * scale
-        output_width, output_height = target_dimensions(parent.width, parent.height, scale, resolution)
-        if intermediate_width * intermediate_height > self.max_output_pixels or output_width * output_height > self.max_output_pixels:
-            raise ServiceError("image_output_limit_exceeded", status=413)
-        selected_mode = parent.style_hint if mode == "auto" and parent.style_hint in {"realistic", "anime"} else "realistic" if mode == "auto" else mode
-        image_id = f"img_{uuid.uuid4().hex}"
-        created_at = utc_now()
-        storage_key = f"derived/{created_at[:7].replace('-', '/')}/{image_id}.png"
-        destination = self.path_for(storage_key)
-        engine_scale = engine_scale_for_target(parent.width, parent.height, scale, (output_width, output_height))
-        transform = {
-            "operation": "upscale", "scale": scale, "mode": mode, "profile": selected_mode,
-            "engine": self.engine.name,
-            **({"engineScale": engine_scale} if engine_scale != scale else {}),
-            **({"resolution": resolution} if resolution else {}),
-        }
-        origin = dict(parent.origin)
-        if conversation_id:
-            origin["conversationId"] = conversation_id
-        if reply_message_id:
-            origin["replyToMessageId"] = reply_message_id
-        processing = Asset(image_id, "derived", "generated", created_at, "image/png", output_width, output_height, storage_key, 0, "", parent.image_id, transform, origin, selected_mode, "processing")
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO assets(image_id, kind, source_kind, created_at, mime_type, width, height, storage_key, byte_size, sha256, parent_image_id, transform_json, origin_json, style_hint, status, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (processing.image_id, processing.kind, processing.source_kind, processing.created_at, processing.mime_type, processing.width, processing.height, processing.storage_key, 0, "", processing.parent_image_id, json.dumps(processing.transform), json.dumps(processing.origin), processing.style_hint, processing.status, None),
-            )
-        source = self.path_for(parent.storage_key)
-        acquired = self._semaphore.acquire(timeout=30)
-        if not acquired:
-            self._mark_failed(image_id, "upscale_busy")
-            raise ServiceError("upscale_busy", status=429)
+        started = time.monotonic()
+        profile_label = "unknown"
+        status = "error"
+        self.metrics.inc_in_flight()
         try:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary = tempfile.mkstemp(prefix=f".{image_id}.", suffix=".png", dir=destination.parent)
-            os.close(fd)
-            temporary_path = Path(temporary)
+            resolution = validate_resolution(resolution_value)
+            scale = validate_scale(scale_value)
+            mode = validate_mode(mode_value)
+            profile_label = mode
+            parent = self.resolve(image_id, conversation_id, reply_message_id)
+            intermediate_width = parent.width * scale
+            intermediate_height = parent.height * scale
+            output_width, output_height = target_dimensions(parent.width, parent.height, scale, resolution)
+            if intermediate_width * intermediate_height > self.max_output_pixels or output_width * output_height > self.max_output_pixels:
+                raise ServiceError("image_output_limit_exceeded", status=413)
+            selected_mode = parent.style_hint if mode == "auto" and parent.style_hint in {"realistic", "anime"} else "realistic" if mode == "auto" else mode
+            profile_label = selected_mode
+            image_id = f"img_{uuid.uuid4().hex}"
+            created_at = utc_now()
+            storage_key = f"derived/{created_at[:7].replace('-', '/')}/{image_id}.png"
+            destination = self.path_for(storage_key)
+            engine_scale = engine_scale_for_target(parent.width, parent.height, scale, (output_width, output_height))
+            transform = {
+                "operation": "upscale", "scale": scale, "mode": mode, "profile": selected_mode,
+                "engine": self.engine.name,
+                **({"engineScale": engine_scale} if engine_scale != scale else {}),
+                **({"resolution": resolution} if resolution else {}),
+            }
+            origin = dict(parent.origin)
+            if conversation_id:
+                origin["conversationId"] = conversation_id
+            if reply_message_id:
+                origin["replyToMessageId"] = reply_message_id
+            processing = Asset(image_id, "derived", "generated", created_at, "image/png", output_width, output_height, storage_key, 0, "", parent.image_id, transform, origin, selected_mode, "processing")
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO assets(image_id, kind, source_kind, created_at, mime_type, width, height, storage_key, byte_size, sha256, parent_image_id, transform_json, origin_json, style_hint, status, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (processing.image_id, processing.kind, processing.source_kind, processing.created_at, processing.mime_type, processing.width, processing.height, processing.storage_key, 0, "", processing.parent_image_id, json.dumps(processing.transform), json.dumps(processing.origin), processing.style_hint, processing.status, None),
+                )
+            source = self.path_for(parent.storage_key)
+            acquired = self._semaphore.acquire(timeout=30)
+            if not acquired:
+                self._mark_failed(image_id, "upscale_busy")
+                raise ServiceError("upscale_busy", status=429)
             try:
-                self.engine.upscale(source, temporary_path, scale, selected_mode, (output_width, output_height))
-                output = temporary_path.read_bytes()
-                mime, width, height = inspect_image(output, "image/png")
-                if (width, height) != (output_width, output_height):
-                    from PIL import Image
-                    with Image.open(temporary_path) as image:
-                        resized = image.resize((output_width, output_height), Image.Resampling.LANCZOS)
-                        resized.save(temporary_path, format="PNG", optimize=False)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                fd, temporary = tempfile.mkstemp(prefix=f".{image_id}.", suffix=".png", dir=destination.parent)
+                os.close(fd)
+                temporary_path = Path(temporary)
+                try:
+                    self.engine.upscale(source, temporary_path, scale, selected_mode, (output_width, output_height))
                     output = temporary_path.read_bytes()
                     mime, width, height = inspect_image(output, "image/png")
-                if (width, height) != (output_width, output_height):
-                    raise ServiceError("upscale_dimensions_invalid", status=502)
-                self._atomic_write(destination, source=temporary_path)
-                digest = hashlib.sha256(output).hexdigest()
-                with self._connect() as connection:
-                    connection.execute("UPDATE assets SET mime_type = ?, width = ?, height = ?, byte_size = ?, sha256 = ?, status = 'ready', error_code = NULL WHERE image_id = ?", (mime, width, height, len(output), digest, image_id))
+                    if (width, height) != (output_width, output_height):
+                        from PIL import Image
+                        with Image.open(temporary_path) as image:
+                            resized = image.resize((output_width, output_height), Image.Resampling.LANCZOS)
+                            resized.save(temporary_path, format="PNG", optimize=False)
+                        output = temporary_path.read_bytes()
+                        mime, width, height = inspect_image(output, "image/png")
+                    if (width, height) != (output_width, output_height):
+                        raise ServiceError("upscale_dimensions_invalid", status=502)
+                    self._atomic_write(destination, source=temporary_path)
+                    digest = hashlib.sha256(output).hexdigest()
+                    with self._connect() as connection:
+                        connection.execute("UPDATE assets SET mime_type = ?, width = ?, height = ?, byte_size = ?, sha256 = ?, status = 'ready', error_code = NULL WHERE image_id = ?", (mime, width, height, len(output), digest, image_id))
+                finally:
+                    try:
+                        temporary_path.unlink()
+                    except FileNotFoundError:
+                        pass
+            except ServiceError as exc:
+                self._mark_failed(image_id, exc.code)
+                raise
+            except Exception as exc:
+                self._mark_failed(image_id, "upscale_failed")
+                raise ServiceError("upscale_failed", status=502, details={"engine": self.engine.name, "errorType": type(exc).__name__}) from exc
             finally:
-                try:
-                    temporary_path.unlink()
-                except FileNotFoundError:
-                    pass
+                self._semaphore.release()
+            derived = self.get(image_id)
+            self.metrics.add_upscale_pixels(derived.width * derived.height)
+            status = "ok"
+            return derived
         except ServiceError as exc:
-            self._mark_failed(image_id, exc.code)
+            status = _status_class(exc.status)
             raise
-        except Exception as exc:
-            self._mark_failed(image_id, "upscale_failed")
-            raise ServiceError("upscale_failed", status=502, details={"engine": self.engine.name, "errorType": type(exc).__name__}) from exc
         finally:
-            self._semaphore.release()
-        return self.get(image_id)
+            self.metrics.dec_in_flight()
+            self.metrics.observe_request("/v1/upscale", profile_label, status, time.monotonic() - started)
+
+    def metrics_text(self) -> str:
+        ready = self.engine.readiness().get("status") == "ready"
+        return self.metrics.render(backend_ready=ready)
 
     def _mark_failed(self, image_id: str, code: str) -> None:
         with self._connect() as connection:
@@ -618,6 +786,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._authorized():
             self._json(401, {"status": "error", "error": "unauthorized"})
+            return
+        if parsed.path == "/metrics":
+            body = self.store.metrics_text().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", PROMETHEUS_CONTENT_TYPE)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
             return
         match = re.fullmatch(r"/v1/assets/(img_[0-9a-f]{32})(?:/(metadata))?", parsed.path)
         if not match:

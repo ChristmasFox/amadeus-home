@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+import json
+import secrets
 import struct
+import sys
 import tempfile
+import threading
 import unittest
 import zlib
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib import error as urlerror, request
 
-from service import AssetStore, ServiceError, engine_scale_for_target, inspect_image
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from service import AssetStore, Handler, ServiceError, engine_scale_for_target, inspect_image
 
 
 def png(width: int, height: int, color: bytes = b"\xff\x00\x00") -> bytes:
@@ -117,6 +126,90 @@ class AssetServiceTests(unittest.TestCase):
                 store.upscale(original.image_id, None, None, 3, "auto")
             with self.assertRaises(ServiceError):
                 store.upscale(original.image_id, None, None, 2, "watercolor")
+
+    def test_metrics_endpoint_auth_counters_histograms_and_pixels(self):
+        token = secrets.token_urlsafe(32)
+        with tempfile.TemporaryDirectory() as directory:
+            store = AssetStore(directory, engine=FakeEngine())
+            handler_cls = type("TestImageHandler", (Handler,), {"store": store, "token": token})
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            try:
+                with self.assertRaises(urlerror.HTTPError) as unauth:
+                    request.urlopen(request.Request(base + "/metrics"))
+                self.assertEqual(unauth.exception.code, 401)
+
+                with self.assertRaises(urlerror.HTTPError) as wrong:
+                    request.urlopen(request.Request(base + "/metrics", headers={"Authorization": "Bearer wrong"}))
+                self.assertEqual(wrong.exception.code, 401)
+
+                original = store.register(png(4, 3), "image/png", "generated", {"styleHint": "anime"})
+                derived = store.upscale(original.image_id, None, None, 2, "auto")
+                self.assertEqual((derived.width, derived.height), (8, 6))
+                with self.assertRaises(ServiceError):
+                    store.upscale(original.image_id, None, None, 3, "auto")
+
+                def boom(*_args, **_kwargs):
+                    raise RuntimeError("engine_crash")
+
+                store.engine.upscale = boom
+                with self.assertRaises(ServiceError):
+                    store.upscale(original.image_id, None, None, 2, "realistic")
+
+                with request.urlopen(request.Request(base + "/metrics", headers={"Authorization": f"Bearer {token}"})) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("Content-Type"), "text/plain; version=0.0.4; charset=utf-8")
+                    body = resp.read().decode("utf-8")
+
+                self.assertNotIn(token, body)
+                self.assertIn('image_backend_ready{service="amadeus-image"} 1', body)
+                self.assertIn('image_in_flight_requests{service="amadeus-image"} 0', body)
+                self.assertIn(
+                    'image_requests_total{service="amadeus-image",route="/v1/assets/import",profile="import",status="ok"} 1',
+                    body,
+                )
+                self.assertIn(
+                    'image_requests_total{service="amadeus-image",route="/v1/upscale",profile="anime",status="ok"} 1',
+                    body,
+                )
+                self.assertIn(
+                    'image_requests_total{service="amadeus-image",route="/v1/upscale",profile="unknown",status="client_error"} 1',
+                    body,
+                )
+                self.assertIn(
+                    'image_requests_total{service="amadeus-image",route="/v1/upscale",profile="realistic",status="error"} 1',
+                    body,
+                )
+                self.assertIn(
+                    'image_duration_seconds_count{service="amadeus-image",route="/v1/upscale",profile="anime"} 1',
+                    body,
+                )
+                self.assertIn(
+                    'image_duration_seconds_bucket{service="amadeus-image",route="/v1/upscale",profile="anime",le="+Inf"} 1',
+                    body,
+                )
+                self.assertIn('image_upscale_pixels_total{service="amadeus-image"} 48', body)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_image_services_dashboard_contract(self):
+        root = Path(__file__).resolve().parents[2]
+        dashboard_path = root / "infra/network-observatory/grafana/dashboards/amadeus-image-services.json"
+        dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
+        self.assertEqual(dashboard["schemaVersion"], 39)
+        self.assertFalse(dashboard["editable"])
+        self.assertEqual(dashboard["uid"], "amadeus-image-services")
+        self.assertEqual(dashboard["title"], "Amadeus Image Services")
+        self.assertEqual(dashboard["tags"], ["ANO", "image", "gpu"])
+        exprs = [target["expr"] for panel in dashboard["panels"] for target in panel["targets"]]
+        self.assertTrue(any("image_backend_ready" in expr for expr in exprs))
+        self.assertTrue(any("image_in_flight_requests" in expr for expr in exprs))
+        self.assertTrue(any("image_requests_total" in expr for expr in exprs))
+        self.assertTrue(any("image_duration_seconds_bucket" in expr for expr in exprs))
+        self.assertTrue(any("image_upscale_pixels_total" in expr for expr in exprs))
 
 
 if __name__ == "__main__":
