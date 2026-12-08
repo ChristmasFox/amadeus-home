@@ -111,10 +111,17 @@ resolve_live_image() {
   printf '%s\n' "$value"
 }
 image_source_commit() {
-  local image="$1"
+  local image="$1" rev=""
   if [[ "$image" =~ :git-([0-9a-fA-F]{7,40})-([0-9]{12}|[0-9]{14})$ ]]; then
     printf '%s\n' "${BASH_REMATCH[1]}"
     return 0
+  fi
+  if [[ -n "${MACHINE:-}" ]]; then
+    rev="$(orb -m "$MACHINE" -u root docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$rev" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+      printf '%s\n' "$rev"
+      return 0
+    fi
   fi
   return 1
 }
@@ -296,6 +303,12 @@ if ((CANDIDATE)); then
   fi
 fi
 
+if ((APPLY)) && ((CANDIDATE == 0 && AUTO_RELEASE == 0)); then
+  fail 'Manual OpenClaw --apply is disabled; merge to main and let scripts/lab-auto-release.py deploy the canonical candidate or formal release.'
+fi
+if [[ -n "$IMAGE" ]] && ! [[ "$IMAGE" =~ ^local/openclaw-amadeus:git-[0-9a-fA-F]{7,40}-([0-9]{12}|[0-9]{14})$ ]]; then
+  fail "OpenClaw image tag must use canonical git-<sha>-<timestamp> format: $IMAGE"
+fi
 if ((AUTO_BUILD && (BUILD || BUILD_OPENCLAW || BUILD_RADAR || NO_BUILD))); then
   fail '--build-auto cannot be combined with an explicit build or no-build option.'
 fi

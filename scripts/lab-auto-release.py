@@ -600,6 +600,43 @@ def live_release_sha(root: Path, release_sha: str) -> str | None:
     return max(live, key=lambda sha: int(git(root, "show", "-s", "--format=%ct", sha) or 0))
 
 
+def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str) -> None:
+    """Best-effort WhatsApp owner alert when auto-release stops/abandons a deployment."""
+    notify_script = root / "scripts/notify-owner.sh"
+    if not notify_script.is_file():
+        return
+    short_sha = release_sha[:12]
+    log_path = STATE_ROOT / "logs" / f"deploy-{short_sha}.log"
+    reason = "unknown failure"
+    if log_path.is_file():
+        lines = [line.strip() for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+        if lines:
+            reason = lines[-1][:240]
+    env = deployment_environment(release_sha)
+    machine = env.get("ORBSTACK_MACHINE", "nyannyan")
+    subprocess.run(
+        [
+            "bash",
+            str(notify_script),
+            "--remote-machine", machine,
+            "--outbox-dir", "/DATA/AppData/openclaw/notifications",
+            "--event-key", f"lab-auto-release:failed:{kind}:{short_sha}",
+            "--source", "amadeus-release",
+            "--headline", f"世界线偏移 · Lab 自动部署失败 ({short_sha})",
+            "--summary", f"{kind} 自动部署连续失败已中止（sha={short_sha}）。最后报错：{reason}。日志：{log_path}",
+            "--severity", "error",
+            "--significance", "major",
+            "--theme", "worldline_divergence",
+        ],
+        cwd=root,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+        check=False,
+    )
+
+
 def deploy_pending(root: Path, pending: dict[str, Any]) -> dict[str, Any]:
     tree = checkout_for_sha(root, str(pending["releaseSha"]))
     env = deployment_environment(str(pending["releaseSha"]))
@@ -827,6 +864,7 @@ def release_once(root: Path) -> None:
                     "LAB_AUTO_RELEASE=deployment_stopped_after_rollbacks "
                     f"kind={kind} sha=" + release_sha[:12]
                 )
+                notify_owner_deploy_failure(source_root, kind, release_sha)
                 if kind == "candidate":
                     state["lastProcessedMainSha"] = release_sha
                     state["pending"] = None
