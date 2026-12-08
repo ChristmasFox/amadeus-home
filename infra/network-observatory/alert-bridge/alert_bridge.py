@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""Grafana Unified Alerting webhook bridge for Amadeus owner outbox."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+import hashlib
+import hmac
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+
+MAX_BODY_BYTES = 256 * 1024
+MAX_DEDUPE_KEYS = 1024
+OUTBOX_HTTP_TIMEOUT_SECONDS = 5
+
+_BEARER_PATTERN = re.compile(
+    r"(?i)\b(bearer)(\s*[:=]\s*|\s+)([A-Za-z0-9._~+/=-]+)"
+)
+_AUTH_HEADER_PATTERN = re.compile(
+    r"(?i)\b(authorization)(\s*[:=]\s*)(?:(?:bearer|basic)\s+)?([^\s,;\"']+)"
+)
+_SECRET_KV_PATTERN = re.compile(
+    r"(?i)\b(token|password|secret|api_key|api-key|apikey)(\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)"
+)
+
+
+class SecretUnavailableError(RuntimeError):
+    """Raised when a required secret file cannot be read."""
+
+
+class OutboxDeliveryError(RuntimeError):
+    """Raised when forwarding an event to an outbox backend fails."""
+
+
+def redact_secrets(value: str) -> str:
+    """Redact secret-like patterns from a string."""
+    if not value:
+        return value
+    redacted = _AUTH_HEADER_PATTERN.sub(r"\1\2[REDACTED]", value)
+    redacted = _BEARER_PATTERN.sub(r"\1\2[REDACTED]", redacted)
+    redacted = _SECRET_KV_PATTERN.sub(r"\1\2[REDACTED]", redacted)
+    return redacted
+
+
+def compute_idempotency_key(fingerprint: str, status: str, starts_at: str) -> str:
+    """Return a deterministic 40-hex-char SHA-256 idempotency key."""
+    material = f"{fingerprint}\n{status}\n{starts_at}".encode("utf-8")
+    return hashlib.sha256(material).hexdigest()[:40]
+
+
+def validate_grafana_payload(payload: object) -> dict:
+    """Validate the Grafana Unified Alerting webhook JSON object schema."""
+    if not isinstance(payload, dict):
+        raise ValueError("payload must be a JSON object")
+    status = payload.get("status")
+    if not isinstance(status, str) or not status.strip():
+        raise ValueError("payload.status must be a non-empty string")
+    alerts = payload.get("alerts")
+    if not isinstance(alerts, list):
+        raise ValueError("payload.alerts must be a list")
+    for idx, alert in enumerate(alerts):
+        if not isinstance(alert, dict):
+            raise ValueError(f"payload.alerts[{idx}] must be an object")
+    return payload
+
+
+def build_outbox_events(payload: dict) -> list[dict]:
+    """Transform a Grafana Unified Alerting payload into redacted outbox events."""
+    validated = validate_grafana_payload(payload)
+    top_status = validated["status"].strip()
+    events: list[dict] = []
+
+    for alert in validated["alerts"]:
+        raw_status = alert.get("status")
+        status = raw_status.strip() if isinstance(raw_status, str) and raw_status.strip() else top_status
+
+        labels = alert.get("labels") if isinstance(alert.get("labels"), dict) else {}
+        annotations = alert.get("annotations") if isinstance(alert.get("annotations"), dict) else {}
+
+        alertname = redact_secrets(str(labels.get("alertname") or "unknown"))
+        severity = redact_secrets(str(labels.get("severity") or "info"))
+        service = redact_secrets(str(labels.get("service") or ""))
+
+        raw_summary = annotations.get("summary")
+        if isinstance(raw_summary, str) and raw_summary.strip():
+            summary = redact_secrets(raw_summary.strip())
+        elif service:
+            summary = f"{alertname} ({service}) is {status}"
+        else:
+            summary = f"{alertname} is {status}"
+
+        fingerprint = str(alert.get("fingerprint") or "")
+        starts_at = str(alert.get("startsAt") or "")
+        ends_at = str(alert.get("endsAt") or "")
+
+        if status.lower() == "resolved" and ends_at and not ends_at.startswith("0001-01-01"):
+            occurred_at = ends_at
+        else:
+            occurred_at = starts_at
+
+        idempotency_key = compute_idempotency_key(fingerprint, status, starts_at)
+        event = {
+            "version": 1,
+            "source": "grafana-alerting",
+            "idempotencyKey": idempotency_key,
+            "status": redact_secrets(status),
+            "severity": severity,
+            "alertname": alertname,
+            "summary": summary,
+            "occurredAt": redact_secrets(occurred_at),
+        }
+        if service:
+            event["service"] = service
+        events.append(event)
+
+    return events
+
+
+def read_secret_file(path: str | None) -> str:
+    """Read and strip a secret from disk, raising SecretUnavailableError on failure."""
+    if not path:
+        raise SecretUnavailableError("secret file path is not configured")
+    try:
+        secret = Path(path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise SecretUnavailableError(f"cannot read secret file: {exc}") from exc
+    if not secret:
+        raise SecretUnavailableError("secret file is empty")
+    return secret
+
+
+class BoundedDedupeCache:
+    """Thread-safe bounded LRU set of recently accepted idempotency keys."""
+
+    def __init__(self, max_size: int = MAX_DEDUPE_KEYS) -> None:
+        self._max_size = max(1, max_size)
+        self._keys: OrderedDict[str, None] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def contains(self, key: str) -> bool:
+        with self._lock:
+            if key in self._keys:
+                self._keys.move_to_end(key)
+                return True
+            return False
+
+    def add(self, key: str) -> None:
+        with self._lock:
+            self._keys[key] = None
+            self._keys.move_to_end(key)
+            while len(self._keys) > self._max_size:
+                self._keys.popitem(last=False)
+
+
+class BridgeConfig:
+    """Runtime configuration loaded from environment variables."""
+
+    def __init__(
+        self,
+        bind: str = "0.0.0.0",
+        port: int = 8090,
+        token_file: str | None = None,
+        outbox_url: str | None = None,
+        outbox_token_file: str | None = None,
+        outbox_dir: str | None = None,
+        max_dedupe_keys: int = MAX_DEDUPE_KEYS,
+    ) -> None:
+        self.bind = bind
+        self.port = port
+        self.token_file = token_file
+        self.outbox_url = outbox_url.strip() if outbox_url else None
+        self.outbox_token_file = outbox_token_file.strip() if outbox_token_file else None
+        self.outbox_dir = outbox_dir.strip() if outbox_dir else None
+        self.max_dedupe_keys = max_dedupe_keys
+
+    @classmethod
+    def from_env(cls) -> "BridgeConfig":
+        return cls(
+            bind=os.environ.get("ALERT_BRIDGE_BIND", "0.0.0.0"),
+            port=int(os.environ.get("ALERT_BRIDGE_PORT", "8090")),
+            token_file=os.environ.get("ALERT_BRIDGE_TOKEN_FILE"),
+            outbox_url=os.environ.get("ALERT_BRIDGE_OUTBOX_URL"),
+            outbox_token_file=os.environ.get("ALERT_BRIDGE_OUTBOX_TOKEN_FILE"),
+            outbox_dir=os.environ.get("ALERT_BRIDGE_OUTBOX_DIR"),
+        )
+
+
+def deliver_to_http(
+    event: dict,
+    outbox_url: str,
+    outbox_token_file: str | None = None,
+    timeout: int = OUTBOX_HTTP_TIMEOUT_SECONDS,
+) -> None:
+    """POST a single event JSON document to the configured outbox URL."""
+    body = json.dumps(event, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if outbox_token_file:
+        token = read_secret_file(outbox_token_file)
+        headers["Authorization"] = f"Bearer {token}"
+
+    req = urllib.request.Request(outbox_url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status < 200 or resp.status >= 300:
+                raise OutboxDeliveryError(f"outbox HTTP status {resp.status}")
+    except (urllib.error.URLError, OSError) as exc:
+        raise OutboxDeliveryError(f"outbox HTTP delivery failed: {exc}") from exc
+
+
+def deliver_to_dir(event: dict, outbox_dir: str) -> bool:
+    """Atomically write `<idempotencyKey>.json` into outbox_dir.
+
+    Returns True if written, False if the file already existed (deduplicated).
+    """
+    target_dir = Path(outbox_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    key = event["idempotencyKey"]
+    if not re.fullmatch(r"[0-9a-f]{40}", key):
+        raise ValueError("invalid idempotencyKey format")
+    target_path = target_dir / f"{key}.json"
+    if target_path.exists():
+        return False
+
+    payload = (json.dumps(event, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{key}.", suffix=".tmp", dir=str(target_dir))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if target_path.exists():
+            tmp_path.unlink(missing_ok=True)
+            return False
+        os.replace(tmp_path, target_path)
+        return True
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+class AlertBridgeServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer carrying bridge configuration and dedupe state."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, config: BridgeConfig, logger: logging.Logger | None = None) -> None:
+        self.config = config
+        self.dedupe = BoundedDedupeCache(max_size=config.max_dedupe_keys)
+        self.logger = logger or logging.getLogger("alert_bridge")
+        super().__init__((config.bind, config.port), AlertBridgeHandler)
+
+    def dispatch_event(self, event: dict) -> bool:
+        """Deliver event to configured backend; return True if newly accepted."""
+        key = event["idempotencyKey"]
+        if self.dedupe.contains(key):
+            return False
+
+        if self.config.outbox_url:
+            deliver_to_http(
+                event,
+                outbox_url=self.config.outbox_url,
+                outbox_token_file=self.config.outbox_token_file,
+            )
+            self.dedupe.add(key)
+            return True
+
+        if self.config.outbox_dir:
+            written = deliver_to_dir(event, self.config.outbox_dir)
+            self.dedupe.add(key)
+            return written
+
+        self.logger.info(
+            "dry-run outbox event: %s",
+            json.dumps(event, separators=(",", ":"), sort_keys=True),
+        )
+        self.dedupe.add(key)
+        return True
+
+
+class AlertBridgeHandler(BaseHTTPRequestHandler):
+    """HTTP request handler for `/healthz` and `/webhook/grafana`."""
+
+    server: AlertBridgeServer
+
+    def log_message(self, format: str, *args: object) -> None:
+        self.server.logger.info("%s - %s", self.address_string(), format % args)
+
+    def _send_json(self, status: int, body: dict) -> None:
+        encoded = json.dumps(body, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def do_GET(self) -> None:
+        if self.path == "/healthz":
+            self._send_json(HTTPStatus.OK, {"status": "ok"})
+            return
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+
+    def do_POST(self) -> None:
+        if self.path != "/webhook/grafana":
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+            return
+
+        try:
+            expected_token = read_secret_file(self.server.config.token_file)
+        except SecretUnavailableError:
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "bridge_token_unavailable"})
+            return
+
+        auth_header = self.headers.get("Authorization", "")
+        prefix = "Bearer "
+        if not auth_header.startswith(prefix):
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+            return
+        presented_token = auth_header[len(prefix) :].strip()
+        if not presented_token or not hmac.compare_digest(presented_token, expected_token):
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+            return
+
+        content_length_raw = self.headers.get("Content-Length")
+        if content_length_raw is not None:
+            try:
+                content_length = int(content_length_raw)
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_content_length"})
+                return
+            if content_length < 0:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_content_length"})
+                return
+            if content_length > MAX_BODY_BYTES:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "payload_too_large"})
+                return
+            raw_body = self.rfile.read(content_length)
+        else:
+            raw_body = self.rfile.read(MAX_BODY_BYTES + 1)
+            if len(raw_body) > MAX_BODY_BYTES:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "payload_too_large"})
+                return
+
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_json"})
+            return
+
+        try:
+            events = build_outbox_events(payload)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        accepted = 0
+        deduplicated = 0
+        for event in events:
+            try:
+                was_accepted = self.server.dispatch_event(event)
+            except (OutboxDeliveryError, SecretUnavailableError) as exc:
+                self.server.logger.error("outbox dispatch failed: %s", exc)
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": "outbox_delivery_failed"})
+                return
+            if was_accepted:
+                accepted += 1
+            else:
+                deduplicated += 1
+
+        self._send_json(
+            HTTPStatus.OK,
+            {"accepted": accepted, "deduplicated": deduplicated},
+        )
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        stream=sys.stdout,
+    )
+    config = BridgeConfig.from_env()
+    server = AlertBridgeServer(config)
+    server.logger.info(
+        "alert-bridge listening on %s:%d (mode=%s)",
+        config.bind,
+        config.port,
+        "http" if config.outbox_url else ("dir" if config.outbox_dir else "dry-run"),
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

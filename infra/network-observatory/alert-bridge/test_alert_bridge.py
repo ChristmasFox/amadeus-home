@@ -1,0 +1,473 @@
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import logging
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+ALERT_BRIDGE_DIR = Path(__file__).resolve().parent
+OBS_DIR = ALERT_BRIDGE_DIR.parent
+if str(ALERT_BRIDGE_DIR) not in sys.path:
+    sys.path.insert(0, str(ALERT_BRIDGE_DIR))
+
+import alert_bridge  # noqa: E402
+
+
+SAMPLE_WEBHOOK_PAYLOAD = {
+    "status": "firing",
+    "alerts": [
+        {
+            "status": "firing",
+            "labels": {
+                "alertname": "M204AvalonDiskLow",
+                "severity": "warning",
+                "service": "m204",
+            },
+            "annotations": {
+                "summary": "Avalon free disk dropped below 15%",
+            },
+            "fingerprint": "a1b2c3d4e5f6",
+            "startsAt": "2026-12-08T04:00:00Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+        }
+    ],
+}
+
+
+def start_bridge_server(config: alert_bridge.BridgeConfig):
+    logger = logging.getLogger("alert_bridge_test")
+    logger.setLevel(logging.CRITICAL)
+    server = alert_bridge.AlertBridgeServer(config, logger=logger)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def stop_server(server, thread) -> None:
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=3)
+
+
+def http_request(
+    port: int,
+    method: str,
+    path: str,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        raw = resp.read()
+        parsed = json.loads(raw.decode("utf-8")) if raw else {}
+        return resp.status, parsed
+    finally:
+        conn.close()
+
+
+class BuildOutboxEventsTests(unittest.TestCase):
+    def test_redacts_secret_patterns_across_fields(self):
+        payload = {
+            "status": "firing",
+            "alerts": [
+                {
+                    "status": "firing",
+                    "labels": {
+                        "alertname": "AuthFail token=secret123",
+                        "severity": "critical",
+                        "service": "gateway api_key=my_api_key_value",
+                    },
+                    "annotations": {
+                        "summary": (
+                            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9 "
+                            "password=superpass secret=topsecret bearer xyz987"
+                        ),
+                    },
+                    "fingerprint": "fp-redact-1",
+                    "startsAt": "2026-12-08T04:01:00Z",
+                    "endsAt": "0001-01-01T00:00:00Z",
+                }
+            ],
+        }
+        events = alert_bridge.build_outbox_events(payload)
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        serialized = json.dumps(event)
+        for leaked in (
+            "secret123",
+            "my_api_key_value",
+            "eyJhbGciOiJIUzI1NiJ9",
+            "superpass",
+            "topsecret",
+            "xyz987",
+        ):
+            self.assertNotIn(leaked, serialized)
+        self.assertIn("[REDACTED]", event["summary"])
+        self.assertIn("[REDACTED]", event["alertname"])
+
+    def test_idempotency_key_is_deterministic_and_40_hex_chars(self):
+        events_a = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)
+        events_b = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)
+        key_a = events_a[0]["idempotencyKey"]
+        key_b = events_b[0]["idempotencyKey"]
+        self.assertEqual(key_a, key_b)
+        self.assertEqual(len(key_a), 40)
+        self.assertRegex(key_a, r"^[0-9a-f]{40}$")
+
+        resolved_payload = json.loads(json.dumps(SAMPLE_WEBHOOK_PAYLOAD))
+        resolved_payload["status"] = "resolved"
+        resolved_payload["alerts"][0]["status"] = "resolved"
+        resolved_payload["alerts"][0]["endsAt"] = "2026-12-08T04:10:00Z"
+        events_resolved = alert_bridge.build_outbox_events(resolved_payload)
+        self.assertNotEqual(events_resolved[0]["idempotencyKey"], key_a)
+        self.assertEqual(events_resolved[0]["occurredAt"], "2026-12-08T04:10:00Z")
+
+    def test_event_schema_fields(self):
+        event = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)[0]
+        self.assertEqual(event["version"], 1)
+        self.assertEqual(event["source"], "grafana-alerting")
+        self.assertEqual(event["status"], "firing")
+        self.assertEqual(event["severity"], "warning")
+        self.assertEqual(event["alertname"], "M204AvalonDiskLow")
+        self.assertEqual(event["summary"], "Avalon free disk dropped below 15%")
+        self.assertEqual(event["occurredAt"], "2026-12-08T04:00:00Z")
+
+    def test_dedupe_cache_eviction_is_bounded(self):
+        cache = alert_bridge.BoundedDedupeCache(max_size=2)
+        cache.add("k1")
+        cache.add("k2")
+        self.assertTrue(cache.contains("k1"))
+        cache.add("k3")
+        self.assertTrue(cache.contains("k1"))
+        self.assertFalse(cache.contains("k2"))
+        self.assertTrue(cache.contains("k3"))
+
+
+class AlertBridgeHttpTests(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.token_path = Path(self.tmpdir.name) / "bridge-token"
+        self.token_path.write_text("test-bridge-token\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_healthz_and_auth_rejection_and_missing_token_file(self):
+        config = alert_bridge.BridgeConfig(
+            bind="127.0.0.1",
+            port=0,
+            token_file=str(self.token_path),
+        )
+        server, thread = start_bridge_server(config)
+        try:
+            port = server.server_address[1]
+            status, body = http_request(port, "GET", "/healthz")
+            self.assertEqual(status, 200)
+            self.assertEqual(body, {"status": "ok"})
+
+            payload_bytes = json.dumps(SAMPLE_WEBHOOK_PAYLOAD).encode("utf-8")
+
+            # Missing Authorization header -> 401
+            status, _ = http_request(port, "POST", "/webhook/grafana", body=payload_bytes)
+            self.assertEqual(status, 401)
+
+            # Wrong token -> 401
+            status, _ = http_request(
+                port,
+                "POST",
+                "/webhook/grafana",
+                body=payload_bytes,
+                headers={"Authorization": "Bearer wrong-token"},
+            )
+            self.assertEqual(status, 401)
+
+            # Missing token file -> 503
+            self.token_path.unlink()
+            status, _ = http_request(
+                port,
+                "POST",
+                "/webhook/grafana",
+                body=payload_bytes,
+                headers={"Authorization": "Bearer test-bridge-token"},
+            )
+            self.assertEqual(status, 503)
+        finally:
+            stop_server(server, thread)
+
+    def test_schema_validation_and_body_size_limit(self):
+        config = alert_bridge.BridgeConfig(
+            bind="127.0.0.1",
+            port=0,
+            token_file=str(self.token_path),
+        )
+        server, thread = start_bridge_server(config)
+        try:
+            port = server.server_address[1]
+            auth = {"Authorization": "Bearer test-bridge-token"}
+
+            for bad_body in (
+                b"not-json",
+                b"[]",
+                b'{"alerts": []}',
+                b'{"status": "firing"}',
+                b'{"status": "firing", "alerts": ["not-an-object"]}',
+            ):
+                status, _ = http_request(
+                    port, "POST", "/webhook/grafana", body=bad_body, headers=auth
+                )
+                self.assertEqual(status, 400, msg=f"expected 400 for {bad_body!r}")
+
+            oversized = b"{" + b" " * (alert_bridge.MAX_BODY_BYTES + 64) + b"}"
+            status, _ = http_request(
+                port, "POST", "/webhook/grafana", body=oversized, headers=auth
+            )
+            self.assertEqual(status, 413)
+        finally:
+            stop_server(server, thread)
+
+    def test_dry_run_deduplication(self):
+        config = alert_bridge.BridgeConfig(
+            bind="127.0.0.1",
+            port=0,
+            token_file=str(self.token_path),
+        )
+        server, thread = start_bridge_server(config)
+        try:
+            port = server.server_address[1]
+            auth = {"Authorization": "Bearer test-bridge-token"}
+            payload_bytes = json.dumps(SAMPLE_WEBHOOK_PAYLOAD).encode("utf-8")
+
+            status1, body1 = http_request(
+                port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
+            )
+            self.assertEqual(status1, 200)
+            self.assertEqual(body1, {"accepted": 1, "deduplicated": 0})
+
+            status2, body2 = http_request(
+                port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
+            )
+            self.assertEqual(status2, 200)
+            self.assertEqual(body2, {"accepted": 0, "deduplicated": 1})
+        finally:
+            stop_server(server, thread)
+
+    def test_mock_http_outbox_forwarding(self):
+        received: list[tuple[str | None, dict]] = []
+
+        class MockOutboxHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(length).decode("utf-8"))
+                received.append((self.headers.get("Authorization"), data))
+                self.send_response(202)
+                self.end_headers()
+
+        outbox_server = ThreadingHTTPServer(("127.0.0.1", 0), MockOutboxHandler)
+        outbox_thread = threading.Thread(target=outbox_server.serve_forever, daemon=True)
+        outbox_thread.start()
+
+        outbox_token_path = Path(self.tmpdir.name) / "outbox-token"
+        outbox_token_path.write_text("outbox-secret-token\n", encoding="utf-8")
+
+        config = alert_bridge.BridgeConfig(
+            bind="127.0.0.1",
+            port=0,
+            token_file=str(self.token_path),
+            outbox_url=f"http://127.0.0.1:{outbox_server.server_address[1]}/v1/outbox",
+            outbox_token_file=str(outbox_token_path),
+        )
+        bridge_server, bridge_thread = start_bridge_server(config)
+        try:
+            port = bridge_server.server_address[1]
+            auth = {"Authorization": "Bearer test-bridge-token"}
+            payload_bytes = json.dumps(SAMPLE_WEBHOOK_PAYLOAD).encode("utf-8")
+
+            status, body = http_request(
+                port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(body, {"accepted": 1, "deduplicated": 0})
+            self.assertEqual(len(received), 1)
+            outbox_auth, event = received[0]
+            self.assertEqual(outbox_auth, "Bearer outbox-secret-token")
+            self.assertEqual(event["alertname"], "M204AvalonDiskLow")
+            self.assertEqual(event["source"], "grafana-alerting")
+
+            # Duplicate webhook must not forward again
+            status2, body2 = http_request(
+                port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
+            )
+            self.assertEqual(status2, 200)
+            self.assertEqual(body2, {"accepted": 0, "deduplicated": 1})
+            self.assertEqual(len(received), 1)
+        finally:
+            stop_server(bridge_server, bridge_thread)
+            stop_server(outbox_server, outbox_thread)
+
+    def test_atomic_directory_outbox_writing_and_deduplication(self):
+        outbox_dir = Path(self.tmpdir.name) / "outbox"
+        config = alert_bridge.BridgeConfig(
+            bind="127.0.0.1",
+            port=0,
+            token_file=str(self.token_path),
+            outbox_dir=str(outbox_dir),
+        )
+        server, thread = start_bridge_server(config)
+        try:
+            port = server.server_address[1]
+            auth = {"Authorization": "Bearer test-bridge-token"}
+            payload_bytes = json.dumps(SAMPLE_WEBHOOK_PAYLOAD).encode("utf-8")
+
+            status, body = http_request(
+                port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(body, {"accepted": 1, "deduplicated": 0})
+
+            expected_key = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)[0][
+                "idempotencyKey"
+            ]
+            files = sorted(p.name for p in outbox_dir.iterdir())
+            self.assertEqual(files, [f"{expected_key}.json"])
+            written = json.loads((outbox_dir / f"{expected_key}.json").read_text(encoding="utf-8"))
+            self.assertEqual(written["idempotencyKey"], expected_key)
+            self.assertEqual(written["alertname"], "M204AvalonDiskLow")
+
+            # Simulate restart (fresh in-memory cache): existing file must still deduplicate
+            server.dedupe = alert_bridge.BoundedDedupeCache()
+            status2, body2 = http_request(
+                port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
+            )
+            self.assertEqual(status2, 200)
+            self.assertEqual(body2, {"accepted": 0, "deduplicated": 1})
+        finally:
+            stop_server(server, thread)
+
+
+class ProvisioningAndComposeContractTests(unittest.TestCase):
+    def test_contact_points_yaml_contract(self):
+        path = OBS_DIR / "grafana" / "provisioning" / "alerting" / "contact-points.yaml"
+        text = path.read_text(encoding="utf-8")
+        for expected in (
+            "apiVersion: 1",
+            "name: amadeus-alert-bridge",
+            "type: webhook",
+            "url: http://alert-bridge:8090/webhook/grafana",
+            "httpMethod: POST",
+            "authorization_scheme: Bearer",
+            "authorization_credentials: $__file{/run/secrets/alert_bridge_token}",
+        ):
+            self.assertIn(expected, text)
+
+    def test_policies_yaml_contract(self):
+        path = OBS_DIR / "grafana" / "provisioning" / "alerting" / "policies.yaml"
+        text = path.read_text(encoding="utf-8")
+        for expected in (
+            "apiVersion: 1",
+            "receiver: amadeus-alert-bridge",
+            "group_by:",
+            "- alertname",
+            "- severity",
+            "group_wait: 30s",
+            "group_interval: 5m",
+            "repeat_interval: 4h",
+        ):
+            self.assertIn(expected, text)
+
+    def test_rules_yaml_contract(self):
+        path = OBS_DIR / "grafana" / "provisioning" / "alerting" / "rules.yaml"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("apiVersion: 1", text)
+        self.assertIn("datasourceUid: ano-vm", text)
+        required_rules = [
+            (
+                "M204AvalonDiskLow",
+                'm204_disk_bytes{mount="avalon",type="free"} / m204_disk_bytes{mount="avalon",type="total"} < 0.15',
+            ),
+            ("M204CriticalAnomaly", 'm204_active_anomalies{severity="critical"} > 0'),
+            (
+                "TtsBusyOrErrorBurst",
+                'sum(rate(tts_requests_total{status=~"tts_busy|synthesis_failed"}[5m])) > 0.05',
+            ),
+            ("VpsDailyUsageWarn", "vps_daily_usage_bytes >= 40000000000"),
+            ("VpsDailyUsageFuse", "vps_daily_usage_bytes >= 50000000000"),
+            ("ObservatoryTargetDown", "up == 0"),
+        ]
+        for title, expr in required_rules:
+            self.assertIn(f"title: {title}", text)
+            self.assertIn(expr, text)
+
+    def test_message_alert_hub_dashboard_contract(self):
+        path = OBS_DIR / "grafana" / "dashboards" / "message-alert-hub.json"
+        dashboard = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(dashboard["schemaVersion"], 39)
+        self.assertFalse(dashboard["editable"])
+        self.assertEqual(dashboard["uid"], "message-alert-hub")
+        self.assertEqual(dashboard["title"], "Message & Alert Hub")
+        self.assertEqual(dashboard["tags"], ["ANO", "alerting", "messages"])
+
+        panels = dashboard["panels"]
+        self.assertGreaterEqual(len(panels), 4)
+        ds_uids = {panel["datasource"]["uid"] for panel in panels}
+        self.assertIn("ano-vm", ds_uids)
+        self.assertIn("ano-loki", ds_uids)
+
+        exprs = [target["expr"] for panel in panels for target in panel["targets"]]
+        self.assertTrue(any('ALERTS{alertstate="firing"}' in expr for expr in exprs))
+        self.assertTrue(any(expr == "up" for expr in exprs))
+
+    def test_compose_alert_bridge_hardening_and_grafana_wiring(self):
+        proc = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "--env-file",
+                str(OBS_DIR / ".env.example"),
+                "-f",
+                str(OBS_DIR / "compose.yaml"),
+                "config",
+                "--format",
+                "json",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        compose = json.loads(proc.stdout)
+        bridge = compose["services"]["alert-bridge"]
+        self.assertEqual(bridge["user"], "10003:10003")
+        self.assertTrue(bridge["read_only"])
+        self.assertIn("no-new-privileges:true", bridge["security_opt"])
+        self.assertEqual(bridge["cap_drop"], ["ALL"])
+        self.assertEqual(int(bridge["mem_limit"]), 64 * 1024 * 1024)
+        self.assertAlmostEqual(float(bridge["cpus"]), 0.25)
+        self.assertEqual(list(bridge["networks"].keys()), ["ano_internal"])
+        self.assertNotIn("ports", bridge)
+        self.assertIn("/tmp:rw,noexec,nosuid,size=16m", bridge["tmpfs"])
+        bridge_secrets = [s["source"] for s in bridge["secrets"]]
+        self.assertIn("alert_bridge_token", bridge_secrets)
+
+        grafana = compose["services"]["grafana"]
+        grafana_secrets = [s["source"] for s in grafana["secrets"]]
+        self.assertIn("alert_bridge_token", grafana_secrets)
+        self.assertEqual(
+            grafana["depends_on"]["alert-bridge"]["condition"],
+            "service_started",
+        )
+        self.assertEqual(
+            compose["secrets"]["alert_bridge_token"]["file"],
+            "/DATA/AppData/network-observatory/secrets/alert-bridge-token",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
