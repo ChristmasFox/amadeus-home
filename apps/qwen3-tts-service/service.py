@@ -6,6 +6,7 @@ import io
 import json
 import logging
 from logging.handlers import RotatingFileHandler
+import math
 import os
 from pathlib import Path
 import secrets
@@ -34,6 +35,155 @@ MAX_AUDIO = 12 * 1024 * 1024
 LOG = logging.getLogger("amadeus.speech")
 MAX_PENDING_INFERENCES = 2
 QUEUE_START_TIMEOUT_S = 5  # fail closed before the upstream 120s TTS window
+
+_QUEUE_WAIT_BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
+_INFERENCE_BUCKETS = (0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 60.0)
+_ENCODE_BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
+_TOTAL_BUCKETS = (0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 60.0)
+_RTF_BUCKETS = (0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0)
+
+
+def _escape_prom_label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def _format_prom_labels(items: tuple[tuple[str, str], ...]) -> str:
+    return ",".join(f'{key}="{_escape_prom_label(val)}"' for key, val in items)
+
+
+def _format_prom_float(value: float) -> str:
+    if value == 0.0:
+        return "0"
+    return f"{value:.9g}"
+
+
+class _HistogramSeries:
+    __slots__ = ("bucket_counts", "total_count", "total_sum")
+
+    def __init__(self, bucket_len: int):
+        self.bucket_counts = [0] * bucket_len
+        self.total_count = 0
+        self.total_sum = 0.0
+
+
+class TtsMetricsRegistry:
+    """Thread-safe in-process Prometheus metrics with bounded low-cardinality labels."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._in_flight: dict[str, int] = {}
+        self._requests_total: dict[tuple[str, str, str, str], int] = {}
+        self._audio_duration_sum: dict[tuple[str, str], float] = {}
+        self._histograms: dict[str, tuple[tuple[str, ...], tuple[float, ...], dict[tuple[str, ...], _HistogramSeries]]] = {
+            "tts_queue_wait_seconds": (("engine",), _QUEUE_WAIT_BUCKETS, {}),
+            "tts_inference_seconds": (("engine",), _INFERENCE_BUCKETS, {}),
+            "tts_encode_seconds": (("engine",), _ENCODE_BUCKETS, {}),
+            "tts_total_seconds": (("engine",), _TOTAL_BUCKETS, {}),
+            "tts_rtf": (("engine", "input_bucket"), _RTF_BUCKETS, {}),
+        }
+
+    def inc_in_flight(self, engine: str) -> None:
+        with self._lock:
+            self._in_flight[engine] = self._in_flight.get(engine, 0) + 1
+
+    def dec_in_flight(self, engine: str) -> None:
+        with self._lock:
+            self._in_flight[engine] = max(0, self._in_flight.get(engine, 0) - 1)
+
+    def record_request(self, engine: str, voice: str, fmt: str, status: str) -> None:
+        key = (engine, voice, fmt, status)
+        with self._lock:
+            self._requests_total[key] = self._requests_total.get(key, 0) + 1
+
+    def _observe_unlocked(self, name: str, label_values: tuple[str, ...], value: float) -> None:
+        if not math.isfinite(value) or value < 0.0:
+            return
+        _, bounds, series_map = self._histograms[name]
+        series = series_map.get(label_values)
+        if series is None:
+            series = _HistogramSeries(len(bounds))
+            series_map[label_values] = series
+        for idx, bound in enumerate(bounds):
+            if value <= bound:
+                series.bucket_counts[idx] += 1
+        series.total_count += 1
+        series.total_sum += value
+
+    def observe_synthesis(
+        self,
+        *,
+        engine: str,
+        voice: str,
+        fmt: str,
+        input_bucket: str,
+        queue_wait_seconds: float,
+        inference_seconds: float,
+        encode_seconds: float,
+        total_seconds: float,
+        audio_duration_seconds: float,
+        rtf: float,
+    ) -> None:
+        req_key = (engine, voice, fmt, "ok")
+        audio_key = (engine, voice)
+        with self._lock:
+            self._requests_total[req_key] = self._requests_total.get(req_key, 0) + 1
+            self._observe_unlocked("tts_queue_wait_seconds", (engine,), queue_wait_seconds)
+            self._observe_unlocked("tts_inference_seconds", (engine,), inference_seconds)
+            self._observe_unlocked("tts_encode_seconds", (engine,), encode_seconds)
+            self._observe_unlocked("tts_total_seconds", (engine,), total_seconds)
+            self._observe_unlocked("tts_rtf", (engine, input_bucket), rtf)
+            if math.isfinite(audio_duration_seconds) and audio_duration_seconds >= 0.0:
+                self._audio_duration_sum[audio_key] = self._audio_duration_sum.get(audio_key, 0.0) + audio_duration_seconds
+
+    def render(self, engine: str, state: str) -> str:
+        ready = 1 if state == "ready" else 0
+        lines: list[str] = []
+        with self._lock:
+            lines.append("# HELP tts_engine_ready Whether the TTS engine is ready to serve synthesis requests (1=ready, 0=not ready).")
+            lines.append("# TYPE tts_engine_ready gauge")
+            lines.append(f'tts_engine_ready{{{_format_prom_labels((("engine", engine),))}}} {ready}')
+
+            lines.append("# HELP tts_in_flight_requests Number of TTS synthesis requests currently in flight.")
+            lines.append("# TYPE tts_in_flight_requests gauge")
+            in_flight_engines = sorted(set(self._in_flight) | {engine})
+            for eng in in_flight_engines:
+                lines.append(f'tts_in_flight_requests{{{_format_prom_labels((("engine", eng),))}}} {self._in_flight.get(eng, 0)}')
+
+            lines.append("# HELP tts_requests_total Total number of TTS synthesis requests by outcome.")
+            lines.append("# TYPE tts_requests_total counter")
+            for (eng, voice, fmt, status), count in sorted(self._requests_total.items()):
+                labels = _format_prom_labels((("engine", eng), ("voice", voice), ("format", fmt), ("status", status)))
+                lines.append(f"tts_requests_total{{{labels}}} {count}")
+
+            histogram_helps = (
+                ("tts_queue_wait_seconds", "Time spent waiting in the TTS inference queue in seconds."),
+                ("tts_inference_seconds", "Time spent inside the TTS inference engine in seconds."),
+                ("tts_encode_seconds", "Time spent encoding synthesized audio in seconds."),
+                ("tts_total_seconds", "End-to-end TTS synthesis request latency in seconds."),
+                ("tts_rtf", "Real-time factor (inference time divided by synthesized audio duration)."),
+            )
+            for name, help_text in histogram_helps:
+                label_names, bounds, series_map = self._histograms[name]
+                lines.append(f"# HELP {name} {help_text}")
+                lines.append(f"# TYPE {name} histogram")
+                for label_values, series in sorted(series_map.items()):
+                    base_pairs = tuple(zip(label_names, label_values))
+                    base_labels = _format_prom_labels(base_pairs)
+                    for idx, bound in enumerate(bounds):
+                        bucket_labels = _format_prom_labels(base_pairs + (("le", _format_prom_float(bound)),))
+                        lines.append(f"{name}_bucket{{{bucket_labels}}} {series.bucket_counts[idx]}")
+                    inf_labels = _format_prom_labels(base_pairs + (("le", "+Inf"),))
+                    lines.append(f"{name}_bucket{{{inf_labels}}} {series.total_count}")
+                    lines.append(f"{name}_sum{{{base_labels}}} {_format_prom_float(series.total_sum)}")
+                    lines.append(f"{name}_count{{{base_labels}}} {series.total_count}")
+
+            lines.append("# HELP tts_audio_duration_seconds_sum Total seconds of synthesized audio generated.")
+            lines.append("# TYPE tts_audio_duration_seconds_sum counter")
+            for (eng, voice), total_audio_s in sorted(self._audio_duration_sum.items()):
+                labels = _format_prom_labels((("engine", eng), ("voice", voice)))
+                lines.append(f"tts_audio_duration_seconds_sum{{{labels}}} {_format_prom_float(total_audio_s)}")
+
+        return "\n".join(lines) + "\n"
 
 
 def _voice_profile_ready(profile: Path, *, require_private: bool = False) -> bool:
@@ -258,6 +408,7 @@ class SpeechServer(ThreadingHTTPServer):
         self.voice_profiles: dict[str, Path] = {}
         self.state = "starting"
         self.started = time.monotonic()
+        self.metrics = TtsMetricsRegistry()
         self.inference = InferenceWorker(self)
 
     def server_close(self) -> None:
@@ -332,6 +483,14 @@ class SpeechHandler(BaseHTTPRequestHandler):
         elif self.path == "/v1/voices":
             if self._authorized():
                 self._json(200, {"object": "list", "data": [{"id": voice_id, "model": self.server.model_id} for voice_id in self.server.voice_profiles]})
+        elif self.path == "/metrics":
+            if self._authorized():
+                payload = self.server.metrics.render(self.server.engine_name, self.server.state).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
         else:
             self._error(404, "not_found")
 
@@ -341,7 +500,9 @@ class SpeechHandler(BaseHTTPRequestHandler):
             return
         if not self._authorized():
             return
+        engine_name = self.server.engine_name
         if self.server.state != "ready" or self.server.engine is None:
+            self.server.metrics.record_request(engine_name, "unknown", "unknown", "provider_unavailable")
             self._error(503, "provider_unavailable")
             return
         try:
@@ -349,28 +510,35 @@ class SpeechHandler(BaseHTTPRequestHandler):
         except ValueError:
             size = 0
         if not 0 < size <= MAX_BODY or "application/json" not in self.headers.get("Content-Type", ""):
+            self.server.metrics.record_request(engine_name, "unknown", "unknown", "client_error")
             self._error(413, "invalid_request")
             return
         try:
             data = json.loads(self.rfile.read(size))
         except (UnicodeDecodeError, json.JSONDecodeError):
+            self.server.metrics.record_request(engine_name, "unknown", "unknown", "client_error")
             self._error(400, "invalid_request")
             return
         if not isinstance(data, dict) or data.get("model") not in MODEL_ALIASES:
+            self.server.metrics.record_request(engine_name, "unknown", "unknown", "client_error")
             self._error(400, "unknown_model")
             return
         if set(data) & {"baseline", "emotion_delta", "instruct", "generation_options", "options", "seed", "temperature", "top_k", "top_p", "max_new_tokens", "speed_factor", "repetition_penalty"}:
+            self.server.metrics.record_request(engine_name, "unknown", "unknown", "client_error")
             self._error(400, "unsupported_production_field")
             return
         voice_id = data.get("voice")
         if voice_id not in SUPPORTED_VOICE_IDS:
+            self.server.metrics.record_request(engine_name, "unknown", "unknown", "client_error")
             self._error(400, "unknown_voice")
             return
         if voice_id not in self.server.voice_profiles:
+            self.server.metrics.record_request(engine_name, voice_id, "unknown", "provider_unavailable")
             self._error(503, "voice_profile_unavailable")
             return
         text = data.get("input")
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
+            self.server.metrics.record_request(engine_name, voice_id, "unknown", "client_error")
             self._error(400, "invalid_input")
             return
         style = data.get("style") or "default"
@@ -382,16 +550,20 @@ class SpeechHandler(BaseHTTPRequestHandler):
             try:
                 text, effective_tags = prepare(text, style)
             except ValueError as exc:
+                self.server.metrics.record_request(engine_name, voice_id, "unknown", "client_error")
                 self._error(400, str(exc))
                 return
         elif style != "default":
+            self.server.metrics.record_request(engine_name, voice_id, "unknown", "client_error")
             self._error(400, "unsupported_style")
             return
         fmt = data.get("response_format", "mp3")
         if fmt not in ("wav", "mp3", "opus"):
+            self.server.metrics.record_request(engine_name, voice_id, "unknown", "client_error")
             self._error(400, "unsupported_format")
             return
         started = time.monotonic()
+        self.server.metrics.inc_in_flight(engine_name)
         try:
             wav, _, timing = self.server.inference.submit(text, voice_id)
             if not wav or len(wav) > MAX_AUDIO:
@@ -400,20 +572,38 @@ class SpeechHandler(BaseHTTPRequestHandler):
                 audio_duration_ms = int(reader.getnframes() * 1000 / reader.getframerate())
             encode_started = time.monotonic()
             audio, mime = encode(wav, fmt)
-            encode_ms = int((time.monotonic() - encode_started) * 1000)
+            encode_elapsed_s = time.monotonic() - encode_started
+            encode_ms = int(encode_elapsed_s * 1000)
             if not audio:
                 raise RuntimeError("invalid_audio")
         except TtsBusyError:
+            self.server.metrics.record_request(engine_name, voice_id, fmt, "tts_busy")
             LOG.warning("speech_synthesis_rejected category=tts_busy")
             self._error(503, "tts_busy")
             return
         except Exception as exc:
+            self.server.metrics.record_request(engine_name, voice_id, fmt, "synthesis_failed")
             LOG.error("speech_synthesis_failed category=%s", type(exc).__name__)
             self._error(503, "synthesis_failed")
             return
+        finally:
+            self.server.metrics.dec_in_flight(engine_name)
         input_bucket = "<=40" if len(text) <= 40 else "<=80" if len(text) <= 80 else "<=160" if len(text) <= 160 else "<=320" if len(text) <= 320 else ">320"
-        total_ms = int((time.monotonic() - started) * 1000)
+        total_elapsed_s = time.monotonic() - started
+        total_ms = int(total_elapsed_s * 1000)
         rtf = timing.engine_inside_lock_ms / audio_duration_ms if audio_duration_ms > 0 else float("nan")
+        self.server.metrics.observe_synthesis(
+            engine=engine_name,
+            voice=voice_id,
+            fmt=fmt,
+            input_bucket=input_bucket,
+            queue_wait_seconds=timing.queue_wait_ms / 1000.0,
+            inference_seconds=timing.engine_inside_lock_ms / 1000.0,
+            encode_seconds=encode_elapsed_s,
+            total_seconds=total_elapsed_s,
+            audio_duration_seconds=audio_duration_ms / 1000.0,
+            rtf=rtf,
+        )
         LOG.info(
             "speech_synthesis_ok model=%s voice=%s format=%s input_chars=%s "
             "audio_ms=%d queue_wait_ms=%.1f generate_or_model_ms=%.1f "

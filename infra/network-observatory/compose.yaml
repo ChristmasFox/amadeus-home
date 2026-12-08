@@ -70,6 +70,7 @@ services:
       - "host.docker.internal:host-gateway"
     secrets:
       - machostagent_token
+      - tts_token
     networks: [ano_internal, ano_ingress]
     depends_on:
       loki:
@@ -195,3 +196,5 @@ secrets:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tls-server.key
   machostagent_token:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/machostagent-token
+  tts_token:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tts-token
