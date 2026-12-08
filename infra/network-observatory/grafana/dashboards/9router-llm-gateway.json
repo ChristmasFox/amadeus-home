@@ -1,0 +1,154 @@
+{
+  "annotations": {"list": []},
+  "editable": false,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "Per-model 9Router request rate grouped by model and allowlisted outcome.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "id": 1,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "sum by (model, outcome) (rate(ninerouter_requests_total[5m]))",
+          "legendFormat": "{{model}} ({{outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Request rate by model and outcome",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "Rate of upstream 408, 429, and 5xx failures across 9Router models.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "id": 2,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "sum by (model, status) (rate(ninerouter_requests_total{status=~\"408|429|5..\"}[5m]))",
+          "legendFormat": "{{model}} HTTP {{status}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Upstream 408 / 429 / 5xx error rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "Combo fallback transitions such as amadeus-image sunburst to flare.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "bars", "lineWidth": 1, "showPoints": "never"},
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "id": 3,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "sum by (combo, from_model, to_model, reason) (increase(ninerouter_fallback_total[5m]))",
+          "legendFormat": "{{combo}}: {{from_model}} -> {{to_model}} ({{reason}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Combo fallback triggers",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "Provider cooldown and account lock events extracted from 9Router diagnostics.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "bars", "lineWidth": 1, "showPoints": "never"},
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "id": 4,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "sum by (provider, reason) (increase(ninerouter_cooldown_total[5m]))",
+          "legendFormat": "{{provider}} ({{reason}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Provider cooldown and lock events",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "description": "Redacted 9Router AUTH/COMBO diagnostic logs correlated with the selected time range.",
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 16},
+      "id": 5,
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "showCommonLabels": false,
+        "showLabels": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "targets": [
+        {
+          "datasource": {"type": "loki", "uid": "ano-loki"},
+          "expr": "{device=\"9router\"}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "9Router diagnostic logs",
+      "type": "logs"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["ANO", "9router", "llm"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "9Router LLM Gateway",
+  "uid": "9router-llm-gateway",
+  "version": 1
+}

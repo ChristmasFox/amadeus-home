@@ -132,3 +132,130 @@ prometheus.remote_write "local" {
     url = "http://victoriametrics:8428/api/v1/write"
   }
 }
+
+local.file_match "ninerouter_logs" {
+  path_targets = [
+    {
+      __path__    = "/var/log/9router/*.log",
+      device      = "9router",
+      role        = "llm-gateway",
+      environment = "home",
+      component   = "9router",
+    },
+  ]
+}
+
+loki.source.file "ninerouter" {
+  targets    = local.file_match.ninerouter_logs.targets
+  forward_to = [loki.process.ninerouter.receiver]
+}
+
+loki.process "ninerouter" {
+  stage.replace {
+    expression = "(?i)(password|passwd|psk|secret|token|api[_-]?key|authorization|cookie|prompt|response[_-]?body)([=:][[:space:]]*|[[:space:]]+)(bearer[[:space:]]+)?([^[:space:]&;,]+)"
+    replace    = "$1$2<redacted>"
+  }
+
+  stage.replace {
+    expression = "(?i)\"(prompt|response_body|authorization|token|api_key|secret|password)\"[[:space:]]*:[[:space:]]*\"[^\"]*\""
+    replace    = "\"$1\":\"<redacted>\""
+  }
+
+  stage.replace {
+    expression = "(?i)([a-z][a-z0-9+.-]*://)[^/@[:space:]]+:[^/@[:space:]]+@"
+    replace    = "$1<redacted>@"
+  }
+
+  stage.match {
+    selector = "{device=\"9router\"} |= \"9router_request\""
+
+    stage.regex {
+      expression = "9router_request\\b.*\\bcombo=(?P<combo>[A-Za-z0-9_./:-]+).*\\bmodel=(?P<model>[A-Za-z0-9_./:-]+).*\\boutcome=(?P<outcome>[A-Za-z0-9_.-]+).*\\bstatus=(?P<status>[0-9]{3})"
+    }
+
+    stage.labels {
+      values = {
+        combo   = "",
+        model   = "",
+        outcome = "",
+        status  = "",
+      }
+    }
+
+    stage.metrics {
+      metric.counter {
+        name        = "requests_total"
+        prefix      = "ninerouter_"
+        description = "Total 9Router diagnostic request events."
+        source      = "status"
+        action      = "inc"
+      }
+    }
+
+    stage.label_drop {
+      values = ["combo", "model", "outcome", "status"]
+    }
+  }
+
+  stage.match {
+    selector = "{device=\"9router\"} |= \"9router_fallback\""
+
+    stage.regex {
+      expression = "9router_fallback\\b.*\\bcombo=(?P<combo>[A-Za-z0-9_./:-]+).*\\bfrom_model=(?P<from_model>[A-Za-z0-9_./:-]+).*\\bto_model=(?P<to_model>[A-Za-z0-9_./:-]+).*\\breason=(?P<reason>[A-Za-z0-9_.-]+)"
+    }
+
+    stage.labels {
+      values = {
+        combo      = "",
+        from_model = "",
+        to_model   = "",
+        reason     = "",
+      }
+    }
+
+    stage.metrics {
+      metric.counter {
+        name        = "fallback_total"
+        prefix      = "ninerouter_"
+        description = "Total 9Router combo fallback transitions."
+        source      = "reason"
+        action      = "inc"
+      }
+    }
+
+    stage.label_drop {
+      values = ["combo", "from_model", "to_model", "reason"]
+    }
+  }
+
+  stage.match {
+    selector = "{device=\"9router\"} |= \"9router_cooldown\""
+
+    stage.regex {
+      expression = "9router_cooldown\\b.*\\bprovider=(?P<provider>[A-Za-z0-9_./:-]+).*\\breason=(?P<reason>[A-Za-z0-9_.-]+)"
+    }
+
+    stage.labels {
+      values = {
+        provider = "",
+        reason   = "",
+      }
+    }
+
+    stage.metrics {
+      metric.counter {
+        name        = "cooldown_total"
+        prefix      = "ninerouter_"
+        description = "Total 9Router provider cooldown and lock events."
+        source      = "reason"
+        action      = "inc"
+      }
+    }
+
+    stage.label_drop {
+      values = ["provider", "reason"]
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
