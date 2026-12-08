@@ -160,21 +160,21 @@ test('LabChatterController enforces warmup, quiet window, daily cap, and marks c
   assert.equal((await controller.tick()).reason, 'daily_cap_reached');
 });
 
-test('DEFAULT_LAB_CHATTER_POLICY uses 06:00-23:00 active window and moderate cadence', () => {
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeStartHour, 6);
+test('DEFAULT_LAB_CHATTER_POLICY uses original 10:00-23:30 active window and conservative cadence', () => {
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeStartHour, 10);
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeEndHour, 23);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeEndMinute, 0);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.minGapMs, 55 * 60_000);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxGapMs, 195 * 60_000);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.quietAfterActivityMs, 12 * 60_000);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxPerDay, 8);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.photoProbability, 0.85);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeEndMinute, 30);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.minGapMs, 135 * 60_000);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxGapMs, 270 * 60_000);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.quietAfterActivityMs, 20 * 60_000);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxPerDay, 4);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.photoProbability, 0.65);
 
-  // 05:59 Asia/Shanghai -> outside; 06:00 -> inside; 23:00 -> inside; 23:01 -> outside
-  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T21:59:00Z')), DEFAULT_LAB_CHATTER_POLICY), false);
-  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T22:00:00Z')), DEFAULT_LAB_CHATTER_POLICY), true);
-  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T15:00:00Z')), DEFAULT_LAB_CHATTER_POLICY), true);
-  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T15:01:00Z')), DEFAULT_LAB_CHATTER_POLICY), false);
+  // 09:59 Asia/Shanghai -> outside; 10:00 -> inside; 23:30 -> inside; 23:31 -> outside
+  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-08T01:59:00Z')), DEFAULT_LAB_CHATTER_POLICY), false);
+  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-08T02:00:00Z')), DEFAULT_LAB_CHATTER_POLICY), true);
+  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-08T15:30:00Z')), DEFAULT_LAB_CHATTER_POLICY), true);
+  assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-08T15:31:00Z')), DEFAULT_LAB_CHATTER_POLICY), false);
 });
 
 test('LabChatterController retries empty_or_invalid_output after a short backoff and logs it', async () => {
@@ -239,7 +239,7 @@ test('configFor parses and validates optional labChatter policy overrides and la
   });
 
   // When minGapMinutes exceeds maxGapMinutes (or default max), maxGapMs is clamped up to minGapMs.
-  assert.equal(labChatterPolicyFromConfig({ labChatterMinGapMinutes: 240 }).maxGapMs, 240 * 60_000);
+  assert.equal(labChatterPolicyFromConfig({ labChatterMinGapMinutes: 300 }).maxGapMs, 300 * 60_000);
 
   // Out-of-range values fail fast at config load.
   assert.throws(() => configFor({ pluginConfig: { labChatterPhotoProbability: 1.5 } } as unknown as OpenClawPluginApi), /between 0 and 1/u);

@@ -73,14 +73,14 @@ export interface LabChatterPolicy {
 
 export const DEFAULT_LAB_CHATTER_POLICY: LabChatterPolicy = {
   timezone: 'Asia/Shanghai',
-  activeStartHour: 6,
+  activeStartHour: 10,
   activeEndHour: 23,
-  activeEndMinute: 0,
-  minGapMs: 55 * 60_000, // 55m
-  maxGapMs: 195 * 60_000, // 3h 15m
-  quietAfterActivityMs: 12 * 60_000,
-  maxPerDay: 8,
-  photoProbability: 0.85,
+  activeEndMinute: 30,
+  minGapMs: 135 * 60_000, // 2h 15m
+  maxGapMs: 270 * 60_000, // 4h 30m
+  quietAfterActivityMs: 20 * 60_000,
+  maxPerDay: 4,
+  photoProbability: 0.65,
   povProbability: 0.7,
 };
 
