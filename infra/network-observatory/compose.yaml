@@ -134,6 +134,28 @@ services:
       retries: 3
       start_period: 5s
 
+  alert-bridge:
+    build:
+      context: ./alert-bridge
+    image: local/amadeus-network-observatory-alert-bridge:0.1.0
+    restart: unless-stopped
+    user: "10003:10003"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    mem_limit: 64m
+    cpus: 0.25
+    logging: *bounded_logs
+    environment:
+      ALERT_BRIDGE_BIND: "0.0.0.0"
+      ALERT_BRIDGE_PORT: "8090"
+      ALERT_BRIDGE_TOKEN_FILE: /run/secrets/alert_bridge_token
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    secrets:
+      - alert_bridge_token
+    networks: [ano_internal]
+
   grafana:
     image: grafana/grafana:13.3.0
     restart: unless-stopped
@@ -168,6 +190,7 @@ services:
       - /tmp:rw,noexec,nosuid,size=32m
     secrets:
       - grafana_admin_password
+      - alert_bridge_token
       - tls_server_cert
       - tls_server_key
     networks: [ano_internal, ano_ingress]
@@ -175,6 +198,8 @@ services:
       loki:
         condition: service_started
       victoriametrics:
+        condition: service_started
+      alert-bridge:
         condition: service_started
 
 networks:
@@ -193,6 +218,8 @@ secrets:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/archive-volume-marker
   grafana_admin_password:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/grafana-admin-password
+  alert_bridge_token:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/alert-bridge-token
   tls_server_cert:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tls-server.crt
   tls_server_key:

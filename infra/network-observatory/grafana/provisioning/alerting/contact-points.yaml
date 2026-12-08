@@ -1,0 +1,14 @@
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: amadeus-alert-bridge
+    receivers:
+      - uid: amadeus-alert-bridge
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://alert-bridge:8090/webhook/grafana
+          httpMethod: POST
+          authorization_scheme: Bearer
+          authorization_credentials: $__file{/run/secrets/alert_bridge_token}
