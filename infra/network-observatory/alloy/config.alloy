@@ -88,6 +88,19 @@ prometheus.scrape "victoriametrics" {
   forward_to      = [prometheus.remote_write.local.receiver]
 }
 
+prometheus.scrape "m204" {
+  targets = [
+    {
+      __address__ = "host.docker.internal:18791",
+      job         = "m204",
+    },
+  ]
+  metrics_path      = "/metrics"
+  scrape_interval   = "15s"
+  bearer_token_file = "/run/secrets/machostagent_token"
+  forward_to        = [prometheus.remote_write.local.receiver]
+}
+
 prometheus.remote_write "local" {
   endpoint {
     url = "http://victoriametrics:8428/api/v1/write"

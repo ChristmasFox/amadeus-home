@@ -66,6 +66,10 @@ services:
     ports:
       - "127.0.0.1:15514:1514/udp"
       - "127.0.0.1:15515:1515/udp"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    secrets:
+      - machostagent_token
     networks: [ano_internal, ano_ingress]
     depends_on:
       loki:
@@ -189,3 +193,5 @@ secrets:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tls-server.crt
   tls_server_key:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tls-server.key
+  machostagent_token:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/machostagent-token
