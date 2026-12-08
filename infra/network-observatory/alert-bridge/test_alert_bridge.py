@@ -139,7 +139,9 @@ class BuildOutboxEventsTests(unittest.TestCase):
         self.assertNotEqual(events_resolved[0]["idempotencyKey"], key_a)
         self.assertEqual(events_resolved[0]["severity"], "success")
         self.assertEqual(events_resolved[0]["significance"], "minor")
-        self.assertEqual(events_resolved[0]["headline"], "[RESOLVED] M204AvalonDiskLow")
+        self.assertEqual(events_resolved[0]["theme"], "worldline_convergence")
+        self.assertEqual(events_resolved[0]["headline"], "M204 Avalon 磁盘余量告急 · 世界线收束")
+        self.assertTrue(events_resolved[0]["worldLineClosing"])
         self.assertEqual(events_resolved[0]["occurredAt"], "2026-12-08T04:10:00Z")
 
     def test_owner_notification_schema_and_mappings(self):
@@ -154,16 +156,17 @@ class BuildOutboxEventsTests(unittest.TestCase):
         )
         self.assertEqual(event["severity"], "warning")
         self.assertEqual(event["significance"], "notable")
-        self.assertEqual(event["theme"], "worldline_observation")
-        self.assertEqual(event["headline"], "[FIRING] M204AvalonDiskLow")
-        self.assertEqual(event["summary"], "Avalon free disk dropped below 15%")
+        self.assertEqual(event["theme"], "worldline_divergence")
+        self.assertEqual(event["headline"], "世界线偏移 · M204 Avalon 磁盘余量告急")
+        self.assertEqual(event["summary"], "【触发中】M204 Avalon 磁盘余量告急：Avalon free disk dropped below 15%")
         self.assertEqual(event["occurredAt"], "2026-12-08T04:00:00Z")
+        self.assertTrue(event["worldLineClosing"])
         self.assertEqual(
             event["facts"],
             [
-                {"label": "告警规则", "value": "M204AvalonDiskLow", "evidenceRefs": []},
-                {"label": "状态", "value": "firing", "evidenceRefs": []},
-                {"label": "级别", "value": "warning", "evidenceRefs": []},
+                {"label": "告警规则", "value": "M204 Avalon 磁盘余量告急", "evidenceRefs": []},
+                {"label": "状态", "value": "触发中", "evidenceRefs": []},
+                {"label": "级别", "value": "警告", "evidenceRefs": []},
                 {"label": "服务", "value": "m204", "evidenceRefs": []},
             ],
         )
@@ -185,8 +188,10 @@ class BuildOutboxEventsTests(unittest.TestCase):
         crit_event = alert_bridge.build_outbox_events(critical_payload)[0]
         self.assertEqual(crit_event["severity"], "critical")
         self.assertEqual(crit_event["significance"], "major")
-        self.assertEqual(crit_event["headline"], "[FIRING] M204CriticalAnomaly")
-        self.assertTrue(crit_event["summary"])
+        self.assertEqual(crit_event["theme"], "worldline_divergence")
+        self.assertEqual(crit_event["headline"], "世界线偏移 · M204 主机严重异常")
+        self.assertTrue(crit_event["worldLineClosing"])
+        self.assertIn("触发中", crit_event["summary"])
         self.assertRegex(crit_event["occurredAt"], r"^\d{4}-\d{2}-\d{2}T.*Z$")
         self.assertEqual(
             [fact["label"] for fact in crit_event["facts"]],
@@ -361,7 +366,7 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(outbox_auth, "Bearer outbox-secret-token")
             self.assertEqual(event["type"], "owner_notification")
             self.assertEqual(event["eventType"], "grafana-alerting")
-            self.assertEqual(event["headline"], "[FIRING] M204AvalonDiskLow")
+            self.assertEqual(event["headline"], "世界线偏移 · M204 Avalon 磁盘余量告急")
             self.assertEqual(event["source"], "grafana-alerting")
 
             # Duplicate webhook must not forward again
@@ -408,7 +413,7 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(written["type"], "owner_notification")
             self.assertEqual(written["eventType"], "grafana-alerting")
             self.assertEqual(written["idempotencyKey"], expected_key)
-            self.assertEqual(written["headline"], "[FIRING] M204AvalonDiskLow")
+            self.assertEqual(written["headline"], "世界线偏移 · M204 Avalon 磁盘余量告急")
 
             # Simulate restart (fresh in-memory cache): existing .pending.json must deduplicate
             server.dedupe = alert_bridge.BoundedDedupeCache()

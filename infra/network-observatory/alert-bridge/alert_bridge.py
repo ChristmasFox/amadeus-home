@@ -91,6 +91,52 @@ def map_significance(severity: str, status: str) -> str:
     return "minor"
 
 
+ALERT_DISPLAY_NAMES = {
+    "M204AvalonDiskLow": "M204 Avalon 磁盘余量告急",
+    "M204CriticalAnomaly": "M204 主机严重异常",
+    "TtsBusyOrErrorBurst": "语音合成繁忙或报错激增",
+    "VpsDailyUsageWarn": "VPS 当日流量触发 40GB 预警",
+    "VpsDailyUsageFuse": "VPS 当日流量触发 50GB 熔断",
+    "ObservatoryTargetDown": "观测采集目标失联",
+    "BackupJobStale": "定时备份任务超时未成功",
+    "ScheduledJobFailed": "定时任务执行失败",
+    "BlackboxProbeFailed": "服务与线路拨测异常",
+    "TlsCertExpiringSoon": "TLS 证书即将到期",
+}
+
+STATUS_LABELS_ZH = {
+    "firing": "触发中",
+    "resolved": "已恢复",
+}
+
+SEVERITY_LABELS_ZH = {
+    "critical": "严重",
+    "warning": "警告",
+    "success": "恢复",
+    "info": "信息",
+}
+
+
+def map_theme(severity: str, status: str) -> str:
+    """Map alert status and severity to a Steins;Gate worldline notification theme."""
+    normalized_status = status.strip().lower()
+    if normalized_status == "resolved":
+        return "worldline_convergence"
+    if normalized_status == "firing" and severity in ("critical", "warning"):
+        return "worldline_divergence"
+    return "worldline_observation"
+
+
+def format_worldline_headline(display_name: str, status: str) -> str:
+    """Build a Chinese Steins;Gate themed headline for Kurisu WhatsApp notifications."""
+    normalized_status = status.strip().lower()
+    if normalized_status == "resolved":
+        return _clean(f"{display_name} · 世界线收束", 200) or "世界线收束"
+    if normalized_status == "firing":
+        return _clean(f"世界线偏移 · {display_name}", 200) or "世界线偏移"
+    return _clean(f"Amadeus 世界线观测 · {display_name}", 200) or "Amadeus 世界线观测"
+
+
 def validate_grafana_payload(payload: object) -> dict:
     """Validate the Grafana Unified Alerting webhook JSON object schema."""
     if not isinstance(payload, dict):
@@ -108,7 +154,7 @@ def validate_grafana_payload(payload: object) -> dict:
 
 
 def build_outbox_events(payload: dict) -> list[dict]:
-    """Transform a Grafana Unified Alerting payload into OpenClaw owner_notification events."""
+    """Transform a Grafana Unified Alerting payload into Chinese Steins;Gate owner_notification events."""
     validated = validate_grafana_payload(payload)
     top_status = validated["status"].strip()
     events: list[dict] = []
@@ -124,27 +170,32 @@ def build_outbox_events(payload: dict) -> list[dict]:
         annotations = alert.get("annotations") if isinstance(alert.get("annotations"), dict) else {}
 
         alertname = _clean(redact_secrets(str(labels.get("alertname") or "unknown")), 180) or "unknown"
+        display_name = ALERT_DISPLAY_NAMES.get(alertname, alertname)
         raw_severity = str(labels.get("severity") or "info")
         severity = map_severity(raw_severity, status)
         significance = map_significance(severity, status)
+        theme = map_theme(severity, status)
         service = _clean(redact_secrets(str(labels.get("service") or "")), 1000)
 
-        headline = _clean(redact_secrets(f"[{status.upper()}] {alertname}"), 200) or "grafana-alerting"
+        status_zh = STATUS_LABELS_ZH.get(status.lower(), status)
+        severity_zh = SEVERITY_LABELS_ZH.get(severity, severity)
+        headline = format_worldline_headline(display_name, status)
 
         raw_summary = annotations.get("summary")
         if isinstance(raw_summary, str) and raw_summary.strip():
-            summary = _clean(redact_secrets(raw_summary), 16000)
+            clean_detail = _clean(redact_secrets(raw_summary), 15000)
+            summary = _clean(f"【{status_zh}】{display_name}：{clean_detail}", 16000)
         elif service:
-            summary = _clean(f"{alertname} ({service}) is {status}", 16000)
+            summary = _clean(f"观测到「{display_name}」（服务：{service}）状态变为{status_zh}，请前往观测面板核实。", 16000)
         else:
-            summary = _clean(f"{alertname} is {status}", 16000)
+            summary = _clean(f"观测到「{display_name}」状态变为{status_zh}，请前往观测面板核实。", 16000)
         if not summary:
             summary = headline
 
         facts: list[dict] = [
-            {"label": "告警规则", "value": alertname, "evidenceRefs": []},
-            {"label": "状态", "value": status, "evidenceRefs": []},
-            {"label": "级别", "value": severity, "evidenceRefs": []},
+            {"label": "告警规则", "value": display_name, "evidenceRefs": []},
+            {"label": "状态", "value": status_zh, "evidenceRefs": []},
+            {"label": "级别", "value": severity_zh, "evidenceRefs": []},
         ]
         if service:
             facts.append({"label": "服务", "value": service, "evidenceRefs": []})
@@ -172,11 +223,12 @@ def build_outbox_events(payload: dict) -> list[dict]:
             "idempotencyKey": idempotency_key,
             "severity": severity,
             "significance": significance,
-            "theme": "worldline_observation",
+            "theme": theme,
             "headline": headline,
             "facts": facts,
             "summary": summary,
             "occurredAt": occurred_at,
+            "worldLineClosing": True,
         }
         events.append(event)
 
