@@ -557,14 +557,16 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(dashboard["schemaVersion"], 39)
         self.assertFalse(dashboard["editable"])
         self.assertEqual(dashboard["uid"], "amadeus-image-services")
-        self.assertEqual(dashboard["title"], "Amadeus Image Services")
+        self.assertEqual(dashboard["title"], "02 云端生图与资产超分")
         self.assertEqual(dashboard["tags"], ["ANO", "image", "gpu"])
         exprs = []
         for panel in dashboard["panels"]:
-            self.assertEqual(panel["datasource"], {"type": "prometheus", "uid": "ano-vm"})
+            datasource = panel["datasource"]
+            self.assertIn(datasource, ({"type": "prometheus", "uid": "ano-vm"}, {"type": "loki", "uid": "ano-loki"}))
             for target in panel["targets"]:
-                self.assertEqual(target["datasource"], {"type": "prometheus", "uid": "ano-vm"})
-                exprs.append(target["expr"])
+                self.assertEqual(target["datasource"], datasource)
+                if datasource["uid"] == "ano-vm":
+                    exprs.append(target["expr"])
         self.assertTrue(any("image_backend_ready" in expr for expr in exprs))
         self.assertTrue(any("image_in_flight_requests" in expr for expr in exprs))
         self.assertTrue(any("image_requests_total" in expr for expr in exprs))

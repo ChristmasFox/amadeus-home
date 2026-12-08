@@ -202,7 +202,7 @@ class AssetServiceTests(unittest.TestCase):
         self.assertEqual(dashboard["schemaVersion"], 39)
         self.assertFalse(dashboard["editable"])
         self.assertEqual(dashboard["uid"], "amadeus-image-services")
-        self.assertEqual(dashboard["title"], "Amadeus Image Services")
+        self.assertEqual(dashboard["title"], "02 云端生图与资产超分")
         self.assertEqual(dashboard["tags"], ["ANO", "image", "gpu"])
         exprs = [target["expr"] for panel in dashboard["panels"] for target in panel["targets"]]
         self.assertTrue(any("image_backend_ready" in expr for expr in exprs))
@@ -210,6 +210,8 @@ class AssetServiceTests(unittest.TestCase):
         self.assertTrue(any("image_requests_total" in expr for expr in exprs))
         self.assertTrue(any("image_duration_seconds_bucket" in expr for expr in exprs))
         self.assertTrue(any("image_upscale_pixels_total" in expr for expr in exprs))
+        self.assertTrue(any('event="image_attempt"' in expr for expr in exprs))
+        self.assertTrue(any("暂无样本" in json.dumps(panel, ensure_ascii=False) for panel in dashboard["panels"]))
 
 
 if __name__ == "__main__":

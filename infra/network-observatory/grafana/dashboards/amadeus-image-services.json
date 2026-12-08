@@ -1,90 +1,964 @@
 {
-  "annotations": {"list": []},
+  "annotations": {
+    "list": []
+  },
   "editable": false,
   "graphTooltip": 1,
   "panels": [
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Backend readiness reported by each local image service.",
+      "id": 7,
+      "type": "stat",
+      "title": "云端尝试",
+      "description": "所选时段内的云端生图上游尝试，包含重试。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\"  [$__range])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range])))",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
       "fieldConfig": {
         "defaults": {
-          "mappings": [
-            {"options": {"0": {"color": "red", "text": "NOT READY"}, "1": {"color": "green", "text": "READY"}}, "type": "value"}
-          ],
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "red", "value": null},
-              {"color": "green", "value": 1}
+              {
+                "color": "blue",
+                "value": null
+              }
             ]
           },
-          "unit": "none"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
-      "gridPos": {"h": 6, "w": 12, "x": 0, "y": 0},
-      "id": 1,
-      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "image_backend_ready", "legendFormat": "{{service}}", "refId": "A"}],
-      "title": "Image backend readiness",
-      "type": "stat"
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
     },
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Current in-flight queue depth across Qwen image and Amadeus image services.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "short"}, "overrides": []},
-      "gridPos": {"h": 6, "w": 12, "x": 12, "y": 0},
-      "id": 2,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "image_in_flight_requests", "legendFormat": "{{service}}", "refId": "A"}],
-      "title": "In-flight queue depth",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Image request rate grouped by service and outcome status.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "reqps"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 6},
-      "id": 3,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "sum by (service, status) (rate(image_requests_total[5m]))", "legendFormat": "{{service}} / {{status}}", "refId": "A"}],
-      "title": "Request rate by service and status",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "P50 and P95 end-to-end latency for generation, reference edit, import, and upscale requests.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "s"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 6},
-      "id": 4,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "id": 8,
+      "type": "stat",
+      "title": "云端成功",
+      "description": "所选时段内上游返回成功的尝试数。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
       "targets": [
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "histogram_quantile(0.50, sum by (le, service, route, profile) (rate(image_duration_seconds_bucket[5m])))", "legendFormat": "P50 {{service}} {{route}} ({{profile}})", "refId": "A"},
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "histogram_quantile(0.95, sum by (le, service, route, profile) (rate(image_duration_seconds_bucket[5m])))", "legendFormat": "P95 {{service}} {{route}} ({{profile}})", "refId": "B"}
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" | outcome=~\"success|ok\" [$__range])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range])))",
+          "refId": "A",
+          "queryType": "instant"
+        }
       ],
-      "title": "Generation, edit, and upscale latency (P50 / P95)",
-      "type": "timeseries"
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
     },
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Output pixels processed per second by amadeus-image-service upscaling.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "ops"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 14},
+      "id": 9,
+      "type": "stat",
+      "title": "云端未成功",
+      "description": "所选时段内失败、超时以及其他未报告成功的尝试数。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" | outcome!~\"success|ok\" [$__range])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range])))",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "资产服务状态",
+      "description": "本机 Amadeus 图片资产与超分服务的探测状态。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "max(image_backend_ready{job=\"amadeus-image\"}) or (0 * (max(up{job=\"amadeus-image\"}) == 0))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "color": "red",
+                  "text": "未就绪"
+                },
+                "1": {
+                  "color": "green",
+                  "text": "就绪"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "云端生图趋势",
+      "description": "每 15 分钟的上游尝试次数，含重试；只有采集在线时才填补为 0。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 14,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" | outcome=~\"success|ok\" [15m])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[15m])))",
+          "refId": "A",
+          "legendFormat": "成功",
+          "queryType": "range"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" | outcome!~\"success|ok\" [15m])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[15m])))",
+          "refId": "B",
+          "legendFormat": "未成功",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "未采集",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "成功"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "未成功"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "模型与结果",
+      "description": "所选时段的云端尝试按模型和结果汇总。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 4,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (card) (count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" | label_format card=`{{.model}} · {{if or (eq .outcome \"success\") (eq .outcome \"ok\")}}成功{{else if eq .outcome \"timeout\"}}超时{{else if eq .outcome \"rate_limited\"}}限流{{else if eq .outcome \"provider_unavailable\"}}上游不可用{{else if or (eq .outcome \"error\") (eq .outcome \"failed\")}}失败{{else}}其他结果{{end}}` [$__range])) or on() label_replace((0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range]))), \"card\", \"无生图尝试\", \"__name__\", \".*\")",
+          "refId": "A",
+          "legendFormat": "{{card}}",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "未采集"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "尝试次数"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 98
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "card": 0,
+              "Value": 1,
+              "Value #A": 1
+            },
+            "renameByName": {
+              "card": "模型与结果",
+              "Value": "尝试次数",
+              "Value #A": "尝试次数"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "图片导入",
+      "description": "本机资产服务收到的导入请求数，包含失败请求。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "sum(increase(image_requests_total{job=\"amadeus-image\",route=\"/v1/assets/import\"}[$__range])) or (0 * (max(up{job=\"amadeus-image\"}) == 1))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "本机超分",
+      "description": "本机资产服务收到的超分请求数，包含失败请求。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 12,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "sum(increase(image_requests_total{job=\"amadeus-image\",route=\"/v1/upscale\"}[$__range])) or (0 * (max(up{job=\"amadeus-image\"}) == 1))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "正在处理",
+      "description": "本机资产和超分服务此刻正在处理的请求数。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "sum(image_in_flight_requests{job=\"amadeus-image\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
       "id": 5,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "rate(image_upscale_pixels_total[5m])", "legendFormat": "{{service}} pixels/s", "refId": "A"}],
-      "title": "Upscale pixel throughput",
-      "type": "timeseries"
+      "type": "stat",
+      "title": "超分输出像素",
+      "description": "所选时段本机超分输出的像素增量。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 12,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "sum(increase(image_upscale_pixels_total{job=\"amadeus-image\"}[$__range])) or (0 * (max(up{job=\"amadeus-image\"}) == 1))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: px",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "导入耗时 P95",
+      "description": "本机请求的所选时段 P95。没有请求样本时显示「暂无样本」。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le) (increase(image_duration_seconds_bucket{job=\"amadeus-image\",route=\"/v1/assets/import\"}[$__range]))) and on() (sum(increase(image_duration_seconds_count{job=\"amadeus-image\",route=\"/v1/assets/import\"}[$__range])) > 0)) or (-1 * (max(up{job=\"amadeus-image\"}) == 1))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "color": "gray",
+                  "text": "暂无样本"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "超分耗时 P95",
+      "description": "本机请求的所选时段 P95。没有请求样本时显示「暂无样本」。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le) (increase(image_duration_seconds_bucket{job=\"amadeus-image\",route=\"/v1/upscale\"}[$__range]))) and on() (sum(increase(image_duration_seconds_count{job=\"amadeus-image\",route=\"/v1/upscale\"}[$__range])) > 0)) or (-1 * (max(up{job=\"amadeus-image\"}) == 1))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "color": "gray",
+                  "text": "暂无样本"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
     }
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["ANO", "image", "gpu"],
-  "templating": {"list": []},
-  "time": {"from": "now-6h", "to": "now"},
+  "tags": [
+    "ANO",
+    "image",
+    "gpu"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Amadeus Image Services",
+  "title": "02 云端生图与资产超分",
   "uid": "amadeus-image-services",
-  "version": 1
+  "version": 1,
+  "links": [
+    {
+      "title": "9Router 模型网关",
+      "url": "/d/9router-llm-gateway",
+      "type": "link",
+      "keepTime": true
+    },
+    {
+      "title": "统一排障总览",
+      "url": "/d/unified-incident-timeline",
+      "type": "link",
+      "keepTime": true
+    }
+  ]
 }
