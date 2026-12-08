@@ -1,8 +1,11 @@
+import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -108,14 +111,22 @@ class BuildOutboxEventsTests(unittest.TestCase):
             "xyz987",
         ):
             self.assertNotIn(leaked, serialized)
+        self.assertIn("[REDACTED]", event["headline"])
         self.assertIn("[REDACTED]", event["summary"])
-        self.assertIn("[REDACTED]", event["alertname"])
+        facts_by_label = {fact["label"]: fact["value"] for fact in event["facts"]}
+        self.assertIn("[REDACTED]", facts_by_label["告警规则"])
+        self.assertIn("[REDACTED]", facts_by_label["服务"])
 
-    def test_idempotency_key_is_deterministic_and_40_hex_chars(self):
+    def test_idempotency_key_matches_notify_owner_contract(self):
         events_a = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)
         events_b = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)
+        expected_event_key = "grafana-alerting:a1b2c3d4e5f6:firing:2026-12-08T04:00:00Z"
+        expected_id = hashlib.sha256(expected_event_key.encode("utf-8")).hexdigest()[:40]
+
         key_a = events_a[0]["idempotencyKey"]
         key_b = events_b[0]["idempotencyKey"]
+        self.assertEqual(events_a[0]["eventKey"], expected_event_key)
+        self.assertEqual(key_a, expected_id)
         self.assertEqual(key_a, key_b)
         self.assertEqual(len(key_a), 40)
         self.assertRegex(key_a, r"^[0-9a-f]{40}$")
@@ -126,17 +137,66 @@ class BuildOutboxEventsTests(unittest.TestCase):
         resolved_payload["alerts"][0]["endsAt"] = "2026-12-08T04:10:00Z"
         events_resolved = alert_bridge.build_outbox_events(resolved_payload)
         self.assertNotEqual(events_resolved[0]["idempotencyKey"], key_a)
+        self.assertEqual(events_resolved[0]["severity"], "success")
+        self.assertEqual(events_resolved[0]["significance"], "minor")
+        self.assertEqual(events_resolved[0]["headline"], "[RESOLVED] M204AvalonDiskLow")
         self.assertEqual(events_resolved[0]["occurredAt"], "2026-12-08T04:10:00Z")
 
-    def test_event_schema_fields(self):
+    def test_owner_notification_schema_and_mappings(self):
         event = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)[0]
         self.assertEqual(event["version"], 1)
+        self.assertEqual(event["type"], "owner_notification")
+        self.assertEqual(event["eventType"], "grafana-alerting")
         self.assertEqual(event["source"], "grafana-alerting")
-        self.assertEqual(event["status"], "firing")
+        self.assertEqual(
+            event["eventKey"],
+            "grafana-alerting:a1b2c3d4e5f6:firing:2026-12-08T04:00:00Z",
+        )
         self.assertEqual(event["severity"], "warning")
-        self.assertEqual(event["alertname"], "M204AvalonDiskLow")
+        self.assertEqual(event["significance"], "notable")
+        self.assertEqual(event["theme"], "worldline_observation")
+        self.assertEqual(event["headline"], "[FIRING] M204AvalonDiskLow")
         self.assertEqual(event["summary"], "Avalon free disk dropped below 15%")
         self.assertEqual(event["occurredAt"], "2026-12-08T04:00:00Z")
+        self.assertEqual(
+            event["facts"],
+            [
+                {"label": "告警规则", "value": "M204AvalonDiskLow", "evidenceRefs": []},
+                {"label": "状态", "value": "firing", "evidenceRefs": []},
+                {"label": "级别", "value": "warning", "evidenceRefs": []},
+                {"label": "服务", "value": "m204", "evidenceRefs": []},
+            ],
+        )
+
+        # Critical firing alert -> severity=critical, significance=major; no service omits 服务 fact
+        critical_payload = {
+            "status": "firing",
+            "alerts": [
+                {
+                    "status": "firing",
+                    "labels": {"alertname": "M204CriticalAnomaly", "severity": "critical"},
+                    "annotations": {},
+                    "fingerprint": "fp-crit",
+                    "startsAt": "",
+                    "endsAt": "",
+                }
+            ],
+        }
+        crit_event = alert_bridge.build_outbox_events(critical_payload)[0]
+        self.assertEqual(crit_event["severity"], "critical")
+        self.assertEqual(crit_event["significance"], "major")
+        self.assertEqual(crit_event["headline"], "[FIRING] M204CriticalAnomaly")
+        self.assertTrue(crit_event["summary"])
+        self.assertRegex(crit_event["occurredAt"], r"^\d{4}-\d{2}-\d{2}T.*Z$")
+        self.assertEqual(
+            [fact["label"] for fact in crit_event["facts"]],
+            ["告警规则", "状态", "级别"],
+        )
+
+        # Warn alias and unknown severity
+        self.assertEqual(alert_bridge.map_severity("warn", "firing"), "warning")
+        self.assertEqual(alert_bridge.map_severity("unknown", "firing"), "info")
+        self.assertEqual(alert_bridge.map_significance("info", "other"), "minor")
 
     def test_dedupe_cache_eviction_is_bounded(self):
         cache = alert_bridge.BoundedDedupeCache(max_size=2)
@@ -299,7 +359,9 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(len(received), 1)
             outbox_auth, event = received[0]
             self.assertEqual(outbox_auth, "Bearer outbox-secret-token")
-            self.assertEqual(event["alertname"], "M204AvalonDiskLow")
+            self.assertEqual(event["type"], "owner_notification")
+            self.assertEqual(event["eventType"], "grafana-alerting")
+            self.assertEqual(event["headline"], "[FIRING] M204AvalonDiskLow")
             self.assertEqual(event["source"], "grafana-alerting")
 
             # Duplicate webhook must not forward again
@@ -336,19 +398,35 @@ class AlertBridgeHttpTests(unittest.TestCase):
             expected_key = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)[0][
                 "idempotencyKey"
             ]
+            pending_file = outbox_dir / f"{expected_key}.pending.json"
+            sent_file = outbox_dir / f"{expected_key}.sent.json"
             files = sorted(p.name for p in outbox_dir.iterdir())
-            self.assertEqual(files, [f"{expected_key}.json"])
-            written = json.loads((outbox_dir / f"{expected_key}.json").read_text(encoding="utf-8"))
-            self.assertEqual(written["idempotencyKey"], expected_key)
-            self.assertEqual(written["alertname"], "M204AvalonDiskLow")
+            self.assertEqual(files, [f"{expected_key}.pending.json"])
+            self.assertEqual(stat.S_IMODE(os.stat(pending_file).st_mode), 0o600)
 
-            # Simulate restart (fresh in-memory cache): existing file must still deduplicate
+            written = json.loads(pending_file.read_text(encoding="utf-8"))
+            self.assertEqual(written["type"], "owner_notification")
+            self.assertEqual(written["eventType"], "grafana-alerting")
+            self.assertEqual(written["idempotencyKey"], expected_key)
+            self.assertEqual(written["headline"], "[FIRING] M204AvalonDiskLow")
+
+            # Simulate restart (fresh in-memory cache): existing .pending.json must deduplicate
             server.dedupe = alert_bridge.BoundedDedupeCache()
             status2, body2 = http_request(
                 port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
             )
             self.assertEqual(status2, 200)
             self.assertEqual(body2, {"accepted": 0, "deduplicated": 1})
+
+            # Simulate OpenClaw delivery moving .pending.json -> .sent.json, then restart
+            pending_file.rename(sent_file)
+            server.dedupe = alert_bridge.BoundedDedupeCache()
+            status3, body3 = http_request(
+                port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
+            )
+            self.assertEqual(status3, 200)
+            self.assertEqual(body3, {"accepted": 0, "deduplicated": 1})
+            self.assertEqual(sorted(p.name for p in outbox_dir.iterdir()), [f"{expected_key}.sent.json"])
         finally:
             stop_server(server, thread)
 

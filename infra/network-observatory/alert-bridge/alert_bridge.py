@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from datetime import datetime, timezone
 import hashlib
 import hmac
 from http import HTTPStatus
@@ -42,6 +43,11 @@ class OutboxDeliveryError(RuntimeError):
     """Raised when forwarding an event to an outbox backend fails."""
 
 
+def _clean(value: str, limit: int) -> str:
+    """Strip NUL/CR, trim whitespace, and cap length to match notify-owner.sh."""
+    return value.replace("\x00", "").replace("\r", "").strip()[:limit]
+
+
 def redact_secrets(value: str) -> str:
     """Redact secret-like patterns from a string."""
     if not value:
@@ -52,10 +58,37 @@ def redact_secrets(value: str) -> str:
     return redacted
 
 
-def compute_idempotency_key(fingerprint: str, status: str, starts_at: str) -> str:
-    """Return a deterministic 40-hex-char SHA-256 idempotency key."""
-    material = f"{fingerprint}\n{status}\n{starts_at}".encode("utf-8")
-    return hashlib.sha256(material).hexdigest()[:40]
+def build_event_key(fingerprint: str, status: str, starts_at: str) -> str:
+    """Build a clean OpenClaw eventKey capped at 256 characters."""
+    return _clean(f"grafana-alerting:{fingerprint}:{status}:{starts_at}", 256)
+
+
+def compute_idempotency_key(event_key: str) -> str:
+    """Return a deterministic 40-hex-char SHA-256 ID matching notify-owner.sh."""
+    return hashlib.sha256(event_key.encode("utf-8")).hexdigest()[:40]
+
+
+def map_severity(raw_severity: str, status: str) -> str:
+    """Map Grafana alert severity and status to OpenClaw owner_notification severity."""
+    if status.lower() == "resolved":
+        return "success"
+    normalized = raw_severity.strip().lower()
+    if normalized == "critical":
+        return "critical"
+    if normalized in ("warning", "warn"):
+        return "warning"
+    return "info"
+
+
+def map_significance(severity: str, status: str) -> str:
+    """Map severity and status to OpenClaw owner_notification significance."""
+    if status.lower() == "resolved":
+        return "minor"
+    if severity == "critical":
+        return "major"
+    if severity == "warning" or status.lower() == "firing":
+        return "notable"
+    return "minor"
 
 
 def validate_grafana_payload(payload: object) -> dict:
@@ -75,52 +108,76 @@ def validate_grafana_payload(payload: object) -> dict:
 
 
 def build_outbox_events(payload: dict) -> list[dict]:
-    """Transform a Grafana Unified Alerting payload into redacted outbox events."""
+    """Transform a Grafana Unified Alerting payload into OpenClaw owner_notification events."""
     validated = validate_grafana_payload(payload)
     top_status = validated["status"].strip()
     events: list[dict] = []
 
     for alert in validated["alerts"]:
         raw_status = alert.get("status")
-        status = raw_status.strip() if isinstance(raw_status, str) and raw_status.strip() else top_status
+        status_candidate = (
+            raw_status.strip() if isinstance(raw_status, str) and raw_status.strip() else top_status
+        )
+        status = _clean(redact_secrets(status_candidate), 32) or "unknown"
 
         labels = alert.get("labels") if isinstance(alert.get("labels"), dict) else {}
         annotations = alert.get("annotations") if isinstance(alert.get("annotations"), dict) else {}
 
-        alertname = redact_secrets(str(labels.get("alertname") or "unknown"))
-        severity = redact_secrets(str(labels.get("severity") or "info"))
-        service = redact_secrets(str(labels.get("service") or ""))
+        alertname = _clean(redact_secrets(str(labels.get("alertname") or "unknown")), 180) or "unknown"
+        raw_severity = str(labels.get("severity") or "info")
+        severity = map_severity(raw_severity, status)
+        significance = map_significance(severity, status)
+        service = _clean(redact_secrets(str(labels.get("service") or "")), 1000)
+
+        headline = _clean(redact_secrets(f"[{status.upper()}] {alertname}"), 200) or "grafana-alerting"
 
         raw_summary = annotations.get("summary")
         if isinstance(raw_summary, str) and raw_summary.strip():
-            summary = redact_secrets(raw_summary.strip())
+            summary = _clean(redact_secrets(raw_summary), 16000)
         elif service:
-            summary = f"{alertname} ({service}) is {status}"
+            summary = _clean(f"{alertname} ({service}) is {status}", 16000)
         else:
-            summary = f"{alertname} is {status}"
+            summary = _clean(f"{alertname} is {status}", 16000)
+        if not summary:
+            summary = headline
 
-        fingerprint = str(alert.get("fingerprint") or "")
-        starts_at = str(alert.get("startsAt") or "")
-        ends_at = str(alert.get("endsAt") or "")
+        facts: list[dict] = [
+            {"label": "告警规则", "value": alertname, "evidenceRefs": []},
+            {"label": "状态", "value": status, "evidenceRefs": []},
+            {"label": "级别", "value": severity, "evidenceRefs": []},
+        ]
+        if service:
+            facts.append({"label": "服务", "value": service, "evidenceRefs": []})
+
+        fingerprint = _clean(str(alert.get("fingerprint") or ""), 128)
+        starts_at = _clean(str(alert.get("startsAt") or ""), 64)
+        ends_at = _clean(str(alert.get("endsAt") or ""), 64)
 
         if status.lower() == "resolved" and ends_at and not ends_at.startswith("0001-01-01"):
-            occurred_at = ends_at
+            raw_occurred_at = ends_at
         else:
-            occurred_at = starts_at
+            raw_occurred_at = starts_at
+        occurred_at = _clean(redact_secrets(raw_occurred_at), 64)
+        if not occurred_at or occurred_at.startswith("0001-01-01"):
+            occurred_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
-        idempotency_key = compute_idempotency_key(fingerprint, status, starts_at)
+        event_key = build_event_key(fingerprint, status, starts_at)
+        idempotency_key = compute_idempotency_key(event_key)
         event = {
             "version": 1,
+            "type": "owner_notification",
+            "eventType": "grafana-alerting",
             "source": "grafana-alerting",
+            "eventKey": event_key,
             "idempotencyKey": idempotency_key,
-            "status": redact_secrets(status),
             "severity": severity,
-            "alertname": alertname,
+            "significance": significance,
+            "theme": "worldline_observation",
+            "headline": headline,
+            "facts": facts,
             "summary": summary,
-            "occurredAt": redact_secrets(occurred_at),
+            "occurredAt": occurred_at,
         }
-        if service:
-            event["service"] = service
         events.append(event)
 
     return events
@@ -202,7 +259,7 @@ def deliver_to_http(
     timeout: int = OUTBOX_HTTP_TIMEOUT_SECONDS,
 ) -> None:
     """POST a single event JSON document to the configured outbox URL."""
-    body = json.dumps(event, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    body = json.dumps(event, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if outbox_token_file:
         token = read_secret_file(outbox_token_file)
@@ -218,31 +275,35 @@ def deliver_to_http(
 
 
 def deliver_to_dir(event: dict, outbox_dir: str) -> bool:
-    """Atomically write `<idempotencyKey>.json` into outbox_dir.
+    """Atomically write `<idempotencyKey>.pending.json` into outbox_dir.
 
-    Returns True if written, False if the file already existed (deduplicated).
+    Returns True if written, False if `.pending.json` or `.sent.json` already exists.
     """
     target_dir = Path(outbox_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     key = event["idempotencyKey"]
     if not re.fullmatch(r"[0-9a-f]{40}", key):
         raise ValueError("invalid idempotencyKey format")
-    target_path = target_dir / f"{key}.json"
-    if target_path.exists():
+    pending_path = target_dir / f"{key}.pending.json"
+    sent_path = target_dir / f"{key}.sent.json"
+    if pending_path.exists() or sent_path.exists():
         return False
 
-    payload = (json.dumps(event, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    payload = (
+        json.dumps(event, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n"
+    ).encode("utf-8")
     fd, tmp_name = tempfile.mkstemp(prefix=f".{key}.", suffix=".tmp", dir=str(target_dir))
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as handle:
+            os.fchmod(handle.fileno(), 0o600)
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        if target_path.exists():
+        if pending_path.exists() or sent_path.exists():
             tmp_path.unlink(missing_ok=True)
             return False
-        os.replace(tmp_path, target_path)
+        os.replace(tmp_path, pending_path)
         return True
     except BaseException:
         tmp_path.unlink(missing_ok=True)
@@ -283,7 +344,7 @@ class AlertBridgeServer(ThreadingHTTPServer):
 
         self.logger.info(
             "dry-run outbox event: %s",
-            json.dumps(event, separators=(",", ":"), sort_keys=True),
+            json.dumps(event, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
         )
         self.dedupe.add(key)
         return True
