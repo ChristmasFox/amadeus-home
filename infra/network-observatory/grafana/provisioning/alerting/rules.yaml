@@ -25,7 +25,7 @@ groups:
               to: 0
             datasourceUid: ano-vm
             model:
-              expr: m204_disk_bytes{mount="avalon",type="free"} / m204_disk_bytes{mount="avalon",type="total"} < 0.15
+              expr: m204_disk_bytes{mount="avalon",type="free"} / ignoring(type) m204_disk_bytes{mount="avalon",type="total"} < 0.15
               instant: true
               range: false
               refId: A
