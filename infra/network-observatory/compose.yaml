@@ -58,9 +58,12 @@ services:
     mem_limit: 256m
     cpus: 0.50
     logging: *bounded_logs
+    environment:
+      ANO_BLACKBOX_TARGETS_JSON: ${ANO_BLACKBOX_TARGETS_JSON:-[]}
     volumes:
       - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/alloy:/var/lib/alloy/data
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ./alloy/blackbox.yml:/etc/alloy/blackbox.yml:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     ports:
