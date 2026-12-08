@@ -362,6 +362,38 @@ def deliver_to_dir(event: dict, outbox_dir: str) -> bool:
         raise
 
 
+def outbox_metrics(directory: str | None) -> str:
+    if not directory:
+        return 'ano_alert_outbox_enabled 0\n'
+    counts = {"pending": 0, "sent": 0}
+    oldest_pending = None
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            match = re.fullmatch(r"[0-9a-f]{40}\.(pending|sent)\.json", entry.name)
+            if not match or not entry.is_file(follow_symlinks=False):
+                continue
+            try:
+                with open(entry.path, "rb") as handle:
+                    payload = json.loads(handle.read(MAX_BODY_BYTES))
+                if not isinstance(payload, dict) or payload.get("eventType") != "grafana-alerting":
+                    continue
+                state = match[1]
+                modified = entry.stat(follow_symlinks=False).st_mtime if state == "pending" else None
+            except (FileNotFoundError, ValueError):
+                continue  # The consumer may acknowledge this file during the scan.
+            counts[state] += 1
+            if modified is not None:
+                oldest_pending = modified if oldest_pending is None else min(oldest_pending, modified)
+    lines = [
+        'ano_alert_outbox_enabled 1',
+        '# TYPE ano_alert_outbox_files gauge',
+        *(f'ano_alert_outbox_files{{state="{state}"}} {count}' for state, count in counts.items()),
+        '# TYPE ano_alert_outbox_oldest_pending_seconds gauge',
+        f'ano_alert_outbox_oldest_pending_seconds {max(0, int(datetime.now(timezone.utc).timestamp() - oldest_pending)) if oldest_pending is not None else 0}',
+    ]
+    return "\n".join(lines) + "\n"
+
+
 class AlertBridgeServer(ThreadingHTTPServer):
     """ThreadingHTTPServer carrying bridge configuration and dedupe state."""
 
@@ -403,7 +435,7 @@ class AlertBridgeServer(ThreadingHTTPServer):
 
 
 class AlertBridgeHandler(BaseHTTPRequestHandler):
-    """HTTP request handler for `/healthz` and `/webhook/grafana`."""
+    """HTTP request handler for the alert webhook and internal monitoring."""
 
     server: AlertBridgeServer
 
@@ -421,6 +453,18 @@ class AlertBridgeHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/healthz":
             self._send_json(HTTPStatus.OK, {"status": "ok"})
+            return
+        if self.path == "/metrics":
+            try:
+                metrics = outbox_metrics(self.server.config.outbox_dir).encode("ascii")
+            except OSError:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "outbox_unavailable"})
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.send_header("Content-Length", str(len(metrics)))
+            self.end_headers()
+            self.wfile.write(metrics)
             return
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 

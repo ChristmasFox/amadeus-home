@@ -61,6 +61,7 @@ services:
     environment:
       ANO_VPS_METRICS_TARGET: "${ANO_VPS_METRICS_TARGET:-100.64.0.1:18799}"
       ANO_BLACKBOX_TARGETS_JSON: ${ANO_BLACKBOX_TARGETS_JSON:-[]}
+      ANO_GRAFANA_METRICS_SCHEME: ${ANO_GRAFANA_METRICS_SCHEME:-https}
     volumes:
       - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/alloy:/var/lib/alloy/data
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
@@ -78,6 +79,7 @@ services:
       - vps_metrics_token
       - qwen_image_token
       - amadeus_image_token
+      - tls_server_cert
     networks: [ano_internal, ano_ingress]
     depends_on:
       loki:

@@ -13,52 +13,23 @@ ALLOWED_DATASOURCES = {
 }
 
 EXPECTED_LINKS = {
-    "/d/ano-home-network": "Home Network",
-    "/d/ano-stack-health": "Stack Health",
-    "/d/m204-host-status": "M204 Host Status",
-    "/d/amadeus-tts": "Amadeus TTS",
-    "/d/vps-traffic-fuse": "VPS Traffic & Fuse",
-    "/d/message-alert-hub": "Message & Alert Hub",
-    "/d/9router-llm-gateway": "9Router LLM Gateway",
-    "/d/amadeus-image-services": "Amadeus Image Services",
-    "/d/jobs-and-backups": "Jobs & Backups",
-    "/d/blackbox-probes": "Service & Line Blackbox",
+    "/d/ano-home-network": "家庭网络",
+    "/d/ano-stack-health": "观测栈",
+    "/d/m204-host-status": "M204 主机",
+    "/d/amadeus-tts": "语音合成",
+    "/d/vps-traffic-fuse": "VPS 流量",
+    "/d/message-alert-hub": "告警与消息",
+    "/d/9router-llm-gateway": "9Router 网关",
+    "/d/amadeus-image-services": "图片资产服务",
+    "/d/jobs-and-backups": "定时任务与备份",
+    "/d/blackbox-probes": "线路拨测",
 }
 
-EXPECTED_QUERIES = [
-    ("ano-vm", "m204_cpu_utilization_ratio"),
-    ("ano-vm", "m204_soc_power_watts"),
-    (
-        "ano-loki",
-        'sum(count_over_time({device="immortalwrt"} |~ "(?i)(warn|error|fail|timeout)" [$__interval]))',
-    ),
-    ("ano-vm", "probe_success"),
-    ("ano-vm", "vps_daily_usage_bytes"),
-    ("ano-vm", "vps_fuse_threshold_bytes"),
-    (
-        "ano-vm",
-        'sum by (status) (rate(ninerouter_requests_total{status=~"408|429|5.."}[5m]))',
-    ),
-    ("ano-vm", "sum(rate(ninerouter_fallback_total[5m]))"),
-    (
-        "ano-vm",
-        "histogram_quantile(0.95, sum by (le) (rate(tts_total_seconds_bucket[5m])))",
-    ),
-    (
-        "ano-vm",
-        "histogram_quantile(0.95, sum by (le) (rate(tts_rtf_bucket[5m])))",
-    ),
-    ("ano-vm", "image_in_flight_requests"),
-    (
-        "ano-vm",
-        "histogram_quantile(0.95, sum by (le, service) (rate(image_duration_seconds_bucket[5m])))",
-    ),
-    ("ano-vm", "amadeus_job_exit_code != 0"),
-    (
-        "ano-loki",
-        '{device=~"immortalwrt|9router|ano"} |~ "(?i)(error|fail|timeout|critical)"',
-    ),
-]
+EXPECTED_PANEL_SOURCES = {
+    1: "ano-vm", 2: "ano-loki", 3: "ano-vm", 4: "ano-vm", 5: "ano-loki",
+    6: "ano-loki", 7: "ano-loki", 8: "ano-vm", 9: "ano-loki", 10: "ano-vm",
+    11: "ano-vm", 12: "ano-vm", 13: "ano-loki",
+}
 
 
 class UnifiedIncidentTimelineTests(unittest.TestCase):
@@ -71,7 +42,7 @@ class UnifiedIncidentTimelineTests(unittest.TestCase):
         self.assertIs(self.dashboard["editable"], False)
         self.assertEqual(self.dashboard["graphTooltip"], 2)
         self.assertEqual(self.dashboard["uid"], "unified-incident-timeline")
-        self.assertEqual(self.dashboard["title"], "Amadeus Unified Incident Timeline")
+        self.assertEqual(self.dashboard["title"], "01 统一排障总览")
         self.assertEqual(self.dashboard["tags"], ["ANO", "timeline", "incident"])
 
         annotations = self.dashboard["annotations"]["list"]
@@ -88,26 +59,19 @@ class UnifiedIncidentTimelineTests(unittest.TestCase):
 
     def test_panel_datasources_and_queries(self):
         panels = self.dashboard["panels"]
-        self.assertEqual(len(panels), 9)
-
-        observed_queries = []
+        self.assertEqual({panel["id"]: panel["datasource"]["uid"] for panel in panels}, EXPECTED_PANEL_SOURCES)
         for panel in panels:
-            panel_ds = panel["datasource"]
-            uid = panel_ds["uid"]
-            self.assertIn(uid, ALLOWED_DATASOURCES)
-            self.assertEqual(panel_ds["type"], ALLOWED_DATASOURCES[uid])
-            self.assertGreaterEqual(len(panel["targets"]), 1)
-
+            uid = panel["datasource"]["uid"]
+            self.assertEqual(panel["datasource"]["type"], ALLOWED_DATASOURCES[uid])
+            self.assertTrue(panel["targets"])
             for target in panel["targets"]:
-                target_ds = target["datasource"]
-                target_uid = target_ds["uid"]
-                self.assertIn(target_uid, ALLOWED_DATASOURCES)
-                self.assertEqual(target_ds["type"], ALLOWED_DATASOURCES[target_uid])
-                self.assertEqual(target_uid, uid)
-                observed_queries.append((target_uid, target["expr"]))
-
-        for expected in EXPECTED_QUERIES:
-            self.assertIn(expected, observed_queries)
+                self.assertEqual(target["datasource"], panel["datasource"])
+                self.assertNotIn("ninerouter_requests_total", target["expr"])
+                self.assertNotIn("ninerouter_fallback_total", target["expr"])
+        router = next(panel for panel in panels if panel["id"] == 5)
+        self.assertTrue(all('component="gateway-events"' in t["expr"] for t in router["targets"]))
+        jobs = next(panel for panel in panels if panel["id"] == 8)
+        self.assertIn("尚无上报", json.dumps(jobs, ensure_ascii=False))
 
     def test_subsystem_drilldown_links(self):
         links = self.dashboard["links"]

@@ -316,3 +316,29 @@ prometheus.scrape "blackbox" {
   scrape_interval = "60s"
   forward_to      = [prometheus.remote_write.local.receiver]
 }
+
+prometheus.scrape "grafana_alerting" {
+  targets = [{ __address__ = "grafana:3000", job = "grafana-alerting" }]
+  scheme = sys.env("ANO_GRAFANA_METRICS_SCHEME")
+  tls_config {
+    ca_file = "/run/secrets/tls_server_cert"
+    server_name = "localhost"
+  }
+  scrape_interval = "30s"
+  forward_to = [prometheus.relabel.grafana_alerting.receiver]
+}
+
+prometheus.relabel "grafana_alerting" {
+  forward_to = [prometheus.remote_write.local.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "up|scrape_.*|grafana_alerting_alerts|grafana_alerting_rule_evaluation_(failures|attempts)_total"
+    action = "keep"
+  }
+}
+
+prometheus.scrape "alert_bridge" {
+  targets = [{ __address__ = "alert-bridge:8090", job = "alert-bridge" }]
+  scrape_interval = "60s"
+  forward_to = [prometheus.remote_write.local.receiver]
+}

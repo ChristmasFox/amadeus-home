@@ -436,6 +436,20 @@ class AlertBridgeHttpTests(unittest.TestCase):
             stop_server(server, thread)
 
 
+class OutboxMetricsTests(unittest.TestCase):
+    def test_only_grafana_outbox_entries_are_counted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            outbox = Path(folder)
+            (outbox / ("a" * 40 + ".pending.json")).write_text('{"eventType":"grafana-alerting","summary":"private"}')
+            (outbox / ("b" * 40 + ".sent.json")).write_text('{"eventType":"grafana-alerting"}')
+            (outbox / ("c" * 40 + ".pending.json")).write_text('{"eventType":"backup-alert"}')
+            (outbox / ("d" * 40 + ".sent.json")).write_text('not JSON')
+            metrics = alert_bridge.outbox_metrics(folder)
+            self.assertIn('ano_alert_outbox_files{state="pending"} 1', metrics)
+            self.assertIn('ano_alert_outbox_files{state="sent"} 1', metrics)
+            self.assertNotIn("private", metrics)
+
+
 class ProvisioningAndComposeContractTests(unittest.TestCase):
     def test_contact_points_yaml_contract(self):
         path = OBS_DIR / "grafana" / "provisioning" / "alerting" / "contact-points.yaml"
@@ -495,18 +509,16 @@ class ProvisioningAndComposeContractTests(unittest.TestCase):
         self.assertEqual(dashboard["schemaVersion"], 39)
         self.assertFalse(dashboard["editable"])
         self.assertEqual(dashboard["uid"], "message-alert-hub")
-        self.assertEqual(dashboard["title"], "Message & Alert Hub")
+        self.assertEqual(dashboard["title"], "02 告警与消息中枢")
         self.assertEqual(dashboard["tags"], ["ANO", "alerting", "messages"])
 
         panels = dashboard["panels"]
-        self.assertGreaterEqual(len(panels), 4)
-        ds_uids = {panel["datasource"]["uid"] for panel in panels}
-        self.assertIn("ano-vm", ds_uids)
-        self.assertIn("ano-loki", ds_uids)
-
+        self.assertEqual({panel["datasource"]["uid"] for panel in panels}, {"ano-vm"})
         exprs = [target["expr"] for panel in panels for target in panel["targets"]]
-        self.assertTrue(any('ALERTS{alertstate="firing"}' in expr for expr in exprs))
-        self.assertTrue(any(expr == "up" for expr in exprs))
+        self.assertIn('grafana_alerting_alerts{state="alerting"}', exprs)
+        self.assertIn('ano_alert_outbox_files{state="pending"}', exprs)
+        targets = next(panel for panel in panels if panel["id"] == 2)["targets"]
+        self.assertTrue(targets[0]["instant"])
 
     def test_compose_alert_bridge_hardening_and_grafana_wiring(self):
         proc = subprocess.run(

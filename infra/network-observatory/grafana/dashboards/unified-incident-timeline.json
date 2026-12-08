@@ -3,7 +3,10 @@
     "list": [
       {
         "builtIn": 1,
-        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
         "enable": true,
         "hide": false,
         "iconColor": "rgba(255, 96, 96, 1)",
@@ -22,7 +25,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "Home Network",
+      "title": "家庭网络",
       "tooltip": "",
       "type": "link",
       "url": "/d/ano-home-network"
@@ -34,7 +37,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "Stack Health",
+      "title": "观测栈",
       "tooltip": "",
       "type": "link",
       "url": "/d/ano-stack-health"
@@ -46,7 +49,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "M204 Host Status",
+      "title": "M204 主机",
       "tooltip": "",
       "type": "link",
       "url": "/d/m204-host-status"
@@ -58,7 +61,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "Amadeus TTS",
+      "title": "语音合成",
       "tooltip": "",
       "type": "link",
       "url": "/d/amadeus-tts"
@@ -70,7 +73,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "VPS Traffic & Fuse",
+      "title": "VPS 流量",
       "tooltip": "",
       "type": "link",
       "url": "/d/vps-traffic-fuse"
@@ -82,7 +85,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "Message & Alert Hub",
+      "title": "告警与消息",
       "tooltip": "",
       "type": "link",
       "url": "/d/message-alert-hub"
@@ -94,7 +97,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "9Router LLM Gateway",
+      "title": "9Router 网关",
       "tooltip": "",
       "type": "link",
       "url": "/d/9router-llm-gateway"
@@ -106,7 +109,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "Amadeus Image Services",
+      "title": "图片资产服务",
       "tooltip": "",
       "type": "link",
       "url": "/d/amadeus-image-services"
@@ -118,7 +121,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "Jobs & Backups",
+      "title": "定时任务与备份",
       "tooltip": "",
       "type": "link",
       "url": "/d/jobs-and-backups"
@@ -130,7 +133,7 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "Service & Line Blackbox",
+      "title": "线路拨测",
       "tooltip": "",
       "type": "link",
       "url": "/d/blackbox-probes"
@@ -138,270 +141,1124 @@
   ],
   "panels": [
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "M204 host CPU utilization ratio and SoC power draw.",
+      "id": 10,
+      "title": "当前触发告警",
+      "description": "Grafana 实时告警引擎的触发实例数。",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "grafana_alerting_alerts{state=\"alerting\"}",
+          "legendFormat": "触发中",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
-          "unit": "percentunit"
-        },
-        "overrides": [
-          {
-            "matcher": {"id": "byName", "options": "SoC power (W)"},
-            "properties": [
-              {"id": "unit", "value": "watt"},
-              {"id": "custom.axisPlacement", "value": "right"}
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
             ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
           }
-        ]
-      },
-      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 0},
-      "id": 1,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "none"}},
-      "targets": [
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "m204_cpu_utilization_ratio", "legendFormat": "CPU ratio", "refId": "A"},
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "m204_soc_power_watts", "legendFormat": "SoC power (W)", "refId": "B"}
-      ],
-      "title": "M204 CPU & SoC Power",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "loki", "uid": "ano-loki"},
-      "description": "Count of ImmortalWrt router syslog lines matching warning, error, fail, or timeout.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"},
-          "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 7},
-      "id": 2,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": false}, "tooltip": {"mode": "multi", "sort": "none"}},
-      "targets": [
-        {
-          "datasource": {"type": "loki", "uid": "ano-loki"},
-          "expr": "sum(count_over_time({device=\"immortalwrt\"} |~ \"(?i)(warn|error|fail|timeout)\" [$__interval]))",
-          "queryType": "range",
-          "refId": "A"
-        }
-      ],
-      "title": "Router Syslog Warning/Error Rate",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Blackbox probe success (1 = up, 0 = down) across local services, DNS, and external endpoints.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"},
-          "max": 1,
-          "min": 0,
-          "unit": "none"
-        },
-        "overrides": []
-      },
-      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 13},
-      "id": 3,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "asc"}},
-      "targets": [
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "probe_success", "legendFormat": "{{job}} {{instance}}", "refId": "A"}
-      ],
-      "title": "Blackbox Probe Availability",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "VPS daily cumulative traffic against warning and fuse byte thresholds.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
-          "unit": "bytes"
-        },
-        "overrides": []
-      },
-      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 19},
-      "id": 4,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "vps_daily_usage_bytes", "legendFormat": "Daily usage", "refId": "A"},
-        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "vps_fuse_threshold_bytes", "legendFormat": "Threshold ({{level}})", "refId": "B"}
-      ],
-      "title": "VPS Daily Usage & Fuse Thresholds",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "9Router upstream 408/429/5xx error rate by status and combo fallback rate.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
-          "unit": "ops"
-        },
-        "overrides": []
-      },
-      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 26},
-      "id": 5,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "sum by (status) (rate(ninerouter_requests_total{status=~\"408|429|5..\"}[5m]))",
-          "legendFormat": "HTTP {{status}}",
-          "refId": "A"
-        },
-        {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "sum(rate(ninerouter_fallback_total[5m]))",
-          "legendFormat": "Fallbacks/s",
-          "refId": "B"
-        }
-      ],
-      "title": "9Router Upstream Errors & Fallbacks",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "TTS P95 total synthesis latency and P95 real-time factor (RTF).",
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
-          "unit": "s"
-        },
-        "overrides": [
-          {
-            "matcher": {"id": "byName", "options": "P95 RTF"},
-            "properties": [
-              {"id": "unit", "value": "none"},
-              {"id": "custom.axisPlacement", "value": "right"}
-            ]
-          }
-        ]
-      },
-      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 33},
-      "id": 6,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "none"}},
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(tts_total_seconds_bucket[5m])))",
-          "legendFormat": "P95 total (s)",
-          "refId": "A"
-        },
-        {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(tts_rtf_bucket[5m])))",
-          "legendFormat": "P95 RTF",
-          "refId": "B"
-        }
-      ],
-      "title": "TTS P95 Latency & RTF",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "In-flight requests and P95 duration across Amadeus image services.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
-          "unit": "short"
-        },
-        "overrides": [
-          {
-            "matcher": {"id": "byRegexp", "options": "^P95 duration"},
-            "properties": [
-              {"id": "unit", "value": "s"},
-              {"id": "custom.axisPlacement", "value": "right"}
-            ]
-          }
-        ]
-      },
-      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 40},
-      "id": 7,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "image_in_flight_requests",
-          "legendFormat": "In-flight ({{service}})",
-          "refId": "A"
-        },
-        {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "histogram_quantile(0.95, sum by (le, service) (rate(image_duration_seconds_bucket[5m])))",
-          "legendFormat": "P95 duration ({{service}})",
-          "refId": "B"
-        }
-      ],
-      "title": "Image Services In-Flight & P95 Latency",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Non-zero exit codes reported by scheduled jobs and backup wrappers.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "bars", "lineWidth": 2, "showPoints": "always"},
-          "unit": "none"
-        },
-        "overrides": []
-      },
-      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 47},
-      "id": 8,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "amadeus_job_exit_code != 0",
-          "legendFormat": "{{job}}",
-          "refId": "A"
-        }
-      ],
-      "title": "Scheduled Job & Backup Failures",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "loki", "uid": "ano-loki"},
-      "description": "Error, failure, timeout, and critical log lines from ImmortalWrt, 9Router, and ANO services.",
-      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 53},
-      "id": 9,
       "options": {
-        "dedupStrategy": "none",
-        "enableLogDetails": true,
-        "showCommonLabels": false,
-        "showLabels": true,
-        "showTime": true,
-        "sortOrder": "Descending",
-        "wrapLogMessage": true
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "离线采集目标",
+      "description": "当前抓取失败的目标数，可在告警与消息中枢定位。",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
       },
       "targets": [
         {
-          "datasource": {"type": "loki", "uid": "ano-loki"},
-          "expr": "{device=~\"immortalwrt|9router|ano\"} |~ \"(?i)(error|fail|timeout|critical)\"",
-          "queryType": "range",
-          "refId": "A"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "sum(up == bool 0)",
+          "legendFormat": "离线",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
-      "title": "Correlated Error Logs",
-      "type": "logs"
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "VPS 计费周期已用",
+      "description": "KiwiVM 当前周期已用流量占配额比例。",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_provider_cycle_used_bytes / vps_provider_cycle_quota_bytes",
+          "legendFormat": "已用",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.7
+              },
+              {
+                "color": "red",
+                "value": 0.85
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "网关异常（1 小时）",
+      "description": "统计 9Router 已有采集覆盖的 408、429 和 5xx 事件。",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", status=\"status\" | event=~\"account_fallback|image_attempt\" | status=~\"408|429|5..\" [1h])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}  [1h])))",
+          "legendFormat": "上游异常",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 1,
+      "title": "M204 主机负载",
+      "description": "左轴为 CPU 使用率，右轴为 SoC 功耗。",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "m204_cpu_utilization_ratio",
+          "legendFormat": "CPU",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "m204_soc_power_watts",
+          "legendFormat": "SoC 功耗",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 15,
+            "showPoints": "auto",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "SoC 功耗"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "watt"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "VPS 计费周期流量",
+      "description": "供应商上报的本期已用和总配额。",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_provider_cycle_used_bytes",
+          "legendFormat": "本期已用",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_provider_cycle_quota_bytes",
+          "legendFormat": "配额",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 15,
+            "showPoints": "auto",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "9Router 上游异常与回退",
+      "description": "每 15 分钟来自实际网关日志的上游错误、Combo 回退及账号切换。",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", status=\"status\" | event=~\"account_fallback|image_attempt\" | status=~\"408|429|5..\" [15m])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}  [15m])))",
+          "legendFormat": "上游异常",
+          "refId": "A",
+          "queryType": "range"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\" | event=~\"account_fallback|combo_fallback\" [15m])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}  [15m])))",
+          "legendFormat": "回退与账号切换",
+          "refId": "B",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 30,
+            "showPoints": "auto",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "TTS 成功与失败",
+      "description": "每 15 分钟按网关 TTS 流水统计。图中 0 表示有流水但该结果无记录。",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"tts-bridge\",component=\"tts-metrics\",ok=\"true\"}  [15m])) or (0 * sum(count_over_time({device=\"tts-bridge\",component=\"tts-metrics\"}  [15m])))",
+          "legendFormat": "成功",
+          "refId": "A",
+          "queryType": "range"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"tts-bridge\",component=\"tts-metrics\",ok=\"false\"}  [15m])) or (0 * sum(count_over_time({device=\"tts-bridge\",component=\"tts-metrics\"}  [15m])))",
+          "legendFormat": "失败",
+          "refId": "B",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 30,
+            "showPoints": "auto",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "成功"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "失败"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "云端生图尝试",
+      "description": "来自 9Router 的上游生图事件，含重试。",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\" | event=\"image_attempt\" [15m])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}  [15m])))",
+          "legendFormat": "生图尝试",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 30,
+            "showPoints": "auto",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "路由器警告与错误",
+      "description": "每 15 分钟匹配到的路由器告警；0 表示有路由器日志但无匹配。",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"immortalwrt\"} |~ \"(?i)(warn|error|fail|timeout|critical)\" [15m])) or (0 * sum(count_over_time({device=\"immortalwrt\"}  [15m])))",
+          "legendFormat": "警告与错误",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 30,
+            "showPoints": "auto",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "当前线路拨测",
+      "description": "显示各拨测的即时结果。",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 16,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "probe_success",
+          "legendFormat": "{{job}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "离线",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "在线",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "定时任务采集",
+      "description": "所选时段内曾上报退出码的任务数。0 表示尚无上报。",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 27,
+        "w": 8,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "count(count_over_time(amadeus_job_exit_code[$__range])) or vector(0)",
+          "legendFormat": "任务",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "blue",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "尚无上报",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "近期网关异常明细",
+      "description": "显示上游失败、模型锁定及回退。",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "{device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", status=\"status\" | event=~\"account_fallback|combo_fallback|cooldown\" or status=~\"408|429|5..\"",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
     }
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["ANO", "timeline", "incident"],
-  "templating": {"list": []},
-  "time": {"from": "now-6h", "to": "now"},
+  "tags": [
+    "ANO",
+    "timeline",
+    "incident"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Amadeus Unified Incident Timeline",
+  "title": "01 统一排障总览",
   "uid": "unified-incident-timeline",
   "version": 1
 }
