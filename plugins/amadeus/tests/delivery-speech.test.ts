@@ -39,9 +39,11 @@ test('Okabe speech requests select the amadeus-tts-okabe model route while Kuris
     const speech = createDeliverySpeech(api);
     await speech({ text: '了解したわ。', emotion: 'default', deadlineAt: Date.now() + 10_000, speakerVoice: SPEAKER_VOICE_IDS.kurisu });
     await speech({ text: 'エル・プサイ・コングルゥ。', emotion: 'default', deadlineAt: Date.now() + 10_000, speakerVoice: SPEAKER_VOICE_IDS.okabe });
+    await speech({ text: 'トゥットゥルー♪', emotion: 'default', deadlineAt: Date.now() + 10_000, speakerVoice: SPEAKER_VOICE_IDS.mayuri });
     assert.deepEqual(requests, [
       { model: 'amadeus-tts', voice: 'kurisu-v1' },
       { model: 'amadeus-tts-okabe', voice: 'Okabe-v1' },
+      { model: 'amadeus-tts-mayuri', voice: 'Mayuri-v2' },
     ]);
   } finally {
     globalThis.fetch = originalFetch;

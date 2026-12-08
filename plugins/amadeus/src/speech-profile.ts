@@ -1,7 +1,7 @@
 export const SPEAKER_VOICE_IDS = Object.freeze({
   kurisu: 'kurisu-v1',
   okabe: 'Okabe-v1',
-  mayuri: 'Mayuri-v1',
+  mayuri: 'Mayuri-v2',
 } as const);
 
 export type SpeakerVoiceId = typeof SPEAKER_VOICE_IDS[keyof typeof SPEAKER_VOICE_IDS];
