@@ -262,6 +262,8 @@ if ((has_router)); then
   node --check infra/docker/casaos/9router/start-9router.mjs
   printf '+ node infra/docker/casaos/9router/test-selfhosted-tts-style.mjs\n'
   node infra/docker/casaos/9router/test-selfhosted-tts-style.mjs
+  printf '+ node infra/docker/casaos/9router/test-fish-audio-opus.mjs\n'
+  node infra/docker/casaos/9router/test-fish-audio-opus.mjs
   printf '+ bash -n 9Router speech scripts\n'
   bash -n scripts/deploy-9router-speech.sh scripts/test-9router-speech-image.sh scripts/prepare-9router-speech-secrets.sh scripts/prepare-qwen-audio-tts-runtime.sh scripts/provision-9router-qwen-asr.sh
   printf '+ python3 -m unittest scripts/test-provision-qwen-audio-tts-voice.py\n'

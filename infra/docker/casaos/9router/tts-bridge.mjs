@@ -162,8 +162,53 @@ async function fetchWithDeadline(fetchFn, url, options, deadlineAt) {
   } finally { clearTimeout(timer); }
 }
 
+const OGG_CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let r = i << 24;
+    for (let j = 0; j < 8; j += 1) r = (r & 0x80000000) ? ((r << 1) ^ 0x04c11db7) : (r << 1);
+    table[i] = r >>> 0;
+  }
+  return table;
+})();
+
+function oggPageCrc(page) {
+  let crc = 0;
+  for (let i = 0; i < page.length; i += 1) {
+    crc = ((crc << 8) ^ OGG_CRC_TABLE[((crc >>> 24) ^ page[i]) & 0xff]) >>> 0;
+  }
+  return crc >>> 0;
+}
+
+/**
+ * Apply dB gain losslessly via RFC 7845 OpusHead output gain (Q7.8 dB)
+ * without decoding or re-encoding Opus audio frames.
+ */
+export function applyOpusHeaderGain(audio, gainDb) {
+  if (!Buffer.isBuffer(audio) || audio.length < 47 || audio.subarray(0, 4).toString() !== 'OggS') return null;
+  const segments = audio[26];
+  const headerLen = 27 + segments;
+  if (audio.length < headerLen + 19) return null;
+  let bodyLen = 0;
+  for (let i = 0; i < segments; i += 1) bodyLen += audio[27 + i];
+  const pageEnd = headerLen + bodyLen;
+  if (pageEnd > audio.length) return null;
+  if (audio.subarray(headerLen, headerLen + 8).toString() !== 'OpusHead') return null;
+  const out = Buffer.from(audio);
+  const currentGain = out.readInt16LE(headerLen + 16);
+  const nextGain = Math.max(-32768, Math.min(32767, currentGain + Math.round(gainDb * 256)));
+  out.writeInt16LE(nextGain, headerLen + 16);
+  out.writeUInt32LE(0, 22);
+  out.writeUInt32LE(oggPageCrc(out.subarray(0, pageEnd)), 22);
+  return out;
+}
+
 export async function convertAudio(audio, inputFormat, outputFormat, deadlineAt, spawnFn = spawn, gainDb = 0) {
   if (inputFormat === outputFormat && gainDb === 0 && validAudio(audio, outputFormat)) return audio;
+  if (inputFormat === 'opus' && outputFormat === 'opus' && validAudio(audio, 'opus')) {
+    const adjusted = applyOpusHeaderGain(audio, gainDb);
+    if (adjusted) return adjusted;
+  }
   if (remainingMs(deadlineAt) <= 0) throw Object.assign(new Error('deadline_exceeded'), { category: 'deadline_exceeded' });
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', inputFormat === 'opus' ? 'ogg' : inputFormat, '-i', 'pipe:0', '-ac', '1'];
   if (gainDb !== 0) args.push('-af', `volume=${gainDb}dB`);
@@ -305,7 +350,7 @@ const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 
     if (!data || typeof data !== 'object' || !MODEL_ALIASES.has(data.model)) return sendJson(400, failure(400, 'audio_invalid').body);
     if (!VOICE_IDS.includes(data.voice)) return sendJson(400, failure(400, 'audio_invalid').body);
     if (typeof data.input !== 'string' || !data.input.trim() || data.input.length > MAX_TEXT) return sendJson(400, failure(400, 'audio_invalid').body);
-    const format = data.response_format || 'mp3'; if (!CLOUD_FORMATS.has(format)) return sendJson(400, failure(400, 'audio_invalid').body);
+    const format = data.response_format || 'opus'; if (!CLOUD_FORMATS.has(format)) return sendJson(400, failure(400, 'audio_invalid').body);
     const requestedEmotion = data.style === undefined || data.style === '' ? 'default' : data.style; if (typeof requestedEmotion !== 'string' || !EMOTIONS.has(requestedEmotion)) return sendJson(400, failure(400, 'audio_invalid').body);
     // Emotion controls are live (2026-10-30): Fish applies the emotion tag, the cloud fallback
     // gets it as an instruction. AMADEUS_TTS_EMOTIONS_ENABLED=false restores the old default-only policy.

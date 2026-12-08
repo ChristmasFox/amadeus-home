@@ -68,6 +68,7 @@ chmod 0600 "$context/infra/9router/runtime-policy.json"
   node infra/docker/casaos/9router/test-asr-bridge.mjs
   node infra/docker/casaos/9router/test-tts-bridge.mjs
   node infra/docker/casaos/9router/test-selfhosted-tts-style.mjs
+  node infra/docker/casaos/9router/test-fish-audio-opus.mjs
   if [[ -f infra/docker/casaos/9router/test-runtime-policy.mjs ]]; then
     node infra/docker/casaos/9router/test-runtime-policy.mjs
   fi

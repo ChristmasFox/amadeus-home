@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createTtsServer, buildCloudRequest, convertAudio, CLOUD_GAIN_DB, CLOUD_MODELS, LOCAL_PROVIDER } from './tts-bridge.mjs';
+import { createTtsServer, buildCloudRequest, convertAudio, applyOpusHeaderGain, CLOUD_GAIN_DB, CLOUD_MODELS, LOCAL_PROVIDER } from './tts-bridge.mjs';
 
 const key = 'k'.repeat(40), voice = 'a'.repeat(32);
 assert.equal(buildCloudRequest({ text: 'ティーナって言うな。', voiceId: voice, format: 'mp3', emotion: 'angry' }).input, '[composed, proud, slightly indignant, clear articulation, firm ending, conversational volume, no shouting] ティーナって言うな。');
@@ -131,3 +131,43 @@ try {
   assert.match(primaryCalls[1].input, /^\[gentle bright Japanese anime acting/);
   console.log('Mayuri V1/V2 voice routing checks passed');
 } finally { mayuriServer.close(); }
+
+// Lossless Ogg Opus header gain: opus -> opus applies -3 dB without invoking ffmpeg re-encode,
+// and omitting response_format defaults to opus end-to-end.
+const opusSample = await convertAudio(wav, 'wav', 'opus', Date.now() + 10000);
+assert.equal(opusSample.subarray(0, 4).toString(), 'OggS');
+let spawnCalled = false;
+const gainAdjustedOpus = await convertAudio(opusSample, 'opus', 'opus', Date.now() + 10000, () => {
+  spawnCalled = true;
+  throw new Error('should_not_reencode_opus');
+}, CLOUD_GAIN_DB);
+assert.equal(spawnCalled, false);
+assert.equal(gainAdjustedOpus.subarray(0, 4).toString(), 'OggS');
+assert.notEqual(Buffer.compare(opusSample, gainAdjustedOpus), 0);
+const opusHeadIdx = gainAdjustedOpus.indexOf(Buffer.from('OpusHead'));
+assert.ok(opusHeadIdx > 0);
+assert.equal(gainAdjustedOpus.readInt16LE(opusHeadIdx + 16), Math.round(CLOUD_GAIN_DB * 256));
+assert.equal(applyOpusHeaderGain(Buffer.from('not-ogg'), -3), null);
+
+const opusDefaultReqs = [];
+const opusDefaultServer = createTtsServer({
+  bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key,
+  fetchFn: async (_url, init) => {
+    opusDefaultReqs.push(JSON.parse(init.body));
+    return new Response(opusSample, { status: 200, headers: { 'content-type': 'audio/ogg' } });
+  },
+  spawnFn: () => { throw new Error('should_not_reencode_opus_default'); },
+});
+opusDefaultServer.listen(0, '127.0.0.1'); await once(opusDefaultServer, 'listening');
+try {
+  const res = await fetch(`http://127.0.0.1:${opusDefaultServer.address().port}/v1/audio/speech`, {
+    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'amadeus-tts', voice: 'kurisu-v1', input: 'こんにちは。' }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'audio/ogg');
+  assert.equal(opusDefaultReqs[0].response_format, 'opus');
+  const out = Buffer.from(await res.arrayBuffer());
+  assert.equal(out.subarray(0, 4).toString(), 'OggS');
+  console.log('Opus lossless gain and default format checks passed');
+} finally { opusDefaultServer.close(); }

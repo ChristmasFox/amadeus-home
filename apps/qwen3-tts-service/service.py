@@ -557,7 +557,7 @@ class SpeechHandler(BaseHTTPRequestHandler):
             self.server.metrics.record_request(engine_name, voice_id, "unknown", "client_error")
             self._error(400, "unsupported_style")
             return
-        fmt = data.get("response_format", "mp3")
+        fmt = data.get("response_format", "opus")
         if fmt not in ("wav", "mp3", "opus"):
             self.server.metrics.record_request(engine_name, voice_id, "unknown", "client_error")
             self._error(400, "unsupported_format")

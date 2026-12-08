@@ -24,6 +24,8 @@ COPY apps/qwen3-tts-service/kurisu_style.json /opt/amadeus/kurisu_style.json
 COPY infra/docker/casaos/9router/start-9router.mjs /opt/amadeus/start-9router.mjs
 COPY infra/docker/casaos/9router/patch-selfhosted-tts-style.mjs /opt/amadeus/patch-selfhosted-tts-style.mjs
 RUN node /opt/amadeus/patch-selfhosted-tts-style.mjs --root /usr/local/lib/node_modules/9router
+COPY infra/docker/casaos/9router/patch-fish-audio-opus.mjs /opt/amadeus/patch-fish-audio-opus.mjs
+RUN node /opt/amadeus/patch-fish-audio-opus.mjs --root /usr/local/lib/node_modules/9router
 # 9Router has no strict per-model account allowlist and the published CLI is
 # already compiled. Pin/check the exact bundle shape, fail the build on drift.
 # The protected account policy is injected into an external temporary build
