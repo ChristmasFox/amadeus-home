@@ -103,6 +103,8 @@ def format_prometheus_metrics(
     lines: list[str] = []
 
     provider_samples: list[tuple[dict[str, str], int | float]] = []
+    cycle_used_samples: list[tuple[dict[str, str], int | float]] = []
+    cycle_quota_samples: list[tuple[dict[str, str], int | float]] = []
     provider = accounting_snapshot.get("provider")
     if isinstance(provider, Mapping):
         total = _prom_number(provider.get("deltaSinceMonitoringStartBytes"))
@@ -110,12 +112,32 @@ def format_prometheus_metrics(
             total = _prom_number(provider.get("lastCounterBytes"))
         if total is not None:
             provider_samples.append(({"direction": "total"}, total))
+        cycle_used = _prom_number(provider.get("lastCounterBytes"))
+        if cycle_used is not None:
+            cycle_used_samples.append(({}, cycle_used))
+        cycle_quota = _prom_number(provider.get("totalBytes"))
+        if cycle_quota is not None:
+            cycle_quota_samples.append(({}, cycle_quota))
     _append_metric_family(
         lines,
         "vps_provider_bytes_total",
         "Cumulative provider traffic counter in bytes.",
         "counter",
         provider_samples,
+    )
+    _append_metric_family(
+        lines,
+        "vps_provider_cycle_used_bytes",
+        "Current billing-cycle provider traffic used in bytes.",
+        "gauge",
+        cycle_used_samples,
+    )
+    _append_metric_family(
+        lines,
+        "vps_provider_cycle_quota_bytes",
+        "Current billing-cycle provider traffic quota in bytes.",
+        "gauge",
+        cycle_quota_samples,
     )
 
     account_samples: list[tuple[dict[str, str], int | float]] = []
