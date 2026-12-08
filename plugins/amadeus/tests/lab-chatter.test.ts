@@ -11,6 +11,7 @@ import {
   LAB_CHATTER_SCENES,
   LAB_SPEAKERS,
   LabChatterController,
+  LabChatterStateStore,
   labChatterPolicyFromConfig,
   localClockParts,
   pickLabScene,
@@ -116,7 +117,7 @@ test('active hours, speaker rotation, scene rotation, and mention resolution beh
   assert.equal(resolved.message, '助手 @+8610000000001 别装忙了，顺便问问 @+8613800138000 中午吃啥');
 });
 
-test('LabChatterController enforces warmup, quiet window, daily cap, and marks companion chain when waking another AI', async () => {
+test('LabChatterController schedules full random slot on first boot, enforces quiet window and daily cap, and marks companion chain', async () => {
   let nowMs = Date.parse('2026-12-07T04:00:00Z'); // 12:00 Asia/Shanghai
   const sent: Array<{ groupId: string; speakerId: string; message: string }> = [];
   const chains = new Map<string, number>();
@@ -134,10 +135,13 @@ test('LabChatterController enforces warmup, quiet window, daily cap, and marks c
     markCompanionChain: (groupId, depth) => { chains.set(groupId, depth); },
   });
 
-  // First tick schedules initial warmup instead of firing immediately on boot.
-  assert.equal((await controller.tick()).reason, 'initial_warmup_scheduled');
-  // Advance past warmup, but record recent human activity -> defers.
+  // First tick schedules full random gap (60m here) instead of a short warmup.
+  assert.equal((await controller.tick()).reason, 'initial_slot_scheduled');
   nowMs += 30 * 60_000;
+  assert.equal((await controller.tick()).reason, 'waiting_for_next_slot');
+
+  // Advance past initial slot, but record recent human activity -> defers.
+  nowMs += 35 * 60_000;
   controller.noteGroupActivity(nowMs - 5 * 60_000);
   assert.equal((await controller.tick()).reason, 'group_recently_active');
 
@@ -183,6 +187,7 @@ test('LabChatterController retries empty_or_invalid_output after a short backoff
   const logs: string[] = [];
   const sent: string[] = [];
   const controller = new LabChatterController({
+    policy: { minGapMs: 60 * 60_000, maxGapMs: 120 * 60_000 },
     now: () => nowMs,
     random: () => 0.5,
     readMainGroupId: async () => 'main-lab@g.us',
@@ -195,11 +200,11 @@ test('LabChatterController retries empty_or_invalid_output after a short backoff
     log: (line) => { logs.push(line); },
   });
 
-  // Warmup is 5~15m (with random=0.5 -> 10m).
-  assert.equal((await controller.tick()).reason, 'initial_warmup_scheduled');
-  assert.ok(logs.some((l) => l.includes('warmup scheduled')));
+  // Initial slot uses full random gap (with minGap=60m, maxGap=120m, random=0.5 -> 90m).
+  assert.equal((await controller.tick()).reason, 'initial_slot_scheduled');
+  assert.ok(logs.some((l) => l.includes('initial slot scheduled')));
 
-  nowMs += 10 * 60_000;
+  nowMs += 90 * 60_000;
   assert.equal((await controller.tick()).reason, 'empty_or_invalid_output');
   assert.ok(logs.some((l) => l.includes('empty_or_invalid_output')));
 
@@ -244,4 +249,53 @@ test('configFor parses and validates optional labChatter policy overrides and la
   // Out-of-range values fail fast at config load.
   assert.throws(() => configFor({ pluginConfig: { labChatterPhotoProbability: 1.5 } } as unknown as OpenClawPluginApi), /between 0 and 1/u);
   assert.throws(() => configFor({ pluginConfig: { labChatterActiveStartHour: 24 } } as unknown as OpenClawPluginApi), /between 0 and 23/u);
+});
+
+test('LabChatterController persists nextEligibleAt, lastActivityAt, and daily count across restarts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'lab-chatter-state-'));
+  const statePath = join(dir, 'lab-chatter-state.json');
+  let nowMs = Date.parse('2026-12-08T04:00:00Z'); // 12:00 Asia/Shanghai
+  const sent: string[] = [];
+
+  const makeController = (): LabChatterController => new LabChatterController({
+    policy: { minGapMs: 120 * 60_000, maxGapMs: 120 * 60_000, quietAfterActivityMs: 20 * 60_000, maxPerDay: 1 },
+    stateStore: new LabChatterStateStore(statePath),
+    now: () => nowMs,
+    random: () => 0.5,
+    readMainGroupId: async () => 'main-lab@g.us',
+    enabledSpeakers: () => [...LAB_SPEAKERS],
+    companionE164s: async () => ({}),
+    groupMembers: () => [],
+    groupMemberNames: () => [],
+    complete: async () => '实验室今天也很安静呢。',
+    send: async ({ message }) => { sent.push(message); },
+  });
+
+  try {
+    const first = makeController();
+    assert.equal((await first.tick()).reason, 'initial_slot_scheduled');
+
+    // Simulate restart 10 minutes later: should NOT re-schedule initial slot or fire early.
+    nowMs += 10 * 60_000;
+    const afterRestart1 = makeController();
+    assert.equal((await afterRestart1.tick()).reason, 'waiting_for_next_slot');
+
+    // Record group activity, then restart again just past nextEligibleAt -> respects quiet window.
+    afterRestart1.noteGroupActivity(nowMs + 100 * 60_000);
+    nowMs += 115 * 60_000;
+    const afterRestart2 = makeController();
+    assert.equal((await afterRestart2.tick()).reason, 'group_recently_active');
+
+    // Advance past quiet window -> sends 1st message.
+    nowMs += 10 * 60_000;
+    assert.equal((await afterRestart2.tick()).action, 'sent');
+    assert.equal(sent.length, 1);
+
+    // Restart after daily cap reached -> still enforces daily_cap_reached.
+    nowMs += 130 * 60_000;
+    const afterRestart3 = makeController();
+    assert.equal((await afterRestart3.tick()).reason, 'daily_cap_reached');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -1,4 +1,6 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configFor, type AmadeusConfig } from './config.js';
 import { nineRouterCompleter, type Completer } from './dm-digest.js';
@@ -290,8 +292,59 @@ export function resolveChatterMentions(input: {
   return { message: out, wokeCompanion, mentionedJids: [...mentionedJids] };
 }
 
+export interface LabChatterStateData {
+  version: 1;
+  lastActivityAt: number;
+  nextEligibleAt: number;
+  sentDateKey: string;
+  sentCountToday: number;
+  lastSpeakerId?: string;
+  lastSceneId?: string;
+}
+
+function emptyChatterState(): LabChatterStateData {
+  return {
+    version: 1,
+    lastActivityAt: 0,
+    nextEligibleAt: 0,
+    sentDateKey: '',
+    sentCountToday: 0,
+  };
+}
+
+export class LabChatterStateStore {
+  constructor(private readonly filePath: string) {}
+
+  read(): LabChatterStateData {
+    try {
+      const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<LabChatterStateData>;
+      return {
+        version: 1,
+        lastActivityAt: typeof parsed.lastActivityAt === 'number' && Number.isFinite(parsed.lastActivityAt) ? parsed.lastActivityAt : 0,
+        nextEligibleAt: typeof parsed.nextEligibleAt === 'number' && Number.isFinite(parsed.nextEligibleAt) ? parsed.nextEligibleAt : 0,
+        sentDateKey: typeof parsed.sentDateKey === 'string' ? parsed.sentDateKey : '',
+        sentCountToday: typeof parsed.sentCountToday === 'number' && Number.isFinite(parsed.sentCountToday) && parsed.sentCountToday >= 0
+          ? Math.floor(parsed.sentCountToday)
+          : 0,
+        ...(typeof parsed.lastSpeakerId === 'string' && parsed.lastSpeakerId ? { lastSpeakerId: parsed.lastSpeakerId } : {}),
+        ...(typeof parsed.lastSceneId === 'string' && parsed.lastSceneId ? { lastSceneId: parsed.lastSceneId } : {}),
+      };
+    } catch {
+      return emptyChatterState();
+    }
+  }
+
+  write(state: LabChatterStateData): void {
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    const tmp = `${this.filePath}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+    renameSync(tmp, this.filePath);
+  }
+}
+
 export interface LabChatterDeps {
   policy?: Partial<LabChatterPolicy>;
+  stateStore?: LabChatterStateStore;
   now?: () => number;
   random?: () => number;
   readMainGroupId: () => Promise<string | undefined>;
@@ -313,6 +366,7 @@ export class LabChatterController {
   private readonly now: () => number;
   private readonly random: () => number;
   private lastActivityAt = 0;
+  private lastPersistedActivityAt = 0;
   private nextEligibleAt = 0;
   private sentDateKey = '';
   private sentCountToday = 0;
@@ -323,39 +377,72 @@ export class LabChatterController {
     this.policy = { ...DEFAULT_LAB_CHATTER_POLICY, ...deps.policy };
     this.now = deps.now ?? (() => Date.now());
     this.random = deps.random ?? (() => Math.random());
+    if (deps.stateStore) {
+      const saved = deps.stateStore.read();
+      this.lastActivityAt = saved.lastActivityAt;
+      this.lastPersistedActivityAt = saved.lastActivityAt;
+      this.nextEligibleAt = saved.nextEligibleAt;
+      this.sentDateKey = saved.sentDateKey;
+      this.sentCountToday = saved.sentCountToday;
+      this.lastSpeakerId = saved.lastSpeakerId;
+      this.lastSceneId = saved.lastSceneId;
+    }
+  }
+
+  private persist(): void {
+    if (!this.deps.stateStore) return;
+    this.deps.stateStore.write({
+      version: 1,
+      lastActivityAt: this.lastActivityAt,
+      nextEligibleAt: this.nextEligibleAt,
+      sentDateKey: this.sentDateKey,
+      sentCountToday: this.sentCountToday,
+      ...(this.lastSpeakerId ? { lastSpeakerId: this.lastSpeakerId } : {}),
+      ...(this.lastSceneId ? { lastSceneId: this.lastSceneId } : {}),
+    });
+    this.lastPersistedActivityAt = this.lastActivityAt;
   }
 
   noteGroupActivity(atMs = this.now()): void {
-    if (atMs > this.lastActivityAt) this.lastActivityAt = atMs;
+    if (atMs > this.lastActivityAt) {
+      this.lastActivityAt = atMs;
+      if (atMs - this.lastPersistedActivityAt >= 30_000) {
+        this.persist();
+      }
+    }
   }
 
-  private scheduleNextGap(fromMs: number): void {
+  private scheduleNextGap(fromMs: number): number {
     const span = Math.max(0, this.policy.maxGapMs - this.policy.minGapMs);
     const gap = this.policy.minGapMs + Math.round(this.random() * span);
     this.nextEligibleAt = fromMs + gap;
+    return gap;
   }
 
   async tick(): Promise<{ action: 'sent' | 'skipped'; reason: string; speakerId?: string; sceneId?: string; withPhoto?: boolean }> {
     const nowMs = this.now();
     const clock = localClockParts(nowMs, this.policy.timezone);
+    let dirty = this.lastActivityAt > this.lastPersistedActivityAt;
     if (this.sentDateKey !== clock.dateKey) {
       this.sentDateKey = clock.dateKey;
       this.sentCountToday = 0;
+      dirty = true;
     }
     if (!isWithinActiveHours(clock, this.policy)) {
+      if (dirty) this.persist();
       return { action: 'skipped', reason: 'outside_active_hours' };
     }
     if (this.sentCountToday >= this.policy.maxPerDay) {
+      if (dirty) this.persist();
       return { action: 'skipped', reason: 'daily_cap_reached' };
     }
     if (this.nextEligibleAt === 0) {
-      const minWarmup = Math.min(5 * 60_000, Math.round(this.policy.minGapMs * 0.1));
-      const maxWarmup = Math.min(15 * 60_000, Math.round(this.policy.minGapMs * 0.25));
-      const warmup = minWarmup + Math.round(this.random() * Math.max(0, maxWarmup - minWarmup));
-      this.nextEligibleAt = nowMs + warmup;
-      this.deps.log?.(`lab chatter warmup scheduled delay_ms=${warmup}`);
-      return { action: 'skipped', reason: 'initial_warmup_scheduled' };
+      const gap = this.scheduleNextGap(nowMs);
+      this.persist();
+      this.deps.log?.(`lab chatter initial slot scheduled delay_ms=${gap}`);
+      return { action: 'skipped', reason: 'initial_slot_scheduled' };
     }
+    if (dirty) this.persist();
     if (nowMs < this.nextEligibleAt) {
       return { action: 'skipped', reason: 'waiting_for_next_slot' };
     }
@@ -422,6 +509,7 @@ export class LabChatterController {
     if (!text) {
       const retryDelayMs = Math.min(10 * 60_000, this.policy.minGapMs);
       this.nextEligibleAt = nowMs + retryDelayMs;
+      this.persist();
       this.deps.log?.(`lab chatter skipped reason=empty_or_invalid_output speaker=${speaker.id} scene=${scene.id} photo=${Boolean(photoPerspective)} retry_in_ms=${retryDelayMs}`);
       return { action: 'skipped', reason: 'empty_or_invalid_output' };
     }
@@ -444,6 +532,7 @@ export class LabChatterController {
     this.lastSceneId = scene.id;
     this.lastActivityAt = nowMs;
     this.scheduleNextGap(nowMs);
+    this.persist();
     this.deps.log?.(`lab chatter sent group=${groupId} speaker=${speaker.id} scene=${scene.id} photo=${Boolean(imageBuf)} woke_companion=${wokeCompanion}`);
     return { action: 'sent', reason: 'ok', speakerId: speaker.id, sceneId: scene.id, withPhoto: Boolean(imageBuf) };
   }
@@ -480,9 +569,11 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
   let stopped = true;
   let cachedMainGroupId: string | undefined;
   const lifeStore = new LabLifeStateStore(config.labLifeStateFile);
+  const chatterStateStore = new LabChatterStateStore(config.labChatterStateFile);
 
   const controller = new LabChatterController({
     policy: labChatterPolicyFromConfig(config),
+    stateStore: chatterStateStore,
     readMainGroupId: async () => {
       cachedMainGroupId = await readMainGroupIdFromFile(config.labChatterGroupTargetFile);
       return cachedMainGroupId;

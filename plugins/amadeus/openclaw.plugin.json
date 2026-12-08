@@ -51,6 +51,7 @@
       "steamBroadcastMode": { "type": "string", "enum": ["off", "deliver"] },
       "labChatterMode": { "type": "string", "enum": ["off", "deliver"] },
       "labChatterGroupTargetFile": { "type": "string", "maxLength": 1024 },
+      "labChatterStateFile": { "type": "string", "maxLength": 1024 },
       "labChatterMinGapMinutes": { "type": "integer", "minimum": 5, "maximum": 720 },
       "labChatterMaxGapMinutes": { "type": "integer", "minimum": 5, "maximum": 1440 },
       "labChatterMaxPerDay": { "type": "integer", "minimum": 1, "maximum": 48 },

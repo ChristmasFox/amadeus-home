@@ -47,6 +47,7 @@ function config(directory: string): AmadeusConfig {
     steamBroadcastMode: 'off',
     labChatterMode: 'off',
     labChatterGroupTargetFile: '/tmp/lab-chatter-group-target',
+    labChatterStateFile: '/tmp/lab-chatter-state.json',
     labStatusMode: 'off',
     labLifeStateFile: '/tmp/lab-life-state.json',
     luckinAuthDir: '/tmp/luckin-auth',

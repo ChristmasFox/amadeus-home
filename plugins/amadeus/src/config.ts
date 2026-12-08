@@ -55,6 +55,8 @@ export interface AmadeusConfig {
   labChatterMode: 'off' | 'deliver';
   /** File containing the main WhatsApp group JID (`...@g.us`) for autonomous Lab chatter and Status audience discovery. */
   labChatterGroupTargetFile: string;
+  /** Persistent JSON file storing LabChatterController schedule, activity timestamp, and daily count across restarts. */
+  labChatterStateFile: string;
   labChatterMinGapMinutes?: number;
   labChatterMaxGapMinutes?: number;
   labChatterMaxPerDay?: number;
@@ -193,6 +195,7 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     steamBroadcastMode: steamMode,
     labChatterMode,
     labChatterGroupTargetFile: file('labChatterGroupTargetFile', 'AMADEUS_LAB_CHATTER_GROUP_TARGET_FILE', '/data/pubg-review-group-target'),
+    labChatterStateFile: file('labChatterStateFile', 'AMADEUS_LAB_CHATTER_STATE_FILE', '/data/lab-chatter-state.json'),
     ...(labChatterMinGapMinutes !== undefined ? { labChatterMinGapMinutes } : {}),
     ...(labChatterMaxGapMinutes !== undefined ? { labChatterMaxGapMinutes } : {}),
     ...(labChatterMaxPerDay !== undefined ? { labChatterMaxPerDay } : {}),
