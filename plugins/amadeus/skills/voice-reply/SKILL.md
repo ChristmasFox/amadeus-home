@@ -23,10 +23,9 @@ misread them in Chinese). Also write numbers, percentages, symbols, and English
 abbreviations as natural Japanese spoken readings inside `speechText` (e.g.
 `40パーセント`, `ティーティーエス`, `バーサス`, `アーサー` for Arthur,
 `ラボメンナンバーぜろぜろいち` for LabMem 001 instead of `%`, `TTS`, `vs`,
-`Arthur`, `LabMem 001`). Keep routine spoken Japanese short and punchy
-(typically 1–2 sentences, ~25–80 Japanese characters / ~5–12s audio); use
-additional visible Chinese text only when technical or safety-critical details
-genuinely require it. Do not omit safety-critical facts.
+`Arthur`, `LabMem 001`). Keep
+routine spoken Japanese concise; use additional visible Chinese text when
+details are necessary. Do not omit safety-critical facts.
 
 Voice UX is deliberately two ordered parts: one voice part, then one visible
 text part. The Chinese line is one faithful, concise Chinese sentence

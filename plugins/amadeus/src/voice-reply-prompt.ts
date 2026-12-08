@@ -48,7 +48,6 @@ export function originFor(context: { trigger?: string; inputProvenance?: { kind?
 // reacts on the inbound message, replacing the ack emoji without a tool call.
 export const WHATSAPP_REACT_INSTRUCTION = 'End the last text part with exactly one contextual reaction tag such as [react:😂], [react:🙄], [react:👍], [react:👎], [react:💩], [react:😮], [react:❤️] or [react:🤦‍♀️]. Exactly one emoji, no explanation; the runtime removes the tag from the visible text and reacts on the user message. Never call a tool to react.';
 export const WHATSAPP_GROUP_MEMBER_MENTION_HINT = '群聊里想点名呼唤或吐槽某位群友时，可以直接写 @加上本群名册里的称呼（如 @Arthur），运行时会自动转成原生 WhatsApp @ 提醒；别每句话都 @，只在真的想拉对方出来聊时用。';
-export const WHATSAPP_CONCISE_CHAT_GUIDANCE = '回复篇幅控制：在 WhatsApp 群聊和日常闲聊里像真人发消息一样简短利落——普通文字回复控制在 1～2 句（约 20～75 字），不要分多段写小作文；语音回复的日文 speechText 控制在 1～2 句（约 25～80 字，约 5～12 秒），对应的中文部分单段忠实直译、与日文等长不扩写。只有当用户明确需要技术细节、数据/战绩/运维报告或完整步骤时才展开说明。';
 
 export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions: DeliveryBoundaryOptions = {}): void {
   const root = api.rootDir ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -89,7 +88,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       return { appendSystemContext: [
         okabeSkill,
         'Use the Okabe voice profile selected by the runtime for this agent. Never call or tool_search for a tts/voice tool (tts is intentionally disabled in the tool list; voice parts in DeliveryEnvelope v2 are synthesized and sent automatically by the runtime). Never emit a voice ID or provider detail in user-visible text. Follow the exact DeliveryEnvelope v2 formats in the Okabe voice skill.',
-        ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION, WHATSAPP_CONCISE_CHAT_GUIDANCE] : []),
+        ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION] : []),
         ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:okabe:whatsapp:group:/u.test(context.sessionKey) ? [WHATSAPP_GROUP_MEMBER_MENTION_HINT] : []),
         ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:okabe:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { mayuri?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.mayuri?.enabled === true ? ['群里还有 Mayuri（椎名真由理 / まゆしぃ，LabMem 002）。像在未来道具研究所里一样热热闹闹地互动就好：登场立宣言、和助手斗嘴、或者聊到日常吃喝和实验室点心时，气氛到位了可以自然喊一声 @Mayuri（比如叫“人质”或真由理来见证、拿炸鸡块/Dr Pepper），把三人组气氛带起来；刚直接回应完她的消息时别马上又 @ 回去。'] : []),
       ].join('\n\n') };
@@ -98,7 +97,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       return { appendSystemContext: [
         mayuriSkill,
         'Use the Mayuri voice profile selected by the runtime for this agent. Never call or tool_search for a tts/voice tool (tts is intentionally disabled in the tool list; voice parts in DeliveryEnvelope v2 are synthesized and sent automatically by the runtime). Never emit a voice ID or provider detail in user-visible text. Follow the exact DeliveryEnvelope v2 formats in the Mayuri voice skill.',
-        ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION, WHATSAPP_CONCISE_CHAT_GUIDANCE] : []),
+        ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION] : []),
         ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:mayuri:whatsapp:group:/u.test(context.sessionKey) ? [WHATSAPP_GROUP_MEMBER_MENTION_HINT] : []),
         ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:mayuri:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { okabe?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.okabe?.enabled === true ? ['群里还有小冈伦（@Okabe）和小克里斯蒂娜。像平时在未来道具研究所里一样，和大家聊到好玩的事、好吃的、日常吐槽，或者觉得“小冈伦听到肯定会高兴/又要摆中二姿势了”时，可以很自然地顺口喊一声 @Okabe 把他拉出来一起热闹（比如“@Okabe 快来看呀～”）；只是刚直接回应完他的消息时别马上又 @ 回去。'] : []),
       ].join('\n\n') };
@@ -107,7 +106,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       skill,
       'Return ONLY the DeliveryEnvelope v2 Agent wire object: {"version":2,"silent":false,"parts":[{"kind":"text","text":"<answer>"}]}. No extra keys or surrounding prose/fences. Escape control characters inside JSON strings (use \\n instead of a literal line break). Model-authored parts may only be text or voice; tool attachments are added by settlement, never emit MEDIA paths or tool serialization. Never call or tool_search for a tts/voice tool (tts is intentionally disabled in the tool list—when you want to send voice, simply return a {"kind":"voice",...} part in the JSON and the runtime synthesizes and sends the audio automatically). User-requested JSON belongs inside a text part. The structured reply planner chooses parts semantically. For typed conversation, prefer text but occasionally choose voice when it fits naturally; voice replies use a Japanese voice part followed by the matching Chinese and Japanese text. Follow the voice-reply skill.',
       ...(origin === 'inbound_voice' ? ['This verified inbound voice run requires a Japanese voice part followed by the explicit visible Chinese/Japanese text part.'] : []),
-      ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION, WHATSAPP_CONCISE_CHAT_GUIDANCE] : []),
+      ...(channel === 'whatsapp' ? [WHATSAPP_REACT_INSTRUCTION] : []),
       ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:main:whatsapp:group:/u.test(context.sessionKey) ? [WHATSAPP_GROUP_MEMBER_MENTION_HINT] : []),
       ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:main:whatsapp:group:/u.test(context.sessionKey) ? ['群聊指向性静默：WhatsApp 群里的 @ 在文本里常表现为 @数字/手机号 或 @昵称。只有当群里某条消息（无论是谁发的，包括群友或其他 AI 成员）明确带有指向别人的 @（不是在 @ 你或找 Kurisu/红莉栖/助手）且与你无关时，你可以选择返回 {"version":2,"silent":true,"parts":[]} 保持静默（保留确实相关或对方回复后再自然插话的自由）；对于没有 @ 任何人的普通群聊消息或回复，请正常回复（不要误静默）。'] : []),
       ...(channel === 'whatsapp' && typeof context.sessionKey === 'string' && /^agent:main:whatsapp:group:/u.test(context.sessionKey) && (api.config as { channels?: { whatsapp?: { accounts?: { okabe?: { enabled?: boolean } } } } }).channels?.whatsapp?.accounts?.okabe?.enabled === true ? ['群里还有 Okabe（冈部伦太郎 / Okarin，自称凤凰院凶真的 LabMem 001 所长），但群友不一定主动去 @ 他。像在未来道具研究所里一样，平时大家闲聊、吐槽、吹牛、聊玄学运气、游戏搞笑战况、日常小事或任何离谱好玩的话题时，只要觉得他接茬会更有意思，都可以很自然地把 @Okabe 嵌进对话里（比如调侃他肯定又要怪机关、拉所长出来背锅/评理或发表高见），这会在 WhatsApp 中唤醒他出场。若当下斗嘴或情绪到位，也可以用 voice + text 并在 text 部分带上 @Okabe（平时仍以文字为主）。正在严肃查数据、运维排障或帮人办正事时专心处理，不强行拉人；刚直接回应完他的消息时不要马上再 @Okabe，免得来回刷屏。'] : []),
