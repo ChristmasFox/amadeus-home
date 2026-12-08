@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import grp
+import hmac
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import signal
@@ -38,6 +40,185 @@ EMAIL_TO_ACCOUNT = {value: key for key, value in VLESS_EMAILS.items()}
 HY2_ID_TO_ACCOUNT = {"legacy-hy2": LEGACY_ID, **{account_id: account_id for account_id in ACCOUNT_IDS if account_id != LEGACY_ID}}
 COUNTER_PATTERN = re.compile(r"^user>>>([^>]+)>>>traffic>>>(uplink|downlink)$")
 FALLBACK_COUNTER_PATTERN = re.compile(r"^inbound>>>reality-fallback-gate>>>traffic>>>(uplink|downlink)$")
+PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
+FUSE_VALID_STATES = (
+    "INIT",
+    "DEGRADED",
+    "NORMAL",
+    "WARNED",
+    "PROTECTING",
+    "CAPPED",
+    "APPLY_FAILED",
+    "RELEASING",
+    "RELEASE_FAILED",
+)
+DEFAULT_FUSE_WARN_BYTES = 40_000_000_000
+DEFAULT_FUSE_CAP_BYTES = 50_000_000_000
+
+
+def _escape_prom_label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def _prom_number(value: object) -> int | float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    return None
+
+
+def _format_prom_value(value: int | float) -> str:
+    if isinstance(value, int):
+        return str(value)
+    return repr(value)
+
+
+def _append_metric_family(
+    lines: list[str],
+    name: str,
+    help_text: str,
+    metric_type: str,
+    samples: list[tuple[dict[str, str], int | float]],
+) -> None:
+    if not samples:
+        return
+    lines.append(f"# HELP {name} {help_text}")
+    lines.append(f"# TYPE {name} {metric_type}")
+    for labels, value in samples:
+        if labels:
+            encoded = ",".join(f'{key}="{_escape_prom_label(val)}"' for key, val in labels.items())
+            lines.append(f"{name}{{{encoded}}} {_format_prom_value(value)}")
+        else:
+            lines.append(f"{name} {_format_prom_value(value)}")
+
+
+def format_prometheus_metrics(
+    accounting_snapshot: Mapping[str, object],
+    fuse_snapshot: Mapping[str, object] | None = None,
+) -> str:
+    """Render sanitized accounting and traffic-fuse snapshots in Prometheus text format."""
+    lines: list[str] = []
+
+    provider_samples: list[tuple[dict[str, str], int | float]] = []
+    provider = accounting_snapshot.get("provider")
+    if isinstance(provider, Mapping):
+        total = _prom_number(provider.get("deltaSinceMonitoringStartBytes"))
+        if total is None:
+            total = _prom_number(provider.get("lastCounterBytes"))
+        if total is not None:
+            provider_samples.append(({"direction": "total"}, total))
+    _append_metric_family(
+        lines,
+        "vps_provider_bytes_total",
+        "Cumulative provider traffic counter in bytes.",
+        "counter",
+        provider_samples,
+    )
+
+    account_samples: list[tuple[dict[str, str], int | float]] = []
+    accounts = accounting_snapshot.get("accounts")
+    if isinstance(accounts, list):
+        for entry in accounts:
+            if not isinstance(entry, Mapping):
+                continue
+            account_id = entry.get("accountId")
+            protocols = entry.get("protocols")
+            if not isinstance(account_id, str) or not account_id or not isinstance(protocols, Mapping):
+                continue
+            for protocol in ("hy2", "vless"):
+                proto_data = protocols.get(protocol)
+                if not isinstance(proto_data, Mapping):
+                    continue
+                for field, direction in (
+                    ("downloadBytes", "rx"),
+                    ("uploadBytes", "tx"),
+                    ("totalBytes", "total"),
+                ):
+                    numeric = _prom_number(proto_data.get(field))
+                    if numeric is not None:
+                        account_samples.append(
+                            ({"account": account_id, "protocol": protocol, "direction": direction}, numeric)
+                        )
+    _append_metric_family(
+        lines,
+        "vps_account_bytes_total",
+        "Cumulative per-account traffic in bytes by protocol and direction.",
+        "counter",
+        account_samples,
+    )
+
+    security_samples: list[tuple[dict[str, str], int | float]] = []
+    security = accounting_snapshot.get("security")
+    if isinstance(security, Mapping):
+        hysteria_auth = security.get("hysteriaAuth")
+        if isinstance(hysteria_auth, Mapping):
+            for field, event_name in (
+                ("authFailuresWindow", "hy2_auth_failure"),
+                ("authRateLimitedWindow", "hy2_auth_rate_limited"),
+            ):
+                numeric = _prom_number(hysteria_auth.get(field))
+                if numeric is not None:
+                    security_samples.append(({"event": event_name}, numeric))
+        reality_fallback = security.get("realityFallback")
+        if isinstance(reality_fallback, Mapping):
+            fallback_total = _prom_number(reality_fallback.get("totalBytes"))
+            if fallback_total is not None:
+                security_samples.append(({"event": "reality_fallback_bytes"}, fallback_total))
+    _append_metric_family(
+        lines,
+        "vps_security_events_total",
+        "Sanitized VPS security event and fallback counters.",
+        "counter",
+        security_samples,
+    )
+
+    if isinstance(fuse_snapshot, Mapping):
+        daily_samples: list[tuple[dict[str, str], int | float]] = []
+        daily_usage = _prom_number(fuse_snapshot.get("effectiveBytes"))
+        if daily_usage is not None:
+            daily_samples.append(({}, daily_usage))
+        _append_metric_family(
+            lines,
+            "vps_daily_usage_bytes",
+            "Daily cumulative VPS traffic usage tracked by traffic-fuse in bytes.",
+            "gauge",
+            daily_samples,
+        )
+
+        warn_threshold = _prom_number(fuse_snapshot.get("warningThresholdBytes"))
+        if warn_threshold is None:
+            warn_threshold = DEFAULT_FUSE_WARN_BYTES
+        cap_threshold = _prom_number(fuse_snapshot.get("capThresholdBytes"))
+        if cap_threshold is None:
+            cap_threshold = DEFAULT_FUSE_CAP_BYTES
+        _append_metric_family(
+            lines,
+            "vps_fuse_threshold_bytes",
+            "Daily traffic-fuse warning and cap thresholds in bytes.",
+            "gauge",
+            [
+                ({"level": "warn"}, warn_threshold),
+                ({"level": "fuse"}, cap_threshold),
+            ],
+        )
+
+        active_state = fuse_snapshot.get("state")
+        state_samples = [
+            ({"state": state}, 1 if active_state == state else 0)
+            for state in FUSE_VALID_STATES
+        ]
+        _append_metric_family(
+            lines,
+            "vps_fuse_state",
+            "Active daily traffic-fuse state (1 for active state, 0 otherwise).",
+            "gauge",
+            state_samples,
+        )
+
+    return ("\n".join(lines) + "\n") if lines else ""
 
 
 class SourceFailure(RuntimeError):
@@ -439,6 +620,8 @@ class ServiceConfig:
     reality_fallback_alert_bytes: int
     account_dominant_share_percent: int
     account_dominant_min_window_bytes: int
+    metrics_token_file: Path | None = None
+    traffic_fuse_snapshot_file: Path | None = None
 
     @classmethod
     def from_env(cls) -> "ServiceConfig":
@@ -474,6 +657,10 @@ class ServiceConfig:
         hy2_auth_fail_mode = os.environ.get("HY2_AUTH_FAIL_MODE", "telemetry").strip().lower()
         if hy2_auth_fail_mode not in {"telemetry", "enforce"}:
             raise ValueError("HY2_AUTH_FAIL_MODE must be telemetry or enforce")
+        raw_metrics_token_file = os.environ.get("VPS_METRICS_TOKEN_FILE", "").strip()
+        metrics_token_file = Path(raw_metrics_token_file) if raw_metrics_token_file else None
+        raw_fuse_snapshot_file = os.environ.get("VPS_TRAFFIC_FUSE_SNAPSHOT_FILE", "").strip()
+        traffic_fuse_snapshot_file = Path(raw_fuse_snapshot_file) if raw_fuse_snapshot_file else None
         return cls(
             db_path=os.environ.get("ACCOUNTING_DB_PATH", "/var/lib/amadeus-accounting/subscription-accounts.sqlite"),
             snapshot_path=os.environ.get("ACCOUNTING_PUBLIC_SNAPSHOT_PATH", "/var/lib/amadeus-accounting/subscription-usage-public.json"),
@@ -496,6 +683,8 @@ class ServiceConfig:
             reality_fallback_alert_bytes=bounded_int("REALITY_FALLBACK_ALERT_BYTES", 1024, 0, (1 << 53) - 1),
             account_dominant_share_percent=bounded_int("ACCOUNT_DOMINANT_SHARE_PERCENT", 85, 1, 100),
             account_dominant_min_window_bytes=bounded_int("ACCOUNT_DOMINANT_MIN_WINDOW_BYTES", 1 << 30, 0, (1 << 53) - 1),
+            metrics_token_file=metrics_token_file,
+            traffic_fuse_snapshot_file=traffic_fuse_snapshot_file,
         )
 
 
@@ -712,9 +901,19 @@ class AccountingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address: tuple[str, int], store: AccountingStore, auth_tracker: AuthFailureTracker | None = None) -> None:
+    def __init__(
+        self,
+        address: tuple[str, int],
+        store: AccountingStore,
+        auth_tracker: AuthFailureTracker | None = None,
+        *,
+        metrics_token_file: Path | str | None = None,
+        traffic_fuse_snapshot_file: Path | str | None = None,
+    ) -> None:
         self.accounting_store = store
         self.auth_failure_tracker = auth_tracker or AuthFailureTracker()
+        self.metrics_token_file = Path(metrics_token_file) if metrics_token_file is not None else None
+        self.traffic_fuse_snapshot_file = Path(traffic_fuse_snapshot_file) if traffic_fuse_snapshot_file is not None else None
         super().__init__(address, AccountingRequestHandler)
 
 
@@ -735,14 +934,65 @@ class AccountingRequestHandler(BaseHTTPRequestHandler):
         self.connection.settimeout(3)
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path != "/healthz":
+        if self.path == "/healthz":
+            try:
+                healthy = self.server.accounting_store.health()
+            except Exception:
+                healthy = False
+            self._reply(200 if healthy else 503, {"status": "ok" if healthy else "error"})
+            return
+        if self.path == "/metrics":
+            self._handle_metrics()
+            return
+        self._reply(404, {"status": "not_found"})
+
+    def _handle_metrics(self) -> None:
+        token_file = self.server.metrics_token_file
+        if token_file is None:
             self._reply(404, {"status": "not_found"})
             return
         try:
-            healthy = self.server.accounting_store.health()
+            expected_token = token_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            self._reply(404, {"status": "not_found"})
+            return
+        if not expected_token:
+            self._reply(404, {"status": "not_found"})
+            return
+        auth_header = self.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            self._reply(401, {"status": "unauthorized"})
+            return
+        provided_token = auth_header[len("Bearer "):].strip()
+        if not provided_token or not hmac.compare_digest(provided_token, expected_token):
+            self._reply(401, {"status": "unauthorized"})
+            return
+        try:
+            accounting_snapshot = self.server.accounting_store.public_snapshot(
+                auth_security=self.server.auth_failure_tracker.snapshot(),
+            )
         except Exception:
-            healthy = False
-        self._reply(200 if healthy else 503, {"status": "ok" if healthy else "error"})
+            self._reply(503, {"status": "error"})
+            return
+        fuse_snapshot: Mapping[str, object] | None = None
+        fuse_file = self.server.traffic_fuse_snapshot_file
+        if fuse_file is not None:
+            try:
+                parsed = json.loads(fuse_file.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    fuse_snapshot = parsed
+            except (OSError, ValueError, TypeError):
+                fuse_snapshot = None
+        body = format_prometheus_metrics(accounting_snapshot, fuse_snapshot).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", PROMETHEUS_CONTENT_TYPE)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass
 
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/auth":
@@ -827,7 +1077,13 @@ def run_service() -> None:
     )
     collector = AccountingCollector(config, store, auth_tracker)
     stop = threading.Event()
-    server = AccountingHTTPServer((config.listen_host, config.listen_port), store, auth_tracker)
+    server = AccountingHTTPServer(
+        (config.listen_host, config.listen_port),
+        store,
+        auth_tracker,
+        metrics_token_file=config.metrics_token_file,
+        traffic_fuse_snapshot_file=config.traffic_fuse_snapshot_file,
+    )
     thread: threading.Thread | None = None
     if config.collector_enabled:
         thread = threading.Thread(target=collector.run, args=(stop,), name="accounting-collector", daemon=True)

@@ -114,6 +114,19 @@ prometheus.scrape "tts" {
   forward_to        = [prometheus.remote_write.local.receiver]
 }
 
+prometheus.scrape "vps" {
+  targets = [
+    {
+      __address__ = sys.env("ANO_VPS_METRICS_TARGET"),
+      job         = "vps",
+    },
+  ]
+  metrics_path      = "/metrics"
+  scrape_interval   = "60s"
+  bearer_token_file = "/run/secrets/vps_metrics_token"
+  forward_to        = [prometheus.remote_write.local.receiver]
+}
+
 prometheus.remote_write "local" {
   endpoint {
     url = "http://victoriametrics:8428/api/v1/write"

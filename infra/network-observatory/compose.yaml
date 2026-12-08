@@ -58,6 +58,8 @@ services:
     mem_limit: 256m
     cpus: 0.50
     logging: *bounded_logs
+    environment:
+      ANO_VPS_METRICS_TARGET: "${ANO_VPS_METRICS_TARGET:-100.64.0.1:18799}"
     volumes:
       - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/alloy:/var/lib/alloy/data
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
@@ -71,6 +73,7 @@ services:
     secrets:
       - machostagent_token
       - tts_token
+      - vps_metrics_token
     networks: [ano_internal, ano_ingress]
     depends_on:
       loki:
@@ -198,3 +201,5 @@ secrets:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/machostagent-token
   tts_token:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tts-token
+  vps_metrics_token:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/vps-metrics-token
