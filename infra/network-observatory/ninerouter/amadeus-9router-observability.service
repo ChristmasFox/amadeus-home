@@ -1,0 +1,14 @@
+[Unit]
+Description=Collect sanitized 9Router gateway telemetry
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/amadeus-9router-observability/collect.py --database /DATA/AppData/9router/data/db/data.sqlite --state-dir /var/lib/amadeus-9router-observability --apply
+StateDirectory=amadeus-9router-observability
+StateDirectoryMode=0700
+TimeoutStartSec=55s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

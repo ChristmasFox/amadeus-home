@@ -1,124 +1,284 @@
 {
-  "annotations": {"list": []},
+  "annotations": {
+    "list": []
+  },
   "editable": false,
   "graphTooltip": 1,
   "panels": [
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Per-model 9Router request rate grouped by model and allowlisted outcome.",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "description": "取自 9Router 用量库，按模型和结果统计。",
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
-          "unit": "reqps"
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
       "id": 1,
       "options": {
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
-        "tooltip": {"mode": "multi", "sort": "desc"}
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "sum by (model, outcome) (rate(ninerouter_requests_total[5m]))",
-          "legendFormat": "{{model}} ({{outcome}})",
-          "refId": "A"
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (model, outcome) (count_over_time({device=\"9router\",component=\"gateway-events\",source=\"usage\"} | json model=\"model\", outcome=\"outcome\" [5m]))",
+          "refId": "A",
+          "queryType": "range",
+          "legendFormat": "{{model}} · {{outcome}}"
         }
       ],
-      "title": "Request rate by model and outcome",
+      "title": "模型调用量（每 5 分钟）",
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Rate of upstream 408, 429, and 5xx failures across 9Router models.",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "description": "统计账号切换时记录的 HTTP 错误和云端生图尝试的上游响应。按事件来源分别显示。",
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
-          "unit": "reqps"
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
       "id": 2,
       "options": {
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
-        "tooltip": {"mode": "multi", "sort": "desc"}
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "sum by (model, status) (rate(ninerouter_requests_total{status=~\"408|429|5..\"}[5m]))",
-          "legendFormat": "{{model}} HTTP {{status}}",
-          "refId": "A"
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (event, status) (count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", status=\"status\" | event=~\"account_fallback|image_attempt\" | status=~\"408|429|5..\" [5m])) or on() (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[5m])))",
+          "refId": "A",
+          "queryType": "range",
+          "legendFormat": "{{event}} · HTTP {{status}}"
         }
       ],
-      "title": "Upstream 408 / 429 / 5xx error rate",
+      "title": "上游 408／429／5xx（每 5 分钟）",
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Combo fallback transitions such as amadeus-image sunburst to flare.",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "description": "Combo 回退统计第二个及后续候选模型；账号切换来自独立的回退事件。",
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "bars", "lineWidth": 1, "showPoints": "never"},
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "showPoints": "never"
+          },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
       "id": 3,
       "options": {
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
-        "tooltip": {"mode": "multi", "sort": "desc"}
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "sum by (combo, from_model, to_model, reason) (increase(ninerouter_fallback_total[5m]))",
-          "legendFormat": "{{combo}}: {{from_model}} -> {{to_model}} ({{reason}})",
-          "refId": "A"
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\" | event=\"combo_fallback\" [5m])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[5m])))",
+          "refId": "A",
+          "queryType": "range",
+          "legendFormat": "Combo 回退"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\" | event=\"account_fallback\" [5m])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[5m])))",
+          "refId": "B",
+          "queryType": "range",
+          "legendFormat": "账号切换"
         }
       ],
-      "title": "Combo fallback triggers",
+      "title": "Combo 回退与账号切换（每 5 分钟）",
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Provider cooldown and account lock events extracted from 9Router diagnostics.",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "description": "统计网关日志中已识别的模型锁定事件。",
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {"drawStyle": "bars", "lineWidth": 1, "showPoints": "never"},
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "showPoints": "never"
+          },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
       "id": 4,
       "options": {
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
-        "tooltip": {"mode": "multi", "sort": "desc"}
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "ano-vm"},
-          "expr": "sum by (provider, reason) (increase(ninerouter_cooldown_total[5m]))",
-          "legendFormat": "{{provider}} ({{reason}})",
-          "refId": "A"
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (model, status) (count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", status=\"status\" | event=\"cooldown\" [5m])) or on() (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[5m])))",
+          "refId": "A",
+          "queryType": "range",
+          "legendFormat": "{{model}} · HTTP {{status}}"
         }
       ],
-      "title": "Provider cooldown and lock events",
+      "title": "模型冷却与账号锁定（每 5 分钟）",
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "loki", "uid": "ano-loki"},
-      "description": "Redacted 9Router AUTH/COMBO diagnostic logs correlated with the selected time range.",
-      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 16},
+      "id": 6,
+      "type": "stat",
+      "title": "云端生图尝试（所选时间）",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "description": "按上游模型和结果统计每次生图尝试，含重试。",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 4
+      },
+      "options": {
+        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (model, outcome) (count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" [$__range])) or on() (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range])))",
+          "refId": "A",
+          "queryType": "instant",
+          "legendFormat": "{{model}} · {{outcome}}"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "description": "仅显示结构化的错误、回退、冷却和生图事件。",
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
       "id": 5,
       "options": {
         "dedupStrategy": "none",
@@ -131,24 +291,36 @@
       },
       "targets": [
         {
-          "datasource": {"type": "loki", "uid": "ano-loki"},
-          "expr": "{device=\"9router\"}",
-          "queryType": "range",
-          "refId": "A"
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "{device=\"9router\",component=\"gateway-events\",source=\"runtime\"}",
+          "refId": "A",
+          "queryType": "range"
         }
       ],
-      "title": "9Router diagnostic logs",
+      "title": "网关诊断事件",
       "type": "logs"
     }
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["ANO", "9router", "llm"],
-  "templating": {"list": []},
-  "time": {"from": "now-6h", "to": "now"},
+  "tags": [
+    "ANO",
+    "9router",
+    "llm"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "timepicker": {},
   "timezone": "browser",
-  "title": "9Router LLM Gateway",
+  "title": "03 9Router 模型网关",
   "uid": "9router-llm-gateway",
   "version": 1
 }

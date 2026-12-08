@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import unittest
 
@@ -191,42 +192,41 @@ class NineRouterDashboardTests(unittest.TestCase):
         self.assertEqual(self.dashboard["schemaVersion"], 39)
         self.assertFalse(self.dashboard["editable"])
         self.assertEqual(self.dashboard["uid"], "9router-llm-gateway")
-        self.assertEqual(self.dashboard["title"], "9Router LLM Gateway")
+        self.assertEqual(self.dashboard["title"], "03 9Router 模型网关")
         self.assertEqual(self.dashboard["tags"], ["ANO", "9router", "llm"])
 
     def test_dashboard_panels_and_datasources(self):
         panels = self.dashboard["panels"]
-        self.assertEqual(len(panels), 5)
-
-        vm_exprs = []
-        loki_exprs = []
+        self.assertEqual(len(panels), 6)
+        sources = {1: "usage", 2: "runtime", 3: "runtime", 4: "runtime", 5: "runtime", 6: "runtime"}
         for panel in panels:
-            ds = panel["datasource"]
-            self.assertGreaterEqual(len(panel["targets"]), 1)
+            ds = {"type": "loki", "uid": "ano-loki"}
+            self.assertEqual(panel["datasource"], ds)
+            self.assertTrue(panel["targets"])
             for target in panel["targets"]:
                 self.assertEqual(target["datasource"], ds)
-                if ds == {"type": "prometheus", "uid": "ano-vm"}:
-                    vm_exprs.append(target["expr"])
-                elif ds == {"type": "loki", "uid": "ano-loki"}:
-                    loki_exprs.append(target["expr"])
-                else:
-                    self.fail(f"Unexpected datasource: {ds}")
+                self.assertIn(f'source="{sources[panel["id"]]}"', target["expr"])
+        image = next(panel for panel in panels if panel["id"] == 6)
+        self.assertIn('event="image_attempt"', image["targets"][0]["expr"])
+        self.assertEqual(image["targets"][0]["queryType"], "instant")
 
-        self.assertEqual(len(vm_exprs), 4)
-        self.assertEqual(len(loki_exprs), 1)
 
-        self.assertTrue(
-            any("sum by (model, outcome)" in e and "ninerouter_requests_total" in e for e in vm_exprs)
-        )
-        self.assertTrue(
-            any("408|429|5.." in e and "ninerouter_requests_total" in e for e in vm_exprs)
-        )
-        self.assertTrue(any("ninerouter_fallback_total" in e for e in vm_exprs))
-        self.assertTrue(any("ninerouter_cooldown_total" in e for e in vm_exprs))
-        self.assertEqual(loki_exprs, ['{device="9router"}'])
-
-        logs_panels = [p for p in panels if p["type"] == "logs"]
-        self.assertEqual(len(logs_panels), 1)
+class RuntimeEventTests(unittest.TestCase):
+    def test_live_formats_keep_only_observability_fields(self):
+        parse = runpy.run_path(str(OBS_DIR / "ninerouter" / "collect.py"))["runtime_event"]
+        self.assertEqual(parse("FALLBACK", "⇄ ACC: private UNAVAILABLE (429) → NEXT ACCOUNT"),
+                         {"event": "account_fallback", "status": 429})
+        self.assertEqual(parse("AUTH", "private account locked modelLock_example-model for 300s [429]"),
+                         {"event": "cooldown", "model": "example-model", "status": 429, "duration_seconds": 300})
+        self.assertEqual(parse("COMBO", "Trying model 2/3: sample/next"),
+                         {"event": "combo_fallback", "model": "sample/next", "attempt": 2})
+        self.assertIsNone(parse("COMBO", "Trying model 1/3: sample/first"))
+        event = parse("COMBO", json.dumps({
+            "event": "amadeus_cloud_image_attempt", "model": "sample/image",
+            "upstreamStatus": 408, "outcome": "timeout", "traceId": "private",
+        }))
+        self.assertEqual(event, {"event": "image_attempt", "model": "sample/image",
+                                 "status": 408, "outcome": "timeout"})
 
 
 if __name__ == "__main__":
