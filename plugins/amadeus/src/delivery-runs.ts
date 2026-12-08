@@ -8,6 +8,8 @@ import { applyReplyLink } from './reply-links.js';
 export type MediaCompletion = Readonly<{
   taskId: string;
   sourceSessionKey: string;
+  requesterAgentId: string;
+  persona?: string;
   modelId?: string;
   parts: Promise<readonly AttachmentPart[]>;
   expiresAt: number;

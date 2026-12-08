@@ -78,11 +78,19 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       // silent for trusted internal turns regardless of hook ordering.
       deliveryRuns.setOrigin(context.runId, origin);
     }
-    if (origin === 'media_completion') return { appendSystemContext: [
-      'This is a trusted successful native image-generation completion. Inspect the supplied generated image and write a natural user-facing caption in your own established character voice in Simplified Chinese only based on what is actually visible (never use Japanese or bilingual 中文：/日本語： format, since there is no voice part). Choose the wording, detail, tone, and natural length from your own personality and the scene; do not impose a shortness, word-count, or character-count target. Return only the DeliveryEnvelope v2 wire object with exactly one plain text part; do not emit voice, attachments, paths, MEDIA directives, JSON inside text, or a second message.',
-      'The runtime owns the image asset and recipient. Your text is presentation only and will be bound as the existing inline image caption.',
-      'Use exactly {"version":2,"silent":false,"parts":[{"kind":"text","text":"<caption>"}]} with no surrounding prose or markdown fences.',
-    ].join('\n\n') };
+    if (origin === 'media_completion') {
+      const completion = context.runId ? deliveryRuns.mediaCompletionFor(context.runId) : undefined;
+      return { appendSystemContext: [
+        'This is a trusted successful native image-generation completion. Inspect the supplied generated image and write a natural user-facing caption in your own established character voice in Simplified Chinese only based on what is actually visible (never use Japanese or bilingual 中文：/日本語： format, since there is no voice part). Choose the wording, detail, tone, and natural length from your own personality and the scene; do not impose a shortness, word-count, or character-count target. Return only the DeliveryEnvelope v2 wire object with exactly one plain text part; do not emit voice, attachments, paths, MEDIA directives, JSON inside text, or a second message.',
+        ...(completion ? [
+          `The speaker is the requesting agent (${JSON.stringify(completion.requesterAgentId)}), whose persona is established by its own workspace. Speak as that agent, with its personality and relationships.`,
+          completion.persona ? `Requesting agent's workspace persona:\n${completion.persona}` : '',
+          'The image and its generation prompt describe the subject, not the speaker. Do not adopt the viewpoint, identity, or voice of a depicted character, even when that character is another agent. Refer to other people as the requesting agent would.',
+        ] : []),
+        'The runtime owns the image asset and recipient. Your text is presentation only and will be bound as the existing inline image caption.',
+        'Use exactly {"version":2,"silent":false,"parts":[{"kind":"text","text":"<caption>"}]} with no surrounding prose or markdown fences.',
+      ].filter(Boolean).join('\n\n') };
+    }
     if (origin !== 'external_user' && origin !== 'inbound_voice') return;
     if (typeof context.sessionKey === 'string' && /^agent:okabe:/u.test(context.sessionKey)) {
       return { appendSystemContext: [

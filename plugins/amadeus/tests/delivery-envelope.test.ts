@@ -231,7 +231,7 @@ test('run preparation decodes once, waits for registration and deduplicates exac
 test('image completion fallback reclaims unprepared assets without hijacking the session route', async () => {
   const runs = new DeliveryRuns();
   const completion = attachment('image/png', 'inline');
-  runs.registerMediaCompletion({ taskId: 'task-1', sourceSessionKey: 'image_generate:task-1', parts: Promise.resolve([completion]), expiresAt: Date.now() + 60_000 });
+  runs.registerMediaCompletion({ taskId: 'task-1', sourceSessionKey: 'image_generate:task-1', requesterAgentId: 'main', parts: Promise.resolve([completion]), expiresAt: Date.now() + 60_000 });
   runs.start({ runId: 'native-completion', sessionKey: 'session-1', channel: 'whatsapp', origin: 'media_completion' });
   assert.equal(runs.claimMediaCompletion('native-completion', 'image_generate:task-1'), true);
   runs.start({ runId: 'typed-fallback', sessionKey: 'session-1', channel: 'whatsapp', origin: 'media_completion', deliveryId: 'image-completion:task-1' }, { bindSession: false });

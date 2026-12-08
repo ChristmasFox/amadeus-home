@@ -2,7 +2,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
 import { configFor } from './config.js';
 import { bindImageDelivery, resolveRegisteredImageAsset, resolveRegisteredImageModelInput, importGeneratedCompletionAssets, type CompletionImageInput, type GeneratedCompletionAttachment } from './image-assets.js';
-import { createImageCaptionEnricher, type ImageCaptionEnricher } from './image-caption.js';
+import { createImageCaptionEnricher, resolveKurisuPersona, type ImageCaptionEnricher } from './image-caption.js';
 import { createImageGenerationMessageEnricher, type ImageGenerationFailureReason, type ImageGenerationMessageEnricher, type ImageGenerationMessageKind, type ImageLifecycleMessageInput } from './image-generation-messages.js';
 import { ImageGenerationLifecycleCoordinator } from './image-generation-lifecycle.js';
 import { settleTelegramDelivery } from './telegram-runtime.js';
@@ -278,8 +278,12 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             } catch {
               completionImages = undefined;
             }
+            let persona: string | undefined;
+            try { ({ persona } = await resolveKurisuPersona(api, input.requesterAgentId)); } catch { /* the agent's normal workspace context remains available */ }
             deliveryRuns.registerMediaCompletion({
               taskId: input.taskId,
+              requesterAgentId: input.requesterAgentId,
+              ...(persona ? { persona } : {}),
               ...(input.modelId ? { modelId: input.modelId } : {}),
               // OpenClaw's native completion handoff uses the tool-qualified
               // child session key as provenance. Keep this exact runtime-owned

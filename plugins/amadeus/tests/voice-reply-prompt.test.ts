@@ -65,7 +65,7 @@ test('missing host channel field uses the verified run context, not text routing
 
 test('trusted image-generation completion owns caption presentation while unrelated handoffs stay silent',()=>{
  const hooks=setup();
- deliveryRuns.registerMediaCompletion({taskId:'00000000-0000-4000-8000-000000000001',sourceSessionKey:'image_generate:00000000-0000-4000-8000-000000000001',parts:Promise.resolve([createAttachmentPart({assetId:`img_${'a'.repeat(32)}`,mimeType:'image/png',fileName:'generated.png',disposition:'inline'})]),expiresAt:Date.now()+60_000});
+ deliveryRuns.registerMediaCompletion({taskId:'00000000-0000-4000-8000-000000000001',sourceSessionKey:'image_generate:00000000-0000-4000-8000-000000000001',requesterAgentId:'main',parts:Promise.resolve([createAttachmentPart({assetId:`img_${'a'.repeat(32)}`,mimeType:'image/png',fileName:'generated.png',disposition:'inline'})]),expiresAt:Date.now()+60_000});
  const completion=hooks.get('before_prompt_build')?.({}, {runId:'image-complete-r',sessionKey:'image-complete-s',channel:'whatsapp',inputProvenance:{kind:'inter_session',sourceTool:'image_generate',sourceSessionKey:'image_generate:00000000-0000-4000-8000-000000000001'}});
  assert.match(completion.appendSystemContext,/trusted successful native image-generation completion/u);
  assert.match(completion.appendSystemContext,/your own established character voice/u);
@@ -73,6 +73,23 @@ test('trusted image-generation completion owns caption presentation while unrela
  assert.match(completion.appendSystemContext,/do not impose a shortness, word-count, or character-count target/u);
  const other=hooks.get('before_prompt_build')?.({}, {runId:'internal-r',sessionKey:'internal-s',channel:'whatsapp',inputProvenance:{kind:'inter_session',sourceTool:'other'}});
  assert.equal(other,undefined);
+});
+
+for (const [agentId, persona] of [
+ ['main', 'Kurisu speaks with a sharp, rational voice.'],
+ ['okabe', 'Okabe speaks with theatrical confidence.'],
+ ['mayuri', 'Mayuri is gentle and calls Kurisu 小克里斯蒂娜.'],
+ ['custom', 'A custom agent keeps its own personality.'],
+] as const) test(`image completion keeps ${agentId} as the speaker, regardless of the depicted character`,()=>{
+ const hooks=setup();
+ const sourceSessionKey=`image_generate:persona-${agentId}`;
+ deliveryRuns.registerMediaCompletion({taskId:`persona-${agentId}`,sourceSessionKey,requesterAgentId:agentId,persona,parts:Promise.resolve([]),expiresAt:Date.now()+60_000});
+ const completion=hooks.get('before_prompt_build')?.({}, {runId:`completion-${agentId}`,sessionKey:`agent:${agentId}:whatsapp:group:example`,channel:'whatsapp',inputProvenance:{kind:'inter_session',sourceTool:'image_generate',sourceSessionKey}});
+ assert.ok(completion.appendSystemContext.includes(persona));
+ assert.ok(completion.appendSystemContext.includes(`requesting agent (${JSON.stringify(agentId)})`));
+ assert.match(completion.appendSystemContext,/image and its generation prompt describe the subject, not the speaker/u);
+ assert.match(completion.appendSystemContext,/Do not adopt the viewpoint, identity, or voice of a depicted character/u);
+ assert.doesNotMatch(completion.appendSystemContext,/voice part followed/u);
 });
 
 test('a deterministic Steam card travels as typed envelope and as its own plain text, so a native sender that ignores channelData still delivers it',async()=>{
