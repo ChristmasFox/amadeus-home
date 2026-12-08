@@ -474,7 +474,7 @@ class ProvisioningAndComposeContractTests(unittest.TestCase):
         required_rules = [
             (
                 "M204AvalonDiskLow",
-                'm204_disk_bytes{mount="avalon",type="free"} / m204_disk_bytes{mount="avalon",type="total"} < 0.15',
+                'm204_disk_bytes{mount="avalon",type="free"} / ignoring(type) m204_disk_bytes{mount="avalon",type="total"} < 0.10',
             ),
             ("M204CriticalAnomaly", 'm204_active_anomalies{severity="critical"} > 0'),
             (

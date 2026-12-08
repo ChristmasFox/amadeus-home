@@ -17,7 +17,7 @@ groups:
           severity: warning
           service: m204
         annotations:
-          summary: M204 Avalon disk free space is below 15%
+          summary: M204 Avalon 磁盘剩余空间低于 10%
         data:
           - refId: A
             relativeTimeRange:
@@ -25,7 +25,7 @@ groups:
               to: 0
             datasourceUid: ano-vm
             model:
-              expr: m204_disk_bytes{mount="avalon",type="free"} / ignoring(type) m204_disk_bytes{mount="avalon",type="total"} < 0.15
+              expr: m204_disk_bytes{mount="avalon",type="free"} / ignoring(type) m204_disk_bytes{mount="avalon",type="total"} < 0.10
               instant: true
               range: false
               refId: A
