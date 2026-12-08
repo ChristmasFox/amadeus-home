@@ -1275,6 +1275,25 @@ class PrometheusMetricsTests(unittest.TestCase):
             for target in panel["targets"]:
                 self.assertEqual(target["datasource"], {"type": "prometheus", "uid": "ano-vm"})
 
+    def test_caddyfile_metrics_example_exposes_only_get_metrics_on_tailscale_placeholder(self) -> None:
+        caddyfile_path = SCRIPT_DIR / "Caddyfile.metrics.example"
+        raw_text = caddyfile_path.read_text(encoding="utf-8")
+        active_lines = [
+            line.strip()
+            for line in raw_text.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        self.assertEqual(active_lines[0], "http://100.64.0.1:18799 {")
+        self.assertNotIn("0.0.0.0", raw_text)
+        self.assertNotIn("/auth", raw_text)
+        self.assertFalse(any(line.startswith(":18799") for line in active_lines))
+        self.assertIn("@metrics_get {", active_lines)
+        self.assertIn("method GET", active_lines)
+        self.assertIn("path /metrics", active_lines)
+        proxy_lines = [line for line in active_lines if line.startswith("reverse_proxy")]
+        self.assertEqual(proxy_lines, ["reverse_proxy @metrics_get 127.0.0.1:18796"])
+        self.assertIn("respond 404", active_lines)
+
 
 if __name__ == "__main__":
     unittest.main()

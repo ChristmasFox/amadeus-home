@@ -1,0 +1,14 @@
+# Sanitized Tailscale-only reverse proxy for Prometheus /metrics scraping.
+# Replace 100.64.0.1 with the VPS Tailscale IPv4 address during deployment.
+# Keep ACCOUNTING_LISTEN_HOST set to 127.0.0.1 so only GET /metrics is
+# reachable over Tailscale and all other upstream endpoints stay loopback-only.
+http://100.64.0.1:18799 {
+    @metrics_get {
+        method GET
+        path /metrics
+    }
+    route {
+        reverse_proxy @metrics_get 127.0.0.1:18796
+        respond 404
+    }
+}
