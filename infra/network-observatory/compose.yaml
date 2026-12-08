@@ -63,6 +63,11 @@ services:
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    secrets:
+      - qwen_image_token
+      - amadeus_image_token
     ports:
       - "127.0.0.1:15514:1514/udp"
       - "127.0.0.1:15515:1515/udp"
@@ -189,3 +194,7 @@ secrets:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tls-server.crt
   tls_server_key:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tls-server.key
+  qwen_image_token:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/qwen-image-token
+  amadeus_image_token:
+    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/amadeus-image-token
