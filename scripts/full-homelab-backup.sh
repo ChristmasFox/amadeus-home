@@ -12,6 +12,7 @@
 #   scripts/full-homelab-backup.sh --fixture [--output-dir DIR] (test mode, no orb)
 set -Eeuo pipefail
 
+BACKUP_START_EPOCH="$(date +%s)"
 ROOT_DIR="${SKULD_ROOT_DIR:-$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/host-profile.sh"
@@ -88,6 +89,39 @@ PLAN
   printf 'FULL_HOMELAB_BACKUP=plan-ready\n'
   exit 0
 fi
+
+emit_backup_job_metric() {
+  local rc=$?
+  [[ -n "${OBS_JOB_METRICS_URL:-}" ]] || return 0
+  local helper="$ROOT_DIR/scripts/obs-push-job-metric.sh"
+  [[ -x "$helper" ]] || return 0
+  local now dur bytes
+  now="$(date +%s)"
+  dur=$(( now >= BACKUP_START_EPOCH ? now - BACKUP_START_EPOCH : 0 ))
+  bytes=0
+  if [[ -d "${OUTPUT_DIR:-}" ]]; then
+    bytes="$(python3 - "$OUTPUT_DIR" << 'PY' 2>/dev/null || printf '0'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+total = 0
+for p in root.rglob('*'):
+    if p.is_file() and p.name not in ('full-homelab-manifest.json', 'results.txt', 'checksums.sha256'):
+        try:
+            total += p.stat().st_size
+        except OSError:
+            pass
+print(total)
+PY
+)"
+  fi
+  "$helper" \
+    --job full-homelab-backup \
+    --exit-code "$rc" \
+    --duration "$dur" \
+    --artifact-bytes "$bytes" || true
+}
+trap emit_backup_job_metric EXIT
 
 manifest_file="$OUTPUT_DIR/full-homelab-manifest.json"
 results_file="$OUTPUT_DIR/results.txt"
