@@ -600,8 +600,8 @@ def live_release_sha(root: Path, release_sha: str) -> str | None:
     return max(live, key=lambda sha: int(git(root, "show", "-s", "--format=%ct", sha) or 0))
 
 
-def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str) -> None:
-    """Best-effort WhatsApp owner alert when auto-release stops/abandons a deployment."""
+def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, attempt: int, final: bool = False) -> None:
+    """Best-effort WhatsApp owner alert when auto-release fails or abandons a deployment."""
     notify_script = root / "scripts/notify-owner.sh"
     if not notify_script.is_file():
         return
@@ -614,17 +614,20 @@ def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str) -> None
             reason = lines[-1][:240]
     env = deployment_environment(release_sha)
     machine = env.get("ORBSTACK_MACHINE", "nyannyan")
-    subprocess.run(
+    stage = "abandoned" if final else f"attempt-{attempt}"
+    severity = "critical" if final else "warning"
+    status_text = "连续失败已中止" if final else f"第 {attempt} 次尝试失败（已回滚）"
+    res = subprocess.run(
         [
             "bash",
             str(notify_script),
             "--remote-machine", machine,
             "--outbox-dir", "/DATA/AppData/openclaw/notifications",
-            "--event-key", f"lab-auto-release:failed:{kind}:{short_sha}",
+            "--event-key", f"lab-auto-release:failed:{kind}:{short_sha}:{stage}",
             "--source", "amadeus-release",
             "--headline", f"世界线偏移 · Lab 自动部署失败 ({short_sha})",
-            "--summary", f"{kind} 自动部署连续失败已中止（sha={short_sha}）。最后报错：{reason}。日志：{log_path}",
-            "--severity", "error",
+            "--summary", f"{kind} 自动部署{status_text}（sha={short_sha}）。最后报错：{reason}。日志：{log_path}",
+            "--severity", severity,
             "--significance", "major",
             "--theme", "worldline_divergence",
         ],
@@ -635,6 +638,7 @@ def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str) -> None
         timeout=30,
         check=False,
     )
+    print(f"LAB_AUTO_RELEASE=owner_failure_notify sha={short_sha} stage={stage} rc={res.returncode}")
 
 
 def deploy_pending(root: Path, pending: dict[str, Any]) -> dict[str, Any]:
@@ -864,7 +868,7 @@ def release_once(root: Path) -> None:
                     "LAB_AUTO_RELEASE=deployment_stopped_after_rollbacks "
                     f"kind={kind} sha=" + release_sha[:12]
                 )
-                notify_owner_deploy_failure(source_root, kind, release_sha)
+                notify_owner_deploy_failure(source_root, kind, release_sha, attempt=int(pending.get("attempts", 0)), final=True)
                 if kind == "candidate":
                     state["lastProcessedMainSha"] = release_sha
                     state["pending"] = None
@@ -882,6 +886,8 @@ def release_once(root: Path) -> None:
                     "LAB_AUTO_RELEASE=deployment_failed kind=" + kind
                     + " sha=" + release_sha[:12] + " detail=" + str(exc)
                 )
+                if int(pending["attempts"]) == 1:
+                    notify_owner_deploy_failure(source_root, kind, release_sha, attempt=1, final=False)
                 return
             pending["deployed"] = True
             pending["deployment"] = deployment

@@ -449,7 +449,7 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
 
 OKABE_WORKSPACE = '/home/node/.openclaw/workspace-okabe'
 OKABE_AGENT_DIR = '/home/node/.openclaw/agents/okabe/agent'
-OKABE_TOOLS = ['memory_search', 'memory_get', 'amadeus_remember']
+OKABE_TOOLS = ['memory_search', 'memory_get', 'amadeus_remember', 'image_generate']
 
 
 def okabe_requested(data_dir: Path, config: dict) -> bool:
@@ -491,7 +491,6 @@ def configure_okabe(original: dict) -> dict:
         'identity': {'name': 'Okabe'},
         'groupChat': {'mentionPatterns': []},
         'skills': [],
-        'tools': {'profile': 'minimal', 'alsoAllow': OKABE_TOOLS, 'deny': ['group:runtime', 'group:fs', 'group:sessions', 'group:automation', 'message', 'browser', 'nodes', 'canvas']},
         'memory': {'search': {'sources': ['memory'], 'extraPaths': [], 'rememberAcrossConversations': False}},
     }
     if 'okabe' in entries and entries['okabe'] != desired:
