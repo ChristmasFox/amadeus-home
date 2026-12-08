@@ -8,6 +8,7 @@ from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -15,7 +16,10 @@ import unittest
 from unittest.mock import patch
 from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib import request
+from urllib import error as urlerror, request
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bridge import (
     ALLOWED_PROFILES,
@@ -478,6 +482,94 @@ class BridgeTests(unittest.TestCase):
     def test_geometry_budget_uses_32_pixel_steps(self):
         self.assertIsNone(derived_edit_size(768, 768))
         self.assertEqual(derived_edit_size(2000, 1000), "1024x512")
+
+    def test_metrics_endpoint_auth_and_prometheus_rendering(self):
+        with self.assertRaises(urlerror.HTTPError) as unauth:
+            self.get("/metrics")
+        self.assertEqual(unauth.exception.code, 401)
+
+        with self.assertRaises(urlerror.HTTPError) as wrong_token:
+            self.get("/metrics", {"Authorization": "Bearer wrong-token"})
+        self.assertEqual(wrong_token.exception.code, 401)
+
+        secret_prompt = "super-secret-prompt-never-in-labels"
+        self.send(
+            "/v1/images/generations",
+            json.dumps({
+                "model": MODEL_ID,
+                "prompt": secret_prompt,
+                "profile": "quality",
+                "resolution": "1024x1024",
+                "seed": 11,
+            }).encode(),
+            "application/json",
+        ).read()
+        self.bridge.generate({"prompt": "", "profile": "quality", "resolution": "1024x1024", "seed": 1})
+        NativeHandler.response_dimensions_override = (1024, 768)
+        self.bridge.generate({
+            "prompt": "bad dims",
+            "profile": "fast",
+            "resolution": "1024x1024",
+            "seed": 2,
+        })
+        NativeHandler.response_dimensions_override = None
+        content_type, edit_body = multipart("m-edit", "edit prompt", png(768, 768))
+        self.send("/v1/images/edits", edit_body, content_type).read()
+
+        with self.get("/metrics", {"Authorization": "Bearer " + TOKEN}) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "text/plain; version=0.0.4; charset=utf-8")
+            metrics_body = resp.read().decode("utf-8")
+
+        self.assertNotIn(secret_prompt, metrics_body)
+        self.assertNotIn(TOKEN, metrics_body)
+        self.assertIn('image_backend_ready{service="qwen-image"} 1', metrics_body)
+        self.assertIn('image_in_flight_requests{service="qwen-image"} 0', metrics_body)
+        self.assertIn(
+            'image_requests_total{service="qwen-image",route="/v1/images/generations",profile="quality",status="ok"} 1',
+            metrics_body,
+        )
+        self.assertIn(
+            'image_requests_total{service="qwen-image",route="/v1/images/generations",profile="quality",status="client_error"} 1',
+            metrics_body,
+        )
+        self.assertIn(
+            'image_requests_total{service="qwen-image",route="/v1/images/generations",profile="fast",status="error"} 1',
+            metrics_body,
+        )
+        self.assertIn(
+            'image_requests_total{service="qwen-image",route="/v1/images/edits",profile="quality",status="ok"} 1',
+            metrics_body,
+        )
+        self.assertIn(
+            'image_duration_seconds_count{service="qwen-image",route="/v1/images/generations",profile="quality"} 2',
+            metrics_body,
+        )
+        self.assertIn(
+            'image_duration_seconds_bucket{service="qwen-image",route="/v1/images/generations",profile="quality",le="+Inf"} 2',
+            metrics_body,
+        )
+
+    def test_image_services_dashboard_contract(self):
+        root = Path(__file__).resolve().parents[2]
+        dashboard_path = root / "infra/network-observatory/grafana/dashboards/amadeus-image-services.json"
+        dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
+        self.assertEqual(dashboard["schemaVersion"], 39)
+        self.assertFalse(dashboard["editable"])
+        self.assertEqual(dashboard["uid"], "amadeus-image-services")
+        self.assertEqual(dashboard["title"], "Amadeus Image Services")
+        self.assertEqual(dashboard["tags"], ["ANO", "image", "gpu"])
+        exprs = []
+        for panel in dashboard["panels"]:
+            self.assertEqual(panel["datasource"], {"type": "prometheus", "uid": "ano-vm"})
+            for target in panel["targets"]:
+                self.assertEqual(target["datasource"], {"type": "prometheus", "uid": "ano-vm"})
+                exprs.append(target["expr"])
+        self.assertTrue(any("image_backend_ready" in expr for expr in exprs))
+        self.assertTrue(any("image_in_flight_requests" in expr for expr in exprs))
+        self.assertTrue(any("image_requests_total" in expr for expr in exprs))
+        self.assertTrue(any("image_duration_seconds_bucket" in expr for expr in exprs))
+        self.assertTrue(any("image_upscale_pixels_total" in expr for expr in exprs))
 
 
 if __name__ == "__main__":
