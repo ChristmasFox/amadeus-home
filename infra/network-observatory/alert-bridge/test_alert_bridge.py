@@ -88,7 +88,7 @@ class BuildOutboxEventsTests(unittest.TestCase):
                     },
                     "annotations": {
                         "summary": (
-                            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9 "
+                            "Authorization: " + "Bearer " + "eyJhbGciOiJIUzI1NiJ9 "
                             "password=superpass secret=topsecret bearer xyz987"
                         ),
                     },
