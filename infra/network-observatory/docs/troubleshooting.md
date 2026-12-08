@@ -81,3 +81,18 @@ The result identifies overlapping PCAP manifests, snapshots, and the Loki select
 - Avalon unavailable: collector must fail closed; restore the volume and verify the identity marker before retrying.
 - Bad PCAP or digest mismatch: inspect quarantine metadata only, retain the router source until a verified response, and do not mark the artifact verified manually.
 - Router candidate rollback: use `scripts/rollback-router-candidate.sh` with the local host environment; verify routing independently afterward.
+
+## Unified incident timeline
+
+Open the **Amadeus Unified Incident Timeline** dashboard (`uid: unified-incident-timeline`) in Grafana to align anomalies across subsystems on one time axis. The dashboard enables shared crosshair and tooltip synchronization (`graphTooltip: 2`) and overlays Grafana alert state annotations across all nine stacked panels: M204 CPU and SoC power, ImmortalWrt syslog warning and error rate, Blackbox probe availability, VPS daily usage and fuse thresholds, 9Router upstream errors and fallbacks, TTS P95 latency and RTF, image service in-flight depth and P95 duration, scheduled job failures, and correlated Loki error logs.
+
+1. Drag across a spike in any panel to narrow the shared time window across all panels.
+2. Hover along the anomaly to compare timestamps across metrics, alert annotations, and the **Correlated Error Logs** panel.
+3. Select a subsystem link at the top of the dashboard to open its detailed dashboard with the same time window preserved.
+4. Copy the UTC start and end timestamps from the Grafana time picker and run `ano_collector.py --time-window <UTC_START> <UTC_END>` on the OrbStack guest to list matching PCAP manifests, router snapshots, and Loki bounds:
+
+```sh
+docker compose --env-file /DATA/AppData/network-observatory/runtime.env \
+  -f /var/lib/casaos/apps/network-observatory/compose.yaml exec -T collector \
+  python3 /app/ano_collector.py --time-window <UTC_START> <UTC_END>
+```

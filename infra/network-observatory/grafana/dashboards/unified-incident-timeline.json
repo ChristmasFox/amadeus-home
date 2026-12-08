@@ -1,0 +1,407 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "hide": false,
+        "iconColor": "rgba(255, 96, 96, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": false,
+  "graphTooltip": 2,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Home Network",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/ano-home-network"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Stack Health",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/ano-stack-health"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "M204 Host Status",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/m204-host-status"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Amadeus TTS",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/amadeus-tts"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "VPS Traffic & Fuse",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/vps-traffic-fuse"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Message & Alert Hub",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/message-alert-hub"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "9Router LLM Gateway",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/9router-llm-gateway"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Amadeus Image Services",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/amadeus-image-services"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Jobs & Backups",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/jobs-and-backups"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Service & Line Blackbox",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/blackbox-probes"
+    }
+  ],
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "M204 host CPU utilization ratio and SoC power draw.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "percentunit"
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "SoC power (W)"},
+            "properties": [
+              {"id": "unit", "value": "watt"},
+              {"id": "custom.axisPlacement", "value": "right"}
+            ]
+          }
+        ]
+      },
+      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 0},
+      "id": 1,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "none"}},
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "m204_cpu_utilization_ratio", "legendFormat": "CPU ratio", "refId": "A"},
+        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "m204_soc_power_watts", "legendFormat": "SoC power (W)", "refId": "B"}
+      ],
+      "title": "M204 CPU & SoC Power",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "description": "Count of ImmortalWrt router syslog lines matching warning, error, fail, or timeout.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"},
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 7},
+      "id": 2,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": false}, "tooltip": {"mode": "multi", "sort": "none"}},
+      "targets": [
+        {
+          "datasource": {"type": "loki", "uid": "ano-loki"},
+          "expr": "sum(count_over_time({device=\"immortalwrt\"} |~ \"(?i)(warn|error|fail|timeout)\" [$__interval]))",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Router Syslog Warning/Error Rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "Blackbox probe success (1 = up, 0 = down) across local services, DNS, and external endpoints.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"},
+          "max": 1,
+          "min": 0,
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 13},
+      "id": 3,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "asc"}},
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "probe_success", "legendFormat": "{{job}} {{instance}}", "refId": "A"}
+      ],
+      "title": "Blackbox Probe Availability",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "VPS daily cumulative traffic against warning and fuse byte thresholds.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 19},
+      "id": 4,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "vps_daily_usage_bytes", "legendFormat": "Daily usage", "refId": "A"},
+        {"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "vps_fuse_threshold_bytes", "legendFormat": "Threshold ({{level}})", "refId": "B"}
+      ],
+      "title": "VPS Daily Usage & Fuse Thresholds",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "9Router upstream 408/429/5xx error rate by status and combo fallback rate.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 26},
+      "id": 5,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "sum by (status) (rate(ninerouter_requests_total{status=~\"408|429|5..\"}[5m]))",
+          "legendFormat": "HTTP {{status}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "sum(rate(ninerouter_fallback_total[5m]))",
+          "legendFormat": "Fallbacks/s",
+          "refId": "B"
+        }
+      ],
+      "title": "9Router Upstream Errors & Fallbacks",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "TTS P95 total synthesis latency and P95 real-time factor (RTF).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "P95 RTF"},
+            "properties": [
+              {"id": "unit", "value": "none"},
+              {"id": "custom.axisPlacement", "value": "right"}
+            ]
+          }
+        ]
+      },
+      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 33},
+      "id": 6,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "none"}},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(tts_total_seconds_bucket[5m])))",
+          "legendFormat": "P95 total (s)",
+          "refId": "A"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(tts_rtf_bucket[5m])))",
+          "legendFormat": "P95 RTF",
+          "refId": "B"
+        }
+      ],
+      "title": "TTS P95 Latency & RTF",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "In-flight requests and P95 duration across Amadeus image services.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byRegexp", "options": "^P95 duration"},
+            "properties": [
+              {"id": "unit", "value": "s"},
+              {"id": "custom.axisPlacement", "value": "right"}
+            ]
+          }
+        ]
+      },
+      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 40},
+      "id": 7,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "image_in_flight_requests",
+          "legendFormat": "In-flight ({{service}})",
+          "refId": "A"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "histogram_quantile(0.95, sum by (le, service) (rate(image_duration_seconds_bucket[5m])))",
+          "legendFormat": "P95 duration ({{service}})",
+          "refId": "B"
+        }
+      ],
+      "title": "Image Services In-Flight & P95 Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "Non-zero exit codes reported by scheduled jobs and backup wrappers.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "bars", "lineWidth": 2, "showPoints": "always"},
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 47},
+      "id": 8,
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "amadeus_job_exit_code != 0",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Scheduled Job & Backup Failures",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "ano-loki"},
+      "description": "Error, failure, timeout, and critical log lines from ImmortalWrt, 9Router, and ANO services.",
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 53},
+      "id": 9,
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "showCommonLabels": false,
+        "showLabels": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "targets": [
+        {
+          "datasource": {"type": "loki", "uid": "ano-loki"},
+          "expr": "{device=~\"immortalwrt|9router|ano\"} |~ \"(?i)(error|fail|timeout|critical)\"",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Correlated Error Logs",
+      "type": "logs"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["ANO", "timeline", "incident"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Amadeus Unified Incident Timeline",
+  "uid": "unified-incident-timeline",
+  "version": 1
+}
