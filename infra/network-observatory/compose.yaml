@@ -23,6 +23,26 @@ services:
       - /tmp:rw,noexec,nosuid,size=32m
     networks: [ano_internal]
 
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.115.0
+    command:
+      - -storageDataPath=/victoria-metrics-data
+      - -retentionPeriod=90d
+      - -httpListenAddr=:8428
+    restart: unless-stopped
+    user: "10002:10002"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    mem_limit: 256m
+    cpus: 0.50
+    logging: *bounded_logs
+    volumes:
+      - ${ANO_DATA_DIR:?set ANO_DATA_DIR}/victoriametrics:/victoria-metrics-data
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    networks: [ano_internal]
+
   alloy:
     image: grafana/alloy:v1.22.0
     user: "473:473"
@@ -49,6 +69,8 @@ services:
     networks: [ano_internal, ano_ingress]
     depends_on:
       loki:
+        condition: service_started
+      victoriametrics:
         condition: service_started
 
   collector:
@@ -143,6 +165,8 @@ services:
     networks: [ano_internal, ano_ingress]
     depends_on:
       loki:
+        condition: service_started
+      victoriametrics:
         condition: service_started
 
 networks:

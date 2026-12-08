@@ -26,7 +26,7 @@ mountpoint -q /Volumes || { echo "OrbStack /Volumes share is not mounted" >&2; e
 command -v openssl >/dev/null || { echo "openssl is required" >&2; exit 2; }
 
 mkdir -p "$DATA_DIR" "$SECRETS_DIR" "$ARCHIVE_DIR" \
-  "$DATA_DIR/loki" "$DATA_DIR/alloy" "$DATA_DIR/grafana" "$DATA_DIR/state" \
+  "$DATA_DIR/loki" "$DATA_DIR/victoriametrics" "$DATA_DIR/alloy" "$DATA_DIR/grafana" "$DATA_DIR/state" \
   "$ARCHIVE_DIR/pcap" "$ARCHIVE_DIR/snapshots" "$ARCHIVE_DIR/manifests/pcap" \
   "$ARCHIVE_DIR/manifests/snapshots" "$ARCHIVE_DIR/indexes" "$ARCHIVE_DIR/quarantine" \
   "$APP_DIR"
@@ -71,7 +71,7 @@ if [[ ! -s "$SECRETS_DIR/tls-server.crt" || ! -s "$SECRETS_DIR/tls-server.key" ]
   chmod 0644 "$SECRETS_DIR/tls-server.crt"
 fi
 
-for pair in "10001:$DATA_DIR/loki" "473:$DATA_DIR/alloy" "472:$DATA_DIR/grafana" "10000:$DATA_DIR/state"; do
+for pair in "10001:$DATA_DIR/loki" "10002:$DATA_DIR/victoriametrics" "473:$DATA_DIR/alloy" "472:$DATA_DIR/grafana" "10000:$DATA_DIR/state"; do
   uid="${pair%%:*}"
   path="${pair#*:}"
   chown -R "$uid:$uid" "$path"
