@@ -164,8 +164,8 @@ test('DEFAULT_LAB_CHATTER_POLICY uses 06:00-23:00 active window and moderate cad
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeStartHour, 6);
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeEndHour, 23);
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.activeEndMinute, 0);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.minGapMs, 60 * 60_000);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxGapMs, 120 * 60_000);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.minGapMs, 55 * 60_000);
+  assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxGapMs, 195 * 60_000);
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.quietAfterActivityMs, 12 * 60_000);
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxPerDay, 8);
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.photoProbability, 0.85);
@@ -239,7 +239,7 @@ test('configFor parses and validates optional labChatter policy overrides and la
   });
 
   // When minGapMinutes exceeds maxGapMinutes (or default max), maxGapMs is clamped up to minGapMs.
-  assert.equal(labChatterPolicyFromConfig({ labChatterMinGapMinutes: 150 }).maxGapMs, 150 * 60_000);
+  assert.equal(labChatterPolicyFromConfig({ labChatterMinGapMinutes: 240 }).maxGapMs, 240 * 60_000);
 
   // Out-of-range values fail fast at config load.
   assert.throws(() => configFor({ pluginConfig: { labChatterPhotoProbability: 1.5 } } as unknown as OpenClawPluginApi), /between 0 and 1/u);
