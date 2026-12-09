@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface LabPersona {
@@ -53,6 +53,64 @@ const BUILTIN_DEFAULTS: Record<string, BuiltinPersonaDefaults> = {
     characterIdeas: '戴着蓝帽子在实验室开心举着刚缝好的 Cosplay 小裙子、或者在秋叶原阳光下笑眯眯比出“嘟嘟噜”手势的温暖日常画面',
   },
 };
+
+export interface WhatsAppAccountIdentity {
+  e164?: string;
+  lid?: string;
+  pushName?: string;
+}
+
+interface CachedWhatsAppIdentity {
+  path: string;
+  mtimeMs: number;
+  identity: WhatsAppAccountIdentity | undefined;
+}
+
+const whatsAppIdentityCache = new Map<string, CachedWhatsAppIdentity>();
+
+/** Parse Baileys creds.json (`me.id` and `me.lid`) without exposing any cryptographic material. */
+export function parseWhatsAppCredsIdentity(raw: string): WhatsAppAccountIdentity | undefined {
+  let parsed: { me?: { id?: unknown; lid?: unknown; name?: unknown } };
+  try {
+    parsed = JSON.parse(raw) as { me?: { id?: unknown; lid?: unknown; name?: unknown } };
+  } catch {
+    return undefined;
+  }
+  const me = parsed?.me;
+  if (!me || typeof me !== 'object') return undefined;
+  const idRaw = typeof me.id === 'string' ? me.id : '';
+  const idDigits = idRaw.split(/[:@]/u)[0]?.replace(/^\+/u, '') ?? '';
+  const e164 = /^[1-9]\d{6,14}$/u.test(idDigits) ? `+${idDigits}` : undefined;
+  const lidRaw = typeof me.lid === 'string' ? me.lid : '';
+  const lidDigits = lidRaw.split(/[:@]/u)[0] ?? '';
+  const lid = /^\d{6,20}$/u.test(lidDigits) ? lidDigits : undefined;
+  const pushName = typeof me.name === 'string' && me.name.trim() ? me.name.trim() : undefined;
+  if (!e164 && !lid) return undefined;
+  return { ...(e164 ? { e164 } : {}), ...(lid ? { lid } : {}), ...(pushName ? { pushName } : {}) };
+}
+
+/** Read one WhatsApp account's live phone E.164 and @LID from OpenClaw's runtime credentials directory, cached by mtime. */
+export function readWhatsAppAccountIdentitySync(accountId: string, stateDir?: string): WhatsAppAccountIdentity | undefined {
+  const cleanAccount = accountId.trim();
+  if (!cleanAccount || !/^[a-z0-9._-]+$/iu.test(cleanAccount)) return undefined;
+  const rootDir = stateDir?.trim() || process.env.OPENCLAW_STATE_DIR?.trim() || '/home/node/.openclaw';
+  const cacheKey = `${rootDir}\u0000${cleanAccount}`;
+  const candidates = [
+    join(rootDir, 'credentials', 'whatsapp', cleanAccount, 'creds.json'),
+    join(rootDir, 'whatsapp', cleanAccount, 'creds.json'),
+  ];
+  for (const path of candidates) {
+    try {
+      const mtimeMs = statSync(path).mtimeMs;
+      const cached = whatsAppIdentityCache.get(cacheKey);
+      if (cached && cached.path === path && cached.mtimeMs === mtimeMs) return cached.identity;
+      const identity = parseWhatsAppCredsIdentity(readFileSync(path, 'utf8'));
+      whatsAppIdentityCache.set(cacheKey, { path, mtimeMs, identity });
+      return identity;
+    } catch { /* try next path */ }
+  }
+  return undefined;
+}
 
 export interface WhatsAppDirectSender {
   selfJid(): string | undefined;

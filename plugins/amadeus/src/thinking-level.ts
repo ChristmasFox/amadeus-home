@@ -2,8 +2,9 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { getSessionEntry, patchSessionEntry } from 'openclaw/plugin-sdk/session-store-runtime';
 import { isOwnerDirectSession, ownerDigits } from './dm-digest.js';
 
-/** Only the verified owner's WhatsApp DM pins its thinking level. Other chats inherit OpenClaw's global default. */
+/** Owner WhatsApp DM stays at low; live WhatsApp groups pin xhigh so DeepSeek/arthur-combo keeps deep reasoning across resets. */
 export const OWNER_DM_THINKING_LEVEL = 'low';
+export const GROUP_CHAT_THINKING_LEVEL = 'xhigh';
 export const OWNER_DM_MODEL = 'kurisu-private-combo';
 export const TEST_GROUP_IDS = new Set([
   '120363434530752817@g.us',
@@ -17,6 +18,13 @@ export function isTestWhatsAppGroup(key: unknown): boolean {
   if (typeof key !== 'string') return false;
   const match = /^agent:[^:]+:whatsapp:group:([^:\s]+@g\.us)(?::|$)/u.exec(key);
   return Boolean(match?.[1] && TEST_GROUP_IDS.has(match[1]));
+}
+
+/** Real WhatsApp group JIDs are numeric (excluding synthetic lab-release-* smoke groups and TEST_GROUP_IDS). */
+export function isLiveWhatsAppGroup(key: unknown): boolean {
+  if (typeof key !== 'string') return false;
+  const match = /^agent:[^:]+:whatsapp:group:(\d+(?:-\d+)?@g\.us)(?::|$)/u.exec(key);
+  return Boolean(match?.[1] && !TEST_GROUP_IDS.has(match[1]));
 }
 
 const CHAT_SESSION = /^agent:[^:]+:(?:whatsapp|telegram|kook):|^agent:[^:]+:main$/u;
@@ -49,8 +57,13 @@ export async function ensureThinkingLevel(store: ThinkingStore, sessionKey: unkn
 export function registerThinkingLevel(api: OpenClawPluginApi, store: ThinkingStore = sdkStore, resolveOwner: () => Promise<string | undefined> = () => ownerDigits(api)): void {
   const ensure = async (sessionKey: unknown, agentId?: string): Promise<void> => {
     try {
-      if (!isOwnerWhatsAppDm(sessionKey, await resolveOwner())) return;
-      if (await ensureThinkingLevel(store, sessionKey, agentId, OWNER_DM_THINKING_LEVEL)) api.logger.info('amadeus owner dm thinking set to low');
+      if (isOwnerWhatsAppDm(sessionKey, await resolveOwner())) {
+        if (await ensureThinkingLevel(store, sessionKey, agentId, OWNER_DM_THINKING_LEVEL)) api.logger.info('amadeus owner dm thinking set to low');
+        return;
+      }
+      if (isLiveWhatsAppGroup(sessionKey)) {
+        if (await ensureThinkingLevel(store, sessionKey, agentId, GROUP_CHAT_THINKING_LEVEL)) api.logger.info('amadeus group chat thinking set to xhigh');
+      }
     } catch {
       // Never block a turn on this; the next turn tries again.
       api.logger.warn('amadeus chat thinking not set');

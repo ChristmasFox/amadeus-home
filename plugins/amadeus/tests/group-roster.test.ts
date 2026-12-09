@@ -4,7 +4,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { GROUP_VOICE_ANCHOR, groupIdFromSessionKey, registerGroupRoster, renderGroupRoster } from '../src/group-roster.js';
+import { GROUP_VOICE_ANCHOR, groupIdFromSessionKey, registerGroupRoster, renderGroupRoster, renderLabAiRoster } from '../src/group-roster.js';
+import { discoverLabPersonas, parseWhatsAppCredsIdentity } from '../src/lab-personas.js';
 
 const GROUP = 'EXAMPLE_ADDRESS@g.us';
 const SESSION = `agent:main:whatsapp:group:${GROUP}:thread:whatsapp-account-example`;
@@ -86,4 +87,59 @@ test('the anchor describes natural speech: nicknames over fixed catchphrases, no
   assert.match(GROUP_VOICE_ANCHOR, /被叫「助手」「AI助手」时先不高兴地顶回去/u);
   for (const mechanical of ['最多出现一次', '最多一次', '开头和结尾', '每条回复都用', '不要每条']) assert.ok(!GROUP_VOICE_ANCHOR.includes(mechanical), mechanical);
   assert.ok(!/……笨蛋冈部/u.test(GROUP_VOICE_ANCHOR), 'no sign-off example');
+});
+
+test('Lab AI roster maps @LID and phone E.164 for Kurisu, Okabe, and Mayuri with self-marker per agent', async () => {
+  assert.deepEqual(
+    parseWhatsAppCredsIdentity(JSON.stringify({ me: { id: '8610000000001:4@s.whatsapp.net', lid: '100000000000001:4@lid', name: 'Kurisu' } })),
+    { e164: '+8610000000001', lid: '100000000000001', pushName: 'Kurisu' },
+  );
+  assert.equal(parseWhatsAppCredsIdentity('not-json'), undefined);
+
+  const apiConfig = {
+    channels: { whatsapp: { defaultAccount: 'secondary', accounts: { secondary: { enabled: true }, okabe: { enabled: true }, mayuri: { enabled: true } } } },
+    bindings: [
+      { agentId: 'okabe', match: { channel: 'whatsapp', accountId: 'okabe' } },
+      { agentId: 'mayuri', match: { channel: 'whatsapp', accountId: 'mayuri' } },
+    ],
+  };
+  const fakeIds: Record<string, { lid: string; e164: string }> = {
+    secondary: { lid: '100000000000001', e164: '+8610000000001' },
+    okabe: { lid: '100000000000002', e164: '+15550000002' },
+    mayuri: { lid: '100000000000003', e164: '+8610000000003' },
+  };
+  const personas = discoverLabPersonas(apiConfig);
+  assert.equal(renderLabAiRoster(personas, 'main', () => undefined), undefined);
+
+  const directory = await mkdtemp(join(tmpdir(), 'roster-ai-'));
+  const presets = join(directory, 'presets.json');
+  await writeFile(presets, JSON.stringify({ persons: [] }));
+  const hooks: Array<(event: unknown, context: unknown) => unknown> = [];
+  registerGroupRoster({
+    config: apiConfig,
+    pluginConfig: { identityDatabasePath: join(directory, 'identity.sqlite'), identityPresetsFile: presets },
+    logger: { info() {}, warn() {} },
+    on: (name: string, handler: (event: unknown, context: unknown) => unknown) => { if (name === 'before_prompt_build') hooks.push(handler); },
+  } as unknown as OpenClawPluginApi, (accountId) => fakeIds[accountId]);
+
+  try {
+    const turn = (sessionKey: string) => hooks[0]!({}, { sessionKey }) as { appendSystemContext?: string } | undefined;
+    const kurisuCtx = turn(SESSION)?.appendSystemContext ?? '';
+    assert.match(kurisuCtx, /## 本群 LAB AI 成员与 @LID 对照（含你自己）/u);
+    assert.match(kurisuCtx, /\*\*你自己\*\*：Kurisu（牧濑红莉栖）｜WhatsApp `@100000000000001`，手机号 `\+8610000000001`/u);
+    assert.match(kurisuCtx, /Okabe（冈部伦太郎 \/ 凤凰院凶真）｜WhatsApp `@100000000000002`，手机号 `\+15550000002`｜群里叫对方用 `@Okabe`/u);
+    assert.match(kurisuCtx, /Mayuri（椎名真由理 \/ まゆしぃ）｜WhatsApp `@100000000000003`，手机号 `\+8610000000003`｜群里叫对方用 `@Mayuri`/u);
+    assert.ok(kurisuCtx.endsWith(GROUP_VOICE_ANCHOR));
+
+    const okabeCtx = turn(SESSION.replace('agent:main:', 'agent:okabe:'))?.appendSystemContext ?? '';
+    assert.match(okabeCtx, /\*\*你自己\*\*：Okabe（冈部伦太郎 \/ 凤凰院凶真）｜WhatsApp `@100000000000002`/u);
+    assert.match(okabeCtx, /Kurisu（牧濑红莉栖）｜WhatsApp `@100000000000001`，手机号 `\+8610000000001`｜群里叫对方用 `@Kurisu`/u);
+    assert.doesNotMatch(okabeCtx, /identity_resolve|群聊里的 Kurisu 语气/u);
+
+    const mayuriCtx = turn(SESSION.replace('agent:main:', 'agent:mayuri:'))?.appendSystemContext ?? '';
+    assert.match(mayuriCtx, /\*\*你自己\*\*：Mayuri（椎名真由理 \/ まゆしぃ）｜WhatsApp `@100000000000003`/u);
+    assert.match(mayuriCtx, /Okabe（冈部伦太郎 \/ 凤凰院凶真）｜WhatsApp `@100000000000002`/u);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

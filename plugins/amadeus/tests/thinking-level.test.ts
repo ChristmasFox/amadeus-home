@@ -4,12 +4,16 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerThinkingLevel, type ThinkingStore } from '../src/thinking-level.js';
 
 const GROUP = 'agent:main:whatsapp:group:120363000000000000@g.us:thread:whatsapp-account-secondary';
+const OKABE_GROUP = 'agent:okabe:whatsapp:group:120363000000000000@g.us:thread:whatsapp-account-okabe';
+const MAYURI_GROUP = 'agent:mayuri:whatsapp:group:120363000000000000@g.us:thread:whatsapp-account-mayuri';
+const SMOKE_GROUP = 'agent:main:whatsapp:group:lab-release-2c6b1a8ee5a7-1-chat1@g.us';
+const TEST_GROUP = 'agent:main:whatsapp:group:120363434530752817@g.us:thread:whatsapp-account-secondary';
 const DIRECT = 'agent:main:whatsapp:secondary:direct:+8613800000000';
 const MAIN = 'agent:main:main';
 const CRON = 'agent:main:cron:0e6866ef-0000-4000-8000-000000000000';
 const RELEASE = 'agent:main:lab-release-2c6b1a8ee5a7-1-chat1';
 
-test('owner WhatsApp direct chat alone uses private combo and low thinking', async () => {
+test('owner WhatsApp DM pins low thinking while live WhatsApp groups pin xhigh across resets', async () => {
   const hooks = new Map<string, (event: unknown, context: unknown) => unknown>();
   const levels: Record<string,string> = {};
   const store: ThinkingStore = { read: key => ({ thinkingLevel: levels[key] }), patch: async (key, _agent, level) => { levels[key] = level; } };
@@ -19,10 +23,18 @@ test('owner WhatsApp direct chat alone uses private combo and low thinking', asy
   assert.equal(await route({}, { sessionKey: GROUP }), undefined);
   assert.equal(await route({}, { sessionKey: 'agent:main:whatsapp:secondary:direct:+8613900000000' }), undefined);
   assert.equal(await route({}, { sessionKey: 'agent:main:telegram:direct:13800000000' }), undefined);
-  await hooks.get('agent_turn_prepare')!({}, { sessionKey: DIRECT });
-  await hooks.get('agent_turn_prepare')!({}, { sessionKey: GROUP });
+  for (const key of [DIRECT, GROUP, OKABE_GROUP, MAYURI_GROUP, SMOKE_GROUP, TEST_GROUP, MAIN, CRON, RELEASE]) {
+    await hooks.get('agent_turn_prepare')!({}, { sessionKey: key });
+  }
   assert.equal(levels[DIRECT], 'low');
-  assert.equal(levels[GROUP], undefined);
+  assert.equal(levels[GROUP], 'xhigh');
+  assert.equal(levels[OKABE_GROUP], 'xhigh');
+  assert.equal(levels[MAYURI_GROUP], 'xhigh');
+  assert.equal(levels[SMOKE_GROUP], undefined);
+  assert.equal(levels[TEST_GROUP], undefined);
+  assert.equal(levels[MAIN], undefined);
+  assert.equal(levels[CRON], undefined);
+  assert.equal(levels[RELEASE], undefined);
 });
 
 test('test WhatsApp group and all three agents DMs use private combo', async () => {
