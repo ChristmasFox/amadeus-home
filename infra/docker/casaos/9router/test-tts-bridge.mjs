@@ -171,3 +171,103 @@ try {
   assert.equal(out.subarray(0, 4).toString(), 'OggS');
   console.log('Opus lossless gain and default format checks passed');
 } finally { opusDefaultServer.close(); }
+
+// Free-tier cooldown circuit breaker:
+// 1) A primary timeout with paid fallback immediately opens cooldown (5m -> 10m -> 15m cap).
+// 2) While cooldown is open, requests skip s3-pro-free and go straight to s3-pro.
+// 3) After cooldown expires, one half-open probe tests s3-pro-free while concurrent calls skip it.
+// 4) When the probe succeeds, normal free-first routing resumes cleanly.
+let clock = 1_000_000;
+const cbCalls = [];
+let cbMode = 'timeout_free';
+let releaseSlowProbe;
+const cbServer = createTtsServer({
+  bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, cloudGainDb: 0,
+  cloudTimeoutMs: 60, nowFn: () => clock, freeCloudCooldownMs: 300_000, freeCloudMaxCooldownMs: 900_000,
+  fetchFn: async (_url, init) => {
+    const body = JSON.parse(init.body);
+    cbCalls.push(body.model);
+    const isFree = body.model.startsWith(`${CLOUD_MODELS[0]}/`);
+    if (isFree && cbMode === 'timeout_free') {
+      await new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      });
+    }
+    if (isFree && cbMode === 'fail_502') {
+      return new Response('<html>502</html>', { status: 502 });
+    }
+    if (isFree && cbMode === 'slow_probe_ok') {
+      await new Promise((resolve) => { releaseSlowProbe = resolve; });
+      return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+    }
+    return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+  },
+});
+cbServer.listen(0, '127.0.0.1'); await once(cbServer, 'listening');
+const cbBase = `http://127.0.0.1:${cbServer.address().port}`;
+const cbReq = () => fetch(`${cbBase}/v1/audio/speech`, {
+  method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+  body: JSON.stringify({ model: 'amadeus-tts', voice: 'kurisu-v1', input: 'テスト。', response_format: 'mp3' }),
+});
+try {
+  // 1st request: free times out -> paid succeeds -> 5m cooldown opens immediately.
+  let r = await cbReq();
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[1]);
+  assert.deepEqual(cbCalls, [`${CLOUD_MODELS[0]}/${voice}`, `${CLOUD_MODELS[1]}/${voice}`]);
+  let health = await (await fetch(`${cbBase}/healthz`)).json();
+  assert.equal(health.freeCloudCircuit.open, true);
+  assert.equal(health.freeCloudCircuit.cooldownRemainingMs, 300_000);
+  assert.equal(health.freeCloudCircuit.cooldownStep, 1);
+
+  // During cooldown: request skips free entirely and hits paid directly.
+  cbCalls.length = 0;
+  clock += 60_000;
+  r = await cbReq();
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[1]);
+  assert.equal(r.headers.get('x-amadeus-tts-fallback'), 'cloud');
+  assert.deepEqual(cbCalls, [`${CLOUD_MODELS[1]}/${voice}`]);
+
+  // After 5m expires: half-open probe fails with 502 -> backs off to 10m (600s).
+  cbCalls.length = 0;
+  clock += 240_001;
+  cbMode = 'fail_502';
+  r = await cbReq();
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[1]);
+  assert.deepEqual(cbCalls, [`${CLOUD_MODELS[0]}/${voice}`, `${CLOUD_MODELS[1]}/${voice}`]);
+  health = await (await fetch(`${cbBase}/healthz`)).json();
+  assert.equal(health.freeCloudCircuit.open, true);
+  assert.equal(health.freeCloudCircuit.cooldownRemainingMs, 600_000);
+  assert.equal(health.freeCloudCircuit.cooldownStep, 2);
+
+  // After 10m expires: only ONE concurrent request probes free; the sibling skips straight to paid.
+  cbCalls.length = 0;
+  clock += 600_001;
+  cbMode = 'slow_probe_ok';
+  const p1 = cbReq();
+  while (!releaseSlowProbe) await new Promise((resolve) => setTimeout(resolve, 5));
+  const p2 = cbReq();
+  const r2 = await p2;
+  assert.equal(r2.status, 200);
+  assert.equal(r2.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[1]);
+  releaseSlowProbe();
+  const r1 = await p1;
+  assert.equal(r1.status, 200);
+  assert.equal(r1.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[0]);
+  assert.equal(r1.headers.get('x-amadeus-tts-fallback'), null);
+
+  // After successful probe, circuit resets and subsequent requests use free first again.
+  cbCalls.length = 0;
+  cbMode = 'ok';
+  r = await cbReq();
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[0]);
+  assert.deepEqual(cbCalls, [`${CLOUD_MODELS[0]}/${voice}`]);
+  health = await (await fetch(`${cbBase}/healthz`)).json();
+  assert.equal(health.freeCloudCircuit.open, false);
+  assert.equal(health.freeCloudCircuit.cooldownStep, 0);
+  assert.equal(health.freeCloudCircuit.consecutiveFailures, 0);
+  console.log('TTS free-cloud cooldown circuit breaker checks passed');
+} finally { cbServer.close(); }
