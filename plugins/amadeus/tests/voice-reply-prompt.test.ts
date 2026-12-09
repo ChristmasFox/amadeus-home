@@ -115,4 +115,10 @@ test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter w
  assert.match(okabeGroup.appendSystemContext,/@Mayuri/u);
  const dmResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-dm',sessionKey:'agent:main:whatsapp:direct:example',channel:'whatsapp'});
  assert.doesNotMatch(dmResult.appendSystemContext,/@Okabe/u);
+ assert.match(kurisuGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
+ assert.match(okabeGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
+ assert.match(mayuriGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
+ assert.doesNotMatch(okabeGroup.appendSystemContext,/Kurisu/u);
+ assert.doesNotMatch(dmResult.appendSystemContext,/Group chat voice pacing:/u);
+ assert.match(dmResult.appendSystemContext,/ordinary typed direct messages, choose text most of the time/u);
 });

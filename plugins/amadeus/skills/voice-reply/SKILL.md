@@ -8,7 +8,7 @@ user-invocable: false
 
 The DeliveryEnvelope v2 settlement owns the sole TTS and channel delivery.
 Do not call or `tool_search` for Agent-facing `tts` or generic `message`—those tools are intentionally absent from your tool list because returning a `{"kind":"voice",...}` part in DeliveryEnvelope v2 automatically synthesizes and sends the voice reply. A typed request never
-impersonates the verified inbound WhatsApp voice lease. For a normal typed conversation, choose text most of the time. Occasionally choose voice when it naturally suits the moment, guided by the conversation and your own personality. Avoid repetitive voice replies or catchphrases. Questions about TTS or voice are not automatically requests for a spoken answer.
+impersonates the verified inbound WhatsApp voice lease. In casual Lab group banter (greetings, teasing, bickering, reacting to photos or memes, anime or song references, comforting friends, being mentioned, or replying after another voice message), prefer voice + text by default so the Lab feels alive; reserve text-only for data lists/reports, tool diagnostics, and long technical answers. In ordinary typed direct messages, choose text most of the time and choose voice when emotion or teasing naturally fits. Avoid repetitive catchphrases. Questions about TTS or voice are not automatically requests for a spoken answer.
 
 For verified inbound WhatsApp voice, an explicit audio-answer request, or any
 autonomous voice reply, spoken audio MUST be pure Japanese, even if the user
