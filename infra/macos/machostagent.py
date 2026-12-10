@@ -12,6 +12,7 @@ import datetime as dt
 import json
 import math
 import os
+import plistlib
 import re
 import shutil
 import socket
@@ -173,6 +174,46 @@ def volume_uuid(path: str) -> str | None:
         if "Volume UUID" in line:
             return line.split(":", 1)[-1].strip() or None
     return None
+
+
+def disk_io(path: str) -> dict[str, Any]:
+    """Read physical-device counters; never substitute another disk on failure."""
+    if not os.path.ismount(path):
+        return {"available": False, "reason": "not_mounted"}
+    try:
+        info = plistlib.loads(run(["/usr/sbin/diskutil", "info", "-plist", path]).encode())
+        stores = info.get("APFSPhysicalStores")
+        if stores:
+            if len(stores) != 1:
+                return {"available": False, "reason": "multiple_physical_stores"}
+            physical = stores[0].get("APFSPhysicalStore", "")
+        else:
+            physical = info.get("ParentWholeDisk", "")
+        if not re.fullmatch(r"disk\d+(?:s\d+)*", physical):
+            return {"available": False, "reason": "unknown_physical_store"}
+        drivers = plistlib.loads(run(["/usr/sbin/ioreg", "-a", "-r", "-c", "IOBlockStorageDriver", "-l", "-w", "0"], timeout=3.0).encode())
+
+        def contains_device(node: Any) -> bool:
+            if isinstance(node, dict):
+                return node.get("BSD Name") == physical or any(contains_device(v) for v in node.values())
+            if isinstance(node, list):
+                return any(contains_device(v) for v in node)
+            return False
+
+        matches = [driver for driver in drivers if contains_device(driver)]
+        if len(matches) != 1:
+            return {"available": False, "reason": "driver_not_unique"}
+        stats = matches[0].get("Statistics", {})
+        counters = {}
+        for direction in ("Read", "Write"):
+            for kind in ("Bytes", "Operations", "Errors"):
+                value = stats.get(f"{kind} ({direction})")
+                if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                    return {"available": False, "reason": "counter_missing"}
+                counters[f"{direction.lower()}{kind}"] = value
+        return {"available": True, **counters}
+    except (ValueError, TypeError, AttributeError, plistlib.InvalidFileException):
+        return {"available": False, "reason": "probe_failed"}
 
 
 def disk(path: str) -> dict[str, Any]:
@@ -491,11 +532,11 @@ def format_prometheus_metrics(
 ) -> str:
     lines: list[str] = []
 
-    def emit_family(name: str, help_text: str, samples: list[tuple[dict[str, str], float]]) -> None:
+    def emit_family(name: str, help_text: str, samples: list[tuple[dict[str, str], float]], metric_type: str = "gauge") -> None:
         if not samples:
             return
         lines.append(f"# HELP {name} {help_text}")
-        lines.append(f"# TYPE {name} gauge")
+        lines.append(f"# TYPE {name} {metric_type}")
         for labels, val in samples:
             lines.append(f"{name}{_prom_labels(labels)} {_format_prom_value(val)}")
 
@@ -569,6 +610,17 @@ def format_prometheus_metrics(
                 disk_bytes_samples.append(({"mount": mount_name, "type": label}, val))
     emit_family("m204_disk_bytes", "Disk capacity and usage in bytes.", disk_bytes_samples)
     emit_family("m204_disk_mounted", "Whether a monitored disk is mounted (1=mounted, 0=unmounted).", disk_mounted_samples)
+
+    io = snapshot.get("avalonDiskIo")
+    if isinstance(io, dict):
+        emit_family("m204_avalon_disk_io_available", "Whether Avalon physical disk counters were collected.", [({}, 1.0 if io.get("available") else 0.0)])
+        for kind, name in (("Bytes", "bytes"), ("Operations", "operations"), ("Errors", "errors")):
+            samples = []
+            for direction in ("read", "write"):
+                value = _finite_number(io.get(f"{direction}{kind}"))
+                if value is not None and io.get("available"):
+                    samples.append(({"direction": direction}, value))
+            emit_family(f"m204_avalon_disk_{name}_total", f"Avalon physical disk {name} since device attachment.", samples, "counter")
 
     service_items = snapshot.get("services") if isinstance(snapshot.get("services"), dict) else {}
     service_samples: list[tuple[dict[str, str], float]] = []
@@ -784,9 +836,13 @@ class Sampler:
             fresh["power"] = self.cached["power"]
         if now - self.last_storage >= 60 or not self.cached.get("disks"):
             fresh["disks"] = {"internal": disk("/"), "avalon": disk(AVALON_PATH)}
+            fresh["avalonDiskIo"] = disk_io(AVALON_PATH)
+            if not fresh["avalonDiskIo"].get("available"):
+                print(f"avalon disk io unavailable: {fresh['avalonDiskIo'].get('reason', 'unknown')}", file=sys.stderr, flush=True)
             self.last_storage = now
         else:
             fresh["disks"] = self.cached["disks"]
+            fresh["avalonDiskIo"] = self.cached.get("avalonDiskIo", {})
         if now - self.last_services >= 30 or not self.cached.get("services"):
             fresh["services"] = services()
             fresh["openWrtProbe"] = openwrt_probe_status()

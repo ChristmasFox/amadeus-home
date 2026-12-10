@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import plistlib
 import sqlite3
 import tempfile
 import threading
@@ -31,6 +32,30 @@ SPEC2.loader.exec_module(machostagent)
 
 
 class MacHostAgentContractTest(unittest.TestCase):
+    def test_avalon_io_resolves_apfs_physical_store_and_fails_closed(self):
+        info = {"APFSPhysicalStores": [{"APFSPhysicalStore": "disk6s2"}], "ParentWholeDisk": "disk7"}
+        stats = {f"{kind} ({direction})": value for direction in ("Read", "Write") for kind, value in (("Bytes", 123), ("Operations", 4), ("Errors", 0))}
+        drivers = [{"Statistics": stats, "children": [{"BSD Name": "disk0s2"}]}, {"Statistics": stats, "children": [{"BSD Name": "disk6s2"}]}]
+        with patch.object(machostagent.os.path, "ismount", return_value=True), patch.object(machostagent, "run", side_effect=[plistlib.dumps(info).decode(), plistlib.dumps(drivers).decode()]):
+            sample = machostagent.disk_io("/Volumes/Avalon")
+        self.assertEqual(sample["readBytes"], 123)
+        output = machostagent.format_prometheus_metrics({"avalonDiskIo": sample})
+        self.assertIn('# TYPE m204_avalon_disk_bytes_total counter', output)
+        self.assertIn('m204_avalon_disk_bytes_total{direction="write"} 123', output)
+        info["APFSPhysicalStores"].append({"APFSPhysicalStore": "disk8s2"})
+        with patch.object(machostagent.os.path, "ismount", return_value=True), patch.object(machostagent, "run", return_value=plistlib.dumps(info).decode()):
+            unavailable = machostagent.disk_io("/Volumes/Avalon")
+        self.assertEqual(unavailable["reason"], "multiple_physical_stores")
+        self.assertNotIn("m204_avalon_disk_bytes_total", machostagent.format_prometheus_metrics({"avalonDiskIo": unavailable}))
+        with patch.object(machostagent.os.path, "ismount", return_value=False), patch.object(machostagent, "run") as run:
+            self.assertFalse(machostagent.disk_io("/Volumes/Avalon")["available"])
+            run.assert_not_called()
+        info["APFSPhysicalStores"] = [{"APFSPhysicalStore": "disk9s2"}]
+        with patch.object(machostagent.os.path, "ismount", return_value=True), patch.object(machostagent, "run", side_effect=[plistlib.dumps(info).decode(), plistlib.dumps(drivers).decode()]):
+            self.assertFalse(machostagent.disk_io("/Volumes/Avalon")["available"])
+        with patch.object(machostagent.os.path, "ismount", return_value=True), patch.object(machostagent, "run", return_value=""):
+            self.assertFalse(machostagent.disk_io("/Volumes/Avalon")["available"])
+
     def test_sampler_keeps_probe_status_current_with_service_cache(self):
         sampler = machostagent.Sampler.__new__(machostagent.Sampler)
         sampler.cached_lock = threading.Lock()
