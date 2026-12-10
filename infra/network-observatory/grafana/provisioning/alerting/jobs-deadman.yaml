@@ -64,8 +64,8 @@ groups:
         execErrState: Error
         for: 5m
         annotations:
-          summary: "Full HomeLab backup has not succeeded in over 8 days"
-          description: "Dead-man alert triggered: time() - amadeus_job_last_success_timestamp_seconds{job=\"full-homelab-backup\"} > 691200 or no success metric reported."
+          summary: "Lab service configuration and database backup has not succeeded in over 8 days"
+          description: "The scheduled Lab service backup is stale or has not reported. Avalon media, Mac state, and VPS state are not covered."
         labels:
           severity: critical
           component: jobs
