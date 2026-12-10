@@ -5,6 +5,26 @@ modules:
     http:
       preferred_ip_protocol: ip4
       valid_status_codes: []
+  immich_public_ping:
+    prober: http
+    timeout: 8s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['"res"\s*:\s*"pong"']
+  emby_public_info:
+    prober: http
+    timeout: 8s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['"Version"\s*:']
+  vps_derp_public:
+    prober: http
+    timeout: 8s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [204]
   tcp_connect:
     prober: tcp
     timeout: 5s

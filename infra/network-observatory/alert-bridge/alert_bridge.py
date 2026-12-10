@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import hmac
 from http import HTTPStatus
@@ -17,12 +18,15 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 
 MAX_BODY_BYTES = 256 * 1024
 MAX_DEDUPE_KEYS = 1024
 OUTBOX_HTTP_TIMEOUT_SECONDS = 5
+DEFAULT_REPEAT_SECONDS = 4 * 60 * 60
+REPEAT_SECONDS_BY_ALERT = {"M204AvalonDiskLow": 720 * 60 * 60}
 
 _BEARER_PATTERN = re.compile(
     r"(?i)\b(bearer)(\s*[:=]\s*|\s+)([A-Za-z0-9._~+/=-]+)"
@@ -108,6 +112,9 @@ ALERT_DISPLAY_NAMES = {
     "OwnerOutboxStuck": "告警消息发送队列积压",
     "M204ServiceDown": "M204 服务不可用",
     "VPSServiceDown": "VPS 服务不可用",
+    "VPSRealityProbeFailed": "VPS Reality 连接探测失败",
+    "VPSRealityProbeStale": "VPS Reality 探针停止更新",
+    "VPSSubscriptionProbeFailed": "VPS 订阅业务探测失败",
     "BackupJobStale": "定时备份任务超时未成功",
     "ScheduledJobFailed": "定时任务执行失败",
     "BlackboxProbeFailed": "服务与线路拨测异常",
@@ -293,6 +300,7 @@ class BridgeConfig:
         outbox_token_file: str | None = None,
         outbox_dir: str | None = None,
         max_dedupe_keys: int = MAX_DEDUPE_KEYS,
+        reminder_state_dir: str | None = None,
     ) -> None:
         self.bind = bind
         self.port = port
@@ -301,6 +309,7 @@ class BridgeConfig:
         self.outbox_token_file = outbox_token_file.strip() if outbox_token_file else None
         self.outbox_dir = outbox_dir.strip() if outbox_dir else None
         self.max_dedupe_keys = max_dedupe_keys
+        self.reminder_state_dir = reminder_state_dir
 
     @classmethod
     def from_env(cls) -> "BridgeConfig":
@@ -311,6 +320,7 @@ class BridgeConfig:
             outbox_url=os.environ.get("ALERT_BRIDGE_OUTBOX_URL"),
             outbox_token_file=os.environ.get("ALERT_BRIDGE_OUTBOX_TOKEN_FILE"),
             outbox_dir=os.environ.get("ALERT_BRIDGE_OUTBOX_DIR"),
+            reminder_state_dir=os.environ.get("ALERT_BRIDGE_REMINDER_STATE_DIR"),
         )
 
 
@@ -421,6 +431,128 @@ def outbox_metrics(directory: str | None) -> str:
     return "\n".join(lines) + "\n"
 
 
+class ReminderStore:
+    """Persist each incident and serialize the webhook and reminder worker."""
+
+    def __init__(self, directory: str, outbox_dir: str) -> None:
+        self.directory = Path(directory)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.directory.is_symlink() or self.directory.stat().st_mode & 0o077:
+            raise ValueError("reminder state directory must be private")
+        self.outbox_dir = Path(outbox_dir)
+        self.lock = threading.RLock()
+        self._process_lock = (self.directory / ".lock").open("a")
+        try:
+            fcntl.flock(self._process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self._process_lock.close()
+            raise RuntimeError("reminder state is already owned by another bridge")
+
+    def close(self) -> None:
+        self._process_lock.close()
+
+    def _path(self, incident_id: str) -> Path:
+        if not re.fullmatch(r"[0-9a-f]{40}", incident_id):
+            raise ValueError("invalid incident identifier")
+        return self.directory / f"{incident_id}.json"
+
+    def _read(self, incident_id: str) -> dict | None:
+        try:
+            fd = os.open(self._path(incident_id), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as handle:
+                data = handle.read(MAX_BODY_BYTES + 1)
+        except FileNotFoundError:
+            return None
+        if len(data) > MAX_BODY_BYTES:
+            raise ValueError("reminder state is too large")
+        value = json.loads(data)
+        if (not isinstance(value, dict) or value.get("version") != 1
+                or value.get("status") not in ("firing", "resolved")):
+            raise ValueError("invalid reminder state")
+        return value
+
+    def _write(self, incident_id: str, state: dict) -> None:
+        fd, name = tempfile.mkstemp(prefix=".reminder-", suffix=".tmp", dir=self.directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                os.fchmod(handle.fileno(), 0o600)
+                json.dump(state, handle, ensure_ascii=False, separators=(",", ":"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(name, self._path(incident_id))
+            directory_fd = os.open(self.directory, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        finally:
+            Path(name).unlink(missing_ok=True)
+
+    def observe(self, incident_id: str, status: str, event: dict, alertname: str, now: float) -> bool:
+        """Save state and return false for a delayed firing after resolution."""
+        state = self._read(incident_id)
+        if status == "resolved":
+            self._write(incident_id, {"version": 1, "status": "resolved"})
+            return True
+        if status != "firing":
+            return True
+        if state is not None:
+            return state.get("status") != "resolved"
+        interval = REPEAT_SECONDS_BY_ALERT.get(alertname, DEFAULT_REPEAT_SECONDS)
+        self._write(incident_id, {
+            "version": 1, "status": "firing", "event": event,
+            "interval": interval, "next_due": int(now) + interval,
+            "last_key": event["idempotencyKey"],
+        })
+        return True
+
+    def due(self, dispatch, now: float, logger: logging.Logger | None = None) -> None:
+        with self.lock:
+            for path in sorted(self.directory.glob("[0-9a-f]" * 40 + ".json")):
+                try:
+                    self._due_one(path.stem, dispatch, now)
+                except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError):
+                    if logger is None:
+                        raise
+                    logger.exception("reminder processing failed for %s", path.stem)
+
+    def _due_one(self, incident_id: str, dispatch, now: float) -> None:
+        state = self._read(incident_id)
+        if not state or state.get("status") != "firing":
+            return
+        due = state["next_due"]
+        interval = state["interval"]
+        if not isinstance(due, int) or not isinstance(interval, int) or interval <= 0:
+            raise ValueError("invalid reminder schedule")
+        if now < due:
+            return
+        last_key = state["last_key"]
+        if not re.fullmatch(r"[0-9a-f]{40}", last_key):
+            raise ValueError("invalid reminder outbox key")
+        # No new reminder while the preceding event is pending or unconfirmed.
+        if ((self.outbox_dir / f"{last_key}.pending.json").exists()
+                or (self.outbox_dir / f"{last_key}.gateway-owned.pending.json").exists()
+                or not (self.outbox_dir / f"{last_key}.sent.json").is_file()):
+            if not state.get("waiting_delivery"):
+                state["waiting_delivery"] = True
+                self._write(incident_id, state)
+            return
+        if state.pop("waiting_delivery", False):
+            state["next_due"] = int(now) + interval
+            self._write(incident_id, state)
+            return
+        event = dict(state["event"])
+        event_key = f"grafana-reminder:{incident_id}:{due}"
+        event["eventKey"] = event_key
+        event["idempotencyKey"] = compute_idempotency_key(event_key)
+        event["summary"] = _clean("【持续故障提醒】" + event["summary"], 16000)
+        event["occurredAt"] = datetime.fromtimestamp(now, timezone.utc).isoformat().replace("+00:00", "Z")
+        dispatch(event)
+        state["next_due"] = int(now) + interval
+        state["last_key"] = event["idempotencyKey"]
+        self._write(incident_id, state)
+
+
 class AlertBridgeServer(ThreadingHTTPServer):
     """ThreadingHTTPServer carrying bridge configuration and dedupe state."""
 
@@ -431,7 +563,37 @@ class AlertBridgeServer(ThreadingHTTPServer):
         self.config = config
         self.dedupe = BoundedDedupeCache(max_size=config.max_dedupe_keys)
         self.logger = logger or logging.getLogger("alert_bridge")
+        self.reminders = None
+        self._reminder_stop = threading.Event()
+        self._reminder_thread = None
         super().__init__((config.bind, config.port), AlertBridgeHandler)
+        if config.reminder_state_dir:
+            if not config.outbox_dir or config.outbox_url:
+                self.server_close()
+                raise ValueError("reminders require the directory outbox")
+            try:
+                self.reminders = ReminderStore(config.reminder_state_dir, config.outbox_dir)
+            except BaseException:
+                super().server_close()
+                raise
+            self._reminder_thread = threading.Thread(target=self._reminder_loop, daemon=True)
+            self._reminder_thread.start()
+
+    def _reminder_loop(self) -> None:
+        while not self._reminder_stop.wait(30):
+            try:
+                self.reminders.due(self.dispatch_event, time.time(), self.logger)
+            except Exception:
+                self.logger.exception("reminder worker failed")
+
+    def server_close(self) -> None:
+        self._reminder_stop.set()
+        if self._reminder_thread:
+            self._reminder_thread.join(timeout=5)
+        if self.reminders and (not self._reminder_thread or not self._reminder_thread.is_alive()):
+            self.reminders.close()
+            self.reminders = None
+        super().server_close()
 
     def dispatch_event(self, event: dict) -> bool:
         """Deliver event to configured backend; return True if newly accepted."""
@@ -459,6 +621,29 @@ class AlertBridgeServer(ThreadingHTTPServer):
         )
         self.dedupe.add(key)
         return True
+
+    def process_alert(self, alert: dict, event: dict, top_status: str) -> bool:
+        if not self.reminders:
+            return self.dispatch_event(event)
+        fingerprint = _clean(str(alert.get("fingerprint") or ""), 128)
+        starts_at = _clean(str(alert.get("startsAt") or ""), 64)
+        status = str(alert.get("status") or top_status).strip().lower()
+        if not fingerprint or not starts_at or status not in ("firing", "resolved"):
+            self.logger.warning("alert lacks stable identity; periodic reminders unavailable")
+            return self.dispatch_event(event)
+        incident_id = compute_idempotency_key(build_event_key(fingerprint, "firing", starts_at))
+        labels = alert.get("labels") if isinstance(alert.get("labels"), dict) else {}
+        alertname = _clean(redact_secrets(str(labels.get("alertname") or "unknown")), 180)
+        with self.reminders.lock:
+            state = self.reminders._read(incident_id)
+            if status == "firing" and state and state.get("status") == "resolved":
+                return False
+            if status == "resolved":
+                self.reminders.observe(incident_id, status, event, alertname, time.time())
+            accepted = self.dispatch_event(event)
+            if status == "firing":
+                self.reminders.observe(incident_id, status, event, alertname, time.time())
+            return accepted
 
 
 class AlertBridgeHandler(BaseHTTPRequestHandler):
@@ -550,10 +735,10 @@ class AlertBridgeHandler(BaseHTTPRequestHandler):
 
         accepted = 0
         deduplicated = 0
-        for event in events:
+        for alert, event in zip(payload["alerts"], events):
             try:
-                was_accepted = self.server.dispatch_event(event)
-            except (OutboxDeliveryError, SecretUnavailableError) as exc:
+                was_accepted = self.server.process_alert(alert, event, payload["status"])
+            except (OutboxDeliveryError, SecretUnavailableError, OSError, ValueError) as exc:
                 self.server.logger.error("outbox dispatch failed: %s", exc)
                 self._send_json(HTTPStatus.BAD_GATEWAY, {"error": "outbox_delivery_failed"})
                 return

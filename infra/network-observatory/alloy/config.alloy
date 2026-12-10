@@ -321,6 +321,21 @@ prometheus.exporter.blackbox "probes" {
         address = "collector:8443",
         module  = "tcp_connect",
       },
+      {
+        name    = "immich_public",
+        address = "https://immich.nyannyan.top/api/server/ping",
+        module  = "immich_public_ping",
+      },
+      {
+        name    = "emby_public",
+        address = "https://emby.nyannyan.top/System/Info/Public",
+        module  = "emby_public_info",
+      },
+      {
+        name    = "vps_derp_public",
+        address = "https://sub.nyannyan.top/generate_204",
+        module  = "vps_derp_public",
+      },
     ],
     encoding.from_json(coalesce(sys.env("ANO_BLACKBOX_TARGETS_JSON"), "[]")),
   )

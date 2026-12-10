@@ -5,12 +5,14 @@ from pathlib import Path
 import subprocess
 import sys
 
-rules_path = Path(__file__).resolve().parents[1] / 'grafana/provisioning/alerting/availability.yaml'
+alerting = Path(__file__).resolve().parents[1] / 'grafana/provisioning/alerting'
 bridge_path = Path(__file__).resolve().parents[1] / 'alert-bridge/alert_bridge.py'
 ruby = 'require "yaml"; require "json"; puts JSON.generate(YAML.load_file(ARGV[0]))'
-config = json.loads(subprocess.run(['ruby', '-e', ruby, str(rules_path)], check=True, capture_output=True, text=True).stdout)
-selected = {'m204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-stale', 'owner-outbox-stuck'}
-rules = [r for g in config['groups'] for r in g['rules'] if r['uid'] in selected]
+configs = [json.loads(subprocess.run(['ruby', '-e', ruby, str(alerting / name)], check=True, capture_output=True, text=True).stdout)
+           for name in ('availability.yaml', 'vps-reality.yaml', 'blackbox-alerts.yaml')]
+selected = {'m204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-stale', 'owner-outbox-stuck',
+            'vps-reality-probe-failed', 'vps-reality-probe-stale', 'vps-subscription-probe-failed', 'ano-blackbox-probe-failed'}
+rules = [r for config in configs for g in config['groups'] for r in g['rules'] if r['uid'] in selected]
 assert len(rules) == len(selected)
 for rule in rules:
     rule['for'] = '0s'  # Accelerate the test; production timing remains unverified.
@@ -82,12 +84,13 @@ def wait_http(address,proc):
     raise RuntimeError('startup timeout')
 def write(ssh,probe,stale,backlog):
     timestamp=int(time.time()) - (240 if stale else 0)
-    body=('m204_service_up{job="m204",service="ssh"} '+str(ssh)+'\n'+'m204_openwrt_probe_unavailable{job="m204"} '+str(probe)+'\n'+'m204_snapshot_timestamp_seconds{job="m204"} '+str(timestamp)+'\n'+'ano_owner_outbox_oldest_pending_seconds{job="alert-bridge"} '+str(backlog)+'\n').encode()
+    reality_timestamp=int(time.time()) - (601 if stale else 0)
+    body=('m204_service_up{job="m204",service="ssh"} '+str(ssh)+'\n'+'m204_openwrt_probe_unavailable{job="m204"} '+str(probe)+'\n'+'m204_snapshot_timestamp_seconds{job="m204"} '+str(timestamp)+'\n'+'ano_owner_outbox_oldest_pending_seconds{job="alert-bridge"} '+str(backlog)+'\n'+'m204_vps_reality_probe_success{job="vps-reality"} '+str(ssh)+'\n'+'m204_vps_subscription_probe_success{job="vps-reality"} '+str(ssh)+'\n'+'m204_vps_reality_probe_timestamp_seconds{job="vps-reality"} '+str(reality_timestamp)+'\n'+'probe_success{job="integrations/blackbox/emby_public"} '+str(ssh)+'\n').encode()
     opener.open(urllib.request.Request(url(vmport)+'/api/v1/import/prometheus',data=body,method='POST'),timeout=5).read()
     opener.open(url(vmport)+'/internal/force_flush',timeout=5).read()
 def received(status):
     return {a.get('labels',{}).get('alertname') for event in Receiver.events for a in event.get('alerts',[]) if a.get('status')==status}
-expected={'M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck'}
+expected={'M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck','VPSRealityProbeFailed','VPSRealityProbeStale','VPSSubscriptionProbeFailed','BlackboxProbeFailed'}
 def await_events(status,deadline):
     while time.monotonic()<deadline:
         actual=received(status)
@@ -101,13 +104,13 @@ try:
     wait_http(url(grafport)+'/api/health',graf)
     await_events('firing',time.monotonic()+120)
     firing=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
-    assert len(firing)==4 and all(event['severity']=='error' for event in firing), firing
-    print('PASS four candidate rules: firing webhooks reached bridge outbox',flush=True)
+    assert len(firing)==8 and sum(event['severity']=='error' for event in firing)==5 and sum(event['severity']=='warning' for event in firing)==3, firing
+    print('PASS eight candidate rules: firing webhooks reached bridge outbox',flush=True)
     write(1,0,False,0)
     await_events('resolved',time.monotonic()+55)
     all_events=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
-    assert len(all_events)==8 and sum(event['severity']=='success' for event in all_events)==4, all_events
-    print('PASS four candidate rules: recovery webhooks reached bridge outbox',flush=True)
+    assert len(all_events)==16 and sum(event['severity']=='success' for event in all_events)==8, all_events
+    print('PASS eight candidate rules: recovery webhooks reached bridge outbox',flush=True)
 finally:
     for proc in (graf,vm):
         if proc is None: continue

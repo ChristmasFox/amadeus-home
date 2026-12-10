@@ -1,0 +1,174 @@
+import json
+import logging
+from pathlib import Path
+import socket
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import alert_bridge as bridge
+from test_alert_bridge import SAMPLE_WEBHOOK_PAYLOAD
+
+
+class ReminderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.outbox = Path(self.temp.name) / 'outbox'
+        self.outbox.mkdir()
+        self.state = Path(self.temp.name) / 'state'
+        self.store = bridge.ReminderStore(str(self.state), str(self.outbox))
+        self.event = bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)[0]
+        self.incident = self.event['idempotencyKey']
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def observe(self, alertname='VPSServiceDown'):
+        self.store.observe(self.incident, 'firing', self.event, alertname, 100)
+
+    def mark_sent(self, key):
+        pending = self.outbox / f'{key}.pending.json'
+        sent = self.outbox / f'{key}.sent.json'
+        if pending.exists():
+            pending.rename(sent)
+        else:
+            sent.write_text('{}')
+
+    def dispatch(self, event):
+        return bridge.deliver_to_dir(event, str(self.outbox))
+
+    def test_repeats_after_interval_and_waits_for_previous_delivery(self):
+        self.observe()
+        interval = bridge.DEFAULT_REPEAT_SECONDS
+        self.mark_sent(self.incident)
+        self.store.due(self.dispatch, 100 + interval - 1)
+        self.assertEqual(list(self.outbox.glob('*.pending.json')), [])
+        self.store.due(self.dispatch, 100 + interval)
+        pending = list(self.outbox.glob('*.pending.json'))
+        self.assertEqual(len(pending), 1)
+        reminder = json.loads(pending[0].read_text())
+        self.assertIn('持续故障提醒', reminder['summary'])
+        self.assertNotEqual(reminder['idempotencyKey'], self.incident)
+        self.store.due(self.dispatch, 100 + interval * 4)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+        self.mark_sent(reminder['idempotencyKey'])
+        self.store.due(self.dispatch, 100 + interval * 4)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 0)
+        self.store.due(self.dispatch, 100 + interval * 5)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+
+    def test_initial_late_delivery_does_not_trigger_immediate_repeat(self):
+        self.observe()
+        interval = bridge.DEFAULT_REPEAT_SECONDS
+        self.store.due(self.dispatch, 100 + interval)
+        self.mark_sent(self.incident)
+        self.store.due(self.dispatch, 100 + interval * 2)
+        self.assertEqual(list(self.outbox.glob('*.pending.json')), [])
+        self.store.due(self.dispatch, 100 + interval * 3)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+
+    def test_late_worker_does_not_send_again_at_the_old_boundary(self):
+        self.observe()
+        self.mark_sent(self.incident)
+        interval = bridge.DEFAULT_REPEAT_SECONDS
+        late = 100 + interval * 2 - 1
+        self.store.due(self.dispatch, late)
+        pending = next(self.outbox.glob('*.pending.json'))
+        self.mark_sent(json.loads(pending.read_text())['idempotencyKey'])
+        self.store.due(self.dispatch, 100 + interval * 2)
+        self.assertEqual(list(self.outbox.glob('*.pending.json')), [])
+        self.store.due(self.dispatch, late + interval)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+
+    def test_restart_and_failed_state_write_do_not_duplicate(self):
+        self.observe()
+        self.mark_sent(self.incident)
+        with patch.object(self.store, '_write', side_effect=OSError('simulated crash')):
+            with self.assertRaises(OSError):
+                self.store.due(self.dispatch, 100 + bridge.DEFAULT_REPEAT_SECONDS)
+        self.store.close()
+        self.store = bridge.ReminderStore(str(self.state), str(self.outbox))
+        self.store.due(self.dispatch, 100 + bridge.DEFAULT_REPEAT_SECONDS)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+
+    def test_resolved_tombstone_blocks_delayed_firing(self):
+        self.observe()
+        self.store.observe(self.incident, 'resolved', self.event, 'VPSServiceDown', 200)
+        self.assertFalse(self.store.observe(self.incident, 'firing', self.event, 'VPSServiceDown', 300))
+        self.mark_sent(self.incident)
+        self.store.due(self.dispatch, 100 + 2 * bridge.DEFAULT_REPEAT_SECONDS)
+        self.assertEqual(list(self.outbox.glob('*.pending.json')), [])
+
+    def test_disk_alert_uses_existing_thirty_day_policy(self):
+        self.observe('M204AvalonDiskLow')
+        self.mark_sent(self.incident)
+        self.store.due(self.dispatch, 100 + bridge.DEFAULT_REPEAT_SECONDS)
+        self.assertEqual(list(self.outbox.glob('*.pending.json')), [])
+        self.store.due(self.dispatch, 100 + 720 * 3600)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+
+    def test_reminder_intervals_match_grafana_policy(self):
+        policy = (Path(__file__).resolve().parents[1] / 'grafana/provisioning/alerting/policies.yaml').read_text()
+        self.assertIn(f'repeat_interval: {bridge.DEFAULT_REPEAT_SECONDS // 3600}h', policy)
+        self.assertIn(f'repeat_interval: {bridge.REPEAT_SECONDS_BY_ALERT["M204AvalonDiskLow"] // 3600}h', policy)
+
+    def test_only_one_bridge_owns_reminder_state(self):
+        with self.assertRaises(RuntimeError):
+            bridge.ReminderStore(str(self.state), str(self.outbox))
+
+    def test_one_corrupt_incident_does_not_block_other_reminders(self):
+        self.observe()
+        self.mark_sent(self.incident)
+        (self.state / ('0' * 40 + '.json')).write_text('{invalid')
+        logger = logging.getLogger('reminder-test')
+        with self.assertLogs(logger, level='ERROR'):
+            self.store.due(self.dispatch, 100 + bridge.DEFAULT_REPEAT_SECONDS, logger)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+
+    def test_gateway_custody_blocks_another_reminder(self):
+        self.observe()
+        self.mark_sent(self.incident)
+        (self.outbox / f'{self.incident}.gateway-owned.pending.json').write_text('{}')
+        self.store.due(self.dispatch, 100 + bridge.DEFAULT_REPEAT_SECONDS)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+
+
+class WebhookReminderTests(unittest.TestCase):
+    def test_webhook_retries_restart_recovery_and_new_incident(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = Path(tmp) / 'outbox'
+            state = Path(tmp) / 'state'
+            cfg = bridge.BridgeConfig(bind=socket.gethostbyname('localhost'), port=0, outbox_dir=str(outbox),
+                                      reminder_state_dir=str(state))
+            server = bridge.AlertBridgeServer(cfg)
+            payload = json.loads(json.dumps(SAMPLE_WEBHOOK_PAYLOAD))
+            alert = payload['alerts'][0]
+            alert['labels']['alertname'] = 'VPSServiceDown'
+            event = bridge.build_outbox_events(payload)[0]
+            try:
+                with patch.object(bridge.time, 'time', return_value=100):
+                    self.assertTrue(server.process_alert(alert, event, 'firing'))
+                    self.assertFalse(server.process_alert(alert, event, 'firing'))
+                (outbox / (event['idempotencyKey'] + '.pending.json')).rename(
+                    outbox / (event['idempotencyKey'] + '.sent.json'))
+                server.reminders.due(server.dispatch_event, 100 + bridge.DEFAULT_REPEAT_SECONDS)
+                self.assertEqual(len(list(outbox.glob('*.pending.json'))), 1)
+            finally:
+                server.server_close()
+            server = bridge.AlertBridgeServer(cfg)
+            try:
+                resolved = json.loads(json.dumps(payload))
+                resolved['status'] = resolved['alerts'][0]['status'] = 'resolved'
+                resolved_event = bridge.build_outbox_events(resolved)[0]
+                self.assertTrue(server.process_alert(resolved['alerts'][0], resolved_event, 'resolved'))
+                self.assertFalse(server.process_alert(alert, event, 'firing'))
+                alert['startsAt'] = '2026-12-09T04:00:00Z'
+                new_event = bridge.build_outbox_events(payload)[0]
+                self.assertTrue(server.process_alert(alert, new_event, 'firing'))
+            finally:
+                server.server_close()
+
+
+if __name__ == '__main__':
+    unittest.main()

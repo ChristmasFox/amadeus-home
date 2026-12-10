@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix="ano-availability-test-") as root:
 
         now = int(time.time())
         jobs = ["alloy", "victoriametrics", "m204", "tts", "vps", "amadeus-image", "grafana-alerting", "alert-bridge"]
-        probes = ["dns_public", "loki_ready", "victoriametrics_health", "openclaw_health", "ninerouter_health", "collector_tcp"]
+        probes = ["dns_public", "loki_ready", "victoriametrics_health", "openclaw_health", "ninerouter_health", "collector_tcp", "emby_public", "immich_public", "vps_derp_public"]
         def write(rows):
             data = ("\n".join(rows) + "\n").encode()
             req = urllib.request.Request(url + "/api/v1/import/prometheus", data=data, method="POST")
@@ -64,6 +64,9 @@ with tempfile.TemporaryDirectory(prefix="ano-availability-test-") as root:
         assert {(x["metric"].get("job"), x["metric"].get("signal"), x["metric"].get("service")) for x in missing} == {("integrations/blackbox/openclaw_health", "blackbox", None), ("m204", "host_snapshot", None), ("m204", "openwrt_probe", None), ("vps", "systemd", "subscription")}, missing
         write([f'probe_success{{job="integrations/blackbox/openclaw_health"}} 1 {stamp}', f'm204_snapshot_timestamp_seconds{{job="m204"}} {now} {stamp}', f'm204_openwrt_probe_unavailable{{job="m204"}} 0 {stamp}', f'vps_systemd_service_up{{job="vps",service="subscription"}} 1 {stamp}'])
         assert not query("observatory-data-missing", now)
+        for name in ("emby_public", "immich_public", "vps_derp_public"):
+            absent = query("observatory-data-missing", now + 301)
+            assert ("integrations/blackbox/" + name, "blackbox") in {(x["metric"].get("job"), x["metric"].get("signal")) for x in absent}, (name, absent)
         for uid in ("m204-snapshot-stale", "openwrt-probe-unavailable", "openwrt-outbox-stuck", "owner-outbox-stuck", "m204-service-down", "vps-service-down"):
             assert not query(uid, now), uid
 

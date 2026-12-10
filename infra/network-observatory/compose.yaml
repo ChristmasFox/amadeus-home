@@ -156,6 +156,7 @@ services:
       ALERT_BRIDGE_BIND: "0.0.0.0"
       ALERT_BRIDGE_PORT: "8090"
       ALERT_BRIDGE_TOKEN_FILE: /run/secrets/alert_bridge_token
+      ALERT_BRIDGE_REMINDER_STATE_DIR: ${ALERT_BRIDGE_REMINDER_STATE_DIR:-}
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
     secrets:

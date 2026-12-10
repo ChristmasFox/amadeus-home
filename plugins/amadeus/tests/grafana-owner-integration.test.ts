@@ -28,6 +28,80 @@ finally:
     thread.join()
 `;
 
+const bridgeWithReminders = `
+import json, socket, sys, threading, urllib.request
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from alert_bridge import AlertBridgeServer, BridgeConfig
+host = socket.gethostbyname('localhost')
+server = AlertBridgeServer(BridgeConfig(bind=host, port=0, token_file=sys.argv[3], outbox_dir=sys.argv[2], reminder_state_dir=sys.argv[4]))
+thread = threading.Thread(target=server.serve_forever, daemon=True)
+thread.start()
+try:
+    if sys.argv[5] == 'reminder':
+        states = list(Path(sys.argv[4]).glob('[0-9a-f]' * 40 + '.json'))
+        assert len(states) == 1
+        due = json.loads(states[0].read_text())['next_due']
+        server.reminders.due(server.dispatch_event, due)
+        print('{}')
+    else:
+        url = 'http://' + host + ':' + str(server.server_port) + '/webhook/grafana'
+        request = urllib.request.Request(url, data=sys.stdin.buffer.read(), headers={'Content-Type': 'application/json', 'Authorization': 'Bearer test-token'}, method='POST')
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5) as response:
+            print(response.read().decode())
+finally:
+    server.shutdown()
+    server.server_close()
+    thread.join()
+`;
+
+test('persistent reminders pass through the real owner consumer and stop on recovery', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'grafana-reminder-owner-'));
+  const outbox = join(directory, 'outbox');
+  const state = join(directory, 'state');
+  const token = join(directory, 'token');
+  const target = join(directory, 'target');
+  try {
+    await writeFile(token, 'test-token');
+    await writeFile(target, 'whatsapp:+15550100000');
+    const alert = { status: 'firing', fingerprint: 'reminder-integration', startsAt: '2026-12-08T04:00:00Z',
+      labels: { alertname: 'VPSServiceDown', service: 'test', severity: 'critical' },
+      annotations: { summary: 'synthetic sustained fault' } };
+    const payload = { status: 'firing', alerts: [alert] };
+    const callBridge = (action: 'post' | 'reminder'): unknown => {
+      const result = spawnSync('python3', ['-c', bridgeWithReminders, bridgeDirectory, outbox, token, state, action], {
+        input: JSON.stringify(payload), encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const delivered: string[] = [];
+    const api = {
+      runtime: { gateway: { request: async (method: string, params: Record<string, unknown>) => {
+        if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'test', linked: true, running: true, connected: true }] } };
+        delivered.push(String(params.message));
+        return {};
+      } } },
+      logger: { warn() {} },
+    } as unknown as OpenClawPluginApi;
+    const notifier = new OwnerNotifier(api, { ownerTargetFile: target, ownerWhatsappAccountId: 'test', notificationOutboxDir: outbox } as never);
+    assert.deepEqual(callBridge('post'), { accepted: 1, deduplicated: 0 });
+    assert.equal(await notifier.drain(), 1);
+    assert.deepEqual(callBridge('post'), { accepted: 0, deduplicated: 1 });
+    callBridge('reminder');
+    assert.equal(await notifier.drain(), 1);
+    assert.match(delivered[1] ?? '', /持续故障提醒/u);
+    payload.status = 'resolved';
+    alert.status = 'resolved';
+    assert.deepEqual(callBridge('post'), { accepted: 1, deduplicated: 0 });
+    assert.equal(await notifier.drain(), 1);
+    assert.match(delivered[2] ?? '', /已恢复/u);
+    assert.equal(delivered.length, 3);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('webhook reaches the owner consumer after channel recovery and sends a recovery event once', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'grafana-owner-integration-'));
   const outbox = join(directory, 'outbox');
