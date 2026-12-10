@@ -1,0 +1,127 @@
+"""Evaluate candidate Grafana rules with disposable isolated Grafana and VictoriaMetrics."""
+import base64
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+rules_path = Path(__file__).resolve().parents[1] / 'grafana/provisioning/alerting/availability.yaml'
+bridge_path = Path(__file__).resolve().parents[1] / 'alert-bridge/alert_bridge.py'
+ruby = 'require "yaml"; require "json"; puts JSON.generate(YAML.load_file(ARGV[0]))'
+config = json.loads(subprocess.run(['ruby', '-e', ruby, str(rules_path)], check=True, capture_output=True, text=True).stdout)
+selected = {'m204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-stale', 'owner-outbox-stuck'}
+rules = [r for g in config['groups'] for r in g['rules'] if r['uid'] in selected]
+assert len(rules) == len(selected)
+for rule in rules:
+    rule['for'] = '0s'  # Accelerate the test; production timing remains unverified.
+
+remote = r'''
+import os, subprocess, sys, tempfile
+with tempfile.TemporaryDirectory(prefix='ano-rule-test-') as root:
+    for d in ('bin','conf','public','data/plugins-bundled'):
+        os.makedirs(root+'/'+d, exist_ok=True)
+    copies=[('grafana-1:/usr/share/grafana/bin/grafana','bin/grafana'),('grafana-1:/usr/share/grafana/conf/defaults.ini','conf/defaults.ini'),('grafana-1:/usr/share/grafana/public/emails','public/emails'),('grafana-1:/usr/share/grafana/public/views','public/views'),('grafana-1:/usr/share/grafana/data/plugins-bundled/prometheus','data/plugins-bundled/prometheus'),('victoriametrics-1:/victoria-metrics-prod','bin/vm')]
+    for source,destination in copies:
+        subprocess.run(['docker','cp','amadeus-network-observatory-'+source,root+'/'+destination],check=True,stdout=subprocess.DEVNULL)
+    for binary in ('grafana','vm'): os.chmod(root+'/bin/'+binary,0o700)
+    result=subprocess.run(['unshare','-n','python3','-c',sys.stdin.read(),root])
+    sys.exit(result.returncode)
+'''
+inner = r'''
+import base64,json,os,secrets,socket,subprocess,sys,threading,time,urllib.error,urllib.request
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+root=sys.argv[1]
+rules=json.loads(base64.b64decode('RULES_BASE64'))
+open(root+'/alert_bridge.py','wb').write(base64.b64decode('BRIDGE_BASE64'))
+sys.path.insert(0,root)
+from alert_bridge import AlertBridgeServer, BridgeConfig
+subprocess.run(['ip','link','set','lo','up'],check=True,stdout=subprocess.DEVNULL)
+host=socket.gethostbyname('localhost')
+def port():
+    with socket.socket() as sock:
+        sock.bind((host,0)); return sock.getsockname()[1]
+vmport,grafport=port(),port()
+token=secrets.token_hex(16)
+open(root+'/token','w').write(token)
+bridge=AlertBridgeServer(BridgeConfig(bind=host,port=0,token_file=root+'/token',outbox_dir=root+'/outbox'))
+threading.Thread(target=bridge.serve_forever,daemon=True).start()
+class Receiver(BaseHTTPRequestHandler):
+    events=[]
+    def log_message(self,*args): pass
+    def do_POST(self):
+        body=self.rfile.read(int(self.headers['Content-Length']))
+        address='http://'+host+':'+str(bridge.server_address[1])+'/webhook/grafana'
+        req=urllib.request.Request(address,data=body,headers={'Content-Type':'application/json','Authorization':'Bearer '+token},method='POST')
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=5) as response:
+                result=json.load(response)
+            if result['accepted']+result['deduplicated'] != len(json.loads(body)['alerts']): raise ValueError('bridge did not accept alerts')
+        except Exception:
+            self.send_response(502); self.end_headers(); return
+        Receiver.events.append(json.loads(body))
+        self.send_response(200); self.end_headers()
+receiver=ThreadingHTTPServer((host,0),Receiver)
+threading.Thread(target=receiver.serve_forever,daemon=True).start()
+provision=root+'/conf/provisioning'
+for d in ('alerting','datasources','dashboards','plugins','notifiers','access-control'): os.makedirs(provision+'/'+d)
+url=lambda p: 'http://'+host+':'+str(p)
+open(provision+'/datasources/synthetic.yaml','w').write(json.dumps({'apiVersion':1,'datasources':[{'name':'synthetic','uid':'ano-vm','type':'prometheus','access':'proxy','url':url(vmport),'jsonData':{'httpMethod':'POST','timeInterval':'10s'}}]}))
+open(provision+'/alerting/rules.yaml','w').write(json.dumps({'apiVersion':1,'groups':[{'orgId':1,'name':'candidate-test','folder':'Synthetic','interval':'10s','rules':rules}]}))
+open(provision+'/alerting/contacts.yaml','w').write(json.dumps({'apiVersion':1,'contactPoints':[{'orgId':1,'name':'receiver','receivers':[{'uid':'webhook','type':'webhook','settings':{'url':url(receiver.server_port)+'/alerts'}}]}],'policies':[{'orgId':1,'receiver':'receiver','group_by':['alertname'],'group_wait':'1s','group_interval':'2s','repeat_interval':'1h'}]}))
+env={'PATH':'/usr/bin:/bin','HOME':root,'GF_PATHS_DATA':root+'/data','GF_PATHS_LOGS':root+'/logs','GF_PATHS_PLUGINS':root+'/plugins','GF_PATHS_PROVISIONING':provision,'GF_SERVER_HTTP_ADDR':host,'GF_SERVER_HTTP_PORT':str(grafport),'GF_SECURITY_ADMIN_PASSWORD':secrets.token_hex(16),'GF_UNIFIED_ALERTING_MIN_INTERVAL':'10s','GF_ANALYTICS_REPORTING_ENABLED':'false','GF_ANALYTICS_CHECK_FOR_UPDATES':'false','GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES':'false','GF_PLUGINS_PREINSTALL_DISABLED':'true','GF_NEWS_NEWS_FEED_ENABLED':'false','GOMEMLIMIT':'192MiB'}
+log=open(root+'/grafana.log','w+')
+vm=subprocess.Popen([root+'/bin/vm','-storageDataPath='+root+'/vmdata','-httpListenAddr='+host+':'+str(vmport),'-search.latencyOffset=0s','-memory.allowedBytes=67108864'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+graf=None
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def wait_http(address,proc):
+    for _ in range(300):
+        try: opener.open(address,timeout=.5).read(); return
+        except (OSError,urllib.error.HTTPError):
+            if proc.poll() is not None: raise RuntimeError('process exited')
+            time.sleep(.1)
+    raise RuntimeError('startup timeout')
+def write(ssh,probe,stale,backlog):
+    timestamp=int(time.time()) - (240 if stale else 0)
+    body=('m204_service_up{job="m204",service="ssh"} '+str(ssh)+'\n'+'m204_openwrt_probe_unavailable{job="m204"} '+str(probe)+'\n'+'m204_snapshot_timestamp_seconds{job="m204"} '+str(timestamp)+'\n'+'ano_owner_outbox_oldest_pending_seconds{job="alert-bridge"} '+str(backlog)+'\n').encode()
+    opener.open(urllib.request.Request(url(vmport)+'/api/v1/import/prometheus',data=body,method='POST'),timeout=5).read()
+    opener.open(url(vmport)+'/internal/force_flush',timeout=5).read()
+def received(status):
+    return {a.get('labels',{}).get('alertname') for event in Receiver.events for a in event.get('alerts',[]) if a.get('status')==status}
+expected={'M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck'}
+def await_events(status,deadline):
+    while time.monotonic()<deadline:
+        actual=received(status)
+        if expected <= actual: return
+        time.sleep(.2)
+    raise RuntimeError(status+' missing; seen '+repr(received(status)))
+try:
+    wait_http(url(vmport)+'/health',vm)
+    write(0,1,True,301)
+    graf=subprocess.Popen([root+'/bin/grafana','server','--homepath',root,'--config',root+'/conf/defaults.ini'],env=env,stdout=log,stderr=log)
+    wait_http(url(grafport)+'/api/health',graf)
+    await_events('firing',time.monotonic()+120)
+    firing=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
+    assert len(firing)==4 and all(event['severity']=='error' for event in firing), firing
+    print('PASS four candidate rules: firing webhooks reached bridge outbox',flush=True)
+    write(1,0,False,0)
+    await_events('resolved',time.monotonic()+55)
+    all_events=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
+    assert len(all_events)==8 and sum(event['severity']=='success' for event in all_events)==4, all_events
+    print('PASS four candidate rules: recovery webhooks reached bridge outbox',flush=True)
+finally:
+    for proc in (graf,vm):
+        if proc is None: continue
+        proc.terminate()
+        try: proc.wait(timeout=5)
+        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+    receiver.shutdown(); receiver.server_close()
+    bridge.shutdown(); bridge.server_close()
+    log.flush(); log.seek(0)
+    if not expected <= received('resolved'):
+        print('grafana diagnostic:', '\n'.join(x for x in log.read().splitlines() if 'error' in x.lower() or 'ngalert' in x.lower())[-5000:],file=sys.stderr)
+    log.close()
+'''
+inner = inner.replace('RULES_BASE64', base64.b64encode(json.dumps(rules).encode()).decode())
+inner = inner.replace('BRIDGE_BASE64', base64.b64encode(bridge_path.read_bytes()).decode())
+result = subprocess.run(['orb','-m','nyannyan','-u','root','python3','-c',remote],input=inner,text=True)
+sys.exit(result.returncode)

@@ -120,12 +120,12 @@ function normalizeStructured(value: unknown): OwnerEvent {
 }
 
 function normalizePending(value: unknown): OwnerEvent {
-  try {
+  if (!value || typeof value !== 'object') return normalizeStructured(value);
+  const item = value as Record<string, unknown>;
+  if (item.type === 'owner_notification' || (item.presentation && typeof item.presentation === 'object')) {
     return normalizeStructured(value);
-  } catch (error) {
-    if (!value || typeof value !== 'object') throw error;
-    return { version: 1, ...legacyPresentation(value as Record<string, unknown>) };
   }
+  return { version: 1, ...legacyPresentation(item) };
 }
 
 export async function enqueueOwnerEvent(event: OwnerEvent, outboxDir: string): Promise<'queued' | 'already-pending' | 'already-sent'> {
@@ -133,8 +133,9 @@ export async function enqueueOwnerEvent(event: OwnerEvent, outboxDir: string): P
   await mkdir(outboxDir, { recursive: true, mode: 0o700 });
   const id = idFor(normalized.eventKey);
   const pending = join(outboxDir, `${id}.pending.json`);
+  const gatewayOwned = join(outboxDir, `${id}.gateway-owned.pending.json`);
   const sent = join(outboxDir, `${id}.sent.json`);
-  for (const [path, result] of [[pending, 'already-pending'], [sent, 'already-sent']] as const) {
+  for (const [path, result] of [[pending, 'already-pending'], [gatewayOwned, 'already-pending'], [sent, 'already-sent']] as const) {
     try { await readFile(path); return result; } catch { /* continue */ }
   }
   const temporary = join(outboxDir, `.${id}.${process.pid}.${Date.now()}.tmp`);
@@ -239,18 +240,47 @@ interface GatewayRuntime {
   request(method: string, params: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
 }
 
+function gatewayOwnsDelivery(error: unknown): boolean {
+  if (!(error instanceof Error) || error.name !== 'GatewayClientRequestError') return false;
+  if (!('gatewayCode' in error) || error.gatewayCode !== 'UNAVAILABLE' || !('details' in error)) return false;
+  const details = error.details;
+  return details !== null && typeof details === 'object' && 'code' in details && details.code === 'OUTBOUND_DELIVERY_QUEUED';
+}
+
+async function heldPendingNames(path: string | undefined): Promise<Set<string>> {
+  if (!path) return new Set();
+  const content = await readFile(path, 'utf8');
+  if (Buffer.byteLength(content, 'utf8') > 1_000_000) throw new Error('owner hold manifest is too large');
+  const parsed: unknown = JSON.parse(content);
+  if (!parsed || typeof parsed !== 'object' || !('version' in parsed) || parsed.version !== 1 || !('held' in parsed) || !Array.isArray(parsed.held)) {
+    throw new Error('invalid owner hold manifest');
+  }
+  const names = parsed.held;
+  if (names.length > 10_000 || names.some((name: unknown) => typeof name !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.pending\.json$/u.test(name))) {
+    throw new Error('invalid owner hold manifest entries');
+  }
+  return new Set(names);
+}
+
 export class OwnerNotifier {
   private targetPromise: Promise<string> | undefined;
+  private draining = false;
+  private lastPendingName: string | undefined;
 
   constructor(private readonly api: OpenClawPluginApi, private readonly config: AmadeusConfig) {}
 
   private async target(): Promise<string> {
-    this.targetPromise ??= readRequiredFile(this.config.ownerTargetFile, 'WhatsApp owner target');
-    const value = await this.targetPromise;
-    if (!/^whatsapp:\+?[0-9A-Za-z._:@-]+$/u.test(value) && !/^\+?[0-9][0-9 .()-]{5,31}$/u.test(value)) {
-      throw new Error('WhatsApp owner target has an invalid format');
-    }
-    return value;
+    this.targetPromise ??= (async () => {
+      const value = await readRequiredFile(this.config.ownerTargetFile, 'WhatsApp owner target');
+      if (!/^whatsapp:\+?[0-9A-Za-z._:@-]+$/u.test(value) && !/^\+?[0-9][0-9 .()-]{5,31}$/u.test(value)) {
+        throw new Error('WhatsApp owner target has an invalid format');
+      }
+      return value;
+    })().catch((error: unknown) => {
+      this.targetPromise = undefined;
+      throw error;
+    });
+    return this.targetPromise;
   }
 
   private async send(event: OwnerEvent): Promise<unknown> {
@@ -283,9 +313,15 @@ export class OwnerNotifier {
     const parts = notificationParts(normalizeStructured(event));
     let queued = 0;
     let sent = 0;
+    let gatewayOwned = false;
     for (const part of parts) {
       const id = idFor(part.eventKey);
       if (await hasFile(join(this.config.notificationOutboxDir, `${id}.sent.json`))) continue;
+      if (await hasFile(join(this.config.notificationOutboxDir, `${id}.gateway-owned.pending.json`))) {
+        queued += 1;
+        gatewayOwned = true;
+        continue;
+      }
       if (await hasFile(join(this.config.notificationOutboxDir, `${id}.pending.json`))) {
         queued += 1;
         continue;
@@ -296,38 +332,65 @@ export class OwnerNotifier {
           this.api.logger.warn(`amadeus owner sent marker failed: ${error instanceof Error ? error.message : String(error)}`);
         }
         sent += 1;
-      } catch {
+      } catch (error) {
         await enqueueOwnerEvent(part, this.config.notificationOutboxDir);
+        if (gatewayOwnsDelivery(error)) {
+          await rename(join(this.config.notificationOutboxDir, `${id}.pending.json`), join(this.config.notificationOutboxDir, `${id}.gateway-owned.pending.json`));
+          gatewayOwned = true;
+          this.api.logger.warn('amadeus owner notification handed to gateway queue; delivery remains unconfirmed');
+        }
         queued += 1;
       }
     }
     return queued > 0
-      ? { status: 'queued', detail: 'WhatsApp delivery will be retried by OpenClaw' }
+      ? { status: 'queued', detail: gatewayOwned ? 'Gateway owns delivery; delivery remains unconfirmed' : 'WhatsApp delivery will be retried by OpenClaw' }
       : { status: 'sent', ...(sent === 0 ? { detail: 'already delivered' } : {}) };
   }
 
   async drain(limit = 20): Promise<number> {
-    if (this.config.ownerNotificationDeliveryEnabled === false) return 0;
-    await mkdir(this.config.notificationOutboxDir, { recursive: true, mode: 0o700 });
-    const names = (await readdir(this.config.notificationOutboxDir)).filter((name) => name.endsWith('.pending.json')).sort().slice(0, limit);
-    let sent = 0;
-    for (const name of names) {
-      const pending = join(this.config.notificationOutboxDir, name);
+    if (this.config.ownerNotificationDeliveryEnabled === false || this.draining) return 0;
+    this.draining = true;
+    try {
+      await mkdir(this.config.notificationOutboxDir, { recursive: true, mode: 0o700 });
+      let held: Set<string>;
       try {
-        const event = normalizePending(JSON.parse(await readFile(pending, 'utf8')) as unknown);
-        const sentPath = join(this.config.notificationOutboxDir, name.replace(/\.pending\.json$/u, '.sent.json'));
-        if (await hasFile(sentPath)) {
-          await rename(pending, sentPath);
-          continue;
-        }
-        await this.send(event);
-        await rename(pending, sentPath);
-        sent += 1;
+        held = await heldPendingNames(this.config.notificationHoldFile);
       } catch (error) {
-        this.api.logger.warn(`amadeus owner notification retry failed: ${error instanceof Error ? error.message : String(error)}`);
+        this.api.logger.warn(`amadeus owner hold manifest unavailable; pending delivery stopped: ${error instanceof Error ? error.message : String(error)}`);
+        return 0;
       }
+      const pendingNames = (await readdir(this.config.notificationOutboxDir)).filter((name) => name.endsWith('.pending.json') && !name.endsWith('.gateway-owned.pending.json') && !held.has(name)).sort();
+      const lastPendingName = this.lastPendingName;
+      const next = lastPendingName === undefined ? 0 : pendingNames.findIndex((name) => name > lastPendingName);
+      const start = next < 0 ? 0 : next;
+      const names = [...pendingNames.slice(start), ...pendingNames.slice(0, start)].slice(0, limit);
+      let sent = 0;
+      for (const name of names) {
+        this.lastPendingName = name;
+        const pending = join(this.config.notificationOutboxDir, name);
+        try {
+          const event = normalizePending(JSON.parse(await readFile(pending, 'utf8')) as unknown);
+          const sentPath = join(this.config.notificationOutboxDir, name.replace(/\.pending\.json$/u, '.sent.json'));
+          if (await hasFile(sentPath)) {
+            await rename(pending, sentPath);
+            continue;
+          }
+          await this.send(event);
+          await rename(pending, sentPath);
+          sent += 1;
+        } catch (error) {
+          if (gatewayOwnsDelivery(error)) {
+            await rename(pending, pending.replace(/\.pending\.json$/u, '.gateway-owned.pending.json'));
+            this.api.logger.warn('amadeus owner notification handed to gateway queue; delivery remains unconfirmed');
+            continue;
+          }
+          this.api.logger.warn(`amadeus owner notification retry failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      return sent;
+    } finally {
+      this.draining = false;
     }
-    return sent;
   }
 }
 

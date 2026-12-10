@@ -1,0 +1,134 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: router-freshness
+    folder: "01 总览与告警"
+    interval: 1m
+    rules:
+      - uid: router-route-summary-missing
+        title: RouterRouteSummaryMissing
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: openwrt
+        annotations:
+          summary: "OpenWrt 路由采样摘要连续 5 分钟未到达 Loki，请检查采样器和日志转发"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: ano-loki
+            model:
+              expr: "absent_over_time({device=\"immortalwrt\"} |= \"route_sampler_summary\" [5m])"
+              queryType: instant
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+      - uid: router-snapshot-missing
+        title: RouterSnapshotMissing
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: openwrt
+        annotations:
+          summary: "OpenWrt 快照校验记录连续 15 分钟未到达 Loki，请检查快照、传输和日志链路"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: ano-loki
+            model:
+              expr: "absent_over_time({device=\"immortalwrt\"} |= \"snapshot_verified\" [15m])"
+              queryType: instant
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+      - uid: router-route-snapshot-stale
+        title: RouterRouteSnapshotStale
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: openwrt
+        annotations:
+          summary: "OpenWrt 路由探针最近 5 分钟内至少 3 次报告数据不新鲜，请检查 Mihomo 和采样器"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: ano-loki
+            model:
+              expr: 'sum(count_over_time({device="immortalwrt"} |= "route_sampler_summary" |~ `"snapshot_fresh"[[:space:]]*:[[:space:]]*false` [5m])) >= 3'
+              queryType: instant
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math

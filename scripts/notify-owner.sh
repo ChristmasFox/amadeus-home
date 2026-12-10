@@ -107,8 +107,9 @@ os.chmod(directory, 0o700)
 os.chown(directory, 1000, 1000)
 event_id = hashlib.sha256(event["eventKey"].encode()).hexdigest()[:40]
 pending = directory / f"{event_id}.pending.json"
+gateway_owned = directory / f"{event_id}.gateway-owned.pending.json"
 sent = directory / f"{event_id}.sent.json"
-if pending.exists() or sent.exists():
+if pending.exists() or gateway_owned.exists() or sent.exists():
     raise SystemExit(0)
 fd, temporary = tempfile.mkstemp(prefix=f".{event_id}.", suffix=".tmp", dir=directory)
 try:
@@ -179,8 +180,9 @@ directory.mkdir(parents=True, exist_ok=True)
 os.chmod(directory, 0o700)
 event_id = hashlib.sha256(event["eventKey"].encode()).hexdigest()[:40]
 pending = directory / f"{event_id}.pending.json"
+gateway_owned = directory / f"{event_id}.gateway-owned.pending.json"
 sent = directory / f"{event_id}.sent.json"
-if pending.exists() or sent.exists():
+if pending.exists() or gateway_owned.exists() or sent.exists():
     raise SystemExit(0)
 
 fd, temporary = tempfile.mkstemp(prefix=f".{event_id}.", suffix=".tmp", dir=directory)

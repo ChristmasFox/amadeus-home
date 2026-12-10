@@ -23,6 +23,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import accounting_cli
+import accounting_service
 from accounting_cli import (
     generate_stats_secret,
     render_hysteria_candidate,
@@ -1085,6 +1086,73 @@ class SubscriptionRenderingTests(unittest.TestCase):
 
 
 class PrometheusMetricsTests(unittest.TestCase):
+    def test_concurrent_service_probes_do_not_spawn_unbounded_systemctl_processes(self) -> None:
+        entered = threading.Event()
+        release = threading.Event()
+        output = []
+
+        def slow_probe(*_args: object, **_kwargs: object) -> SimpleNamespace:
+            entered.set()
+            if not release.wait(2):
+                raise AssertionError('probe was not released')
+            return SimpleNamespace(stdout='active\n' * 5, returncode=0)
+
+        with patch.object(accounting_service.subprocess, 'run', side_effect=slow_probe) as run:
+            worker = threading.Thread(target=lambda: output.append(accounting_service.read_systemd_service_states()))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(accounting_service.read_systemd_service_states(), {})
+                self.assertEqual(run.call_count, 1)
+            finally:
+                release.set()
+                worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(output), 1)
+        self.assertEqual(len(output[0]), 5)
+
+    def test_fixed_service_health_is_exported_and_probe_failure_is_visible_as_absence(self) -> None:
+        result = SimpleNamespace(stdout="active\nfailed\nactive\ninactive\nactive\n", returncode=3)
+        with patch.object(accounting_service.subprocess, "run", return_value=result) as run:
+            states = accounting_service.read_systemd_service_states()
+        self.assertEqual(states, {"caddy": 1, "xray": 0, "frps": 1, "haproxy": 0, "subscription": 1})
+        self.assertEqual(run.call_args.kwargs["timeout"], 2)
+        body = format_prometheus_metrics({}, None, states)
+        self.assertIn('vps_systemd_service_up{service="xray"} 0', body)
+        self.assertIn('vps_systemd_service_up{service="caddy"} 1', body)
+        with patch.object(accounting_service.subprocess, "run", side_effect=OSError("unavailable")):
+            self.assertEqual(accounting_service.read_systemd_service_states(), {})
+        with patch.object(accounting_service.subprocess, "run", side_effect=accounting_service.subprocess.TimeoutExpired('systemctl', 2)):
+            self.assertEqual(accounting_service.read_systemd_service_states(), {})
+        with patch.object(accounting_service.subprocess, "run", return_value=result):
+            self.assertEqual(len(accounting_service.read_systemd_service_states()), 5)
+        with patch.object(accounting_service.subprocess, "run", return_value=SimpleNamespace(stdout="active\n", returncode=0)):
+            self.assertEqual(accounting_service.read_systemd_service_states(), {})
+        self.assertNotIn("vps_systemd_service_up", format_prometheus_metrics({}, None, {}))
+
+    def test_service_probe_runs_only_after_metrics_authentication(self) -> None:
+        token_file = self.root / "metrics-token"
+        token_file.write_text("test-token\n", encoding="utf-8")
+        server = AccountingHTTPServer(("localhost", 0), self.store, metrics_token_file=token_file)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://localhost:{server.server_port}/metrics"
+            with patch.object(accounting_service, "read_systemd_service_states", return_value={"xray": 0}) as probe:
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(url, timeout=2)
+                self.assertEqual(error.exception.code, 401)
+                probe.assert_not_called()
+                request = Request(url, headers={"Authorization": "Bearer test-token"})
+                with urlopen(request, timeout=2) as response:
+                    body = response.read().decode("utf-8")
+                self.assertIn('vps_systemd_service_up{service="xray"} 0', body)
+                probe.assert_called_once_with()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

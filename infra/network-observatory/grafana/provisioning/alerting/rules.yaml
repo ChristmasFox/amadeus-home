@@ -242,7 +242,7 @@ groups:
           severity: critical
           service: observatory
         annotations:
-          summary: One or more observatory scrape targets are down
+          summary: "Observatory scrape target {{ $labels.job }} is down"
         data:
           - refId: A
             relativeTimeRange:

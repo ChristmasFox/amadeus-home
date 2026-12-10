@@ -74,7 +74,7 @@ def map_severity(raw_severity: str, status: str) -> str:
         return "success"
     normalized = raw_severity.strip().lower()
     if normalized == "critical":
-        return "critical"
+        return "error"
     if normalized in ("warning", "warn"):
         return "warning"
     return "info"
@@ -84,7 +84,7 @@ def map_significance(severity: str, status: str) -> str:
     """Map severity and status to OpenClaw owner_notification significance."""
     if status.lower() == "resolved":
         return "minor"
-    if severity == "critical":
+    if severity == "error":
         return "major"
     if severity == "warning" or status.lower() == "firing":
         return "notable"
@@ -98,6 +98,16 @@ ALERT_DISPLAY_NAMES = {
     "VpsDailyUsageWarn": "VPS 当日流量触发 40GB 预警",
     "VpsDailyUsageFuse": "VPS 当日流量触发 50GB 熔断",
     "ObservatoryTargetDown": "观测采集目标失联",
+    "ObservatoryDataMissing": "观测目标数据停止更新",
+    "M204SnapshotStale": "M204 主机采样停止更新",
+    "OpenWrtProbeUnavailable": "OpenWrt 探针停止更新",
+    "OpenWrtOutboxStuck": "OpenWrt 探针通知队列积压",
+    "RouterRouteSummaryMissing": "OpenWrt 路由采样摘要中断",
+    "RouterRouteSnapshotStale": "OpenWrt 路由探针数据不新鲜",
+    "RouterSnapshotMissing": "OpenWrt 快照记录中断",
+    "OwnerOutboxStuck": "告警消息发送队列积压",
+    "M204ServiceDown": "M204 服务不可用",
+    "VPSServiceDown": "VPS 服务不可用",
     "BackupJobStale": "定时备份任务超时未成功",
     "ScheduledJobFailed": "定时任务执行失败",
     "BlackboxProbeFailed": "服务与线路拨测异常",
@@ -110,7 +120,7 @@ STATUS_LABELS_ZH = {
 }
 
 SEVERITY_LABELS_ZH = {
-    "critical": "严重",
+    "error": "严重",
     "warning": "警告",
     "success": "恢复",
     "info": "信息",
@@ -122,7 +132,7 @@ def map_theme(severity: str, status: str) -> str:
     normalized_status = status.strip().lower()
     if normalized_status == "resolved":
         return "worldline_convergence"
-    if normalized_status == "firing" and severity in ("critical", "warning"):
+    if normalized_status == "firing" and severity in ("error", "warning"):
         return "worldline_divergence"
     return "worldline_observation"
 
@@ -329,7 +339,7 @@ def deliver_to_http(
 def deliver_to_dir(event: dict, outbox_dir: str) -> bool:
     """Atomically write `<idempotencyKey>.pending.json` into outbox_dir.
 
-    Returns True if written, False if `.pending.json` or `.sent.json` already exists.
+    Returns True if written, False if a pending, gateway-owned or sent marker exists.
     """
     target_dir = Path(outbox_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -337,8 +347,9 @@ def deliver_to_dir(event: dict, outbox_dir: str) -> bool:
     if not re.fullmatch(r"[0-9a-f]{40}", key):
         raise ValueError("invalid idempotencyKey format")
     pending_path = target_dir / f"{key}.pending.json"
+    gateway_owned_path = target_dir / f"{key}.gateway-owned.pending.json"
     sent_path = target_dir / f"{key}.sent.json"
-    if pending_path.exists() or sent_path.exists():
+    if pending_path.exists() or gateway_owned_path.exists() or sent_path.exists():
         return False
 
     payload = (
@@ -352,7 +363,7 @@ def deliver_to_dir(event: dict, outbox_dir: str) -> bool:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        if pending_path.exists() or sent_path.exists():
+        if pending_path.exists() or gateway_owned_path.exists() or sent_path.exists():
             tmp_path.unlink(missing_ok=True)
             return False
         os.replace(tmp_path, pending_path)
@@ -367,8 +378,20 @@ def outbox_metrics(directory: str | None) -> str:
         return 'ano_alert_outbox_enabled 0\n'
     counts = {"pending": 0, "sent": 0}
     oldest_pending = None
+    owner_counts = {"pending": 0, "sent": 0}
+    owner_oldest_pending = None
     with os.scandir(directory) as entries:
         for entry in entries:
+            owner_state = next((state for state in owner_counts if entry.name.endswith(f".{state}.json")), None)
+            if owner_state:
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        owner_counts[owner_state] += 1
+                        if owner_state == "pending":
+                            modified = entry.stat(follow_symlinks=False).st_mtime
+                            owner_oldest_pending = modified if owner_oldest_pending is None else min(modified, owner_oldest_pending)
+                except FileNotFoundError:
+                    continue
             match = re.fullmatch(r"[0-9a-f]{40}\.(pending|sent)\.json", entry.name)
             if not match or not entry.is_file(follow_symlinks=False):
                 continue
@@ -390,6 +413,10 @@ def outbox_metrics(directory: str | None) -> str:
         *(f'ano_alert_outbox_files{{state="{state}"}} {count}' for state, count in counts.items()),
         '# TYPE ano_alert_outbox_oldest_pending_seconds gauge',
         f'ano_alert_outbox_oldest_pending_seconds {max(0, int(datetime.now(timezone.utc).timestamp() - oldest_pending)) if oldest_pending is not None else 0}',
+        '# TYPE ano_owner_outbox_files gauge',
+        *(f'ano_owner_outbox_files{{state="{state}"}} {count}' for state, count in owner_counts.items()),
+        '# TYPE ano_owner_outbox_oldest_pending_seconds gauge',
+        f'ano_owner_outbox_oldest_pending_seconds {max(0, int(datetime.now(timezone.utc).timestamp() - owner_oldest_pending)) if owner_oldest_pending is not None else 0}',
     ]
     return "\n".join(lines) + "\n"
 

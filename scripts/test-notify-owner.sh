@@ -54,6 +54,17 @@ bash "$ROOT_DIR/scripts/notify-owner.sh" \
 after="$(find "$fixture" -maxdepth 1 -type f -name '*.pending.json' | wc -l | tr -d ' ')"
 [[ "$before" == 1 && "$after" == 1 ]]
 
+gateway_owned="$fixture/$event_id.gateway-owned.pending.json"
+mv "$pending" "$gateway_owned"
+bash "$ROOT_DIR/scripts/notify-owner.sh" \
+  --outbox-dir "$fixture" \
+  --event-key "$event_key" \
+  --source amadeus-release \
+  --headline 'Amadeus test' \
+  --summary 'structured deployment notification test'
+test -f "$gateway_owned"
+test ! -e "$pending"
+
 grep -Fq -- 'for owner_outbox in "$CHECKPOINT_DIR/owner-smoke" "$OPENCLAW_DATA_DIR/notifications"' "$ROOT_DIR/scripts/deploy-openclaw.sh"
 grep -Fq -- 'Owner deployment notification remained pending after 30 seconds.' "$ROOT_DIR/scripts/deploy-openclaw.sh"
 

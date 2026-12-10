@@ -54,6 +54,35 @@ FUSE_VALID_STATES = (
 )
 DEFAULT_FUSE_WARN_BYTES = 40_000_000_000
 DEFAULT_FUSE_CAP_BYTES = 50_000_000_000
+MONITORED_SYSTEMD_SERVICES = {
+    "caddy": "caddy.service",
+    "xray": "xray.service",
+    "frps": "frps.service",
+    "haproxy": "haproxy.service",
+    "subscription": "amadeus-gateway-subscription.service",
+}
+_systemd_probe_lock = threading.Lock()
+
+
+def read_systemd_service_states() -> dict[str, int]:
+    if not _systemd_probe_lock.acquire(blocking=False):
+        return {}
+    try:
+        try:
+            result = subprocess.run(
+                ["/usr/bin/systemctl", "is-active", *MONITORED_SYSTEMD_SERVICES.values()],
+                capture_output=True, text=True, timeout=2, check=False,
+                env={"LANG": "C", "PATH": "/usr/bin:/bin"},
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+    finally:
+        _systemd_probe_lock.release()
+    states = result.stdout.splitlines()
+    known = {"active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance", "unknown"}
+    if result.returncode not in (0, 3, 4) or len(states) != len(MONITORED_SYSTEMD_SERVICES) or any(state not in known for state in states):
+        return {}
+    return {name: int(state == "active") for name, state in zip(MONITORED_SYSTEMD_SERVICES, states)}
 
 
 def _escape_prom_label(value: str) -> str:
@@ -98,9 +127,17 @@ def _append_metric_family(
 def format_prometheus_metrics(
     accounting_snapshot: Mapping[str, object],
     fuse_snapshot: Mapping[str, object] | None = None,
+    service_states: Mapping[str, int] | None = None,
 ) -> str:
     """Render sanitized accounting and traffic-fuse snapshots in Prometheus text format."""
     lines: list[str] = []
+
+    if service_states is not None:
+        _append_metric_family(
+            lines, "vps_systemd_service_up", "Fixed VPS systemd service active state.", "gauge",
+            [({"service": name}, service_states[name]) for name in MONITORED_SYSTEMD_SERVICES
+             if name in service_states and service_states[name] in (0, 1)],
+        )
 
     provider_samples: list[tuple[dict[str, str], int | float]] = []
     cycle_used_samples: list[tuple[dict[str, str], int | float]] = []
@@ -1023,7 +1060,7 @@ class AccountingRequestHandler(BaseHTTPRequestHandler):
                     fuse_snapshot = parsed
             except (OSError, ValueError, TypeError):
                 fuse_snapshot = None
-        body = format_prometheus_metrics(accounting_snapshot, fuse_snapshot).encode("utf-8")
+        body = format_prometheus_metrics(accounting_snapshot, fuse_snapshot, read_systemd_service_states()).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", PROMETHEUS_CONTENT_TYPE)
         self.send_header("Cache-Control", "no-store")

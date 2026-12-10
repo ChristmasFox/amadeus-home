@@ -17,6 +17,7 @@ import shutil
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -291,6 +292,35 @@ def openwrt_probe_status() -> dict[str, Any]:
         return {"status": "unavailable"}
 
 
+def openwrt_probe_outbox_status(outbox: Path | None = None) -> dict[str, int | float]:
+    root = outbox or (Path.home() / ".local/state/amadeus/utm-openwrt-probe/outbox")
+    try:
+        created = []
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".json") or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    fd = os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW)
+                    with os.fdopen(fd, "rb") as handle:
+                        payload = handle.read(65537)
+                    if len(payload) > 65536:
+                        raise ValueError("event is too large")
+                    event = json.loads(payload)
+                    observed = parse_timestamp(event["createdAt"])
+                    epoch = observed.timestamp()
+                    if observed.tzinfo is None or not math.isfinite(epoch) or epoch <= 0 or epoch > time.time() + 60:
+                        raise ValueError("invalid event timestamp")
+                    created.append(epoch)
+                except FileNotFoundError:
+                    continue
+                except (ValueError, TypeError, KeyError, OverflowError, AttributeError):
+                    created.append(1)
+    except OSError:
+        return {}
+    return {"pending": len(created), "oldestTimestamp": min(created, default=0)}
+
+
 def current_status(*, include_power: bool = True, include_disks: bool = True, include_services: bool = True) -> dict[str, Any]:
     load = parse_load(sysctl("vm.loadavg"))
     cores = int(number(sysctl("hw.logicalcpu") or "0") or 0)
@@ -468,6 +498,26 @@ def format_prometheus_metrics(
         lines.append(f"# TYPE {name} gauge")
         for labels, val in samples:
             lines.append(f"{name}{_prom_labels(labels)} {_format_prom_value(val)}")
+
+    try:
+        observed_at = parse_timestamp(str(snapshot["observedAt"])).timestamp()
+        if math.isfinite(observed_at):
+            emit_family("m204_snapshot_timestamp_seconds", "Time of the host sampler snapshot.", [({}, observed_at)])
+    except (KeyError, ValueError, TypeError, OverflowError):
+        pass
+
+    probe = snapshot.get("openWrtProbe")
+    if isinstance(probe, dict) and probe.get("status") in ("active", "incident", "unavailable", "paused"):
+        emit_family("m204_openwrt_probe_unavailable", "OpenWrt probe state is missing or stale.", [({}, float(probe["status"] == "unavailable"))])
+        emit_family("m204_openwrt_probe_paused", "OpenWrt probe is intentionally paused.", [({}, float(probe["status"] == "paused"))])
+
+    probe_outbox = snapshot.get("openWrtProbeOutbox")
+    if isinstance(probe_outbox, dict):
+        pending = _finite_number(probe_outbox.get("pending"))
+        oldest = _finite_number(probe_outbox.get("oldestTimestamp"))
+        if pending is not None and oldest is not None:
+            emit_family("m204_openwrt_outbox_pending", "Notifications waiting in the OpenWrt probe outbox.", [({}, pending)])
+            emit_family("m204_openwrt_outbox_oldest_timestamp_seconds", "Oldest OpenWrt probe notification timestamp, or zero when empty.", [({}, oldest)])
 
     cpu = snapshot.get("cpu") if isinstance(snapshot.get("cpu"), dict) else {}
     cpu_pct = _finite_number(cpu.get("utilizationPercent"))
@@ -697,14 +747,30 @@ def evaluate_anomalies(connection: sqlite3.Connection, snapshot: dict[str, Any],
 
 class Sampler:
     def __init__(self, path: str = DB_PATH) -> None:
+        self.db_path = path
         self.connection = db_connect(path)
         init_db(self.connection)
         self.stop_event = threading.Event()
+        self.cached_lock = threading.Lock()
         self.last_power = 0.0
         self.last_services = 0.0
         self.last_storage = 0.0
         self.last_rollup = 0.0
         self.cached = current_status()
+        self.last_sample_epoch = time.time()
+        self.last_error: str | None = None
+        self.worker: threading.Thread | None = None
+
+    def snapshot(self) -> tuple[dict[str, Any], float]:
+        with self.cached_lock:
+            return self.cached, self.last_sample_epoch
+
+    def health_state(self) -> tuple[bool, float, str | None]:
+        with self.cached_lock:
+            last_epoch = self.last_sample_epoch
+            last_error = self.last_error
+        sampler_alive = self.worker.is_alive() if self.worker is not None else False
+        return sampler_alive, round(max(0.0, time.time() - last_epoch), 3), last_error
 
     def collect(self) -> dict[str, Any]:
         now = time.monotonic()
@@ -723,30 +789,48 @@ class Sampler:
             fresh["disks"] = self.cached["disks"]
         if now - self.last_services >= 30 or not self.cached.get("services"):
             fresh["services"] = services()
+            fresh["openWrtProbe"] = openwrt_probe_status()
+            fresh["openWrtProbeOutbox"] = openwrt_probe_outbox_status()
             self.last_services = now
         else:
             fresh["services"] = self.cached["services"]
-        self.cached = fresh
+            fresh["openWrtProbe"] = self.cached.get("openWrtProbe", {})
+            fresh["openWrtProbeOutbox"] = self.cached.get("openWrtProbeOutbox", {})
+        with self.cached_lock:
+            self.cached = fresh
         return fresh
 
     def run(self) -> None:
         while not self.stop_event.is_set():
-            observed = self.collect()
-            epoch = time.time()
-            insert_snapshot(self.connection, observed, epoch)
-            evaluate_anomalies(self.connection, observed, epoch)
-            rollup(self.connection, "minute_rollups", epoch - 120, epoch, 60)
-            if epoch - self.last_rollup >= 60:
-                rollup(self.connection, "hourly_rollups", epoch - 7200, epoch, 3600)
-                rollup(self.connection, "daily_rollups", epoch - 2 * 86400, epoch, 86400)
-                self.last_rollup = epoch
-            cutoff = epoch - RETENTION_RAW_DAYS * 86400
-            minute_cutoff = epoch - RETENTION_MINUTE_DAYS * 86400
-            self.connection.execute("DELETE FROM host_samples WHERE observed_epoch < ?", (cutoff,))
-            self.connection.execute("DELETE FROM storage_samples WHERE observed_epoch < ?", (cutoff,))
-            self.connection.execute("DELETE FROM service_samples WHERE observed_epoch < ?", (cutoff,))
-            self.connection.execute("DELETE FROM minute_rollups WHERE bucket_start < ?", (timestamp(dt.datetime.fromtimestamp(minute_cutoff, dt.timezone.utc)),))
-            self.connection.commit()
+            try:
+                observed = self.collect()
+                epoch = time.time()
+                insert_snapshot(self.connection, observed, epoch)
+                evaluate_anomalies(self.connection, observed, epoch)
+                rollup(self.connection, "minute_rollups", epoch - 120, epoch, 60)
+                if epoch - self.last_rollup >= 60:
+                    rollup(self.connection, "hourly_rollups", epoch - 7200, epoch, 3600)
+                    rollup(self.connection, "daily_rollups", epoch - 2 * 86400, epoch, 86400)
+                    self.last_rollup = epoch
+                cutoff = epoch - RETENTION_RAW_DAYS * 86400
+                minute_cutoff = epoch - RETENTION_MINUTE_DAYS * 86400
+                self.connection.execute("DELETE FROM host_samples WHERE observed_epoch < ?", (cutoff,))
+                self.connection.execute("DELETE FROM storage_samples WHERE observed_epoch < ?", (cutoff,))
+                self.connection.execute("DELETE FROM service_samples WHERE observed_epoch < ?", (cutoff,))
+                self.connection.execute("DELETE FROM minute_rollups WHERE bucket_start < ?", (timestamp(dt.datetime.fromtimestamp(minute_cutoff, dt.timezone.utc)),))
+                self.connection.commit()
+                with self.cached_lock:
+                    self.last_sample_epoch = epoch
+                    self.last_error = None
+            except Exception as exc:
+                try:
+                    self.connection.rollback()
+                except Exception:
+                    pass
+                error_text = f"{type(exc).__name__}: {exc}"
+                with self.cached_lock:
+                    self.last_error = error_text
+                print(f"machostagent sampler error: {error_text}", file=sys.stderr, flush=True)
             self.stop_event.wait(SAMPLE_SECONDS)
 
 
@@ -777,12 +861,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def db(self) -> sqlite3.Connection:
+    def db(self) -> tuple[sqlite3.Connection, bool]:
         if self.sampler is not None:
-            return self.sampler.connection
+            db_path = getattr(self.sampler, "db_path", None)
+            if db_path:
+                return db_connect(db_path), True
+            return self.sampler.connection, False
         connection = db_connect()
         init_db(connection)
-        return connection
+        return connection, True
 
     def do_GET(self) -> None:  # noqa: N802
         if not self.authorized():
@@ -790,33 +877,63 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
-        connection = self.db()
-        if parsed.path == "/health":
-            self.send_json(200, {"status": "ok", "host": HOST_NAME, "mode": "read-only", "database": DB_PATH})
-        elif parsed.path == "/metrics":
-            snapshot = self.sampler.cached if self.sampler is not None else current_status()
-            self.send_prometheus(format_prometheus_metrics(snapshot, active_anomaly_counts(connection)))
-        elif parsed.path == "/v1/status":
-            start, end = day_window()
-            if query.get("from") and query.get("to"):
-                start = float(query["from"][0]); end = float(query["to"][0])
-            value = public_snapshot(current_status())
-            value["history"] = public_history(summary(connection, start, end))
-            value["anomalies"] = value["history"]["anomalies"]
-            self.send_json(200, value)
-        elif parsed.path == "/v1/history":
-            start, end = day_window()
-            if query.get("from") and query.get("to"):
-                start = float(query["from"][0]); end = float(query["to"][0])
-            self.send_json(200, {"status": "ok", "host": HOST_NAME, "summary": public_history(summary(connection, start, end))})
-        elif parsed.path == "/v1/anomalies":
-            start, end = day_window()
-            self.send_json(200, {"status": "ok", "items": public_anomalies(anomalies(connection, start, end))})
-        elif parsed.path == "/v1/processes":
-            rows = process_rows()
-            self.send_json(200, {"status": "ok", "host": HOST_NAME, "topCpu": sorted(rows, key=lambda row: row["cpuPercent"], reverse=True)[:10], "topMemory": sorted(rows, key=lambda row: row["memoryPercent"], reverse=True)[:10]})
-        else:
-            self.send_json(404, {"status": "not_found"})
+        connection, should_close = self.db()
+        try:
+            if parsed.path == "/health":
+                sampler = self.sampler
+                if sampler is not None and hasattr(sampler, "health_state"):
+                    sampler_alive, last_sample_age, last_error = sampler.health_state()
+                else:
+                    worker = getattr(sampler, "worker", None) if sampler is not None else None
+                    sampler_alive = worker.is_alive() if worker is not None else False
+                    last_sample_age = None
+                    last_error = getattr(sampler, "last_error", None) if sampler is not None else None
+                self.send_json(
+                    200,
+                    {
+                        "status": "ok",
+                        "host": HOST_NAME,
+                        "mode": "read-only",
+                        "database": DB_PATH,
+                        "samplerAlive": sampler_alive,
+                        "lastSampleAgeSeconds": last_sample_age,
+                        "lastError": last_error,
+                    },
+                )
+            elif parsed.path == "/metrics":
+                if self.sampler is not None and hasattr(self.sampler, "snapshot"):
+                    snapshot, last_sample_epoch = self.sampler.snapshot()
+                    if time.time() - last_sample_epoch > SAMPLE_SECONDS * 6:
+                        snapshot = current_status()
+                elif self.sampler is not None:
+                    snapshot = self.sampler.cached
+                else:
+                    snapshot = current_status()
+                self.send_prometheus(format_prometheus_metrics(snapshot, active_anomaly_counts(connection)))
+            elif parsed.path == "/v1/status":
+                start, end = day_window()
+                if query.get("from") and query.get("to"):
+                    start = float(query["from"][0]); end = float(query["to"][0])
+                value = public_snapshot(current_status())
+                value["history"] = public_history(summary(connection, start, end))
+                value["anomalies"] = value["history"]["anomalies"]
+                self.send_json(200, value)
+            elif parsed.path == "/v1/history":
+                start, end = day_window()
+                if query.get("from") and query.get("to"):
+                    start = float(query["from"][0]); end = float(query["to"][0])
+                self.send_json(200, {"status": "ok", "host": HOST_NAME, "summary": public_history(summary(connection, start, end))})
+            elif parsed.path == "/v1/anomalies":
+                start, end = day_window()
+                self.send_json(200, {"status": "ok", "items": public_anomalies(anomalies(connection, start, end))})
+            elif parsed.path == "/v1/processes":
+                rows = process_rows()
+                self.send_json(200, {"status": "ok", "host": HOST_NAME, "topCpu": sorted(rows, key=lambda row: row["cpuPercent"], reverse=True)[:10], "topMemory": sorted(rows, key=lambda row: row["memoryPercent"], reverse=True)[:10]})
+            else:
+                self.send_json(404, {"status": "not_found"})
+        finally:
+            if should_close:
+                connection.close()
 
 
 def public_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -887,6 +1004,7 @@ def main() -> None:
     sampler = Sampler(DB_PATH)
     Handler.sampler = sampler
     worker = threading.Thread(target=sampler.run, name="machostagent-sampler", daemon=True)
+    sampler.worker = worker
     worker.start()
     try:
         ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

@@ -171,7 +171,7 @@ class BuildOutboxEventsTests(unittest.TestCase):
             ],
         )
 
-        # Critical firing alert -> severity=critical, significance=major; no service omits 服务 fact
+        # Critical firing alert retains its meaning in the owner notification contract.
         critical_payload = {
             "status": "firing",
             "alerts": [
@@ -186,9 +186,10 @@ class BuildOutboxEventsTests(unittest.TestCase):
             ],
         }
         crit_event = alert_bridge.build_outbox_events(critical_payload)[0]
-        self.assertEqual(crit_event["severity"], "critical")
+        self.assertEqual(crit_event["severity"], "error")
         self.assertEqual(crit_event["significance"], "major")
         self.assertEqual(crit_event["theme"], "worldline_divergence")
+        self.assertEqual(crit_event["facts"][2]["value"], "严重")
         self.assertEqual(crit_event["headline"], "世界线偏移 · M204 主机严重异常")
         self.assertTrue(crit_event["worldLineClosing"])
         self.assertIn("触发中", crit_event["summary"])
@@ -423,6 +424,17 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(status2, 200)
             self.assertEqual(body2, {"accepted": 0, "deduplicated": 1})
 
+            gateway_owned = outbox_dir / f"{expected_key}.gateway-owned.pending.json"
+            pending_file.rename(gateway_owned)
+            server.dedupe = alert_bridge.BoundedDedupeCache()
+            status_owned, body_owned = http_request(
+                port, "POST", "/webhook/grafana", body=payload_bytes, headers=auth
+            )
+            self.assertEqual(status_owned, 200)
+            self.assertEqual(body_owned, {"accepted": 0, "deduplicated": 1})
+            self.assertIn('ano_owner_outbox_files{state="pending"} 1', alert_bridge.outbox_metrics(str(outbox_dir)))
+            gateway_owned.rename(pending_file)
+
             # Simulate OpenClaw delivery moving .pending.json -> .sent.json, then restart
             pending_file.rename(sent_file)
             server.dedupe = alert_bridge.BoundedDedupeCache()
@@ -437,6 +449,18 @@ class AlertBridgeHttpTests(unittest.TestCase):
 
 
 class OutboxMetricsTests(unittest.TestCase):
+    def test_all_owner_pending_files_including_invalid_json_are_visible(self):
+        with tempfile.TemporaryDirectory() as folder:
+            outbox = Path(folder)
+            (outbox / ("a" * 40 + ".pending.json")).write_text('{"eventType":"utm-openwrt-probe"}')
+            invalid = outbox / ("b" * 40 + ".pending.json")
+            invalid.write_text("invalid json")
+            os.utime(invalid, (1, 1))
+            metrics = alert_bridge.outbox_metrics(folder)
+            self.assertIn('ano_owner_outbox_files{state="pending"} 2', metrics)
+            age = int(next(line.split()[-1] for line in metrics.splitlines() if line.startswith("ano_owner_outbox_oldest_pending_seconds ")))
+            self.assertGreater(age, 300)
+
     def test_only_grafana_outbox_entries_are_counted(self):
         with tempfile.TemporaryDirectory() as folder:
             outbox = Path(folder)

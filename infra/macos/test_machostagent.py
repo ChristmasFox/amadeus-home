@@ -1,13 +1,20 @@
 import ast
+import contextlib
 import datetime as dt
+import http.client
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 import importlib.util
+import io
 import json
 import pathlib
+import sqlite3
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -24,6 +31,54 @@ SPEC2.loader.exec_module(machostagent)
 
 
 class MacHostAgentContractTest(unittest.TestCase):
+    def test_sampler_keeps_probe_status_current_with_service_cache(self):
+        sampler = machostagent.Sampler.__new__(machostagent.Sampler)
+        sampler.cached_lock = threading.Lock()
+        sampler.last_power = sampler.last_services = sampler.last_storage = 0.0
+        sampler.cached = {"power": {}, "services": {}, "disks": {}, "openWrtProbe": {}}
+        fresh = {"observedAt": "2026-12-10T00:00:00Z"}
+        with patch.object(machostagent, "current_status", return_value=fresh), patch.object(machostagent, "power", return_value={"status": "ok"}), patch.object(machostagent, "disk", return_value={"mounted": True}), patch.object(machostagent, "services", return_value={"ssh": {"ok": True}}), patch.object(machostagent, "openwrt_probe_outbox_status", return_value={"pending": 0, "oldestTimestamp": 0}), patch.object(machostagent, "openwrt_probe_status", return_value={"status": "active"}) as probe:
+            first = sampler.collect()
+            second = sampler.collect()
+        self.assertEqual(first["openWrtProbe"]["status"], "active")
+        self.assertEqual(second["openWrtProbe"]["status"], "active")
+        self.assertEqual(probe.call_count, 1)
+
+    def test_probe_outbox_status_distinguishes_missing_empty_and_pending(self):
+        with tempfile.TemporaryDirectory() as root:
+            outbox = pathlib.Path(root) / "outbox"
+            self.assertEqual(machostagent.openwrt_probe_outbox_status(outbox), {})
+            outbox.mkdir()
+            self.assertEqual(machostagent.openwrt_probe_outbox_status(outbox), {"pending": 0, "oldestTimestamp": 0})
+            (outbox / "test.json").write_text("{}")
+            (outbox / "ignored.tmp").write_text("{}")
+            result = machostagent.openwrt_probe_outbox_status(outbox)
+            self.assertEqual(result["pending"], 1)
+            self.assertGreater(result["oldestTimestamp"], 0)
+            output = machostagent.format_prometheus_metrics({"openWrtProbeOutbox": result})
+            self.assertIn("m204_openwrt_outbox_pending 1\n", output)
+            self.assertIn("m204_openwrt_outbox_oldest_timestamp_seconds ", output)
+
+    def test_probe_outbox_age_does_not_reset_when_retry_rewrites_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            outbox = pathlib.Path(root)
+            event = outbox / "pending.json"
+            event.write_text(json.dumps({"createdAt": "2026-12-08T00:00:00Z", "lastAttempt": 0}))
+            before = machostagent.openwrt_probe_outbox_status(outbox)
+            event.write_text(json.dumps({"createdAt": "2026-12-08T00:00:00Z", "lastAttempt": time.time()}))
+            after = machostagent.openwrt_probe_outbox_status(outbox)
+            self.assertEqual(before["oldestTimestamp"], machostagent.parse_timestamp("2026-12-08T00:00:00Z").timestamp())
+            self.assertEqual(after, before)
+            event.write_text("invalid json")
+            self.assertEqual(machostagent.openwrt_probe_outbox_status(outbox)["oldestTimestamp"], 1)
+
+    def test_metrics_report_sampler_time_and_probe_status(self):
+        for state, stale, paused in (("active", 0, 0), ("incident", 0, 0), ("unavailable", 1, 0), ("paused", 0, 1)):
+            output = machostagent.format_prometheus_metrics({"observedAt": "2026-12-10T00:00:00Z", "openWrtProbe": {"status": state}})
+            self.assertIn("m204_snapshot_timestamp_seconds 1796860800\n", output)
+            self.assertIn(f"m204_openwrt_probe_unavailable {stale}\n", output)
+            self.assertIn(f"m204_openwrt_probe_paused {paused}\n", output)
+
     def test_only_fixed_read_only_routes_exist(self):
         tree = ast.parse(SOURCE.read_text())
         routes = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("/v1/")}
@@ -234,9 +289,12 @@ class MacHostAgentContractTest(unittest.TestCase):
             class TestHandler(machostagent.Handler):
                 sampler = StubSampler(connection)
 
+            class TestServer(ThreadingHTTPServer):
+                request_queue_size = 32
+
             old_token_file = machostagent.TOKEN_FILE
             machostagent.TOKEN_FILE = str(token_path)
-            server = ThreadingHTTPServer(("127.0.0.1", 0), TestHandler)
+            server = TestServer(("127.0.0.1", 0), TestHandler)
             port = server.server_address[1]
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -290,6 +348,171 @@ class MacHostAgentContractTest(unittest.TestCase):
             "m204_active_anomalies",
         ):
             self.assertTrue(any(metric in expr for expr in exprs), f"Missing metric {metric} in dashboard")
+
+    def test_concurrent_http_requests_do_not_share_sampler_connection(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            token_path = pathlib.Path(tmpdir) / "token"
+            token_path.write_text("secret-test-token\n", encoding="utf-8")
+            db_path = str(pathlib.Path(tmpdir) / "test.sqlite3")
+            sampler = machostagent.Sampler(db_path)
+
+            class TestHandler(machostagent.Handler):
+                pass
+
+            TestHandler.sampler = sampler
+            opened_connections = []
+            opened_lock = threading.Lock()
+            real_db_connect = machostagent.db_connect
+
+            def tracking_db_connect(path=machostagent.DB_PATH):
+                conn = real_db_connect(path)
+                with opened_lock:
+                    opened_connections.append((path, conn))
+                return conn
+
+            class TestServer(ThreadingHTTPServer):
+                request_queue_size = 32
+
+            old_token_file = machostagent.TOKEN_FILE
+            machostagent.TOKEN_FILE = str(token_path)
+            server = TestServer(("127.0.0.1", 0), TestHandler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                paths = ["/metrics", "/v1/history", "/v1/anomalies"] * 2
+                barrier = threading.Barrier(len(paths))
+
+                def fetch(path):
+                    barrier.wait(timeout=2.0)
+                    client = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                    try:
+                        client.request("GET", path, headers={"Authorization": "Bearer secret-test-token"})
+                        resp = client.getresponse()
+                        resp.read()
+                        return resp.status
+                    finally:
+                        client.close()
+
+                with mock.patch.object(machostagent, "db_connect", side_effect=tracking_db_connect):
+                    with ThreadPoolExecutor(max_workers=len(paths)) as pool:
+                        statuses = list(pool.map(fetch, paths))
+
+                self.assertEqual(statuses, [200] * len(paths))
+                self.assertEqual(len(opened_connections), len(paths))
+                for used_path, conn in opened_connections:
+                    self.assertEqual(used_path, db_path)
+                    self.assertIsNot(conn, sampler.connection)
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        conn.execute("SELECT 1")
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+                sampler.connection.close()
+                machostagent.TOKEN_FILE = old_token_file
+
+    def test_sampler_run_catches_sqlite_error_and_continues(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(pathlib.Path(tmpdir) / "test.sqlite3")
+            sampler = machostagent.Sampler(db_path)
+            real_insert_snapshot = machostagent.insert_snapshot
+            calls = 0
+            observed_error_after_first = None
+
+            def flaky_insert(conn, snapshot, epoch):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise sqlite3.OperationalError("database table is locked")
+                real_insert_snapshot(conn, snapshot, epoch)
+                sampler.stop_event.set()
+
+            real_wait = sampler.stop_event.wait
+
+            def wait_and_capture(timeout=None):
+                nonlocal observed_error_after_first
+                if calls == 1 and observed_error_after_first is None:
+                    observed_error_after_first = sampler.last_error
+                return real_wait(timeout)
+
+            stderr_buf = io.StringIO()
+            try:
+                with (
+                    mock.patch.object(machostagent, "SAMPLE_SECONDS", 0.01),
+                    mock.patch.object(machostagent, "insert_snapshot", side_effect=flaky_insert),
+                    mock.patch.object(sampler.stop_event, "wait", side_effect=wait_and_capture),
+                    contextlib.redirect_stderr(stderr_buf),
+                ):
+                    sampler.run()
+
+                self.assertEqual(calls, 2)
+                self.assertIn("database table is locked", stderr_buf.getvalue())
+                self.assertIsNotNone(observed_error_after_first)
+                self.assertIn("database table is locked", observed_error_after_first)
+                self.assertIsNone(sampler.last_error)
+            finally:
+                sampler.connection.close()
+
+    def test_health_reports_sampler_state_and_metrics_falls_back_when_stale(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            token_path = pathlib.Path(tmpdir) / "token"
+            token_path.write_text("secret-test-token\n", encoding="utf-8")
+            db_path = str(pathlib.Path(tmpdir) / "test.sqlite3")
+            sampler = machostagent.Sampler(db_path)
+            sampler.last_error = "OperationalError: database table is locked"
+            sampler.last_sample_epoch = time.time() - (machostagent.SAMPLE_SECONDS * 7)
+            sampler.worker = mock.Mock()
+            sampler.worker.is_alive.return_value = True
+
+            class TestHandler(machostagent.Handler):
+                pass
+
+            TestHandler.sampler = sampler
+            class TestServer(ThreadingHTTPServer):
+                request_queue_size = 32
+
+            old_token_file = machostagent.TOKEN_FILE
+            machostagent.TOKEN_FILE = str(token_path)
+            server = TestServer(("127.0.0.1", 0), TestHandler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                headers = {"Authorization": "Bearer secret-test-token"}
+                with urllib.request.urlopen(
+                    urllib.request.Request(f"http://127.0.0.1:{port}/health", headers=headers),
+                    timeout=5.0,
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+                    health = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(health["samplerAlive"])
+                self.assertGreaterEqual(health["lastSampleAgeSeconds"], machostagent.SAMPLE_SECONDS * 6)
+                self.assertEqual(health["lastError"], "OperationalError: database table is locked")
+
+                fresh_snapshot = {
+                    "cpu": {"utilizationPercent": 77.0},
+                    "memory": {"totalBytes": 1000, "usedBytes": 500, "swap": {}},
+                    "power": {"powerWatts": 9.5},
+                    "disks": {},
+                    "services": {},
+                }
+                with mock.patch.object(machostagent, "current_status", return_value=fresh_snapshot) as mocked_status:
+                    with urllib.request.urlopen(
+                        urllib.request.Request(f"http://127.0.0.1:{port}/metrics", headers=headers),
+                        timeout=5.0,
+                    ) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = resp.read().decode("utf-8")
+                mocked_status.assert_called_once()
+                self.assertIn("m204_cpu_utilization_ratio 0.77\n", body)
+                self.assertIn("m204_soc_power_watts 9.5\n", body)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+                sampler.connection.close()
+                machostagent.TOKEN_FILE = old_token_file
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ export interface AmadeusConfig {
   ownerWhatsappAccountId: string;
   ownerNotificationDeliveryEnabled: boolean;
   notificationOutboxDir: string;
+  notificationHoldFile?: string;
   identityDatabasePath: string;
   identityPresetsFile?: string;
   longbridgeApiBaseUrl: string;
@@ -128,6 +129,7 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   const macHostAgentTokenFile = optionalFile('macHostAgentTokenFile', 'MAC_HOST_AGENT_TOKEN_FILE');
   const imageAssetServiceTokenFile = optionalFile('imageAssetServiceTokenFile', 'AMADEUS_IMAGE_SERVICE_TOKEN_FILE');
   const vpsAccountMapFile = optionalFile('vpsAccountMapFile', 'VPS_ACCOUNT_MAP_FILE');
+  const notificationHoldFile = optionalFile('notificationHoldFile', 'OWNER_NOTIFICATION_HOLD_FILE');
   const steamApiKeyFile = optionalFile('steamApiKeyFile', 'STEAM_API_KEY_FILE');
   const steamMode = value.steamBroadcastMode ?? env('STEAM_BROADCAST_MODE') ?? 'off';
   if (steamMode !== 'off' && steamMode !== 'deliver') throw new Error('steamBroadcastMode must be off or deliver');
@@ -165,6 +167,7 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     ownerWhatsappAccountId: file('ownerWhatsappAccountId', 'OWNER_WHATSAPP_ACCOUNT_ID', 'secondary'),
     ownerNotificationDeliveryEnabled,
     notificationOutboxDir: file('notificationOutboxDir', 'OWNER_NOTIFICATION_OUTBOX_DIR', '/var/lib/openclaw/notifications'),
+    ...(notificationHoldFile ? { notificationHoldFile } : {}),
     identityDatabasePath: file('identityDatabasePath', 'IDENTITY_DATABASE_PATH', '/data/identity.sqlite'),
     ...(identityPresetsFile ? { identityPresetsFile } : {}),
     longbridgeApiBaseUrl: file('longbridgeApiBaseUrl', 'LONGBRIDGE_API_BASE_URL', 'https://openapi.longbridge.com').replace(/\/$/u, ''),

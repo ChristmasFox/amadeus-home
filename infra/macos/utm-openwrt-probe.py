@@ -22,7 +22,7 @@ UTM_APP = "/Applications/UTM.app"
 VM_ID = "20749BCD-CE6D-4A33-B26E-8C5D17E3C705"
 OPENWRT_IP = "192.168.5.2"
 PROBES = (("ssh", 22), ("luci", 80))
-NOTIFY_HELPER = HOME / "amadeus-home-codex/scripts/notify-owner.sh"
+NOTIFY_HELPER = HOME / "future-gadget-lab/amadeus-home/scripts/notify-owner.sh"
 REMOTE_MACHINE = "nyannyan"
 REMOTE_OUTBOX = "/DATA/AppData/openclaw/notifications"
 ORB = "/opt/homebrew/bin/orb"
@@ -192,6 +192,8 @@ def notification_exists_remote(key: str) -> bool:
 
 def deliver_notifications() -> None:
     if not NOTIFY_HELPER.is_file():
+        if any(OUTBOX.glob("*.json")):
+            log("owner notification retained locally: notification helper unavailable")
         return
     now = time.time()
     for path in sorted(OUTBOX.glob("*.json")):

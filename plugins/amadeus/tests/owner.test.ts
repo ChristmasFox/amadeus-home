@@ -3,6 +3,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import type { OwnerNotificationPresentation } from '@rine-kit/presentation';
 import { enqueueOwnerEvent, isTrustedOwnerContext, notificationParts, OwnerNotifier, ownerEvent, ownerEventForContext } from '../src/owner.js';
@@ -129,6 +131,53 @@ test('owner outbox is channel-free, atomic, and idempotent', async () => {
   }
 });
 
+test('hold manifest preserves existing backlog while new notifications drain and fails closed if unavailable', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'amadeus-owner-hold-'));
+  try {
+    const outbox = join(directory, 'outbox');
+    const targetFile = join(directory, 'target');
+    const holdFile = join(directory, 'hold.json');
+    await writeFile(targetFile, 'whatsapp:+15550100000');
+    const old = ownerEvent(notification({ eventKey: 'test:held' }));
+    const fresh = ownerEvent(notification({ eventKey: 'test:fresh' }));
+    await enqueueOwnerEvent(old, outbox);
+    const held = await readdir(outbox);
+    await writeFile(holdFile, JSON.stringify({ version: 1, held }));
+    await enqueueOwnerEvent(fresh, outbox);
+    const sent: Array<Record<string, unknown>> = [];
+    const warnings: string[] = [];
+    const api = {
+      runtime: { gateway: { request: async (method: string, params: Record<string, unknown>) => {
+        if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'test', linked: true, running: true, connected: true }] } };
+        sent.push(params);
+        return {};
+      } } },
+      logger: { warn: (message: string) => warnings.push(message) },
+    } as unknown as OpenClawPluginApi;
+    const config = { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'test', notificationOutboxDir: outbox, notificationHoldFile: holdFile } as never;
+    const notifier = new OwnerNotifier(api, config);
+    assert.equal(await notifier.drain(), 1);
+    assert.equal(sent[0]?.idempotencyKey, 'test:fresh');
+    assert.ok((await readdir(outbox)).includes(held[0]!));
+    await enqueueOwnerEvent(ownerEvent(notification({ eventKey: 'test:later' })), outbox);
+    await writeFile(holdFile, '{invalid');
+    const restarted = new OwnerNotifier(api, config);
+    assert.equal(await restarted.drain(), 0);
+    assert.equal(sent.length, 1);
+    assert.match(warnings.join('\n'), /hold manifest unavailable/u);
+    assert.equal((await readdir(outbox)).filter((name) => name.endsWith('.pending.json')).length, 2);
+    await writeFile(holdFile, JSON.stringify({ version: 1, held: ['../unsafe.pending.json'] }));
+    assert.equal(await restarted.drain(), 0);
+    assert.equal(sent.length, 1);
+    await writeFile(holdFile, JSON.stringify({ version: 1, held }));
+    assert.equal(await restarted.drain(), 1);
+    assert.equal(sent[1]?.idempotencyKey, 'test:later');
+    assert.ok((await readdir(outbox)).includes(held[0]!));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('legacy title/message payloads are readable only from pending files, not accepted by new enqueue writes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'amadeus-owner-legacy-'));
   try {
@@ -154,6 +203,122 @@ test('legacy title/message payloads are readable only from pending files, not ac
     assert.equal(await notifier.drain(), 1);
     assert.match(String(sent[0]?.message), /old message/u);
     assert.equal(sent[0]?.agentId, 'main');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('Grafana bridge events pass validation and drain through a temporary outbox', async () => {
+  const bridge = fileURLToPath(new URL('../../../infra/network-observatory/alert-bridge', import.meta.url));
+  const python = `import json,sys\nsys.path.insert(0,sys.argv[1])\nfrom alert_bridge import build_outbox_events\nfor severity,status in [('critical','firing'),('warning','firing'),('unknown','firing'),('critical','resolved')]:\n print(json.dumps(build_outbox_events({'status':status,'alerts':[{'status':status,'labels':{'severity':severity,'alertname':'test'},'fingerprint':'abc','startsAt':'2026-12-08T04:00:00Z','endsAt':'2026-12-08T04:10:00Z'}]})[0]))`;
+  const result = spawnSync('python3', ['-c', python, bridge], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const events = result.stdout.trim().split('\n').map((line) => ownerEvent(JSON.parse(line)));
+  assert.deepEqual(events.map((event) => event.severity), ['error', 'warning', 'info', 'success']);
+  assert.equal(events[0]?.significance, 'major');
+  assert.equal(events[0]?.theme, 'worldline_divergence');
+  const directory = await mkdtemp(join(tmpdir(), 'amadeus-grafana-outbox-'));
+  try {
+    const targetFile = join(directory, 'owner-target');
+    await writeFile(targetFile, 'whatsapp:+15550100000\n');
+    const sent: Array<Record<string, unknown>> = [];
+    const api = {
+      runtime: { gateway: { request: async (method: string, params: Record<string, unknown>) => {
+        if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'test', linked: true, running: true, connected: true }] } };
+        sent.push(params);
+        return {};
+      } } },
+      logger: { warn() {} },
+    } as unknown as OpenClawPluginApi;
+    const event = events[0]!;
+    assert.equal(await enqueueOwnerEvent(event, directory), 'queued');
+    assert.equal(await enqueueOwnerEvent(event, directory), 'already-pending');
+    const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'test', notificationOutboxDir: directory } as never);
+    assert.equal(await notifier.drain(), 1);
+    assert.equal(sent[0]?.idempotencyKey, event.eventKey);
+    assert.match(String(sent[0]?.message), /严重/u);
+    assert.equal(await enqueueOwnerEvent(event, directory), 'already-sent');
+    assert.equal(await notifier.drain(), 0);
+    assert.equal(sent.length, 1);
+    const resolved = events[3]!;
+    assert.equal(await enqueueOwnerEvent(resolved, directory), 'queued');
+    assert.equal(await notifier.drain(), 1);
+    assert.match(String(sent[1]?.message), /已恢复/u);
+    assert.equal(await enqueueOwnerEvent(resolved, directory), 'already-sent');
+    assert.equal(sent.length, 2);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('invalid structured pending event reports the validation error and stays queued', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'amadeus-owner-invalid-'));
+  try {
+    await writeFile(join(directory, 'invalid.pending.json'), JSON.stringify({ ...notification(), severity: 'critical' }));
+    const warnings: string[] = [];
+    const api = { runtime: { gateway: { request: async () => { throw new Error('must not send'); } } }, logger: { warn: (message: string) => warnings.push(message) } } as unknown as OpenClawPluginApi;
+    const notifier = new OwnerNotifier(api, { notificationOutboxDir: directory } as never);
+    assert.equal(await notifier.drain(), 0);
+    assert.match(warnings.join('\n'), /severity is invalid/u);
+    assert.deepEqual(await readdir(directory), ['invalid.pending.json']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('invalid pending events do not starve later valid notifications', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'amadeus-owner-fairness-'));
+  try {
+    const targetFile = join(directory, 'owner-target');
+    await writeFile(targetFile, 'whatsapp:+15550100000\n');
+    for (const name of ['a', 'b']) {
+      await writeFile(join(directory, `${name}.pending.json`), JSON.stringify({ ...notification(), severity: 'critical' }));
+    }
+    await writeFile(join(directory, 'z.pending.json'), JSON.stringify(notification({ eventKey: 'valid:event' })));
+    const sent: Array<Record<string, unknown>> = [];
+    const api = {
+      runtime: { gateway: { request: async (method: string, params: Record<string, unknown>) => {
+        if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'test', linked: true, running: true, connected: true }] } };
+        sent.push(params);
+        return {};
+      } } },
+      logger: { warn() {} },
+    } as unknown as OpenClawPluginApi;
+    const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'test', notificationOutboxDir: directory } as never);
+    assert.equal(await notifier.drain(2), 0);
+    assert.equal(await notifier.drain(2), 1);
+    assert.equal(sent[0]?.idempotencyKey, 'valid:event');
+    assert.deepEqual((await readdir(directory)).filter((name) => name.endsWith('.pending.json')).sort(), ['a.pending.json', 'b.pending.json']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('overlapping drains do not send the same queued event twice', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'amadeus-owner-overlap-'));
+  try {
+    const targetFile = join(directory, 'owner-target');
+    await writeFile(targetFile, 'whatsapp:+15550100000\n');
+    await writeFile(join(directory, 'one.pending.json'), JSON.stringify(notification()));
+    let release: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    let sends = 0;
+    const api = {
+      runtime: { gateway: { request: async (method: string) => {
+        if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'test', linked: true, running: true, connected: true }] } };
+        sends += 1;
+        await blocked;
+        return {};
+      } } },
+      logger: { warn() {} },
+    } as unknown as OpenClawPluginApi;
+    const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'test', notificationOutboxDir: directory } as never);
+    const first = notifier.drain();
+    const second = notifier.drain();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    release();
+    await Promise.all([first, second]);
+    assert.equal(sends, 1);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -228,4 +393,28 @@ test('pending owner notification waits for the target WhatsApp account before us
     assert.deepEqual(calls, ['channels.status', 'channels.status', 'send']);
     assert.equal((await readdir(directory)).some((name) => name.endsWith('.pending.json')), false);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('pending notification retries after the target file is repaired', async () => {
+  for (const initial of [undefined, 'invalid target\n']) {
+    const directory = await mkdtemp(join(tmpdir(), 'amadeus-owner-target-retry-'));
+    try {
+      const targetFile = join(directory, 'owner-target');
+      if (initial !== undefined) await writeFile(targetFile, initial);
+      await enqueueOwnerEvent(ownerEvent(notification()), directory);
+      let sends = 0;
+      const api = { runtime: { gateway: { request: async (method: string) => {
+        if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'test', linked: true, running: true, connected: true }] } };
+        sends += 1;
+        return {};
+      } } }, logger: { warn() {} } } as unknown as OpenClawPluginApi;
+      const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'test', notificationOutboxDir: directory } as never);
+      assert.equal(await notifier.drain(), 0);
+      await writeFile(targetFile, 'whatsapp:+15550100000\n');
+      assert.equal(await notifier.drain(), 1, `initial target: ${initial ?? 'missing'}`);
+      assert.equal(sends, 1);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
 });

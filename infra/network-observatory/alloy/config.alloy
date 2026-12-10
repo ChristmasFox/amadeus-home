@@ -306,6 +306,21 @@ prometheus.exporter.blackbox "probes" {
         address = "1.1.1.1:53",
         module  = "dns_udp",
       },
+      {
+        name    = "openclaw_health",
+        address = "http://host.docker.internal:18789/healthz",
+        module  = "http_2xx",
+      },
+      {
+        name    = "ninerouter_health",
+        address = "http://host.docker.internal:20128/api/health",
+        module  = "http_2xx",
+      },
+      {
+        name    = "collector_tcp",
+        address = "collector:8443",
+        module  = "tcp_connect",
+      },
     ],
     encoding.from_json(coalesce(sys.env("ANO_BLACKBOX_TARGETS_JSON"), "[]")),
   )

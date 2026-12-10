@@ -1,0 +1,309 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: observatory-availability
+    folder: "01 总览与告警"
+    interval: 1m
+    rules:
+      - uid: observatory-data-missing
+        title: ObservatoryDataMissing
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: observatory
+        annotations:
+          summary: "观测目标 {{ $labels.job }} 的 {{ $labels.signal }} {{ $labels.service }} 数据连续 5 分钟未更新，请检查采集器和目标配置"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: "label_replace(absent_over_time(up{job=\"alloy\"}[5m]), \"signal\", \"scrape\", \"job\", \".*\") or label_replace(absent_over_time(up{job=\"victoriametrics\"}[5m]), \"signal\", \"scrape\", \"job\", \".*\") or label_replace(absent_over_time(up{job=\"m204\"}[5m]), \"signal\", \"scrape\", \"job\", \".*\") or label_replace(absent_over_time(up{job=\"tts\"}[5m]), \"signal\", \"scrape\", \"job\", \".*\") or label_replace(absent_over_time(up{job=\"vps\"}[5m]), \"signal\", \"scrape\", \"job\", \".*\") or label_replace(absent_over_time(up{job=\"amadeus-image\"}[5m]), \"signal\", \"scrape\", \"job\", \".*\") or label_replace(absent_over_time(up{job=\"grafana-alerting\"}[5m]), \"signal\", \"scrape\", \"job\", \".*\") or label_replace(absent_over_time(up{job=\"alert-bridge\"}[5m]), \"signal\", \"scrape\", \"job\", \".*\") or label_replace(absent_over_time(probe_success{job=\"integrations/blackbox/dns_public\"}[5m]), \"signal\", \"blackbox\", \"job\", \".*\") or label_replace(absent_over_time(probe_success{job=\"integrations/blackbox/loki_ready\"}[5m]), \"signal\", \"blackbox\", \"job\", \".*\") or label_replace(absent_over_time(probe_success{job=\"integrations/blackbox/victoriametrics_health\"}[5m]), \"signal\", \"blackbox\", \"job\", \".*\") or label_replace(absent_over_time(probe_success{job=\"integrations/blackbox/openclaw_health\"}[5m]), \"signal\", \"blackbox\", \"job\", \".*\") or label_replace(absent_over_time(probe_success{job=\"integrations/blackbox/ninerouter_health\"}[5m]), \"signal\", \"blackbox\", \"job\", \".*\") or label_replace(absent_over_time(probe_success{job=\"integrations/blackbox/collector_tcp\"}[5m]), \"signal\", \"blackbox\", \"job\", \".*\") or label_replace(absent_over_time(m204_snapshot_timestamp_seconds{job=\"m204\"}[5m]), \"signal\", \"host_snapshot\", \"job\", \".*\") or label_replace(absent_over_time(m204_openwrt_probe_unavailable{job=\"m204\"}[5m]), \"signal\", \"openwrt_probe\", \"job\", \".*\") or label_replace(absent_over_time(m204_openwrt_outbox_oldest_timestamp_seconds{job=\"m204\"}[5m]), \"signal\", \"openwrt_outbox\", \"job\", \".*\") or label_replace(absent_over_time(m204_service_up{job=\"m204\",service=\"ssh\"}[5m]), \"signal\", \"ssh_service\", \"job\", \".*\") or label_replace(absent_over_time(ano_owner_outbox_oldest_pending_seconds{job=\"alert-bridge\"}[5m]), \"signal\", \"owner_outbox\", \"job\", \".*\") or label_replace(absent_over_time(vps_systemd_service_up{job=\"vps\",service=\"caddy\"}[5m]), \"signal\", \"systemd\", \"job\", \".*\") or label_replace(absent_over_time(vps_systemd_service_up{job=\"vps\",service=\"xray\"}[5m]), \"signal\", \"systemd\", \"job\", \".*\") or label_replace(absent_over_time(vps_systemd_service_up{job=\"vps\",service=\"frps\"}[5m]), \"signal\", \"systemd\", \"job\", \".*\") or label_replace(absent_over_time(vps_systemd_service_up{job=\"vps\",service=\"haproxy\"}[5m]), \"signal\", \"systemd\", \"job\", \".*\") or label_replace(absent_over_time(vps_systemd_service_up{job=\"vps\",service=\"subscription\"}[5m]), \"signal\", \"systemd\", \"job\", \".*\")"
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+      - uid: m204-snapshot-stale
+        title: M204SnapshotStale
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: observatory
+        annotations:
+          summary: "M204 主机采样时间超过 3 分钟未更新或主机时钟异常"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: "time() - m204_snapshot_timestamp_seconds{job=\"m204\"} > 180 or m204_snapshot_timestamp_seconds{job=\"m204\"} - time() > 60"
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+      - uid: openwrt-probe-unavailable
+        title: OpenWrtProbeUnavailable
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: observatory
+        annotations:
+          summary: "OpenWrt 探针状态不可用或超过 3 分钟未更新，请检查 launchd 任务"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: "m204_openwrt_probe_unavailable{job=\"m204\"} == 1"
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+      - uid: owner-outbox-stuck
+        title: OwnerOutboxStuck
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: observatory
+        annotations:
+          summary: "OpenClaw 通知队列有消息积压超过 5 分钟，检查 OpenClaw 和 WhatsApp"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: "ano_owner_outbox_oldest_pending_seconds{job=\"alert-bridge\"} > 300"
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+      - uid: m204-service-down
+        title: M204ServiceDown
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: observatory
+        annotations:
+          summary: "M204 服务 {{ $labels.service }} 不可用，请检查主机服务状态"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: "m204_service_up{job=\"m204\",service=\"ssh\"} == 0"
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+      - uid: openwrt-outbox-stuck
+        title: OpenWrtOutboxStuck
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: observatory
+        annotations:
+          summary: "OpenWrt 探针通知在本地队列积压超过 5 分钟，请检查通知助手和 Lab outbox"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: 'time() - m204_openwrt_outbox_oldest_timestamp_seconds{job="m204"} > 300 and m204_openwrt_outbox_oldest_timestamp_seconds{job="m204"} > 0'
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
+      - uid: vps-service-down
+        title: VPSServiceDown
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          component: vps
+        annotations:
+          summary: "VPS 服务 {{ $labels.service }} 未处于 active 状态，请检查对应 systemd 服务"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: 'vps_systemd_service_up{job="vps"} == 0'
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B >= 0
+              refId: C
+              type: math
