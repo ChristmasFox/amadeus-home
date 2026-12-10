@@ -19,7 +19,7 @@ thread = threading.Thread(target=server.serve_forever, daemon=True)
 thread.start()
 try:
     url = 'http://' + host + ':' + str(server.server_port) + '/webhook/grafana'
-    request = urllib.request.Request(url, data=sys.stdin.buffer.read(), headers={'Content-Type': 'application/json', 'Authorization': 'Bearer synthetic-test-token'}, method='POST')
+    request = urllib.request.Request(url, data=sys.stdin.buffer.read(), headers={'Content-Type': 'application/json', 'Authorization': 'Bearer test-token'}, method='POST')
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5) as response:
         print(response.read().decode())
 finally:
@@ -34,7 +34,7 @@ test('webhook reaches the owner consumer after channel recovery and sends a reco
   const token = join(directory, 'token');
   const target = join(directory, 'target');
   try {
-    await writeFile(token, 'synthetic-test-token');
+    await writeFile(token, 'test-token');
     await writeFile(target, 'whatsapp:+15550100000');
     const webhook = (status: 'firing' | 'resolved') => {
       const payload = {
