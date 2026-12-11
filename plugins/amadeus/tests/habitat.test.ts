@@ -80,7 +80,7 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
     requests.push({ path: req.url ?? '', authorization: req.headers.authorization, body });
     const result = req.url === '/v1/status'
       ? { status: 'available', device: body.device, state: { state: 'on', power: true, leakedPayload: 'omit' }, source: 'lan' }
-      : { status: 'accepted', device: body.device, source: 'infrared' };
+      : { status: 'accepted', device: body.device, source: body.device === 'bedroom_ac' ? 'midea_cloud' : 'infrared' };
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(result));
   });
@@ -159,7 +159,7 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   assert.equal((await call(commandName, 'voice', { device: 'living_room_light', action: 'turn_off' })).status, 'rejected');
   const params = { device: 'bedroom_ac', action: 'set_temperature', value: 26 };
   const result = await call(commandName, 'voice', params);
-  assert.deepEqual(result, { status: 'accepted', device: 'bedroom_ac', source: 'infrared' });
+  assert.deepEqual(result, { status: 'accepted', device: 'bedroom_ac', source: 'midea_cloud' });
   await call(commandName, 'voice', params);
   assert.match(String(requests[1]?.body.requestId), /^[a-f0-9]{64}$/u);
   assert.deepEqual(requests[1], requests[2]);
@@ -168,4 +168,14 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('follow-up')), [statusName, commandName]);
   assert.equal((await call(commandName, 'follow-up', { ...params, value: 27 })).status, 'accepted');
   assert.equal(requests.length, 4);
+
+  const midea = await invoke('before_prompt_build', {}, runtime('voice')) as { appendSystemContext: string };
+  assert.match(midea.appendSystemContext, /卧室美的冷锋通过美的云查询和回读/u);
+  assert.doesNotMatch(midea.appendSystemContext, /红外/u);
+  await admit('living-room-ac', '客厅空调开着吗？');
+  assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('living-room-ac')), [statusName]);
+  const infrared = await invoke('before_prompt_build', {}, runtime('living-room-ac')) as { appendSystemContext: string };
+  assert.match(infrared.appendSystemContext, /客厅空调使用红外/u);
+  assert.doesNotMatch(infrared.appendSystemContext, /美的云/u);
+
 });
