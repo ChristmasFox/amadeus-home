@@ -248,7 +248,7 @@ function generatedMime(value: unknown, path: string): string {
   const mime = text(object(row)?.mimeType);
   if (mime) return mime;
   const ext = basename(path).toLowerCase().split('.').pop();
-  return ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
+  return ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/png';
 }
 
 function parseServiceResult(value: unknown): ImageAssetResult {
@@ -416,6 +416,7 @@ export async function resolveRegisteredImageCaptionInput(config: AmadeusConfig, 
 /** Convert only a verified registry asset into OpenClaw's read-only model image input. */
 export async function resolveRegisteredImageModelInput(config: AmadeusConfig, part: AttachmentPart): Promise<CompletionImageInput> {
   const asset = await resolveRegisteredImageAsset(config, part);
+  if (asset.mimeType === 'image/gif') throw new Error('completion_image_context_unsupported');
   if (asset.bytes.length > 10 * 1024 * 1024) throw new Error('completion_image_context_too_large');
   return { type: 'image', data: asset.bytes.toString('base64'), mimeType: asset.mimeType };
 }
@@ -428,7 +429,7 @@ export async function importGeneratedCompletionAssets(
 ): Promise<readonly AttachmentPart[]> {
   if (!attachments.length || attachments.length > 4
     || attachments.some((item) => item.type !== 'image' || typeof item.path !== 'string' || !item.path.startsWith('/')
-      || !['image/png', 'image/jpeg', 'image/webp'].includes(item.mimeType ?? ''))) throw new Error('image_completion_attachments_invalid');
+      || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(item.mimeType ?? ''))) throw new Error('image_completion_attachments_invalid');
   const config = configFor(api);
   return await Promise.all(attachments.map(async (item) => {
     const asset = await importImageAsset(config, item.path!, item.mimeType!, 'generated', { runId: `image_generate:${options.taskId}` });
@@ -436,7 +437,7 @@ export async function importGeneratedCompletionAssets(
     let caption: string | undefined;
     let fallbackReason: 'timeout' | 'model_error' | 'invalid_result' | 'unsupported' | 'language_mismatch' | undefined;
     const captionStartedAt = Date.now();
-    if (options.captionEnricher) {
+    if (options.captionEnricher && base.mimeType !== 'image/gif') {
       try {
         const image = await resolveRegisteredImageCaptionInput(config, base);
         const outcome = await options.captionEnricher({

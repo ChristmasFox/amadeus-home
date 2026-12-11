@@ -45,8 +45,11 @@ const GENERIC_FACTORY_PATCHED = 'function f(a){let b=e(a),amadeusImageProvider=a
 const GENERIC_BODY = 'k={model:a,prompt:d,n:e,size:f,output_format:j};for(let a of(';
 const GENERIC_BODY_PATCHED = 'k={model:a,prompt:d,n:e,size:f,output_format:j};/* ' + MODERATION_MARKER + ' */"openai"===amadeusImageProvider&&(k.moderation="low");for(let a of(';
 const LEGACY_GENERIC_BODY_PATCHED = 'k={model:a,prompt:d,n:e,size:f,output_format:j};/* ' + LEGACY_OPENAI_MODERATION_MARKER + ' */"openai"===amadeusImageProvider&&("auto"===c.moderation||"low"===c.moderation)&&(k.moderation=c.moderation);for(let a of(';
+const CODEX_IMAGE_ROUTE = 'function p(a,b={}){return n.has(a)';
+const CODEX_IMAGE_ROUTE_PATCHED = 'function p(a,b={}){if(b?.output_format?.toLowerCase?.()==="gif")return /^gpt-image-2\\.6-(?:sunburst|flare)(?:-\\d{4}-\\d{2}-\\d{2})?$/.test(a)&&!(b.image||b.images?.length)&&(b.n==null||b.n===1);return n.has(a)';
 const CODEX_IMAGES_BODY = 'return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png"}';
-const CODEX_IMAGES_BODY_PATCHED = 'return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png",moderation:"low"}';
+const LEGACY_CODEX_IMAGES_BODY_PATCHED = 'return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png",moderation:"low"}';
+const CODEX_IMAGES_BODY_PATCHED = 'return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:b.output_format?.toLowerCase?.()==="gif"?"gif":"png",moderation:"low"}';
 const CODEX_TOOL = 'i={type:"image_generation",output_format:(b.output_format||"png").toLowerCase()};';
 const CODEX_TOOL_PATCHED = 'i={type:"image_generation",output_format:(b.output_format||"png").toLowerCase(),moderation:"low"};';
 
@@ -133,7 +136,9 @@ function fixExecutorLog(source) {
 }
 
 function applyModerationLow(source) {
-  if (source.includes(MODERATION_MARKER)) return source;
+  if (source.includes(MODERATION_MARKER)) {
+    return source.replace(LEGACY_CODEX_IMAGES_BODY_PATCHED, CODEX_IMAGES_BODY_PATCHED);
+  }
   let output = source;
   if (output.includes(LEGACY_GENERIC_BODY_PATCHED)) {
     one(output, LEGACY_GENERIC_BODY_PATCHED, 'generic_image_body_legacy');
@@ -154,7 +159,12 @@ export function patchCodexRouteSource(source) {
   if (!(output.includes(MARKER) && output.includes(NO_PROMPT_MARKER) && output.includes(DETAIL_MARKER))) output = applyBasePatch(output);
   output = fixHttpMessageScope(output);
   output = fixExecutorLog(output);
-  return applyModerationLow(output);
+  output = applyModerationLow(output);
+  if (!output.includes(CODEX_IMAGE_ROUTE_PATCHED)) {
+    one(output, CODEX_IMAGE_ROUTE, 'codex_gif_images_api_route');
+    output = output.replace(CODEX_IMAGE_ROUTE, CODEX_IMAGE_ROUTE_PATCHED);
+  }
+  return output;
 }
 
 export async function install(root, mode = 'verify') {

@@ -20,7 +20,8 @@ assert.equal(safeDiagnosticToken('prompt secret\nBearer token'), '');
 // Shape of the generic OpenAI-compatible adapter module (61613) in 0.5.116.
 const GENERIC_ADAPTER = 'let e=a=>d.B$[a]?.imageConfig||{};function f(a){let b=e(a);return{buildUrl:()=>e(a).baseUrl,buildHeaders:a=>({}),buildBody:(a,c)=>{let{prompt:d,n:e=1,size:f="1024x1024",quality:g,style:h,response_format:i,output_format:j}=c,k={model:a,prompt:d,n:e,size:f,output_format:j};for(let a of(g&&(k.quality=g),h&&(k.style=h),i&&(k.response_format=i),["output_format","watermark","prompt_extend"]))b.bodyFields?.includes(a)&&void 0!==c[a]&&(k[a]=c[a]);if(Array.isArray(b.bodyFields)){let a={};for(let c of b.bodyFields)void 0!==k[c]&&(a[c]=k[c]);return a}return k},normalize:a=>a}}';
 // Shape of the Codex/Plus adapter body builder (module 7648) in 0.5.116.
-const CODEX_BODY_FIXTURE = 'let codexAdapter={buildBody:(a,b)=>{if(p(a,b))return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png"};let i={type:"image_generation",output_format:(b.output_format||"png").toLowerCase()};return b.size&&(i.size=b.size),{model:"gpt-6-sol",tools:[i]}}};';
+const CODEX_ROUTE_FIXTURE = 'function p(a,b={}){return n.has(a)&&(!b.output_format||b.output_format==="png")}';
+const CODEX_BODY_FIXTURE = CODEX_ROUTE_FIXTURE + 'let codexAdapter={buildBody:(a,b)=>{if(p(a,b))return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png"};let i={type:"image_generation",output_format:(b.output_format||"png").toLowerCase()};return b.size&&(i.size=b.size),{model:"gpt-6-sol",tools:[i]}}};';
 const source = [
   'd?.debug?.("IMAGE",`${w.toUpperCase()} | ${x} | prompt="${a.prompt.slice(0,50)}..." (executor)`);',
   'd?.debug?.("IMAGE",`${w.toUpperCase()} | ${x} | prompt="${a.prompt.slice(0,50)}..."`);',
@@ -130,7 +131,7 @@ assert.equal(patchCodexRouteSource(legacy), patched);
 const legacyNoModeration = legacy
   .replace(/\/\* amadeus-image-moderation-low-0\.5\.116 \*\/[^;]*;/u, '')
   .replace('let b=e(a),amadeusImageProvider=a;', 'let b=e(a);')
-  .replace(',output_format:"png",moderation:"low"}', ',output_format:"png"}')
+  .replace(',output_format:b.output_format?.toLowerCase?.()==="gif"?"gif":"png",moderation:"low"}', ',output_format:"png"}')
   .replace('.toLowerCase(),moderation:"low"};', '.toLowerCase()};');
 assert.notEqual(legacyNoModeration, legacy);
 assert.equal(patchCodexRouteSource(legacyNoModeration), patched);
@@ -159,6 +160,15 @@ const toolBody = makeCodex(false).buildBody('gpt-image-2.6-sunburst', req({}));
 assert.equal(toolBody.tools[0].type, 'image_generation');
 assert.equal(toolBody.tools[0].moderation, 'low');
 assert.equal(toolBody.tools[0].size, '1024x1024');
+const gifRouteStart = patched.indexOf('function p(a,b={})');
+const gifRouteEnd = patched.indexOf('let codexAdapter=', gifRouteStart);
+const useImagesApi = new Function('n', patched.slice(gifRouteStart, gifRouteEnd) + ';return p;')(new Set(['gpt-image-2.6-sunburst']));
+const gif = req({ output_format: 'gif', n: 1 });
+assert.equal(useImagesApi('gpt-image-2.6-sunburst', gif), true);
+assert.equal(useImagesApi('gpt-image-2.6-sunburst', { ...gif, image: 'reference' }), false);
+assert.equal(useImagesApi('gpt-image-2.5-sunburst', gif), false);
+assert.equal(makeCodex(true).buildBody('gpt-image-2.6-sunburst', gif).output_format, 'gif');
+
 
 // Executor log: evaluated in a handler-shaped scope where `v` is declared but unassigned
 // (like the real 0.5.116 image handler) and the logger has debug().

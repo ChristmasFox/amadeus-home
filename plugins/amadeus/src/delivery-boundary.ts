@@ -12,6 +12,7 @@ import { deliverySettlementState, settleDelivery, type DeliveryReceipt } from '.
 import { createDeliverySpeech } from './delivery-speech.js';
 import { speakerVoiceForSessionKey } from './speech-profile.js';
 import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
+import { encodeWhatsAppGif } from './whatsapp-gif.js';
 import { reactAfterDelivery } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
@@ -330,6 +331,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', task_id: input.taskId, delivery_id: envelope.deliveryId, caption_source: 'none' })}`);
     },
     version: 2 as const,
+    encodeWhatsAppGif,
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
       let runId = `whatsapp:${port.accountId}:${port.conversationId}:${port.messageId}`;
