@@ -4,11 +4,16 @@ import { Type } from 'typebox';
 
 const power = ['turn_on', 'turn_off'];
 const climate = [...power, 'set_temperature', 'set_mode'];
+const climateOptions = {
+  set_fan_mode: ['silent', 'low', 'medium', 'high', 'full', 'auto'],
+  set_swing_mode: ['off', 'both', 'horizontal', 'vertical'],
+  set_preset_mode: ['none', 'eco', 'comfort', 'boost'],
+};
 export const devices = {
   living_room_light: power,
   wall_switch_right: power,
   bedside_lamp: [...power, 'set_brightness'],
-  bedroom_ac: climate,
+  bedroom_ac: [...climate, ...Object.keys(climateOptions)],
   living_room_ac: climate,
   apple_tv: ['wake', 'sleep', 'play', 'pause'],
   speaker_s12: ['play', 'pause', 'set_volume', 'set_muted'],
@@ -17,12 +22,13 @@ export const devices = {
 
 const actions = [...new Set(Object.values(devices).flat())];
 const modes = ['cool', 'heat', 'fan_only', 'dry', 'auto'];
+const optionValues = [...new Set([...modes, ...Object.values(climateOptions).flat()])];
 const deviceSchema = Type.Union(Object.keys(devices).map((device) => Type.Literal(device)));
 export const statusSchema = Type.Object({ device: deviceSchema }, { additionalProperties: false });
 export const commandSchema = Type.Object({
   device: deviceSchema,
   action: Type.Union(actions.map((action) => Type.Literal(action))),
-  value: Type.Optional(Type.Union([Type.Number(), Type.Boolean(), Type.Union(modes.map((mode) => Type.Literal(mode)))])),
+  value: Type.Optional(Type.Union([Type.Number(), Type.Boolean(), Type.Union(optionValues.map((mode) => Type.Literal(mode)))])),
 }, { additionalProperties: false });
 
 export type Device = keyof typeof devices;
@@ -57,6 +63,10 @@ export function parseRequest(input: unknown, command: boolean): HabitatRequest |
       return typeof value === 'number' && Number.isInteger(value * 2) && value >= 10 && value <= 35 ? { device, action, value } : undefined;
     case 'set_mode':
       return typeof value === 'string' && modes.includes(value) ? { device, action, value } : undefined;
+    case 'set_fan_mode':
+    case 'set_swing_mode':
+    case 'set_preset_mode':
+      return typeof value === 'string' && climateOptions[action].includes(value) ? { device, action, value } : undefined;
     case 'set_muted':
       if (typeof value === 'boolean') return { device, action, value };
       return value === 0 || value === 1 ? { device, action, value: value === 1 } : undefined;
@@ -106,6 +116,17 @@ function responseFor(input: unknown, request: HabitatRequest): Record<string, un
   }
   if (typeof state.state === 'string' && states.includes(state.state)) projected.state = state.state;
   if (typeof state.mode === 'string' && modes.includes(state.mode)) projected.mode = state.mode;
+  const climateReadback = {
+    fanMode: climateOptions.set_fan_mode,
+    swingMode: climateOptions.set_swing_mode,
+    presetMode: climateOptions.set_preset_mode,
+    hvacAction: ['off', 'heating', 'cooling', 'drying', 'fan', 'idle', 'defrosting'],
+  };
+  if (request.device === 'bedroom_ac') {
+    for (const [key, values] of Object.entries(climateReadback)) {
+      if (typeof state[key] === 'string' && values.includes(state[key])) projected[key] = state[key];
+    }
+  }
   return { ...result, state: projected };
 }
 

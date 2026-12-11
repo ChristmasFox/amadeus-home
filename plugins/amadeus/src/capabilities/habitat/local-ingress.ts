@@ -22,7 +22,7 @@ type LocalInput = { requestId: string; conversationId: string; text: string };
 export type LocalTurn = { sessionKey: string; messageId: string; runId: string; text: string };
 type LocalResult = { httpStatus: number; body: { status: 'ok'; text: string } | { status: 'error'; reason: string } };
 type CacheEntry = { digest: string; expires: number; result: Promise<LocalResult> };
-type Admit = (turn: LocalTurn) => { tools: string[]; close: () => void };
+type Admit = (turn: LocalTurn) => Promise<{ tools: string[]; close: () => void }>;
 
 function digest(value: string): Buffer {
   return createHash('sha256').update(value).digest();
@@ -162,9 +162,13 @@ export function registerHabitatLocalIngress(api: OpenClawPluginApi, localTokenFi
       }
       active.add(sessionKey);
       const turn = { sessionKey, messageId: input.requestId, runId: randomUUID(), text: input.text };
-      const admission = admit(turn);
-      const result = dispatch(api, turn, admission.tools).catch(() => errorResponse(502, 'reply_unavailable')).finally(() => {
-        admission.close();
+      const result = admit(turn).then(async (admission) => {
+        try {
+          return await dispatch(api, turn, admission.tools);
+        } finally {
+          admission.close();
+        }
+      }).catch(() => errorResponse(502, 'reply_unavailable')).finally(() => {
         active.delete(sessionKey);
       });
       requests.set(input.requestId, { digest: bodyDigest, expires: Date.now() + cacheLifetimeMs, result });

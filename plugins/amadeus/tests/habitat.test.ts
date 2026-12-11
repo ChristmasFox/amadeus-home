@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { householdIntent, registerHabitat } from '../src/capabilities/habitat/register.js';
+import { parseBedroomIntent } from '../src/capabilities/habitat/bedroom-intent.js';
 import { parseRequest } from '../src/capabilities/habitat/protocol.js';
 
 test('Habitat recognizes device aliases, explicit controls, ambiguous choices, and temperature follow-up', () => {
@@ -44,6 +45,21 @@ test('Habitat recognizes device aliases, explicit controls, ambiguous choices, a
   ]) assert.equal(parseRequest(input, true), undefined);
 });
 
+test('bedroom intent accepts a bounded plan and rejects model output that would widen the scope', () => {
+  assert.deepEqual(parseBedroomIntent('{"kind":"command","commands":[{"action":"set_mode","value":"heat"},{"action":"set_temperature","value":26.5}]}'), {
+    kind: 'command',
+    commands: [{ device: 'bedroom_ac', action: 'set_mode', value: 'heat' }, { device: 'bedroom_ac', action: 'set_temperature', value: 26.5 }],
+  });
+  assert.deepEqual(parseBedroomIntent('{"kind":"adjust_temperature","delta":-1.5}'), { kind: 'adjust_temperature', delta: -1.5 });
+  for (const invalid of [
+    '{"kind":"command","commands":[{"device":"living_room_light","action":"turn_on"}]}',
+    '{"kind":"command","commands":[{"action":"set_temperature","value":31}]}',
+    '{"kind":"command","commands":[{"action":"set_mode","value":"heat"},{"action":"set_mode","value":"cool"}]}',
+    '{"kind":"command","commands":[{"action":"set_preset_mode","value":"horizontal"}]}',
+    '{"kind":"command","commands":[{"action":"turn_off","value":0}]}',
+  ]) assert.deepEqual(parseBedroomIntent(invalid), { kind: 'unavailable' });
+});
+
 type Hook = (...args: never[]) => unknown;
 const owner = '+12025550123';
 const accountId = 'secondary';
@@ -54,7 +70,7 @@ const runtime = (messageId: string) => ({
 });
 const globals = globalThis as typeof globalThis & {
   __amadeusHabitatToolPolicyV1: (context: Partial<ReturnType<typeof runtime>>) => string[] | undefined;
-  __amadeusHabitatTranscriptV1: (session: string, message: string, transcript: string) => void;
+  __amadeusHabitatTranscriptV1: (session: string, message: string, transcript: string) => Promise<void>;
 };
 
 function fakeApi(pluginConfig: Record<string, unknown>) {
@@ -106,7 +122,18 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   const address = server.address();
   assert(address && typeof address === 'object');
   const { api, tools, invoke } = fakeApi({ ownerTargetFile, habitatServiceTokenFile, habitatServiceBaseUrl: `http://localhost:${address.port}` });
-  registerHabitat(api);
+  const semanticInputs: string[] = [];
+  registerHabitat(api, async (text, priorBedroom) => {
+    semanticInputs.push(text);
+    if (text === '把屋里睡觉那台调到二十六度') {
+      return parseBedroomIntent('{"kind":"command","commands":[{"action":"set_temperature","value":26}]}');
+    }
+    if (priorBedroom && text === '再暖一点，二十七度') {
+      return parseBedroomIntent('{"kind":"command","commands":[{"action":"set_temperature","value":27}]}');
+    }
+    if (priorBedroom && text === '再调高一点') return { kind: 'clarify' };
+    return { kind: 'none' };
+  });
 
   const statusName = 'amadeus_habitat_status';
   const commandName = 'amadeus_habitat_command';
@@ -169,29 +196,30 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
 
   await admit('voice', '', { audio: true });
   assert.equal(globals.__amadeusHabitatToolPolicyV1(runtime('voice')), undefined);
-  globals.__amadeusHabitatTranscriptV1(sessionKey, 'unrelated', '关闭客厅灯');
+  await globals.__amadeusHabitatTranscriptV1(sessionKey, 'unrelated', '关闭客厅灯');
   assert.equal(globals.__amadeusHabitatToolPolicyV1(runtime('voice')), undefined);
-  globals.__amadeusHabitatTranscriptV1(sessionKey, 'voice', '把卧室冷锋开到 26℃');
+  await globals.__amadeusHabitatTranscriptV1(sessionKey, 'voice', '把屋里睡觉那台调到二十六度');
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('voice')), [statusName, commandName]);
   assert.equal((await call(commandName, 'voice', { device: 'living_room_light', action: 'turn_off' })).status, 'rejected');
   const params = { device: 'bedroom_ac', action: 'set_temperature', value: 26 };
+  assert.equal((await call(commandName, 'voice', { ...params, value: 27 })).status, 'rejected');
   const result = await call(commandName, 'voice', params);
   assert.deepEqual(result, { status: 'accepted', device: 'bedroom_ac', source: 'midea_cloud' });
-  await call(commandName, 'voice', params);
+  assert.equal((await call(commandName, 'voice', params)).status, 'rejected');
   assert.match(String(requests[1]?.body.requestId), /^[a-f0-9]{64}$/u);
-  assert.deepEqual(requests[1], requests[2]);
+  assert.deepEqual(semanticInputs, ['把屋里睡觉那台调到二十六度']);
 
-  await admit('follow-up', '调到 27℃');
+  await admit('follow-up', '再暖一点，二十七度');
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('follow-up')), [statusName, commandName]);
   assert.equal((await call(commandName, 'follow-up', { ...params, value: 27 })).status, 'accepted');
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 3);
   await admit('relative', '再调高一点');
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('relative')), [statusName]);
   assert.equal((await call(commandName, 'relative', { ...params, value: 28 })).status, 'rejected');
   assert.equal((await call(statusName, 'relative', { device: 'living_room_ac' })).status, 'rejected');
   const followup = await invoke('before_prompt_build', {}, runtime('relative')) as { appendSystemContext: string };
-  assert.match(followup.appendSystemContext, /调高.*当前设定温度.*本轮只查询/u);
-  assert.equal(requests.length, 4);
+  assert.match(followup.appendSystemContext, /请求中的设备或设置不明确/u);
+  assert.equal(requests.length, 3);
 
   const midea = await invoke('before_prompt_build', {}, runtime('voice')) as { appendSystemContext: string };
   assert.match(midea.appendSystemContext, /卧室美的冷锋通过美的云查询和回读/u);
@@ -211,15 +239,15 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   assert.equal((await call(commandName, 'open-it', { device: 'bedside_lamp', action: 'turn_on' })).status, 'rejected');
   assert.equal((await call(commandName, 'open-it', { device: 'living_room_light', action: 'turn_off' })).status, 'rejected');
   assert.equal((await call(commandName, 'open-it', { device: 'living_room_light', action: 'turn_on' })).status, 'accepted');
-  assert.equal(requests.length, 6);
-  assert.equal(requests[5]?.body.device, 'living_room_light');
-  assert.equal(requests[5]?.body.action, 'turn_on');
+  assert.equal(requests.length, 5);
+  assert.equal(requests[4]?.body.device, 'living_room_light');
+  assert.equal(requests[4]?.body.action, 'turn_on');
 
   await admit('multi-status', '客厅灯和床头灯现在开着吗？');
   await admit('ambiguous-open', '打开吧');
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('ambiguous-open')), [statusName]);
   assert.equal((await call(commandName, 'ambiguous-open', { device: 'living_room_light', action: 'turn_on' })).status, 'rejected');
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 5);
 
   await admit('explicit-power', '打开客厅灯');
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('explicit-power')), [statusName, commandName]);
@@ -229,12 +257,12 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   assert.equal((await call(commandName, 'explicit-power', power)).status, 'accepted');
   assert.equal((await call(commandName, 'explicit-power', { ...power, value: 0 })).status, 'rejected');
   assert.equal((await call(commandName, 'explicit-power', { ...power, value: 1 })).status, 'accepted');
-  assert.equal(requests.length, 9);
-  const sent = requests[6]?.body;
+  assert.equal(requests.length, 8);
+  const sent = requests[5]?.body;
   assert.equal(sent?.device, 'living_room_light');
   assert.equal(sent?.action, 'turn_on');
   assert.equal(Object.hasOwn(sent ?? {}, 'value'), false);
-  assert.deepEqual(requests[6], requests[7]);
-  assert.deepEqual(requests[6], requests[8]);
+  assert.deepEqual(requests[5], requests[6]);
+  assert.deepEqual(requests[5], requests[7]);
 
 });
