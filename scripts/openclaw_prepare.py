@@ -669,6 +669,9 @@ def main() -> None:
     tools["toolsBySender"] = {"*": {"allow": [*NON_OWNER_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]}}
     for key in owner_tool_policy_keys(owner_phone(owner_target_value)):
         tools["toolsBySender"][key] = {"allow": ["*"]}
+    tools["toolsBySender"]["channel:webchat:amadeus-habitat-local"] = {
+        "allow": ["amadeus_habitat_status", "amadeus_habitat_command"],
+    }
 
     whatsapp = config.setdefault("channels", {}).setdefault("whatsapp", {})
     phone = owner_phone(owner_target_value)

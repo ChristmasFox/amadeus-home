@@ -202,7 +202,7 @@ container bridge. The client needs the local bearer only. No Gateway operator
 credential is used.
 
 Send a JSON object with UUID `requestId` and `conversationId`, and a `text`
-string. The server derives a separate `agent:main:habitat` session from that
+string. The server derives a separate `agent:main:webchat:habitat-local:direct` session from that
 conversation, runs only the current Habitat tools and returns Kurisu's reply
 in `{"status":"ok","text":"…"}`. Keep the same request ID when retrying the same
 turn. Use a new conversation ID for a fresh conversation.
