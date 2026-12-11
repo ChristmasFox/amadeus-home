@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { configFor } from '../../config.js';
+import { localAccount, localChannel, localSender, registerHabitatLocalIngress } from './local-ingress.js';
 import { registerTool } from '../../shared/register-tool.js';
 import { callHabitat, commandSchema, habitatBaseUrl, parseRequest, readPrivateToken, requestId, statusSchema, type Device } from './protocol.js';
 
@@ -33,7 +34,11 @@ const guidance = [
 ].join('\n');
 
 type Intent = { devices: Device[]; writable: boolean };
-type Pending = { owner: string; nativeSenderId: string | undefined; accountId: string; expires: number; includeTranscript: boolean; blocked: boolean; intent: Intent | undefined; runId?: string };
+type PendingTurn = { expires: number; blocked: boolean; intent: Intent | undefined; runId?: string };
+type Pending = PendingTurn & (
+  | { source: 'whatsapp'; owner: string; nativeSenderId: string | undefined; accountId: string; includeTranscript: boolean }
+  | { source: 'local'; runId: string }
+);
 type RuntimeContext = {
   agentId?: string | undefined;
   sessionKey?: string | undefined;
@@ -104,10 +109,13 @@ export function registerHabitat(api: OpenClawPluginApi): void {
   };
   const find = (context: RuntimeContext) => {
     const { sessionKey, messageId, runId } = context;
-    if (!sessionKey || !messageId || !runId || context.agentId !== 'main'
-      || context.channel !== 'whatsapp' || context.senderIsOwner !== true) return;
+    if (!sessionKey || !messageId || !runId || context.agentId !== 'main') return;
     const turn = turns.get(key(sessionKey, messageId));
-    if (!turn || turn.expires <= Date.now() || context.accountId !== turn.accountId
+    if (!turn || turn.expires <= Date.now()) return;
+    if (turn.source === 'local') {
+      if (turn.runId !== runId || context.channel !== localChannel || context.accountId !== localAccount
+        || context.senderId !== localSender) return;
+    } else if (context.channel !== 'whatsapp' || context.senderIsOwner !== true || context.accountId !== turn.accountId
       || (context.senderId !== undefined && context.senderId !== turn.nativeSenderId && phone(context.senderId) !== turn.owner)) return;
     return { turn, sessionKey, messageId, runId };
   };
@@ -133,7 +141,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     if (!intent && !inbound.audio) return;
     if (turns.has(key(sessionKey, messageId))) return;
     remember(turns, key(sessionKey, messageId), {
-      owner, nativeSenderId: context.senderId ?? event.senderId, accountId: route[1], expires: Date.now() + turnLifetimeMs, includeTranscript: Boolean(inbound.audio), blocked, intent,
+      source: 'whatsapp', owner, nativeSenderId: context.senderId ?? event.senderId, accountId: route[1], expires: Date.now() + turnLifetimeMs, includeTranscript: Boolean(inbound.audio), blocked, intent,
     });
   });
 
@@ -143,7 +151,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
       const current = find(context);
       if (!current) return;
       const { turn, sessionKey, messageId, runId } = current;
-      if (!turn.intent) return;
+      if (!turn.intent) return turn.source === 'local' ? [] : undefined;
       if (turn.runId && turn.runId !== runId) return [];
       turn.runId = runId;
       remember(runs, runId, { sessionKey, messageId, expires: turn.expires });
@@ -152,7 +160,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     },
     __amadeusHabitatTranscriptV1(sessionKey: string, messageId: string, transcript: string) {
       const turn = turns.get(key(sessionKey, messageId));
-      if (!turn?.includeTranscript || turn.expires <= Date.now() || turn.runId || typeof transcript !== 'string') return;
+      if (turn?.source !== 'whatsapp' || !turn.includeTranscript || turn.expires <= Date.now() || turn.runId || typeof transcript !== 'string') return;
       const previous = lastTarget.get(sessionKey);
       turn.intent = householdIntent(transcript, previous && previous.expires > Date.now() ? previous.device : undefined);
     },
@@ -168,9 +176,10 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     const turn = turns.get(key(run.sessionKey, run.messageId));
     if (turn?.blocked) return { appendSystemContext: '这是不可执行的家居消息。保持 Kurisu 人设和已有回复格式，请主人单独发一条自己的明确家居请求。' };
     const intent = turn?.intent;
-    if (!intent) return;
-    const explicitlyAllowed = intent.devices.length ? `本轮可信设备候选：${intent.devices.join('、')}。` : '本轮设备未明确，先询问用户，暂不调用设备工具。';
-    return { appendSystemContext: `${guidance}\n${explicitlyAllowed}` };
+    if (!intent && turn?.source !== 'local') return;
+    const explicitlyAllowed = intent?.devices.length ? `本轮可信设备候选：${intent.devices.join('、')}。` : '本轮设备未明确，先询问用户，暂不调用设备工具。';
+    const localStyle = turn?.source === 'local' ? '\n此回合来自 M204 的本地文本入口。保留 Kurisu 的说话习惯，用单一 text part 回复，避免 WhatsApp 反应标记和语音 part。' : '';
+    return { appendSystemContext: `${guidance}\n${explicitlyAllowed}${localStyle}` };
   });
   api.on('before_tool_call', (event, context) => {
     const run = activeRun(context.runId);
@@ -187,7 +196,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
   const execute = async (raw: unknown, context: OpenClawPluginToolContext, command: boolean, signal?: AbortSignal) => {
     const current = find(toolContext(context));
     if (!current || current.turn.blocked || current.turn.runId !== current.runId || !activeRun(current.runId)
-      || current.turn.owner !== await ownerNumber()) return { status: 'rejected', reason: 'trusted_habitat_turn_required' };
+      || (current.turn.source === 'whatsapp' && current.turn.owner !== await ownerNumber())) return { status: 'rejected', reason: 'trusted_habitat_turn_required' };
     const request = parseRequest(raw, command);
     const intent = current.turn.intent;
     if (!request || !intent?.devices.includes(request.device) || (command && !intent.writable)) {
@@ -202,6 +211,19 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     }
     return result;
   };
+  if (config.habitatLocalTokenFile) registerHabitatLocalIngress(api, config.habitatLocalTokenFile, tokenFile, (turn) => {
+    const { sessionKey, messageId, runId } = turn;
+    const previous = lastTarget.get(sessionKey);
+    const intent = householdIntent(turn.text, previous && previous.expires > Date.now() ? previous.device : undefined);
+    const expires = Date.now() + turnLifetimeMs;
+    const turnKey = key(sessionKey, messageId);
+    remember(turns, turnKey, { source: 'local', runId, blocked: false, intent, expires });
+    remember(runs, runId, { sessionKey, messageId, expires });
+    return {
+      tools: intent?.writable ? [statusTool, commandTool] : intent ? [statusTool] : [],
+      close: () => { runs.delete(runId); turns.delete(turnKey); },
+    };
+  });
   registerTool(api, statusTool, 'Read the live state of a named household device during the verified current Habitat turn.', statusSchema,
     (raw, context, _notifier, signal) => execute(raw, context, false, signal));
   registerTool(api, commandTool, 'Set the explicit action and value of a named household device during the verified current Habitat turn.', commandSchema,
