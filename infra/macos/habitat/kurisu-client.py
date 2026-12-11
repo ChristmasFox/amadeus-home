@@ -108,7 +108,7 @@ def speak(reply: str, credential: str) -> None:
     request = Request(
         TTS_ENDPOINT,
         data=json.dumps({
-            "model": "qwen3-tts-1.7b",
+            "model": "amadeus-tts",
             "voice": "kurisu-v1",
             "input": reply,
             "response_format": "mp3",
