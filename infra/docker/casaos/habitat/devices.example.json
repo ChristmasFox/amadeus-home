@@ -1,0 +1,48 @@
+{
+  "living_room_light": {
+    "entity": "switch.example_lamp",
+    "source": "xiaomi_cloud",
+    "actions": { "turn_on": true, "turn_off": true }
+  },
+  "bedside_lamp": {
+    "entity": "light.example_bedside_lamp",
+    "source": "xiaomi_cloud",
+    "actions": { "turn_on": true, "turn_off": true, "set_brightness": true }
+  },
+  "bedroom_ac": {
+    "entity": "climate.example_bedroom_ac",
+    "humidityEntity": "sensor.example_bedroom_humidity",
+    "source": "midea_cloud",
+    "minTemperature": 16,
+    "maxTemperature": 30,
+    "actions": { "turn_on": true, "turn_off": true, "set_temperature": true, "set_mode": true }
+  },
+  "living_room_ac": {
+    "source": "infrared",
+    "actions": {
+      "turn_on": "button.example_ir_on",
+      "turn_off": "button.example_ir_off",
+      "set_temperature": "number.example_ir_temperature"
+    }
+  },
+  "apple_tv": {
+    "entity": "media_player.example_apple_tv",
+    "source": "lan",
+    "actions": {
+      "wake": "remote.example_apple_tv",
+      "sleep": "remote.example_apple_tv",
+      "play": true,
+      "pause": true
+    }
+  },
+  "speaker_s12": {
+    "entity": "media_player.example_speaker_s12",
+    "source": "lan",
+    "actions": { "play": true, "pause": true, "set_volume": true, "set_muted": true }
+  },
+  "speaker_pro": {
+    "entity": "media_player.example_speaker_pro",
+    "source": "xiaomi_cloud",
+    "actions": { "wake": "button.example_speaker_wake", "sleep": "switch.example_speaker_sleep" }
+  }
+}

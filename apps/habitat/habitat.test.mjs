@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { openCommandJournal } from './command-journal.mjs';
+import { habitatControl } from './control.mjs';
+import { loadDevices } from './devices.mjs';
+import { createHomeAssistant } from './home-assistant.mjs';
+import { createHabitatServer } from './server.mjs';
+
+const deviceMap = {
+  living_room_light: { entity: 'switch.fixture_lamp', source: 'xiaomi_cloud', actions: { turn_on: true, turn_off: true } },
+  bedroom_ac: {
+    entity: 'climate.fixture_ac',
+    humidityEntity: 'sensor.fixture_humidity',
+    source: 'midea_cloud',
+    minTemperature: 17,
+    maxTemperature: 28,
+    actions: { turn_on: true, set_temperature: true },
+  },
+  living_room_ac: { source: 'infrared', actions: { turn_on: 'button.fixture_infrared' } },
+  apple_tv: { entity: 'media_player.fixture_tv', source: 'lan', actions: { wake: 'remote.fixture_tv' } },
+  speaker_s12: { entity: 'media_player.fixture_speaker', source: 'lan', actions: { set_volume: true, set_muted: true } },
+};
+const serviceToken = 'fixture-service-only';
+const haToken = 'fixture-ha-only';
+
+async function listen(server) {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function fixture(t, { apply = true, commandStatus = 200, ready = true } = {}) {
+  const path = mkdtempSync(join(tmpdir(), 'habitat-test-'));
+  const journal = openCommandJournal(join(path, 'journal.sqlite'));
+  const commands = [];
+  const state = new Map([
+    ['switch.fixture_lamp', { state: 'off', attributes: { friendly_name: 'private_fixture_name' } }],
+    ['climate.fixture_ac', { state: 'cool', attributes: { temperature: 26, current_temperature: 25.1 } }],
+    ['sensor.fixture_humidity', { state: '48', attributes: { unit_of_measurement: '%' } }],
+  ]);
+  const haServer = createServer(async (request, response) => {
+    assert.equal(request.headers.authorization, `Bearer ${haToken}`);
+    if (request.url === '/api/') {
+      response.writeHead(ready ? 200 : 503).end();
+      return;
+    }
+    if (request.method === 'POST') {
+      const data = JSON.parse(await new Response(request).text());
+      commands.push([request.url, data]);
+      if (apply && request.url === '/api/services/switch/turn_on') {
+        state.get(data.entity_id).state = 'on';
+      }
+      if (apply && request.url === '/api/services/switch/turn_off') {
+        state.get(data.entity_id).state = 'off';
+      }
+      response.writeHead(commandStatus).end();
+      return;
+    }
+    const entity = request.url.slice('/api/states/'.length);
+    const value = state.get(entity);
+    if (!value) response.writeHead(404).end();
+    else response.end(JSON.stringify({ entity_id: entity, last_updated: '2026-01-01T00:00:00Z', ...value }));
+  });
+  const ha = createHomeAssistant({ origin: await listen(haServer), token: haToken });
+  const control = habitatControl({ devices: loadDevices(deviceMap), ha, journal, settleMs: 0 });
+  const server = createHabitatServer({ token: serviceToken, control, ha });
+  const origin = await listen(server);
+  t.after(async () => {
+    await Promise.all([haServer, server].map((target) => new Promise((resolve) => target.close(resolve))));
+    journal.close();
+    rmSync(path, { recursive: true, force: true });
+  });
+
+  function post(operation, body, bearer = serviceToken) {
+    return fetch(`${origin}/v1/${operation}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` },
+      body: JSON.stringify(body),
+    });
+  }
+  const command = (device, action, requestId, value) => post('command', { device, action, requestId, value })
+    .then((response) => response.json());
+  return { state, commands, origin, command, post };
+}
+
+test('private API returns device state and separate humidity without exposing entity identifiers', async (t) => {
+  const app = await fixture(t);
+  const invalid = await app.post('status', { device: 'bedroom_ac' }, 'invalid-token');
+  assert.equal(invalid.status, 401);
+  await invalid.arrayBuffer();
+  const malformed = await app.post('status', { device: 'bedroom_ac', url: '/arbitrary' });
+  assert.equal(malformed.status, 400);
+  await malformed.arrayBuffer();
+  const output = await app.post('status', { device: 'bedroom_ac' }).then((r) => r.json());
+  assert.equal(output.status, 'available');
+  assert.equal(output.source, 'midea_cloud');
+  assert.deepEqual(output.state, { state: 'cool', mode: 'cool', power: true, temperature: 26, currentTemperature: 25.1, humidity: 48 });
+  assert.equal(output.lastUpdatedAt, '2026-01-01T00:00:00.000Z');
+  assert.equal((await app.post('status', { device: 'living_room_ac' }).then((r) => r.json())).reason, 'infrared_no_readback');
+  assert.equal((await app.post('status', { device: 'bedroom_ac' }).then((r) => r.json())).device, 'bedroom_ac');
+  const metrics = await fetch(app.origin + '/metrics').then((r) => r.text());
+  assert.match(metrics, /habitat_ha_ready 1/);
+  assert.match(metrics, /habitat_requests_total\{operation="status",result="available"\} 2/);
+  assert.match(metrics, /habitat_request_duration_seconds_count\{operation="status"\} 4/);
+  assert.doesNotMatch(metrics, /fixture_(?:ac|lamp)|bedroom_ac|private_fixture_name/);
+});
+
+test('rejects unsupported devices, values and actions before HA write; deduplicates and confirms', async (t) => {
+  const app = await fixture(t);
+  assert.equal((await app.command('unknown_device', 'turn_on', 'fixture-01')).reason, 'unknown_device');
+  assert.equal((await app.command('bedroom_ac', 'set_temperature', 'fixture-02', 999)).reason, 'invalid_value');
+  assert.equal((await app.command('speaker_s12', 'set_muted', 'fixture-03', 'yes')).reason, 'invalid_value');
+  assert.equal((await app.command('bedroom_ac', 'set_raw_url', 'fixture-04', '/api/config')).reason, 'unsupported_action');
+  assert.deepEqual(app.commands, []);
+
+  const [first, replay] = await Promise.all([
+    app.command('living_room_light', 'turn_on', 'replay-key'),
+    app.command('living_room_light', 'turn_on', 'replay-key'),
+  ]);
+  assert.deepEqual(first, replay);
+  assert.equal(first.status, 'confirmed');
+  assert.deepEqual(app.commands, [['/api/services/switch/turn_on', { entity_id: 'switch.fixture_lamp' }]]);
+  assert.equal((await app.command('living_room_light', 'turn_off', 'replay-key')).reason, 'request_id_conflict');
+  assert.equal(app.commands.length, 1);
+});
+
+test('infrared and Apple TV never present acceptance as confirmed power; stale readback remains accepted', async (t) => {
+  const app = await fixture(t, { apply: false });
+  assert.equal((await app.command('living_room_ac', 'turn_on', 'fixture-ir')).status, 'accepted');
+  assert.equal((await app.command('apple_tv', 'wake', 'fixture-tv')).status, 'accepted');
+  const stale = await app.command('living_room_light', 'turn_on', 'stale-state');
+  assert.equal(stale.status, 'accepted');
+  assert.equal(stale.reason, 'target_not_confirmed');
+  assert.equal(stale.state.state, 'off');
+  assert.deepEqual(app.commands, [
+    ['/api/services/button/press', { entity_id: 'button.fixture_infrared' }],
+    ['/api/services/remote/send_command', { entity_id: 'remote.fixture_tv', command: 'wakeup' }],
+    ['/api/services/switch/turn_on', { entity_id: 'switch.fixture_lamp' }],
+  ]);
+});
+
+test('uncertain service receipt can be confirmed by readback and dependency failure fails readiness', async (t) => {
+  const app = await fixture(t, { commandStatus: 503, ready: false });
+  const health = await fetch(app.origin + '/healthz');
+  assert.equal(health.status, 503);
+  await health.arrayBuffer();
+  assert.equal((await app.command('living_room_light', 'turn_on', 'uncertain-01')).status, 'confirmed');
+  assert.equal((await app.command('apple_tv', 'wake', 'uncertain-02')).status, 'unknown');
+});
+
+test('interrupted durable writes reconcile rather than dispatching again', async (t) => {
+  const path = mkdtempSync(join(tmpdir(), 'habitat-interrupt-'));
+  const file = join(path, 'journal.sqlite');
+  const fingerprint = JSON.stringify(['living_room_light', 'turn_on', undefined]);
+  let journal = openCommandJournal(file);
+  for (const requestId of ['already-executed', 'unknown-outcome']) journal.claim(requestId, fingerprint);
+  journal.close();
+  journal = openCommandJournal(file);
+  t.after(() => {
+    journal.close();
+    rmSync(path, { recursive: true, force: true });
+  });
+  let state = 'on';
+  const ha = {
+    state: async () => ({ status: 'available', state: { state, power: state === 'on' } }),
+    command: async () => assert.fail('an interrupted command must not resend'),
+  };
+  const control = habitatControl({ devices: loadDevices(deviceMap), ha, journal });
+  assert.equal((await control.command({
+    device: 'living_room_light', action: 'turn_on', requestId: 'already-executed',
+  })).status, 'confirmed');
+  state = 'off';
+  assert.equal((await control.command({
+    device: 'living_room_light', action: 'turn_on', requestId: 'unknown-outcome',
+  })).reason, 'interrupted_command');
+});
+
+test('expired or canceled requests cannot dispatch an appliance write', async (t) => {
+  const journal = openCommandJournal(':memory:');
+  t.after(() => journal.close());
+  const control = habitatControl({
+    devices: loadDevices(deviceMap),
+    ha: { command: async () => assert.fail('an expired or canceled request must not dispatch') },
+    journal,
+  });
+  const input = { device: 'living_room_ac', action: 'turn_on', requestId: 'expired-request' };
+  assert.equal((await control.command(input, { deadline: Date.now() - 500 })).reason, 'request_expired');
+  const signal = AbortSignal.abort();
+  assert.equal((await control.command({ ...input, requestId: 'cancel-request' }, { signal })).reason, 'request_expired');
+});
+
+test('configuration refuses arbitrary Home Assistant targets and general URLs', () => {
+  assert.throws(() => loadDevices({ stranger: { entity: 'camera.fixture', source: 'lan', actions: {} } }), /Invalid device definition/);
+  assert.throws(() => loadDevices({ ...deviceMap, apple_tv: {
+    ...deviceMap.apple_tv, actions: { wake: 'switch.unrelated_fixture' },
+  } }), /Invalid action target/);
+  assert.throws(() => createHomeAssistant({ origin: 'http://example.org', token: haToken }), /private host origin/);
+});
