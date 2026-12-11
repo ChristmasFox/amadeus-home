@@ -46,6 +46,7 @@ jobs:
       - name: Memory Core admission and build-impact fixtures
         run: |
           node scripts/test-patch-openclaw-memory-core.mjs
+          pnpm test:openclaw-image-route-authority
           python3 scripts/test-openclaw-memory-policy.py
           python3 scripts/test-openclaw-group-image-policy.py
           bash scripts/test-openclaw-session-isolation.sh
