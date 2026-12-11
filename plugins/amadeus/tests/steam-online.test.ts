@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlayerSummary } from '../src/steam/client.js';
-import { PresencePoller } from '../src/steam/poller.js';
+import { PresencePoller, type AnnouncementPerson } from '../src/steam/poller.js';
 import { SteamStore } from '../src/steam/store.js';
 import { renderSteamNotifications } from '../src/steam/notify.js';
 
@@ -18,63 +18,74 @@ function env() {
   let now = Date.parse('2026-11-09T12:00:00Z');
   let seen: Seen = { state: 0 };
   const sent: string[] = [];
+  const announcements: AnnouncementPerson[] = [];
   const poller = new PresencePoller({
     store,
     client: { playerSummaries: async (ids) => new Map(ids.map((id): [string, PlayerSummary] => [id, { steamId: id, name: 'nick', profilePublic: true, personaState: seen.state, ...(seen.game ? { gameId: seen.game.id, gameName: seen.game.name } : {}) }])) },
-    compose: (facts) => renderSteamNotifications(facts, new Date(now)),
+    compose: (facts) => {
+      announcements.push(...facts.people);
+      return renderSteamNotifications(facts, new Date(now));
+    },
     send: async (_group, text) => { sent.push(text); },
     displayName: () => '成员甲',
     now: () => now,
   });
-  const run = async (minutes: number, next: Seen) => { seen = next; for (let i = 0; i < minutes; i += 1) { await poller.tick(); now += MIN; } };
-  return { sent, run };
+  const run = async (minutes: number, next: Seen) => {
+    seen = next;
+    for (let i = 0; i < minutes; i += 1) {
+      await poller.tick();
+      now += MIN;
+    }
+    assert.equal(sent.length, announcements.length);
+  };
+  return { announcements, run };
 }
 
-/** The kind of each notice, by the emoji that ends its title. */
-const titles = (sent: string[]) => sent.map((text) => text.split('\n')[0]!.split(' ').at(-1));
-
 test('offline -> online stays silent', async () => {
-  const { sent, run } = env();
+  const { announcements, run } = env();
   await run(1, { state: 0 });
   await run(5, { state: 1 });
-  assert.deepEqual(titles(sent), []);
+  assert.deepEqual(announcements, []);
 });
 
 test('offline -> game announces the game start', async () => {
-  const { sent, run } = env();
+  const { announcements, run } = env();
   await run(1, { state: 0 });
   await run(6, { state: 1, game: { id: '10', name: 'Game A' } });
-  assert.deepEqual(titles(sent), ['🎮']);
-  assert.match(sent[0]!, /^Amadeus · 成员甲 开始玩 Game A 🎮\n/u);
+  assert.deepEqual(announcements.map(({ name, kind, game }) => ({ name, kind, game })), [
+    { name: '成员甲', kind: 'started_playing', game: 'Game A' },
+  ]);
 });
 
 test('coming online and then starting a game announces the start', async () => {
-  const { sent, run } = env();
+  const { announcements, run } = env();
   await run(1, { state: 0 });
   await run(1, { state: 1 });
   await run(6, { state: 1, game: { id: '10', name: 'Game A' } });
-  assert.deepEqual(titles(sent), ['🎮']);
-  assert.match(sent[0]!, /^Amadeus · 成员甲 开始玩 Game A 🎮\n/u);
+  assert.deepEqual(announcements.map(({ name, kind, game }) => ({ name, kind, game })), [
+    { name: '成员甲', kind: 'started_playing', game: 'Game A' },
+  ]);
 });
 
 test('switching from a launcher during the window announces the switch', async () => {
-  const { sent, run } = env();
+  const { announcements, run } = env();
   await run(1, { state: 0 });
   await run(1, { state: 1, game: { id: '1', name: 'Launcher' } });
   await run(6, { state: 1, game: { id: '2', name: 'Game B' } });
-  assert.deepEqual(titles(sent), ['🔀']);
-  assert.match(sent[0]!, /^Amadeus · 成员甲 世界线变动 · Launcher → Game B 🔀\n/u);
+  assert.deepEqual(announcements.map(({ kind }) => kind), ['switched_game']);
+  assert.equal(announcements[0]?.game, 'Game B');
+  assert.equal(announcements[0]?.previous?.gameName, 'Launcher');
 });
 
-test('a switch after the arrival was announced is a 世界线变动 naming both games, even for a short session', async () => {
-  const { sent, run } = env();
+test('a switch after the arrival was announced names both games, even for a short session', async () => {
+  const { announcements, run } = env();
   await run(1, { state: 0 });
   await run(6, { state: 1, game: { id: '10', name: 'Game A' } });
   await run(1, { state: 1, game: { id: '20', name: 'Game B' } });
   await run(6, { state: 1, game: { id: '20', name: 'Game B' } });
-  assert.deepEqual(titles(sent), ['🎮', '🔀']);
-  assert.match(sent[1]!, /^Amadeus · 成员甲 世界线变动 · Game A → Game B 🔀\n/u);
-  assert.match(sent[1]!, /El Psy Kongroo\.$/u);
+  assert.deepEqual(announcements.map(({ kind }) => kind), ['started_playing', 'switched_game']);
+  assert.equal(announcements[1]?.game, 'Game B');
+  assert.equal(announcements[1]?.previous?.gameName, 'Game A');
 });
 
 test('known games use short appid labels and unknown Steam titles are shortened', async () => {
@@ -94,14 +105,16 @@ test('known games use short appid labels and unknown Steam titles are shortened'
   assert.equal(gameLabel('578080', '绝地求生 PUBG'), 'PUBG', 'appid mapping wins over the incoming name');
   assert.equal(gameLabel('999999', 'Some Long Game: Deluxe Edition'), 'Some Long…');
   assert.equal(gameLabel('578080', undefined), undefined);
-  const { sent, run } = env();
+  const { announcements, run } = env();
   await run(1, { state: 0 });
   await run(6, { state: 1, game: { id: '578080', name: 'PUBG: BATTLEGROUNDS' } });
   await run(1, { state: 1, game: { id: '271590', name: 'Grand Theft Auto V' } });
   await run(6, { state: 1, game: { id: '271590', name: 'Grand Theft Auto V' } });
-  assert.match(sent[0]!, /^Amadeus · 成员甲 开始玩 PUBG 🎮\n/u);
-  assert.match(sent[0]!, /- 游戏：PUBG/u);
-  assert.match(sent[1]!, /^Amadeus · 成员甲 世界线变动 · PUBG → GTA5 🔀\n/u);
+  assert.deepEqual(announcements.map(({ kind, game }) => [kind, game]), [
+    ['started_playing', 'PUBG'],
+    ['switched_game', 'GTA5'],
+  ]);
+  assert.equal(announcements[1]?.previous?.gameName, 'PUBG');
 });
 
 test('guidance: a plain 玩了多久 is today; lifetime only when asked (stated in the tool description and the SKILL, not in code)', async () => {

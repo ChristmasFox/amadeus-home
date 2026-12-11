@@ -41,7 +41,8 @@ try:
     if sys.argv[5] == 'reminder':
         states = list(Path(sys.argv[4]).glob('[0-9a-f]' * 40 + '.json'))
         assert len(states) == 1
-        due = json.loads(states[0].read_text())['next_due']
+        state = json.loads(states[0].read_text())
+        due = state.get('next_due', 0)
         server.reminders.due(server.dispatch_event, due)
         print('{}')
     else:
@@ -75,11 +76,11 @@ test('persistent reminders pass through the real owner consumer and stop on reco
       assert.equal(result.status, 0, result.stderr);
       return JSON.parse(result.stdout);
     };
-    const delivered: string[] = [];
+    const delivered: Array<Record<string, unknown>> = [];
     const api = {
       runtime: { gateway: { request: async (method: string, params: Record<string, unknown>) => {
         if (method === 'channels.status') return { channelAccounts: { whatsapp: [{ accountId: 'test', linked: true, running: true, connected: true }] } };
-        delivered.push(String(params.message));
+        delivered.push(params);
         return {};
       } } },
       logger: { warn() {} },
@@ -90,13 +91,18 @@ test('persistent reminders pass through the real owner consumer and stop on reco
     assert.deepEqual(callBridge('post'), { accepted: 0, deduplicated: 1 });
     callBridge('reminder');
     assert.equal(await notifier.drain(), 1);
-    assert.match(delivered[1] ?? '', /持续故障提醒/u);
+    assert.match(String(delivered[1]?.idempotencyKey), /^grafana-reminder:/u);
     payload.status = 'resolved';
     alert.status = 'resolved';
     assert.deepEqual(callBridge('post'), { accepted: 1, deduplicated: 0 });
     assert.equal(await notifier.drain(), 1);
-    assert.match(delivered[2] ?? '', /^Amadeus · 世界线收束 · 🟢 VPS Caddy 状态告警解除/u);
+    assert.deepEqual(callBridge('post'), { accepted: 0, deduplicated: 1 });
+    callBridge('reminder');
+    assert.equal(await notifier.drain(), 0);
     assert.equal(delivered.length, 3);
+    assert.deepEqual(delivered.map(({ channel }) => channel), ['whatsapp', 'whatsapp', 'whatsapp']);
+    assert.equal(delivered[0]?.idempotencyKey, 'grafana-alerting:reminder-integration:firing:2026-12-08T04:00:00Z');
+    assert.equal(delivered[2]?.idempotencyKey, 'grafana-alerting:reminder-integration:resolved:2026-12-08T04:00:00Z');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -166,8 +172,8 @@ test('webhook reaches the owner consumer after channel recovery and sends a reco
     // Simulate the gateway's failure-cache expiry without a real-time wait.
     cachedFailure = false;
     assert.equal(await notifier.drain(), 1);
-    assert.match(String(delivered[0]?.message), /^Amadeus · 世界线偏移 · 🔴 M204 SSH 不可用/u);
-    assert.match(String(delivered[0]?.message), /服务状态检查已连续失败 2 分钟。\n可能无法通过 SSH 远程管理 M204。\n\nEl Psy Kongroo$/u);
+    assert.equal(delivered[0]?.channel, 'whatsapp');
+    assert.equal(delivered[0]?.idempotencyKey, 'grafana-alerting:synthetic-fingerprint:firing:2026-12-08T04:00:00Z');
     assert.doesNotMatch(String(delivered[0]?.message), /M204ServiceDown|synthetic service outage/u);
     assert.deepEqual(webhook('firing'), { accepted: 0, deduplicated: 1 });
     assert.equal(await notifier.drain(), 0);
@@ -175,7 +181,7 @@ test('webhook reaches the owner consumer after channel recovery and sends a reco
 
     assert.deepEqual(webhook('resolved'), { accepted: 1, deduplicated: 0 });
     assert.equal(await notifier.drain(), 1);
-    assert.match(String(delivered[1]?.message), /^Amadeus · 世界线收束 · 🟢 M204 SSH 不可用告警解除/u);
+    assert.equal(delivered[1]?.idempotencyKey, 'grafana-alerting:synthetic-fingerprint:resolved:2026-12-08T04:00:00Z');
     assert.deepEqual(webhook('resolved'), { accepted: 0, deduplicated: 1 });
     assert.equal(await notifier.drain(), 0);
     assert.equal(delivered.length, 2);

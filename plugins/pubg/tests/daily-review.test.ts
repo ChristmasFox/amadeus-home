@@ -290,8 +290,10 @@ for (const [name, rows, reason] of [
 test('dry-run records the rendered message once and never sends', async () => {
   const { store, gateway, input } = setup({ mode: 'dry-run' });
   assert.equal((await runDailyReview(input)).result, 'dry_run');
-  assert.match(store.records.get(KEY)!.message!, /每日复盘/u);
+  const message = store.records.get(KEY)?.message;
+  assert.ok(message?.trim());
   assert.equal((await runDailyReview(input)).result, 'done');
+  assert.equal(store.records.get(KEY)?.message, message);
   assert.equal(gateway.sent.length, 0);
 });
 

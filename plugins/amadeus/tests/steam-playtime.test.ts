@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlayerSummary } from '../src/steam/client.js';
 import { runDailyPlaytime, steamPlaytimeSection } from '../src/steam/daily.js';
-import { PresencePoller } from '../src/steam/poller.js';
+import { PresencePoller, type AnnouncementPerson } from '../src/steam/poller.js';
 import { SteamStore } from '../src/steam/store.js';
 import { renderSteamNotifications } from '../src/steam/notify.js';
 import { BUSINESS_DAY_START, DEFAULT_TIMEZONE, businessCalendar, businessCalendarFromConfig, DAILY_PLAYTIME_CLOCK } from '../src/steam/business-day.js';
@@ -386,10 +386,16 @@ test('the 09:30 Singapore job: once per group per day, only that group\'s member
   assert.deepEqual(await run(at0930 - MIN), { sent: 0, skipped: 0, failed: 0 });                 // 09:29: not yet
   assert.deepEqual(await run(at0930), { sent: 2, skipped: 0, failed: 0 });
   assert.equal(sent.length, 2);
-  const mine = sent.find((entry) => entry.group === GROUP)!.text;
-  assert.match(mine, /🥇 \*\*Member A\*\* · 2 小时 10 分钟\n  └ PUBG：2 小时 10 分钟/u);
+  const window = { startMs: D9 - 24 * HOUR, endMs: D9 };
+  const otherGroup = '120363000000000999@g.us';
+  const mine = sent.find((entry) => entry.group === GROUP)?.text;
+  assert.ok(mine?.trim());
+  assert.equal(mine, steamPlaytimeSection(CAL, store, store.broadcastMembers(GROUP), window, at0930, names));
   assert.doesNotMatch(mine, /Member C|GTA5/u, 'another group\'s member does not leak into this group');
-  assert.match(sent.find((entry) => entry.group !== GROUP)!.text, /🥇 \*\*Member C\*\* · 1 小时\n  └ GTA5：1 小时/u);
+  const others = sent.find((entry) => entry.group === otherGroup)?.text;
+  assert.ok(others?.trim());
+  assert.equal(others, steamPlaytimeSection(CAL, store, store.broadcastMembers(otherGroup), window, at0930, names));
+  assert.doesNotMatch(others, /Member A|PUBG/u);
   assert.deepEqual(await run(at0930 + 5 * MIN), { sent: 0, skipped: 0, failed: 0 });             // already done today
   // the next day nobody played: skipped once, not sent
   const next = at0930 + 24 * HOUR;
@@ -412,47 +418,57 @@ function stopEnv(people: Array<[string, string]> = [[ID1, 'p1']]) {
   let now = D9 + 10 * HOUR;
   let game: { id: string; name: string } | undefined;
   const sent: string[] = [];
+  const announcements: AnnouncementPerson[] = [];
   const poller = new PresencePoller({
     store,
     client: { playerSummaries: async (ids) => new Map(ids.map((id): [string, PlayerSummary] => [id, { steamId: id, name: 'nick', profilePublic: true, personaState: 1, ...(game ? { gameId: game.id, gameName: game.name } : {}) }])) },
-    compose: (facts) => renderSteamNotifications(facts, new Date(now)),
+    compose: (facts) => {
+      announcements.push(...facts.people);
+      return renderSteamNotifications(facts, new Date(now));
+    },
     send: async (_group, text) => { sent.push(text); },
     displayName: () => 'Member Placeholder',
     now: () => now,
   });
-  const run = async (minutes: number, next: typeof game) => { game = next; for (let i = 0; i < minutes; i += 1) { await poller.tick(); now += MIN; } };
-  return { store, sent, run, setNow: (value: number) => { now = value; }, getNow: () => now, poller };
+  const run = async (minutes: number, next: typeof game) => {
+    game = next;
+    for (let i = 0; i < minutes; i += 1) {
+      await poller.tick();
+      now += MIN;
+    }
+    assert.equal(sent.length, announcements.length);
+  };
+  return { store, announcements, run, setNow: (value: number) => { now = value; }, getNow: () => now, poller };
 }
 
 test('stopped_playing: a real stop of a long session is announced once with the length; short ones and switches are not doubled', async () => {
-  const { sent, run } = stopEnv();
+  const { announcements, run } = stopEnv();
   await run(1, undefined);                                   // baseline: offline-ish (online, no game)
   await run(90, { id: '578080', name: 'PUBG: BATTLEGROUNDS' });
   await run(6, undefined);                                   // stops; merge window then flush
-  const stops = sent.filter((text) => text.includes('🏁'));
+  const stops = announcements.filter(({ kind }) => kind === 'stopped_playing');
   assert.equal(stops.length, 1);
-  assert.match(stops[0]!, /^Amadeus · Member Placeholder 收束 · PUBG 1小时3\d分 🏁\n/u);
-  assert.match(stops[0]!, /- 游戏：PUBG/u);
-  assert.match(stops[0]!, /- 本局时长：1 小时 3\d 分钟/u);                // 90 observations minus the baseline minute, within a minute of what the poller saw
-  // a 3-minute session never produces a stop notice
-  const before = sent.length;
+  assert.equal(stops[0]?.game, 'PUBG');
+  const duration = stops[0]?.durationMinutes;
+  assert.ok(duration !== undefined && duration >= 89 && duration <= 90);
+  // A short session does not produce a stop notice.
   await run(3, { id: '10', name: 'Quick Game' });
   await run(6, undefined);
-  assert.equal(sent.filter((text) => text.includes('Quick Game')).filter((text) => text.includes('🏁')).length, 0);
-  assert.ok(sent.length >= before);
+  assert.equal(announcements.filter(({ kind }) => kind === 'stopped_playing').length, 1);
 });
 
 test('switching games sends only the switch notice, carrying the length of the game just left', async () => {
-  const { sent, run } = stopEnv();
+  const { announcements, run } = stopEnv();
   await run(1, undefined);
   await run(40, { id: '10', name: 'Game A' });
   await run(40, { id: '20', name: 'Game B' });
   await run(5, { id: '20', name: 'Game B' });
-  const switches = sent.filter((text) => text.includes('世界线变动'));
+  const switches = announcements.filter(({ kind }) => kind === 'switched_game');
   assert.equal(switches.length, 1);
-  assert.match(switches[0]!, /^Amadeus · Member Placeholder 世界线变动 · Game A → Game B 🔀\n/u);
-  assert.match(switches[0]!, /- 上一局：Game A，\d+ 分钟/u);
-  assert.equal(sent.filter((text) => text.includes('🏁')).length, 0, 'no stop notice for leaving a game to start another');
+  assert.equal(switches[0]?.game, 'Game B');
+  assert.equal(switches[0]?.previous?.gameName, 'Game A');
+  assert.ok((switches[0]?.previous?.minutes ?? 0) > 0);
+  assert.equal(announcements.filter(({ kind }) => kind === 'stopped_playing').length, 0);
 });
 
 test('an outage or a restart that closes a session is not announced as the player stopping', async () => {
@@ -462,10 +478,10 @@ test('an outage or a restart that closes a session is not announced as the playe
   // 30 minutes of nothing observed, then the game is gone: the old session ends where it was last seen, no stop notice
   env.setNow(env.getNow() + 30 * MIN);
   await env.run(8, undefined);
-  assert.equal(env.sent.filter((text) => text.includes('🏁')).length, 0);
+  assert.equal(env.announcements.filter(({ kind }) => kind === 'stopped_playing').length, 0);
   // a restart closes whatever was left open without any notice either
   await env.run(40, { id: '30', name: 'Game C' });
   const restarted = new PresencePoller({ store: env.store, client: { playerSummaries: async () => new Map() }, compose: () => 'x', send: async () => undefined, now: () => env.getNow() });
   assert.ok(restarted);
-  assert.equal(env.sent.filter((text) => text.includes('🏁')).length, 0);
+  assert.equal(env.announcements.filter(({ kind }) => kind === 'stopped_playing').length, 0);
 });

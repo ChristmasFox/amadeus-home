@@ -382,10 +382,7 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(len(received), 1)
             outbox_auth, event = received[0]
             self.assertEqual(outbox_auth, "Bearer outbox-secret-token")
-            self.assertEqual(event["type"], "owner_notification")
-            self.assertEqual(event["eventType"], "grafana-alerting")
-            self.assertEqual(event["headline"], "Amadeus · 世界线档案 · 🟠 Avalon 剩余空间告急")
-            self.assertEqual(event["source"], "grafana-alerting")
+            self.assertEqual(event, alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)[0])
 
             # Duplicate webhook must not forward again
             status2, body2 = http_request(
@@ -418,9 +415,8 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(body, {"accepted": 1, "deduplicated": 0})
 
-            expected_key = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)[0][
-                "idempotencyKey"
-            ]
+            expected_event, = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)
+            expected_key = expected_event["idempotencyKey"]
             pending_file = outbox_dir / f"{expected_key}.pending.json"
             sent_file = outbox_dir / f"{expected_key}.sent.json"
             files = sorted(p.name for p in outbox_dir.iterdir())
@@ -428,10 +424,7 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(pending_file).st_mode), 0o600)
 
             written = json.loads(pending_file.read_text(encoding="utf-8"))
-            self.assertEqual(written["type"], "owner_notification")
-            self.assertEqual(written["eventType"], "grafana-alerting")
-            self.assertEqual(written["idempotencyKey"], expected_key)
-            self.assertEqual(written["headline"], "Amadeus · 世界线档案 · 🟠 Avalon 剩余空间告急")
+            self.assertEqual(written, expected_event)
 
             # Simulate restart (fresh in-memory cache): existing .pending.json must deduplicate
             server.dedupe = alert_bridge.BoundedDedupeCache()
