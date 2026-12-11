@@ -163,8 +163,8 @@ else:
         else:
             replacement = original + b"\n\n" + fragment
         for url in ("http://host.docker.internal:8123/manifest.json",
-                    "http://host.docker.internal:18812/healthz",
-                    "http://host.docker.internal:18812/metrics"):
+                    "http://host.orb.internal:18812/healthz",
+                    "http://host.orb.internal:18812/metrics"):
             probe_check(url)
     else:
         if not signals_ready():

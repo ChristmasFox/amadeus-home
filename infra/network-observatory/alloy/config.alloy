@@ -377,7 +377,7 @@ prometheus.scrape "alert_bridge" {
 prometheus.scrape "habitat" {
   targets = [
     {
-      __address__ = "host.docker.internal:18812",
+      __address__ = "host.orb.internal:18812",
       job         = "habitat",
     },
   ]
@@ -405,7 +405,7 @@ prometheus.exporter.blackbox "habitat" {
   targets = [
     {
       name    = "habitat_ready",
-      address = "http://host.docker.internal:18812/healthz",
+      address = "http://host.orb.internal:18812/healthz",
       module  = "http_2xx",
     },
     {
