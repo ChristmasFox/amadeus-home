@@ -1,5 +1,6 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/core';
 import { pluginConfigSchema, configFor } from './config.js';
+import { registerHabitat } from './capabilities/habitat/register.js';
 import { registerHomeLab } from './capabilities/homelab/register.js';
 import { registerIdentity } from './capabilities/identity/register.js';
 import { registerKook } from './capabilities/kook/register.js';
@@ -53,6 +54,7 @@ const entry = definePluginEntry({
     registerMedia(api, performanceTrace);
     registerNas(api);
     registerHomeLab(api);
+    registerHabitat(api);
     registerKook(api);
     registerMarket(api);
     registerMacosHost(api);

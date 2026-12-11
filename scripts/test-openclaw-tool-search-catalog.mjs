@@ -18,6 +18,8 @@ function readDirectOnlyNames(filePath) {
 const amadeusDirectNames = readDirectOnlyNames(join(root, 'plugins/amadeus/src/shared/register-tool.ts'));
 const pubgDirectNames = readDirectOnlyNames(join(root, 'plugins/pubg/src/index.ts'));
 assert.deepEqual([...amadeusDirectNames].sort(), [
+  'amadeus_habitat_command',
+  'amadeus_habitat_status',
   'amadeus_homelab_status',
   'amadeus_macos_host_status',
   'amadeus_nas',

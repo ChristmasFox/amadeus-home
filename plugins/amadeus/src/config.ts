@@ -10,6 +10,8 @@ export interface AmadeusConfig {
   productRadarApiKeyFile?: string;
   mediaAdapterBaseUrl: string;
   homeLabServiceBaseUrl: string;
+  habitatServiceBaseUrl: string;
+  habitatServiceTokenFile?: string;
   openWrtBaseUrl: string;
   macSshHost: string;
   macSshUser: string;
@@ -121,6 +123,7 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
   const file = (key: string, envName: string, fallback: string): string => stringValue(value[key] ?? env(envName), fallback);
   const optionalFile = (key: string, envName: string): string | undefined => stringValue(value[key] ?? env(envName), '') || undefined;
+  const habitatServiceTokenFile = optionalFile('habitatServiceTokenFile', 'AMADEUS_HABITAT_SERVICE_TOKEN_FILE');
   const productRadarApiKeyFile = optionalFile('productRadarApiKeyFile', 'PRODUCT_RADAR_API_KEY_FILE');
   const macSshKnownHostsFile = optionalFile('macSshKnownHostsFile', 'MAC_CONTROL_KNOWN_HOSTS_FILE');
   const kookTokenFile = optionalFile('kookTokenFile', 'KOOK_BOT_TOKEN_FILE');
@@ -155,6 +158,8 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     productRadarBaseUrl: file('productRadarBaseUrl', 'PRODUCT_RADAR_BASE_URL', 'http://product-radar:5315').replace(/\/$/u, ''),
     ...(productRadarApiKeyFile ? { productRadarApiKeyFile } : {}),
     mediaAdapterBaseUrl: file('mediaAdapterBaseUrl', 'MEDIA_ADAPTER_BASE_URL', 'http://media-organizer-adapter:8765').replace(/\/$/u, ''),
+    habitatServiceBaseUrl: file('habitatServiceBaseUrl', 'AMADEUS_HABITAT_SERVICE_BASE_URL', 'http://host.docker.internal:18812'),
+    ...(habitatServiceTokenFile ? { habitatServiceTokenFile } : {}),
     homeLabServiceBaseUrl: file('homeLabServiceBaseUrl', 'HOME_LAB_SERVICE_BASE_URL', 'http://host.docker.internal').replace(/\/$/u, ''),
     openWrtBaseUrl: file('openWrtBaseUrl', 'OPENWRT_BASE_URL', 'http://192.168.5.1').replace(/\/$/u, ''),
     macSshHost: file('macSshHost', 'MAC_CONTROL_HOST', 'host.docker.internal'),

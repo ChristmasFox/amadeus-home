@@ -10,6 +10,8 @@ const DIRECT_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'identity_resolve',
   'steam_get_playtime',
   'amadeus_homelab_status',
+  'amadeus_habitat_status',
+  'amadeus_habitat_command',
   'amadeus_macos_host_status',
   'amadeus_nas',
   'amadeus_vps_report',
