@@ -20,12 +20,13 @@ def render(storage):
         if not item.get("disabled_by")
     ]
 
-    def pick(platform, domain, *, model=None, suffix=""):
+    def pick(platform, domain, *, model=None, suffix="", label=None):
         matches = [
             entity["entity_id"] for entity in entities
             if entity["platform"] == platform
             and entity["entity_id"].startswith(f"{domain}.")
             and entity["entity_id"].endswith(suffix)
+            and (label is None or (entity.get("original_name") or "").strip() == label)
             and (model is None or devices.get(entity.get("device_id"), {}).get("model") == model)
         ]
         if len(matches) != 1:
@@ -55,6 +56,7 @@ def render(storage):
         "bedroom_ac": {
             "entity": bedroom_ac,
             "source": "midea_cloud",
+            "humidityEntity": pick("midea_auto_cloud", "sensor", label="室内湿度"),
             "actions": {**power, "set_temperature": True, "set_mode": True},
             "minTemperature": 17,
             "maxTemperature": 30,
@@ -65,8 +67,10 @@ def render(storage):
                 "turn_on": pick("xiaomi_home", "button", model="miir.aircondition.ir02", suffix="_turn_on_a_2_6"),
                 "turn_off": pick("xiaomi_home", "button", model="miir.aircondition.ir02", suffix="_turn_off_a_2_5"),
                 "set_temperature": pick("xiaomi_home", "number", model="miir.aircondition.ir02"),
+                "set_mode": pick("xiaomi_home", "select", model="miir.aircondition.ir02"),
             },
-            "minTemperature": 17,
+            "modeOptions": {"auto": "Auto", "cool": "Cool", "dry": "Dry", "heat": "Heat", "fan_only": "Fan"},
+            "minTemperature": 16,
             "maxTemperature": 30,
         },
         "apple_tv": {

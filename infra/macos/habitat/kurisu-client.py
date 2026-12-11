@@ -6,13 +6,17 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import UUID, uuid4
 
+TTS_ENDPOINT = "http://127.0.0.1:18794/v1/audio/speech"
 ENDPOINT = "http://127.0.0.1:18789/api/plugins/amadeus/habitat-local"
 MAX_TEXT_BYTES = 4096
 MAX_REPLY_BYTES = 65536
+MAX_AUDIO_BYTES = 8 * 1024 * 1024
 DEFAULT_TOKEN_FILE = Path.home() / ".config/amadeus/habitat/terminal-token"
 
 
@@ -21,14 +25,14 @@ class RejectRedirect(HTTPRedirectHandler):
         return None
 
 
-def read_terminal_token(path: Path) -> str:
+def read_private_credential(path: Path) -> str:
     with path.open(encoding="utf-8") as stream:
         mode = os.fstat(stream.fileno()).st_mode
         if mode & 0o077:
-            raise PermissionError("The terminal credential must be readable only by its owner.")
+            raise PermissionError("The credential must be readable only by its owner.")
         token = stream.read(1024).strip()
     if not token or any(character.isspace() for character in token):
-        raise ValueError("Invalid terminal credential.")
+        raise ValueError("Invalid credential.")
     return token
 
 
@@ -68,6 +72,39 @@ def ask(text: str, conversation_id: UUID, token: str) -> str:
     return reply.strip()
 
 
+def speak(reply: str, credential: str) -> None:
+    request = Request(
+        TTS_ENDPOINT,
+        data=json.dumps({
+            "model": "qwen3-tts-1.7b",
+            "voice": "kurisu-v1",
+            "input": reply,
+            "response_format": "mp3",
+        }, ensure_ascii=False).encode("utf-8"),
+        headers={"Authorization": f"Bearer {credential}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    opener = build_opener(ProxyHandler({}), RejectRedirect())
+    try:
+        with opener.open(request, timeout=60) as response:
+            audio = response.read(MAX_AUDIO_BYTES + 1)
+    except (TimeoutError, URLError):
+        raise RuntimeError("The local Kurisu speech service did not return audio.") from None
+    if not audio or len(audio) > MAX_AUDIO_BYTES:
+        raise RuntimeError("The local speech response was empty or oversized.")
+    with tempfile.NamedTemporaryFile(suffix=".mp3") as recording:
+        recording.write(audio)
+        recording.flush()
+        subprocess.run(["/usr/bin/afplay", recording.name], check=True, timeout=120)
+
+
+def listen(helper: Path, language: str) -> str:
+    result = subprocess.run([str(helper), language], stdout=subprocess.PIPE, text=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError("No microphone transcript was submitted.")
+    return result.stdout
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--token-file", type=Path, default=DEFAULT_TOKEN_FILE)
@@ -75,18 +112,34 @@ def run():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--text")
     mode.add_argument("--stdin", action="store_true")
+    mode.add_argument("--listen", type=Path, metavar="LISTEN_HELPER")
+    parser.add_argument("--language", default="zh-CN")
+    parser.add_argument("--tts-credential-file", type=Path)
     args = parser.parse_args()
-    token = read_terminal_token(args.token_file)
-    if args.text is not None or args.stdin:
-        text = sys.stdin.read(MAX_TEXT_BYTES + 1) if args.stdin else args.text
-        print(ask(text, args.conversation_id, token))
+    token = read_private_credential(args.token_file)
+    speech_token = read_private_credential(args.tts_credential_file) if args.tts_credential_file else None
+
+    def reply_to(text):
+        reply = ask(text, args.conversation_id, token)
+        print("Kurisu：" + reply, flush=True)
+        if speech_token:
+            speak(reply, speech_token)
+
+    if args.text is not None or args.stdin or args.listen:
+        if args.listen:
+            text = listen(args.listen, args.language)
+        elif args.stdin:
+            text = sys.stdin.read(MAX_TEXT_BYTES + 1)
+        else:
+            text = args.text
+        reply_to(text)
         return
 
     try:
         while True:
             text = input("你：").strip()
             if text:
-                print("Kurisu：" + ask(text, args.conversation_id, token))
+                reply_to(text)
     except (EOFError, KeyboardInterrupt):
         print(file=sys.stderr)
 
@@ -94,5 +147,5 @@ def run():
 if __name__ == "__main__":
     try:
         run()
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         raise SystemExit(str(error)) from None
