@@ -18,7 +18,7 @@ const deviceMap = {
     source: 'midea_cloud',
     minTemperature: 17,
     maxTemperature: 28,
-    actions: { turn_on: true, set_temperature: true },
+    actions: { turn_on: true, set_temperature: true, set_fan_mode: true, set_swing_mode: true, set_preset_mode: true },
   },
   living_room_ac: { source: 'infrared', actions: { turn_on: 'button.fixture_infrared' } },
   apple_tv: { entity: 'media_player.fixture_tv', source: 'lan', actions: { wake: 'remote.fixture_tv' } },
@@ -55,6 +55,13 @@ async function fixture(t, { apply = true, commandStatus = 200, ready = true } = 
       }
       if (apply && request.url === '/api/services/switch/turn_off') {
         state.get(data.entity_id).state = 'off';
+      }
+      if (apply && data.entity_id === 'climate.fixture_ac') {
+        for (const field of ['fan_mode', 'swing_mode', 'preset_mode']) {
+          if (request.url === '/api/services/climate/set_' + field) {
+            state.get(data.entity_id).attributes[field] = data[field];
+          }
+        }
       }
       response.writeHead(commandStatus).end();
       return;
@@ -106,6 +113,27 @@ test('private API returns device state and separate humidity without exposing en
   assert.match(metrics, /habitat_requests_total\{operation="status",result="available"\} 2/);
   assert.match(metrics, /habitat_request_duration_seconds_count\{operation="status"\} 4/);
   assert.doesNotMatch(metrics, /fixture_(?:ac|lamp)|bedroom_ac|private_fixture_name/);
+});
+
+test('bedroom climate options use explicit HA services and confirm matching readback', async (t) => {
+  const app = await fixture(t);
+  const settings = [
+    ['fan_mode', 'fanMode', 'high'],
+    ['swing_mode', 'swingMode', 'both'],
+    ['preset_mode', 'presetMode', 'eco'],
+  ];
+  for (const [attribute, field, value] of settings) {
+    const action = 'set_' + attribute;
+    const result = await app.command('bedroom_ac', action, 'test-' + action, value);
+    assert.equal(result.status, 'confirmed');
+    assert.equal(result.state[field], value);
+    assert.deepEqual(app.commands.at(-1), ['/api/services/climate/' + action, {
+      entity_id: 'climate.fixture_ac', [attribute]: value,
+    }]);
+  }
+  assert.equal((await app.command('bedroom_ac', 'set_swing_mode', 'bad-swing-mode', 'eco')).reason, 'invalid_value');
+  assert.equal((await app.command('living_room_ac', 'set_fan_mode', 'wrong-device', 'high')).reason, 'unsupported_action');
+  assert.equal(app.commands.length, settings.length);
 });
 
 test('rejects unsupported devices, values and actions before HA write; deduplicates and confirms', async (t) => {

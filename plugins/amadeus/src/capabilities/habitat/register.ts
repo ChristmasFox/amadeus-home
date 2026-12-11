@@ -26,8 +26,13 @@ const queryIntent = /吗|么|嘛|没有|现在|状态|室温|湿度|温度|几�
 const followUp = /^(?:那|再|帮我|请|把它|把温度|温度|就|改)?(?:再)?\s*(?:调(?:到|为|成)|设(?:到|为)|改(?:到|为|成)|升到|降到|改成)\s*\d{1,2}(?:\.\d+)?\s*(?:°\s*[Cc]?|℃|度)(?:吧|好吗|[。！!])?$/u;
 const shortPower = /^(?:(?:那|再|请|帮我)\s*){0,3}(打开|关掉|关闭|关上)(?:它)?(?:吧|好吗)?[。！!？?]?$/u;
 const relativeTemperature = /^(?:那|再|帮我|请|把温度|温度|把它)*(?:调|设)(高|低)(?:一?点|一些|一点点)(?:吧|好吗|[。！!？?]){0,2}$/u;
+const bedroomModeNames = {
+  制热: 'heat', 暖风: 'heat', 制冷: 'cool', 冷风: 'cool', 除湿: 'dry', 送风: 'fan_only', 自动: 'auto',
+} as const;
+const bedroomModeRequest = /^(?:(?:那|再|请|帮我|给我|把|给)\s*){0,4}(?:卧室(?:的)?(?:空调|冷锋)|(?:美的)?冷[锋鋒]|美的(?:的)?空调)?\s*(?:开(?:启|到)?|切(?:换)?(?:到|成|至|为)|调(?:到|成|为)|改(?:成|为|用)|换成|用)\s*(制热|暖风|制冷|冷风|除湿|送风|自动)(?:模式)?(?:吧|好吗)?[。！!？?]?$/u;
+const bedroomSettingRequest = /风速|风量|风档|风挡|摆风|扫风|预设|节能|舒适|强劲/u;
 const deviceNotes: Partial<Record<Device, string>> = {
-  bedroom_ac: '卧室美的冷锋通过美的云查询和回读。按本轮工具返回的电源、室温、湿度和设定温度分别说明。',
+  bedroom_ac: '卧室美的冷锋通过美的云查询和回读。hvacAction 是当前运行状态，mode 是设定模式。按用户所问报告状态。set_fan_mode 的档位为 silent/low/medium/high/full/auto；set_swing_mode 为 off/both/horizontal/vertical；set_preset_mode 为 none/eco/comfort/boost。状态字段分别为 fanMode、swingMode、presetMode。仅执行用户点名的设置。回复简短，保留 Kurisu 口吻，省略作息评论。',
   living_room_ac: '客厅空调使用红外，无法回读空调本体状态。指令 accepted 时只说已发出红外指令。',
   apple_tv: 'Apple TV 使用原生局域网实体。',
 };
@@ -38,7 +43,7 @@ const guidance = [
   'confirmed 才能说真机已到目标。accepted 表示已下发、暂未确认。unknown 表示结果未明，提醒可能已执行并避免自动重发。rejected 表示未受理。查询时如实表达不可用或未知，读取云数据时用自然语言注明来源和时效。设备状态和控制路径以本轮工具回执为准。保留角色口吻，天气、作息等没有依据的细节略过。',
 ].join('\n');
 
-type Intent = { devices: Device[]; writable: boolean; temperatureDirection?: '高' | '低'; powerAction?: 'turn_on' | 'turn_off' };
+type Intent = { devices: Device[]; writable: boolean; temperatureDirection?: '高' | '低'; powerAction?: 'turn_on' | 'turn_off'; bedroomMode?: typeof bedroomModeNames[keyof typeof bedroomModeNames] };
 type PendingTurn = { expires: number; blocked: boolean; intent: Intent | undefined; runId?: string };
 type Pending = PendingTurn & (
   | { source: 'whatsapp'; owner: string; nativeSenderId: string | undefined; accountId: string; includeTranscript: boolean }
@@ -91,8 +96,13 @@ export function householdIntent(body: string, previous?: Device): Intent | undef
   }
   if (followUp.test(text)) return { devices: previous === 'bedroom_ac' || previous === 'living_room_ac' ? [previous] : [], writable: true };
   const targets = aliases.filter(([, alias]) => alias.test(text)).map(([device]) => device);
+  const explicitMode = bedroomModeRequest.exec(text)?.[1] as keyof typeof bedroomModeNames | undefined;
+  if (explicitMode && (targets.length === 1 && targets[0] === 'bedroom_ac' || !targets.length && previous === 'bedroom_ac')) {
+    return { devices: ['bedroom_ac'], writable: true, bedroomMode: bedroomModeNames[explicitMode] };
+  }
   const query = queryIntent.test(text);
-  const command = commandIntent.test(text);
+  const command = commandIntent.test(text)
+    || targets.includes('bedroom_ac') && bedroomSettingRequest.test(text) && /(?:切换|改|开|关|调|设)/u.test(text);
   if ((targets.length || genericDevice.test(text)) && (query || command)) {
     return { devices: targets, writable: command && (!query || /[，,、；;]|帮我|请|可以|能不能|好不好/u.test(text)) };
   }
@@ -216,7 +226,10 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     const power = intent?.powerAction
       ? `用户明确要求${intent.powerAction === 'turn_on' ? '打开' : '关闭'}同一会话中刚才确认的设备。只执行 ${intent.powerAction}，然后依据本轮回执回复。`
       : '';
-    return { appendSystemContext: [guidance, explicitlyAllowed, ...specifics, relative, power, localStyle].filter(Boolean).join('\n') };
+    const mode = intent?.bedroomMode
+      ? `本轮指定卧室空调模式 ${intent.bedroomMode}。只调用 set_mode 并使用这个值。按回读报告电源、模式和与请求有关的设定。`
+      : '';
+    return { appendSystemContext: [guidance, explicitlyAllowed, ...specifics, relative, power, mode, localStyle].filter(Boolean).join('\n') };
   });
   api.on('before_tool_call', (event, context) => {
     const run = activeRun(context.runId);
@@ -253,7 +266,9 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     }
     const request = parseRequest(raw, command);
     const intent = current.turn.intent;
-    if (!request || !intent?.devices.includes(request.device) || (command && (!intent.writable || (intent.powerAction && request.action !== intent.powerAction)))) {
+    if (!request || !intent?.devices.includes(request.device) || (command && (!intent.writable
+      || intent.powerAction && request.action !== intent.powerAction
+      || intent.bedroomMode && (request.action !== 'set_mode' || request.value !== intent.bedroomMode)))) {
       return { status: 'rejected', reason: 'device_or_action_out_of_scope' };
     }
     const token = await readPrivateToken(tokenFile).catch(() => undefined);

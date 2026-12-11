@@ -1,10 +1,15 @@
 const power = ['turn_on', 'turn_off'];
 const climate = [...power, 'set_temperature', 'set_mode'];
+const climateSettings = {
+  set_fan_mode: { attribute: 'fan_mode', field: 'fanMode', values: ['silent', 'low', 'medium', 'high', 'full', 'auto'] },
+  set_swing_mode: { attribute: 'swing_mode', field: 'swingMode', values: ['off', 'both', 'horizontal', 'vertical'] },
+  set_preset_mode: { attribute: 'preset_mode', field: 'presetMode', values: ['none', 'eco', 'comfort', 'boost'] },
+};
 const deviceTypes = {
   living_room_light: { domains: ['light', 'switch'], actions: power },
   wall_switch_right: { domains: ['light', 'switch'], actions: power },
   bedside_lamp: { domains: ['light'], actions: [...power, 'set_brightness'] },
-  bedroom_ac: { domains: ['climate'], actions: climate },
+  bedroom_ac: { domains: ['climate'], actions: [...climate, ...Object.keys(climateSettings)] },
   living_room_ac: { domains: [], actions: climate },
   apple_tv: { domains: ['media_player'], actions: ['wake', 'sleep', 'play', 'pause'] },
   speaker_s12: { domains: ['media_player'], actions: ['play', 'pause', 'set_volume', 'set_muted'] },
@@ -78,6 +83,7 @@ export function loadDevices(config) {
 
 export function validateAction(device, action, value) {
   if (!device.actions.has(action)) return 'unsupported_action';
+  if (Object.hasOwn(climateSettings, action)) return climateSettings[action].values.includes(value) ? undefined : 'invalid_value';
   switch (action) {
     case 'set_brightness':
     case 'set_volume':
@@ -104,6 +110,14 @@ export function normalizeState(data) {
   if (domain === 'climate' && modes.has(state)) {
     result.power = true;
     result.mode = state;
+  }
+  if (domain === 'climate') {
+    for (const { attribute, field, values } of Object.values(climateSettings)) {
+      if (values.includes(attributes[attribute])) result[field] = attributes[attribute];
+    }
+    if (['off', 'heating', 'cooling', 'drying', 'fan', 'idle', 'defrosting'].includes(attributes.hvac_action)) {
+      result.hvacAction = attributes.hvac_action;
+    }
   }
   const metrics = {
     temperature: [attributes.temperature, 10, 35],
@@ -139,6 +153,10 @@ export function serviceCall(device, action, value) {
   }
   const [domain] = device.entity.split('.');
   const data = { entity_id: device.entity };
+  if (Object.hasOwn(climateSettings, action)) {
+    const { attribute, field } = climateSettings[action];
+    return { path: `climate/${action}`, data: { ...data, [attribute]: value }, expected: (state) => state[field] === value };
+  }
   const calls = {
     turn_on: [`${domain}/turn_on`, {}, (state) => state.power === true],
     turn_off: [`${domain}/turn_off`, {}, (state) => state.power === false],

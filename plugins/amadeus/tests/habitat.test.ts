@@ -11,6 +11,13 @@ import { parseRequest } from '../src/capabilities/habitat/protocol.js';
 test('Habitat recognizes device aliases, explicit controls, ambiguous choices, and temperature follow-up', () => {
   assert.deepEqual(householdIntent('客厅灯现在开着吗'), { devices: ['living_room_light'], writable: false });
   assert.deepEqual(householdIntent('把卧室冷锋开到 26℃'), { devices: ['bedroom_ac'], writable: true });
+  for (const message of ['卧室空调开制热', '把卧室空调切换到制热模式', '请把冷锋改用暖风']) {
+    assert.deepEqual(householdIntent(message), { devices: ['bedroom_ac'], writable: true, bedroomMode: 'heat' });
+  }
+  assert.deepEqual(householdIntent('那再改成送风吧', 'bedroom_ac'),
+    { devices: ['bedroom_ac'], writable: true, bedroomMode: 'fan_only' });
+  assert.deepEqual(householdIntent('卧室空调现在是制热吗'), { devices: ['bedroom_ac'], writable: false });
+  assert.equal(householdIntent('切换到制热'), undefined);
   assert.deepEqual(householdIntent('关掉客厅灯，同时暂停 Apple TV'), { devices: ['living_room_light', 'apple_tv'], writable: true });
   assert.deepEqual(householdIntent('开空调'), { devices: [], writable: true });
   assert.deepEqual(householdIntent('调到 27℃', 'bedroom_ac'), { devices: ['bedroom_ac'], writable: true });

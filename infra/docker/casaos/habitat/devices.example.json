@@ -15,7 +15,7 @@
     "source": "midea_cloud",
     "minTemperature": 16,
     "maxTemperature": 30,
-    "actions": { "turn_on": true, "turn_off": true, "set_temperature": true, "set_mode": true }
+    "actions": { "turn_on": true, "turn_off": true, "set_temperature": true, "set_mode": true, "set_fan_mode": true, "set_swing_mode": true, "set_preset_mode": true }
   },
   "living_room_ac": {
     "source": "infrared",
