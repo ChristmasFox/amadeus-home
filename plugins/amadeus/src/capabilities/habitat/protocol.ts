@@ -44,6 +44,9 @@ export function parseRequest(input: unknown, command: boolean): HabitatRequest |
   const { action, value } = data;
   if (typeof action !== 'string' || !devices[device].some((allowed) => allowed === action)) return;
   switch (action) {
+    case 'turn_on':
+    case 'turn_off':
+      return value === undefined || value === (action === 'turn_on') ? { device, action } : undefined;
     case 'set_brightness':
     case 'set_volume':
       return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100 ? { device, action, value } : undefined;
