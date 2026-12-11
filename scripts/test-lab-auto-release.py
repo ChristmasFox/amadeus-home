@@ -28,6 +28,21 @@ for lab_path in ("scripts/patch-openclaw-whatsapp-image-burst.mjs", "scripts/tes
     assert any(lab_path.startswith(prefix) for prefix in auto.LAB_PATH_PREFIXES), lab_path
 assert not any("scripts/pubg-saas-version.sh".startswith(prefix) for prefix in auto.LAB_PATH_PREFIXES)
 
+with tempfile.TemporaryDirectory(prefix="lab-release-notification-") as temporary:
+    repo = Path(temporary)
+    notify = repo / "scripts/notify-owner.sh"
+    notify.parent.mkdir()
+    notify.touch()
+    with (
+        patch.object(auto, "STATE_ROOT", repo),
+        patch.object(auto, "deployment_environment", return_value={}),
+        patch.object(auto.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
+    ):
+        for final, expected in ((False, "warning"), (True, "error")):
+            auto.notify_owner_deploy_failure(repo, "candidate", "a" * 40, attempt=3, final=final)
+            command = run.call_args.args[0]
+            assert command[command.index("--severity") + 1] == expected
+
 with tempfile.TemporaryDirectory(prefix="lab-auto-release-git-") as temporary:
     repo = Path(temporary)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -155,8 +170,11 @@ combined = auto.release_note_body([
 assert combined == "- 生图升级到 2.6。" and len(seen_entries) == 2
 assert auto.release_note_body([("feat(lab): image", "")], "通用更新。", consolidate=lambda _: None) == "✨ **新功能**\n- image"
 assert auto.release_note_body([("feat(lab): image", "")], "通用更新。", consolidate=lambda _: "- 私聊设定。") == "✨ **新功能**\n- image"
-assert auto.consolidate_notes([{"text": "生图更新。"}], run=lambda *a, **k: Result(0, "- 生图更新。")) == "- 生图更新。"
-assert auto.consolidate_notes([{"text": "生图更新。"}], run=lambda *a, **k: Result(0, "- 私聊设定。")) is None
+image_notes = [{"kind": "feat", "text": text} for text in ("生图更新。", "生图升级。")]
+assert auto.consolidate_notes(image_notes, run=lambda *a, **k: Result(0, "- 生图升级。")) == "✨ **新功能**\n- 生图升级。"
+assert auto.consolidate_notes(image_notes, run=lambda *a, **k: Result(0, "- 私聊设定。")) == (
+    "✨ **新功能**\n- 生图更新。\n- 生图升级。"
+)
 with tempfile.TemporaryDirectory(prefix="lab-auto-release-range-") as temporary:
     repo = Path(temporary)
     run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout

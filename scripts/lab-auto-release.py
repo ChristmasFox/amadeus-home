@@ -615,7 +615,7 @@ def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, atte
     env = deployment_environment(release_sha)
     machine = env.get("ORBSTACK_MACHINE", "nyannyan")
     stage = "abandoned" if final else f"attempt-{attempt}"
-    severity = "critical" if final else "warning"
+    severity = "error" if final else "warning"
     status_text = "连续失败已中止" if final else f"第 {attempt} 次尝试失败（已回滚）"
     res = subprocess.run(
         [

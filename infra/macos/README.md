@@ -40,6 +40,31 @@ code. The resulting OAuth state is written with mode 0600 to the external
 `/DATA/AppData/openclaw/data` path; normal OpenClaw restarts only reuse that
 state.
 
+## WhatsApp owner email fallback
+
+Create a Simple check in Healthchecks.io with a one-minute period and four-minute
+grace time. Assign its Email integration to a verified recipient. Store the
+private HTTPS Ping URL in `~/.config/amadeus/whatsapp-heartbeat-url` with mode
+`0600`. The check starts monitoring after it receives its first heartbeat.
+
+Run `python3 infra/macos/whatsapp-owner-heartbeat.py check` for a read-only check
+of the configured owner account and its outbox. A pending notification older
+than five minutes stops the heartbeat. Healthchecks.io marks the check down
+about five minutes after its last successful heartbeat.
+
+Run `python3 infra/macos/whatsapp-owner-heartbeat.py install --apply` as the
+logged-in M204 user. The LaunchAgent runs once a minute and sends an empty HTTPS
+request only after a healthy check. Its script is installed in
+`~/Library/Application Support/Amadeus/WhatsAppOwnerHeartbeat/` and its logs
+are in `~/Library/Logs/Amadeus/WhatsAppOwnerHeartbeat/`.
+
+Pause the hosted check before intentionally stopping monitoring. Run
+`python3 infra/macos/whatsapp-owner-heartbeat.py disable --apply` to unload the
+LaunchAgent and rename its plist to `.plist.disabled`. To restore monitoring,
+rename it back to `.plist`, run
+`launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.amadeus.whatsapp-owner-heartbeat.plist"`,
+then confirm the check receives a heartbeat.
+
 ## Native Qwen3-TTS production rebaseline
 
 `infra/macos/manage-qwen3-tts.sh` defaults to dry-run and reads the selected
