@@ -132,7 +132,7 @@ export function createHabitatServer({ token, control, ha }) {
     }
 
     const started = performance.now();
-    const deadline = Date.now() + 4500;
+    const receivedAt = Date.now();
     let result = 'error';
     try {
       if (operation === 'devices') {
@@ -146,6 +146,7 @@ export function createHabitatServer({ token, control, ha }) {
         payload(response, 400, { status: result, reason: 'invalid_request' });
         return;
       }
+      const deadline = receivedAt + (body.action === 'set_preset_mode' ? 7000 : 4500);
       const cancellation = new AbortController();
       response.once('close', () => cancellation.abort());
       const output = operation === 'command'
