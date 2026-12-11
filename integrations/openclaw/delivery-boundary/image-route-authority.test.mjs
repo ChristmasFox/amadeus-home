@@ -20,6 +20,8 @@ import {
 import { installCoreCompletionSource, main as installPinnedOverlay, CORE_PIN } from './core-completion.mjs';
 import { COMPLETION_CAPTION_PIN, patchCompletionCaptionSource } from './completion-caption.mjs';
 
+import { patchSource as patchHabitatSource } from '../../../scripts/patch-openclaw-habitat-context.mjs';
+
 const repoRoot = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 const openclawRoot = await realpath(join(repoRoot, 'plugins/amadeus/node_modules/openclaw'));
 const openclawDist = join(openclawRoot, 'dist');
@@ -436,6 +438,22 @@ test('no explicit model continues to use configured route, while unrelated tools
   assert.notEqual(patchedNextRegion, -1);
   assert.equal(patched.slice(patchedMusicStart, patchedNextRegion), source.slice(musicStart, nextRegion));
   assert.match(patched, /toolName === "image_generate" && params\.imageRouteDiagnostic/);
+});
+
+test('the image installer verifies the pinned bundle before Habitat adds turn context', async () => {
+  const dockerfile = await readFile(join(repoRoot, 'infra/docker/casaos/openclaw/Dockerfile'), 'utf8');
+  const imageInstall = dockerfile.indexOf('RUN node /opt/amadeus/delivery-boundary/core-completion.mjs');
+  const habitatInstall = dockerfile.indexOf('node /tmp/patch-openclaw-habitat-context.mjs --core-root');
+  assert.ok(imageInstall >= 0 && habitatInstall > imageInstall);
+
+  const module = CORE_PIN.module;
+  const original = await pinnedSource(module);
+  const imagePatched = installCoreCompletionSource(original, openclawRoot);
+  const combined = patchHabitatSource(module, imagePatched);
+  parseModule(combined);
+  assert.match(combined, /image_route_task_enqueued/);
+  assert.match(combined, /amadeusHabitatMessageId: options\?\.currentMessageId/);
+  assert.equal(patchHabitatSource(module, combined), combined);
 });
 
 test('all source overlays are pinned to exact OpenClaw 2026.9.4 modules', async () => {
