@@ -3,7 +3,7 @@ import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plug
 import { configFor } from '../../config.js';
 import { localAccount, localChannel, localSender, registerHabitatLocalIngress } from './local-ingress.js';
 import { registerTool } from '../../shared/register-tool.js';
-import { callHabitat, commandSchema, habitatBaseUrl, parseRequest, readPrivateToken, requestId, statusSchema, type Device } from './protocol.js';
+import { callHabitat, commandSchema, devices, habitatBaseUrl, parseRequest, readPrivateToken, requestId, statusSchema, type Device } from './protocol.js';
 
 const statusTool = 'amadeus_habitat_status';
 const commandTool = 'amadeus_habitat_command';
@@ -24,6 +24,8 @@ const genericDevice = /空[调調]|音箱|小爱|开关|(?:^|[^\p{L}])(?:a\/?c|s
 const commandIntent = /打开|关闭|关掉|关上|开(?:一下|到|机)|开(?:灯|空调)|(?:开|关)(?:卧室|客厅|床头)|切到|调(?:到|高|低|亮|暗|为|成|整)|设(?:为|到|置)|升高|降低|启动|播放|暂停|继续|静音|唤醒|待机|休眠|帮我[开关调]|^(?:请)?[开关]|\b(?:turn|set|play|pause|wake|sleep|mute)\b/iu;
 const queryIntent = /吗|么|嘛|没有|现在|状态|室温|湿度|温度|几度|多亮|多少|看(?:看|一下)|查|开着|关着|是否|是不是|\b(?:status|is|what|check)\b|[?？]/iu;
 const followUp = /^(?:那|再|帮我|请|把它|把温度|温度|就|改)?(?:再)?\s*(?:调(?:到|为|成)|设(?:到|为)|改(?:到|为|成)|升到|降到|改成)\s*\d{1,2}(?:\.\d+)?\s*(?:°\s*[Cc]?|℃|度)(?:吧|好吗|[。！!])?$/u;
+const shortPower = /^(?:(?:那|再|请|帮我)\s*){0,3}(打开|关掉|关闭|关上)(?:它)?(?:吧|好吗)?[。！!？?]?$/u;
+const relativeTemperature = /^(?:那|再|帮我|请|把温度|温度|把它)*(?:调|设)(高|低)(?:一?点|一些|一点点)(?:吧|好吗|[。！!？?]){0,2}$/u;
 const deviceNotes: Partial<Record<Device, string>> = {
   bedroom_ac: '卧室美的冷锋通过美的云查询和回读。按本轮工具返回的电源、室温、湿度和设定温度分别说明。',
   living_room_ac: '客厅空调使用红外，无法回读空调本体状态。指令 accepted 时只说已发出红外指令。',
@@ -36,7 +38,7 @@ const guidance = [
   'confirmed 才能说真机已到目标。accepted 表示已下发、暂未确认。unknown 表示结果未明，提醒可能已执行并避免自动重发。rejected 表示未受理。查询时如实表达不可用或未知，读取云数据时用自然语言注明来源和时效。设备状态和控制路径以本轮工具回执为准。保留角色口吻，天气、作息等没有依据的细节略过。',
 ].join('\n');
 
-type Intent = { devices: Device[]; writable: boolean };
+type Intent = { devices: Device[]; writable: boolean; temperatureDirection?: '高' | '低'; powerAction?: 'turn_on' | 'turn_off' };
 type PendingTurn = { expires: number; blocked: boolean; intent: Intent | undefined; runId?: string };
 type Pending = PendingTurn & (
   | { source: 'whatsapp'; owner: string; nativeSenderId: string | undefined; accountId: string; includeTranscript: boolean }
@@ -76,6 +78,17 @@ function phone(value: unknown): string | undefined {
 export function householdIntent(body: string, previous?: Device): Intent | undefined {
   const text = body.trim();
   if (!text || text.length > 2000 || /(?:^|[，。；])\s*(?:转发|引用|复述|举例|翻译)[:：]/u.test(text)) return;
+  const power = shortPower.exec(text)?.[1];
+  if (power) {
+    const powerAction = power === '打开' ? 'turn_on' : 'turn_off';
+    const target = previous && devices[previous].some((action) => action === powerAction) ? previous : undefined;
+    return target ? { devices: [target], writable: true, powerAction } : { devices: [], writable: false };
+  }
+  const relative = relativeTemperature.exec(text)?.[1];
+  if (relative === '高' || relative === '低') {
+    const devices: Device[] = previous === 'bedroom_ac' || previous === 'living_room_ac' ? [previous] : [];
+    return { devices, writable: false, temperatureDirection: relative };
+  }
   if (followUp.test(text)) return { devices: previous === 'bedroom_ac' || previous === 'living_room_ac' ? [previous] : [], writable: true };
   const targets = aliases.filter(([, alias]) => alias.test(text)).map(([device]) => device);
   const query = queryIntent.test(text);
@@ -155,6 +168,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     const intent = householdIntent(inbound.transcript || inbound.body || '', previous && previous.expires > Date.now() ? previous.device : undefined);
     if (!intent && !inbound.audio) return;
     if (turns.has(key(sessionKey, messageId))) return;
+    if (!blocked && intent && intent.devices.length > 1) lastTarget.delete(sessionKey);
     remember(turns, key(sessionKey, messageId), {
       source: 'whatsapp', owner, nativeSenderId: context.senderId ?? event.senderId, accountId: route[1], expires: Date.now() + turnLifetimeMs, includeTranscript: Boolean(inbound.audio), blocked, intent,
     });
@@ -178,6 +192,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
       if (turn?.source !== 'whatsapp' || !turn.includeTranscript || turn.expires <= Date.now() || turn.runId || typeof transcript !== 'string') return;
       const previous = lastTarget.get(sessionKey);
       turn.intent = householdIntent(transcript, previous && previous.expires > Date.now() ? previous.device : undefined);
+      if (!turn.blocked && turn.intent && turn.intent.devices.length > 1) lastTarget.delete(sessionKey);
     },
   });
 
@@ -195,7 +210,13 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     const explicitlyAllowed = intent?.devices.length ? `本轮可信设备候选：${intent.devices.join('、')}。` : '本轮设备未明确，先询问用户，暂不调用设备工具。';
     const localStyle = turn?.source === 'local' ? '此回合来自 M204 的本地文本入口。保留 Kurisu 的说话习惯，用单一 text part 回复，避免 WhatsApp 反应标记和语音 part。' : '';
     const specifics = intent?.devices.map((device) => deviceNotes[device]).filter(Boolean) ?? [];
-    return { appendSystemContext: [guidance, explicitlyAllowed, ...specifics, localStyle].filter(Boolean).join('\n') };
+    const relative = intent?.temperatureDirection && intent.devices.length > 0
+      ? `用户想把刚才的空调设定温度调${intent.temperatureDirection}，还没有说目标温度。用已绑定的设备查询当前设定温度，简短询问要调到几度。本轮只查询。`
+      : '';
+    const power = intent?.powerAction
+      ? `用户明确要求${intent.powerAction === 'turn_on' ? '打开' : '关闭'}同一会话中刚才确认的设备。只执行 ${intent.powerAction}，然后依据本轮回执回复。`
+      : '';
+    return { appendSystemContext: [guidance, explicitlyAllowed, ...specifics, relative, power, localStyle].filter(Boolean).join('\n') };
   });
   api.on('before_tool_call', (event, context) => {
     const run = activeRun(context.runId);
@@ -232,7 +253,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     }
     const request = parseRequest(raw, command);
     const intent = current.turn.intent;
-    if (!request || !intent?.devices.includes(request.device) || (command && !intent.writable)) {
+    if (!request || !intent?.devices.includes(request.device) || (command && (!intent.writable || (intent.powerAction && request.action !== intent.powerAction)))) {
       return { status: 'rejected', reason: 'device_or_action_out_of_scope' };
     }
     const token = await readPrivateToken(tokenFile).catch(() => undefined);
@@ -248,6 +269,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     const { sessionKey, messageId, runId } = turn;
     const previous = lastTarget.get(sessionKey);
     const intent = householdIntent(turn.text, previous && previous.expires > Date.now() ? previous.device : undefined);
+    if (intent && intent.devices.length > 1) lastTarget.delete(sessionKey);
     const expires = Date.now() + turnLifetimeMs;
     const turnKey = key(sessionKey, messageId);
     remember(turns, turnKey, { source: 'local', runId, blocked: false, intent, expires });
