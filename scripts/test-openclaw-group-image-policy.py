@@ -67,6 +67,23 @@ class GroupImagePolicyTest(unittest.TestCase):
         for key in keys:
             self.assertEqual(config["tools"]["toolsBySender"][key], {"allow": ["*"]})
 
+    def test_canonical_candidate_migrates_only_the_habitat_local_sender(self):
+        original = {"*": {"allow": ["web_fetch"]}, "id:fixture-owner": {"allow": ["*"]}}
+        config = {"tools": {"toolsBySender": copy.deepcopy(original)}}
+        target = "channel:webchat:amadeus-habitat-local"
+        policy = {"allow": ["amadeus_habitat_status", "amadeus_habitat_command"]}
+        prepare.ensure_habitat_local_tools(config)
+        prepare.ensure_habitat_local_tools(config)
+        self.assertEqual(config["tools"]["toolsBySender"], {**original, target: policy})
+        config["tools"]["toolsBySender"][target] = {"deny": ["*"]}
+        with self.assertRaisesRegex(SystemExit, "unexpected Habitat sender policy"):
+            prepare.ensure_habitat_local_tools(config)
+
+        root = Path(__file__).resolve().parents[1]
+        deploy = (root / "scripts/deploy-openclaw.sh").read_text()
+        scoped_migration = deploy.split("# --openclaw-only skips openclaw_prepare.py", 1)[1].split("\nPY\n", 1)[0]
+        self.assertIn("prepare.ensure_habitat_local_tools(config)", scoped_migration)
+
     def test_heartbeat_is_switched_off_without_touching_other_agent_defaults(self):
         config = {"agents": {"defaults": {"workspace": "/w", "heartbeat": {"every": "30m", "target": "none"}}}}
         prepare.ensure_heartbeat_disabled(config)

@@ -1339,6 +1339,7 @@ prepare.ensure_group_image_policies(config.setdefault("channels", {}).setdefault
 prepare.ensure_heartbeat_disabled(config)
 prepare.ensure_arthur_combo_thinking_levels(config)
 prepare.ensure_non_owner_luckin_tools(config)
+prepare.ensure_habitat_local_tools(config)
 prepare.ensure_tool_search_directory_mode(config)
 if prepare.okabe_requested(path.parent.parent, config):
     config = prepare.configure_okabe(config)
