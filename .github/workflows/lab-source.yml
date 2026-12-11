@@ -27,9 +27,10 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.19.0 --activate
           pnpm install --frozen-lockfile
-      - name: Lab PUBG plugin build
+      - name: Build Lab plugins and their workspace dependencies
         run: |
           pnpm build:pubg
+          pnpm build:amadeus
       - name: Lab and Product Radar regressions
         run: |
           pnpm typecheck:pubg
