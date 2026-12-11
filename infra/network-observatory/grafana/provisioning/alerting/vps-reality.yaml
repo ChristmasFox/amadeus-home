@@ -4,19 +4,19 @@ groups:
   - orgId: 1
     name: vps-reality-probe
     folder: "01 总览与告警"
-    interval: 1m
+    interval: 10s
     rules:
       - uid: vps-reality-probe-failed
         title: VPSRealityProbeFailed
         condition: C
-        for: 2m
+        for: 0s
         noDataState: OK
         execErrState: Error
         labels:
           severity: warning
           component: vps
         annotations:
-          summary: "VPS Reality 端到端探测失败，请检查节点和本机探针"
+          summary: "M204 对 VPS Reality 的本轮拨测连续三次失败"
         data:
           - refId: A
             relativeTimeRange:
@@ -24,7 +24,7 @@ groups:
               to: 0
             datasourceUid: ano-vm
             model:
-              expr: 'm204_vps_reality_probe_success{job="vps-reality"} == 0'
+              expr: 'last_over_time(m204_vps_probe_failed_attempts{job="vps-reality",probe="reality"}[10m]) == 3'
               instant: true
               range: false
               refId: A
@@ -49,17 +49,17 @@ groups:
               expression: $B >= 0
               refId: C
               type: math
-      - uid: vps-reality-probe-stale
-        title: VPSRealityProbeStale
+      - uid: vps-subscription-probe-failed
+        title: VPSSubscriptionProbeFailed
         condition: C
-        for: 1m
+        for: 0s
         noDataState: OK
         execErrState: Error
         labels:
           severity: warning
           component: vps
         annotations:
-          summary: "VPS Reality 探针超过 10 分钟未更新，请检查 M204 上的探针"
+          summary: "M204 对 VPS 订阅的本轮检查连续三次失败"
         data:
           - refId: A
             relativeTimeRange:
@@ -67,7 +67,7 @@ groups:
               to: 0
             datasourceUid: ano-vm
             model:
-              expr: '(time() - m204_vps_reality_probe_timestamp_seconds{job="vps-reality"} > 600) or absent_over_time(m204_vps_reality_probe_timestamp_seconds{job="vps-reality"}[10m])'
+              expr: 'last_over_time(m204_vps_probe_failed_attempts{job="vps-reality",probe="subscription"}[10m]) == 3'
               instant: true
               range: false
               refId: A
@@ -93,17 +93,22 @@ groups:
               refId: C
               type: math
 
-      - uid: vps-subscription-probe-failed
-        title: VPSSubscriptionProbeFailed
+  - orgId: 1
+    name: vps-reality-probe-freshness
+    folder: "01 总览与告警"
+    interval: 1m
+    rules:
+      - uid: vps-reality-probe-stale
+        title: VPSRealityProbeStale
         condition: C
-        for: 2m
+        for: 1m
         noDataState: OK
         execErrState: Error
         labels:
           severity: warning
           component: vps
         annotations:
-          summary: "VPS 订阅业务探测失败，请检查订阅服务及公网访问"
+          summary: "VPS Reality 探针超过 10 分钟未更新，请检查 M204 上的探针"
         data:
           - refId: A
             relativeTimeRange:
@@ -111,7 +116,7 @@ groups:
               to: 0
             datasourceUid: ano-vm
             model:
-              expr: 'm204_vps_subscription_probe_success{job="vps-reality"} == 0'
+              expr: '(time() - m204_vps_reality_probe_timestamp_seconds{job="vps-reality"} > 600) or absent_over_time(m204_vps_reality_probe_timestamp_seconds{job="vps-reality"}[10m])'
               instant: true
               range: false
               refId: A

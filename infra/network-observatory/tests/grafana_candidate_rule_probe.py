@@ -14,8 +14,17 @@ selected = {'m204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-sta
             'vps-reality-probe-failed', 'vps-reality-probe-stale', 'vps-subscription-probe-failed', 'ano-blackbox-probe-failed'}
 rules = [r for config in configs for g in config['groups'] for r in g['rules'] if r['uid'] in selected]
 assert len(rules) == len(selected)
+confirmed_probes = {'vps-reality-probe-failed', 'vps-subscription-probe-failed'}
 for rule in rules:
-    rule['for'] = '0s'  # Accelerate the test; production timing remains unverified.
+    if rule['uid'] in confirmed_probes:
+        assert rule['for'] == '0s'
+    else:
+        rule['for'] = '0s'  # Accelerate unrelated rules.
+policies = json.loads(subprocess.run(['ruby', '-e', ruby, str(alerting / 'policies.yaml')],
+                                     check=True, text=True, capture_output=True).stdout)['policies'][0]
+probe_route, = [route for route in policies['routes'] if 'VPSSubscriptionProbeFailed' in route['object_matchers'][0][-1]]
+probe_route['receiver'] = 'receiver'
+assert probe_route['group_wait'] == '0s'
 
 remote = r'''
 import os, subprocess, sys, tempfile
@@ -34,6 +43,7 @@ import base64,json,os,secrets,socket,subprocess,sys,threading,time,urllib.error,
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 root=sys.argv[1]
 rules=json.loads(base64.b64decode('RULES_BASE64'))
+probe_route=json.loads(base64.b64decode('PROBE_ROUTE_BASE64'))
 open(root+'/alert_bridge.py','wb').write(base64.b64decode('BRIDGE_BASE64'))
 sys.path.insert(0,root)
 from alert_bridge import AlertBridgeServer, BridgeConfig
@@ -69,7 +79,7 @@ for d in ('alerting','datasources','dashboards','plugins','notifiers','access-co
 url=lambda p: 'http://'+host+':'+str(p)
 open(provision+'/datasources/synthetic.yaml','w').write(json.dumps({'apiVersion':1,'datasources':[{'name':'synthetic','uid':'ano-vm','type':'prometheus','access':'proxy','url':url(vmport),'jsonData':{'httpMethod':'POST','timeInterval':'10s'}}]}))
 open(provision+'/alerting/rules.yaml','w').write(json.dumps({'apiVersion':1,'groups':[{'orgId':1,'name':'candidate-test','folder':'Synthetic','interval':'10s','rules':rules}]}))
-open(provision+'/alerting/contacts.yaml','w').write(json.dumps({'apiVersion':1,'contactPoints':[{'orgId':1,'name':'receiver','receivers':[{'uid':'webhook','type':'webhook','settings':{'url':url(receiver.server_port)+'/alerts'}}]}],'policies':[{'orgId':1,'receiver':'receiver','group_by':['alertname'],'group_wait':'1s','group_interval':'2s','repeat_interval':'1h'}]}))
+open(provision+'/alerting/contacts.yaml','w').write(json.dumps({'apiVersion':1,'contactPoints':[{'orgId':1,'name':'receiver','receivers':[{'uid':'webhook','type':'webhook','settings':{'url':url(receiver.server_port)+'/alerts'}}]}],'policies':[{'orgId':1,'receiver':'receiver','group_by':['alertname'],'group_wait':'1s','group_interval':'2s','repeat_interval':'1h','routes':[probe_route]}]}))
 env={'PATH':'/usr/bin:/bin','HOME':root,'GF_PATHS_DATA':root+'/data','GF_PATHS_LOGS':root+'/logs','GF_PATHS_PLUGINS':root+'/plugins','GF_PATHS_PROVISIONING':provision,'GF_SERVER_HTTP_ADDR':host,'GF_SERVER_HTTP_PORT':str(grafport),'GF_SECURITY_ADMIN_PASSWORD':secrets.token_hex(16),'GF_UNIFIED_ALERTING_MIN_INTERVAL':'10s','GF_ANALYTICS_REPORTING_ENABLED':'false','GF_ANALYTICS_CHECK_FOR_UPDATES':'false','GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES':'false','GF_PLUGINS_PREINSTALL_DISABLED':'true','GF_NEWS_NEWS_FEED_ENABLED':'false','GOMEMLIMIT':'192MiB'}
 log=open(root+'/grafana.log','w+')
 vm=subprocess.Popen([root+'/bin/vm','-storageDataPath='+root+'/vmdata','-httpListenAddr='+host+':'+str(vmport),'-search.latencyOffset=0s','-memory.allowedBytes=67108864'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -86,6 +96,8 @@ def write(ssh,probe,stale,backlog):
     timestamp=int(time.time()) - (240 if stale else 0)
     reality_timestamp=int(time.time()) - (601 if stale else 0)
     body=('m204_service_up{job="m204",service="ssh"} '+str(ssh)+'\n'+'m204_openwrt_probe_unavailable{job="m204"} '+str(probe)+'\n'+'m204_snapshot_timestamp_seconds{job="m204"} '+str(timestamp)+'\n'+'ano_owner_outbox_oldest_pending_seconds{job="alert-bridge"} '+str(backlog)+'\n'+'m204_vps_reality_probe_success{job="vps-reality"} '+str(ssh)+'\n'+'m204_vps_subscription_probe_success{job="vps-reality"} '+str(ssh)+'\n'+'m204_vps_reality_probe_timestamp_seconds{job="vps-reality"} '+str(reality_timestamp)+'\n'+'probe_success{job="integrations/blackbox/emby_public"} '+str(ssh)+'\n').encode()
+    body+=(''.join(f'm204_vps_probe_failed_attempts{{job="vps-reality",probe="{name}"}} {3 if ssh==0 else 0}\n'
+                  for name in ('reality','subscription'))).encode()
     opener.open(urllib.request.Request(url(vmport)+'/api/v1/import/prometheus',data=body,method='POST'),timeout=5).read()
     opener.open(url(vmport)+'/internal/force_flush',timeout=5).read()
 def received(status):
@@ -125,6 +137,7 @@ finally:
     log.close()
 '''
 inner = inner.replace('RULES_BASE64', base64.b64encode(json.dumps(rules).encode()).decode())
+inner = inner.replace('PROBE_ROUTE_BASE64', base64.b64encode(json.dumps(probe_route).encode()).decode())
 inner = inner.replace('BRIDGE_BASE64', base64.b64encode(bridge_path.read_bytes()).decode())
 result = subprocess.run(['orb','-m','nyannyan','-u','root','python3','-c',remote],input=inner,text=True)
 sys.exit(result.returncode)

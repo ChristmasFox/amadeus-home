@@ -16,3 +16,10 @@ policies:
             - "="
             - M204AvalonDiskLow
         repeat_interval: 720h
+      - receiver: amadeus-alert-bridge
+        object_matchers:
+          - - alertname
+            - "=~"
+            - VPSRealityProbeFailed|VPSSubscriptionProbeFailed
+        group_wait: 0s
+        group_interval: 30s

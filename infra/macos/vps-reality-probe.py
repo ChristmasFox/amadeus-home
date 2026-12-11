@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test the configured Reality node without changing the active proxy selection."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fcntl
 import http.client
 import json
@@ -18,6 +19,7 @@ PROFILES = CONFIG.with_name('profiles.yaml')
 CLIENT = '/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo'
 NODE = 'Amadeus-M204-Net-Core-Reality'
 STATE = Path.home() / '.local/state/amadeus/vps-reality-probe'
+MAX_PROBE_ATTEMPTS = 3
 REMOTE_PUSH = r'''
 import socket, subprocess, sys, urllib.request
 ip=subprocess.check_output(['docker','inspect','-f','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}','amadeus-network-observatory-victoriametrics-1'],text=True).strip()
@@ -114,10 +116,25 @@ def probe_subscription():
         connection.close()
 
 
-def push(reality_success, subscription_success, now):
-    body = (f'm204_vps_reality_probe_success{{job="vps-reality"}} {int(reality_success)}\n'
-            f'm204_vps_subscription_probe_success{{job="vps-reality"}} {int(subscription_success)}\n'
-            f'm204_vps_reality_probe_timestamp_seconds{{job="vps-reality"}} {int(now)}\n')
+def run_probe(check):
+    for attempt in range(1, MAX_PROBE_ATTEMPTS + 1):
+        try:
+            if check():
+                return True, attempt - 1
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, http.client.HTTPException):
+            pass
+    return False, MAX_PROBE_ATTEMPTS
+
+
+def probe_metrics(name, success, failures):
+    return [
+        f'm204_vps_{name}_probe_success{{job="vps-reality"}} {int(success)}',
+        f'm204_vps_probe_failed_attempts{{job="vps-reality",probe="{name}"}} {failures}',
+    ]
+
+
+def push(lines):
+    body = '\n'.join(lines) + '\n'
     subprocess.run(['orb', '-m', 'nyannyan', '-u', 'root', 'python3', '-c', REMOTE_PUSH],
                    input=body, text=True, check=True, timeout=20, stdout=subprocess.DEVNULL)
 
@@ -136,23 +153,28 @@ def main():
         except BlockingIOError:
             print('REALITY_PROBE=already_running')
             return 1
-        try:
-            reality_success = probe(load_node())
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
-            reality_success = False
-        try:
-            subscription_success = probe_subscription()
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, http.client.HTTPException):
-            subscription_success = False
-        if args.push:
-            try:
-                push(reality_success, subscription_success, time.time())
-            except (OSError, subprocess.SubprocessError):
-                print('REALITY_PROBE_METRIC=unavailable')
-                return 1
-        print('REALITY_PROBE=' + ('passed' if reality_success else 'failed'))
-        print('SUBSCRIPTION_PROBE=' + ('passed' if subscription_success else 'failed'))
-        return 0 if reality_success and subscription_success else 1
+        all_checks_ok = True
+        export_failed = False
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            pending = {
+                workers.submit(run_probe, lambda: probe(load_node())): 'reality',
+                workers.submit(run_probe, probe_subscription): 'subscription',
+            }
+            for completed, future in enumerate(as_completed(pending), start=1):
+                name = pending[future]
+                success, failures = future.result()
+                all_checks_ok = all_checks_ok and success
+                print(f'{name.upper()}_PROBE=' + ('passed' if success else 'failed'), flush=True)
+                if args.push:
+                    lines = probe_metrics(name, success, failures)
+                    if completed == len(pending) and not export_failed:
+                        lines.append(f'm204_vps_reality_probe_timestamp_seconds{{job="vps-reality"}} {int(time.time())}')
+                    try:
+                        push(lines)
+                    except (OSError, subprocess.SubprocessError):
+                        print('REALITY_PROBE_METRIC=unavailable', flush=True)
+                        export_failed = True
+        return 0 if all_checks_ok and not export_failed else 1
 
 
 if __name__ == '__main__':
