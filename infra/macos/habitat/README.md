@@ -24,6 +24,6 @@ swiftc -parse-as-library infra/macos/habitat/listen.swift \
 python3 infra/macos/habitat/kurisu-client.py --listen /tmp/habitat-listen
 ```
 
-The helper requires Apple on-device recognition for the chosen language. It stops after silence, a final transcription, or a bounded recording window. It writes the transcript to the client and keeps no recording. To play Kurisu's reply, add `--tts-credential-file` pointing to a protected file for the existing local Qwen3 voice service. The client synthesizes through the fixed local Kurisu voice profile.
+The helper requires Apple on-device recognition for the chosen language. It stops after silence, a final transcription, or a bounded recording window. It writes the transcript to the client and keeps no recording. To play Kurisu's reply, add `--tts-credential-file` pointing to a protected file for the existing M204 speech service. The client uses its shared model alias and requests the `kurisu-v1` voice profile. Playback starts after the complete MP3 arrives.
 
 The first hardware activation uses the one-shot entry. Wake-word listening, far-field performance, echo cancellation and interruption during playback require a separate test run with the installed microphone.
