@@ -10,7 +10,6 @@ import { registerHabitat } from '../src/capabilities/habitat/register.js';
 
 type Route = Parameters<OpenClawPluginApi['registerHttpRoute']>[0];
 type Dispatch = Parameters<OpenClawPluginApi['runtime']['channel']['reply']['dispatchReplyWithBufferedBlockDispatcher']>[0];
-type NativeDispatch = Parameters<OpenClawPluginApi['runtime']['channel']['reply']['dispatchReplyFromConfig']>[0];
 type NativeToolPolicy = (context: Record<string, unknown>) => string[] | undefined;
 type Hook = (...args: never[]) => unknown;
 const result = { queuedFinal: true, counts: { final: 1, tool: 0, block: 0 } };
@@ -28,9 +27,9 @@ test('M204 local requests use a distinct capability, native scoped dispatch and 
   const factories = new Map<string, (context: OpenClawPluginToolContext) => AnyAgentTool>();
   const hooks = new Map<string, Hook>();
   const nativeRequests: Dispatch[] = [];
-  const overlays: NativeDispatch['configOverride'][] = [];
   const sidecarBodies: unknown[] = [];
   let route: Route | undefined;
+  let nativeFailure = false;
   const server = createServer(async (req, res) => {
     if (req.url === '/v1/status') {
       assert.equal(req.headers.authorization, `Bearer ${serviceToken}`);
@@ -68,14 +67,16 @@ test('M204 local requests use a distinct capability, native scoped dispatch and 
     registerTool(factory: (context: OpenClawPluginToolContext) => AnyAgentTool, options: { name: string }) { factories.set(options.name, factory); },
     registerHttpRoute(value: Route) { route = value; },
     runtime: { channel: { reply: {
-      async dispatchReplyFromConfig(params: NativeDispatch) {
-        overlays.push(params.configOverride);
-        return result;
-      },
       async dispatchReplyWithBufferedBlockDispatcher(params: Dispatch) {
         nativeRequests.push(params);
         const ctx = params.ctx;
-        await params.dispatchReplyFromConfig!({ ctx, cfg: params.cfg } as NativeDispatch);
+        if (nativeFailure) {
+          await params.dispatcherOptions.deliver(
+            { text: 'internal dispatch failure', isError: true },
+            { kind: 'final' } as Parameters<Dispatch['dispatcherOptions']['deliver']>[1],
+          );
+          return result;
+        }
         assert.equal(ctx.Provider, 'webchat');
         assert.equal(ctx.CommandAuthorized, false);
         assert.equal(ctx.OriginatingChannel, undefined);
@@ -142,15 +143,23 @@ test('M204 local requests use a distinct capability, native scoped dispatch and 
   }
   assert.equal((await post(localToken, { ...request, text: '关闭客厅灯' })).status, 409);
   assert.equal(nativeRequests.length, 1);
-  assert.match(nativeRequests[0]?.ctx.SessionKey ?? '', /^agent:main:habitat:[a-f0-9]{24}$/u);
+  assert.match(nativeRequests[0]?.ctx.SessionKey ?? '', /^agent:main:webchat:habitat-local:direct:[a-f0-9]{24}$/u);
   assert.deepEqual(nativeRequests[0]?.toolsAllow, ['amadeus_habitat_status']);
-  assert.deepEqual(overlays[0]?.tools?.toolsBySender, { [`id:${localSender}`]: { allow: ['amadeus_habitat_status'] } });
+  assert.deepEqual(nativeRequests[0]?.cfg.tools?.toolsBySender, {
+    '*': { allow: ['web_fetch'] },
+    [`channel:webchat:${localSender}`]: { allow: ['amadeus_habitat_status'] },
+  });
+  assert.deepEqual(api.config.tools?.toolsBySender, { '*': { allow: ['web_fetch'] } });
   assert.deepEqual(sidecarBodies, [{ device: 'living_room_light' }]);
   const actual = nativeRequests[0]!;
   assert.equal(globalState.__amadeusHabitatToolPolicyV1({
     agentId: 'main', sessionKey: actual.ctx.SessionKey, messageId: actual.ctx.MessageSid,
     channel: 'webchat', accountId: actual.ctx.AccountId, senderId: actual.ctx.SenderId, runId: actual.replyOptions!.runId,
   }), undefined);
+  nativeFailure = true;
+  const failed = await post(localToken, { ...request, requestId: '35f32d76-b0d1-4e6c-a7b8-d89dfb139cb7' });
+  assert.equal(failed.status, 502);
+  assert.deepEqual(await failed.json(), { status: 'error', reason: 'reply_unavailable' });
   await writeFile(habitatLocalTokenFile, serviceToken);
   assert.equal((await post(localToken)).status, 503);
 });

@@ -9,6 +9,7 @@ export const localPath = '/api/plugins/amadeus/habitat-local';
 export const localSender = 'amadeus-habitat-local';
 export const localAccount = 'habitat-local';
 export const localChannel = 'webchat';
+const localPolicyKey = `channel:${localChannel}:${localSender}`;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
 const maxInputBytes = 4096;
 const maxReplyChars = 3000;
@@ -61,8 +62,15 @@ async function inputFrom(request: IncomingMessage): Promise<LocalInput | undefin
 async function dispatch(api: OpenClawPluginApi, turn: LocalTurn, tools: string[]): Promise<LocalResult> {
   let reply: string | undefined;
   const channel = api.runtime.channel.reply;
+  const cfg = {
+    ...api.config,
+    tools: {
+      ...api.config.tools,
+      toolsBySender: { ...api.config.tools?.toolsBySender, [localPolicyKey]: { allow: tools } },
+    },
+  };
   await channel.dispatchReplyWithBufferedBlockDispatcher({
-    cfg: api.config,
+    cfg,
     ctx: {
       Body: turn.text,
       RawBody: turn.text,
@@ -91,14 +99,9 @@ async function dispatch(api: OpenClawPluginApi, turn: LocalTurn, tools: string[]
       suppressDefaultToolProgressMessages: true,
       suppressTyping: true,
     },
-    // Keep the existing wildcard sender policy for every other turn.
-    dispatchReplyFromConfig: (params) => channel.dispatchReplyFromConfig({
-      ...params,
-      configOverride: { tools: { toolsBySender: { [`id:${localSender}`]: { allow: tools } } } },
-    }),
     dispatcherOptions: {
       deliver: async (payload, info) => {
-        if (info.kind !== 'final' || typeof payload.text !== 'string') return;
+        if (info.kind !== 'final' || payload.isError || typeof payload.text !== 'string') return;
         const decoded = decodeAgentReply({
           runId: turn.runId, sessionKey: turn.sessionKey, channel: localChannel, origin: 'external_user',
         }, payload.text);
@@ -144,7 +147,7 @@ export function registerHabitatLocalIngress(api: OpenClawPluginApi, localTokenFi
         send(response, errorResponse(400, 'invalid_input'));
         return;
       }
-      const sessionKey = `agent:main:habitat:${digest(input.conversationId).toString('hex').slice(0, 24)}`;
+      const sessionKey = `agent:main:${localChannel}:${localAccount}:direct:${digest(input.conversationId).toString('hex').slice(0, 24)}`;
       const bodyDigest = digest(JSON.stringify(input)).toString('hex');
       for (const [id, entry] of requests) if (entry.expires <= Date.now()) requests.delete(id);
       const existing = requests.get(input.requestId);
