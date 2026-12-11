@@ -67,11 +67,11 @@ with tempfile.TemporaryDirectory(prefix="radar-apply-guard-") as temporary:
 
     explicit = invoke(["--apply", "--build-radar"], env=env)
     assert explicit.returncode == 2
-    assert "Refusing Product Radar-only apply" in explicit.stderr
+    assert "Manual OpenClaw --apply is disabled" in explicit.stderr, explicit.stderr
 
     automatic = invoke(["--apply", "--build-auto"], env=env)
     assert automatic.returncode == 2, automatic.stderr
-    assert "Refusing Product Radar-only apply" in automatic.stderr
+    assert "Manual OpenClaw --apply is disabled" in automatic.stderr, automatic.stderr
 
     calls = orb_log.read_text(encoding="utf-8").splitlines()
     assert calls
