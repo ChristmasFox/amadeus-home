@@ -12,6 +12,7 @@
       "mediaAdapterBaseUrl": { "type": "string", "maxLength": 512 },
       "habitatServiceBaseUrl": { "type": "string", "maxLength": 512 },
       "habitatServiceTokenFile": { "type": "string", "maxLength": 1024 },
+      "habitatLocalTokenFile": { "type": "string", "maxLength": 1024 },
       "homeLabServiceBaseUrl": { "type": "string", "maxLength": 512 },
       "openWrtBaseUrl": { "type": "string", "maxLength": 512 },
       "macSshHost": { "type": "string", "maxLength": 256 },

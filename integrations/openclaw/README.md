@@ -189,3 +189,20 @@ for offline validation. On the candidate, verify an owner query and its
 matching sidecar request. Verify a guest and group query generate zero
 sidecar requests. For an authorized reversible action, compare HA state with
 Kurisu's reply and restore the initial state. Promote via canonical Lab release.
+
+### Habitat text from M204
+
+Set `AMADEUS_HABITAT_LOCAL_TOKEN_FILE` to a second private, mode-`0600` bearer
+file. Use a different value from the service token. The plugin then adds
+`POST /api/plugins/amadeus/habitat-local` on the existing Gateway. This route
+accepts connections only from the container's loopback socket, regardless of
+forwarded headers. OrbStack's published port delivers both Mac loopback and
+LAN connections over the container's bridge, so use the M204 client's local
+container bridge. The client needs the local bearer only. No Gateway operator
+credential is used.
+
+Send a JSON object with UUID `requestId` and `conversationId`, and a `text`
+string. The server derives a separate `agent:main:habitat` session from that
+conversation, runs only the current Habitat tools and returns Kurisu's reply
+in `{"status":"ok","text":"…"}`. Keep the same request ID when retrying the same
+turn. Use a new conversation ID for a fresh conversation.
