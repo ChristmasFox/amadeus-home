@@ -22,6 +22,12 @@ test('Habitat recognizes device aliases, explicit controls, ambiguous choices, a
   assert.deepEqual(householdIntent('打开吧', 'apple_tv'), { devices: [], writable: false });
   assert.equal(householdIntent('翻译：把卧室冷锋开到 26℃'), undefined);
   assert.equal(householdIntent('帮我查一下服务器状态'), undefined);
+  for (const [action, value] of [['turn_on', true], ['turn_off', false]] as const) {
+    const power = { device: 'living_room_light', action };
+    assert.deepEqual(parseRequest({ ...power, value }, true), power);
+    assert.equal(parseRequest({ ...power, value: !value }, true), undefined);
+    assert.equal(parseRequest({ ...power, value: Number(value) }, true), undefined);
+  }
   for (const input of [
     { device: 'light.original_entity', action: 'turn_on' },
     { device: 'living_room_light', action: 'turn_on', requestId: 'model-supplied' },
@@ -208,5 +214,18 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('ambiguous-open')), [statusName]);
   assert.equal((await call(commandName, 'ambiguous-open', { device: 'living_room_light', action: 'turn_on' })).status, 'rejected');
   assert.equal(requests.length, 6);
+
+  await admit('explicit-power', '打开客厅灯');
+  assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('explicit-power')), [statusName, commandName]);
+  const power = { device: 'living_room_light', action: 'turn_on' };
+  assert.equal((await call(commandName, 'explicit-power', { ...power, value: false })).status, 'rejected');
+  assert.equal((await call(commandName, 'explicit-power', { ...power, value: true })).status, 'accepted');
+  assert.equal((await call(commandName, 'explicit-power', power)).status, 'accepted');
+  assert.equal(requests.length, 8);
+  const sent = requests[6]?.body;
+  assert.equal(sent?.device, 'living_room_light');
+  assert.equal(sent?.action, 'turn_on');
+  assert.equal(Object.hasOwn(sent ?? {}, 'value'), false);
+  assert.deepEqual(requests[6], requests[7]);
 
 });
