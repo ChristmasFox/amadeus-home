@@ -163,7 +163,7 @@ class TsdbFoundationGrafanaTests(unittest.TestCase):
         self.assertEqual(dashboard["schemaVersion"], 39)
         self.assertFalse(dashboard["editable"])
         self.assertEqual(dashboard["uid"], "ano-stack-health")
-        self.assertEqual(dashboard["title"], "ANO Stack Health")
+        self.assertEqual(dashboard["title"], "05 观测栈自身健康")
         self.assertEqual(dashboard["tags"], ["ANO", "metrics", "health"])
 
         panels = dashboard["panels"]

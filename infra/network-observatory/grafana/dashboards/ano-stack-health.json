@@ -1,76 +1,338 @@
 {
-  "annotations": {"list": []},
+  "annotations": {
+    "list": []
+  },
   "editable": false,
   "graphTooltip": 1,
   "panels": [
     {
+      "id": 1,
+      "title": "服务采集状态",
+      "description": "Alloy 最近一次采集各服务指标的结果。",
+      "type": "table",
       "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Scrape target health reported by Alloy for internal observability services.",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 10},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "min by (job) (up{job!~\"integrations/blackbox/.+\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
       "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {"options": {"0": {"color": "red", "text": "DOWN"}, "1": {"color": "green", "text": "UP"}}, "type": "value"}
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "red", "value": null},
-              {"color": "green", "value": 1}
+        "defaults": {"noValue": "未采集"},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "采集目标"},
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "alert-bridge": {"text": "告警转发"},
+                      "alloy": {"text": "Alloy 采集器"},
+                      "amadeus-image": {"text": "图片资产服务"},
+                      "grafana-alerting": {"text": "Grafana 告警"},
+                      "habitat": {"text": "Habitat 家居控制"},
+                      "m204": {"text": "M204 主机"},
+                      "tts": {"text": "语音合成"},
+                      "victoriametrics": {"text": "VictoriaMetrics 指标库"},
+                      "vps": {"text": "VPS 指标"}
+                    }
+                  }
+                ]
+              }
             ]
           },
-          "unit": "none"
+          {
+            "matcher": {"id": "byName", "options": "状态"},
+            "properties": [
+              {"id": "custom.width", "value": 138},
+              {"id": "custom.align", "value": "center"},
+              {
+                "id": "custom.cellOptions",
+                "value": {"type": "color-text"}
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {"text": "采集失败", "color": "red"},
+                      "1": {"text": "正常", "color": "green"}
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {"displayName": "状态", "desc": false}
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"job": 0, "Value": 1, "Value #A": 1},
+            "renameByName": {"job": "采集目标", "Value": "状态", "Value #A": "状态"}
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "拨测采集状态",
+      "description": "Alloy 读取拨测指标的状态。目标是否可达请查看「服务与线路拨测」。",
+      "type": "table",
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 10},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "min by (job) (up{job=~\"integrations/blackbox/.+\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"noValue": "未采集"},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "拨测目标"},
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "integrations/blackbox/dns_public": {"text": "公网 DNS"},
+                      "integrations/blackbox/loki_ready": {"text": "Loki 日志服务"},
+                      "integrations/blackbox/victoriametrics_health": {"text": "VictoriaMetrics 指标库"},
+                      "integrations/blackbox/openclaw_health": {"text": "OpenClaw 网关"},
+                      "integrations/blackbox/ninerouter_health": {"text": "9Router 网关"},
+                      "integrations/blackbox/collector_tcp": {"text": "日志采集入口"},
+                      "integrations/blackbox/immich_public": {"text": "Immich 公网入口"},
+                      "integrations/blackbox/emby_public": {"text": "Emby 公网入口"},
+                      "integrations/blackbox/vps_derp_public": {"text": "VPS DERP 入口"}
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "状态"},
+            "properties": [
+              {"id": "custom.width", "value": 138},
+              {"id": "custom.align", "value": "center"},
+              {
+                "id": "custom.cellOptions",
+                "value": {"type": "color-text"}
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {"text": "采集失败", "color": "red"},
+                      "1": {"text": "正常", "color": "green"}
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {"displayName": "状态", "desc": false}
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"job": 0, "Value": 1, "Value #A": 1},
+            "renameByName": {"job": "拨测目标", "Value": "状态", "Value #A": "状态"}
+          }
+        }
+      ]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "观测服务进程占用的常驻内存（RSS）。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "bytes"
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "alert-bridge"},
+            "properties": [
+              {"id": "displayName", "value": "告警转发"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "alloy"},
+            "properties": [
+              {"id": "displayName", "value": "Alloy 采集器"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "amadeus-image"},
+            "properties": [
+              {"id": "displayName", "value": "图片资产服务"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "grafana-alerting"},
+            "properties": [
+              {"id": "displayName", "value": "Grafana 告警"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "habitat"},
+            "properties": [
+              {"id": "displayName", "value": "Habitat 家居控制"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "m204"},
+            "properties": [
+              {"id": "displayName", "value": "M204 主机"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "tts"},
+            "properties": [
+              {"id": "displayName", "value": "语音合成"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "victoriametrics"},
+            "properties": [
+              {"id": "displayName", "value": "VictoriaMetrics 指标库"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "vps"},
+            "properties": [
+              {"id": "displayName", "value": "VPS 指标"}
+            ]
+          }
+        ]
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 10},
+      "id": 2,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "process_resident_memory_bytes",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ],
+      "title": "进程常驻内存",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "description": "VictoriaMetrics 各存储分片中的样本总数。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 0},
-      "id": 1,
-      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "up", "legendFormat": "{{job}}", "refId": "A"}],
-      "title": "Scrape target status",
-      "type": "stat"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Resident set size (RSS) reported by each scraped observability process.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "bytes"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 6},
-      "id": 2,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "process_resident_memory_bytes", "legendFormat": "{{job}}", "refId": "A"}],
-      "title": "Process resident memory",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Total rows stored in VictoriaMetrics across storage parts.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "short"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 6},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 10},
       "id": 3,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "sum(vm_rows)", "legendFormat": "vm_rows", "refId": "A"}],
-      "title": "VictoriaMetrics active series",
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "sum(vm_rows)",
+          "legendFormat": "存储样本",
+          "refId": "A"
+        }
+      ],
+      "title": "VictoriaMetrics 存储样本数",
       "type": "timeseries"
     },
     {
       "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Rate of metric samples sent by Alloy to VictoriaMetrics via remote_write.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "ops"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 14},
+      "description": "过去 5 分钟内 Alloy 平均每秒向 VictoriaMetrics 写入的样本数。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "suffix: 样本/秒"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 18},
       "id": 4,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "sum(rate(prometheus_remote_storage_samples_total[5m]))", "legendFormat": "samples/s", "refId": "A"}],
-      "title": "Alloy remote-write samples rate",
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "sum(rate(prometheus_remote_storage_samples_total[5m]))",
+          "legendFormat": "写入样本",
+          "refId": "A"
+        }
+      ],
+      "title": "Alloy 写入速率",
       "type": "timeseries"
     }
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["ANO", "metrics", "health"],
-  "templating": {"list": []},
+  "tags": [
+    "ANO",
+    "metrics",
+    "health"
+  ],
+  "templating": {
+    "list": []
+  },
   "time": {"from": "now-6h", "to": "now"},
   "timepicker": {},
   "timezone": "browser",
-  "title": "ANO Stack Health",
+  "title": "05 观测栈自身健康",
   "uid": "ano-stack-health",
   "version": 1
 }
