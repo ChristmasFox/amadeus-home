@@ -380,6 +380,15 @@ def ensure_non_owner_luckin_tools(config: dict) -> None:
     senders["*"] = wanted
 
 
+def ensure_habitat_local_tools(config: dict) -> None:
+    senders = config.setdefault("tools", {}).setdefault("toolsBySender", {})
+    target = "channel:webchat:amadeus-habitat-local"
+    wanted = {"allow": ["amadeus_habitat_status", "amadeus_habitat_command"]}
+    if senders.get(target) not in (None, wanted):
+        raise SystemExit("unexpected Habitat sender policy; refuse to replace unrelated restrictions")
+    senders[target] = wanted
+
+
 def ensure_heartbeat_disabled(config: dict) -> None:
     """Lab runs no heartbeat: it polled the shared main session every 30 minutes with nothing to check (no HEARTBEAT.md),
     about 14% of all input tokens at a ~1% cache hit. A zero interval is the documented way to turn it off; the
@@ -669,9 +678,7 @@ def main() -> None:
     tools["toolsBySender"] = {"*": {"allow": [*NON_OWNER_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]}}
     for key in owner_tool_policy_keys(owner_phone(owner_target_value)):
         tools["toolsBySender"][key] = {"allow": ["*"]}
-    tools["toolsBySender"]["channel:webchat:amadeus-habitat-local"] = {
-        "allow": ["amadeus_habitat_status", "amadeus_habitat_command"],
-    }
+    ensure_habitat_local_tools(config)
 
     whatsapp = config.setdefault("channels", {}).setdefault("whatsapp", {})
     phone = owner_phone(owner_target_value)
