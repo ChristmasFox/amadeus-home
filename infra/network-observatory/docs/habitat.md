@@ -1,6 +1,6 @@
 # Habitat 家居控制监控
 
-在 Network Observatory 的 **Habitat 家居控制** 面板查看服务、HA 入口、HA API 依赖和指标采集状态。请求图按操作和结果分组。延迟图显示 Habitat 服务的 P50、P95，包含往返 HA 和回读状态的时间。WhatsApp 请求到回复以及未来的语音采集和播放时间不包含在服务延迟中。
+在 Network Observatory 的 **05 家庭自动化 → 01 家居控制（Habitat）** 面板查看服务、HA 入口、HA API 依赖和指标采集状态。请求图按操作和结果分组。延迟图显示 Habitat 服务的 P50、P95，包含往返 HA 和回读状态的时间。WhatsApp 请求到回复以及未来的语音采集和播放时间不包含在服务延迟中。
 
 ## 检查和通知
 

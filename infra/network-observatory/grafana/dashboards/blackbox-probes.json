@@ -1,97 +1,370 @@
 {
-  "annotations": {"list": []},
+  "annotations": {
+    "list": []
+  },
   "editable": false,
   "graphTooltip": 1,
   "panels": [
     {
+      "id": 1,
+      "title": "当前探针状态",
+      "description": "各目标最近一次拨测的结果，失败项排在前面。",
+      "type": "table",
       "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Current reachability of each blackbox probe target (1 = UP, 0 = DOWN).",
+      "gridPos": {"x": 0, "y": 0, "w": 14, "h": 10},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "min by (job) (probe_success)",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
       "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {"options": {"0": {"color": "red", "text": "DOWN"}, "1": {"color": "green", "text": "UP"}}, "type": "value"}
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "red", "value": null},
-              {"color": "green", "value": 1}
+        "defaults": {"noValue": "未采集"},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "探测目标"},
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "integrations/blackbox/dns_public": {"text": "公网 DNS"},
+                      "integrations/blackbox/loki_ready": {"text": "Loki 日志服务"},
+                      "integrations/blackbox/victoriametrics_health": {"text": "VictoriaMetrics 指标库"},
+                      "integrations/blackbox/openclaw_health": {"text": "OpenClaw 网关"},
+                      "integrations/blackbox/ninerouter_health": {"text": "9Router 网关"},
+                      "integrations/blackbox/collector_tcp": {"text": "日志采集入口"},
+                      "integrations/blackbox/immich_public": {"text": "Immich 公网入口"},
+                      "integrations/blackbox/emby_public": {"text": "Emby 公网入口"},
+                      "integrations/blackbox/vps_derp_public": {"text": "VPS DERP 入口"}
+                    }
+                  }
+                ]
+              }
             ]
           },
-          "unit": "none"
-        },
-        "overrides": []
+          {
+            "matcher": {"id": "byName", "options": "状态"},
+            "properties": [
+              {"id": "custom.width", "value": 138},
+              {"id": "custom.align", "value": "center"},
+              {
+                "id": "custom.cellOptions",
+                "value": {"type": "color-text"}
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {"text": "探测失败", "color": "red"},
+                      "1": {"text": "正常", "color": "green"}
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
-      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 0},
-      "id": 1,
-      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "probe_success", "legendFormat": "{{job}}", "refId": "A"}],
-      "title": "Probe uptime",
-      "type": "stat"
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {"displayName": "状态", "desc": false}
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"job": 0, "Value": 1, "Value #A": 1},
+            "renameByName": {"job": "探测目标", "Value": "状态", "Value #A": "状态"}
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "TLS 证书剩余天数",
+      "description": "按证书链中最早到期的证书计算，快到期的排在前面。",
+      "type": "table",
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "gridPos": {"x": 14, "y": 0, "w": 10, "h": 10},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "min by (job) ((probe_ssl_earliest_cert_expiry - time()) / 86400)",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"noValue": "未采集"},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "探测目标"},
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "integrations/blackbox/dns_public": {"text": "公网 DNS"},
+                      "integrations/blackbox/loki_ready": {"text": "Loki 日志服务"},
+                      "integrations/blackbox/victoriametrics_health": {"text": "VictoriaMetrics 指标库"},
+                      "integrations/blackbox/openclaw_health": {"text": "OpenClaw 网关"},
+                      "integrations/blackbox/ninerouter_health": {"text": "9Router 网关"},
+                      "integrations/blackbox/collector_tcp": {"text": "日志采集入口"},
+                      "integrations/blackbox/immich_public": {"text": "Immich 公网入口"},
+                      "integrations/blackbox/emby_public": {"text": "Emby 公网入口"},
+                      "integrations/blackbox/vps_derp_public": {"text": "VPS DERP 入口"}
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "剩余天数"},
+            "properties": [
+              {"id": "custom.width", "value": 138},
+              {"id": "custom.align", "value": "center"},
+              {
+                "id": "custom.cellOptions",
+                "value": {"type": "color-text"}
+              },
+              {"id": "unit", "value": "suffix: 天"},
+              {"id": "decimals", "value": 1},
+              {
+                "id": "color",
+                "value": {"mode": "thresholds"}
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "red", "value": null},
+                    {"color": "yellow", "value": 14},
+                    {"color": "green", "value": 30}
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {"displayName": "剩余天数", "desc": false}
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"job": 0, "Value": 1, "Value #A": 1},
+            "renameByName": {"job": "探测目标", "Value": "剩余天数", "Value #A": "剩余天数"}
+          }
+        }
+      ]
     },
     {
       "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "End-to-end probe duration in seconds across HTTP, TCP, and DNS targets.",
-      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"}, "unit": "s"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 6},
+      "description": "HTTP、TCP 和 DNS 拨测的总耗时。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "never"},
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/dns_public"},
+            "properties": [
+              {"id": "displayName", "value": "公网 DNS"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/loki_ready"},
+            "properties": [
+              {"id": "displayName", "value": "Loki 日志服务"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/victoriametrics_health"},
+            "properties": [
+              {"id": "displayName", "value": "VictoriaMetrics 指标库"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/openclaw_health"},
+            "properties": [
+              {"id": "displayName", "value": "OpenClaw 网关"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/ninerouter_health"},
+            "properties": [
+              {"id": "displayName", "value": "9Router 网关"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/collector_tcp"},
+            "properties": [
+              {"id": "displayName", "value": "日志采集入口"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/immich_public"},
+            "properties": [
+              {"id": "displayName", "value": "Immich 公网入口"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/emby_public"},
+            "properties": [
+              {"id": "displayName", "value": "Emby 公网入口"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/vps_derp_public"},
+            "properties": [
+              {"id": "displayName", "value": "VPS DERP 入口"}
+            ]
+          }
+        ]
+      },
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 10},
       "id": 2,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "probe_duration_seconds", "legendFormat": "{{job}}", "refId": "A"}],
-      "title": "Probe duration",
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "probe_duration_seconds",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ],
+      "title": "探针响应耗时",
       "type": "timeseries"
     },
     {
       "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Last HTTP response status code returned by HTTP blackbox probes.",
+      "description": "HTTP 拨测返回的状态码。0 表示没有收到 HTTP 响应。",
       "fieldConfig": {
         "defaults": {
           "color": {"mode": "palette-classic"},
           "custom": {"drawStyle": "line", "lineWidth": 2, "showPoints": "auto"},
           "unit": "none"
         },
-        "overrides": []
-      },
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 6},
-      "id": 3,
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "probe_http_status_code", "legendFormat": "{{job}}", "refId": "A"}],
-      "title": "HTTP status code",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "description": "Days remaining until the earliest TLS certificate in the chain expires.",
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "red", "value": null},
-              {"color": "yellow", "value": 14},
-              {"color": "green", "value": 30}
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/dns_public"},
+            "properties": [
+              {"id": "displayName", "value": "公网 DNS"}
             ]
           },
-          "unit": "d"
-        },
-        "overrides": []
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/loki_ready"},
+            "properties": [
+              {"id": "displayName", "value": "Loki 日志服务"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/victoriametrics_health"},
+            "properties": [
+              {"id": "displayName", "value": "VictoriaMetrics 指标库"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/openclaw_health"},
+            "properties": [
+              {"id": "displayName", "value": "OpenClaw 网关"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/ninerouter_health"},
+            "properties": [
+              {"id": "displayName", "value": "9Router 网关"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/collector_tcp"},
+            "properties": [
+              {"id": "displayName", "value": "日志采集入口"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/immich_public"},
+            "properties": [
+              {"id": "displayName", "value": "Immich 公网入口"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/emby_public"},
+            "properties": [
+              {"id": "displayName", "value": "Emby 公网入口"}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/vps_derp_public"},
+            "properties": [
+              {"id": "displayName", "value": "VPS DERP 入口"}
+            ]
+          }
+        ]
       },
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 14},
-      "id": 4,
-      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
-      "targets": [{"datasource": {"type": "prometheus", "uid": "ano-vm"}, "expr": "(probe_ssl_earliest_cert_expiry - time()) / 86400", "legendFormat": "{{job}}", "refId": "A"}],
-      "title": "TLS certificate days remaining",
-      "type": "stat"
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 10},
+      "id": 3,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ano-vm"},
+          "expr": "probe_http_status_code",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ],
+      "title": "HTTP 响应状态码",
+      "type": "timeseries"
     }
   ],
   "refresh": "1m",
   "schemaVersion": 39,
-  "tags": ["ANO", "blackbox", "probes"],
-  "templating": {"list": []},
+  "tags": [
+    "ANO",
+    "blackbox",
+    "probes"
+  ],
+  "templating": {
+    "list": []
+  },
   "time": {"from": "now-6h", "to": "now"},
   "timepicker": {},
   "timezone": "browser",
-  "title": "Service & Line Blackbox",
+  "title": "01 服务与线路拨测（Blackbox）",
   "uid": "blackbox-probes",
   "version": 1
 }

@@ -3,7 +3,7 @@ apiVersion: 1
 providers:
   - name: Habitat
     orgId: 1
-    folder: Amadeus Network Observatory
+    folder: 05 家庭自动化
     type: file
     disableDeletion: false
     editable: false
