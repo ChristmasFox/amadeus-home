@@ -26,8 +26,14 @@ test('Habitat recognizes device aliases, explicit controls, ambiguous choices, a
     const power = { device: 'living_room_light', action };
     assert.deepEqual(parseRequest({ ...power, value }, true), power);
     assert.equal(parseRequest({ ...power, value: !value }, true), undefined);
-    assert.equal(parseRequest({ ...power, value: Number(value) }, true), undefined);
+    assert.deepEqual(parseRequest({ ...power, value: Number(value) }, true), power);
+    assert.equal(parseRequest({ ...power, value: Number(!value) }, true), undefined);
+    assert.equal(parseRequest({ ...power, value: 2 }, true), undefined);
   }
+  assert.deepEqual(parseRequest({ device: 'speaker_s12', action: 'set_muted', value: 1 }, true),
+    { device: 'speaker_s12', action: 'set_muted', value: true });
+  assert.deepEqual(parseRequest({ device: 'speaker_s12', action: 'set_volume', value: 1 }, true),
+    { device: 'speaker_s12', action: 'set_volume', value: 1 });
   for (const input of [
     { device: 'light.original_entity', action: 'turn_on' },
     { device: 'living_room_light', action: 'turn_on', requestId: 'model-supplied' },
@@ -221,11 +227,14 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   assert.equal((await call(commandName, 'explicit-power', { ...power, value: false })).status, 'rejected');
   assert.equal((await call(commandName, 'explicit-power', { ...power, value: true })).status, 'accepted');
   assert.equal((await call(commandName, 'explicit-power', power)).status, 'accepted');
-  assert.equal(requests.length, 8);
+  assert.equal((await call(commandName, 'explicit-power', { ...power, value: 0 })).status, 'rejected');
+  assert.equal((await call(commandName, 'explicit-power', { ...power, value: 1 })).status, 'accepted');
+  assert.equal(requests.length, 9);
   const sent = requests[6]?.body;
   assert.equal(sent?.device, 'living_room_light');
   assert.equal(sent?.action, 'turn_on');
   assert.equal(Object.hasOwn(sent ?? {}, 'value'), false);
   assert.deepEqual(requests[6], requests[7]);
+  assert.deepEqual(requests[6], requests[8]);
 
 });
