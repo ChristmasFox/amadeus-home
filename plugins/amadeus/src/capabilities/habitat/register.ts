@@ -39,6 +39,20 @@ type Pending = PendingTurn & (
   | { source: 'whatsapp'; owner: string; nativeSenderId: string | undefined; accountId: string; includeTranscript: boolean }
   | { source: 'local'; runId: string }
 );
+type RunAdmission = { sessionKey: string; messageId: string; expires: number };
+type HabitatRuntime = {
+  turns: Map<string, Pending>;
+  runs: Map<string, RunAdmission>;
+  lastTarget: Map<string, { device: Device; expires: number }>;
+};
+const runtimeKey = Symbol.for('amadeus.habitat.turns.v1');
+
+function habitatRuntime(): HabitatRuntime {
+  const host = globalThis as typeof globalThis & { [runtimeKey]?: HabitatRuntime };
+  // Native dispatch and tool factories can come from different plugin registries.
+  return host[runtimeKey] ??= { turns: new Map(), runs: new Map(), lastTarget: new Map() };
+}
+
 type RuntimeContext = {
   agentId?: string | undefined;
   sessionKey?: string | undefined;
@@ -98,9 +112,7 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     return;
   }
 
-  const turns = new Map<string, Pending>();
-  const runs = new Map<string, { sessionKey: string; messageId: string; expires: number }>();
-  const lastTarget = new Map<string, { device: Device; expires: number }>();
+  const { turns, runs, lastTarget } = habitatRuntime();
   const key = (sessionKey: string, messageId: string) => JSON.stringify([sessionKey, messageId]);
   const ownerNumber = async () => phone(await readFile(config.ownerTargetFile, 'utf8').catch(() => undefined));
   const remember = <T>(map: Map<string, T>, id: string, entry: T) => {
@@ -193,10 +205,27 @@ export function registerHabitat(api: OpenClawPluginApi): void {
     // Leave the admitted event bound to its original run until expiry so a replay cannot claim it.
   });
 
+  const executionTurn = (context: RuntimeContext) => {
+    const { runId, sessionKey, messageId, channel, accountId, senderId } = context;
+    const admission = activeRun(runId);
+    if (!runId || !sessionKey || context.agentId !== 'main' || !admission || admission.sessionKey !== sessionKey
+      || (messageId !== undefined && messageId !== admission.messageId)) return;
+    const turn = turns.get(key(sessionKey, admission.messageId));
+    if (!turn || turn.blocked || turn.runId !== runId || turn.expires <= Date.now()) return;
+    if (turn.source === 'local') {
+      if ((channel !== undefined && channel !== localChannel) || (accountId !== undefined && accountId !== localAccount)
+        || (senderId !== undefined && senderId !== localSender)) return;
+    } else if (!find({ ...context, messageId: admission.messageId })) return;
+    return { turn, sessionKey, messageId: admission.messageId, runId };
+  };
+
   const execute = async (raw: unknown, context: OpenClawPluginToolContext, command: boolean, signal?: AbortSignal) => {
-    const current = find(toolContext(context));
-    if (!current || current.turn.blocked || current.turn.runId !== current.runId || !activeRun(current.runId)
-      || (current.turn.source === 'whatsapp' && current.turn.owner !== await ownerNumber())) return { status: 'rejected', reason: 'trusted_habitat_turn_required' };
+    const metadata = toolContext(context);
+    const current = executionTurn(metadata);
+    if (!current || (current.turn.source === 'whatsapp' && current.turn.owner !== await ownerNumber())) {
+      api.logger.warn(`Habitat tool denied by native turn binding (run=${Boolean(metadata.runId)}, session=${Boolean(metadata.sessionKey)}, admission=${Boolean(activeRun(metadata.runId))})`);
+      return { status: 'rejected', reason: 'trusted_habitat_turn_required' };
+    }
     const request = parseRequest(raw, command);
     const intent = current.turn.intent;
     if (!request || !intent?.devices.includes(request.device) || (command && !intent.writable)) {

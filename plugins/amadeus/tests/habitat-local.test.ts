@@ -99,12 +99,13 @@ test('M204 local requests use a distinct capability, native scoped dispatch and 
           agentAccountId: ctx.AccountId, requesterSenderId: ctx.SenderId,
           amadeusHabitatMessageId: ctx.MessageSid, amadeusHabitatRunId: 'forged',
         } as OpenClawPluginToolContext);
-        const valid = factory({
-          agentId: 'main', sessionKey: ctx.SessionKey, messageChannel: 'webchat',
-          agentAccountId: ctx.AccountId, requesterSenderId: ctx.SenderId,
-          amadeusHabitatMessageId: ctx.MessageSid, amadeusHabitatRunId: lifecycle.runId,
+        const wrongOrigin = factory({
+          agentId: 'main', sessionKey: ctx.SessionKey, messageChannel: 'whatsapp', amadeusHabitatRunId: lifecycle.runId,
         } as OpenClawPluginToolContext);
-        for (const [tool, expected] of [[fake, 'rejected'], [valid, 'available']] as const) {
+        const valid = factory({
+          agentId: 'main', sessionKey: ctx.SessionKey, amadeusHabitatRunId: lifecycle.runId,
+        } as OpenClawPluginToolContext);
+        for (const [tool, expected] of [[fake, 'rejected'], [wrongOrigin, 'rejected'], [valid, 'available']] as const) {
           const reply = await tool.execute('test-call', { device: 'living_room_light' });
           assert.equal(JSON.parse((reply.content[0] as { text: string }).text).status, expected);
         }
@@ -117,6 +118,10 @@ test('M204 local requests use a distinct capability, native scoped dispatch and 
   } as unknown as OpenClawPluginApi;
 
   registerHabitat(api);
+  const inboundRoute = route;
+  // A prepared native registry can resolve the tool factory separately.
+  registerHabitat(api);
+  route = inboundRoute;
   assert.equal(route?.match, 'exact');
   assert.equal(route?.auth, 'plugin');
   const requestId = 'e0b21f63-e5f8-4a2c-b0c1-250094610023';
