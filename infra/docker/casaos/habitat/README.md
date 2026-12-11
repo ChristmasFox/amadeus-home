@@ -16,3 +16,9 @@ Keep the runtime directory private. Mount the app, secrets and device map read-o
 The device map keys are stable aliases. The primary HA entity belongs to the configured device domain. Action map values are `true` for the primary entity and an explicit HA entity ID for auxiliary remote, button, number or select actions. See [devices.example.json](devices.example.json).
 
 Inspect `docker compose config` locally and verify the private target before starting it. Stop only this Compose project to roll back. Retain `state/` so a retry after re-enabling cannot replay a recorded command. The compose file contains no credentials or private entity names.
+
+### Bedroom Midea preset
+
+Apply [the bedroom profile](midea-bedroom-strong-wind.json) to the KFR-35G/N8HE1ⅡPro through the Midea Auto Cloud device mapping options in Home Assistant. Select the bedroom unit and leave the device-to-profile binding in Home Assistant storage. The profile extends the built-in mapping with the fan speed and preset flags the appliance expects when enabling strong wind.
+
+Verify the thermostat reports the strong-wind preset and full fan speed together. Clearing the preset leaves the fan speed at its current setting. Restore the intended fan speed separately.

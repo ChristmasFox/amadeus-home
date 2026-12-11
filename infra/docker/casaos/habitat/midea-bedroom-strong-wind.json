@@ -1,0 +1,22 @@
+{
+  "profile": "habitat-bedroom-strong-wind",
+  "device_type": "T0xAC",
+  "mode": "extend",
+  "mapping": {
+    "entities": {
+      "climate": {
+        "thermostat": {
+          "preset_modes": {
+            "boost": {
+              "strong_wind": "on",
+              "wind_speed": 100,
+              "power_saving": "off",
+              "eco": "off",
+              "comfort_sleep": "off"
+            }
+          }
+        }
+      }
+    }
+  }
+}
