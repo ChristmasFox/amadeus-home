@@ -19,7 +19,7 @@ const patches = {
   'get-reply-DlAuUdnm.mjs': [[
     '\t\tenableLocalPathSelfServe = mediaResult?.enableLocalPathSelfServe;\n\t}',
     `\t\tenableLocalPathSelfServe = mediaResult?.enableLocalPathSelfServe;
-		if (finalized.Transcript && hasInboundAudio(finalized)) globalThis.__amadeusHabitatTranscriptV1?.(
+		if (finalized.Transcript && hasInboundAudio(finalized)) await globalThis.__amadeusHabitatTranscriptV1?.(
 			finalized.SessionKey, finalized.MessageSidFull ?? finalized.MessageSid, finalized.Transcript
 		);
 	}`,
