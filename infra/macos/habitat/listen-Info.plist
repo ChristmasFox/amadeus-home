@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.amadeus.habitat.listen</string>
+    <key>CFBundleName</key>
+    <string>Habitat Listen</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Use the selected microphone to capture one explicitly started Kurisu turn.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Recognize Habitat commands on this Mac.</string>
+</dict>
+</plist>

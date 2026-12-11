@@ -372,3 +372,68 @@ prometheus.scrape "alert_bridge" {
   scrape_interval = "60s"
   forward_to = [prometheus.remote_write.local.receiver]
 }
+
+// BEGIN HABITAT OBSERVABILITY
+prometheus.scrape "habitat" {
+  targets = [
+    {
+      __address__ = "host.orb.internal:18812",
+      job         = "habitat",
+    },
+  ]
+  metrics_path    = "/metrics"
+  scrape_interval = "30s"
+  scrape_timeout  = "5s"
+  forward_to      = [prometheus.relabel.habitat.receiver]
+}
+
+prometheus.relabel "habitat" {
+  forward_to = [prometheus.remote_write.local.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "up|habitat_ha_ready|habitat_requests_total|habitat_request_duration_seconds_(bucket|count|sum)"
+    action = "keep"
+  }
+  rule {
+    regex = "__name__|job|instance|operation|result|le"
+    action = "labelkeep"
+  }
+}
+
+prometheus.exporter.blackbox "habitat" {
+  config_file = "/etc/alloy/blackbox.yml"
+  targets = [
+    {
+      name    = "habitat_ready",
+      address = "http://host.orb.internal:18812/healthz",
+      module  = "http_2xx",
+    },
+    {
+      name    = "habitat_ha_ingress",
+      address = "http://host.docker.internal:8123/manifest.json",
+      module  = "http_2xx",
+    },
+  ]
+}
+
+prometheus.scrape "habitat_probes" {
+  targets         = prometheus.exporter.blackbox.habitat.targets
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.habitat_probes.receiver]
+}
+
+prometheus.relabel "habitat_probes" {
+  forward_to = [prometheus.remote_write.local.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "probe_(success|duration_seconds)"
+    action = "keep"
+  }
+  rule {
+    source_labels = ["__name__"]
+    regex = "(probe_.*)"
+    target_label = "__name__"
+    replacement = "habitat_$1"
+  }
+}
+// END HABITAT OBSERVABILITY

@@ -11,6 +11,7 @@ function config(directory: string): AmadeusConfig {
   return {
     productRadarBaseUrl: 'http://product-radar',
     mediaAdapterBaseUrl: 'http://media-adapter',
+    habitatServiceBaseUrl: 'http://localhost:18812',
     homeLabServiceBaseUrl: 'http://homelab',
     openWrtBaseUrl: 'http://openwrt',
     macSshHost: 'host.docker.internal',

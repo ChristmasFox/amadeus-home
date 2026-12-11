@@ -7,11 +7,13 @@ import sys
 
 alerting = Path(__file__).resolve().parents[1] / 'grafana/provisioning/alerting'
 bridge_path = Path(__file__).resolve().parents[1] / 'alert-bridge/alert_bridge.py'
+habitat_dashboard = alerting.parent / 'habitat-dashboards/habitat-overview.json'
+habitat_provider = alerting.parent / 'dashboards/habitat.yaml'
 ruby = 'require "yaml"; require "json"; puts JSON.generate(YAML.load_file(ARGV[0]))'
 configs = [json.loads(subprocess.run(['ruby', '-e', ruby, str(alerting / name)], check=True, capture_output=True, text=True).stdout)
-           for name in ('availability.yaml', 'vps-reality.yaml', 'blackbox-alerts.yaml')]
+           for name in ('availability.yaml', 'vps-reality.yaml', 'blackbox-alerts.yaml', 'habitat.yaml')]
 selected = {'m204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-stale', 'owner-outbox-stuck',
-            'vps-reality-probe-failed', 'vps-reality-probe-stale', 'vps-subscription-probe-failed', 'ano-blackbox-probe-failed'}
+            'vps-reality-probe-failed', 'vps-reality-probe-stale', 'vps-subscription-probe-failed', 'ano-blackbox-probe-failed', 'habitat-unavailable'}
 rules = [r for config in configs for g in config['groups'] for r in g['rules'] if r['uid'] in selected]
 assert len(rules) == len(selected)
 confirmed_probes = {'vps-reality-probe-failed', 'vps-subscription-probe-failed'}
@@ -43,6 +45,8 @@ import base64,json,os,secrets,socket,subprocess,sys,threading,time,urllib.error,
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 root=sys.argv[1]
 rules=json.loads(base64.b64decode('RULES_BASE64'))
+habitat_provider=json.loads(base64.b64decode('HABITAT_PROVIDER_BASE64'))
+habitat_dashboard=base64.b64decode('HABITAT_DASHBOARD_BASE64')
 probe_route=json.loads(base64.b64decode('PROBE_ROUTE_BASE64'))
 open(root+'/alert_bridge.py','wb').write(base64.b64decode('BRIDGE_BASE64'))
 sys.path.insert(0,root)
@@ -80,7 +84,13 @@ url=lambda p: 'http://'+host+':'+str(p)
 open(provision+'/datasources/synthetic.yaml','w').write(json.dumps({'apiVersion':1,'datasources':[{'name':'synthetic','uid':'ano-vm','type':'prometheus','access':'proxy','url':url(vmport),'jsonData':{'httpMethod':'POST','timeInterval':'10s'}}]}))
 open(provision+'/alerting/rules.yaml','w').write(json.dumps({'apiVersion':1,'groups':[{'orgId':1,'name':'candidate-test','folder':'Synthetic','interval':'10s','rules':rules}]}))
 open(provision+'/alerting/contacts.yaml','w').write(json.dumps({'apiVersion':1,'contactPoints':[{'orgId':1,'name':'receiver','receivers':[{'uid':'webhook','type':'webhook','settings':{'url':url(receiver.server_port)+'/alerts'}}]}],'policies':[{'orgId':1,'receiver':'receiver','group_by':['alertname'],'group_wait':'1s','group_interval':'2s','repeat_interval':'1h','routes':[probe_route]}]}))
-env={'PATH':'/usr/bin:/bin','HOME':root,'GF_PATHS_DATA':root+'/data','GF_PATHS_LOGS':root+'/logs','GF_PATHS_PLUGINS':root+'/plugins','GF_PATHS_PROVISIONING':provision,'GF_SERVER_HTTP_ADDR':host,'GF_SERVER_HTTP_PORT':str(grafport),'GF_SECURITY_ADMIN_PASSWORD':secrets.token_hex(16),'GF_UNIFIED_ALERTING_MIN_INTERVAL':'10s','GF_ANALYTICS_REPORTING_ENABLED':'false','GF_ANALYTICS_CHECK_FOR_UPDATES':'false','GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES':'false','GF_PLUGINS_PREINSTALL_DISABLED':'true','GF_NEWS_NEWS_FEED_ENABLED':'false','GOMEMLIMIT':'192MiB'}
+fixtures=root+'/habitat-dashboards'
+os.mkdir(fixtures)
+open(fixtures+'/habitat-overview.json','wb').write(habitat_dashboard)
+habitat_provider["providers"][0]["options"]["path"]=fixtures
+open(provision+'/dashboards/habitat.yaml','w').write(json.dumps(habitat_provider))
+admin_password=secrets.token_hex(16)
+env={'PATH':'/usr/bin:/bin','HOME':root,'GF_PATHS_DATA':root+'/data','GF_PATHS_LOGS':root+'/logs','GF_PATHS_PLUGINS':root+'/plugins','GF_PATHS_PROVISIONING':provision,'GF_SERVER_HTTP_ADDR':host,'GF_SERVER_HTTP_PORT':str(grafport),'GF_SECURITY_ADMIN_PASSWORD':admin_password,'GF_UNIFIED_ALERTING_MIN_INTERVAL':'10s','GF_ANALYTICS_REPORTING_ENABLED':'false','GF_ANALYTICS_CHECK_FOR_UPDATES':'false','GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES':'false','GF_PLUGINS_PREINSTALL_DISABLED':'true','GF_NEWS_NEWS_FEED_ENABLED':'false','GOMEMLIMIT':'192MiB'}
 log=open(root+'/grafana.log','w+')
 vm=subprocess.Popen([root+'/bin/vm','-storageDataPath='+root+'/vmdata','-httpListenAddr='+host+':'+str(vmport),'-search.latencyOffset=0s','-memory.allowedBytes=67108864'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 graf=None
@@ -98,11 +108,15 @@ def write(ssh,probe,stale,backlog):
     body=('m204_service_up{job="m204",service="ssh"} '+str(ssh)+'\n'+'m204_openwrt_probe_unavailable{job="m204"} '+str(probe)+'\n'+'m204_snapshot_timestamp_seconds{job="m204"} '+str(timestamp)+'\n'+'ano_owner_outbox_oldest_pending_seconds{job="alert-bridge"} '+str(backlog)+'\n'+'m204_vps_reality_probe_success{job="vps-reality"} '+str(ssh)+'\n'+'m204_vps_subscription_probe_success{job="vps-reality"} '+str(ssh)+'\n'+'m204_vps_reality_probe_timestamp_seconds{job="vps-reality"} '+str(reality_timestamp)+'\n'+'probe_success{job="integrations/blackbox/emby_public"} '+str(ssh)+'\n').encode()
     body+=(''.join(f'm204_vps_probe_failed_attempts{{job="vps-reality",probe="{name}"}} {3 if ssh==0 else 0}\n'
                   for name in ('reality','subscription'))).encode()
+    # Both probes and both service signals can fail together, with one incident.
+    body+=(''.join(f'habitat_probe_success{{job="integrations/blackbox/habitat_{name}"}} {ssh}\n'
+                  for name in ('ready','ha_ingress')) + f'up{{job="habitat"}} {ssh}\n' +
+           f'habitat_ha_ready{{job="habitat"}} {ssh}\n').encode()
     opener.open(urllib.request.Request(url(vmport)+'/api/v1/import/prometheus',data=body,method='POST'),timeout=5).read()
     opener.open(url(vmport)+'/internal/force_flush',timeout=5).read()
 def received(status):
     return {a.get('labels',{}).get('alertname') for event in Receiver.events for a in event.get('alerts',[]) if a.get('status')==status}
-expected={'M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck','VPSRealityProbeFailed','VPSRealityProbeStale','VPSSubscriptionProbeFailed','BlackboxProbeFailed'}
+expected={'M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck','VPSRealityProbeFailed','VPSRealityProbeStale','VPSSubscriptionProbeFailed','BlackboxProbeFailed','HabitatUnavailable'}
 def await_events(status,deadline):
     while time.monotonic()<deadline:
         actual=received(status)
@@ -114,15 +128,33 @@ try:
     write(0,1,True,301)
     graf=subprocess.Popen([root+'/bin/grafana','server','--homepath',root,'--config',root+'/conf/defaults.ini'],env=env,stdout=log,stderr=log)
     wait_http(url(grafport)+'/api/health',graf)
+    auth='Basic '+base64.b64encode(('admin:'+admin_password).encode()).decode()
+    def grafana_get(path):
+        req=urllib.request.Request(url(grafport)+path,headers={'Authorization':auth})
+        with opener.open(req,timeout=5) as response:
+            return json.load(response)
+    for _ in range(60):
+        try:
+            board=grafana_get('/api/dashboards/uid/habitat-overview')['dashboard']
+            assert board['title']=='Habitat 家居控制' and len(board['panels'])==4
+            break
+        except urllib.error.HTTPError as error:
+            if error.code != 404: raise
+            time.sleep(.2)
+    else:
+        raise AssertionError("Habitat dashboard was not provisioned")
+    print('PASS Grafana provisioned the Habitat dashboard',flush=True)
     await_events('firing',time.monotonic()+120)
     firing=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
-    assert len(firing)==8 and sum(event['severity']=='error' for event in firing)==5 and sum(event['severity']=='warning' for event in firing)==3, firing
-    print('PASS eight candidate rules: firing webhooks reached bridge outbox',flush=True)
+    assert len(firing)==9 and sum(event['severity']=='error' for event in firing)==6 and sum(event['severity']=='warning' for event in firing)==3, firing
+    print('PASS nine candidate rules: firing webhooks reached bridge outbox',flush=True)
     write(1,0,False,0)
     await_events('resolved',time.monotonic()+55)
     all_events=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
-    assert len(all_events)==16 and sum(event['severity']=='success' for event in all_events)==8, all_events
-    print('PASS eight candidate rules: recovery webhooks reached bridge outbox',flush=True)
+    assert len(all_events)==18 and sum(event['severity']=='success' for event in all_events)==9, all_events
+    assert sum("Habitat 家居控制链路异常" in event["headline"] for event in all_events)==1
+    assert sum("Habitat 家居控制链路已恢复" in event["headline"] for event in all_events)==1
+    print('PASS nine candidate rules: recovery webhooks reached bridge outbox',flush=True)
 finally:
     for proc in (graf,vm):
         if proc is None: continue
@@ -136,6 +168,9 @@ finally:
         print('grafana diagnostic:', '\n'.join(x for x in log.read().splitlines() if 'error' in x.lower() or 'ngalert' in x.lower())[-5000:],file=sys.stderr)
     log.close()
 '''
+inner = inner.replace('HABITAT_DASHBOARD_BASE64', base64.b64encode(habitat_dashboard.read_bytes()).decode())
+provider = subprocess.check_output(['ruby', '-e', ruby, str(habitat_provider)])
+inner = inner.replace('HABITAT_PROVIDER_BASE64', base64.b64encode(provider).decode())
 inner = inner.replace('RULES_BASE64', base64.b64encode(json.dumps(rules).encode()).decode())
 inner = inner.replace('PROBE_ROUTE_BASE64', base64.b64encode(json.dumps(probe_route).encode()).decode())
 inner = inner.replace('BRIDGE_BASE64', base64.b64encode(bridge_path.read_bytes()).decode())

@@ -844,6 +844,12 @@ tar -C "$ROOT_DIR/scripts" -cf - \
     node "$tmp/patch-openclaw-whatsapp-voice-lifecycle.mjs" --whatsapp-root /home/node/.openclaw/npm/projects
   '
   orb -m "$MACHINE" -u root docker exec -i openclaw sh -ec '
+    tmp=$(mktemp /tmp/amadeus-habitat-context.XXXXXX.mjs)
+    trap "rm -f $tmp" EXIT
+    cat > "$tmp"
+    node "$tmp" --whatsapp-root /home/node/.openclaw/npm/projects --apply
+  ' < "$ROOT_DIR/scripts/patch-openclaw-habitat-context.mjs"
+  orb -m "$MACHINE" -u root docker exec -i openclaw sh -ec '
     tmp=$(mktemp /tmp/amadeus-okabe-mention.XXXXXX.mjs)
     trap "rm -f $tmp" EXIT
     cat > "$tmp"

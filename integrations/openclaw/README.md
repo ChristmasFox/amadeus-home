@@ -163,3 +163,29 @@ All enabled WhatsApp companion accounts (`secondary`/Kurisu, `okabe`, `mayuri`, 
 - **Send generated images as in-memory `Buffer`s**: `openclaw message send --media` enforces `mediaLocalRoots` and blocks loopback HTTP URLs (`LocalMediaAccessError` / SSRF guard); `sendGroupImage` and `sendStatus` pass image `Buffer`s directly to Baileys `sock.sendMessage`.
 - **Container `execFileSync` vs shell**: Inside the container, spawning `openclaw` from `node -e` via `execFileSync` can hit `/usr/bin/env` `libc.so.6` symbol errors due to `LD_LIBRARY_PATH`; invoke `openclaw` from the container shell instead.
 - **Git identity**: Ensure `git config --global user.name` and `user.email` are set on workstations so commits attribute to the intended GitHub account instead of local hostnames.
+
+### Habitat in Kurisu's WhatsApp direct chat
+
+The Amadeus plugin registers Habitat device tools when its service token file
+is configured. Set `AMADEUS_HABITAT_SERVICE_TOKEN_FILE` in the existing CasaOS
+`openclaw.env` to a file under the mounted `/data/secrets/` directory. Provision
+the file outside Git, owned by container user 1000 with mode `0600`.
+`AMADEUS_HABITAT_SERVICE_BASE_URL` defaults to `http://host.docker.internal:18812`.
+The file holds the dedicated Habitat service credential. Home Assistant
+credentials stay with Habitat. Remove the environment entry and restart the
+canonical release to disable the tools.
+
+Each request must match the configured owner, account, native direct session,
+inbound message ID, and Kurisu's `main` run. Forwarded, bot echo, and batched
+messages cannot run device actions. The native planner exposes only the Habitat
+tools on a recognized owner Habitat turn, with a pre-execution hook as a second
+guard. Ordinary conversation retains its existing tools and Kurisu's reply
+style. The existing privileged process and host operators remain trusted.
+A device action's reply distinguishes confirmed readback, acceptance, and
+uncertain results.
+
+Run `pnpm --filter @agent/amadeus-plugin exec tsx --test tests/habitat.test.ts`
+for offline validation. On the candidate, verify an owner query and its
+matching sidecar request. Verify a guest and group query generate zero
+sidecar requests. For an authorized reversible action, compare HA state with
+Kurisu's reply and restore the initial state. Promote via canonical Lab release.

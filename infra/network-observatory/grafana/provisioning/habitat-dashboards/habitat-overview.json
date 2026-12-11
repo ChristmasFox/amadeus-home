@@ -1,0 +1,77 @@
+{
+  "annotations": {"list": []},
+  "editable": false,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "家居控制链路",
+      "description": "HA HTTP 入口只检查清单可访问。Habitat 就绪还检查带认证的 HA API。空白表示没有近期采样。",
+      "gridPos": {"h": 5, "w": 24, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "无数据",
+          "mappings": [{"type": "value", "options": {"0": {"text": "异常", "color": "red"}, "1": {"text": "正常", "color": "green"}}}],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "values": false}, "textMode": "value_and_name"},
+      "targets": [
+        {"refId": "A", "expr": "habitat_probe_success{job=\"integrations/blackbox/habitat_ready\"}", "legendFormat": "Habitat 就绪", "instant": true, "range": false},
+        {"refId": "B", "expr": "habitat_probe_success{job=\"integrations/blackbox/habitat_ha_ingress\"}", "legendFormat": "HA HTTP 入口", "instant": true, "range": false},
+        {"refId": "C", "expr": "habitat_ha_ready{job=\"habitat\"}", "legendFormat": "HA API 依赖", "instant": true, "range": false},
+        {"refId": "D", "expr": "up{job=\"habitat\"}", "legendFormat": "指标采集", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "近 5 分钟设备请求结果",
+      "description": "按查询或控制及结果分组。已受理与已确认分别统计。无数据可能表示尚无请求。",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 5},
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "sum by (operation, result) (increase(habitat_requests_total{job=\"habitat\"}[5m]))", "legendFormat": "{{operation}} · {{result}}"}
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "设备请求延迟",
+      "description": "按操作显示 P50 和 P95。测量 Habitat 请求耗时，包含 HA 往返及状态回读。WhatsApp 与本地语音耗时不在这个指标内。",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 5},
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.50, sum by (le, operation) (rate(habitat_request_duration_seconds_bucket{job=\"habitat\"}[5m])))", "legendFormat": "{{operation}} P50"},
+        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(habitat_request_duration_seconds_bucket{job=\"habitat\"}[5m])))", "legendFormat": "{{operation}} P95"}
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "HTTP 探针耗时",
+      "description": "探针只做健康检查，不发送开关命令。",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 13},
+      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "habitat_probe_duration_seconds{job=\"integrations/blackbox/habitat_ready\"}", "legendFormat": "Habitat 就绪"},
+        {"refId": "B", "expr": "habitat_probe_duration_seconds{job=\"integrations/blackbox/habitat_ha_ingress\"}", "legendFormat": "HA HTTP 入口"}
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["ANO", "Habitat", "Home Assistant"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "browser",
+  "title": "Habitat 家居控制",
+  "uid": "habitat-overview",
+  "version": 1
+}

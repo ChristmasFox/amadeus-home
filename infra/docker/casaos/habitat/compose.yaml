@@ -1,0 +1,55 @@
+name: habitat
+
+services:
+  habitat:
+    image: node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+    command: ["node", "/app/server.mjs"]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    mem_limit: 128m
+    stop_grace_period: 15s
+    ports:
+      - "127.0.0.1:18812:18812"
+    environment:
+      HABITAT_BIND: 0.0.0.0
+      HABITAT_HA_API_ORIGIN: ${HA_API_ORIGIN:-http://host.docker.internal:8123}
+      HABITAT_HA_TOKEN_FILE: /run/secrets/ha_token
+      HABITAT_SERVICE_TOKEN_FILE: /run/secrets/service_token
+      HABITAT_DEVICES_FILE: /config/devices.json
+      HABITAT_JOURNAL_FILE: /state/commands.sqlite
+    volumes:
+      - type: bind
+        source: ${HABITAT_APP_DIR:-./app}
+        target: /app
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /DATA/AppData/habitat/devices.json
+        target: /config/devices.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /DATA/AppData/habitat/state
+        target: /state
+        bind:
+          create_host_path: false
+    secrets: [ha_token, service_token]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18812/healthz').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 5s
+
+secrets:
+  ha_token:
+    file: /DATA/AppData/habitat/secrets/ha_token
+  service_token:
+    file: /DATA/AppData/habitat/secrets/service_token

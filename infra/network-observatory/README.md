@@ -64,3 +64,4 @@ See `docs/` for privacy, delivery guarantees, retention, deployment, rollback an
 - [Storage, queues and retention](docs/storage-retention.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Acceptance evidence and open gaps](docs/acceptance.md)
+- [Habitat monitoring and deployment](docs/habitat.md)

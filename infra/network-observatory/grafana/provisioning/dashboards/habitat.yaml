@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: Habitat
+    orgId: 1
+    folder: Amadeus Network Observatory
+    type: file
+    disableDeletion: false
+    editable: false
+    options:
+      path: /etc/grafana/provisioning/habitat-dashboards
