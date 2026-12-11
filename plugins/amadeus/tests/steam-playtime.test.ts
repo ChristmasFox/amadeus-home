@@ -389,11 +389,11 @@ test('the 09:30 Singapore job: once per group per day, only that group\'s member
   const window = { startMs: D9 - 24 * HOUR, endMs: D9 };
   const otherGroup = '120363000000000999@g.us';
   const mine = sent.find((entry) => entry.group === GROUP)?.text;
-  assert.ok(mine?.trim());
+  assert.ok(typeof mine === 'string' && mine.trim());
   assert.equal(mine, steamPlaytimeSection(CAL, store, store.broadcastMembers(GROUP), window, at0930, names));
   assert.doesNotMatch(mine, /Member C|GTA5/u, 'another group\'s member does not leak into this group');
   const others = sent.find((entry) => entry.group === otherGroup)?.text;
-  assert.ok(others?.trim());
+  assert.ok(typeof others === 'string' && others.trim());
   assert.equal(others, steamPlaytimeSection(CAL, store, store.broadcastMembers(otherGroup), window, at0930, names));
   assert.doesNotMatch(others, /Member A|PUBG/u);
   assert.deepEqual(await run(at0930 + 5 * MIN), { sent: 0, skipped: 0, failed: 0 });             // already done today
