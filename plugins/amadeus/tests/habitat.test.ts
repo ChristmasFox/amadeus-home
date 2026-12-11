@@ -15,6 +15,8 @@ test('Habitat recognizes device aliases, explicit controls, ambiguous choices, a
   assert.deepEqual(householdIntent('开空调'), { devices: [], writable: true });
   assert.deepEqual(householdIntent('调到 27℃', 'bedroom_ac'), { devices: ['bedroom_ac'], writable: true });
   assert.deepEqual(householdIntent('调到 27℃'), { devices: [], writable: true });
+  assert.deepEqual(householdIntent('那再调高一点。', 'bedroom_ac'), { devices: ['bedroom_ac'], writable: false, temperatureDirection: '高' });
+  assert.deepEqual(householdIntent('调低一点', 'living_room_light'), { devices: [], writable: false, temperatureDirection: '低' });
   assert.equal(householdIntent('翻译：把卧室冷锋开到 26℃'), undefined);
   assert.equal(householdIntent('帮我查一下服务器状态'), undefined);
   for (const input of [
@@ -168,6 +170,14 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('follow-up')), [statusName, commandName]);
   assert.equal((await call(commandName, 'follow-up', { ...params, value: 27 })).status, 'accepted');
   assert.equal(requests.length, 4);
+  await admit('relative', '再调高一点');
+  assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('relative')), [statusName]);
+  assert.equal((await call(commandName, 'relative', { ...params, value: 28 })).status, 'rejected');
+  assert.equal((await call(statusName, 'relative', { device: 'living_room_ac' })).status, 'rejected');
+  const followup = await invoke('before_prompt_build', {}, runtime('relative')) as { appendSystemContext: string };
+  assert.match(followup.appendSystemContext, /调高.*当前设定温度.*本轮只查询/u);
+  assert.equal(requests.length, 4);
+
 
   const midea = await invoke('before_prompt_build', {}, runtime('voice')) as { appendSystemContext: string };
   assert.match(midea.appendSystemContext, /卧室美的冷锋通过美的云查询和回读/u);
