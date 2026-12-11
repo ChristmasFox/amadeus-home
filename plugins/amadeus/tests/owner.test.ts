@@ -236,14 +236,17 @@ test('Grafana bridge events pass validation and drain through a temporary outbox
     const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'test', notificationOutboxDir: directory } as never);
     assert.equal(await notifier.drain(), 1);
     assert.equal(sent[0]?.idempotencyKey, event.eventKey);
-    assert.match(String(sent[0]?.message), /严重/u);
+    assert.equal(sent[0]?.channel, 'whatsapp');
+    assert.ok(String(sent[0]?.message).includes(event.headline));
     assert.equal(await enqueueOwnerEvent(event, directory), 'already-sent');
     assert.equal(await notifier.drain(), 0);
     assert.equal(sent.length, 1);
     const resolved = events[3]!;
     assert.equal(await enqueueOwnerEvent(resolved, directory), 'queued');
     assert.equal(await notifier.drain(), 1);
-    assert.match(String(sent[1]?.message), /已恢复/u);
+    assert.equal(resolved.theme, 'worldline_convergence');
+    assert.equal(sent[1]?.idempotencyKey, resolved.eventKey);
+    assert.ok(String(sent[1]?.message).includes(resolved.headline));
     assert.equal(await enqueueOwnerEvent(resolved, directory), 'already-sent');
     assert.equal(sent.length, 2);
   } finally {
