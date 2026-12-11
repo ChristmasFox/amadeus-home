@@ -16,7 +16,6 @@ export function assetPath(root: string, storageKey: string): string {
 }
 function sniffMime(bytes: Buffer): string | undefined {
   if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return 'image/png';
-  if (/^GIF8[79]a$/u.test(bytes.toString('ascii', 0, 6))) return 'image/gif';
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
   if (bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
   return undefined;

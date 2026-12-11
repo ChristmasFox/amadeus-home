@@ -131,25 +131,6 @@ export function patchImageGenerationToolSource(original) {
   let output = replaceOnce(original, 'function createImageGenerateTool(options) {',
     `${routeAuthoritySource()}\nfunction createImageGenerateTool(options) {`, 'native image tool function');
 
-  output = replaceOnce(output,
-    'const SUPPORTED_OUTPUT_FORMATS$1 = [\n\t"png",',
-    'const SUPPORTED_OUTPUT_FORMATS$1 = [\n\t"gif",\n\t"png",',
-    'animated GIF tool format');
-  output = replaceOnce(output,
-    'Output format: png, jpeg, webp.',
-    'Output format: png, jpeg, webp, gif. For an animated GIF or looping animation set outputFormat to gif with count 1 and no reference images. Describe the motion and loop in the prompt.',
-    'animated GIF tool guidance');
-  const formatAnchor = 'const outputFormat = parseImageOption(readToolStringParam(params, "outputFormat"), SUPPORTED_OUTPUT_FORMATS$1, "outputFormat");';
-  output = replaceOnce(output,
-    formatAnchor,
-    formatAnchor + '\n\t\t\t\tif (outputFormat === "gif" && routeAuthority.configuredLogicalModel !== "openai/amadeus-image") throw new ToolInputError("animated_gif_route_unsupported");',
-    'animated GIF route admission');
-  const countAnchor = 'const count = resolveRequestedCount(params);\n\t\t\t\tconst requestKey = buildMediaGenerationRequestKey({\n\t\t\t\t\ttool: "image_generate",';
-  output = replaceOnce(output,
-    countAnchor,
-    countAnchor.replace('\n', '\n\t\t\t\tif (outputFormat === "gif" && (count !== 1 || imageInputs.length > 0 || background === "transparent")) throw new ToolInputError("animated_gif_requires_one_text_only_image");\n'),
-    'animated GIF count and input admission');
-
   output = replaceOnce(output, 'async function executeImageGenerationJob(params) {',
     `async function executeImageGenerationJob(params) {\n\treturn executeImageGenerationJobWithRetry(params, () => executeImageGenerationJobOnce(params));\n}\nasync function executeImageGenerationJobOnce(params) {`,
     'bounded image generation retry wrapper');
@@ -178,7 +159,7 @@ export function patchImageGenerationToolSource(original) {
     'agent-visible OpenAI model default hint');
   output = replaceOnce(output,
 'OpenAI also openai.background, default gpt-image-1.5. action=list providers/models/readiness/auth; status active task.',
-'For a looping GIF choose outputFormat=gif. Action=list shows provider/model availability; status shows active task.',
+'Action=list shows provider/model availability; status shows active task.',
     'agent-visible image route description');
 
   output = replaceOnce(output,
@@ -407,7 +388,7 @@ function amadeusQwenTerminalFailure(error) {
 	return terminal;
 }
 async function requestAmadeusQwenFallback(req, params) {
-	if (req.outputFormat === "gif" || !amadeusQwenFallbackRouteAllowed(req)) return null;
+	if (!amadeusQwenFallbackRouteAllowed(req)) return null;
 	if (!params.localOnly && (!amadeusQwenFallbackEnabled() || !amadeusQwenFallbackEligible(params.error, params.status))) return null;
 	let endpoint;
 	let references;
@@ -473,18 +454,6 @@ async function logAmadeusImageTransportFailure(req, model, status) {
   let output = replaceOnce(original, 'function buildOpenAIImageGenerationProvider(modelAuth) {',
     `${helper}\nfunction buildOpenAIImageGenerationProvider(modelAuth) {`, 'OpenAI transport guard');
   output = replaceOnce(output,
-    'formats: [...OPENAI_OUTPUT_FORMATS],',
-    'formats: [...OPENAI_OUTPUT_FORMATS],\n\t\t\t\tformatsByModel: { "amadeus-image": [...OPENAI_OUTPUT_FORMATS, "gif"] },',
-    'advertise GIF on the amadeus image route');
-  output = replaceOnce(output,
-    'function resolveOutputMime(outputFormat) {\n\tswitch (outputFormat) {',
-    'function resolveOutputMime(outputFormat) {\n\tswitch (outputFormat) {\n\t\tcase "gif": return { mimeType: "image/gif", extension: "gif" };',
-    'GIF output MIME and filename');
-  output = replaceOnce(output,
-    'if (images.length === 0) throw new Error(isEdit ? "OpenAI image edit response missing image data" : "OpenAI image generation response missing image data");',
-    'if (images.length === 0) throw new Error(isEdit ? "OpenAI image edit response missing image data" : "OpenAI image generation response missing image data");\n\t\t\t\tif (req.outputFormat === "gif" && images.some(({ buffer }) => !/^GIF8[79]a$/u.test(Buffer.from(buffer).toString("ascii", 0, 6)))) throw new Error("amadeus_animated_gif_response_invalid");',
-    'reject static fallback when GIF was requested');
-  output = replaceOnce(output,
 `\tconst model = resolveOpenAIImageRequestModel(req, { allowTransparentDefaultReroute: true });\n\tconst count = resolveOpenAIImageCount(req.count);`,
 `\tconst model = resolveOpenAIImageRequestModel(req, { allowTransparentDefaultReroute: true });\n\tawait assertAmadeusImageTransportRoute(req, model);\n\tconst count = resolveOpenAIImageCount(req.count);`,
     'OpenAI Codex transport boundary');
@@ -515,7 +484,7 @@ async function logAmadeusImageTransportFailure(req, model, status) {
     'bounded local fallback around transport and upstream status');
   output = replaceOnce(output,
     'let requestModel = model;\n\t\t\ttry {\n\t\t\t\tconst transport = isEdit && !amadeusReferencePayload ? await (() => {',
-    'let requestModel = model;\n\t\t\tconst localOnly = amadeusQwenLocalOnly(req);\n\t\t\tif (localOnly && req.outputFormat === "gif") throw new Error("animated_gif_route_unsupported");\n\t\t\ttry {\n\t\t\t\tconst transport = localOnly ? await requestAmadeusQwenFallback(req, { localOnly: true, size }) : isEdit && !amadeusReferencePayload ? await (() => {',
+    'let requestModel = model;\n\t\t\tconst localOnly = amadeusQwenLocalOnly(req);\n\t\t\ttry {\n\t\t\t\tconst transport = localOnly ? await requestAmadeusQwenFallback(req, { localOnly: true, size }) : isEdit && !amadeusReferencePayload ? await (() => {',
     'candidate local-only transport selection');
   output = replaceOnce(output,
     'response = transport.response;\n\t\t\t\trelease = transport.release;\n\t\t\t} catch (error) {',

@@ -152,12 +152,7 @@ function createWhatsAppReplyPlan(params) {
       const native = await prepareWhatsAppOutboundMedia({ buffer: audio, contentType: mimeType, fileName: mimeType.startsWith('audio/ogg') ? 'kurisu.ogg' : 'kurisu.mp3' });
       return receipt(await params.transport.sendMedia({ audio: native.buffer, ptt: true, mimetype: native.mimetype, ...(waveform ? { waveform } : {}) }, quote()));
     },
-    sendImage: async (asset, caption) => {
-      const media = asset.mimeType === 'image/gif'
-        ? { video: await boundary.encodeWhatsAppGif(asset.bytes), mimetype: 'video/mp4', gifPlayback: true }
-        : { image: asset.bytes, mimetype: asset.mimeType };
-      return receipt(await params.transport.sendMedia({ ...media, ...(caption ? { caption } : {}) }, quote()));
-    },
+    sendImage: async (asset, caption) => receipt(await params.transport.sendMedia({ image: asset.bytes, mimetype: asset.mimeType, ...(caption ? { caption } : {}) }, quote())),
     // Image MIME cannot affect this payload: no image key/optimizer or fallback.
     sendDocument: async (asset) => receipt(await params.transport.sendMedia({ document: asset.bytes, mimetype: asset.mimeType, fileName: asset.fileName }, quote())),
     // Contextual reply reaction. With staged status reactions it becomes the

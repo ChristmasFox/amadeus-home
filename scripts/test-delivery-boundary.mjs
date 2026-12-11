@@ -86,7 +86,7 @@ assert.equal(body.includes('mediaOnlyCoalescer'),false);
 assert.equal(body.includes('mediaUrls'),false);
 assert.equal(body.includes('JSON.parse'),false);
 const hooks={visible:true,terminal:'completed',outcomes:[]};const provider=[];let port;const counts={typing:0,lease:0};
-const scope={globalThis:{__amadeusDeliveryBoundaryV2_20260930:{version:2,encodeWhatsAppGif:async bytes=>Buffer.concat([Buffer.from('mp4:'),bytes]),createWhatsAppPlan(input){port=input;return {replyOptions:{},dispatcherOptions:{},finalize:()=>hooks.visible,delivery:{observeMessageSent:true,preparePayload:async()=>null,durable:()=>false,deliver:async()=>({visibleReplySent:false})}};}}},
+const scope={globalThis:{__amadeusDeliveryBoundaryV2_20260930:{version:2,createWhatsAppPlan(input){port=input;return {replyOptions:{},dispatcherOptions:{},finalize:()=>hooks.visible,delivery:{observeMessageSent:true,preparePayload:async()=>null,durable:()=>false,deliver:async()=>({visibleReplySent:false})}};}}},
  readAgentRunTerminalOutcome:()=>hooks.terminal,finalizeWhatsAppStatusReaction:async({controller,outcome})=>{hooks.outcomes.push(outcome);if(outcome==='done')await controller.setDone();else await controller.setError();await controller.restoreInitial();},
  buildQuotedMessageOptions:params=>params,listWhatsAppSendResultMessageIds:result=>[result.messageId],markdownToWhatsAppChunks:text=>[text],resolveTextChunkLimit:()=>4000,resolveMarkdownTableMode$1:()=> 'code',resolveChunkMode:()=> 'length',
  resolveWhatsAppInboundReplyPolicy:()=>({suppressTyping:false,disableBlockStreaming:false}),resolveChannelStreamingBlockEnabled:()=>false,
@@ -105,11 +105,6 @@ for(const mimeType of ['image/png','image/jpeg']){
  assert.equal(actual.document,bytes);assert.equal('image' in actual,false);assert.equal(actual.mimetype,mimeType);
 }
 await port.sendImage({bytes:Buffer.from('image'),mimeType:'image/png'},'same-bubble caption');assert.ok(provider.at(-1).image);assert.equal(provider.at(-1).caption,'same-bubble caption');assert.equal(provider.filter(item=>item.text).length,0,'no independent caption text send occurs');
-await port.sendImage({bytes:Buffer.from('gif'),mimeType:'image/gif'},'loop caption');
-assert.equal(provider.at(-1).video.toString(),'mp4:gif');
-assert.equal(provider.at(-1).mimetype,'video/mp4');
-assert.equal(provider.at(-1).gifPlayback,true);
-assert.equal(provider.at(-1).caption,'loop caption');
 await port.sendText('typed text');assert.deepEqual(provider.at(-1),{text:'typed text'});
 await assert.rejects(port.sendText('[[control]]\nNO_REPLY'),/protocol_text_rejected/u);
 await port.sendVoice({audio:Buffer.from('audio'),mimeType:'audio/mpeg'});assert.equal(provider.at(-1).ptt,true);

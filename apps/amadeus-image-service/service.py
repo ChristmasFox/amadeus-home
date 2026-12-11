@@ -32,9 +32,9 @@ from urllib.parse import urlparse
 
 SERVICE_VERSION = "1"
 IMAGE_ID_RE = re.compile(r"^img_[0-9a-f]{32}$")
-STORAGE_KEY_RE = re.compile(r"^[a-z]+/[0-9]{4}/[0-9]{2}/img_[0-9a-f]{32}\.(png|jpg|jpeg|webp|gif)$")
-SUPPORTED_MIME = {"image/png", "image/jpeg", "image/webp", "image/gif"}
-MIME_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
+STORAGE_KEY_RE = re.compile(r"^[a-z]+/[0-9]{4}/[0-9]{2}/img_[0-9a-f]{32}\.(png|jpg|jpeg|webp)$")
+SUPPORTED_MIME = {"image/png", "image/jpeg", "image/webp"}
+MIME_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 MAX_ORIGIN_BYTES = 16_384
 
 def debug_startup(message: str) -> None:
@@ -125,14 +125,13 @@ def inspect_image(data: bytes, declared_mime: str | None = None) -> tuple[str, i
     png = parse_png(data)
     jpeg = parse_jpeg(data)
     webp = parse_webp(data)
-    gif = (int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")) if len(data) >= 14 and data[:6] in (b"GIF87a", b"GIF89a") else None
-    detected = "image/png" if png else "image/jpeg" if jpeg else "image/webp" if webp else "image/gif" if gif else None
+    detected = "image/png" if png else "image/jpeg" if jpeg else "image/webp" if webp else None
     if detected is None:
         raise ServiceError("invalid_image", status=422)
     mime = normalize_mime(declared_mime) if declared_mime else detected
     if mime != detected:
         raise ServiceError("image_type_mismatch", status=422)
-    width, height = (png or jpeg or webp or gif or (0, 0))
+    width, height = (png or jpeg or webp or (0, 0))
     if width < 1 or height < 1 or width > 8192 or height > 8192:
         raise ServiceError("image_dimensions_out_of_bounds", status=422)
     return mime, width, height
@@ -640,8 +639,6 @@ class AssetStore:
             mode = validate_mode(mode_value)
             profile_label = mode
             parent = self.resolve(image_id, conversation_id, reply_message_id)
-            if parent.mime_type == "image/gif":
-                raise ServiceError("animated_gif_upscale_unsupported", status=422)
             intermediate_width = parent.width * scale
             intermediate_height = parent.height * scale
             output_width, output_height = target_dimensions(parent.width, parent.height, scale, resolution)

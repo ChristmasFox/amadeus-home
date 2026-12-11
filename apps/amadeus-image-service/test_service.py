@@ -53,21 +53,6 @@ class AssetServiceTests(unittest.TestCase):
             with self.assertRaises(ServiceError):
                 store.get("img_00000000000000000000000000000000")
 
-    def test_gif_registry_preserves_animation_bytes(self):
-        header = bytes.fromhex("47494638396101000100800000000000ffffff")
-        first = bytes.fromhex("21f904000a0000002c0000000001000100000202440100")
-        second = bytes.fromhex("21f904000a0000002c00000000010001000002024c0100")
-        animation = header + first + second + b";"
-        with tempfile.TemporaryDirectory() as directory:
-            store = AssetStore(directory, engine=FakeEngine())
-            asset = store.register(animation, "image/gif", "generated")
-            self.assertTrue(asset.storage_key.endswith(".gif"))
-            self.assertEqual((asset.mime_type, asset.width, asset.height), ("image/gif", 1, 1))
-            self.assertEqual(store.path_for(asset.storage_key).read_bytes(), animation)
-            with self.assertRaises(ServiceError) as rejected:
-                store.upscale(asset.image_id, None, None, 2, "auto")
-            self.assertEqual(rejected.exception.code, "animated_gif_upscale_unsupported")
-
     def test_reply_precedes_recent_image(self):
         with tempfile.TemporaryDirectory() as directory:
             store = AssetStore(directory, engine=FakeEngine())
