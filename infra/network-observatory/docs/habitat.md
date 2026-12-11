@@ -15,4 +15,6 @@ Grafana 将多个失效信号合并为同一条 `HabitatUnavailable`。探针失
 3. 运行同一命令的 `grafana` 阶段预检，再用 `--apply` 部署规则和面板。Habitat 使用独立的面板 provisioner。脚本会验证已有 Grafana 配置挂载和运行目标。
 4. 回滚时先对 `grafana` 运行 `--remove --apply`，再对 `probes` 执行相同操作。回滚仅删除未被其他变更修改过的 Habitat 配置。应用及回滚会在 Observatory 数据目录保留配置检查点。
 
+只更新 Habitat 面板时，在 `grafana` 阶段使用 `--update-dashboard-from <线上面板文件的 SHA-256>` 预检，再加 `--apply`。脚本核对旧文件并保存检查点，由 Grafana 的文件轮询载入新版。
+
 运行桥接器单元测试和 `python3 infra/network-observatory/tests/grafana_candidate_rule_probe.py` 验证同一事件重复投递的去重，以及 Grafana 的故障和恢复如何写入隔离 outbox。实际 WhatsApp 演练由部署负责人统一执行。

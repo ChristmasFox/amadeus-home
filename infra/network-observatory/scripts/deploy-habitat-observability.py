@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 import subprocess
 
@@ -15,11 +16,12 @@ PROVIDER_FILE = "grafana/provisioning/dashboards/habitat.yaml"
 DASHBOARD_FILE = "grafana/provisioning/habitat-dashboards/habitat-overview.json"
 
 REMOTE = r'''
-import datetime, fcntl, json, os, pathlib, stat, subprocess, sys, tempfile, time
+import datetime, fcntl, hashlib, json, os, pathlib, stat, subprocess, sys, tempfile, time
 import urllib.parse, urllib.request
 
 args = json.load(sys.stdin)
 stage = args["stage"]
+expected_dashboard = args["update_dashboard_from"]
 paths = args["paths"]
 project = "amadeus-network-observatory"
 root = pathlib.Path("/var/lib/casaos/apps/network-observatory")
@@ -175,16 +177,22 @@ else:
             raise RuntimeError("Deploy the Habitat notification copy to the alert bridge first")
         for relative in grafana_paths:
             original = read(relative)
-            if original is not None and original != args["files"][relative].encode():
+            if expected_dashboard and relative == paths["dashboard"]:
+                if original is None:
+                    raise RuntimeError("Install the Habitat dashboard before updating it")
+                if original != args["files"][relative].encode() and hashlib.sha256(original).hexdigest() != expected_dashboard:
+                    raise RuntimeError("Live Habitat dashboard does not match the expected SHA-256")
+            elif original != args["files"][relative].encode() and (expected_dashboard or original is not None):
                 raise RuntimeError("Existing Habitat Grafana file differs: " + relative)
 
 if stage == "probes":
     docker("exec", "-i", alloy, "alloy", "validate", "/dev/stdin", data=replacement)
     before = {alloy_path: original}
 else:
-    before = {relative: read(relative) for relative in grafana_paths}
+    before = {relative: read(relative) for relative in ([paths["dashboard"]] if expected_dashboard else grafana_paths)}
 
-print(f"{'REMOVE' if args['remove'] else 'INSTALL'} PREFLIGHT {stage} ready", flush=True)
+operation = "UPDATE DASHBOARD" if expected_dashboard else "REMOVE" if args["remove"] else "INSTALL"
+print(f"{operation} PREFLIGHT {stage} ready", flush=True)
 if not args["apply"]:
     sys.exit(0)
 
@@ -208,6 +216,14 @@ try:
                 raise RuntimeError("Alloy is not using the staged configuration")
             if not args["remove"]:
                 wait_probe_series(after)
+    elif expected_dashboard:
+        relative = paths["dashboard"]
+        payload = args["files"][relative].encode()
+        if before[relative] != payload:
+            atomic(relative, payload)
+        mounted = docker("exec", grafana, "cat", "/etc/" + relative)
+        if mounted.encode() != payload:
+            raise RuntimeError("Grafana did not receive the updated dashboard file")
     elif args["remove"]:
         # Keep the dedicated provider for one provisioning pass so it deletes its dashboard.
         atomic(paths["dashboard"], None)
@@ -224,6 +240,8 @@ except BaseException:
         if original != replacement:
             atomic(alloy_path, original)
             docker("restart", alloy, timeout=45)
+    elif expected_dashboard:
+        atomic(paths["dashboard"], before[paths["dashboard"]])
     elif before[paths["alert"]] is None:
         atomic(paths["dashboard"], before[paths["dashboard"]])
         atomic(paths["alert"], delete_rule)
@@ -244,7 +262,14 @@ def main():
     parser.add_argument("stage", choices=("probes", "grafana"))
     parser.add_argument("--apply", action="store_true", help="apply after preflight")
     parser.add_argument("--remove", action="store_true", help="remove only unchanged Habitat configuration")
+    parser.add_argument("--update-dashboard-from", metavar="SHA256",
+                        help="update only the installed dashboard with a matching digest")
     arguments = parser.parse_args()
+    if arguments.update_dashboard_from and (
+        arguments.stage != "grafana" or arguments.remove
+        or not re.fullmatch(r"[0-9a-f]{64}", arguments.update_dashboard_from)
+    ):
+        parser.error("--update-dashboard-from requires grafana, a SHA-256 digest and no --remove")
 
     source = (ROOT / ALLOY_FILE).read_text()
     if source.count(BEGIN) != 1 or source.count(END) != 1:
