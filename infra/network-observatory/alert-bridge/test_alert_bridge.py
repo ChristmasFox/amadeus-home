@@ -395,6 +395,43 @@ class AlertBridgeHttpTests(unittest.TestCase):
             stop_server(bridge_server, bridge_thread)
             stop_server(outbox_server, outbox_thread)
 
+    def test_habitat_incident_emits_one_alert_and_one_recovery(self):
+        outbox_dir = Path(self.tmpdir.name) / "outbox"
+        config = alert_bridge.BridgeConfig(
+            bind="127.0.0.1",
+            port=0,
+            token_file=str(self.token_path),
+            outbox_dir=str(outbox_dir),
+        )
+        server, thread = start_bridge_server(config)
+        try:
+            port = server.server_address[1]
+            auth = {"Authorization": "Bearer test-bridge-token"}
+            alert = {
+                "labels": {"alertname": "HabitatUnavailable", "severity": "critical"},
+                "fingerprint": "habitat-fixture",
+                "startsAt": "2026-12-08T04:00:00Z",
+                "annotations": {"summary": "private-probe-response"},
+            }
+            for status, headline in (
+                ("firing", "Habitat 家居控制链路异常"),
+                ("resolved", "Habitat 家居控制链路已恢复"),
+            ):
+                payload = json.dumps({"status": status, "alerts": [alert]}).encode()
+                response, body = http_request(port, "POST", "/webhook/grafana", body=payload, headers=auth)
+                self.assertEqual((response, body), (200, {"accepted": 1, "deduplicated": 0}))
+                server.dedupe = alert_bridge.BoundedDedupeCache()
+                response, body = http_request(port, "POST", "/webhook/grafana", body=payload, headers=auth)
+                self.assertEqual((response, body), (200, {"accepted": 0, "deduplicated": 1}))
+                events = [p.read_text(encoding="utf-8") for p in outbox_dir.glob("*.pending.json")]
+                matching = [json.loads(event) for event in events if headline in json.loads(event)["headline"]]
+                self.assertEqual(len(matching), 1)
+                self.assertEqual(matching[0]["severity"], "error" if status == "firing" else "success")
+                self.assertTrue(all("private-probe-response" not in event for event in events))
+            self.assertEqual(len(events), 2)
+        finally:
+            stop_server(server, thread)
+
     def test_atomic_directory_outbox_writing_and_deduplication(self):
         outbox_dir = Path(self.tmpdir.name) / "outbox"
         config = alert_bridge.BridgeConfig(
