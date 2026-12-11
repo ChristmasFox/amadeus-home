@@ -65,7 +65,7 @@ test('persistent reminders pass through the real owner consumer and stop on reco
     await writeFile(token, 'test-token');
     await writeFile(target, 'whatsapp:+15550100000');
     const alert = { status: 'firing', fingerprint: 'reminder-integration', startsAt: '2026-12-08T04:00:00Z',
-      labels: { alertname: 'VPSServiceDown', service: 'test', severity: 'critical' },
+      labels: { alertname: 'VPSServiceDown', service: 'caddy', severity: 'critical' },
       annotations: { summary: 'synthetic sustained fault' } };
     const payload = { status: 'firing', alerts: [alert] };
     const callBridge = (action: 'post' | 'reminder'): unknown => {
@@ -95,7 +95,7 @@ test('persistent reminders pass through the real owner consumer and stop on reco
     alert.status = 'resolved';
     assert.deepEqual(callBridge('post'), { accepted: 1, deduplicated: 0 });
     assert.equal(await notifier.drain(), 1);
-    assert.match(delivered[2] ?? '', /已恢复/u);
+    assert.match(delivered[2] ?? '', /^Amadeus · 世界线收束 · 🟢 VPS Caddy 状态告警解除/u);
     assert.equal(delivered.length, 3);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -166,15 +166,16 @@ test('webhook reaches the owner consumer after channel recovery and sends a reco
     // Simulate the gateway's failure-cache expiry without a real-time wait.
     cachedFailure = false;
     assert.equal(await notifier.drain(), 1);
-    assert.match(String(delivered[0]?.message), /严重/u);
-    assert.match(String(delivered[0]?.message), /synthetic service outage/u);
+    assert.match(String(delivered[0]?.message), /^Amadeus · 世界线偏移 · 🔴 M204 SSH 不可用/u);
+    assert.match(String(delivered[0]?.message), /服务状态检查已连续失败 2 分钟。\n可能无法通过 SSH 远程管理 M204。\n\nEl Psy Kongroo$/u);
+    assert.doesNotMatch(String(delivered[0]?.message), /M204ServiceDown|synthetic service outage/u);
     assert.deepEqual(webhook('firing'), { accepted: 0, deduplicated: 1 });
     assert.equal(await notifier.drain(), 0);
     assert.equal(delivered.length, 1);
 
     assert.deepEqual(webhook('resolved'), { accepted: 1, deduplicated: 0 });
     assert.equal(await notifier.drain(), 1);
-    assert.match(String(delivered[1]?.message), /已恢复/u);
+    assert.match(String(delivered[1]?.message), /^Amadeus · 世界线收束 · 🟢 M204 SSH 不可用告警解除/u);
     assert.deepEqual(webhook('resolved'), { accepted: 0, deduplicated: 1 });
     assert.equal(await notifier.drain(), 0);
     assert.equal(delivered.length, 2);

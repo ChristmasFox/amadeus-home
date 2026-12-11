@@ -75,7 +75,7 @@ def http_request(
 
 
 class BuildOutboxEventsTests(unittest.TestCase):
-    def test_redacts_secret_patterns_across_fields(self):
+    def test_unknown_rule_does_not_forward_internal_names_or_raw_annotations(self):
         payload = {
             "status": "firing",
             "alerts": [
@@ -111,11 +111,36 @@ class BuildOutboxEventsTests(unittest.TestCase):
             "xyz987",
         ):
             self.assertNotIn(leaked, serialized)
-        self.assertIn("[REDACTED]", event["headline"])
-        self.assertIn("[REDACTED]", event["summary"])
-        facts_by_label = {fact["label"]: fact["value"] for fact in event["facts"]}
-        self.assertIn("[REDACTED]", facts_by_label["告警规则"])
-        self.assertIn("[REDACTED]", facts_by_label["服务"])
+        self.assertEqual(event["headline"], "Amadeus · 世界线观测 · 🔴 Grafana 发出告警")
+        self.assertEqual(event["summary"], "El Psy Kongroo")
+        self.assertEqual(event["facts"], [])
+
+    def test_traffic_threshold_describes_conditional_cap_and_scheduled_release(self):
+        payload = {
+            "status": "firing",
+            "alerts": [{"labels": {"alertname": "VpsDailyUsageFuse", "severity": "critical"}}],
+        }
+        firing, = alert_bridge.build_outbox_events(payload)
+        self.assertEqual(firing["headline"], "Amadeus · 世界线偏移 · 🔴 VPS 流量达到熔断线")
+        self.assertEqual(
+            firing["summary"],
+            "今日用量已达 50 GB。\n熔断生效后，VPN 等 VPS 业务共享 2 Mbps 出口。\n"
+            "北京时间 00:00 日切时尝试解除限速。\n\nEl Psy Kongroo",
+        )
+        payload["status"] = "resolved"
+        resolved, = alert_bridge.build_outbox_events(payload)
+        self.assertEqual(resolved["summary"], "El Psy Kongroo")
+
+    def test_blackbox_impact_depends_on_probe_target(self):
+        labels = {"alertname": "BlackboxProbeFailed", "job": "integrations/blackbox/emby_public"}
+        payload = {"status": "firing", "alerts": [{"labels": labels}]}
+        emby, = alert_bridge.build_outbox_events(payload)
+        self.assertEqual(emby["headline"], "Amadeus · 世界线观测 · 🔔 Emby 公网入口 拨测失败")
+        self.assertIn("公网用户可能无法打开 Emby 或播放媒体。", emby["summary"])
+
+        labels["job"] = "integrations/blackbox/new_probe"
+        new_probe, = alert_bridge.build_outbox_events(payload)
+        self.assertEqual(new_probe["summary"], "拨测已连续失败 2 分钟。\n\nEl Psy Kongroo")
 
     def test_idempotency_key_matches_notify_owner_contract(self):
         events_a = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)
@@ -140,8 +165,8 @@ class BuildOutboxEventsTests(unittest.TestCase):
         self.assertEqual(events_resolved[0]["severity"], "success")
         self.assertEqual(events_resolved[0]["significance"], "minor")
         self.assertEqual(events_resolved[0]["theme"], "worldline_convergence")
-        self.assertEqual(events_resolved[0]["headline"], "M204 Avalon 磁盘余量告急 · 世界线收束")
-        self.assertTrue(events_resolved[0]["worldLineClosing"])
+        self.assertEqual(events_resolved[0]["headline"], "Amadeus · 世界线收束 · 🟢 Avalon 容量告警解除")
+        self.assertEqual(events_resolved[0]["summary"], "El Psy Kongroo")
         self.assertEqual(events_resolved[0]["occurredAt"], "2026-12-08T04:10:00Z")
 
     def test_owner_notification_schema_and_mappings(self):
@@ -157,19 +182,15 @@ class BuildOutboxEventsTests(unittest.TestCase):
         self.assertEqual(event["severity"], "warning")
         self.assertEqual(event["significance"], "notable")
         self.assertEqual(event["theme"], "worldline_divergence")
-        self.assertEqual(event["headline"], "世界线偏移 · M204 Avalon 磁盘余量告急")
-        self.assertEqual(event["summary"], "【触发中】M204 Avalon 磁盘余量告急：Avalon free disk dropped below 15%")
-        self.assertEqual(event["occurredAt"], "2026-12-08T04:00:00Z")
-        self.assertTrue(event["worldLineClosing"])
+        self.assertEqual(event["headline"], "Amadeus · 世界线档案 · 🟠 Avalon 剩余空间告急")
         self.assertEqual(
-            event["facts"],
-            [
-                {"label": "告警规则", "value": "M204 Avalon 磁盘余量告急", "evidenceRefs": []},
-                {"label": "状态", "value": "触发中", "evidenceRefs": []},
-                {"label": "级别", "value": "警告", "evidenceRefs": []},
-                {"label": "服务", "value": "m204", "evidenceRefs": []},
-            ],
+            event["summary"],
+            "M204 的 Avalon 剩余空间低于 10%，已持续 5 分钟。\n"
+            "空间用尽后，写入 Avalon 的下载、上传和备份会失败。\n\nEl Psy Kongroo",
         )
+        self.assertEqual(event["occurredAt"], "2026-12-08T04:00:00Z")
+        self.assertNotIn("worldLineClosing", event)
+        self.assertEqual(event["facts"], [])
 
         # Critical firing alert retains its meaning in the owner notification contract.
         critical_payload = {
@@ -189,15 +210,11 @@ class BuildOutboxEventsTests(unittest.TestCase):
         self.assertEqual(crit_event["severity"], "error")
         self.assertEqual(crit_event["significance"], "major")
         self.assertEqual(crit_event["theme"], "worldline_divergence")
-        self.assertEqual(crit_event["facts"][2]["value"], "严重")
-        self.assertEqual(crit_event["headline"], "世界线偏移 · M204 主机严重异常")
-        self.assertTrue(crit_event["worldLineClosing"])
-        self.assertIn("触发中", crit_event["summary"])
+        self.assertEqual(crit_event["headline"], "Amadeus · 世界线偏移 · 🔴 M204 上报严重异常")
+        self.assertNotIn("worldLineClosing", crit_event)
+        self.assertEqual(crit_event["summary"], "查看 M204 主机面板的活动异常。\n\nEl Psy Kongroo")
         self.assertRegex(crit_event["occurredAt"], r"^\d{4}-\d{2}-\d{2}T.*Z$")
-        self.assertEqual(
-            [fact["label"] for fact in crit_event["facts"]],
-            ["告警规则", "状态", "级别"],
-        )
+        self.assertEqual(crit_event["facts"], [])
 
         # Warn alias and unknown severity
         self.assertEqual(alert_bridge.map_severity("warn", "firing"), "warning")
@@ -367,7 +384,7 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(outbox_auth, "Bearer outbox-secret-token")
             self.assertEqual(event["type"], "owner_notification")
             self.assertEqual(event["eventType"], "grafana-alerting")
-            self.assertEqual(event["headline"], "世界线偏移 · M204 Avalon 磁盘余量告急")
+            self.assertEqual(event["headline"], "Amadeus · 世界线档案 · 🟠 Avalon 剩余空间告急")
             self.assertEqual(event["source"], "grafana-alerting")
 
             # Duplicate webhook must not forward again
@@ -414,7 +431,7 @@ class AlertBridgeHttpTests(unittest.TestCase):
             self.assertEqual(written["type"], "owner_notification")
             self.assertEqual(written["eventType"], "grafana-alerting")
             self.assertEqual(written["idempotencyKey"], expected_key)
-            self.assertEqual(written["headline"], "世界线偏移 · M204 Avalon 磁盘余量告急")
+            self.assertEqual(written["headline"], "Amadeus · 世界线档案 · 🟠 Avalon 剩余空间告急")
 
             # Simulate restart (fresh in-memory cache): existing .pending.json must deduplicate
             server.dedupe = alert_bridge.BoundedDedupeCache()

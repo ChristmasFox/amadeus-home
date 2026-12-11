@@ -12,6 +12,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -19,8 +20,12 @@ import sys
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 import urllib.error
 import urllib.request
+
+NOTIFICATION_BRAND = "Amadeus · "
+NOTIFICATION_CLOSING = "El Psy Kongroo"
 
 MAX_BODY_BYTES = 256 * 1024
 MAX_DEDUPE_KEYS = 1024
@@ -95,42 +100,143 @@ def map_significance(severity: str, status: str) -> str:
     return "minor"
 
 
-ALERT_DISPLAY_NAMES = {
-    "M204AvalonDiskLow": "M204 Avalon 磁盘余量告急",
-    "M204CriticalAnomaly": "M204 主机严重异常",
-    "TtsBusyOrErrorBurst": "语音合成繁忙或报错激增",
-    "VpsDailyUsageWarn": "VPS 当日流量触发 40GB 预警",
-    "VpsDailyUsageFuse": "VPS 当日流量触发 50GB 熔断",
-    "ObservatoryTargetDown": "观测采集目标失联",
-    "ObservatoryDataMissing": "观测目标数据停止更新",
-    "M204SnapshotStale": "M204 主机采样停止更新",
-    "OpenWrtProbeUnavailable": "OpenWrt 探针停止更新",
-    "OpenWrtOutboxStuck": "OpenWrt 探针通知队列积压",
-    "RouterRouteSummaryMissing": "OpenWrt 路由采样摘要中断",
-    "RouterRouteSnapshotStale": "OpenWrt 路由探针数据不新鲜",
-    "RouterSnapshotMissing": "OpenWrt 快照记录中断",
-    "OwnerOutboxStuck": "告警消息发送队列积压",
-    "M204ServiceDown": "M204 服务不可用",
-    "VPSServiceDown": "VPS 服务不可用",
-    "VPSRealityProbeFailed": "VPS Reality 连接探测失败",
-    "VPSRealityProbeStale": "VPS Reality 探针停止更新",
-    "VPSSubscriptionProbeFailed": "VPS 订阅业务探测失败",
-    "BackupJobStale": "定时备份任务超时未成功",
-    "ScheduledJobFailed": "定时任务执行失败",
-    "BlackboxProbeFailed": "服务与线路拨测异常",
-    "TlsCertExpiringSoon": "TLS 证书即将到期",
+class AlertCopy(NamedTuple):
+    category: str
+    firing: str
+    resolved: str
+    detail: str = ""
+    impact: str = ""
+    release_plan: str = ""
+
+
+ALERT_COPY = {
+    "M204AvalonDiskLow": AlertCopy("世界线档案", "Avalon 剩余空间告急", "Avalon 容量告警解除",
+                                 "M204 的 Avalon 剩余空间低于 10%，已持续 5 分钟。",
+                                 impact="空间用尽后，写入 Avalon 的下载、上传和备份会失败。"),
+    "M204CriticalAnomaly": AlertCopy("世界线偏移", "M204 上报严重异常", "M204 严重异常告警解除",
+                                   "查看 M204 主机面板的活动异常。"),
+    "TtsBusyOrErrorBurst": AlertCopy("世界线偏移", "语音合成异常增多", "语音合成告警解除",
+                                   "过去 5 分钟，繁忙与合成失败平均每分钟合计超过 3 次。",
+                                   impact="发送语音的请求可能需要重试。"),
+    "VpsDailyUsageWarn": AlertCopy("世界线偏移", "VPS 流量达到预警线", "VPS 流量预警解除",
+                                 "今日用量已达 40 GB。",
+                                 impact="达到 50 GB 熔断线后可能触发 VPS 出口限速。"),
+    "VpsDailyUsageFuse": AlertCopy("世界线偏移", "VPS 流量达到熔断线", "VPS 流量阈值告警解除",
+                                 "今日用量已达 50 GB。",
+                                 impact="熔断生效后，VPN 等 VPS 业务共享 2 Mbps 出口。",
+                                 release_plan="北京时间 00:00 日切时尝试解除限速。"),
+    "ObservatoryTargetDown": AlertCopy("世界线观测", "{target} 指标采集失败", "{target} 采集告警解除",
+                                      "指标抓取已连续失败 2 分钟。",
+                                      impact="该目标的指标面板和依赖这些指标的告警可能缺数据。"),
+    "ObservatoryDataMissing": AlertCopy("世界线观测", "{target} {signal}缺失", "{target} {signal}缺失告警解除",
+                                       "已连续 5 分钟未收到数据。",
+                                       impact="依赖这项数据的告警可能漏报。"),
+    "M204SnapshotStale": AlertCopy("世界线观测", "M204 主机采样时间异常", "M204 采样时间告警解除",
+                                 "采样已超过 3 分钟未更新，或时间戳比当前时间快超过 1 分钟。",
+                                 impact="主机面板可能显示过期或时间错位的数据。"),
+    "OpenWrtProbeUnavailable": AlertCopy("世界线观测", "OpenWrt 探针停报", "OpenWrt 探针状态告警解除",
+                                       "探针状态缺失或超过 3 分钟未更新。",
+                                       impact="OpenWrt 故障发现和自动恢复可能延迟。"),
+    "OpenWrtOutboxStuck": AlertCopy("世界线偏移", "OpenWrt 通知积压", "OpenWrt 通知积压告警解除",
+                                  "探针本地队列中有消息等待超过 5 分钟。",
+                                  impact="OpenWrt 故障或恢复消息可能延迟送达。"),
+    "RouterRouteSummaryMissing": AlertCopy("世界线观测", "OpenWrt 路由摘要缺失", "OpenWrt 路由摘要告警解除",
+                                          "Loki 已连续 5 分钟未收到路由采样摘要。",
+                                          impact="路由面板缺少最近的采样记录。"),
+    "RouterSnapshotMissing": AlertCopy("世界线观测", "OpenWrt 快照校验记录缺失", "OpenWrt 快照记录告警解除",
+                                      "Loki 已连续 15 分钟未收到快照校验记录。",
+                                      impact="面板无法用近期记录确认路由快照校验通过。"),
+    "RouterRouteSnapshotStale": AlertCopy("世界线观测", "OpenWrt 路由快照陈旧", "OpenWrt 路由数据陈旧告警解除",
+                                         "最近 5 分钟内，探针至少 3 次报告路由快照未更新。",
+                                         impact="当前路由变化可能尚未反映到面板。"),
+    "OwnerOutboxStuck": AlertCopy("世界线偏移", "Lab 通知积压", "Lab 通知积压告警解除",
+                                "OpenClaw 通知队列中有消息等待超过 5 分钟。",
+                                impact="故障通知和定时报表可能延迟送达 WhatsApp。"),
+    "M204ServiceDown": AlertCopy("世界线偏移", "M204 {target} 不可用", "M204 {target} 不可用告警解除",
+                               "服务状态检查已连续失败 2 分钟。",
+                               impact="可能无法通过 SSH 远程管理 M204。"),
+    "VPSServiceDown": AlertCopy("世界线偏移", "VPS {target} 未运行", "VPS {target} 状态告警解除",
+                              "systemd 连续 2 分钟报告该服务未处于活动状态。"),
+    "VPSRealityProbeFailed": AlertCopy("世界线观测", "VPS Reality 拨测失败", "VPS Reality 拨测告警解除",
+                                      "M204 经 Reality 节点发起的 HTTPS 拨测连续失败 2 分钟。",
+                                      impact="使用该节点的代理请求可能连接失败。"),
+    "VPSRealityProbeStale": AlertCopy("世界线观测", "VPS Reality 探针停报", "VPS Reality 探针超时告警解除",
+                                     "超过 10 分钟未收到 M204 的探针更新。",
+                                     impact="节点和订阅服务的故障告警可能漏报。"),
+    "VPSSubscriptionProbeFailed": AlertCopy("世界线观测", "VPS 订阅检查失败", "VPS 订阅检查告警解除",
+                                            "M204 的订阅可用性检查连续失败 2 分钟。",
+                                            impact="客户端可能无法刷新订阅。"),
+    "BackupJobStale": AlertCopy("世界线档案", "Lab 备份超期", "Lab 备份超期告警解除",
+                               "超过 8 天未记录到 Lab 服务配置及数据库备份成功。",
+                               impact="从已有备份恢复时，可能丢失最近的配置和数据库变更。"),
+    "ScheduledJobFailed": AlertCopy("世界线偏移", "{target} 执行失败", "{target} 失败告警解除"),
+    "BlackboxProbeFailed": AlertCopy("世界线观测", "{target} 拨测失败", "{target} 拨测告警解除",
+                                    "拨测已连续失败 2 分钟。"),
+    "TlsCertExpiringSoon": AlertCopy("世界线偏移", "{target} 证书即将到期", "{target} 证书到期预警解除",
+                                    "TLS 证书有效期不足 14 天。",
+                                    impact="证书到期后，客户端可能拒绝 HTTPS 连接。"),
 }
 
-STATUS_LABELS_ZH = {
-    "firing": "触发中",
-    "resolved": "已恢复",
+TARGET_DISPLAY_NAMES = {
+    "collector_tcp": "日志接收端",
+    "dns_public": "公共 DNS",
+    "emby_public": "Emby 公网入口",
+    "immich_public": "Immich 公网入口",
+    "loki_ready": "Loki",
+    "ninerouter_health": "9Router",
+    "openclaw_health": "OpenClaw",
+    "victoriametrics_health": "VictoriaMetrics",
+    "vps_derp_public": "VPS DERP 公网入口",
+    "m204": "M204",
+    "alloy": "Alloy",
+    "victoriametrics": "VictoriaMetrics",
+    "amadeus-image": "图像服务",
+    "alert-bridge": "告警桥接器",
+    "grafana-alerting": "Grafana",
+    "tts": "语音合成",
+    "vps": "VPS",
+    "ssh": "SSH",
+    "caddy": "Caddy",
+    "frps": "frps",
+    "haproxy": "HAProxy",
+    "subscription": "订阅服务",
+    "xray": "Xray",
+    "full-homelab-backup": "Lab 服务备份",
 }
 
-SEVERITY_LABELS_ZH = {
-    "error": "严重",
-    "warning": "警告",
-    "success": "恢复",
-    "info": "信息",
+TARGET_IMPACTS = {
+    "BlackboxProbeFailed": {
+        "collector_tcp": "发往接收端的日志可能延迟或丢失。",
+        "dns_public": "使用该 DNS 的客户端可能无法解析域名。",
+        "emby_public": "公网用户可能无法打开 Emby 或播放媒体。",
+        "immich_public": "公网用户可能无法打开 Immich 或同步照片。",
+        "loki_ready": "日志查询和依赖日志的告警可能受影响。",
+        "ninerouter_health": "经 9Router 转发的模型请求可能失败。",
+        "openclaw_health": "Lab 可能无法回复消息或发送通知。",
+        "victoriametrics_health": "指标查询和依赖指标的告警可能受影响。",
+        "vps_derp_public": "依赖该 DERP 中继的 Tailscale 连接可能变慢或中断。",
+    },
+    "VPSServiceDown": {
+        "caddy": "经 VPS 反代的公网 HTTPS 入口可能不可用。",
+        "frps": "依赖 frp 穿透的服务可能无法从公网访问。",
+        "haproxy": "经 HAProxy 转发的连接可能失败。",
+        "subscription": "客户端可能无法下载或刷新订阅。",
+        "xray": "经 VPS Xray 节点发起的代理连接可能失败。",
+    },
+    "ScheduledJobFailed": {
+        "full-homelab-backup": "本次运行未确认生成可用的新备份。",
+    },
+}
+
+SIGNAL_DISPLAY_NAMES = {
+    "scrape": "指标",
+    "blackbox": "拨测数据",
+    "host_snapshot": "主机采样",
+    "openwrt_probe": "OpenWrt 探针状态",
+    "openwrt_outbox": "OpenWrt 通知队列数据",
+    "owner_outbox": "通知队列数据",
+    "ssh_service": "服务状态",
+    "systemd": "服务状态",
 }
 
 
@@ -144,14 +250,59 @@ def map_theme(severity: str, status: str) -> str:
     return "worldline_observation"
 
 
-def format_worldline_headline(display_name: str, status: str) -> str:
-    """Build a Chinese Steins;Gate themed headline for Kurisu WhatsApp notifications."""
-    normalized_status = status.strip().lower()
-    if normalized_status == "resolved":
-        return _clean(f"{display_name} · 世界线收束", 200) or "世界线收束"
-    if normalized_status == "firing":
-        return _clean(f"世界线偏移 · {display_name}", 200) or "世界线偏移"
-    return _clean(f"Amadeus 世界线观测 · {display_name}", 200) or "Amadeus 世界线观测"
+def display_target(raw: object, fallback: str) -> str:
+    if not isinstance(raw, str):
+        return fallback
+    key = raw.removeprefix("integrations/blackbox/")
+    known_name = TARGET_DISPLAY_NAMES.get(key)
+    if known_name:
+        return known_name
+    if re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", key):
+        return key
+    return fallback
+
+
+def notification_copy(alertname: str, labels: dict, alert: dict, status: str, severity: str) -> tuple[str, str]:
+    resolved = status == "resolved"
+    if alertname.startswith("E2E") or labels.get("service") == "E2E_TEST_ONLY":
+        subject = "告警已解除" if resolved else "告警已触发"
+        return f"{NOTIFICATION_BRAND}演练 · 🧪 {subject}", ""
+
+    copy = ALERT_COPY.get(alertname)
+    if copy is None:
+        copy = {
+            "DatasourceError": AlertCopy("世界线观测", "Grafana 规则求值失败", "Grafana 求值错误告警解除"),
+            "DatasourceNoData": AlertCopy("世界线观测", "Grafana 查询无数据", "Grafana 无数据告警解除"),
+        }.get(alertname, AlertCopy("世界线观测", "Grafana 发出告警", "Grafana 告警解除"))
+
+    target_key = labels.get("service") if alertname in ("M204ServiceDown", "VPSServiceDown") else labels.get("job")
+    target = display_target(target_key, "定时任务" if alertname == "ScheduledJobFailed" else "目标")
+    if alertname in ("M204ServiceDown", "VPSServiceDown"):
+        target = display_target(target_key, "服务")
+    elif alertname == "ObservatoryDataMissing" and labels.get("service"):
+        target += " " + display_target(labels["service"], "服务")
+    signal = SIGNAL_DISPLAY_NAMES.get(str(labels.get("signal")), "数据")
+
+    if resolved:
+        subject = copy.resolved.format(target=target, signal=signal)
+        return f"{NOTIFICATION_BRAND}世界线收束 · 🟢 {subject}", ""
+
+    icon = {"error": "🔴", "warning": "🟠"}.get(severity, "🔔")
+    category = copy.category
+    if alertname == "ScheduledJobFailed" and target_key == "full-homelab-backup":
+        category = "世界线档案"
+    subject = copy.firing.format(target=target, signal=signal)
+    headline = f"{NOTIFICATION_BRAND}{category} · {icon} {subject}"
+    detail = copy.detail
+    if alertname == "ScheduledJobFailed":
+        values = alert.get("values")
+        exit_code = values.get("B") if isinstance(values, dict) else None
+        if (type(exit_code) in (int, float) and 0 < exit_code <= 255
+                and math.floor(exit_code) == exit_code):
+            detail = f"退出码 {int(exit_code)}。"
+    impact_key = str(target_key).removeprefix("integrations/blackbox/")
+    impact = TARGET_IMPACTS.get(alertname, {}).get(impact_key, copy.impact)
+    return headline, "\n".join(filter(None, (detail, impact, copy.release_plan)))
 
 
 def validate_grafana_payload(payload: object) -> dict:
@@ -184,38 +335,12 @@ def build_outbox_events(payload: dict) -> list[dict]:
         status = _clean(redact_secrets(status_candidate), 32) or "unknown"
 
         labels = alert.get("labels") if isinstance(alert.get("labels"), dict) else {}
-        annotations = alert.get("annotations") if isinstance(alert.get("annotations"), dict) else {}
-
         alertname = _clean(redact_secrets(str(labels.get("alertname") or "unknown")), 180) or "unknown"
-        display_name = ALERT_DISPLAY_NAMES.get(alertname, alertname)
         raw_severity = str(labels.get("severity") or "info")
         severity = map_severity(raw_severity, status)
         significance = map_significance(severity, status)
         theme = map_theme(severity, status)
-        service = _clean(redact_secrets(str(labels.get("service") or "")), 1000)
-
-        status_zh = STATUS_LABELS_ZH.get(status.lower(), status)
-        severity_zh = SEVERITY_LABELS_ZH.get(severity, severity)
-        headline = format_worldline_headline(display_name, status)
-
-        raw_summary = annotations.get("summary")
-        if isinstance(raw_summary, str) and raw_summary.strip():
-            clean_detail = _clean(redact_secrets(raw_summary), 15000)
-            summary = _clean(f"【{status_zh}】{display_name}：{clean_detail}", 16000)
-        elif service:
-            summary = _clean(f"观测到「{display_name}」（服务：{service}）状态变为{status_zh}，请前往观测面板核实。", 16000)
-        else:
-            summary = _clean(f"观测到「{display_name}」状态变为{status_zh}，请前往观测面板核实。", 16000)
-        if not summary:
-            summary = headline
-
-        facts: list[dict] = [
-            {"label": "告警规则", "value": display_name, "evidenceRefs": []},
-            {"label": "状态", "value": status_zh, "evidenceRefs": []},
-            {"label": "级别", "value": severity_zh, "evidenceRefs": []},
-        ]
-        if service:
-            facts.append({"label": "服务", "value": service, "evidenceRefs": []})
+        headline, summary = notification_copy(alertname, labels, alert, status.lower(), severity)
 
         fingerprint = _clean(str(alert.get("fingerprint") or ""), 128)
         starts_at = _clean(str(alert.get("startsAt") or ""), 64)
@@ -242,10 +367,9 @@ def build_outbox_events(payload: dict) -> list[dict]:
             "significance": significance,
             "theme": theme,
             "headline": headline,
-            "facts": facts,
-            "summary": summary,
+            "facts": [],
             "occurredAt": occurred_at,
-            "worldLineClosing": True,
+            "summary": "\n\n".join(filter(None, (summary, NOTIFICATION_CLOSING))),
         }
         events.append(event)
 
@@ -545,7 +669,15 @@ class ReminderStore:
         event_key = f"grafana-reminder:{incident_id}:{due}"
         event["eventKey"] = event_key
         event["idempotencyKey"] = compute_idempotency_key(event_key)
-        event["summary"] = _clean("【持续故障提醒】" + event["summary"], 16000)
+        previous = event["headline"].lstrip("🔴🟠🔔🧪 ")
+        category, separator, subject = previous.removeprefix(NOTIFICATION_BRAND).partition(" · ")
+        if not separator:
+            category, subject = "世界线观测", category
+        icon = "🧪" if category == "演练" else "🔁"
+        prefix = f"{NOTIFICATION_BRAND}{category} · {icon} "
+        suffix = "（持续故障提醒）"
+        title = _clean(subject.lstrip("🔴🟠🔔🧪 "), 200 - len(prefix + suffix))
+        event["headline"] = prefix + title + suffix
         event["occurredAt"] = datetime.fromtimestamp(now, timezone.utc).isoformat().replace("+00:00", "Z")
         dispatch(event)
         state["next_due"] = int(now) + interval
