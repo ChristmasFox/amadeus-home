@@ -1,77 +1,639 @@
 {
-  "annotations": {"list": []},
+  "annotations": {
+    "list": []
+  },
   "editable": false,
   "graphTooltip": 1,
   "panels": [
     {
       "id": 1,
       "type": "stat",
-      "title": "家居控制链路",
-      "description": "HA HTTP 入口只检查清单可访问。Habitat 就绪还检查带认证的 HA API。空白表示没有近期采样。",
-      "gridPos": {"h": 5, "w": 24, "x": 0, "y": 0},
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
+      "title": "Habitat 服务",
+      "description": "检查服务就绪，并对 Home Assistant 发出带认证的请求。",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
       "fieldConfig": {
         "defaults": {
-          "noValue": "无数据",
-          "mappings": [{"type": "value", "options": {"0": {"text": "异常", "color": "red"}, "1": {"text": "正常", "color": "green"}}}],
-          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无数据",
+                  "color": "orange"
+                },
+                "0": {
+                  "text": "异常",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "正常",
+                  "color": "green"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
-      "options": {"colorMode": "background", "graphMode": "none", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "values": false}, "textMode": "value_and_name"},
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
       "targets": [
-        {"refId": "A", "expr": "habitat_probe_success{job=\"integrations/blackbox/habitat_ready\"}", "legendFormat": "Habitat 就绪", "instant": true, "range": false},
-        {"refId": "B", "expr": "habitat_probe_success{job=\"integrations/blackbox/habitat_ha_ingress\"}", "legendFormat": "HA HTTP 入口", "instant": true, "range": false},
-        {"refId": "C", "expr": "habitat_ha_ready{job=\"habitat\"}", "legendFormat": "HA API 依赖", "instant": true, "range": false},
-        {"refId": "D", "expr": "up{job=\"habitat\"}", "legendFormat": "指标采集", "instant": true, "range": false}
+        {
+          "refId": "A",
+          "expr": "last_over_time(habitat_probe_success{job=\"integrations/blackbox/habitat_ready\"}[2m]) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "HA 网页入口",
+      "description": "检查 Home Assistant 的 HTTP 入口能否访问。",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无数据",
+                  "color": "orange"
+                },
+                "0": {
+                  "text": "异常",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "正常",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "last_over_time(habitat_probe_success{job=\"integrations/blackbox/habitat_ha_ingress\"}[2m]) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "HA API 访问",
+      "description": "检查 Habitat 能否使用当前凭据访问 Home Assistant API。",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无数据",
+                  "color": "orange"
+                },
+                "0": {
+                  "text": "异常",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "正常",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "last_over_time(habitat_ha_ready{job=\"habitat\"}[2m]) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "指标采集",
+      "description": "检查 Alloy 能否采集 Habitat 指标。",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无数据",
+                  "color": "orange"
+                },
+                "0": {
+                  "text": "异常",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "正常",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "last_over_time(up{job=\"habitat\"}[2m]) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
       ]
     },
     {
       "id": 2,
       "type": "timeseries",
-      "title": "近 5 分钟设备请求结果",
-      "description": "按查询或控制及结果分组。已受理与已确认分别统计。无数据可能表示尚无请求。",
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 5},
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "title": "设备请求结果",
+      "description": "每个采样点统计此前 5 分钟的查询和控制结果。已下发表示暂未回读确认。",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "查询有结果"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "查询无结果"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "控制已确认"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "控制已下发，待回读"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "控制结果未知或失败"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": true
+        }
+      },
       "targets": [
-        {"refId": "A", "expr": "sum by (operation, result) (increase(habitat_requests_total{job=\"habitat\"}[5m]))", "legendFormat": "{{operation}} · {{result}}"}
+        {
+          "refId": "A",
+          "expr": "sum(increase(habitat_requests_total{job=\"habitat\",operation=\"status\",result=\"available\"}[5m]))",
+          "legendFormat": "查询有结果",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum(increase(habitat_requests_total{job=\"habitat\",operation=\"status\",result=~\"unavailable|unknown|rejected|error\"}[5m]))",
+          "legendFormat": "查询无结果",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "sum(increase(habitat_requests_total{job=\"habitat\",operation=\"command\",result=\"confirmed\"}[5m]))",
+          "legendFormat": "控制已确认",
+          "range": true
+        },
+        {
+          "refId": "D",
+          "expr": "sum(increase(habitat_requests_total{job=\"habitat\",operation=\"command\",result=\"accepted\"}[5m]))",
+          "legendFormat": "控制已下发，待回读",
+          "range": true
+        },
+        {
+          "refId": "E",
+          "expr": "sum(increase(habitat_requests_total{job=\"habitat\",operation=\"command\",result=~\"unavailable|unknown|rejected|error\"}[5m]))",
+          "legendFormat": "控制结果未知或失败",
+          "range": true
+        }
       ]
     },
     {
       "id": 3,
       "type": "timeseries",
-      "title": "设备请求延迟",
-      "description": "按操作显示 P50 和 P95。测量 Habitat 请求耗时，包含 HA 往返及状态回读。WhatsApp 与本地语音耗时不在这个指标内。",
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 5},
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+      "title": "Habitat 服务耗时",
+      "description": "统计过去 5 分钟内的请求耗时，包含 HA 往返和需要时的状态回读。无请求时留空。",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "查询 P50"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "查询 P95"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "控制 P50"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "控制 P95"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": true
+        }
+      },
       "targets": [
-        {"refId": "A", "expr": "histogram_quantile(0.50, sum by (le, operation) (rate(habitat_request_duration_seconds_bucket{job=\"habitat\"}[5m])))", "legendFormat": "{{operation}} P50"},
-        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(habitat_request_duration_seconds_bucket{job=\"habitat\"}[5m])))", "legendFormat": "{{operation}} P95"}
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(habitat_request_duration_seconds_bucket{job=\"habitat\",operation=\"status\"}[5m])))",
+          "legendFormat": "查询 P50",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(habitat_request_duration_seconds_bucket{job=\"habitat\",operation=\"status\"}[5m])))",
+          "legendFormat": "查询 P95",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(habitat_request_duration_seconds_bucket{job=\"habitat\",operation=\"command\"}[5m])))",
+          "legendFormat": "控制 P50",
+          "range": true
+        },
+        {
+          "refId": "D",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(habitat_request_duration_seconds_bucket{job=\"habitat\",operation=\"command\"}[5m])))",
+          "legendFormat": "控制 P95",
+          "range": true
+        }
       ]
     },
     {
       "id": 4,
       "type": "timeseries",
       "title": "HTTP 探针耗时",
-      "description": "探针只做健康检查，不发送开关命令。",
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 13},
-      "datasource": {"type": "prometheus", "uid": "ano-vm"},
-      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+      "description": "显示两条健康检查的响应时间。",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Habitat 服务"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HA 网页入口"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": true
+        }
+      },
       "targets": [
-        {"refId": "A", "expr": "habitat_probe_duration_seconds{job=\"integrations/blackbox/habitat_ready\"}", "legendFormat": "Habitat 就绪"},
-        {"refId": "B", "expr": "habitat_probe_duration_seconds{job=\"integrations/blackbox/habitat_ha_ingress\"}", "legendFormat": "HA HTTP 入口"}
+        {
+          "refId": "A",
+          "expr": "habitat_probe_duration_seconds{job=\"integrations/blackbox/habitat_ready\"}",
+          "legendFormat": "Habitat 服务",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "habitat_probe_duration_seconds{job=\"integrations/blackbox/habitat_ha_ingress\"}",
+          "legendFormat": "HA 网页入口",
+          "range": true
+        }
       ]
     }
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["ANO", "Habitat", "Home Assistant"],
-  "templating": {"list": []},
-  "time": {"from": "now-6h", "to": "now"},
+  "tags": [
+    "ANO",
+    "Habitat",
+    "Home Assistant"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
   "timezone": "browser",
   "title": "Habitat 家居控制",
   "uid": "habitat-overview",
-  "version": 1
+  "version": 2
 }
