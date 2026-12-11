@@ -68,7 +68,7 @@ export interface AmadeusConfig {
   labChatterPhotoProbability?: number;
   /** 'off' keeps autonomous WhatsApp Status (Stories) idle; 'deliver' lets enabled Lab personas post daily Statuses visible to main-group members. */
   labStatusMode: 'off' | 'deliver';
-  /** Persistent JSON file storing per-agent daily life state and 24h posted WhatsApp Status history. */
+  /** Persistent JSON file storing daily life state and WhatsApp Status history for chat context and event rotation. */
   labLifeStateFile: string;
   luckinAuthDir: string;
   luckinMcpUrl: string;

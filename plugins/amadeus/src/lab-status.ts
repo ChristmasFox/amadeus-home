@@ -4,7 +4,8 @@ import { configFor, type AmadeusConfig } from './config.js';
 import { nineRouterCompleter, type Completer } from './dm-digest.js';
 import { groupMemberWhatsAppMentions, type GroupMemberMention } from './identity.js';
 import { localClockParts, type LocalClockParts } from './lab-chatter.js';
-import { LabLifeStateStore, type DailyPersonaState } from './lab-life-state.js';
+import { LabLifeStateStore, STATUS_EVENT_HISTORY_MS, type DailyPersonaState, type PostedStatusRecord } from './lab-life-state.js';
+import { pickLabStatusEvent, type LabStatusEvent } from './lab-status-events.js';
 import {
   discoverLabPersonas,
   getWhatsAppDirectSender,
@@ -71,16 +72,25 @@ export function buildStatusPostPrompt(input: {
   daily: DailyPersonaState;
   clock: LocalClockParts;
   perspective: 'pov' | 'character';
+  event: LabStatusEvent;
+  recentPosts: readonly PostedStatusRecord[];
 }): string {
   const visualDirection = input.perspective === 'pov'
-    ? `第一人称视角生活照（POV，不出现本人正脸，像是随手拍眼前画面），灵感参考：${input.persona.povIdeas}`
-    : `角色自然出镜抓拍（非僵硬证件照，有生活氛围和光影），灵感参考：${input.persona.characterIdeas}`;
+    ? '第一人称视角生活照，像是本人随手拍的眼前画面，不出现本人正脸'
+    : '本人在事件现场自然出镜，抓拍当时的动作和神情';
+  const recentPosts = input.recentPosts.slice(-6).map(({ caption, imageSummary }) => ({ caption, imageSummary }));
   return [
     input.persona.personaHint,
     '',
     `现在是 ${input.clock.label}（Asia/Shanghai）。`,
-    `你今天的心情：${input.daily.mood}；今天在忙的事：${input.daily.currentActivity}。`,
-    `你要发一条 WhatsApp 动态（Status / Stories），视觉方向：${visualDirection}。`,
+    `今天的心情是「${input.daily.mood}」，原本在忙「${input.daily.currentActivity}」，这些只作背景。`,
+    `这条 WhatsApp 动态要写的虚构日常事件：${input.event.scene}`,
+    '保留事件里发生的变化或被你注意到的细节。用你的语气挑一个具体瞬间随手说一句，可以是意外、好笑、得意或安静的观察。口头禅只在这个场景自然时用。只用虚构的公开日常，不引用私人聊天。',
+    `配图视角：${visualDirection}。配图要和文案讲同一件事，拍下有辨识度的动作、物件或结果。光线和构图跟着地点、时段和动作走。`,
+    ...(recentPosts.length ? [
+      `近期已发动态（仅作为避重参考）：${JSON.stringify(recentPosts)}`,
+      '换一个拍摄主体、场面和文案写法，避免改写最近的动态。',
+    ] : []),
     '',
     '只返回一个 JSON 对象，不要附加任何解释或代码块标记：',
     '{',
@@ -178,11 +188,14 @@ export class LabStatusController {
     const daily = await this.ensureDailyState(persona, clock, nowMs);
     const perspective: 'pov' | 'character' = this.random() < this.policy.povProbability ? 'pov' : 'character';
 
+    const history = this.deps.store.recentStatuses(nowMs, STATUS_EVENT_HISTORY_MS);
+    const event = pickLabStatusEvent(history, this.random);
+
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 45_000);
     let raw: string;
     try {
-      raw = await this.deps.complete(buildStatusPostPrompt({ persona, daily, clock, perspective }), ac.signal);
+      raw = await this.deps.complete(buildStatusPostPrompt({ persona, daily, clock, perspective, event, recentPosts: history }), ac.signal);
     } finally {
       clearTimeout(timer);
     }
@@ -216,6 +229,8 @@ export class LabStatusController {
       displayName: persona.displayName,
       postedAt: nowMs,
       caption,
+      eventId: event.id,
+      eventCategory: event.category,
       ...(imageBuf && parsed?.imageSummary?.trim() ? { imageSummary: parsed.imageSummary.trim() } : {}),
       perspective: imageBuf ? perspective : 'text',
     }, nowMs);

@@ -105,7 +105,7 @@ test('LabStatusController posts image Status to verified main-group audience and
       { agentId: 'mayuri', match: { channel: 'whatsapp', accountId: 'mayuri' } },
     ],
   });
-  let llmCalls = 0;
+  const postPrompts: string[] = [];
   try {
     const controller = new LabStatusController({
       policy: { minGapMs: 60 * 60_000, maxGapMs: 60 * 60_000, maxPerAgentPerDay: 1, povProbability: 1 },
@@ -124,10 +124,14 @@ test('LabStatusController posts image Status to verified main-group audience and
         },
         sendGroupImage: async () => ({ key: { id: 'IMG1' } }),
       }),
-      complete: async () => {
-        llmCalls += 1;
-        if (llmCalls === 1) return JSON.stringify({ mood: '专注', currentActivity: '整理实验数据', scheduleHint: '下午写报告' });
-        return JSON.stringify({ caption: '买了一串香蕉做实验耗材', imageSummary: '实验桌上的香蕉和笔记本', imagePrompt: 'anime desk with bananas' });
+      complete: async (prompt) => {
+        if (prompt.includes('公开日常状态')) {
+          return JSON.stringify({ mood: '专注', currentActivity: '整理实验数据', scheduleHint: '下午写报告' });
+        }
+        postPrompts.push(prompt);
+        return postPrompts.length === 1
+          ? JSON.stringify({ caption: '这张唱片只有背面合我口味', imageSummary: '试听机上没贴标签的唱片', imagePrompt: 'anime record shop listening booth' })
+          : JSON.stringify({ caption: '折得最歪的那架飞赢了', imageSummary: '落在书架顶层的纸飞机', imagePrompt: 'anime paper plane on top shelf' });
       },
       generateImage: async () => Buffer.from('fake-png-bytes'),
     });
@@ -138,15 +142,27 @@ test('LabStatusController posts image Status to verified main-group audience and
     assert.equal(res.action, 'sent');
     assert.equal(sentStatuses.length, 1);
     assert.ok(Buffer.isBuffer(sentStatuses[0]!.content.image));
-    assert.equal(sentStatuses[0]!.content.caption, '买了一串香蕉做实验耗材');
+    assert.equal(sentStatuses[0]!.content.caption, '这张唱片只有背面合我口味');
     assert.deepEqual(
       buildStatusJidList({ members: [{ personId: 'p1', addressAs: 'A', names: ['A'], e164: '+8613800138000' }], ownerTarget: 'whatsapp:+8613800138000', selfJid: '8610000000001@s.whatsapp.net' }),
       ['8613800138000@s.whatsapp.net', '8610000000001@s.whatsapp.net'],
     );
     const saved = store.recentStatuses(nowMs);
     assert.equal(saved.length, 1);
-    assert.equal(saved[0]!.caption, '买了一串香蕉做实验耗材');
-    assert.equal(saved[0]!.imageSummary, '实验桌上的香蕉和笔记本');
+    assert.equal(saved[0]!.caption, '这张唱片只有背面合我口味');
+    assert.equal(saved[0]!.imageSummary, '试听机上没贴标签的唱片');
+    assert.equal(saved[0]!.eventId, 'record-store');
+    assert.match(postPrompts[0]!, /旧唱片店允许试听/u);
+
+    nowMs += 25 * 60 * 60_000;
+    assert.deepEqual(store.recentStatuses(nowMs), []);
+    assert.equal((await controller.tick()).agentId, 'okabe');
+    assert.equal(sentStatuses.length, 2);
+    assert.equal(store.recentStatuses(nowMs)[0]!.eventId, 'paper-planes');
+    const secondPrompt = postPrompts[1]!;
+    assert.match(secondPrompt, /研究所临时比纸飞机/u);
+    assert.match(secondPrompt, /试听机上没贴标签的唱片/u);
+    assert.doesNotMatch(secondPrompt, /旧唱片店允许试听/u);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
