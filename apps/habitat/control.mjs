@@ -9,6 +9,11 @@ export function habitatControl({ devices, ha, journal, settleMs = 350 }) {
   const active = new Map();
   let queued = 0;
 
+  async function settledState(device) {
+    if (settleMs > 0) await new Promise((resolve) => setTimeout(resolve, settleMs));
+    return ha.state(device);
+  }
+
   async function execute(device, base, value, { deadline, signal }) {
     const operation = serviceCall(device, base.action, value);
     const fingerprint = JSON.stringify([base.device, base.action, value]);
@@ -31,6 +36,24 @@ export function habitatControl({ devices, ha, journal, settleMs = 350 }) {
     if (signal?.aborted || Date.now() >= deadline) {
       return journal.finish(base.requestId, { ...base, status: 'rejected', reason: 'request_expired' });
     }
+    if (base.action === 'set_preset_mode' && value !== 'none' && prior?.state?.presetMode !== 'none') {
+      if (prior?.status !== 'available') {
+        return journal.finish(base.requestId, { ...base, status: 'unknown', reason: 'preset_state_unavailable' });
+      }
+      // Midea represents these presets with independent flags. Enabling a
+      // different flag leaves the old preset visible until it is cleared.
+      const clear = serviceCall(device, base.action, 'none');
+      const clearResponse = await ha.command(clear);
+      if (clearResponse === 'rejected') {
+        return journal.finish(base.requestId, { ...base, status: 'rejected', reason: 'ha_rejected' });
+      }
+      const cleared = await settledState(device);
+      if (cleared.status !== 'available' || !clear.expected(cleared.state) || signal?.aborted || Date.now() >= deadline) {
+        return journal.finish(base.requestId, {
+          ...base, ...stateFields(cleared), status: clearResponse, reason: 'preset_transition_incomplete',
+        });
+      }
+    }
     const response = await ha.command(operation);
     if (response === 'rejected') {
       return journal.finish(base.requestId, { ...base, status: 'rejected', reason: 'ha_rejected' });
@@ -39,8 +62,7 @@ export function habitatControl({ devices, ha, journal, settleMs = 350 }) {
       return journal.finish(base.requestId, { ...base, status: response, reason: 'no_readback' });
     }
 
-    if (settleMs > 0) await new Promise((resolve) => setTimeout(resolve, settleMs));
-    const after = await ha.state(device);
+    const after = await settledState(device);
     if (after.status === 'available' && operation.expected(after.state)) {
       return journal.finish(base.requestId, { ...base, ...stateFields(after), status: 'confirmed' });
     }

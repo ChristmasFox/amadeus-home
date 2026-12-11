@@ -38,7 +38,7 @@ async function fixture(t, { apply = true, commandStatus = 200, ready = true } = 
   const commands = [];
   const state = new Map([
     ['switch.fixture_lamp', { state: 'off', attributes: { friendly_name: 'private_fixture_name' } }],
-    ['climate.fixture_ac', { state: 'cool', attributes: { temperature: 26, current_temperature: 25.1 } }],
+    ['climate.fixture_ac', { state: 'cool', attributes: { temperature: 26, current_temperature: 25.1, preset_mode: 'none' } }],
     ['sensor.fixture_humidity', { state: '48', attributes: { unit_of_measurement: '%' } }],
   ]);
   const haServer = createServer(async (request, response) => {
@@ -104,7 +104,7 @@ test('private API returns device state and separate humidity without exposing en
   const output = await app.post('status', { device: 'bedroom_ac' }).then((r) => r.json());
   assert.equal(output.status, 'available');
   assert.equal(output.source, 'midea_cloud');
-  assert.deepEqual(output.state, { state: 'cool', mode: 'cool', power: true, temperature: 26, currentTemperature: 25.1, humidity: 48 });
+  assert.deepEqual(output.state, { state: 'cool', mode: 'cool', power: true, temperature: 26, currentTemperature: 25.1, humidity: 48, presetMode: 'none' });
   assert.equal(output.lastUpdatedAt, '2026-01-01T00:00:00.000Z');
   assert.equal((await app.post('status', { device: 'living_room_ac' }).then((r) => r.json())).reason, 'infrared_no_readback');
   assert.equal((await app.post('status', { device: 'bedroom_ac' }).then((r) => r.json())).device, 'bedroom_ac');
@@ -134,6 +134,23 @@ test('bedroom climate options use explicit HA services and confirm matching read
   assert.equal((await app.command('bedroom_ac', 'set_swing_mode', 'bad-swing-mode', 'eco')).reason, 'invalid_value');
   assert.equal((await app.command('living_room_ac', 'set_fan_mode', 'wrong-device', 'high')).reason, 'unsupported_action');
   assert.equal(app.commands.length, settings.length);
+});
+
+test('switching active bedroom presets clears and confirms the old one before applying the new one', async (t) => {
+  const app = await fixture(t);
+  const state = app.state.get('climate.fixture_ac');
+  state.attributes.preset_mode = 'eco';
+  const result = await app.command('bedroom_ac', 'set_preset_mode', 'eco-to-comfort', 'comfort');
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.state.presetMode, 'comfort');
+  assert.deepEqual(app.commands.map(([, data]) => data.preset_mode), ['none', 'comfort']);
+
+  const stalled = await fixture(t, { apply: false });
+  stalled.state.get('climate.fixture_ac').attributes.preset_mode = 'eco';
+  const response = await stalled.command('bedroom_ac', 'set_preset_mode', 'eco-to-boost', 'boost');
+  assert.equal(response.status, 'accepted');
+  assert.equal(response.reason, 'preset_transition_incomplete');
+  assert.deepEqual(stalled.commands.map(([, data]) => data.preset_mode), ['none']);
 });
 
 test('rejects unsupported devices, values and actions before HA write; deduplicates and confirms', async (t) => {
