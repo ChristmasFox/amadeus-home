@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import subprocess
 import tempfile
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import UUID, uuid4
 
@@ -36,28 +36,60 @@ def read_private_credential(path: Path) -> str:
     return token
 
 
+# OrbStack forwards both host and LAN connections as bridge peers. Start the
+# request inside the Lab container so the Gateway can enforce socket loopback.
+ORB_REQUEST = """
+const { readFileSync } = require('node:fs');
+const [url, limit] = process.argv.slice(1);
+const { token, payload } = JSON.parse(readFileSync(0, 'utf8'));
+(async () => {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(60000),
+  });
+  console.log(response.status);
+  if (!response.ok) {
+    await response.body?.cancel();
+    return;
+  }
+  let bytes = 0;
+  for await (const chunk of response.body) {
+    const remaining = Number(limit) + 1 - bytes;
+    process.stdout.write(chunk.subarray(0, remaining));
+    bytes += chunk.length;
+    if (bytes > Number(limit)) break;
+  }
+})().catch(() => { process.exitCode = 1; });
+"""
+
+
 def ask(text: str, conversation_id: UUID, token: str) -> str:
     text = text.strip()
     if not text or len(text.encode("utf-8")) > MAX_TEXT_BYTES:
         raise ValueError("Enter a message of 1–4096 UTF-8 bytes.")
-    request = Request(
-        ENDPOINT,
-        data=json.dumps({
-            "requestId": str(uuid4()),
-            "conversationId": str(conversation_id),
-            "text": text,
-        }, ensure_ascii=False).encode("utf-8"),
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    opener = build_opener(ProxyHandler({}), RejectRedirect())
+    payload = {
+        "requestId": str(uuid4()),
+        "conversationId": str(conversation_id),
+        "text": text,
+    }
     try:
-        with opener.open(request, timeout=60) as response:
-            data = response.read(MAX_REPLY_BYTES + 1)
-    except HTTPError as error:
-        raise RuntimeError(f"Kurisu local endpoint returned HTTP {error.code}.") from None
-    except (TimeoutError, URLError):
+        response = subprocess.run(
+            ["orb", "-m", "nyannyan", "-u", "root", "docker", "exec", "-i", "openclaw",
+             "node", "-e", ORB_REQUEST, ENDPOINT, str(MAX_REPLY_BYTES)],
+            input=json.dumps({"token": token, "payload": payload}, ensure_ascii=False).encode("utf-8"),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=65,
+        )
+    except (OSError, subprocess.SubprocessError):
         raise RuntimeError("No reply from Kurisu. A device command may already have been sent.") from None
+    status, _, data = response.stdout.partition(b"\n")
+    if status != b"200":
+        if status.isdigit():
+            raise RuntimeError(f"Kurisu local endpoint returned HTTP {status.decode('ascii')}.")
+        raise RuntimeError("Kurisu did not return an HTTP response.")
+
     if len(data) > MAX_REPLY_BYTES:
         raise RuntimeError("Kurisu returned an oversized reply.")
     try:

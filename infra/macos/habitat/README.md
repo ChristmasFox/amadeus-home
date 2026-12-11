@@ -1,6 +1,6 @@
 # M204 Habitat terminal
 
-The local terminal sends text to the Kurisu Habitat ingress on the M204 loopback. It uses a dedicated terminal credential. The full OpenClaw Gateway token and the Home Assistant token are unnecessary on the terminal.
+The local terminal sends text to the Kurisu Habitat ingress through OrbStack. The client opens the HTTP connection on the Lab container’s loopback using the M204 operator’s existing OrbStack access. It uses a dedicated terminal credential. The full OpenClaw Gateway token and the Home Assistant token are unnecessary on the terminal.
 
 Run the client with a token installed at `~/.config/amadeus/habitat/terminal-token`.
 

@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import threading
 import unittest
 from unittest.mock import patch
@@ -21,7 +22,18 @@ def local_endpoint(handler):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            with patch.object(CLIENT, "ENDPOINT", f"http://127.0.0.1:{server.server_port}/turn"):
+            run = subprocess.run
+
+            def run_inside_lab(command, **kwargs):
+                assert command[:9] == ["orb", "-m", "nyannyan", "-u", "root", "docker", "exec", "-i", "openclaw"]
+                assert b'"token": "fixture"' in kwargs["input"]
+                assert "fixture" not in " ".join(command)
+                return run(command[9:], **kwargs)
+
+            with (
+                patch.object(CLIENT, "ENDPOINT", f"http://127.0.0.1:{server.server_port}/turn"),
+                patch.object(CLIENT.subprocess, "run", side_effect=run_inside_lab),
+            ):
                 yield
         finally:
             server.shutdown()
