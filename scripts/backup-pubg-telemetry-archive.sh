@@ -30,6 +30,14 @@ write_status() { # ok|skipped|failed, detail
   mv "$STATUS.tmp" "$STATUS"
 }
 
+on_exit() {
+  local result=$?
+  if (( APPLY == 1 && result != 0 )); then
+    write_status failed "exit_$result" || echo 'PUBG_ARCHIVE_BACKUP_STATUS=write_failed' >&2
+  fi
+}
+trap on_exit EXIT
+
 [[ -d "$SOURCE" ]] || { echo "PUBG_ARCHIVE_BACKUP=failed reason=source_missing dir=$SOURCE" >&2; exit 1; }
 SOURCE_COUNT="$(find "$SOURCE" -mindepth 1 -maxdepth 1 -type d ! -name .locks | wc -l | tr -d ' ')"
 SOURCE_FILES="$(find "$SOURCE" -type f \( -name manifest.json -o -name '*.json.gz' \) | wc -l | tr -d ' ')"
@@ -71,6 +79,7 @@ done < <(find "$SOURCE" -type f \( -name manifest.json -o -name '*.json.gz' \))
 if (( MISSING > 0 )); then
   write_status failed "mismatch_$MISSING"
   echo "PUBG_ARCHIVE_BACKUP=failed mismatches=$MISSING" >&2
+  trap - EXIT
   exit 1
 fi
 write_status ok verified
