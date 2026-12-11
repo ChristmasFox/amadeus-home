@@ -45,8 +45,11 @@ export function parseRequest(input: unknown, command: boolean): HabitatRequest |
   if (typeof action !== 'string' || !devices[device].some((allowed) => allowed === action)) return;
   switch (action) {
     case 'turn_on':
-    case 'turn_off':
-      return value === undefined || value === (action === 'turn_on') ? { device, action } : undefined;
+    case 'turn_off': {
+      const enabled = action === 'turn_on';
+      // OpenClaw applies the numeric branch of the argument union first.
+      return value === undefined || value === enabled || value === Number(enabled) ? { device, action } : undefined;
+    }
     case 'set_brightness':
     case 'set_volume':
       return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100 ? { device, action, value } : undefined;
@@ -55,7 +58,8 @@ export function parseRequest(input: unknown, command: boolean): HabitatRequest |
     case 'set_mode':
       return typeof value === 'string' && modes.includes(value) ? { device, action, value } : undefined;
     case 'set_muted':
-      return typeof value === 'boolean' ? { device, action, value } : undefined;
+      if (typeof value === 'boolean') return { device, action, value };
+      return value === 0 || value === 1 ? { device, action, value: value === 1 } : undefined;
     default:
       return value === undefined ? { device, action } : undefined;
   }
