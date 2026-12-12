@@ -39,13 +39,15 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function fixture(t, { apply = true, commandStatus = 200, ready = true } = {}) {
+async function fixture(t, { apply = true, commandStatus = 200, ready = true, speakerPlayback = false } = {}) {
   const path = mkdtempSync(join(tmpdir(), 'habitat-test-'));
   const journal = openCommandJournal(join(path, 'journal.sqlite'));
   const commands = [];
   const state = new Map([
     ['switch.fixture_lamp', { state: 'off', attributes: { friendly_name: 'private_fixture_name' } }],
     ['climate.fixture_ac', { state: 'cool', attributes: { temperature: 26, current_temperature: 25.1, preset_mode: 'none' } }],
+    ['media_player.fixture_speaker_pro', { state: 'playing', attributes: {} }],
+    ['media_player.fixture_speaker_playback', { state: 'playing', attributes: {} }],
     ['sensor.fixture_humidity', { state: '48', attributes: { unit_of_measurement: '%' } }],
   ]);
   const haServer = createServer(async (request, response) => {
@@ -70,6 +72,9 @@ async function fixture(t, { apply = true, commandStatus = 200, ready = true } = 
           }
         }
       }
+      if (apply && data.entity_id === 'media_player.fixture_speaker_playback') {
+        state.get(data.entity_id).state = request.url.endsWith('media_pause') ? 'idle' : 'playing';
+      }
       response.writeHead(commandStatus).end();
       return;
     }
@@ -79,7 +84,9 @@ async function fixture(t, { apply = true, commandStatus = 200, ready = true } = 
     else response.end(JSON.stringify({ entity_id: entity, last_updated: '2026-01-01T00:00:00Z', ...value }));
   });
   const ha = createHomeAssistant({ origin: await listen(haServer), token: haToken });
-  const control = habitatControl({ devices: loadDevices(deviceMap), ha, journal, settleMs: 0 });
+  const control = habitatControl({ devices: loadDevices(speakerPlayback ? {
+    ...deviceMap, speaker_pro: { ...deviceMap.speaker_pro, playbackEntity: 'media_player.fixture_speaker_playback' },
+  } : deviceMap), ha, journal, settleMs: 0 });
   const server = createHabitatServer({ token: serviceToken, control, ha });
   const origin = await listen(server);
   t.after(async () => {
@@ -164,6 +171,24 @@ test('Xiaomi cloud speaker play and pause send HA media commands without claimin
     assert.equal(result.reason, 'no_readback');
     assert.deepEqual(app.commands.at(-1), ['/api/services/media_player/media_' + action, { entity_id: 'media_player.fixture_speaker_pro' }]);
   }
+});
+
+test('speaker proxy confirms pause and resume from the live entity despite stale cloud playback state', async (t) => {
+  const app = await fixture(t, { speakerPlayback: true });
+  const paused = await app.command('speaker_pro', 'pause', 'speaker-proxy-pause');
+  assert.equal(paused.status, 'confirmed');
+  assert.equal(paused.state.state, 'idle');
+  assert.equal(app.state.get('media_player.fixture_speaker_pro').state, 'playing');
+  const status = await app.post('status', { device: 'speaker_pro' }).then((r) => r.json());
+  assert.equal(status.state.state, 'idle');
+
+  const playing = await app.command('speaker_pro', 'play', 'speaker-proxy-resume');
+  assert.equal(playing.status, 'confirmed');
+  assert.equal(playing.state.state, 'playing');
+  assert.deepEqual(app.commands.map(([path, { entity_id }]) => [path, entity_id]), [
+    ['/api/services/media_player/media_pause', 'media_player.fixture_speaker_playback'],
+    ['/api/services/media_player/media_play', 'media_player.fixture_speaker_playback'],
+  ]);
 });
 
 test('switching active bedroom presets clears and confirms the old one before applying the new one', async (t) => {

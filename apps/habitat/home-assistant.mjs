@@ -41,7 +41,8 @@ export function createHomeAssistant({ origin, token, timeoutMs = 1500, fetcher =
       return response?.status === 200;
     },
     async state(device, includeHumidity = false) {
-      const { entity, source, humidityEntity } = device;
+      const { source, humidityEntity } = device;
+      const entity = device.playbackEntity ?? device.entity;
       if (!entity) return { status: 'unknown', source, reason: 'infrared_no_readback' };
       const [response, humidityValue] = await Promise.all([
         request(`/api/states/${entity}`),

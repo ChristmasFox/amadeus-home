@@ -44,9 +44,13 @@ export function loadDevices(config) {
     if (!type || !definition || typeof definition !== 'object' || !sources.has(definition.source)) {
       throw new Error('Invalid device definition');
     }
-    const { entity, source, actions, humidityEntity, modeOptions = {} } = definition;
+    const { entity, source, actions, humidityEntity, playbackEntity, modeOptions = {} } = definition;
     if (type.domains.length ? !validEntity(entity, type.domains) : entity !== undefined) {
       throw new Error('Invalid primary entity');
+    }
+    if (playbackEntity !== undefined && (device !== 'speaker_pro' || source !== 'xiaomi_cloud'
+      || playbackEntity === entity || !validEntity(playbackEntity, ['media_player']))) {
+      throw new Error('Invalid playback readback entity');
     }
     if ((device === 'living_room_ac') !== (source === 'infrared')) {
       throw new Error('Infrared status cannot be treated as device telemetry');
@@ -77,7 +81,7 @@ export function loadDevices(config) {
       throw new Error('Invalid temperature bounds');
     }
     devices.set(device, {
-      device, entity, source, actions: mapping, humidityEntity, modeOptions, minTemperature, maxTemperature,
+      device, entity, source, actions: mapping, humidityEntity, playbackEntity, modeOptions, minTemperature, maxTemperature,
     });
   }
   if (!devices.size) throw new Error('No mapped Habitat devices');
@@ -157,7 +161,10 @@ export function serviceCall(device, action, value) {
   const [domain] = device.entity.split('.');
   const data = { entity_id: device.entity };
   if (device.device === 'speaker_pro' && ['play', 'pause'].includes(action)) {
-    return { path: `media_player/media_${action}`, data };
+    const path = `media_player/media_${action}`;
+    if (!device.playbackEntity) return { path, data };
+    const targetStates = action === 'play' ? ['playing'] : ['paused', 'idle'];
+    return { path, data: { entity_id: device.playbackEntity }, expected: (state) => targetStates.includes(state.state) };
   }
   if (Object.hasOwn(climateSettings, action)) {
     const { attribute, field } = climateSettings[action];

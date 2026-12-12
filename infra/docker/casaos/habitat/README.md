@@ -22,3 +22,5 @@ Inspect `docker compose config` locally and verify the private target before sta
 Apply [the bedroom profile](midea-bedroom-strong-wind.json) to the KFR-35G/N8HE1ⅡPro through the Midea Auto Cloud device mapping options in Home Assistant. Select the bedroom unit and leave the device-to-profile binding in Home Assistant storage. The profile extends the built-in mapping with the fan speed and preset flags the appliance expects when enabling strong wind.
 
 Verify the thermostat reports the strong-wind preset and full fan speed together. Clearing the preset leaves the fan speed at its current setting. Restore the intended fan speed separately.
+
+The optional speaker Pro `playbackEntity` points to a Home Assistant media player that reads current playback from the speaker and forwards play and pause to Xiaomi Home. Habitat uses it for playback status and confirmation. The primary Xiaomi Home entity remains the target for volume and mute commands.
