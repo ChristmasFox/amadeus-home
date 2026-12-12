@@ -127,32 +127,45 @@ class BlackboxComposeTests(unittest.TestCase):
 
 
 class BlackboxDashboardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dashboard = json.loads(DASHBOARD_PATH.read_text(encoding="utf-8"))
+
     def test_blackbox_dashboard_contract(self):
-        dashboard = json.loads(DASHBOARD_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(dashboard["schemaVersion"], 39)
-        self.assertFalse(dashboard["editable"])
-        self.assertEqual(dashboard["uid"], "blackbox-probes")
-        self.assertEqual(dashboard["title"], "Service & Line Blackbox")
-        self.assertEqual(dashboard["tags"], ["ANO", "blackbox", "probes"])
+        self.assertEqual(self.dashboard["schemaVersion"], 39)
+        self.assertFalse(self.dashboard["editable"])
+        self.assertEqual(self.dashboard["uid"], "blackbox-probes")
+        self.assertEqual(self.dashboard["title"], "01 服务与线路拨测（Blackbox）")
+        self.assertEqual(self.dashboard["tags"], ["ANO", "blackbox", "probes"])
 
-        panels = dashboard["panels"]
-        self.assertGreaterEqual(len(panels), 4)
-        exprs = []
-        for panel in panels:
-            self.assertEqual(
-                panel["datasource"], {"type": "prometheus", "uid": "ano-vm"}
-            )
-            self.assertGreaterEqual(len(panel["targets"]), 1)
-            for target in panel["targets"]:
-                self.assertEqual(
-                    target["datasource"], {"type": "prometheus", "uid": "ano-vm"}
-                )
-                exprs.append(target["expr"])
+    def test_blackbox_panel_datasources(self):
+        datasource = {"type": "prometheus", "uid": "ano-vm"}
+        for panel in self.dashboard["panels"]:
+            with self.subTest(panel_id=panel["id"]):
+                self.assertEqual(panel["datasource"], datasource)
+                self.assertTrue(panel["targets"])
+                for target in panel["targets"]:
+                    self.assertEqual(target["datasource"], datasource)
 
-        self.assertIn("probe_success", exprs)
-        self.assertIn("probe_duration_seconds", exprs)
-        self.assertIn("probe_http_status_code", exprs)
-        self.assertIn("(probe_ssl_earliest_cert_expiry - time()) / 86400", exprs)
+    def test_blackbox_panel_queries(self):
+        panels = {panel["id"]: panel for panel in self.dashboard["panels"]}
+        expected = {
+            1: ("table", "min by (job) (probe_success)"),
+            2: ("timeseries", "probe_duration_seconds"),
+            3: ("timeseries", "probe_http_status_code"),
+            4: ("table", "min by (job) ((probe_ssl_earliest_cert_expiry - time()) / 86400)"),
+        }
+        for panel_id, (kind, expr) in expected.items():
+            with self.subTest(panel_id=panel_id):
+                self.assertIn(panel_id, panels)
+                panel = panels[panel_id]
+                self.assertEqual(panel["type"], kind)
+                targets = {target["expr"]: target for target in panel["targets"]}
+                self.assertIn(expr, targets)
+                if kind == "table":
+                    self.assertEqual(targets[expr]["format"], "table")
+                    self.assertIs(targets[expr]["instant"], True)
+                    self.assertIs(targets[expr]["range"], False)
 
 
 class BlackboxAlertingTests(unittest.TestCase):
