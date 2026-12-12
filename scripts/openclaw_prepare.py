@@ -472,6 +472,22 @@ def okabe_requested(data_dir: Path, config: dict) -> bool:
     return 'okabe' in config.get('channels', {}).get('whatsapp', {}).get('accounts', {})
 
 
+def ensure_whatsapp_owner_allow_from(whatsapp: dict, phone: str) -> None:
+    whatsapp_allow_from = [phone, "*"]
+    whatsapp["dmPolicy"] = "open"
+    whatsapp["allowFrom"] = list(whatsapp_allow_from)
+    whatsapp["configWrites"] = False
+    accounts = whatsapp.get("accounts")
+    if isinstance(accounts, dict):
+        for account_id, account in accounts.items():
+            if account_id == "okabe":
+                continue
+            if isinstance(account, dict):
+                account["dmPolicy"] = "open"
+                account["allowFrom"] = list(whatsapp_allow_from)
+                account["configWrites"] = False
+
+
 def configure_okabe(original: dict) -> dict:
     config = deepcopy(original)
     agents = config.setdefault('agents', {})
@@ -686,20 +702,7 @@ def main() -> None:
 
     whatsapp = config.setdefault("channels", {}).setdefault("whatsapp", {})
     phone = owner_phone(owner_target_value)
-    whatsapp_allow_from = [phone, "*"]
-    whatsapp["dmPolicy"] = "open"
-    whatsapp["allowFrom"] = list(whatsapp_allow_from)
-    whatsapp["configWrites"] = False
-    accounts = whatsapp.get("accounts")
-    if isinstance(accounts, dict):
-        for account_id, account in accounts.items():
-            # Okabe's direct-message policy is set explicitly by configure_okabe below.
-            if account_id == "okabe":
-                continue
-            if isinstance(account, dict):
-                account["dmPolicy"] = "open"
-                account["allowFrom"] = list(whatsapp_allow_from)
-                account["configWrites"] = False
+    ensure_whatsapp_owner_allow_from(whatsapp, phone)
     ensure_group_image_policies(whatsapp, owner_tool_policy_keys(phone))
     ensure_heartbeat_disabled(config)
     ensure_arthur_combo_thinking_levels(config)

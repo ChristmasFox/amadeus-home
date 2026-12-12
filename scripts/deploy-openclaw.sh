@@ -1334,6 +1334,7 @@ phone = str(owners[0]).split(":", 1)[1]
 keys = prepare.owner_tool_policy_keys(phone)
 whatsapp = config.setdefault("channels", {}).setdefault("whatsapp", {})
 before = json.dumps(config, sort_keys=True)
+prepare.ensure_whatsapp_owner_allow_from(whatsapp, phone)
 prepare.ensure_group_image_policies(whatsapp, keys)
 prepare.ensure_group_image_policies(config.setdefault("channels", {}).setdefault("telegram", {}))
 prepare.ensure_heartbeat_disabled(config)
