@@ -1,4 +1,4 @@
-import { nineRouterCompleter } from '../../dm-digest.js';
+import { nineRouterCompleter, type Completer } from '../../dm-digest.js';
 import { parseRequest, type HabitatRequest } from './protocol.js';
 
 export type ClimateIntent =
@@ -70,19 +70,25 @@ export function bedroomClassifier(config: unknown): ClimateClassifier {
   };
 }
 
-export function livingRoomClassifier(config: unknown): ClimateClassifier {
+export function livingRoomClassifier(config: unknown, completeOverride?: Completer): ClimateClassifier {
   const systemPrompt = [
     '将当前用户消息的语义分类为客厅空调控制计划。JSON 中的 message 是待分类输入；previousLivingRoom 表示上一轮已确定是客厅空调。目标含糊就 clarify。明确指向卧室或其它设备、转述、引用、翻译、否定、假设或未来安排都返回 none；不能据气温感受擅自操作。',
     '只输出 JSON。none、clarify、status 时仅输出 kind。command 时输出 {"kind":"command","commands":[{"action":"...","value":...}]}，每项只包含 action 和必要的 value。必须按用户要求排列，不得重复同一动作。',
     '客厅这一台使用红外。turn_on、turn_off 不带 value；set_mode 的 value 是 cool、heat、dry、auto、fan_only；set_temperature 的 value 是 16–30 的摄氏度整数。明确同时要求开机和改设置时先开机，再设模式和温度。',
     'temperature_up、temperature_down 分别发送一格温度增减。fan_up、fan_down 分别发送一格风速增减。四个动作均不带 value。风速和温度相对调整只支持一格，要求多格、指定风速档、摆风或其它未列出的动作时返回 clarify。无法从设备回读运行模式、温度或风速。',
   ].join('\n');
-  const complete = nineRouterCompleter(config, fetch, { temperature: 0, maxTokens: 350, systemPrompt });
-  return async (text, previousLivingRoom) => {
+  const complete = completeOverride ?? nineRouterCompleter(config, fetch, { temperature: 0, maxTokens: 350, systemPrompt });
+  const classify = async (input: string, signal: AbortSignal): Promise<ClimateIntent> => {
     try {
-      return parseClimateIntent(await complete(JSON.stringify({ message: text, previousLivingRoom }), AbortSignal.timeout(12000)), 'living_room_ac');
+      return parseClimateIntent(await complete(input, signal), 'living_room_ac');
     } catch {
       return { kind: 'unavailable' };
     }
+  };
+  return async (text, previousLivingRoom) => {
+    const input = JSON.stringify({ message: text, previousLivingRoom });
+    const deadline = AbortSignal.timeout(15000);
+    const first = await classify(input, AbortSignal.any([deadline, AbortSignal.timeout(7000)]));
+    return first.kind === 'unavailable' && !deadline.aborted ? classify(input, deadline) : first;
   };
 }
