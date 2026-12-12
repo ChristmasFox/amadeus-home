@@ -2,9 +2,9 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { getSessionEntry, patchSessionEntry } from 'openclaw/plugin-sdk/session-store-runtime';
 import { isOwnerDirectSession, ownerDigits } from './dm-digest.js';
 
-/** Owner WhatsApp DM stays at low; live WhatsApp groups pin xhigh so DeepSeek/arthur-combo keeps deep reasoning across resets. */
+/** Owner WhatsApp DM stays at low; live WhatsApp groups pin medium so DeepSeek/arthur-combo keeps balanced reasoning across resets. */
 export const OWNER_DM_THINKING_LEVEL = 'low';
-export const GROUP_CHAT_THINKING_LEVEL = 'xhigh';
+export const GROUP_CHAT_THINKING_LEVEL = 'medium';
 export const OWNER_DM_MODEL = 'kurisu-private-combo';
 export const TEST_GROUP_IDS = new Set([
   '120363434530752817@g.us',
@@ -62,7 +62,7 @@ export function registerThinkingLevel(api: OpenClawPluginApi, store: ThinkingSto
         return;
       }
       if (isLiveWhatsAppGroup(sessionKey)) {
-        if (await ensureThinkingLevel(store, sessionKey, agentId, GROUP_CHAT_THINKING_LEVEL)) api.logger.info('amadeus group chat thinking set to xhigh');
+        if (await ensureThinkingLevel(store, sessionKey, agentId, GROUP_CHAT_THINKING_LEVEL)) api.logger.info('amadeus group chat thinking set to medium');
       }
     } catch {
       // Never block a turn on this; the next turn tries again.

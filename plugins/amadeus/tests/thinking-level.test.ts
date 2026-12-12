@@ -13,7 +13,7 @@ const MAIN = 'agent:main:main';
 const CRON = 'agent:main:cron:0e6866ef-0000-4000-8000-000000000000';
 const RELEASE = 'agent:main:lab-release-2c6b1a8ee5a7-1-chat1';
 
-test('owner WhatsApp DM pins low thinking while live WhatsApp groups pin xhigh across resets', async () => {
+test('owner WhatsApp DM pins low thinking while live WhatsApp groups pin medium across resets', async () => {
   const hooks = new Map<string, (event: unknown, context: unknown) => unknown>();
   const levels: Record<string,string> = {};
   const store: ThinkingStore = { read: key => ({ thinkingLevel: levels[key] }), patch: async (key, _agent, level) => { levels[key] = level; } };
@@ -27,9 +27,9 @@ test('owner WhatsApp DM pins low thinking while live WhatsApp groups pin xhigh a
     await hooks.get('agent_turn_prepare')!({}, { sessionKey: key });
   }
   assert.equal(levels[DIRECT], 'low');
-  assert.equal(levels[GROUP], 'xhigh');
-  assert.equal(levels[OKABE_GROUP], 'xhigh');
-  assert.equal(levels[MAYURI_GROUP], 'xhigh');
+  assert.equal(levels[GROUP], 'medium');
+  assert.equal(levels[OKABE_GROUP], 'medium');
+  assert.equal(levels[MAYURI_GROUP], 'medium');
   assert.equal(levels[SMOKE_GROUP], undefined);
   assert.equal(levels[TEST_GROUP], undefined);
   assert.equal(levels[MAIN], undefined);
