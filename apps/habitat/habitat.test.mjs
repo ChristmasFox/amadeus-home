@@ -20,9 +20,16 @@ const deviceMap = {
     maxTemperature: 28,
     actions: { turn_on: true, set_temperature: true, set_fan_mode: true, set_swing_mode: true, set_preset_mode: true },
   },
-  living_room_ac: { source: 'infrared', actions: { turn_on: 'button.fixture_infrared' } },
+  living_room_ac: { source: 'infrared', actions: {
+    turn_on: 'button.fixture_infrared', set_temperature: 'number.fixture_ir_temperature',
+    fan_up: 'button.fixture_fan_up', fan_down: 'button.fixture_fan_down',
+    temperature_up: 'button.fixture_temperature_up', temperature_down: 'button.fixture_temperature_down',
+  } },
   apple_tv: { entity: 'media_player.fixture_tv', source: 'lan', actions: { wake: 'remote.fixture_tv' } },
   speaker_s12: { entity: 'media_player.fixture_speaker', source: 'lan', actions: { set_volume: true, set_muted: true } },
+  speaker_pro: { entity: 'media_player.fixture_speaker_pro', source: 'xiaomi_cloud', actions: {
+    play: true, pause: true, wake: 'button.fixture_speaker_wake', sleep: 'switch.fixture_speaker_sleep',
+  } },
 };
 const serviceToken = 'fixture-service-only';
 const haToken = 'fixture-ha-only';
@@ -134,6 +141,29 @@ test('bedroom climate options use explicit HA services and confirm matching read
   assert.equal((await app.command('bedroom_ac', 'set_swing_mode', 'bad-swing-mode', 'eco')).reason, 'invalid_value');
   assert.equal((await app.command('living_room_ac', 'set_fan_mode', 'wrong-device', 'high')).reason, 'unsupported_action');
   assert.equal(app.commands.length, settings.length);
+});
+
+test('relative infrared controls press the mapped button once without promising device readback', async (t) => {
+  const app = await fixture(t);
+  for (const action of ['fan_up', 'fan_down', 'temperature_up', 'temperature_down']) {
+    const result = await app.command('living_room_ac', action, 'ir-' + action);
+    assert.equal(result.status, 'accepted');
+    assert.equal(result.reason, 'no_readback');
+    assert.deepEqual(app.commands.at(-1), ['/api/services/button/press', { entity_id: 'button.fixture_' + action }]);
+  }
+  assert.equal((await app.command('living_room_ac', 'set_temperature', 'ir-half-deg', 24.5)).reason, 'invalid_value');
+  assert.equal((await app.command('living_room_ac', 'fan_up', 'ir-unknown-count', 2)).reason, 'invalid_value');
+  assert.equal(app.commands.length, 4);
+});
+
+test('Xiaomi cloud speaker play and pause send HA media commands without claiming a playback state', async (t) => {
+  const app = await fixture(t);
+  for (const action of ['play', 'pause']) {
+    const result = await app.command('speaker_pro', action, 'speaker-' + action);
+    assert.equal(result.status, 'accepted');
+    assert.equal(result.reason, 'no_readback');
+    assert.deepEqual(app.commands.at(-1), ['/api/services/media_player/media_' + action, { entity_id: 'media_player.fixture_speaker_pro' }]);
+  }
 });
 
 test('switching active bedroom presets clears and confirms the old one before applying the new one', async (t) => {

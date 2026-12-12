@@ -19,10 +19,16 @@
   },
   "living_room_ac": {
     "source": "infrared",
+    "modeOptions": { "auto": "Auto", "cool": "Cool", "dry": "Dry", "heat": "Heat", "fan_only": "Fan" },
     "actions": {
       "turn_on": "button.example_ir_on",
       "turn_off": "button.example_ir_off",
-      "set_temperature": "number.example_ir_temperature"
+      "set_temperature": "number.example_ir_temperature",
+      "set_mode": "select.example_ir_mode",
+      "temperature_up": "button.example_ir_temperature_up",
+      "temperature_down": "button.example_ir_temperature_down",
+      "fan_up": "button.example_ir_fan_up",
+      "fan_down": "button.example_ir_fan_down"
     }
   },
   "apple_tv": {
@@ -35,14 +41,16 @@
       "pause": true
     }
   },
-  "speaker_s12": {
-    "entity": "media_player.example_speaker_s12",
-    "source": "lan",
-    "actions": { "play": true, "pause": true, "set_volume": true, "set_muted": true }
-  },
   "speaker_pro": {
     "entity": "media_player.example_speaker_pro",
     "source": "xiaomi_cloud",
-    "actions": { "wake": "button.example_speaker_wake", "sleep": "switch.example_speaker_sleep" }
+    "actions": {
+      "wake": "button.example_speaker_wake",
+      "sleep": "switch.example_speaker_sleep",
+      "play": true,
+      "pause": true,
+      "set_volume": true,
+      "set_muted": true
+    }
   }
 }

@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { householdIntent, registerHabitat } from '../src/capabilities/habitat/register.js';
-import { parseBedroomIntent } from '../src/capabilities/habitat/bedroom-intent.js';
+import { parseClimateIntent } from '../src/capabilities/habitat/climate-intent.js';
 import { parseRequest } from '../src/capabilities/habitat/protocol.js';
 
 test('Habitat recognizes device aliases, explicit controls, ambiguous choices, and temperature follow-up', () => {
+  assert.deepEqual(householdIntent('暂停 S12 音箱'), { devices: ['speaker_pro'], writable: true });
+  assert.equal(parseRequest({ device: 'speaker_s12', action: 'play' }, true), undefined);
   assert.deepEqual(householdIntent('客厅灯现在开着吗'), { devices: ['living_room_light'], writable: false });
   assert.deepEqual(householdIntent('把卧室冷锋开到 26℃'), { devices: ['bedroom_ac'], writable: true });
   assert.deepEqual(householdIntent('关掉客厅灯，同时暂停 Apple TV'), { devices: ['living_room_light', 'apple_tv'], writable: true });
@@ -31,14 +33,14 @@ test('Habitat recognizes device aliases, explicit controls, ambiguous choices, a
     assert.equal(parseRequest({ ...power, value: Number(!value) }, true), undefined);
     assert.equal(parseRequest({ ...power, value: 2 }, true), undefined);
   }
-  assert.deepEqual(parseRequest({ device: 'speaker_s12', action: 'set_muted', value: 1 }, true),
-    { device: 'speaker_s12', action: 'set_muted', value: true });
-  assert.deepEqual(parseRequest({ device: 'speaker_s12', action: 'set_volume', value: 1 }, true),
-    { device: 'speaker_s12', action: 'set_volume', value: 1 });
+  assert.deepEqual(parseRequest({ device: 'speaker_pro', action: 'set_muted', value: 1 }, true),
+    { device: 'speaker_pro', action: 'set_muted', value: true });
+  assert.deepEqual(parseRequest({ device: 'speaker_pro', action: 'set_volume', value: 1 }, true),
+    { device: 'speaker_pro', action: 'set_volume', value: 1 });
   for (const input of [
     { device: 'light.original_entity', action: 'turn_on' },
     { device: 'living_room_light', action: 'turn_on', requestId: 'model-supplied' },
-    { device: 'speaker_s12', action: 'set_volume', value: 101 },
+    { device: 'speaker_pro', action: 'set_volume', value: 101 },
     { device: 'bedroom_ac', action: 'set_temperature', value: 24.2 },
     { device: 'apple_tv', action: 'set_temperature', value: 25 },
     { device: 'bedroom_ac', action: 'set_mode', value: 'unsupported' },
@@ -46,18 +48,24 @@ test('Habitat recognizes device aliases, explicit controls, ambiguous choices, a
 });
 
 test('bedroom intent accepts a bounded plan and rejects model output that would widen the scope', () => {
-  assert.deepEqual(parseBedroomIntent('{"kind":"command","commands":[{"action":"set_mode","value":"heat"},{"action":"set_temperature","value":26.5}]}'), {
+  assert.deepEqual(parseClimateIntent('{"kind":"command","commands":[{"action":"set_mode","value":"heat"},{"action":"set_temperature","value":26.5}]}'), {
     kind: 'command',
     commands: [{ device: 'bedroom_ac', action: 'set_mode', value: 'heat' }, { device: 'bedroom_ac', action: 'set_temperature', value: 26.5 }],
   });
-  assert.deepEqual(parseBedroomIntent('{"kind":"adjust_temperature","delta":-1.5}'), { kind: 'adjust_temperature', delta: -1.5 });
+  assert.deepEqual(parseClimateIntent('{"kind":"adjust_temperature","delta":-1.5}'), { kind: 'adjust_temperature', delta: -1.5 });
+  assert.deepEqual(parseClimateIntent('{"kind":"command","commands":[{"action":"fan_up"},{"action":"temperature_down"}]}', 'living_room_ac'), {
+    kind: 'command', commands: [{ device: 'living_room_ac', action: 'fan_up' }, { device: 'living_room_ac', action: 'temperature_down' }],
+  });
+  assert.deepEqual(parseClimateIntent('{"kind":"command","commands":[{"action":"set_temperature","value":24.5}]}', 'living_room_ac'), { kind: 'unavailable' });
+  assert.deepEqual(parseClimateIntent('{"kind":"command","commands":[{"action":"set_fan_mode","value":"high"}]}', 'living_room_ac'), { kind: 'unavailable' });
+
   for (const invalid of [
     '{"kind":"command","commands":[{"device":"living_room_light","action":"turn_on"}]}',
     '{"kind":"command","commands":[{"action":"set_temperature","value":31}]}',
     '{"kind":"command","commands":[{"action":"set_mode","value":"heat"},{"action":"set_mode","value":"cool"}]}',
     '{"kind":"command","commands":[{"action":"set_preset_mode","value":"horizontal"}]}',
     '{"kind":"command","commands":[{"action":"turn_off","value":0}]}',
-  ]) assert.deepEqual(parseBedroomIntent(invalid), { kind: 'unavailable' });
+  ]) assert.deepEqual(parseClimateIntent(invalid), { kind: 'unavailable' });
 });
 
 type Hook = (...args: never[]) => unknown;
@@ -126,12 +134,18 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   registerHabitat(api, async (text, priorBedroom) => {
     semanticInputs.push(text);
     if (text === '把屋里睡觉那台调到二十六度') {
-      return parseBedroomIntent('{"kind":"command","commands":[{"action":"set_temperature","value":26}]}');
+      return parseClimateIntent('{"kind":"command","commands":[{"action":"set_temperature","value":26}]}');
     }
     if (priorBedroom && text === '再暖一点，二十七度') {
-      return parseBedroomIntent('{"kind":"command","commands":[{"action":"set_temperature","value":27}]}');
+      return parseClimateIntent('{"kind":"command","commands":[{"action":"set_temperature","value":27}]}');
     }
     if (priorBedroom && text === '再调高一点') return { kind: 'clarify' };
+    return { kind: 'none' };
+  }, async (text) => {
+    if (text === '客厅空调开着吗？') return { kind: 'status' };
+    if (text === '客厅空调先把风开大一格，再降一格温度') {
+      return parseClimateIntent('{"kind":"command","commands":[{"action":"fan_up"},{"action":"temperature_down"}]}', 'living_room_ac');
+    }
     return { kind: 'none' };
   });
 
@@ -264,5 +278,15 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   assert.equal(Object.hasOwn(sent ?? {}, 'value'), false);
   assert.deepEqual(requests[5], requests[6]);
   assert.deepEqual(requests[5], requests[7]);
+
+  await admit('infrared-plan', '客厅空调先把风开大一格，再降一格温度');
+  assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('infrared-plan')), [statusName, commandName]);
+  const up = { device: 'living_room_ac', action: 'fan_up' };
+  const down = { device: 'living_room_ac', action: 'temperature_down' };
+  assert.equal((await call(commandName, 'infrared-plan', down)).status, 'rejected');
+  assert.equal((await call(commandName, 'infrared-plan', up)).status, 'accepted');
+  assert.equal((await call(commandName, 'infrared-plan', up)).status, 'rejected');
+  assert.equal((await call(commandName, 'infrared-plan', down)).status, 'accepted');
+  assert.deepEqual(requests.slice(-2).map((request) => request.body.action), ['fan_up', 'temperature_down']);
 
 });
