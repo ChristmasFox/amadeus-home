@@ -8,7 +8,96 @@ import * as uloop from 'uloop';
 
 const MODE = ROUTE_MODE;
 const CONFIG_PATH = ROUTE_CONFIG;
-const DETAIL_CLIENT_IP = ROUTE_DETAIL_IP;
+const DETAIL_HOST = global.ROUTE_DETAIL_HOST ?? '';
+let detailAddress = DETAIL_HOST ? '' : ROUTE_DETAIL_IP;
+let resolver = null;
+let retryAt = 0;
+
+// This ImmortalWrt image has the Lua nixio binding but no ucode socket or
+// multicast DNS daemon. Ask only for a local A record, on an ephemeral port.
+// An ordinary snapshot poll drains the answers, never waiting for DNS.
+function mdnsResolver() {
+	let vm = require('lua').create();
+	vm.eval(`
+		local nixio = require "nixio"
+		local multicast = table.concat({224, 0, 0, 251}, ".")
+		local pending, sent, nextQuery, validUntil, address = nil, 0, 0, 0, ""
+
+		-- Windows answers a QU question with the owner in the first A record.
+		-- Ignore unfamiliar, indirect or ambiguous replies rather than guessing.
+		function answer(data, peer, port, owner)
+			if not data or port ~= 5353 or #data < 26 + #owner then return end
+			if data:sub(1, 8) ~= string.char(0,0,132,0,0,0,0,1) then return end
+			local n = 12 + #owner
+			if data:sub(13, n):lower() ~= owner:lower() then return end
+			local hi, lo, class, inet = data:byte(n+1, n+4)
+			if hi ~= 0 or lo ~= 1 or (class ~= 0 and class ~= 128) or inet ~= 1 then return end
+			if data:sub(n+9, n+10) ~= string.char(0,4) then return end
+			local a,b,c,d = data:byte(n+11, n+14)
+			if not (a == 10 or (a == 172 and b >= 16 and b < 32) or (a == 192 and b == 168)) then return end
+			if peer ~= table.concat({a,b,c,d}, ".") then return end
+			local t,u,v,w = data:byte(n+5, n+8)
+			return peer, math.min(22, ((t*256+u)*256+v)*256+w)
+		end
+
+		function poll_host(label, now)
+			local owner = string.char(#label) .. label .. string.char(5) .. "local" .. string.char(0)
+			if pending and now > sent then
+				local single, expiry, conflict = nil, 0, false
+				for i = 1, 16 do
+					local data, peer, port = pending:recvfrom(1500)
+					if not data then break end
+					local ip, ttl = answer(data, peer, port, owner)
+					if ip then
+						if single and single ~= ip then conflict = true end
+						single, expiry = ip, sent + ttl
+					end
+				end
+				pending:close()
+				pending = nil
+				if conflict then
+					address, validUntil = "", 0
+				elseif single then
+					address, validUntil = single, expiry
+				end
+			end
+			if now >= nextQuery or now < sent then
+				if pending then pending:close() end
+				if now < sent then validUntil = 0 end
+				pending = nixio.socket("inet", "dgram")
+				sent, nextQuery = now, now + 10
+				if pending then
+					assert(pending:setblocking(false))
+					local query = string.char(0,0,0,0,0,1,0,0,0,0,0,0) .. owner .. string.char(0,1,128,1)
+					pending:sendto(query, multicast, 5353)
+				end
+			end
+			return now < validUntil and address or ""
+		end
+	`);
+	return vm;
+}
+
+function refreshAddress() {
+	if (!DETAIL_HOST)
+		return;
+
+	let now = time();
+	if (now < retryAt)
+		return;
+
+	try {
+		if (!resolver)
+			resolver = mdnsResolver();
+		detailAddress = resolver.invoke('poll_host', split(DETAIL_HOST, '.')[0], now);
+	}
+	catch (e) {
+		// A resolver failure must not stop whole-network telemetry or reuse an old address.
+		resolver = null;
+		detailAddress = '';
+		retryAt = now + 30;
+	}
+}
 const DETAIL_CLIENT_ID = ROUTE_DETAIL_ID;
 const FIXTURE_PATH = ROUTE_FIXTURE;
 
@@ -289,7 +378,7 @@ function selectConnections(connections) {
 	let selected = [];
 	let selectedIds = {};
 
-	if (DETAIL_CLIENT_IP) {
+	if (detailAddress) {
 		for (let connection in connections) {
 			if (length(selected) >= MAX_CONNECTIONS)
 				break;
@@ -297,7 +386,7 @@ function selectConnections(connections) {
 			if (type(connection) != 'object' || type(connection.metadata) != 'object')
 				continue;
 
-			if (connection.metadata.sourceIP == DETAIL_CLIENT_IP && type(connection.id) == 'string') {
+			if (connection.metadata.sourceIP == detailAddress && type(connection.id) == 'string') {
 				push(selected, connection);
 				selectedIds[connection.id] = true;
 			}
@@ -366,10 +455,10 @@ function processSnapshot(snapshot) {
 	let truncated = length(allConnections) - length(selected);
 	truncatedRecords += truncated;
 
-	if (DETAIL_CLIENT_IP) {
+	if (detailAddress) {
 		for (let connection in allConnections) {
 			if (type(connection) == 'object' && type(connection.metadata) == 'object' &&
-			    connection.metadata.sourceIP == DETAIL_CLIENT_IP)
+			    connection.metadata.sourceIP == detailAddress)
 				detailClientActive++;
 		}
 	}
@@ -385,7 +474,7 @@ function processSnapshot(snapshot) {
 
 		addCount(sampledCounts, outcome, 1);
 		addCount(sampledByNetwork, network, 1);
-		let isDetailClient = DETAIL_CLIENT_IP && metadata.sourceIP == DETAIL_CLIENT_IP;
+		let isDetailClient = detailAddress && metadata.sourceIP == detailAddress;
 
 		if (isDetailClient) {
 			detailClientSampled++;
@@ -402,7 +491,7 @@ function processSnapshot(snapshot) {
 			incrementBytes(uploadsByNetwork, network, uploaded, previous.upload ?? 0);
 			incrementBytes(downloadsByNetwork, network, downloaded, previous.download ?? 0);
 
-			if (isDetailClient) {
+			if (isDetailClient && previous.detail == detailAddress) {
 				incrementBytes(detailUploadsByOutcome, outcome, uploaded, previous.upload ?? 0);
 				incrementBytes(detailDownloadsByOutcome, outcome, downloaded, previous.download ?? 0);
 				incrementBytes(detailUploadsByNetwork, network, uploaded, previous.upload ?? 0);
@@ -410,7 +499,7 @@ function processSnapshot(snapshot) {
 			}
 		}
 
-		let detailLogged = previous.detail_logged ?? false;
+		let detailLogged = isDetailClient && previous.detail == detailAddress && previous.detail_logged;
 
 		if (isDetailClient && !detailLogged) {
 			if (detailEventsInWindow < MAX_DETAIL_EVENTS_PER_MINUTE) {
@@ -431,6 +520,7 @@ function processSnapshot(snapshot) {
 			network,
 			upload: uploaded,
 			download: downloaded,
+			detail: isDetailClient ? detailAddress : '',
 			detail_logged: detailLogged
 		};
 	}
@@ -474,7 +564,10 @@ function processSnapshot(snapshot) {
 		events_dropped_oversize: oversizedEventsDropped
 	};
 
-	if (DETAIL_CLIENT_IP) {
+	if (DETAIL_HOST && !detailAddress)
+		summary.detail_client_resolved = false;
+
+	if (detailAddress) {
 		summary.detail_client_active_connections = snapshotFresh ? detailClientActive : null;
 		summary.detail_client_sampled_connections = snapshotFresh ? detailClientSampled : null;
 		summary.detail_client_unobserved_connections = snapshotFresh ? detailClientActive - detailClientSampled : null;
@@ -491,10 +584,10 @@ function processSnapshot(snapshot) {
 		download_bytes_delta_by_outcome: downloadsByOutcome,
 		upload_bytes_delta_by_network: uploadsByNetwork,
 		download_bytes_delta_by_network: downloadsByNetwork,
-		detail_client_upload_bytes_delta_by_outcome: DETAIL_CLIENT_IP ? detailUploadsByOutcome : null,
-		detail_client_download_bytes_delta_by_outcome: DETAIL_CLIENT_IP ? detailDownloadsByOutcome : null,
-		detail_client_upload_bytes_delta_by_network: DETAIL_CLIENT_IP ? detailUploadsByNetwork : null,
-		detail_client_download_bytes_delta_by_network: DETAIL_CLIENT_IP ? detailDownloadsByNetwork : null
+		detail_client_upload_bytes_delta_by_outcome: detailAddress ? detailUploadsByOutcome : null,
+		detail_client_download_bytes_delta_by_outcome: detailAddress ? detailDownloadsByOutcome : null,
+		detail_client_upload_bytes_delta_by_network: detailAddress ? detailUploadsByNetwork : null,
+		detail_client_download_bytes_delta_by_network: detailAddress ? detailDownloadsByNetwork : null
 	});
 
 	windowStartedAt = now;
@@ -517,6 +610,7 @@ function processSnapshot(snapshot) {
 	};
 
 function poll() {
+	refreshAddress();
 	let snapshot = null;
 
 	try {
@@ -551,8 +645,11 @@ function runFixture() {
 
 	let snapshots = type(fixture.snapshots) == 'array' ? fixture.snapshots : [fixture];
 
-	for (let snapshot in snapshots)
+	for (let snapshot in snapshots) {
+		if (DETAIL_HOST)
+			detailAddress = snapshot.resolved_client ?? '';
 		processSnapshot(snapshot);
+	}
 }
 
 function shutdown() {
@@ -567,7 +664,20 @@ function shutdown() {
 	uloop.done();
 }
 
-if (MODE == 'test') {
+if (DETAIL_HOST && (!match(DETAIL_HOST, /^[a-zA-Z0-9-]{1,63}\.local$/) || ROUTE_DETAIL_IP))
+	die('choose one valid route client name or address');
+
+function resolveOnce() {
+	refreshAddress();
+	sleep(1200);
+	refreshAddress();
+}
+
+if (MODE == 'resolve') {
+	resolveOnce();
+	print(detailAddress ? 'resolved' : 'unavailable', '\n');
+}
+else if (MODE == 'test') {
 	try {
 		runFixture();
 	}
@@ -577,6 +687,8 @@ if (MODE == 'test') {
 }
 else if (MODE == 'probe') {
 	try {
+		if (DETAIL_HOST)
+			resolveOnce();
 		prepareApi();
 		poll();
 	}
@@ -592,7 +704,7 @@ else {
 
 	prepareApi();
 	log.ulog_open(log.ULOG_SYSLOG, log.LOG_DAEMON, 'ano-route-sampler');
-	emit({ event: 'route_sampler_started', interval_ms: POLL_INTERVAL_MS, max_connections: MAX_CONNECTIONS, detail_filter_enabled: !!DETAIL_CLIENT_IP });
+	emit({ event: 'route_sampler_started', interval_ms: POLL_INTERVAL_MS, max_connections: MAX_CONNECTIONS, detail_filter_enabled: !!(DETAIL_HOST || detailAddress) });
 	poll();
 
 	if (uloop.init() == null)

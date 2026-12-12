@@ -2,6 +2,8 @@
 
 This Compose project is an isolated candidate for observing ImmortalWrt traffic and router logs. Its only router capture point is the confirmed `br-lan` bridge. It covers traffic that actually traverses the side router; devices that use another gateway are outside the capture path. No client roster is needed.
 
+The [IBM-5100 gaming dashboard](docs/ibm5100.md) adds Windows hardware, network and foreground frame measurements on an independent scrape job. The existing route dashboard follows the computer by its [mDNS hostname](openwrt/README.md#follow-a-gaming-pc-across-dhcp-changes).
+
 ## Data flow
 
 - OpenWrt Syslog is sent to the M204 host's UDP 5514 listener. A native host relay accepts only the configured router source address and forwards to Alloy's loopback-only UDP port. UDP is best-effort; the router's 128 KiB logd buffer is volatile and there is no durable replay queue. This is not a zero-loss log pipeline.

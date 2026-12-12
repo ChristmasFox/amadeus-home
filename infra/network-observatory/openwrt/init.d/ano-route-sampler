@@ -23,10 +23,16 @@ start_service() {
 	esac
 
 	detail_ip="${ANO_ROUTE_DETAIL_CLIENT_IP:-}"
+	detail_host="${ANO_ROUTE_DETAIL_CLIENT_HOST:-}"
 	detail_id="${ANO_ROUTE_DETAIL_CLIENT_ID:-gaming-pc}"
 
+	[ -z "$detail_ip" ] || [ -z "$detail_host" ] || return 1
+	case "$detail_host" in
+		""|*.local) ;;
+		*) return 1 ;;
+	esac
 	case "$detail_ip" in
-		""|*[!0-9a-fA-F:.]*) return 1 ;;
+		*[!0-9a-fA-F:.]*) return 1 ;;
 	esac
 	case "$detail_id" in
 		*[!A-Za-z0-9_-]*|"") return 1 ;;
@@ -39,6 +45,7 @@ start_service() {
 		-DROUTE_MODE=daemon \
 		"-DROUTE_CONFIG=$config_path" \
 		"-DROUTE_DETAIL_IP=$detail_ip" \
+		"-DROUTE_DETAIL_HOST=$detail_host" \
 		"-DROUTE_DETAIL_ID=$detail_id" \
 		-DROUTE_FIXTURE= \
 		/usr/sbin/ano-route-sampler.uc

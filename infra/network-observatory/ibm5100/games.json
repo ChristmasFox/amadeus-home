@@ -1,0 +1,21 @@
+{
+  "1":  {"title": "PUBG · 绝地求生", "files": ["tslgame.exe"]},
+  "2":  {"title": "CS2 · 反恐精英 2", "files": ["cs2.exe"]},
+  "3":  {"title": "无畏契约", "files": ["valorant-win64-shipping.exe"]},
+  "4":  {"title": "英雄联盟", "files": ["league of legends.exe"]},
+  "5":  {"title": "Apex 英雄", "files": ["r5apex.exe", "r5apex_dx12.exe"]},
+  "6":  {"title": "三角洲行动", "files": ["deltaforceclient-win64-shipping.exe"]},
+  "7":  {"title": "永劫无间", "files": ["narakabladepoint.exe"]},
+  "8":  {"title": "守望先锋", "files": ["overwatch.exe"]},
+  "9":  {"title": "Dota 2", "files": ["dota2.exe"]},
+  "10": {"title": "彩虹六号 · 围攻", "files": ["rainbowsix.exe", "rainbowsix_vulkan.exe", "rainbowsix_dx11.exe"]},
+  "11": {"title": "黑神话 · 悟空", "files": ["b1-win64-shipping.exe"]},
+  "12": {"title": "艾尔登法环", "files": ["eldenring.exe"]},
+  "13": {"title": "赛博朋克 2077", "files": ["cyberpunk2077.exe"]},
+  "14": {"title": "荒野大镖客 2", "files": ["rdr2.exe"]},
+  "15": {"title": "GTA V", "files": ["gta5.exe", "gta5_enhanced.exe"]},
+  "16": {"title": "极限竞速 · 地平线 5", "files": ["forzahorizon5.exe"]},
+  "17": {"title": "原神", "files": ["yuanshen.exe", "genshinimpact.exe"]},
+  "18": {"title": "崩坏 · 星穹铁道", "files": ["starrail.exe"]},
+  "19": {"title": "绝区零", "files": ["zenlesszonezero.exe"]}
+}

@@ -1,0 +1,3798 @@
+{
+  "uid": "ibm-5100-gaming",
+  "title": "IBM-5100 · 游戏电脑",
+  "description": "IBM-5100 的前台游戏、帧率、硬件和网络。每 2 秒抓取。切出后显示上次游戏、上次读数和距采样时间。",
+  "editable": false,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "refresh": "5s",
+  "tags": [
+    "ANO",
+    "IBM-5100",
+    "gaming"
+  ],
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "路由与流量",
+      "type": "link",
+      "url": "/d/ano-route-traffic",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link"
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "采集状态",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "最近 10 秒的采集状态。不可达也可能是休眠、防火墙限制或名称解析中断。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])",
+          "legendFormat": "采集状态",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "等待采集",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "不可达",
+                  "color": "orange"
+                },
+                "1": {
+                  "text": "在线",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "CPU 占用",
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "所有逻辑处理器的非空闲时间占比。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_cpu_busy_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "CPU 占用",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "无读数",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "light-blue"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "内存占用",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "已用物理内存占系统可见物理内存的比例。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(100 * default_rollup(ibm5100_memory_used_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) / (default_rollup(ibm5100_memory_total_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) > 0)) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "内存占用",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "无读数",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "GPU 占用",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "使用独显最忙引擎的占用率。缺失时尝试读取可选 AMD 核心负载。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "((default_rollup(ibm5100_gpu_busy_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_busy_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "GPU 占用",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "无读数",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "GPU 核心",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "优先使用 Windows 显卡驱动温度，缺失时读取可选硬件传感器。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "((default_rollup(ibm5100_gpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "GPU 核心",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "noValue": "无读数",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "公网往返",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "网关与公网参照使用 ICMP 往返探测，公网参照为阿里公共 DNS。它们有助于区分局域网和外部路径问题，游戏服务器延迟还需看游戏内读数。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_probe_rtt_ms{job=\"ibm5100\",instance=\"IBM-5100\",target=\"internet\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "公网往返",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "无读数",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "yellow"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "01   游戏帧率",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 43,
+      "type": "stat",
+      "title": "游戏名称",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 8,
+        "h": 3
+      },
+      "description": "从本机固定名单识别前台游戏。已暂停时保留上一次游戏，未匹配的前台应用显示“未识别”。只有数字编号随指标保存。采集器 v3.2 起支持。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "WITH (savedAt = tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m])) ((default_rollup(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) > 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)) or on(job,instance) (last_over_time(ibm5100_paused_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) and on(job,instance) (tlast_over_time(ibm5100_paused_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == on(job,instance) savedAt) and on(job,instance) (((savedAt == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) or on(job,instance) (savedAt and on(job,instance) (last_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == 0) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) and on(job,instance) ((time() - savedAt) < on(job,instance) default_rollup(ibm5100_collector_uptime_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) unless on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)))",
+          "legendFormat": "游戏名称",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "未识别",
+                  "color": "text"
+                },
+                "1": {
+                  "text": "PUBG · 绝地求生",
+                  "color": "light-blue"
+                },
+                "2": {
+                  "text": "CS2 · 反恐精英 2",
+                  "color": "light-blue"
+                },
+                "3": {
+                  "text": "无畏契约",
+                  "color": "light-blue"
+                },
+                "4": {
+                  "text": "英雄联盟",
+                  "color": "light-blue"
+                },
+                "5": {
+                  "text": "Apex 英雄",
+                  "color": "light-blue"
+                },
+                "6": {
+                  "text": "三角洲行动",
+                  "color": "light-blue"
+                },
+                "7": {
+                  "text": "永劫无间",
+                  "color": "light-blue"
+                },
+                "8": {
+                  "text": "守望先锋",
+                  "color": "light-blue"
+                },
+                "9": {
+                  "text": "Dota 2",
+                  "color": "light-blue"
+                },
+                "10": {
+                  "text": "彩虹六号 · 围攻",
+                  "color": "light-blue"
+                },
+                "11": {
+                  "text": "黑神话 · 悟空",
+                  "color": "light-blue"
+                },
+                "12": {
+                  "text": "艾尔登法环",
+                  "color": "light-blue"
+                },
+                "13": {
+                  "text": "赛博朋克 2077",
+                  "color": "light-blue"
+                },
+                "14": {
+                  "text": "荒野大镖客 2",
+                  "color": "light-blue"
+                },
+                "15": {
+                  "text": "GTA V",
+                  "color": "light-blue"
+                },
+                "16": {
+                  "text": "极限竞速 · 地平线 5",
+                  "color": "light-blue"
+                },
+                "17": {
+                  "text": "原神",
+                  "color": "light-blue"
+                },
+                "18": {
+                  "text": "崩坏 · 星穹铁道",
+                  "color": "light-blue"
+                },
+                "19": {
+                  "text": "绝区零",
+                  "color": "light-blue"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 31,
+      "type": "stat",
+      "title": "帧率采集",
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 5,
+        "h": 3
+      },
+      "description": "前台游戏切出或关闭后停止实时采帧，标记“已暂停”并显示上次读数。重新进入游戏后恢复。切换到另一款游戏、登录助手断开或服务重启会清空上次读数。 短暂切到没有帧率的未识别窗口后，回到桌面时可恢复最近 15 分钟内同一会话的暂停读数。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "WITH (savedAt = tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m])) ((((savedAt == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) or on(job,instance) (savedAt and on(job,instance) (last_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == 0) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) and on(job,instance) ((time() - savedAt) < on(job,instance) default_rollup(ibm5100_collector_uptime_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) unless on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)) * 0 + 6) or on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "帧率采集",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "无前台游戏",
+                  "color": "text"
+                },
+                "1": {
+                  "text": "获取画面中",
+                  "color": "yellow"
+                },
+                "2": {
+                  "text": "实时采集",
+                  "color": "green"
+                },
+                "3": {
+                  "text": "正在重试",
+                  "color": "orange"
+                },
+                "4": {
+                  "text": "组件异常",
+                  "color": "red"
+                },
+                "5": {
+                  "text": "助手离线",
+                  "color": "text"
+                },
+                "6": {
+                  "text": "已暂停",
+                  "color": "yellow"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "帧率来源",
+      "gridPos": {
+        "x": 13,
+        "y": 5,
+        "w": 6,
+        "h": 3
+      },
+      "description": "优先使用前台游戏最近 2 秒的应用提交帧率。帧生成后，屏幕实际显示的帧率可能更高。缺少 PresentMon 样本时依次尝试 AMD ADLX、AMD 性能日志，后两种来源无法准确区分进程。 暂停时优先保留最近的 PresentMon 读数。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "WITH (savedAt = tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m])) ((((((default_rollup(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2)) * 0 + 1) or (((default_rollup(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))) * 0 + 2) or (((default_rollup(ibm5100_amd_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_amd_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))) * 0 + 3))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)) or on(job,instance) ((last_over_time(ibm5100_paused_source{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) and on(job,instance) (tlast_over_time(ibm5100_paused_source{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == on(job,instance) savedAt) and on(job,instance) (((savedAt == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) or on(job,instance) (savedAt and on(job,instance) (last_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == 0) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) and on(job,instance) ((time() - savedAt) < on(job,instance) default_rollup(ibm5100_collector_uptime_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) unless on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))) + 10)",
+          "legendFormat": "帧率来源",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "PresentMon",
+                  "color": "green"
+                },
+                "2": {
+                  "text": "AMD ADLX",
+                  "color": "light-blue"
+                },
+                "3": {
+                  "text": "AMD 日志",
+                  "color": "purple"
+                },
+                "11": {
+                  "text": "上次 · PresentMon",
+                  "color": "text"
+                },
+                "12": {
+                  "text": "上次 · AMD ADLX",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 44,
+      "type": "stat",
+      "title": "采样距今",
+      "gridPos": {
+        "x": 19,
+        "y": 5,
+        "w": 5,
+        "h": 3
+      },
+      "description": "实时采集中显示“实时”。暂停后按时、分、秒显示距上次有效帧率采样的时间，包含采集和传输延迟。回看历史时以所选区间终点为准。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "WITH (savedAt = tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m])) (((((((default_rollup(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2)) * 0 + 1) or (((default_rollup(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))) * 0 + 2) or (((default_rollup(ibm5100_amd_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_amd_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))) * 0 + 3))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)) * 0) or on(job,instance) clamp_min(round((last_over_time(ibm5100_paused_age_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) and on(job,instance) (tlast_over_time(ibm5100_paused_age_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == on(job,instance) savedAt) and on(job,instance) (((savedAt == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) or on(job,instance) (savedAt and on(job,instance) (last_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == 0) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) and on(job,instance) ((time() - savedAt) < on(job,instance) default_rollup(ibm5100_collector_uptime_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) unless on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))) + (time() - savedAt)), 1)",
+          "legendFormat": "采样距今",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "noValue": "—",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "实时",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 26,
+      "type": "stat",
+      "title": "最新帧率",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 5,
+        "h": 4
+      },
+      "description": "优先使用前台游戏最近 2 秒的应用提交帧率。帧生成后，屏幕实际显示的帧率可能更高。缺少 PresentMon 样本时依次尝试 AMD ADLX、AMD 性能日志，后两种来源无法准确区分进程。 标有“已暂停”时显示切出前的同组数据。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "WITH (savedAt = tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m])) label_set((((((default_rollup(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2)) or ((default_rollup(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))) or ((default_rollup(ibm5100_amd_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_amd_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)), \"reading\", \"实时\") or on(job,instance) label_set(((last_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) and on(job,instance) (tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == on(job,instance) savedAt) and on(job,instance) (((savedAt == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) or on(job,instance) (savedAt and on(job,instance) (last_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == 0) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) and on(job,instance) ((time() - savedAt) < on(job,instance) default_rollup(ibm5100_collector_uptime_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) unless on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)))), \"reading\", \"上次 · 已暂停\")",
+          "legendFormat": "{{reading}}",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: FPS",
+          "noValue": "—",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "上次 · 已暂停"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": false
+      }
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "1% Low",
+      "gridPos": {
+        "x": 5,
+        "y": 8,
+        "w": 5,
+        "h": 4
+      },
+      "description": "最近 10 秒最慢 1% 帧间隔的均值取倒数。由前台游戏主要交换链计算，至少需要 100 帧。AMD 99th% FPS 单独标注。 标有“已暂停”时显示切出前的同组数据。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "WITH (savedAt = tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m])) label_set(((((default_rollup(ibm5100_present_low_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_low_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)), \"reading\", \"实时\") or on(job,instance) label_set(((last_over_time(ibm5100_paused_low_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) and on(job,instance) (tlast_over_time(ibm5100_paused_low_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == on(job,instance) savedAt) and on(job,instance) (((savedAt == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) or on(job,instance) (savedAt and on(job,instance) (last_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == 0) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) and on(job,instance) ((time() - savedAt) < on(job,instance) default_rollup(ibm5100_collector_uptime_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) unless on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)))), \"reading\", \"上次 · 已暂停\")",
+          "legendFormat": "{{reading}}",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: FPS",
+          "noValue": "—",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "上次 · 已暂停"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": false
+      }
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "帧率与低帧表现",
+      "gridPos": {
+        "x": 10,
+        "y": 8,
+        "w": 14,
+        "h": 8
+      },
+      "description": "优先使用前台游戏最近 2 秒的应用提交帧率。帧生成后，屏幕实际显示的帧率可能更高。缺少 PresentMon 样本时依次尝试 AMD ADLX、AMD 性能日志，后两种来源无法准确区分进程。 最近 10 秒最慢 1% 帧间隔的均值取倒数。由前台游戏主要交换链计算，至少需要 100 帧。AMD 99th% FPS 单独标注。 只画实时采到的帧率。切出游戏后曲线会中断，卡片中的暂停读数不会补入曲线。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((((default_rollup(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2)) or ((default_rollup(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))) or ((default_rollup(ibm5100_amd_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_amd_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "FPS",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(((default_rollup(ibm5100_present_low_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_low_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "1% Low",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(((default_rollup(ibm5100_amd_fps_99{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_amd_fps_99{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5)))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "99th% FPS",
+          "range": true,
+          "instant": false,
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: FPS",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "FPS"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "1% Low"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "99th% FPS"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "平均帧时间",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 5,
+        "h": 4
+      },
+      "description": "最近 2 秒的应用提交间隔均值。没有 PresentMon 数据时，尝试使用 AMD 日志的 AVG FRAME TIME。 标有“已暂停”时显示切出前的同组数据。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "WITH (savedAt = tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m])) label_set((((((default_rollup(ibm5100_present_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2)) or ((default_rollup(ibm5100_amd_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_amd_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)), \"reading\", \"实时\") or on(job,instance) label_set(((last_over_time(ibm5100_paused_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) and on(job,instance) (tlast_over_time(ibm5100_paused_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == on(job,instance) savedAt) and on(job,instance) (((savedAt == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) or on(job,instance) (savedAt and on(job,instance) (last_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == 0) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) and on(job,instance) ((time() - savedAt) < on(job,instance) default_rollup(ibm5100_collector_uptime_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) unless on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)))), \"reading\", \"上次 · 已暂停\")",
+          "legendFormat": "{{reading}}",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "—",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "light-blue"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "上次 · 已暂停"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": false
+      }
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "P99 帧时间",
+      "gridPos": {
+        "x": 5,
+        "y": 12,
+        "w": 5,
+        "h": 4
+      },
+      "description": "主要交换链最近 10 秒帧间隔的第 99 百分位。至少 100 帧后显示，数值升高时留意卡顿。 标有“已暂停”时显示切出前的同组数据。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "WITH (savedAt = tlast_over_time(ibm5100_paused_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m])) label_set(((((default_rollup(ibm5100_present_frame_p99_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_frame_p99_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)), \"reading\", \"实时\") or on(job,instance) label_set(((last_over_time(ibm5100_paused_frame_p99_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) and on(job,instance) (tlast_over_time(ibm5100_paused_frame_p99_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == on(job,instance) savedAt) and on(job,instance) (((savedAt == on(job,instance) tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) or on(job,instance) (savedAt and on(job,instance) (last_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) == 0) and on(job,instance) (tlast_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) and on(job,instance) ((time() - savedAt) < on(job,instance) default_rollup(ibm5100_collector_uptime_seconds{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) unless on(job,instance) (tlast_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_over_time(ibm5100_adlx_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt) unless on(job,instance) (tlast_change_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[15m]) > on(job,instance) savedAt))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) and on(job,instance) (default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)))), \"reading\", \"上次 · 已暂停\")",
+          "legendFormat": "{{reading}}",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "—",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "yellow"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "上次 · 已暂停"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": false
+      }
+    },
+    {
+      "id": 33,
+      "type": "stat",
+      "title": "登录助手",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 6,
+        "h": 3
+      },
+      "description": "登录当前本机桌面后自动连接。未连接时可检查任务管理器的启动项。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_desktop_connected{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "登录助手",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "未连接",
+                  "color": "orange"
+                },
+                "1": {
+                  "text": "在线",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "CPU 传感器",
+      "gridPos": {
+        "x": 6,
+        "y": 16,
+        "w": 6,
+        "h": 3
+      },
+      "description": "独立的开机服务只读 CPU 温度。缺少 PawnIO 时可用同一安装包单独确认驱动。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_thermal_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "CPU 传感器",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "未连接",
+                  "color": "orange"
+                },
+                "1": {
+                  "text": "缺少驱动",
+                  "color": "orange"
+                },
+                "2": {
+                  "text": "已读取",
+                  "color": "green"
+                },
+                "3": {
+                  "text": "无传感器",
+                  "color": "orange"
+                },
+                "4": {
+                  "text": "读取失败",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 35,
+      "type": "stat",
+      "title": "AMD 驱动接口",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 6,
+        "h": 3
+      },
+      "description": "本机登录后使用 AMD ADLX 接口。各项读数受显卡和驱动版本支持范围限制。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_adlx_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "AMD 驱动接口",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "未发现",
+                  "color": "text"
+                },
+                "1": {
+                  "text": "已连接",
+                  "color": "green"
+                },
+                "2": {
+                  "text": "版本不符",
+                  "color": "orange"
+                },
+                "3": {
+                  "text": "等待驱动",
+                  "color": "orange"
+                },
+                "4": {
+                  "text": "未找到显卡",
+                  "color": "orange"
+                },
+                "5": {
+                  "text": "接口不可用",
+                  "color": "orange"
+                },
+                "6": {
+                  "text": "重试中",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 36,
+      "type": "stat",
+      "title": "AMD 日志（可选）",
+      "gridPos": {
+        "x": 18,
+        "y": 16,
+        "w": 6,
+        "h": 3
+      },
+      "description": "仅作可选补充。无需为 PresentMon 打开 AMD 日志。超过 10 秒的样本不再读取。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_amd_log_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "AMD 日志（可选）",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "无目录",
+                  "color": "text"
+                },
+                "1": {
+                  "text": "未启用",
+                  "color": "text"
+                },
+                "2": {
+                  "text": "暂不可读",
+                  "color": "orange"
+                },
+                "3": {
+                  "text": "已过期",
+                  "color": "text"
+                },
+                "4": {
+                  "text": "有新数据",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "02   计算与内存",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "CPU 负载",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "description": "总体不高时，对照最忙逻辑核是否持续接近满载。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_cpu_busy_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "总体",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_cpu_busiest_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "最忙逻辑核",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "max": 100
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "总体"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "最忙逻辑核"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "GPU 与显存占用",
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Windows 按物理引擎汇总进程负载，选最忙的一组。优先显示专用显存最大的适配器。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((default_rollup(ibm5100_gpu_busy_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_busy_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "GPU",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) ((100 * (default_rollup(ibm5100_gpu_memory_used_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_memory_used_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) / ((default_rollup(ibm5100_gpu_memory_total_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_memory_total_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) > 0)) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "专用显存",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "max": 100
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "专用显存"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "物理内存",
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "description": "系统可见物理内存，会扣除硬件保留部分。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_memory_used_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "已用",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_memory_available_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "可用",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_memory_total_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "总量",
+          "range": true,
+          "instant": false,
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "已用"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "可用"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "总量"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "专用显存",
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "description": "驱动提供的专用显存用量与容量，不包含共享系统内存。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((default_rollup(ibm5100_gpu_memory_used_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_memory_used_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "已用",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((default_rollup(ibm5100_gpu_memory_total_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_memory_total_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "总量",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "已用"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "总量"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "03   温度与散热",
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "核心温度与热点",
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 12,
+        "h": 8
+      },
+      "description": "CPU 优先使用本机温度服务。传感器缺失或日志过期会断线。摄氏度曲线不代表具体硬件的降频阈值。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) ((((default_rollup(ibm5100_thermal_cpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (default_rollup(ibm5100_thermal_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 2)) or default_rollup(ibm5100_amd_cpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_cpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "CPU",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((default_rollup(ibm5100_gpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "GPU",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((default_rollup(ibm5100_adlx_gpu_hotspot_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_amd_gpu_hotspot_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_gpu_hotspot_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "GPU 热点",
+          "range": true,
+          "instant": false,
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((default_rollup(ibm5100_adlx_gpu_memory_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_amd_gpu_memory_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "显存",
+          "range": true,
+          "instant": false,
+          "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU 热点"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "显存"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "CPU 温度",
+      "gridPos": {
+        "x": 12,
+        "y": 37,
+        "w": 6,
+        "h": 4
+      },
+      "description": "优先读取本机温度服务提供的 CPU 封装或芯片温度。缺失时尝试新鲜的 AMD 或 LibreHardwareMonitor 日志。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(((default_rollup(ibm5100_thermal_cpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (default_rollup(ibm5100_thermal_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 2)) or default_rollup(ibm5100_amd_cpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_cpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "CPU 温度",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "noValue": "未接入",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "light-blue"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "GPU 热点",
+      "gridPos": {
+        "x": 18,
+        "y": 37,
+        "w": 6,
+        "h": 4
+      },
+      "description": "优先使用 AMD ADLX 驱动读数，回退到 AMD 日志或可选硬件传感器。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "((default_rollup(ibm5100_adlx_gpu_hotspot_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_amd_gpu_hotspot_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_gpu_hotspot_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "GPU 热点",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "noValue": "未接入",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "GPU 风扇",
+      "gridPos": {
+        "x": 12,
+        "y": 41,
+        "w": 6,
+        "h": 4
+      },
+      "description": "驱动或 AMD 日志明确报告停转才会显示 0 RPM。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "((default_rollup(ibm5100_adlx_gpu_fan_rpm{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_amd_gpu_fan_rpm{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or (default_rollup(ibm5100_gpu_fan_rpm{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_sensor_gpu_fan_rpm{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "GPU 风扇",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "rotrpm",
+          "noValue": "暂无转速",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "硬件样本距今",
+      "gridPos": {
+        "x": 18,
+        "y": 41,
+        "w": 6,
+        "h": 4
+      },
+      "description": "用查询时刻减去 Windows 采样时间，受两台机器的时钟差、抓取和入库延迟影响。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(time() - default_rollup(ibm5100_sample_timestamp_seconds{job=\"ibm5100\",instance=\"IBM-5100\",source=\"hardware\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "硬件样本距今",
+          "range": false,
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "无读数",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "light-blue"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "04   网络质量",
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "往返延迟",
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 12,
+        "h": 8
+      },
+      "description": "网关与公网参照使用 ICMP 往返探测，公网参照为阿里公共 DNS。它们有助于区分局域网和外部路径问题，游戏服务器延迟还需看游戏内读数。 超时不填零。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_probe_rtt_ms{job=\"ibm5100\",instance=\"IBM-5100\",target=\"gateway\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "家庭网关",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_probe_rtt_ms{job=\"ibm5100\",instance=\"IBM-5100\",target=\"internet\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "公网参照",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "家庭网关"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "公网参照"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "抖动 · 最近 30 次探测",
+      "gridPos": {
+        "x": 12,
+        "y": 46,
+        "w": 12,
+        "h": 8
+      },
+      "description": "相邻且都成功的往返延迟之差取绝对值后求平均。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_probe_jitter_ms{job=\"ibm5100\",instance=\"IBM-5100\",target=\"gateway\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "家庭网关",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_probe_jitter_ms{job=\"ibm5100\",instance=\"IBM-5100\",target=\"internet\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "公网参照",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "家庭网关"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "公网参照"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "探测丢包 · 最近 30 次探测",
+      "gridPos": {
+        "x": 0,
+        "y": 54,
+        "w": 12,
+        "h": 8
+      },
+      "description": "逐秒 ICMP，至少 5 次才统计。设备可能限制或忽略探测。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_probe_loss_percent{job=\"ibm5100\",instance=\"IBM-5100\",target=\"gateway\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "家庭网关",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_probe_loss_percent{job=\"ibm5100\",instance=\"IBM-5100\",target=\"internet\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "公网参照",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "max": 100
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "家庭网关"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "公网参照"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "当前网卡吞吐",
+      "gridPos": {
+        "x": 12,
+        "y": 54,
+        "w": 12,
+        "h": 8
+      },
+      "description": "按公网参照的出站路由选择网卡。包含这块网卡上的所有应用，单位为比特每秒。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_network_receive_bps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "接收",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_network_send_bps{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "发送",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "接收"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "发送"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "网卡错误与丢弃 · 1 分钟增量",
+      "gridPos": {
+        "x": 0,
+        "y": 62,
+        "w": 12,
+        "h": 8
+      },
+      "description": "接收与发送累计计数器的每分钟增量。网卡丢弃和探测丢包是两类信号，切换网卡可能导致计数器重置。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(increase(ibm5100_network_errors_total{job=\"ibm5100\",instance=\"IBM-5100\"}[1m])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "错误",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(increase(ibm5100_network_discards_total{job=\"ibm5100\",instance=\"IBM-5100\"}[1m])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "丢弃",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "错误"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "丢弃"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "text",
+      "title": "如何回看一次卡顿",
+      "gridPos": {
+        "x": 12,
+        "y": 62,
+        "w": 12,
+        "h": 8
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**拖选卡顿前后约 30 秒**，再把鼠标放在任意曲线上，各图会对齐时间。\n\n- 切出游戏后，帧率卡片保留上次读数，实时曲线在暂停期间留空。\n- 最忙逻辑核或 GPU 持续满载时，对照显存、内存余量和温度。\n- 网关与公网同时升高，优先检查局域网。只有公网升高时，检查外部路径。\n- 公网参照不代表游戏服延迟。空白表示缺少读数。\n\n[查看路由与流量监控](/d/ano-route-traffic?from=now-15m&to=now)"
+      }
+    },
+    {
+      "id": 37,
+      "type": "row",
+      "title": "05   帧时间与功耗",
+      "gridPos": {
+        "x": 0,
+        "y": 70,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 38,
+      "type": "timeseries",
+      "title": "平均与 P99 帧时间",
+      "gridPos": {
+        "x": 0,
+        "y": 71,
+        "w": 12,
+        "h": 8
+      },
+      "description": "最近 2 秒的应用提交间隔均值。没有 PresentMon 数据时，尝试使用 AMD 日志的 AVG FRAME TIME。 主要交换链最近 10 秒帧间隔的第 99 百分位。至少 100 帧后显示，数值升高时留意卡顿。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((((default_rollup(ibm5100_present_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2)) or ((default_rollup(ibm5100_amd_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_amd_frame_time_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) unless on(job,instance) (((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 0) or ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 5))))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "平均帧时间",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(((default_rollup(ibm5100_present_frame_p99_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_frame_p99_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) ((default_rollup(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) and on(job,instance) (tlast_over_time(ibm5100_present_state{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == on(job,instance) tlast_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) == 2))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "P99 帧时间",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "平均帧时间"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P99 帧时间"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "显卡与处理器功耗",
+      "gridPos": {
+        "x": 12,
+        "y": 71,
+        "w": 12,
+        "h": 8
+      },
+      "description": "GPU 优先使用 ADLX 整板功耗。CPU 功耗需要可选的 AMD 性能日志。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (((default_rollup(ibm5100_adlx_gpu_board_watts{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) or default_rollup(ibm5100_amd_gpu_board_watts{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]))) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1))",
+          "legendFormat": "显卡整板",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_amd_cpu_power_watts{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "CPU",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "显卡整板"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 40,
+      "type": "row",
+      "title": "06   采集器自身开销",
+      "gridPos": {
+        "x": 0,
+        "y": 79,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "各组件 CPU 占整机比例",
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "description": "各采集进程的内核态和用户态 CPU 时间，按整机逻辑处理器数折算。采集进程占用无法直接换算成帧率损失。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_collector_cpu_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "主服务",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_desktop_cpu_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "登录助手",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_thermal_cpu_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "温度服务",
+          "range": true,
+          "instant": false,
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_present_cpu_percent{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "PresentMon",
+          "range": true,
+          "instant": false,
+          "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "主服务"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "登录助手"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "温度服务"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PresentMon"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "各组件内存工作集",
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "description": "各进程当前驻留内存，含共享页面。游戏退出后 PresentMon 的曲线会停止。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_collector_working_set_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "主服务",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_desktop_working_set_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "登录助手",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_thermal_working_set_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "温度服务",
+          "range": true,
+          "instant": false,
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "editorMode": "code",
+          "expr": "(default_rollup(ibm5100_present_working_set_bytes{job=\"ibm5100\",instance=\"IBM-5100\"}[10s])) and on(job,instance) (default_rollup(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[10s]) == 1)",
+          "legendFormat": "PresentMon",
+          "range": true,
+          "instant": false,
+          "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "无读数",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisColorMode": "text",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "主服务"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "登录助手"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "温度服务"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PresentMon"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

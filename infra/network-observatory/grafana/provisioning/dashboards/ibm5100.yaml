@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: IBM-5100
+    orgId: 1
+    folder: 06 游戏电脑
+    type: file
+    disableDeletion: false
+    editable: false
+    updateIntervalSeconds: 15
+    options:
+      path: /etc/grafana/provisioning/ibm5100-dashboards

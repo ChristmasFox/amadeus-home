@@ -437,3 +437,56 @@ prometheus.relabel "habitat_probes" {
   }
 }
 // END HABITAT OBSERVABILITY
+
+// BEGIN IBM-5100
+// M204 resolves IBM-5100.local on the LAN. Docker has no mDNS resolver.
+prometheus.scrape "ibm5100" {
+  targets = [
+    {
+      __address__ = "host.orb.internal:19183",
+      job         = "ibm5100",
+      instance    = "IBM-5100",
+    },
+  ]
+  scrape_interval  = "2s"
+  scrape_timeout   = "1500ms"
+  sample_limit     = 80
+  body_size_limit  = "32KiB"
+  follow_redirects = false
+  forward_to       = [prometheus.relabel.ibm5100.receiver]
+}
+
+prometheus.relabel "ibm5100" {
+  forward_to = [prometheus.remote_write.ibm5100.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex         = "up|ibm5100_.*"
+    action        = "keep"
+  }
+  // A sleeping gaming PC must not trigger the global up == 0 incident rule.
+  rule {
+    source_labels = ["__name__"]
+    regex         = "up"
+    target_label  = "__name__"
+    replacement   = "ibm5100_reachable"
+  }
+  rule {
+    regex  = "__name__|job|instance|target|source"
+    action = "labelkeep"
+  }
+}
+
+// Flush gaming samples promptly without changing the other services' queue.
+prometheus.remote_write "ibm5100" {
+  endpoint {
+    url = "http://victoriametrics:8428/api/v1/write"
+    queue_config {
+      min_shards           = 1
+      max_shards           = 1
+      capacity             = 512
+      max_samples_per_send = 80
+      batch_send_deadline  = "1s"
+    }
+  }
+}
+// END IBM-5100
