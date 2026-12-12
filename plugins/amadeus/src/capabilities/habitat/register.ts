@@ -29,7 +29,7 @@ const relativeTemperature = /^(?:那|再|帮我|请|把温度|温度|把它)*(?:
 const climateTopic = /空[调調]|冷[锋鋒]|美的|制[冷热]|暖风|吹暖|吹凉|摆风|温控|卧室|寝室|卧房|睡觉那|睡觉的房间|温度|风速|thermostat|climate|temperature|bedroom|(?:^|[^\p{L}])a\/?c(?:$|[^\p{L}])/iu;
 const deviceNotes: Partial<Record<Device, string>> = {
   bedroom_ac: '卧室美的冷锋通过美的云查询和回读。hvacAction 是当前运行状态，mode 是设定模式。按用户所问报告状态。set_fan_mode 的档位为 silent/low/medium/high/full/auto；set_swing_mode 为 off/both/horizontal/vertical；set_preset_mode 为 none/eco/comfort/boost。状态字段分别为 fanMode、swingMode、presetMode。仅执行用户点名的设置。回复简短，保留 Kurisu 口吻，省略作息评论。',
-  living_room_ac: '客厅空调使用红外，无法回读空调本体状态。指令 accepted 时只说已发出红外指令。温度或风速的相对调整只支持增减一格；不支持指定风速档或摆风。',
+  living_room_ac: '客厅空调使用红外，无法回读空调本体状态。回复限一至两句，说明本轮红外指令和下发结果。始终把历史设温和相对增减视为指令，不得据此推算当前温度、模式、风速、电源或房间环境。不要提出自动补发。温度或风速的相对调整只支持增减一格；不支持指定风速档或摆风。',
   apple_tv: 'Apple TV 使用原生局域网实体。',
   speaker_pro: '小爱音箱 Pro 与 S12 是同一台设备，通过小米云控制。播放、暂停先报下发结果，云端播放状态可能滞后。',
 };

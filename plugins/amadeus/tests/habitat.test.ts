@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { householdIntent, registerHabitat } from '../src/capabilities/habitat/register.js';
-import { parseClimateIntent } from '../src/capabilities/habitat/climate-intent.js';
+import { livingRoomClassifier, parseClimateIntent } from '../src/capabilities/habitat/climate-intent.js';
 import { parseRequest } from '../src/capabilities/habitat/protocol.js';
 
 test('Habitat recognizes device aliases, explicit controls, ambiguous choices, and temperature follow-up', () => {
@@ -66,6 +66,26 @@ test('bedroom intent accepts a bounded plan and rejects model output that would 
     '{"kind":"command","commands":[{"action":"set_preset_mode","value":"horizontal"}]}',
     '{"kind":"command","commands":[{"action":"turn_off","value":0}]}',
   ]) assert.deepEqual(parseClimateIntent(invalid), { kind: 'unavailable' });
+});
+
+test('infrared intent retries transient classification failure before any action is authorized', async () => {
+  let attempts = 0;
+  const classify = livingRoomClassifier({}, async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error('temporary provider failure');
+    return '{"kind":"command","commands":[{"action":"turn_off"}]}';
+  });
+  assert.deepEqual(await classify('把客厅空调关掉', true),
+    { kind: 'command', commands: [{ device: 'living_room_ac', action: 'turn_off' }] });
+  assert.equal(attempts, 2);
+
+  attempts = 0;
+  const skip = livingRoomClassifier({}, async () => {
+    attempts += 1;
+    return '{"kind":"none"}';
+  });
+  assert.deepEqual(await skip('不用关客厅空调', true), { kind: 'none' });
+  assert.equal(attempts, 1);
 });
 
 type Hook = (...args: never[]) => unknown;
