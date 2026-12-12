@@ -10,6 +10,8 @@ import { parseClimateIntent } from '../src/capabilities/habitat/climate-intent.j
 import { parseRequest } from '../src/capabilities/habitat/protocol.js';
 
 test('Habitat recognizes device aliases, explicit controls, ambiguous choices, and temperature follow-up', () => {
+  assert.deepEqual(householdIntent('暂停 S12 音箱'), { devices: ['speaker_pro'], writable: true });
+  assert.equal(parseRequest({ device: 'speaker_s12', action: 'play' }, true), undefined);
   assert.deepEqual(householdIntent('客厅灯现在开着吗'), { devices: ['living_room_light'], writable: false });
   assert.deepEqual(householdIntent('把卧室冷锋开到 26℃'), { devices: ['bedroom_ac'], writable: true });
   assert.deepEqual(householdIntent('关掉客厅灯，同时暂停 Apple TV'), { devices: ['living_room_light', 'apple_tv'], writable: true });
@@ -31,14 +33,14 @@ test('Habitat recognizes device aliases, explicit controls, ambiguous choices, a
     assert.equal(parseRequest({ ...power, value: Number(!value) }, true), undefined);
     assert.equal(parseRequest({ ...power, value: 2 }, true), undefined);
   }
-  assert.deepEqual(parseRequest({ device: 'speaker_s12', action: 'set_muted', value: 1 }, true),
-    { device: 'speaker_s12', action: 'set_muted', value: true });
-  assert.deepEqual(parseRequest({ device: 'speaker_s12', action: 'set_volume', value: 1 }, true),
-    { device: 'speaker_s12', action: 'set_volume', value: 1 });
+  assert.deepEqual(parseRequest({ device: 'speaker_pro', action: 'set_muted', value: 1 }, true),
+    { device: 'speaker_pro', action: 'set_muted', value: true });
+  assert.deepEqual(parseRequest({ device: 'speaker_pro', action: 'set_volume', value: 1 }, true),
+    { device: 'speaker_pro', action: 'set_volume', value: 1 });
   for (const input of [
     { device: 'light.original_entity', action: 'turn_on' },
     { device: 'living_room_light', action: 'turn_on', requestId: 'model-supplied' },
-    { device: 'speaker_s12', action: 'set_volume', value: 101 },
+    { device: 'speaker_pro', action: 'set_volume', value: 101 },
     { device: 'bedroom_ac', action: 'set_temperature', value: 24.2 },
     { device: 'apple_tv', action: 'set_temperature', value: 25 },
     { device: 'bedroom_ac', action: 'set_mode', value: 'unsupported' },

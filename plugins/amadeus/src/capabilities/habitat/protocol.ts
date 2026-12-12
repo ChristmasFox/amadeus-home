@@ -16,8 +16,7 @@ export const devices = {
   bedroom_ac: [...climate, ...Object.keys(climateOptions)],
   living_room_ac: [...climate, 'temperature_up', 'temperature_down', 'fan_up', 'fan_down'],
   apple_tv: ['wake', 'sleep', 'play', 'pause'],
-  speaker_s12: ['play', 'pause', 'set_volume', 'set_muted'],
-  speaker_pro: ['wake', 'sleep'],
+  speaker_pro: ['wake', 'sleep', 'play', 'pause', 'set_volume', 'set_muted'],
 } as const;
 
 const actions = [...new Set(Object.values(devices).flat())];

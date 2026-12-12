@@ -27,6 +27,9 @@ const deviceMap = {
   } },
   apple_tv: { entity: 'media_player.fixture_tv', source: 'lan', actions: { wake: 'remote.fixture_tv' } },
   speaker_s12: { entity: 'media_player.fixture_speaker', source: 'lan', actions: { set_volume: true, set_muted: true } },
+  speaker_pro: { entity: 'media_player.fixture_speaker_pro', source: 'xiaomi_cloud', actions: {
+    play: true, pause: true, wake: 'button.fixture_speaker_wake', sleep: 'switch.fixture_speaker_sleep',
+  } },
 };
 const serviceToken = 'fixture-service-only';
 const haToken = 'fixture-ha-only';
@@ -151,6 +154,16 @@ test('relative infrared controls press the mapped button once without promising 
   assert.equal((await app.command('living_room_ac', 'set_temperature', 'ir-half-deg', 24.5)).reason, 'invalid_value');
   assert.equal((await app.command('living_room_ac', 'fan_up', 'ir-unknown-count', 2)).reason, 'invalid_value');
   assert.equal(app.commands.length, 4);
+});
+
+test('Xiaomi cloud speaker play and pause send HA media commands without claiming a playback state', async (t) => {
+  const app = await fixture(t);
+  for (const action of ['play', 'pause']) {
+    const result = await app.command('speaker_pro', action, 'speaker-' + action);
+    assert.equal(result.status, 'accepted');
+    assert.equal(result.reason, 'no_readback');
+    assert.deepEqual(app.commands.at(-1), ['/api/services/media_player/media_' + action, { entity_id: 'media_player.fixture_speaker_pro' }]);
+  }
 });
 
 test('switching active bedroom presets clears and confirms the old one before applying the new one', async (t) => {

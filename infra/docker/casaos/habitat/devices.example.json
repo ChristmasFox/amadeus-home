@@ -41,14 +41,16 @@
       "pause": true
     }
   },
-  "speaker_s12": {
-    "entity": "media_player.example_speaker_s12",
-    "source": "lan",
-    "actions": { "play": true, "pause": true, "set_volume": true, "set_muted": true }
-  },
   "speaker_pro": {
     "entity": "media_player.example_speaker_pro",
     "source": "xiaomi_cloud",
-    "actions": { "wake": "button.example_speaker_wake", "sleep": "switch.example_speaker_sleep" }
+    "actions": {
+      "wake": "button.example_speaker_wake",
+      "sleep": "switch.example_speaker_sleep",
+      "play": true,
+      "pause": true,
+      "set_volume": true,
+      "set_muted": true
+    }
   }
 }
