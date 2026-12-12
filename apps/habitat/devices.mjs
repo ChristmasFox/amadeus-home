@@ -1,5 +1,6 @@
 const power = ['turn_on', 'turn_off'];
 const climate = [...power, 'set_temperature', 'set_mode'];
+const infraredAdjustments = ['temperature_up', 'temperature_down', 'fan_up', 'fan_down'];
 const climateSettings = {
   set_fan_mode: { attribute: 'fan_mode', field: 'fanMode', values: ['silent', 'low', 'medium', 'high', 'full', 'auto'] },
   set_swing_mode: { attribute: 'swing_mode', field: 'swingMode', values: ['off', 'both', 'horizontal', 'vertical'] },
@@ -10,7 +11,7 @@ const deviceTypes = {
   wall_switch_right: { domains: ['light', 'switch'], actions: power },
   bedside_lamp: { domains: ['light'], actions: [...power, 'set_brightness'] },
   bedroom_ac: { domains: ['climate'], actions: [...climate, ...Object.keys(climateSettings)] },
-  living_room_ac: { domains: [], actions: climate },
+  living_room_ac: { domains: [], actions: [...climate, ...infraredAdjustments] },
   apple_tv: { domains: ['media_player'], actions: ['wake', 'sleep', 'play', 'pause'] },
   speaker_s12: { domains: ['media_player'], actions: ['play', 'pause', 'set_volume', 'set_muted'] },
   speaker_pro: { domains: ['media_player'], actions: ['wake', 'sleep'] },
@@ -25,6 +26,7 @@ function validEntity(entity, domains) {
 
 function accessoryDomain(device, action) {
   if (device === 'living_room_ac') {
+    if (infraredAdjustments.includes(action)) return 'button';
     return { turn_on: 'button', turn_off: 'button', set_temperature: 'number', set_mode: 'select' }[action];
   }
   if (device === 'apple_tv' && ['wake', 'sleep'].includes(action)) return 'remote';
@@ -91,7 +93,7 @@ export function validateAction(device, action, value) {
         ? undefined : 'invalid_value';
     case 'set_temperature':
       return Number.isFinite(value) && value >= device.minTemperature && value <= device.maxTemperature
-        && Number.isInteger(value * 2) ? undefined : 'invalid_value';
+        && Number.isInteger(value * (device.source === 'infrared' ? 1 : 2)) ? undefined : 'invalid_value';
     case 'set_mode':
       return modes.has(value) && (device.source !== 'infrared' || Object.hasOwn(device.modeOptions, value))
         ? undefined : 'invalid_value';

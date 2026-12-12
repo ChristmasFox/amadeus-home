@@ -14,7 +14,7 @@ export const devices = {
   wall_switch_right: power,
   bedside_lamp: [...power, 'set_brightness'],
   bedroom_ac: [...climate, ...Object.keys(climateOptions)],
-  living_room_ac: climate,
+  living_room_ac: [...climate, 'temperature_up', 'temperature_down', 'fan_up', 'fan_down'],
   apple_tv: ['wake', 'sleep', 'play', 'pause'],
   speaker_s12: ['play', 'pause', 'set_volume', 'set_muted'],
   speaker_pro: ['wake', 'sleep'],
@@ -60,7 +60,7 @@ export function parseRequest(input: unknown, command: boolean): HabitatRequest |
     case 'set_volume':
       return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100 ? { device, action, value } : undefined;
     case 'set_temperature':
-      return typeof value === 'number' && Number.isInteger(value * 2) && value >= 10 && value <= 35 ? { device, action, value } : undefined;
+      return typeof value === 'number' && Number.isInteger(value * (device === 'living_room_ac' ? 1 : 2)) && value >= 10 && value <= 35 ? { device, action, value } : undefined;
     case 'set_mode':
       return typeof value === 'string' && modes.includes(value) ? { device, action, value } : undefined;
     case 'set_fan_mode':
