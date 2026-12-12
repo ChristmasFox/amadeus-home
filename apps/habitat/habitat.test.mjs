@@ -181,6 +181,7 @@ test('speaker proxy confirms pause and resume from the live entity despite stale
   assert.equal(app.state.get('media_player.fixture_speaker_pro').state, 'playing');
   const status = await app.post('status', { device: 'speaker_pro' }).then((r) => r.json());
   assert.equal(status.state.state, 'idle');
+  assert.equal(status.source, 'home_assistant');
 
   const playing = await app.command('speaker_pro', 'play', 'speaker-proxy-resume');
   assert.equal(playing.status, 'confirmed');
