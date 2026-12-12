@@ -22,20 +22,26 @@ jobs:
           version: 11.19.0
       - name: Focused bridge and patch tests
         run: pnpm test:9router-patches
-      - name: Apply all patches to upstream 0.5.116 package
+      - name: Apply all patches to upstream 0.6.1 package
         shell: bash
         run: |
           fixture="$(mktemp -d)"
-          npm pack 9router@0.5.116 --pack-destination "$fixture" >/dev/null
-          tar -xzf "$fixture/9router-0.5.116.tgz" -C "$fixture"
+          npm pack 9router@0.6.1 --pack-destination "$fixture" >/dev/null
+          tar -xzf "$fixture/9router-0.6.1.tgz" -C "$fixture"
           node infra/docker/casaos/9router/patch-selfhosted-tts-style.mjs --root "$fixture/package"
+          node infra/docker/casaos/9router/patch-fish-audio-opus.mjs --root "$fixture/package"
           node infra/docker/casaos/9router/patch-runtime-policy.mjs --root "$fixture/package" --policy infra/9router/runtime-policy.example.json --apply
           node infra/docker/casaos/9router/patch-image-upstream-diagnostics.mjs --root "$fixture/package" --apply
           node infra/docker/casaos/9router/patch-image-combo-safety.mjs --root "$fixture/package" --apply
           node infra/docker/casaos/9router/patch-combo-location-fallback.mjs --root "$fixture/package" --apply
           node infra/docker/casaos/9router/patch-stt-multipart-body.mjs --root "$fixture/package" --apply
+          node infra/docker/casaos/9router/patch-grok-strip-external-web-access.mjs --root "$fixture/package" --apply
           node --check "$fixture/package/app/.next-cli-build/server/app/api/v1/images/generations/route.js"
-          node --check "$fixture/package/app/.next-cli-build/server/chunks/8910.js"
+          node --check "$fixture/package/app/.next-cli-build/server/app/api/v1/audio/transcriptions/route.js"
+          node --check "$fixture/package/app/.next-cli-build/server/chunks/5308.js"
+          node --check "$fixture/package/app/.next-cli-build/server/chunks/8271.js"
+          node --check "$fixture/package/app/.next-cli-build/server/chunks/9528.js"
+          node --check "$fixture/package/app/.next-cli-build/server/chunks/5330.js"
       - name: Validate Gate-Local Compose shape
         shell: bash
         run: |

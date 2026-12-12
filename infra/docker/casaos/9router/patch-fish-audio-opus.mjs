@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 9Router 0.5.116 hardcodes Fish Audio TTS to format:"mp3" and drops
+// 9Router 0.6.1 hardcodes Fish Audio TTS to format:"mp3" and drops
 // responseFormat before calling generic FORMAT_HANDLERS. Patch the pinned
 // bundle so Fish Audio supports opus (64 kbps) / wav / mp3 / pcm end-to-end
 // and defaults the generic TTS route to opus. Fail closed on drift.
@@ -7,7 +7,7 @@ import { chmod, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const MARKER = 'amadeus-9router-fish-audio-opus-v1';
-const VERSION = '0.5.116';
+const VERSION = '0.6.1';
 const SIGNATURE = '"fish-audio":async function(';
 
 async function filesUnder(root) {
@@ -41,15 +41,15 @@ export function patchSource(source) {
 
   result = replaceOnce(
     result,
-    'async function Y(a,b,d,e){',
-    'async function Y(a,b,d,e,p){',
+    'async function ak(a,b,d,e,f){',
+    'async function ak(a,b,d,e,f,p){',
     'tts_via_config_signature_drift',
   );
 
   result = replaceOnce(
     result,
-    'return h({baseUrl:g.baseUrl,apiKey:i,text:b,modelId:m,voiceId:n})}',
-    'return h({baseUrl:g.baseUrl,apiKey:i,text:b,modelId:m,voiceId:n,responseFormat:p})}',
+    'return i({baseUrl:h.baseUrl,apiKey:k,text:b,modelId:n,voiceId:o})}',
+    'return i({baseUrl:h.baseUrl,apiKey:k,text:b,modelId:n,voiceId:o,responseFormat:p})}',
     'tts_via_config_call_drift',
   );
 
@@ -62,15 +62,15 @@ export function patchSource(source) {
 
   result = replaceOnce(
     result,
-    'async function _({provider:a,model:b,input:c,credentials:d,responseFormat:g="mp3",language:h,style:i}){',
-    'async function _({provider:a,model:b,input:c,credentials:d,responseFormat:g="opus",language:h,style:i}){',
+    'async function an({provider:a,model:b,input:c,credentials:d,responseFormat:g="mp3",language:h,style:i,options:j}){',
+    'async function an({provider:a,model:b,input:c,credentials:d,responseFormat:g="opus",language:h,style:i,options:j}){',
     'tts_dispatch_default_format_drift',
   );
 
   result = replaceOnce(
     result,
-    'let k=await Y(a,c.trim(),b,d);',
-    'let k=await Y(a,c.trim(),b,d,g);',
+    'let l=await ak(a,c.trim(),b,d,j);',
+    'let l=await ak(a,c.trim(),b,d,j,g);',
     'tts_dispatch_call_drift',
   );
 
@@ -86,7 +86,7 @@ async function main() {
   for (const path of await filesUnder(root)) {
     const source = await readFile(path, 'utf8');
     if (source.includes(MARKER)) { console.log(`9ROUTER_FISH_AUDIO_OPUS=already-patched:${path}`); return; }
-    if (source.includes(SIGNATURE) && source.includes('async function Y(a,b,d,e){')) candidates.push({ path, source });
+    if (source.includes(SIGNATURE) && source.includes('async function ak(a,b,d,e,f){')) candidates.push({ path, source });
   }
   if (candidates.length !== 1) throw new Error(`fish_audio_bundle_count:${candidates.length}`);
   const { path, source } = candidates[0];

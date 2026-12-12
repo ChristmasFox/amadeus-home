@@ -8,10 +8,10 @@ import {
   validatePolicy, verifyInstallation,
 } from './patch-runtime-policy.mjs';
 const policy = validatePolicy(JSON.parse(await readFile(new URL('../../../9router/runtime-policy.example.json', import.meta.url), 'utf8')));
-const base = 'let k=await (0,d.getProviderConnections)({provider:g,isActive:!0});' +
-  'async function m(a,b,c,e=null,i=null,k=null){let l,n,o;if(!a||"noauth"===a)return{shouldFallback:!1,cooldownMs:0};' +
-  'if(r?(l=!0,n=r-Date.now(),o=0):k&&k>Date.now()?(l=!0,n=3e4,o=0):{shouldFallback:l,cooldownMs:n,newBackoffLevel:o}=(0,f.hk)(b,c,q,(0,h.rs)(e)),!l)return{shouldFallback:!1,cooldownMs:0};' +
-  'j.warn("AUTH",`${v} locked ${u} for ${Math.round(n/1e3)}s [${b}]`),e&&b&&s&&console.error';
+const base = 'let h=await (0,e.getProviderConnections)({provider:d,isActive:!0}),q=p?h.filter(a=>a.authType===p):h;' +
+  'async function r(a,b,c,d=null,f=null,i=null){let k,l,m;if(!a||"noauth"===a)return{shouldFallback:!1,cooldownMs:0};' +
+  'if(q?(k=!0,l=q-Date.now(),m=0):i&&i>Date.now()?(k=!0,l=3e4,m=0):{shouldFallback:k,cooldownMs:l,newBackoffLevel:m}=(0,g.hk)(b,c,p,(0,j.rs)(d)),!k)return{shouldFallback:!1,cooldownMs:0};' +
+  'n.warn("AUTH",`${v} locked ${u} for ${Math.round(l/1e3)}s [${b}]`),d&&b&&s&&console.error';
 const patched = patchAccountSource(base, policy);
 assert.match(patched, new RegExp(MARKER));
 assert.match(patched, new RegExp(NO_LOCK_MARKER));
@@ -36,7 +36,7 @@ assert.throws(() => validatePolicy({...policy, packageVersion:'0.5.91'}), /inval
 
 
 const publicPolicy = validatePolicy({
-  packageVersion: '0.5.116',
+  packageVersion: '0.6.1',
   imageAccount: null,
   serverActions: { bodySizeLimit: '20mb' },
 });
@@ -69,14 +69,18 @@ if (root && root !== process.argv[0]) {
     89718:{getProviderConnections:async()=>accounts.filter(x=>x.isActive),updateProviderConnection:async()=>{updates++},mt:async()=>({fallbackStrategy:'fill-first'})},
     39326:{B:async()=>({})},
     12557:{Bl:(a)=>Boolean(a.locked),kJ:()=>null},
-    3662:{},40615:{rs:a=>a,IS:{}},45974:{d0:()=>new Map()},
+    3662:{},5002:{j:()=>[]},40615:{rs:a=>a,IS:{}},45974:{d0:()=>new Map(),CY:()=>false},
+    46970:{P:async()=>false},88531:{K:async()=>false},
     7803:{debug:noop,warn:noop,info:noop},
   };
   function requireId(id){if(!(id in stubs))throw Error(`unexpected_module_${id}`);return stubs[id];}
   requireId.d=(destination,fields)=>{for(const [key,get] of Object.entries(fields))Object.defineProperty(destination,key,{get});};
+  let moduleReady = Promise.resolve();
+  requireId.a=(_mod, body)=>{moduleReady = new Promise((resolve, reject) => body(deps => deps, err => err ? reject(err) : resolve()));};
   const moduleExports={}; providerModule({},moduleExports,requireId);
+  await moduleReady;
   const noLock=await moduleExports.vk('target',502,'amadeus_image_image_result_missing','codex','gpt-image-2.5');
-  assert.deepEqual(noLock,{shouldFallback:true,cooldownMs:0},'request-scoped image failure must not lock the account');
+  assert.deepEqual({ ...noLock }, { shouldFallback: true, cooldownMs: 0 }, 'request-scoped image failure must not lock the account');
   assert.equal(updates,0,'request-scoped image failure must not update provider state');
   const select=moduleExports.c1;
   assert.equal(typeof select,'function');

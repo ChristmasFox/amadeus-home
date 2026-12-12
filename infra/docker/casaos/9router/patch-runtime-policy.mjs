@@ -6,10 +6,10 @@ import { readFile, writeFile, readdir, chmod, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const MARKER = 'amadeus-image-account-policy-0.5.116';
-export const NO_LOCK_MARKER = 'amadeus-image-request-scoped-no-lock-0.5.116';
-const ACCOUNT_ANCHOR = 'let k=await (0,d.getProviderConnections)({provider:g,isActive:!0});';
-const MARK_ACCOUNT_ANCHOR = 'async function m(a,b,c,e=null,i=null,k=null){';
+export const MARKER = 'amadeus-image-account-policy-0.6.1';
+export const NO_LOCK_MARKER = 'amadeus-image-request-scoped-no-lock-0.6.1';
+const ACCOUNT_ANCHOR = 'let h=await (0,e.getProviderConnections)({provider:d,isActive:!0}),q=p?h.filter(a=>a.authType===p):h;';
+const MARK_ACCOUNT_ANCHOR = 'async function r(a,b,c,d=null,f=null,i=null){';
 const CONFIG_ANCHOR = 'const nextConfig = ';
 const CONFIG_END = '\n\nprocess.env.__NEXT_PRIVATE_STANDALONE_CONFIG';
 
@@ -18,7 +18,7 @@ function one(source, anchor, name) {
 }
 
 export function validatePolicy(policy) {
-  if (!policy || policy.packageVersion !== '0.5.116' ||
+  if (!policy || policy.packageVersion !== '0.6.1' ||
       !(policy.imageAccount === null || (
         policy.imageAccount?.provider === 'codex' &&
         JSON.stringify(policy.imageAccount?.models) === JSON.stringify(['gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.5']) &&
@@ -39,17 +39,17 @@ export function patchAccountSource(source, policy) {
   // Run before preferredConnectionId, rotation, model locks and retry exclusion.
   // With zero allowed active accounts, fail closed; Combo may still use its
   // different next model, never a different account for this model.
-  const condition = policy.imageAccount ? JSON.stringify(policy.imageAccount.provider) + '===g&&' +
+  const condition = policy.imageAccount ? JSON.stringify(policy.imageAccount.provider) + '===d&&' +
     JSON.stringify(policy.imageAccount.models) + '.includes(c)' : null;
   const email = policy.imageAccount ? JSON.stringify(policy.imageAccount.email.toLowerCase()) : null;
   let output = source;
   if (policy.imageAccount && !output.includes(MARKER)) {
     output = output.replace(ACCOUNT_ANCHOR, ACCOUNT_ANCHOR +
-      `/* ${MARKER} */if(${condition})k=k.filter(a=>String(a.email||"").trim().toLowerCase()===${email});`);
+      `/* ${MARKER} */if(${condition})q=q.filter(a=>String(a.email||"").trim().toLowerCase()===${email});`);
   }
   if (!output.includes(NO_LOCK_MARKER)) {
     one(output, MARK_ACCOUNT_ANCHOR, 'account_failure_handler');
-    const noLock = `/* ${NO_LOCK_MARKER} */const amadeusImageRequestScopedFailure="codex"===(0,h.rs)(e)&&typeof i==="string"&&/^gpt-image-/u.test(i)&&typeof c==="string"&&/amadeus_image_(?:image_result_missing|sse_incomplete|transport_interrupted|upstream_failed)/u.test(c);if(amadeusImageRequestScopedFailure)return{shouldFallback:!0,cooldownMs:0};`;
+    const noLock = `/* ${NO_LOCK_MARKER} */const amadeusImageRequestScopedFailure="codex"===(0,j.rs)(d)&&typeof f==="string"&&/^gpt-image-/u.test(f)&&typeof c==="string"&&/amadeus_image_(?:image_result_missing|sse_incomplete|transport_interrupted|upstream_failed)/u.test(c);if(amadeusImageRequestScopedFailure)return{shouldFallback:!0,cooldownMs:0};`;
     output = output.replace(MARK_ACCOUNT_ANCHOR, `${MARK_ACCOUNT_ANCHOR}${noLock}`);
   }
   return output;

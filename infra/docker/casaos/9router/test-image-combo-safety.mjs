@@ -8,15 +8,15 @@ assert.equal(isImageSafetyFailure(502, 'amadeus_image_safety_refusal'), true);
 assert.equal(isImageSafetyFailure(502, 'upstream unavailable'), false);
 assert.equal(isImageSafetyFailure(400, 'invalid prompt'), false);
 
-// Same anchors, argument names and statement order as the 0.5.116 Combo function (reduced to what the patch touches).
+// Same anchors, argument names and statement order as the 0.6.1 Combo function (reduced to what the patch touches).
 const source = [
-  'async function G({body:a,models:b,handleSingleModel:c,log:h,comboName:i,comboStrategy:j,comboStickyLimit:k=1,autoSwitch:l=!0,sessionId:m=null,smartPolicy:n="smart",sessionSticky:o=!0,confidenceThreshold:p=.8,resolveSmartChoice:q=null}){',
-  'let r=b;let u=null,y=null,z=null,A=null;for(let b=0;b<r.length;b++){let e=r[b];h.info("COMBO",`Trying model ${b+1}/${r.length}: ${e}`);try{let f=await c(a,e);if(f.ok){let a=null;try{a=await w(f,h)}catch(a){return new Response("empty")}if(!a){if(b!==r.length-1&&(f.headers?.get?.("content-type")||"").includes("application/json"))try{let a=await f.clone().json();if(function(a){return !1}(a)){',
-  'h.warn("COMBO",`Model ${e} returned HTTP 200 with zero usable content, falling back to next model`),"smart"===j&&m&&e===s&&(0,v.F5)(i,m),u="Zero usable content",z=200;continue}}catch{}return h.info("COMBO",`Model ${e} succeeded`),f}if("content"===a.outcome)return h.info("COMBO",`Model ${e} succeeded${a.timedOut?" (peek deadline; committed)":""}`),a.response}',
-  '"smart"===j&&m&&e===s&&(0,v.F5)(i,m);let k=f.statusText||"",l=null;try{let a=await f.clone().json();k=a?.error?.message||a?.error||a?.message||k,l=a?.retryAfter||null}catch{}if(l&&(!y||new Date(l)<new Date(y))&&(y=l),"string"!=typeof k)try{k=JSON.stringify(k)}catch{k=String(k)}',
-  'let{provider:n}=(0,g.Xh)(e),{shouldFallback:o,cooldownMs:p,requestScoped:q}=(0,d.hk)(f.status,k,0,n);if(!o&&!q)return h.warn("COMBO",`Model ${e} failed (no fallback)`,{status:f.status}),f;if(q){h.warn("COMBO",`Model ${e} rejected the request (${f.status}), trying next`,{status:f.status}),u=k||String(f.status),z||(z=f.status),A||(A=f);continue}',
-  'p&&p>0&&p<=5e3&&await new Promise(a=>setTimeout(a,p)),u=k||String(f.status),z||(z=f.status),h.warn("COMBO",`Model ${e} failed, trying next`,{status:f.status})',
-  '}catch(a){"smart"===j&&m&&e===s&&(0,v.F5)(i,m),u=a.message||String(a),z||(z=500),h.warn("COMBO",`Model ${e} threw error, trying next`,{error:u})}}if(A)return A;let C=u&&u.toLowerCase().includes("no credentials")?503:z||503,E=u||"All combo models unavailable";return new Response(JSON.stringify({error:{message:E}}),{status:C})}',
+  'async function H({body:a,models:b,handleSingleModel:c,log:i,comboName:j,comboStrategy:k,comboStickyLimit:l=1,autoSwitch:m=!0,sessionId:n=null,smartPolicy:o="smart",sessionSticky:p=!0,confidenceThreshold:q=.8,resolveSmartChoice:r=null}){',
+  'let s=b,t=null;let v=null,z=null,A=null,B=null;for(let b=0;b<s.length;b++){let f=s[b];i.info("COMBO",`Trying model ${b+1}/${s.length}: ${f}`);try{let g=await c(a,f);if(g.ok){let a=null;try{a=await x(g,i)}catch(a){return new Response("empty")}if(!a){if(b!==s.length-1&&(g.headers?.get?.("content-type")||"").includes("application/json"))try{let a=await g.clone().json();if(function(a){return !1}(a)){',
+  'i.warn("COMBO",`Model ${f} returned HTTP 200 with zero usable content, falling back to next model`),"smart"===k&&n&&f===t&&(0,w.F5)(j,n),v="Zero usable content",A=200;continue}}catch{}return i.info("COMBO",`Model ${f} succeeded`),g}if("content"===a.outcome)return i.info("COMBO",`Model ${f} succeeded${a.timedOut?" (peek deadline; committed)":""}`),a.response}',
+  '"smart"===k&&n&&f===t&&(0,w.F5)(j,n);let l=g.statusText||"",m=null;try{let a=await g.clone().json();l=a?.error?.message||a?.error||a?.message||l,m=a?.retryAfter||null}catch{}if(m&&(!z||new Date(m)<new Date(z))&&(z=m),"string"!=typeof l)try{l=JSON.stringify(l)}catch{l=String(l)}',
+  'let{provider:o}=(0,h.Xh)(f),p="claude"===o?(0,e.h_)(g.status,l,g.headers):null,{shouldFallback:q,cooldownMs:r,requestScoped:y}=p?{shouldFallback:!p.requestScoped,cooldownMs:p.cooldownMs||0,requestScoped:!0===p.requestScoped}:(0,d.hk)(g.status,l,0,o);if(!q&&!y)return i.warn("COMBO",`Model ${f} failed (no fallback)`,{status:g.status}),g;if(y){i.warn("COMBO",`Model ${f} rejected the request (${g.status}), trying next`,{status:g.status}),v=l||String(g.status),A||(A=g.status),B||(B=g);continue}',
+  'r&&r>0&&r<=5e3&&await new Promise(a=>setTimeout(a,r)),v=l||String(g.status),A||(A=g.status),i.warn("COMBO",`Model ${f} failed, trying next`,{status:g.status})',
+  '}catch(a){"smart"===k&&n&&f===t&&(0,w.F5)(j,n),v=a.message||String(a),A||(A=500),i.warn("COMBO",`Model ${f} threw error, trying next`,{error:v})}}if(B)return B;let D=v&&v.toLowerCase().includes("no credentials")?503:A||503,F=v||"All combo models unavailable";return new Response(JSON.stringify({error:{message:F}}),{status:D})}',
 ].join('');
 
 const patched = patchImageComboSource(source);
@@ -32,19 +32,20 @@ assert.match(patched, /x-amadeus-image-error-code/);
 assert.match(patched, /upstreamErrorType/);
 assert.match(patched, /upstreamErrorReason/);
 assert.doesNotMatch(patched, /not\s\+entitled|plus\/pro/iu);
-assert.ok(patched.indexOf('if(amadeusSafetyRefusal)') < patched.indexOf('let{provider:n}=(0,g.Xh)(e)'));
-assert.match(patched, /if\(amadeusSafetyRefusal\).*?return f;/u);
-assert.doesNotMatch(patched, /h\.warn\("COMBO"[^\n]*(?:message|body):k/u);
-assert.match(patched, /a=amadeusImageCombo\?null:await w\(f,h\)/u);
+assert.ok(patched.indexOf('if(amadeusSafetyRefusal)') < patched.indexOf('let{provider:o}=(0,h.Xh)(f)'));
+assert.match(patched, /if\(amadeusSafetyRefusal\).*?return g;/u);
+assert.doesNotMatch(patched, /i\.warn\("COMBO"[^\n]*(?:message|body):l/u);
+assert.match(patched, /a=amadeusImageCombo\?null:await x\(g,i\)/u);
 assert.equal(patchImageComboSource(patched), patched);
 
-const comboFactory = new Function('d', 'g', 'w', `${patched};return G;`);
+const comboFactory = new Function('d', 'e', 'h', 'x', `${patched};return H;`);
 const makeCombo = (responseFor, fallbackDecision) => {
   let requests = 0;
   let fallbackChecks = 0;
   const logs = [];
   const combo = comboFactory(
     { hk(status, message) { fallbackChecks++; return fallbackDecision(status, message); } },
+    { h_: () => null },
     { Xh: model => ({ provider: String(model).split('/')[0] }) },
     async () => null,
   );
@@ -79,7 +80,7 @@ assert.equal(success.status, 200);
 assert.equal(ordinaryFailure.requests, 2, 'non-safety fallback should keep working');
 assert.equal(success.headers.get('x-amadeus-image-model'), 'p/two');
 
-// A safety refusal also stops the chain when upstream policy would call it request-scoped (the new 0.5.116 path).
+// A safety refusal also stops the chain when upstream policy would call it request-scoped (the 0.6.1 path).
 const scoped = makeCombo(() => new Response(JSON.stringify({ error: { message: 'moderation blocked' } }), { status: 400 }), () => ({ shouldFallback: false, requestScoped: true }));
 const scopedOut = await scoped.combo({ body: { prompt: 'fixture' }, models: ['p/one', 'p/two'], handleSingleModel: scoped.handle,
   log: { info() {}, warn(...args) { scoped.logs.push(args); } }, comboName: 'amadeus-image', autoSwitch: false });
@@ -87,9 +88,9 @@ assert.equal(scopedOut.status, 400);
 assert.equal(scoped.requests, 1);
 // The empty-stream peek is skipped for the image combo, so an image response is never read as an empty chat stream.
 const peeked = [];
-const imageCombo = comboFactory({ hk: () => ({ shouldFallback: true, cooldownMs: 0 }) }, { Xh: () => ({ provider: 'p' }) }, async () => { peeked.push(1); return { outcome: 'empty', response: new Response('') }; });
+const imageCombo = comboFactory({ hk: () => ({ shouldFallback: true, cooldownMs: 0 }) }, { h_: () => null }, { Xh: () => ({ provider: 'p' }) }, async () => { peeked.push(1); return { outcome: 'empty', response: new Response('') }; });
 const imageOut = await imageCombo({ body: { prompt: 'fixture' }, models: ['p/one', 'p/two'], handleSingleModel: async () => new Response('event: done\ndata: {}\n\n', { headers: { 'content-type': 'text/event-stream' } }),
   log: { info() {}, warn() {} }, comboName: 'amadeus-image', autoSwitch: false });
 assert.equal(imageOut.status, 200);
 assert.deepEqual(peeked, []);
-console.log('IMAGE_COMBO_SAFETY_PATCH_0_5_116=passed');
+console.log('IMAGE_COMBO_SAFETY_PATCH_0_6_1=passed');

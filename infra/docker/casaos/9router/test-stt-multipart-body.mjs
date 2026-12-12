@@ -2,16 +2,16 @@
 import assert from 'node:assert/strict';
 import { MARKER, patchSttMultipartSource } from './patch-stt-multipart-body.mjs';
 
-const R_ORIGINAL = 'async function R(a,b,c,d,e){let f=new FormData;for(let a of(f.append("file",b,b.name||"audio.wav"),f.append("model",c),["language","prompt","response_format","temperature"])){let b=e.get(a);null!=b&&""!==b&&f.append(a,b)}let g=await fetch(a.baseUrl,{method:"POST",headers:H(a,d),body:f});if(!g.ok)return J(g);let h=g.headers.get("content-type")||"application/json";return{success:!0,response:new Response(await g.text(),{status:200,headers:{"Content-Type":h}})}}function S(a){return a}';
+const R_ORIGINAL = 'async function w(a,b,c,d,e){let f=new z;for(let a of(f.append("file",b,b.name||"audio.wav"),f.append("model",c),["language","prompt","response_format","temperature"])){let b=e.get(a);null!=b&&""!==b&&f.append(a,b)}let g=await fetch(a.baseUrl,{method:"POST",headers:l(a,d),body:f});if(!g.ok)return n(g);let h=g.headers.get("content-type")||"application/json";return{success:!0,response:new Response(await g.text(),{status:200,headers:{"Content-Type":h}})}}function S(a){return a}';
 const patched = patchSttMultipartSource(R_ORIGINAL);
 assert.match(patched, new RegExp(MARKER));
-assert.doesNotMatch(patched, /new FormData/u);
+assert.doesNotMatch(patched, /new z/u);
 assert.equal(patchSttMultipartSource(patched), patched);
-assert.throws(() => patchSttMultipartSource('async function R(){}'), /stt_multipart_anchor_drift/u);
+assert.throws(() => patchSttMultipartSource('async function w(){}'), /stt_multipart_anchor_drift/u);
 
 // Run the patched function: the request must carry real multipart bytes that a standard parser reads back.
 let sent;
-const run = new Function('H', 'J', 'fetch', `${patched};return R;`)(
+const run = new Function('l', 'n', 'fetch', `${patched};return w;`)(
   (provider, key) => ({ Authorization: `Bearer ${key}` }),
   async () => ({ success: false }),
   async (url, options) => { sent = { url, options }; return new Response('{"text":"ok"}', { headers: { 'content-type': 'application/json' } }); },
@@ -34,4 +34,4 @@ const uploaded = parsed.get('file');
 assert.equal(uploaded.type, 'audio/wav');
 assert.equal(uploaded.name, 'voice _1_.wav', 'quotes in the file name cannot break the header');
 assert.deepEqual(new Uint8Array(await uploaded.arrayBuffer()), audio);
-console.log('STT_MULTIPART_PATCH_0_5_116=passed');
+console.log('STT_MULTIPART_PATCH_0_6_1=passed');

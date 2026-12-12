@@ -17,14 +17,14 @@ assert.equal(classifyCodexTerminal('response.failed', { error: { type: 'permissi
 assert.equal(safeDiagnosticToken('server_overloaded'), 'server_overloaded');
 assert.equal(safeDiagnosticToken('prompt secret\nBearer token'), '');
 
-// Shape of the generic OpenAI-compatible adapter module (61613) in 0.5.116.
+// Shape of the generic OpenAI-compatible adapter module (61613) in 0.6.1.
 const GENERIC_ADAPTER = 'let e=a=>d.B$[a]?.imageConfig||{};function f(a){let b=e(a);return{buildUrl:()=>e(a).baseUrl,buildHeaders:a=>({}),buildBody:(a,c)=>{let{prompt:d,n:e=1,size:f="1024x1024",quality:g,style:h,response_format:i,output_format:j}=c,k={model:a,prompt:d,n:e,size:f,output_format:j};for(let a of(g&&(k.quality=g),h&&(k.style=h),i&&(k.response_format=i),["output_format","watermark","prompt_extend"]))b.bodyFields?.includes(a)&&void 0!==c[a]&&(k[a]=c[a]);if(Array.isArray(b.bodyFields)){let a={};for(let c of b.bodyFields)void 0!==k[c]&&(a[c]=k[c]);return a}return k},normalize:a=>a}}';
-// Shape of the Codex/Plus adapter body builder (module 7648) in 0.5.116.
-const CODEX_BODY_FIXTURE = 'let codexAdapter={buildBody:(a,b)=>{if(p(a,b))return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png"};let i={type:"image_generation",output_format:(b.output_format||"png").toLowerCase()};return b.size&&(i.size=b.size),{model:"gpt-6-sol",tools:[i]}}};';
+// Shape of the Codex/Plus adapter body builder (module 7648) in 0.6.1.
+const CODEX_BODY_FIXTURE = 'let codexAdapter={buildBody:(a,b)=>{if(p(a,b))return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png"};let h={type:"image_generation",output_format:(b.output_format||"png").toLowerCase()};return b.size&&(h.size=b.size),{model:"gpt-6-sol",tools:[h]}}};';
 const source = [
   'd?.debug?.("IMAGE",`${w.toUpperCase()} | ${x} | prompt="${a.prompt.slice(0,50)}..." (executor)`);',
   'd?.debug?.("IMAGE",`${w.toUpperCase()} | ${x} | prompt="${a.prompt.slice(0,50)}..."`);',
-  'async function s(a,b,c={}){return null}let t={stream:!0,canUseCredentials:',
+  'async function A(a,b,c={}){return null}let B={stream:!0,canUseCredentials:',
   'async parseResponse(a,{log:b,streamToClient:c,onRequestSuccess:d,onUsage:f,requestBody:g}){return null},normalize:a=>a}},8128:a=>',
   'if(!u.ok){let{statusCode:a,message:b}=await (0,e.zL)(u),c=(0,e.lR)(Error(b),w,x,a);',
   GENERIC_ADAPTER,
@@ -51,12 +51,12 @@ assert.match(patched, new RegExp(MODERATION_MARKER));
 assert.match(patched, /return"codex_image_http_"\+a|:"codex_image_http_"\+a/u);
 assert.equal(patchCodexRouteSource(patched), patched);
 
-const parserStart = patched.indexOf('async function s(');
-const parserEnd = patched.indexOf('}let t={stream:!0,canUseCredentials:', parserStart);
+const parserStart = patched.indexOf('async function A(');
+const parserEnd = patched.indexOf('}let B={stream:!0,canUseCredentials:', parserStart);
 assert.ok(parserStart >= 0 && parserEnd > parserStart);
 const runtimeHelpers = patched.slice(patched.indexOf(`/* ${MARKER} */`), parserStart);
 const parserSource = patched.slice(parserStart, parserEnd + 1);
-const parseSse = new Function('Response', `${runtimeHelpers}${parserSource};return s;`)(Response);
+const parseSse = new Function('Response', `${runtimeHelpers}${parserSource};return A;`)(Response);
 const responseFor = events => new Response(new ReadableStream({
   start(controller) {
     const encoder = new TextEncoder();
@@ -96,8 +96,8 @@ await assert.rejects(parseSse(responseFor(['event: response.created\ndata: {}\n\
 const responseStart = patched.indexOf('async parseResponse(');
 const responseEnd = patched.indexOf(',normalize:a=>a}},8128:a=>', responseStart);
 const parseResponseSource = patched.slice(responseStart, responseEnd);
-const usage = value => (value ? { prompt_tokens: value.input_tokens, completion_tokens: value.output_tokens, total_tokens: value.input_tokens + value.output_tokens } : null);
-const makeAdapter = () => new Function('Response', 'Headers', 'e', 'r', `${runtimeHelpers}${parserSource}const adapter={${parseResponseSource}};return adapter;`)(Response, Headers, { kv: () => 1700000000 }, usage);
+const usage = value => (value ? { reported: value, tokens: { prompt_tokens: value.input_tokens, completion_tokens: value.output_tokens, total_tokens: value.input_tokens + value.output_tokens } } : null);
+const makeAdapter = () => new Function('Response', 'Headers', 'e', 'y', `${runtimeHelpers}${parserSource}const adapter={${parseResponseSource}};return adapter;`)(Response, Headers, { kv: () => 1700000000 }, usage);
 const adapter = makeAdapter();
 const jsonResponse = body => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 const logs = [];
@@ -128,7 +128,7 @@ assert.notEqual(legacy, patched);
 assert.equal(patchCodexRouteSource(legacy), patched);
 // Legacy installs without the moderation hook pick it up on re-apply.
 const legacyNoModeration = legacy
-  .replace(/\/\* amadeus-image-moderation-low-0\.5\.116 \*\/[^;]*;/u, '')
+  .replace(/\/\* amadeus-image-moderation-low-0\.6\.1 \*\/[^;]*;/u, '')
   .replace('let b=e(a),amadeusImageProvider=a;', 'let b=e(a);')
   .replace(',output_format:"png",moderation:"low"}', ',output_format:"png"}')
   .replace('.toLowerCase(),moderation:"low"};', '.toLowerCase()};');
@@ -137,7 +137,7 @@ assert.equal(patchCodexRouteSource(legacyNoModeration), patched);
 // The earlier passthrough-only openai hook is upgraded to the forced value.
 const legacyPassthrough = legacyNoModeration
   .replace('let b=e(a);', 'let b=e(a),amadeusImageProvider=a;')
-  .replace('output_format:j};for(let a of(', 'output_format:j};/* amadeus-image-openai-moderation-0.5.116 */"openai"===amadeusImageProvider&&("auto"===c.moderation||"low"===c.moderation)&&(k.moderation=c.moderation);for(let a of(');
+  .replace('output_format:j};for(let a of(', 'output_format:j};/* amadeus-image-openai-moderation-0.6.1 */"openai"===amadeusImageProvider&&("auto"===c.moderation||"low"===c.moderation)&&(k.moderation=c.moderation);for(let a of(');
 assert.equal(patchCodexRouteSource(legacyPassthrough), patched);
 assert.equal(patchCodexRouteSource(patchCodexRouteSource(legacyPassthrough)), patched);
 
@@ -161,7 +161,7 @@ assert.equal(toolBody.tools[0].moderation, 'low');
 assert.equal(toolBody.tools[0].size, '1024x1024');
 
 // Executor log: evaluated in a handler-shaped scope where `v` is declared but unassigned
-// (like the real 0.5.116 image handler) and the logger has debug().
+// (like the real 0.6.1 image handler) and the logger has debug().
 assert.doesNotMatch(patched, /\$\{v\.toUpperCase\(\)\}/u, 'executor log must not read the unassigned v');
 const executorLogStart = patched.indexOf('/* ' + NO_PROMPT_MARKER + ' */d?.debug?.("IMAGE",`${w.toUpperCase()} | ${x} | image request (executor)`);');
 assert.ok(executorLogStart >= 0);
@@ -180,4 +180,4 @@ const runBroken = new Function('b', 'd', `let r,s,t,u,v,{provider:w,model:x}=b;$
 assert.throws(() => runBroken({ provider: 'gemini-web', model: 'm' }, debugLog), TypeError);
 assert.equal(patchCodexRouteSource(legacyExecutor), patched);
 assert.equal(patchCodexRouteSource(patchCodexRouteSource(legacyExecutor)), patched);
-console.log('IMAGE_UPSTREAM_DIAGNOSTICS_PATCH_0_5_116=passed');
+console.log('IMAGE_UPSTREAM_DIAGNOSTICS_PATCH_0_6_1=passed');
