@@ -408,3 +408,35 @@ test('concurrent media_completion and queued WhatsApp plan do not hijack an acti
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('WhatsApp /reset status notice reacts with ✅ once and sends no text message', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amadeus-reset-react-'));
+  try {
+    const api = {
+      rootDir: new URL('../', import.meta.url).pathname,
+      config: { plugins: { entries: { amadeus: { config: { mediaAdapterBaseUrl: 'http://media.invalid', identityDatabasePath: join(root, 'id.sqlite'), ownerTargetFile: join(root, 'owner') } } } } },
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+      on() {},
+    } as never;
+    registerVoiceReplyPrompt(api);
+    const boundary = (globalThis as Record<string, unknown>)[DELIVERY_BOUNDARY_GLOBAL] as { createWhatsAppPlan(port: WhatsAppDeliveryPort): any };
+    const sends: string[] = [];
+    const reactions: string[] = [];
+    const sessionKey = 'agent:main:whatsapp:group:120363412330136379@g.us:thread:whatsapp-account-secondary';
+    const plan = boundary.createWhatsAppPlan({
+      accountId: 'secondary', conversationId: '120363412330136379@g.us', messageId: 'msg-reset', sessionKey, inboundVoice: false,
+      start() {}, stop() {},
+      sendText: async (text: string) => { sends.push(text); return { messageId: 'unexpected' }; },
+      sendVoice: async () => ({}), sendImage: async () => ({}), sendDocument: async () => ({}),
+      sendReaction: async (emoji: string) => { reactions.push(emoji); },
+    });
+    const notice = { text: '✅ Session reset.', isStatusNotice: true };
+    assert.equal(await plan.delivery.preparePayload(notice, { kind: 'final' }), null);
+    assert.deepEqual(await plan.delivery.deliver(notice, { kind: 'final' }), { visibleReplySent: true });
+    assert.equal(plan.finalize({ observedReplyDelivery: false }), true);
+    assert.deepEqual(sends, []);
+    assert.deepEqual(reactions, ['✅']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

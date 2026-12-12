@@ -120,6 +120,12 @@ function sharedCompletionPorts(): Map<string, CompletionPort> {
   return created;
 }
 
+function isResetStatusNotice(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  const row = payload as { isStatusNotice?: unknown; text?: unknown };
+  return row.isStatusNotice === true && typeof row.text === 'string' && /^✅\s*(?:Session reset|New session started|ACP session reset)\b/u.test(row.text.trim());
+}
+
 export function registerDeliveryBoundary(api: OpenClawPluginApi, options: DeliveryBoundaryOptions = {}) {
   const speech = createDeliverySpeech(api);
   const captionEnricher = options.captionEnricher ?? createImageCaptionEnricher(api);
@@ -332,10 +338,21 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     version: 2 as const,
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
+      let resetReacted = false;
+      const ackResetByReaction = async (): Promise<void> => {
+        visible = true;
+        if (resetReacted) return;
+        resetReacted = true;
+        try { await port.sendReaction?.('✅'); } catch { /* reaction failure never turns a reset into a text error */ }
+      };
       let runId = `whatsapp:${port.accountId}:${port.conversationId}:${port.messageId}`;
       deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
       const prepare = async (payload: unknown, info: { kind: string }) => {
         if (info.kind !== 'final') return null;
+        if (isResetStatusNotice(payload)) {
+          await ackResetByReaction();
+          return null;
+        }
         if (isWhatsAppDirectFallbackNotice('whatsapp', port.sessionKey, payload)) {
           api.logger.info('amadeus whatsapp dm model fallback notice suppressed');
           return null;
@@ -396,6 +413,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           preparePayload: prepare,
           deliver: async (payload: unknown, info: { kind: string }) => {
             if (info.kind !== 'final') return { visibleReplySent: false };
+            if (isResetStatusNotice(payload)) {
+              await ackResetByReaction();
+              return { visibleReplySent: true };
+            }
             // OpenClaw 2026.9.4 has a final delivery callback path that may
             // bypass preparePayload. Re-run the exact same typed preparation
             // here rather than letting raw model text reach a native sender.
