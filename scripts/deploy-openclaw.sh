@@ -1398,11 +1398,12 @@ owner_phone = str(owner_targets[0]).split(':', 1)[1]
 if sender_policies.get('e164:' + owner_phone, {}).get('allow') != ['*']:
     raise SystemExit('WhatsApp owner sender policy does not retain the full tool profile')
 whatsapp = config.get('channels', {}).get('whatsapp', {})
-if whatsapp.get('dmPolicy') != 'open' or whatsapp.get('allowFrom') != ['*']:
-    raise SystemExit('WhatsApp DM policy is not open for all senders')
+expected_wa_allow = [owner_phone, '*']
+if whatsapp.get('dmPolicy') != 'open' or whatsapp.get('allowFrom') != expected_wa_allow:
+    raise SystemExit('WhatsApp DM policy must stay open and include the owner phone for group command bypass')
 for account_id, account in whatsapp.get('accounts', {}).items():
-    if isinstance(account, dict) and (account.get('dmPolicy') != 'open' or account.get('allowFrom') != ['*']):
-        raise SystemExit('WhatsApp account DM policy is not open for all senders')
+    if isinstance(account, dict) and (account.get('dmPolicy') != 'open' or account.get('allowFrom') != expected_wa_allow):
+        raise SystemExit('WhatsApp account DM policy must stay open and include the owner phone for group command bypass')
 if config.get('agents', {}).get('defaults', {}).get('mediaModels', {}).get('image', {}).get('primary') != 'openai/amadeus-image':
     raise SystemExit('OpenClaw must use the logical amadeus-image capability')
 expected_group_tools = ['web_search', 'web_fetch', 'image_generate', 'pubg_resolve_players', 'pubg_search_matches', 'pubg_query_stats', 'pubg_compare_stats', 'pubg_get_match', 'pubg_get_review_facts', 'pubg_get_period_review', 'pubg_query_team_damage', 'pubg_prefetch_telemetry', 'pubg_telemetry_sync_report', 'amadeus_macos_host_status', 'amadeus_macos_host_processes', 'steam_link_account', 'steam_unlink', 'steam_set_broadcast', 'steam_get_profile', 'steam_get_playtime', 'steam_get_recent_games', 'steam_get_achievements', 'steam_get_owned_games', 'steam_get_account_info', 'steam_game_info', 'steam_get_game_stats', 'steam_library_overlap', 'steam_friends_status', 'steam_group_settings', 'identity_resolve', 'identity_add_alias', 'amadeus_remember', 'view_image', 'amadeus_image_upscale', 'amadeus_web_image', 'memory_search', 'memory_get', 'luckin_auth_status', 'luckin_search_shops', 'luckin_search_products', 'luckin_product_detail', 'luckin_switch_product', 'luckin_draft_order', 'luckin_confirm_order', 'luckin_order_status', 'luckin_cancel_order']

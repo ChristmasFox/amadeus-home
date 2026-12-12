@@ -4,21 +4,21 @@ import { readdir, readFile, writeFile, rename, stat, chmod } from 'node:fs/promi
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const MARKER = 'amadeus-okabe-native-mention-v1';
-const ANCHOR = '\tnoteGroupMember(params.groupMemberNames, params.groupHistoryKey, sender.e164 ?? void 0, sender.name ?? void 0);';
+export const MARKER = 'amadeus-okabe-native-mention-v2';
+const ANCHOR = '\tconst shouldBypassMention = owner && hasControlCommand(commandBody, params.cfg);';
 export const HELPER = `// ${MARKER}
-function amadeusOkabeNativeMentionAllowed(accountId, self, mentions, overlap) {
-  return accountId !== "okabe" || (Array.isArray(mentions) && mentions.some((mention) => overlap(self, mention)));
+function amadeusOkabeNativeMentionAllowed(accountId, self, mentions, overlap, shouldBypassMention = false) {
+  return accountId !== "okabe" || shouldBypassMention || (Array.isArray(mentions) && mentions.some((mention) => overlap(self, mention)));
 }
 `;
 export function patch(source) {
   if (source.includes(MARKER)) {
-    if (!source.includes('amadeusOkabeNativeMentionAllowed(admission.accountId, self, getMentionIdentities(params.msg, params.authDir), identitiesOverlap)')) throw new Error('incomplete Okabe mention patch');
+    if (!source.includes('amadeusOkabeNativeMentionAllowed(admission.accountId, self, getMentionIdentities(params.msg, params.authDir), identitiesOverlap, shouldBypassMention)')) throw new Error('incomplete Okabe mention patch');
     return source;
   }
   if (source.split(ANCHOR).length !== 2 || source.split('async function applyGroupGating(params) {').length !== 2) throw new Error('pinned WhatsApp group gating anchor mismatch');
-  const insertion = `\tif (!amadeusOkabeNativeMentionAllowed(admission.accountId, self, getMentionIdentities(params.msg, params.authDir), identitiesOverlap)) {\n\t\treturn skipGroupMessageAndStoreHistory(params, "Okabe: no native WhatsApp mention");\n\t}\n`;
-  return source.replace('async function applyGroupGating(params) {', `${HELPER}async function applyGroupGating(params) {`).replace(ANCHOR, insertion + ANCHOR);
+  const insertion = `${ANCHOR}\n\tif (!amadeusOkabeNativeMentionAllowed(admission.accountId, self, getMentionIdentities(params.msg, params.authDir), identitiesOverlap, shouldBypassMention)) {\n\t\treturn skipGroupMessageAndStoreHistory(params, "Okabe: no native WhatsApp mention");\n\t}`;
+  return source.replace('async function applyGroupGating(params) {', `${HELPER}async function applyGroupGating(params) {`).replace(ANCHOR, insertion);
 }
 async function locate(root, matches = []) {
   for (const entry of await readdir(root, { withFileTypes: true })) {

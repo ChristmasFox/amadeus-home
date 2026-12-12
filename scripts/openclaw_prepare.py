@@ -534,9 +534,13 @@ def configure_okabe(original: dict) -> dict:
     accounts = whatsapp.setdefault('accounts', {})
     if not isinstance(accounts, dict):
         raise ValueError('WhatsApp accounts must be an object')
-    account = {'enabled': True, 'dmPolicy': 'open', 'allowFrom': ['*'], 'groupPolicy': 'open',
+    owners = config.get('commands', {}).get('ownerAllowFrom', [])
+    owner_whatsapp = [str(v).split(':', 1)[1] for v in owners if isinstance(v, str) and v.startswith('whatsapp:+')]
+    allow_from = [owner_whatsapp[0], '*'] if len(owner_whatsapp) == 1 else ['*']
+    account = {'enabled': True, 'dmPolicy': 'open', 'allowFrom': allow_from, 'groupPolicy': 'open',
                'groups': {'*': {'requireMention': True, 'tools': {'allow': OKABE_TOOLS}}}, 'pluginHooks': {'messageReceived': True}, 'configWrites': False}
-    if 'okabe' in accounts and accounts['okabe'] != account:
+    legacy_account = {**account, 'allowFrom': ['*']}
+    if 'okabe' in accounts and accounts['okabe'] not in (account, legacy_account):
         raise ValueError('existing Okabe account differs; refusing to overwrite')
     accounts['okabe'] = account
     return config
@@ -682,8 +686,9 @@ def main() -> None:
 
     whatsapp = config.setdefault("channels", {}).setdefault("whatsapp", {})
     phone = owner_phone(owner_target_value)
+    whatsapp_allow_from = [phone, "*"]
     whatsapp["dmPolicy"] = "open"
-    whatsapp["allowFrom"] = ["*"]
+    whatsapp["allowFrom"] = list(whatsapp_allow_from)
     whatsapp["configWrites"] = False
     accounts = whatsapp.get("accounts")
     if isinstance(accounts, dict):
@@ -693,7 +698,7 @@ def main() -> None:
                 continue
             if isinstance(account, dict):
                 account["dmPolicy"] = "open"
-                account["allowFrom"] = ["*"]
+                account["allowFrom"] = list(whatsapp_allow_from)
                 account["configWrites"] = False
     ensure_group_image_policies(whatsapp, owner_tool_policy_keys(phone))
     ensure_heartbeat_disabled(config)

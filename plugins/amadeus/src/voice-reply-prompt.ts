@@ -133,7 +133,11 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
   api.on('agent_end', (event) => {
     if (event.success === false && event.runId) deliveryRuns.markAgentFailure(event.runId);
   });
+  api.on('before_reset', (_event, context) => {
+    if (context.sessionKey) deliveryRuns.clearSession(context.sessionKey);
+  });
   api.on('reply_payload_sending', async (event, context) => {
+    if ((event.payload as { isStatusNotice?: unknown }).isStatusNotice === true) return;
     const runId = event.runId ?? (event.sessionKey ? deliveryRuns.runIdFor(event.sessionKey) : undefined);
     const channel = event.channel ?? context.channelId ?? (runId ? deliveryRuns.channelFor(runId) : undefined);
     if (channel !== 'whatsapp' && channel !== 'telegram') return;

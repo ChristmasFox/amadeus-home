@@ -220,12 +220,12 @@ export async function ownerDigits(api: OpenClawPluginApi): Promise<string | unde
   }
 }
 
-/** Ordered, de-duplicated workspace candidates: the configured default workspace first, then the hook context's. */
+/** Ordered, de-duplicated workspace candidates: the hook context's workspace first (where refreshes write), then the configured default workspace. */
 export function workspaceCandidates(api: Pick<OpenClawPluginApi, 'config'>, contextDir?: string, sessionKey?: string): string[] {
-  const found: string[] = [];
+  const configuredList: string[] = [];
   try {
     const configured = (api.config as { agents?: { defaults?: { workspace?: unknown } } } | undefined)?.agents?.defaults?.workspace;
-    if (typeof configured === 'string') found.push(configured);
+    if (typeof configured === 'string') configuredList.push(configured);
   } catch {
     // an unreadable config simply contributes no candidate
   }
@@ -237,10 +237,12 @@ export function workspaceCandidates(api: Pick<OpenClawPluginApi, 'config'>, cont
     const entries = (api.config as { agents?: { entries?: Record<string, { workspace?: unknown }> } } | undefined)?.agents?.entries;
     const expected = entries?.[agent]?.workspace;
     if (!candidate || typeof expected !== 'string' || !expected.trim()) return [];
-    if (resolve(candidate) !== resolve(expected.trim()) || found.some((entry) => resolve(entry.trim()) === resolve(candidate))) return [];
+    if (resolve(candidate) !== resolve(expected.trim()) || configuredList.some((entry) => resolve(entry.trim()) === resolve(candidate))) return [];
     return [candidate];
   }
+  const found: string[] = [];
   if (typeof contextDir === 'string') found.push(contextDir);
+  found.push(...configuredList);
   return [...new Set(found.map((entry) => entry.trim()).filter(Boolean))];
 }
 

@@ -110,6 +110,7 @@ export class DeliveryRuns {
   }
   agentFailed(runId: string): boolean { return this.runs.get(runId)?.agentFailed === true; }
   runIdFor(sessionKey: string): string | undefined { return this.sessions.get(sessionKey); }
+  clearSession(sessionKey: string): void { this.sessions.delete(sessionKey); }
   channelFor(runId: string): string | undefined { return this.runs.get(runId)?.context.channel; }
   originFor(runId: string): DeliveryContext['origin'] | undefined { return this.runs.get(runId)?.context.origin; }
   /** True when the model itself decoded to a deliberate silent reply on an ordinary user turn (not an empty or failed run). */

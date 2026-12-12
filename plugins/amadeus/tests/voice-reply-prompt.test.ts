@@ -122,3 +122,19 @@ test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter w
  assert.doesNotMatch(dmResult.appendSystemContext,/Group chat voice pacing:/u);
  assert.match(dmResult.appendSystemContext,/ordinary typed direct messages, choose text most of the time/u);
 });
+
+test('status notices and /reset never replay the previous run envelope', async () => {
+ const hooks=setup();
+ const sessionKey='agent:main:whatsapp:group:reset-replay@g.us';
+ const prevWire=JSON.stringify({version:2,silent:false,parts:[{kind:'text',text:'上一句回复'}]});
+ hooks.get('before_prompt_build')?.({}, {runId:'prev-run',sessionKey,channel:'whatsapp'});
+ hooks.get('before_agent_finalize')?.({runId:'prev-run',lastAssistantMessage:prevWire},{});
+ const first=await hooks.get('reply_payload_sending')?.({runId:'prev-run',sessionKey,channel:'whatsapp',kind:'final',payload:{channelData:{},text:prevWire}},{});
+ assert.equal(first.payload.text,'上一句回复');
+ const noticeBeforeReset=await hooks.get('reply_payload_sending')?.({sessionKey,channel:'whatsapp',kind:'final',payload:{text:'✅ Session reset.',isStatusNotice:true}},{});
+ assert.equal(noticeBeforeReset,undefined);
+ hooks.get('before_reset')?.({},{sessionKey});
+ const noticeAfterReset=await hooks.get('reply_payload_sending')?.({sessionKey,channel:'whatsapp',kind:'final',payload:{text:'✅ Session reset.',isStatusNotice:true}},{});
+ assert.equal(noticeAfterReset,undefined);
+ assert.equal(deliveryRuns.runIdFor(sessionKey),undefined);
+});

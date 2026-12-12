@@ -189,4 +189,5 @@ test('a second agent never falls back to the default agent workspace', async () 
   assert.deepEqual(workspaceCandidates(api, undefined, 'agent:okabe:whatsapp:direct:example'), []);
   assert.deepEqual(workspaceCandidates(api, '/work/kurisu', 'agent:okabe:whatsapp:direct:example'), []);
   assert.deepEqual(workspaceCandidates(api, undefined, 'agent:main:whatsapp:direct:example'), ['/work/kurisu']);
+  assert.deepEqual(workspaceCandidates(api, '/work/kurisu/main', 'agent:main:whatsapp:group:example'), ['/work/kurisu/main', '/work/kurisu']);
 });
