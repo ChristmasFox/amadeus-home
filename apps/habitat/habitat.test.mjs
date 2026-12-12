@@ -39,7 +39,7 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function fixture(t, { apply = true, commandStatus = 200, ready = true, speakerPlayback = false } = {}) {
+async function fixture(t, { apply = true, commandStatus = 200, ready = true, speakerPlayback = false, playbackDelayMs = 0 } = {}) {
   const path = mkdtempSync(join(tmpdir(), 'habitat-test-'));
   const journal = openCommandJournal(join(path, 'journal.sqlite'));
   const commands = [];
@@ -73,7 +73,9 @@ async function fixture(t, { apply = true, commandStatus = 200, ready = true, spe
         }
       }
       if (apply && data.entity_id === 'media_player.fixture_speaker_playback') {
-        state.get(data.entity_id).state = request.url.endsWith('media_pause') ? 'idle' : 'playing';
+        const changed = () => { state.get(data.entity_id).state = request.url.endsWith('media_pause') ? 'idle' : 'playing'; };
+        if (playbackDelayMs) setTimeout(changed, playbackDelayMs);
+        else changed();
       }
       response.writeHead(commandStatus).end();
       return;
@@ -174,7 +176,7 @@ test('Xiaomi cloud speaker play and pause send HA media commands without claimin
 });
 
 test('speaker proxy confirms pause and resume from the live entity despite stale cloud playback state', async (t) => {
-  const app = await fixture(t, { speakerPlayback: true });
+  const app = await fixture(t, { speakerPlayback: true, playbackDelayMs: 60 });
   const paused = await app.command('speaker_pro', 'pause', 'speaker-proxy-pause');
   assert.equal(paused.status, 'confirmed');
   assert.equal(paused.state.state, 'idle');
