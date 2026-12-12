@@ -422,18 +422,23 @@ test('WhatsApp /reset status notice reacts with ✅ once and sends no text messa
     const boundary = (globalThis as Record<string, unknown>)[DELIVERY_BOUNDARY_GLOBAL] as { createWhatsAppPlan(port: WhatsAppDeliveryPort): any };
     const sends: string[] = [];
     const reactions: string[] = [];
+    let releaseReaction!: () => void;
+    const reactionSettled = new Promise<void>((resolve) => { releaseReaction = resolve; });
     const sessionKey = 'agent:main:whatsapp:group:120363412330136379@g.us:thread:whatsapp-account-secondary';
     const plan = boundary.createWhatsAppPlan({
       accountId: 'secondary', conversationId: '120363412330136379@g.us', messageId: 'msg-reset', sessionKey, inboundVoice: false,
       start() {}, stop() {},
       sendText: async (text: string) => { sends.push(text); return { messageId: 'unexpected' }; },
       sendVoice: async () => ({}), sendImage: async () => ({}), sendDocument: async () => ({}),
-      sendReaction: async (emoji: string) => { reactions.push(emoji); },
+      // Matches whatsapp-plan.js: sendReaction resolves only after finalize() runs.
+      sendReaction: (emoji: string) => { reactions.push(emoji); return reactionSettled; },
     });
     const notice = { text: '✅ Session reset.', isStatusNotice: true };
     assert.equal(await plan.delivery.preparePayload(notice, { kind: 'final' }), null);
     assert.deepEqual(await plan.delivery.deliver(notice, { kind: 'final' }), { visibleReplySent: true });
     assert.equal(plan.finalize({ observedReplyDelivery: false }), true);
+    releaseReaction();
+    await reactionSettled;
     assert.deepEqual(sends, []);
     assert.deepEqual(reactions, ['✅']);
   } finally {

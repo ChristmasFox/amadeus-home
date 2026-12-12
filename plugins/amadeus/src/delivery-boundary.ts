@@ -339,18 +339,19 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
       let resetReacted = false;
-      const ackResetByReaction = async (): Promise<void> => {
+      const ackResetByReaction = (): void => {
         visible = true;
         if (resetReacted) return;
         resetReacted = true;
-        try { await port.sendReaction?.('✅'); } catch { /* reaction failure never turns a reset into a text error */ }
+        // sendReaction resolves only after plan.finalize() settles the staged status controller; never await it inside prepare/deliver.
+        try { void Promise.resolve(port.sendReaction?.('✅')).catch(() => undefined); } catch { /* reaction failure never turns a reset into a text error */ }
       };
       let runId = `whatsapp:${port.accountId}:${port.conversationId}:${port.messageId}`;
       deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
       const prepare = async (payload: unknown, info: { kind: string }) => {
         if (info.kind !== 'final') return null;
         if (isResetStatusNotice(payload)) {
-          await ackResetByReaction();
+          ackResetByReaction();
           return null;
         }
         if (isWhatsAppDirectFallbackNotice('whatsapp', port.sessionKey, payload)) {
@@ -414,7 +415,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           deliver: async (payload: unknown, info: { kind: string }) => {
             if (info.kind !== 'final') return { visibleReplySent: false };
             if (isResetStatusNotice(payload)) {
-              await ackResetByReaction();
+              ackResetByReaction();
               return { visibleReplySent: true };
             }
             // OpenClaw 2026.9.4 has a final delivery callback path that may
