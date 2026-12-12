@@ -62,7 +62,16 @@ export function habitatControl({ devices, ha, journal, settleMs = 350 }) {
       return journal.finish(base.requestId, { ...base, status: response, reason: 'no_readback' });
     }
 
-    const after = await settledState(device);
+    let after = await settledState(device);
+    if (device.playbackEntity && ['play', 'pause'].includes(base.action)) {
+      // The cloud action can complete before the local transport updates.
+      while (!signal?.aborted && Date.now() < deadline
+        && (after.status !== 'available' || !operation.expected(after.state))) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(300, Math.max(0, deadline - Date.now()))));
+        if (signal?.aborted || Date.now() >= deadline) break;
+        after = await ha.state(device);
+      }
+    }
     if (after.status === 'available' && operation.expected(after.state)) {
       return journal.finish(base.requestId, { ...base, ...stateFields(after), status: 'confirmed' });
     }
