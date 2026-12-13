@@ -259,6 +259,31 @@ def merge_preserved(config: dict, existing: dict) -> None:
             account.setdefault("dmHistoryLimit", limit)
 
 
+def ensure_whatsapp_chat_defaults(config: dict, template: dict) -> None:
+    """Backfill only missing chat settings on the template's existing primary account."""
+    current = amadeus_config(config)
+    defaults = amadeus_config(template)
+    whatsapp = config.get("channels", {}).get("whatsapp", {})
+    source = template.get("channels", {}).get("whatsapp", {})
+    primary = source.get("defaultAccount")
+    if not isinstance(primary, str) or not primary.strip() or whatsapp.get("defaultAccount") != primary:
+        return
+    account = whatsapp.get("accounts", {}).get(primary)
+    source_account = source.get("accounts", {}).get(primary)
+    if not isinstance(account, dict) or not isinstance(source_account, dict):
+        return
+    target = defaults.get("ownerTargetFile")
+    if (
+        defaults.get("ownerMemoryMode") == "auto"
+        and defaults.get("ownerWhatsappAccountId") == current.get("ownerWhatsappAccountId") == primary
+        and isinstance(target, str) and target.strip() and current.get("ownerTargetFile") == target
+    ):
+        current.setdefault("ownerMemoryMode", defaults["ownerMemoryMode"])
+    limit = source_account.get("dmHistoryLimit")
+    if limit is not None and "dmHistoryLimit" not in whatsapp:
+        account.setdefault("dmHistoryLimit", limit)
+
+
 def valid_owner_targets(existing: dict) -> list[str]:
     values = existing.get("commands", {}).get("ownerAllowFrom", [])
     if not isinstance(values, list):

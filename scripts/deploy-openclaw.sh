@@ -1339,6 +1339,8 @@ prepare.ensure_group_image_policies(whatsapp, keys)
 prepare.ensure_group_image_policies(config.setdefault("channels", {}).setdefault("telegram", {}))
 prepare.ensure_heartbeat_disabled(config)
 prepare.ensure_arthur_combo_thinking_levels(config)
+template_path = prepare_path.parents[1] / "integrations/openclaw/openclaw.json.example"
+prepare.ensure_whatsapp_chat_defaults(config, json.loads(template_path.read_text()))
 prepare.ensure_non_owner_luckin_tools(config)
 prepare.ensure_habitat_local_tools(config)
 prepare.ensure_tool_search_directory_mode(config)
