@@ -989,6 +989,7 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
         status: shared.status,
         asOf: shared.asOf,
         metricVersion: shared.metricVersion,
+        replyLink: shared.replyLink,
         ...(shared.coverage !== undefined ? { coverage: shared.coverage } : {}),
         ...(shared.presentation !== undefined ? { presentation: shared.presentation } : {}),
         ...(shared.error !== undefined ? { error: shared.error } : {}),
@@ -1015,6 +1016,7 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
     status: rest.status,
     asOf: rest.asOf,
     metricVersion: rest.metricVersion,
+    replyLink: rest.replyLink,
     presentation: rest.presentation,
     ...(slimData !== undefined ? { data: slimData } : {}),
   };

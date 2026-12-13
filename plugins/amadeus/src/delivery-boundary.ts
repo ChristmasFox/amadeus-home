@@ -230,6 +230,9 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
   };
 
   const boundary = {
+    setReplyLinkBlocked(runId: string, blocked: boolean): void {
+      deliveryRuns.setReplyLinkBlocked(runId, blocked);
+    },
     projectTextDraft(raw: string, runId = 'draft'): string | undefined {
       const origin = deliveryRuns.originFor(runId) ?? 'external_user';
       if (origin !== 'external_user') return;

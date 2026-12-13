@@ -33,9 +33,32 @@ type Native = {
   transport?: { groupJid?: string; senderJid?: string; senderE164?: string; plainText?: boolean; forwarded?: boolean; fromMe?: boolean; batched?: boolean; selfMention?: boolean };
 };
 type SelfTarget = { accountId: string; conversationId: string; platformUserId: string };
-type Policy = { team: boolean; count: number | null; at: number; reportHash?: string; named?: boolean; senderId?: string; selfTarget?: SelfTarget };
+type Policy = {
+  team: boolean; count: number | null; at: number; reportHash?: string; named?: boolean;
+  senderId?: string; selfTarget?: SelfTarget; teamTarget?: SelfTarget; shortMessageId?: string;
+};
 const BINDING_REPLY = '你的 WhatsApp 身份还未绑定，暂时查不到个人战绩。请联系机器人主人确认身份并完成绑定。';
-type DeliveryBoundary = { projectTextDraft?(raw: string, runId?: string): string | undefined };
+type DeliveryBoundary = {
+  projectTextDraft?(raw: string, runId?: string): string | undefined;
+  setReplyLinkBlocked?(runId: string, blocked: boolean): void;
+};
+
+const reactions = ['哼，自己看！', '别眨眼！', '哼，挺能折腾嘛。'];
+
+function deliveryBoundary() {
+  return (globalThis as Record<string, unknown>).__amadeusDeliveryBoundaryV2_20260930 as DeliveryBoundary | undefined;
+}
+
+function teamContext(policy: Policy, context: {
+  senderId?: string; accountId?: string; amadeusMessageId?: string; channel?: string; messageProvider?: string; trigger?: string; inputProvenance?: { kind: string };
+}): boolean {
+  return !!policy.teamTarget && context.senderId === policy.senderId && context.trigger === 'user' &&
+    (context.channel ?? context.messageProvider) === 'whatsapp' &&
+    (context.messageProvider === undefined || context.messageProvider === 'whatsapp') &&
+    (!policy.shortMessageId || context.amadeusMessageId === undefined || context.amadeusMessageId === policy.shortMessageId) &&
+    (context.accountId === undefined || context.accountId === policy.teamTarget.accountId) &&
+    (!context.inputProvenance || context.inputProvenance.kind === 'external_user');
+}
 
 function reportHash(text: string) {
   return createHash('sha256').update(text.trim()).digest('hex');
@@ -71,10 +94,10 @@ function nativePolicy(native: Native, senderId: string, sessionKey: string, quot
   const named = !restricted && isNamedReport(report);
   const check = team || restricted || named || isBareRecordRequest(text);
   const firstPerson = /^(?:(?:[昨今][日天]|前天|[本这上]周|最近)\s*)?(?:我(?!们)|本人)/u.test(unprefixed);
-  const selfTarget = original && restricted && !request.includes('@') && firstPerson &&
-    (!group[1] || !group[3] || group[1] === group[3])
-    ? { accountId: group[3] ?? group[1] ?? 'default', conversationId: group[2], platformUserId: senderId } : undefined;
-  return { team, count, named, selfTarget, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
+  const accountId = original && (!group[1] || !group[3] || group[1] === group[3]) ? group[3] ?? group[1] ?? 'default' : undefined;
+  const target = accountId && group ? { accountId, conversationId: group[2], platformUserId: senderId } : undefined;
+  const selfTarget = restricted && !request.includes('@') && firstPerson ? target : undefined;
+  return { team, teamTarget: team ? target : undefined, count, named, selfTarget, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
 }
 
 function messageText(content: unknown): string {
@@ -176,7 +199,7 @@ const shapeRevised = new Set<string>();
 type Verdict = { at: number; delivered: boolean };
 type BindingNotice = { key: string; accountId: string; conversationId: string };
 const pending = new Map<string, Verdict & { runs: string[]; binding?: BindingNotice; scheduleHash?: string }>();
-const finalReplies = new Map<string, Verdict & { text?: string; markupHash?: string }>();
+const finalReplies = new Map<string, Verdict & { text?: string; markupHash?: string; short?: Policy }>();
 
 function pendingGuard({ cardKey, runs, guardKeys }: ReturnType<typeof turnKeys>) {
   const since = Date.now() - 120_000;
@@ -200,7 +223,7 @@ function policyFor({ sessionKey, runId }: ReturnType<typeof turnKeys>): Policy |
   return policy && fresh(policy) ? policy : undefined;
 }
 
-function currentStatsCard(messages: unknown): { text: string; complete: boolean } | undefined {
+function currentStatsCard(messages: unknown): { text: string; complete: boolean; report: boolean } | undefined {
   if (!Array.isArray(messages)) return undefined;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index] as { role?: string; toolName?: string; content?: unknown } | undefined;
@@ -210,23 +233,36 @@ function currentStatsCard(messages: unknown): { text: string; complete: boolean 
     const content = messageText(message.content);
     try {
       const result = JSON.parse(content);
-      return ['ok', 'partial', 'no_matches'].includes(result.status) && typeof result.displayText === 'string' && result.displayText.trim()
-        ? { text: result.displayText, complete: result.status === 'ok' && result.presentation?.status === 'ok' } : undefined;
+      if (!['ok', 'partial', 'no_matches'].includes(result.status) || typeof result.displayText !== 'string' || !result.displayText.trim()) return;
+      const { presentation, coverage } = result;
+      const complete = result.status === 'ok' && presentation?.status === 'ok';
+      const report = complete && !result.error && FACT.test(result.displayText) && presentation.type === 'pubg_stats' && Array.isArray(presentation.rows) &&
+        presentation.operation === 'report' && presentation.groupBy === 'player' && coverage?.complete === true && coverage.status === 'OK' &&
+        presentation.rows.length > 0 && presentation.rows.every((row: { label?: string; values?: { kd?: number; damage?: number } }) =>
+          typeof row?.label === 'string' && row.label.trim() && (Number.isFinite(row.values?.kd) || Number.isFinite(row.values?.damage)));
+      return { text: result.displayText, complete, report };
     } catch { return undefined; }
   }
   return undefined;
 }
 
-function singleStatsResult(messages: unknown): boolean {
+function singleStatsResult(messages: unknown, requestHash?: string): boolean {
   if (!Array.isArray(messages)) return false;
   let start = messages.length;
   while (start > 0 && messages[start - 1]?.role !== 'user') start--;
   const turn = messages.slice(start);
-  const calls = turn.flatMap(message => message?.role === 'assistant' && Array.isArray(message.content)
-    ? message.content.filter((part: { type?: string }) => part?.type === 'toolCall') : []);
+  const calls = turn.flatMap((message, index) => message?.role === 'assistant' && Array.isArray(message.content)
+    ? message.content.flatMap((part: { type?: string }) => part?.type === 'toolCall' ? [{ part, index }] : []) : []);
   const results = turn.filter(message => message?.role === 'toolResult');
-  return calls.length === 1 && calls[0].name === 'pubg_query_stats' && results.length === 1 &&
-    results[0].toolName === 'pubg_query_stats' && !results[0].isError;
+  if (calls.length !== 1 || calls[0].part.name !== 'pubg_query_stats' || results.length !== 1 ||
+      results[0].toolName !== 'pubg_query_stats' || results[0].isError) return false;
+  if (!requestHash) return true;
+  const { id, arguments: args } = calls[0].part;
+  return start > 0 && reportHash(messageText(messages[start - 1].content)) === requestHash &&
+    typeof id === 'string' && !!id.trim() && id === results[0].toolCallId &&
+    calls[0].index < turn.indexOf(results[0]) &&
+    args?.team === true && !forceTeamScope(args) && (args.operation === undefined || args.operation === 'report') &&
+    (args.groupBy === undefined || args.groupBy === 'player');
 }
 
 export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
@@ -243,6 +279,14 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
       source.replyToIdFull !== undefined || source.replyToBody !== undefined || source.replyToSender !== undefined);
     const policy: Policy = native && senderId ? nativePolicy(native, senderId, sessionKey, quoted) :
       { team: isBareRecordRequest(body), count: parseRecentMatchCount(body), at: Date.now() };
+    const accountRecipient = event.isGroup === true && event.channel === 'whatsapp' && context.channelId === 'whatsapp' &&
+      context.accountId !== undefined && /^\+[1-9]\d{6,14}$/u.test(context.conversationId ?? '');
+    if (policy.teamTarget && ((event.channel !== undefined && event.channel !== 'whatsapp') ||
+        (context.channelId !== undefined && context.channelId !== 'whatsapp') ||
+        (context.accountId !== undefined && context.accountId !== policy.teamTarget.accountId) ||
+        (context.conversationId !== undefined && !accountRecipient && context.conversationId !== policy.teamTarget.conversationId))) {
+      policy.teamTarget = undefined;
+    }
     if (!isWhatsAppGroup(sessionKey) || messageId === undefined) {
       if (policy.team || policy.count !== null) remember(legacy, sessionKey, policy);
       return;
@@ -261,11 +305,15 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     if (!sessionKey || !runId?.trim() || !senderId || !messageId || (context.trigger && context.trigger !== 'user')) return;
     const turn = groupTurns.find(t => t.sessionKey === sessionKey && t.messageId === messageId && t.senderId === senderId);
     const bound = groupTurns.find(t => t.sessionKey === sessionKey && t.runId === runId && fresh(t));
-    if (bound) {
-      if (bound !== turn) bound.invalid = true;
+    if (bound && bound !== turn) {
+      bound.invalid = true;
       return;
     }
-    if (turn && !turn.runId && fresh(turn)) turn.runId = runId;
+    if (!turn || turn.invalid || !fresh(turn) || (turn.runId && turn.runId !== runId)) return;
+    turn.runId = runId;
+    if (!teamContext(turn, context) || typeof deliveryBoundary()?.projectTextDraft !== 'function') return;
+    turn.shortMessageId = messageId;
+    return { appendSystemContext: `仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，服务端会按 replyGuide 完整展示 displayText。只输出一个 text part，末行只写「全队战绩」，前面可另起一行选一句「${reactions.join('」「')}」。不要抄写数据、数字、链接或提及成员。其他情况照常回答。` };
   });
   api.on('before_tool_call', (event, context) => {
     if (event.toolName !== 'pubg_query_stats') return;
@@ -308,7 +356,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const policy = policyFor(turn);
     const current = !policy?.senderId || !context.senderId || context.senderId === policy.senderId;
     const obtained = key ? obtainedReply(key) : undefined;
-    const boundary = (globalThis as Record<string, unknown>).__amadeusDeliveryBoundaryV2_20260930 as DeliveryBoundary | undefined;
+    const boundary = deliveryBoundary();
     const inspect = key && sessionKey && isWhatsAppGroup(sessionKey) && (policy?.reportHash || obtained || FACT.test(raw))
       ? boundary?.projectTextDraft : undefined;
     const projected = inspect?.(raw, runId);
@@ -321,12 +369,24 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const binding = assessment === 'unbound_self' && key && target && canReplace && context.trigger === 'user' &&
       context.senderId === target.platformUserId && (context.accountId === undefined || context.accountId === target.accountId)
       ? { key, accountId: target.accountId, conversationId: target.conversationId } : undefined;
-    const verdict = assessment === 'unbound_self' ? 'missing_data' : assessment;
+    const card = assessment === 'verified' ? currentStatsCard(event.messages) : undefined;
+    const short = projected !== undefined && /(?:^|\n)全队战绩$/u.test(projected.trim());
+    const ready = short && policy?.shortMessageId && teamContext(policy, context) && policy.reportHash && card?.report &&
+      singleStatsResult(event.messages, policy.reportHash) &&
+      !droppedReplyFacts(event.messages, card.text).length;
+    const verdict = assessment === 'unbound_self' || (short && !ready) ? 'missing_data' : assessment;
+    const blockLink = turn.conflict || !current || verdict === 'missing_data' || verdict === 'wrong_scope' ||
+      (verdict === 'not_applicable' && (!!policy?.reportHash || !!currentStatsCard(event.messages)));
+    const linkRun = event.runId ?? runId;
+    if (linkRun && (blockLink || verdict === 'verified')) boundary?.setReplyLinkBlocked?.(linkRun, blockLink);
     if (key && policy?.reportHash && verdict === 'not_applicable') discardObtainedReply(key);
-    const card = verdict === 'verified' ? currentStatsCard(event.messages) : undefined;
     const displayText = card?.text;
-    const dropped = verdict === 'verified' ? droppedReplyFacts(event.messages, fallback ?? reply) : [];
-    if (key && projected !== undefined && empty && !binding) {
+    const dropped = !ready && verdict === 'verified' ? droppedReplyFacts(event.messages, fallback ?? reply) : [];
+    if (key && ready) {
+      const intro = projected.trim().slice(0, -'全队战绩'.length).trim();
+      const text = reactions.includes(intro) ? intro + '\n\n' + card.text : card.text;
+      remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
+    } else if (key && projected !== undefined && empty && !binding) {
       const text = fallback && canReplace && fallback === displayText ? displayText : undefined;
       remember(finalReplies, key, { at: Date.now(), markupHash: reportHash(raw), text, delivered: false });
     } else if (key && verdict === 'verified') {
@@ -384,9 +444,21 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const turn = turnKeys(event, context);
     const card = turn.cardKey ? finalReplies.get(turn.cardKey) : undefined;
     const matched = card && Date.now() - card.at <= 120_000 && (!card.markupHash || card.markupHash === reportHash(event.payload.text ?? ''));
+    const { payload } = event;
+    const media = payload.mediaUrl || payload.mediaUrls?.length || payload.attachments?.length || payload.audioAsVoice || payload.spokenText;
+    if (card?.short) {
+      const target = card.short.teamTarget;
+      if (!matched || !target || media || policyFor(turn) !== card.short || context.channelId !== 'whatsapp' ||
+          (event.channel !== undefined && event.channel !== 'whatsapp') ||
+          (context.accountId !== undefined && context.accountId !== target.accountId) ||
+          (context.conversationId !== undefined && context.conversationId !== target.conversationId) ||
+          (context.senderId !== undefined && context.senderId !== target.platformUserId) ||
+          (context.messageId !== undefined && context.messageId !== card.short.shortMessageId)) {
+        return { cancel: true, reason: 'pubg_short_report_mismatch' };
+      }
+    }
     if (matched) {
-      const { payload } = event;
-      if (payload.mediaUrl || payload.mediaUrls?.length || payload.attachments?.length || payload.audioAsVoice || payload.spokenText) return;
+      if (media) return;
       if (card.text) {
         if (card.delivered) return { cancel: true, reason: 'pubg_canonical_followup_chunk' };
         card.delivered = true;
