@@ -1,18 +1,9 @@
-/**
- * The VPS morning/evening card sent to the owner's WhatsApp, rendered in code from the six read-only VPS tools.
- *
- * Same conventions as the M204 card (homelab-report.ts): Markdown that OpenClaw re-renders for WhatsApp, `**bold**` on
- * the key figures with a space after each span, emoji outside the markers, binary units from shared/units, Shanghai
- * time, Chinese wording. Unknown, stale or incomplete values stay visible as such and are never filled with zero.
- */
 import { adaptWorldlineNotification } from '@rine-kit/presentation';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import type { AmadeusConfig } from './config.js';
 import { isGroupContext } from './machost.js';
 import { isTrustedOwnerContext, ownerEventForContext, type OwnerNotifier } from './owner.js';
-import { formatBytes } from './shared/units.js';
+import { formatBytes, formatDecimalBytes } from './shared/units.js';
 import { getVpsLiveStatus, getVpsSubscriptionOverview, getVpsSystemAndServices, getVpsTrafficFuseStatus, getVpsUsage } from './vps.js';
 
 type Row = Record<string, unknown>;
@@ -47,6 +38,20 @@ function finite(value: unknown): number | null {
 function bytes(value: unknown): string {
   const number = finite(value);
   return number === null || number < 0 ? '未知' : formatBytes(number);
+}
+
+function traffic(value: unknown): string {
+  const number = finite(value);
+  return number === null ? '未知' : formatDecimalBytes(number);
+}
+
+function shanghaiDay(now: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: REPORT_TIMEZONE, dateStyle: 'short' }).format(now);
+}
+
+function recent(iso: unknown, now: Date): boolean {
+  const age = typeof iso === 'string' ? now.getTime() - Date.parse(iso) : NaN;
+  return age >= -10_000 && age <= 180_000;
 }
 
 function stamp(iso: unknown, withDate = true): string | null {
@@ -90,7 +95,7 @@ const FUSE_STATE: Record<string, string> = {
   INIT: '初始化中', NORMAL: '正常', WARNED: '已预警', PROTECTING: '保护中', CAPPED: '已限速', DEGRADED: '数据降级',
   APPLY_FAILED: '保护操作失败', RELEASING: '解除中', RELEASE_FAILED: '解除失败',
 };
-const FUSE_BAD = new Set(['PROTECTING', 'CAPPED', 'DEGRADED', 'APPLY_FAILED', 'RELEASING', 'RELEASE_FAILED']);
+const FUSE_BAD = new Set(['WARNED', 'PROTECTING', 'CAPPED', 'DEGRADED', 'APPLY_FAILED', 'RELEASING', 'RELEASE_FAILED']);
 const FUSE_SOURCE: Record<string, string> = { provider_confirmed: 'VPS 服务商计量', local_wan_estimate: '本机流量估算', unknown: '来源未知' };
 const FUSE_COVERAGE: Record<string, string> = { complete: '当天统计完整', partial_coverage: '当天统计不完整', unknown: '完整性未知' };
 
@@ -98,7 +103,9 @@ function unavailable(result: Row): boolean {
   return result.status === 'error' || result.status === 'stale' || result.status === undefined;
 }
 
-export function renderVpsReport(input: VpsReportInput, vpsUsageStateFile?: string): VpsReportCard {
+export function renderVpsReport(
+  input: VpsReportInput, reportPeriod?: 'morning' | 'evening', now = new Date(),
+): VpsReportCard {
   const live = row(input.live);
   const usageResult = row(input.usage);
   const systemResult = row(input.system);
@@ -107,6 +114,35 @@ export function renderVpsReport(input: VpsReportInput, vpsUsageStateFile?: strin
   const fuseResult = row(input.fuse);
   const attention: string[] = [];
   const sections: string[][] = [];
+
+  const overview = row(overviewResult.data);
+  const morning = reportPeriod === 'morning';
+  const label = morning ? '昨日' : '今日';
+  const day = row(row(overview.dailyUsage)[morning ? 'yesterday' : 'today']);
+  const expectedDay = shanghaiDay(morning ? new Date(now.getTime() - 86_400_000) : now);
+  const fuse = row(fuseResult.data);
+  const currentFuse = fuse.day === shanghaiDay(now) && recent(fuse.lastSampleAt, now);
+  if (day.day !== expectedDay || (!morning && !recent(day.endAt, now))) {
+    attention.push(`${label}流量数据不可用或已过期`);
+    sections.push([`🕛 **${label}流量** · 自然日统计不可用或已过期`]);
+  } else {
+    const lines = [
+      `🕛 **${label}流量** （北京时间 ${stamp(day.startAt)} 至 ${stamp(day.endAt)}）`,
+      `• 整机计量 **${traffic(day.effectiveBytes)}** · 网卡收发 ${traffic(day.localWanBytes)}`,
+    ];
+    if (finite(day.effectiveBytes) === null) attention.push(`${label}整机计量未知`);
+    if (day.coverage !== 'complete') lines.push(`• ${FUSE_COVERAGE[String(day.coverage)] ?? '完整性未知'}，跨零点采样按时长分摊`);
+    sections.push(lines);
+    const rows = Array.isArray(day.accounts) ? day.accounts.map(row) : [];
+    const accounts = [`👥 **${label}账号** · 双向估算 / 上下行载荷`];
+    for (const entry of rows.sort((a, b) => (finite(b.estimatedBytes) ?? -1) - (finite(a.estimatedBytes) ?? -1))) {
+      accounts.push(`• ${String(entry.accountId)} ${traffic(entry.estimatedBytes)} / ${traffic(entry.payloadBytes)}${entry.partial ? '（缺测）' : ''}`);
+    }
+    accounts.push(`• 未归因 ${traffic(day.unattributedBytes)} · 按转发两段估算，合计以整机计量为限`);
+    if (day.partial) accounts.push('• 采样不完整，估算仅含已观测流量');
+    if (!rows.some((entry) => finite(entry.payloadBytes) !== null)) attention.push(`${label}账号均缺测`);
+    sections.push(accounts);
+  }
 
   // 📊 whole-plan traffic
   const usage = row(usageResult.usage);
@@ -120,95 +156,19 @@ export function renderVpsReport(input: VpsReportInput, vpsUsageStateFile?: strin
     const delta = finite(usage.deltaSincePreviousSampleBytes);
     sections.push([
       '📊 **流量套餐**',
-      `${progressBar(usedPercent)} **${usedPercent.toFixed(1)}%** · 已用 **${bytes(usage.usedBytes)}** / ${bytes(usage.totalBytes)}`,
-      `• 剩余 ${bytes(usage.remainingBytes)} · 重置日 **${reset ? reset.slice(0, 5) : '未知'}**${reset ? ` ${reset.slice(6)}` : ''}`,
-      `• 较上次采样 ${usage.counterReset === true ? '计数器已重置' : delta === null ? '未知' : `+${formatBytes(delta)}`}`,
+      `${progressBar(usedPercent)} **${usedPercent.toFixed(1)}%** · 已用 **${traffic(usage.usedBytes)}** / ${traffic(usage.totalBytes)}`,
+      `• 剩余 ${traffic(usage.remainingBytes)} · 重置日 **${reset ? reset.slice(0, 5) : '未知'}**${reset ? ` ${reset.slice(6)}` : ''}`,
+      `• 较上次采样 ${usage.counterReset === true ? '计数器已重置' : delta === null ? '未知' : `+${traffic(delta)}`}`,
     ]);
   }
 
-  // 🕛 last 12 hours
-  const overview = row(overviewResult.data);
-  const window = row(overview.reportWindow);
-  const hours = (finite(window.seconds) ?? 43_200) / 3_600;
-  if (unavailable(overviewResult) && !Object.keys(window).length) {
-    attention.push('订阅监控数据不可用');
-    sections.push([`🕛 **近 ${hours} 小时**`, '• ⚠️ 订阅监控暂时读取失败']);
-  } else {
-    const span = `${stamp(window.startAt) ?? '?'} – ${stamp(window.endAt) ?? '?'}`;
-    const samples = finite(window.providerSampleCount);
-    const provider = window.providerComplete === true ? `**${bytes(window.providerBytes)}**` : '窗口数据不完整';
-    const subscription = window.subscriptionComplete === true ? bytes(window.subscriptionBytes) : '窗口数据不完整';
-    const lines = [`🕛 **近 ${hours} 小时** （${span}${samples === null ? '' : `，采样 ${samples} 次`}）`, `• 整机 ${provider} · 订阅账号 ${subscription}`];
-    if (window.otherServiceBytes !== null && window.otherServiceBytes !== undefined) {
-      lines.push(`• 未归因残差（${window.otherServiceStatus === 'uncalibrated' ? '未校准' : '已校准'}）${bytes(window.otherServiceBytes)}，仅为整机减订阅账号之差，不是精确的服务计量`);
-    } else {
-      lines.push('• 未归因残差：窗口数据不完整，未知');
-    }
-    if (window.legacyComplete === true && (finite(window.legacyBytes) ?? 0) > 0) lines.push(`• 已下线账号 ${bytes(window.legacyBytes)}`);
-    const top = row(window.topAccount);
-    if (typeof top.accountId === 'string') lines.push(`• 增长最多：${top.accountId} ${bytes(top.windowBytes)}`);
-    sections.push(lines);
-  }
-
-function shanghaiDateOffset(daysOffset: number, now = new Date()): string {
-  const shifted = new Date(now.getTime() + daysOffset * 86_400_000);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(shifted);
-}
-
-function updateAndReadYesterdayAccounts(
-  stateFile: string | undefined,
-  accounts: Array<Record<string, unknown>>,
-): { dateLabel: string; rows: Array<{ accountId: string; bytes: number }> } | undefined {
-  if (!stateFile || !accounts.length) return undefined;
-  const dailyFile = join(dirname(stateFile), 'vps-account-daily.json');
-  let store: Record<string, Record<string, number>> = {};
-  try {
-    const raw = JSON.parse(readFileSync(dailyFile, 'utf8')) as unknown;
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) store = raw as Record<string, Record<string, number>>;
-  } catch { /* start fresh */ }
-  const today = shanghaiDateOffset(0);
-  const yesterday = shanghaiDateOffset(-1);
-  const dayBefore = shanghaiDateOffset(-2);
-  const todayMap = { ...(store[today] ?? {}) };
-  for (const account of accounts) {
-    const id = typeof account.accountId === 'string' ? account.accountId : '';
-    const val = account.totalsComplete === true ? finite(account.totalMonitoredBytes) : finite(account.knownMonitoredBytes);
-    if (id && val !== undefined && val !== null) todayMap[id] = val;
-  }
-  const pruned: Record<string, Record<string, number>> = {};
-  for (const key of [dayBefore, yesterday, today]) {
-    if (key === today) pruned[key] = todayMap;
-    else if (store[key]) pruned[key] = store[key];
-  }
-  try { writeFileSync(dailyFile, JSON.stringify(pruned), 'utf8'); } catch { /* best-effort */ }
-  const yMap = pruned[yesterday];
-  const bMap = pruned[dayBefore];
-  if (!yMap || !bMap) return undefined;
-  const rows = accounts
-    .filter((a) => typeof a.accountId === 'string')
-    .map((a) => {
-      const id = String(a.accountId);
-      return { accountId: id, bytes: Math.max(0, (yMap[id] ?? 0) - (bMap[id] ?? 0)) };
-    });
-  return rows.length ? { dateLabel: yesterday.slice(5), rows } : undefined;
-}
-
-  // 👥 monitored totals per account
   const accounts = Array.isArray(overview.accounts) ? overview.accounts.map(row) : [];
   if (accounts.length) {
-    const yesterdayUsage = updateAndReadYesterdayAccounts(vpsUsageStateFile, accounts);
-    if (yesterdayUsage?.rows.length) {
-      sections.push([
-        `📊 **昨日每人流量**（${yesterdayUsage.dateLabel}）`,
-        ...yesterdayUsage.rows.map((r) => `• ${r.accountId} ${bytes(r.bytes)}`),
-      ]);
-    }
     const cycleStart = stamp(overview.billingCycleStartedAt);
-    const lines = [`👥 **账号本计费周期累计** （${cycleStart ? `自 ${cycleStart} 起采集` : '等待周期采样'}）`];
-    for (const account of accounts) {
-      lines.push(`• ${String(account.accountId)} ${cycleStart ? bytes(account.billingCycleBytes) : '暂无数据'}`);
-    }
-    sections.push(lines);
+    sections.push([
+      `👥 **账号本计费周期载荷** （${cycleStart ? `自 ${cycleStart} 起采集` : '等待周期采样'}）`,
+      ...accounts.map((account) => `• ${String(account.accountId)} ${cycleStart ? traffic(account.billingCycleBytes) : '暂无数据'}`),
+    ]);
   }
 
   // 🖥️ host
@@ -245,20 +205,23 @@ function updateAndReadYesterdayAccounts(
   sections.push(hostLines);
 
   // 🛡️ daily fuse and security
-  const fuse = row(fuseResult.data);
   const security = row(overview.security);
   const safety: string[] = ['🛡️ **流量保护与安全**'];
-  if (typeof fuse.state === 'string') {
+  if (currentFuse && typeof fuse.state === 'string') {
     const state = fuse.state;
     if (FUSE_BAD.has(state)) attention.push(`流量保护：${FUSE_STATE[state] ?? state}`);
-    const watched = finite(fuse.effectiveBytes);
-    safety.push(`• 上海时间今日已观测 **${bytes(watched)}** · 预警 ${bytes(fuse.warningThresholdBytes)} / 保护线 ${bytes(fuse.capThresholdBytes)}`);
+    const watched = fuse.sourceStatus === 'provider_confirmed' || fuse.sourceStatus === 'local_wan_estimate'
+      ? finite(fuse.effectiveBytes) : null;
+    const cap = finite(fuse.capThresholdBytes);
+    const remaining = watched === null || cap === null ? '距保护线 未知'
+      : watched >= cap ? '已达到保护线' : `距保护线 ${traffic(cap - watched)}`;
+    safety.push(`• 今日已用 **${traffic(watched)}** · ${remaining} （截至 ${stamp(fuse.lastSampleAt, false)}）`);
+    safety.push(`• 预警 ${traffic(fuse.warningThresholdBytes).replace('.00 ', ' ')} · 保护线 ${traffic(cap).replace('.00 ', ' ')} · 北京时间 00:00 重置`);
     const next = stamp(fuse.nextRecoveryAt);
-    safety.push(`• 保护状态 ${FUSE_BAD.has(state) ? '⚠️ ' : ''}**${FUSE_STATE[state] ?? state}** · ${FUSE_SOURCE[String(fuse.sourceStatus)] ?? '来源未知'}，${FUSE_COVERAGE[String(fuse.coverage)] ?? '完整性未知'}${finite(fuse.rateBitsPerSecond) !== null && state === 'CAPPED' ? ` · 出口限速 ${fixed((finite(fuse.rateBitsPerSecond) ?? 0) / 1_000_000, 1)} Mbps` : ''}${next && FUSE_BAD.has(state) ? ` · 恢复于 ${next}` : ''}`);
+    safety.push(`• 保护状态 ${FUSE_BAD.has(state) ? '⚠️ ' : ''}**${FUSE_STATE[state] ?? state}** · ${FUSE_SOURCE[String(fuse.sourceStatus)] ?? '来源未知'}，${FUSE_COVERAGE[String(fuse.coverage)] ?? '完整性未知'}${finite(fuse.rateBitsPerSecond) !== null && state === 'CAPPED' ? ` · 出口限速 ${fixed((finite(fuse.rateBitsPerSecond) ?? 0) / 1_000_000, 1)} Mbps` : ''}${next && state === 'CAPPED' ? ` · 恢复于 ${next}` : ''}`);
     safety.push('• 达到保护线后会限制 VPS 对外发送速度，但无法抵消已计费的入站流量');
-  } else if (row(fuseResult.error).code === 'TRAFFIC_FUSE_UNAVAILABLE') {
-    safety.push('• 流量保护：⚠️ **尚未启用**（没有状态数据），目前没有日流量保护');
   } else {
+    attention.push('流量保护状态未知');
     safety.push('• ⚠️ 流量保护状态读取失败，无法确认是否正在限速');
   }
   const signals = Array.isArray(security.signals) ? security.signals.map(row) : [];
@@ -279,7 +242,7 @@ function updateAndReadYesterdayAccounts(
     .filter(([name, source]) => !retiredSources.has(name) && row(source).status !== 'ok')
     .map(([name]) => sourceNames[name] ?? '其他监控来源');
   const quality: string[] = ['🔎 **数据状态**'];
-  quality.push(bad.length ? `• ⚠️ 监控来源异常或过期：${bad.join('、')}` : '• 当前使用的监控来源均为最新');
+  quality.push(!Object.keys(sources).length ? '• 监控来源状态未知' : bad.length ? `• ⚠️ 监控来源异常或过期：${bad.join('、')}` : '• 当前使用的监控来源均为最新');
   sections.push(quality);
 
   const failed = unavailable(usageResult) && unavailable(systemResult);
@@ -313,12 +276,13 @@ export async function vpsReport(
     settle(() => getVpsTrafficFuseStatus(config, context, signal)),
   ]);
   const { system, services } = sshCombined;
-  const card = renderVpsReport({ live, usage, system, services, overview, fuse });
+  const now = new Date();
+  const card = renderVpsReport({ live, usage, system, services, overview, fuse }, reportPeriod, now);
   let notification: unknown;
   if (notifyOwner) {
-    const occurredAt = new Date().toISOString();
+    const occurredAt = now.toISOString();
     const period = reportPeriod ?? 'manual';
-    const eventKey = reportPeriod ? `vps-report:${occurredAt.slice(0, 10)}:${reportPeriod}` : `vps-report:manual:${occurredAt}:evening`;
+    const eventKey = reportPeriod ? `vps-report:${shanghaiDay(now)}:${reportPeriod}` : `vps-report:manual:${occurredAt}:evening`;
     const healthy = !card.failed && !card.attention.length;
     const checkedAt = row(usage).checkedAt;
     notification = await notifier.notify(ownerEventForContext(adaptWorldlineNotification({

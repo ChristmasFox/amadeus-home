@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AmadeusConfig } from '../src/config.js';
 import { adaptWorldlineNotification } from '@rine-kit/presentation';
-import { getVpsUsage, parseVpsServicesProbe, parseVpsSystemProbe, parseVpsTrafficFuseProbe, trafficFuseWorldlineIntent, type VpsTrafficFuseEvent } from '../src/vps.js';
+import { getVpsUsage, parseVpsServicesProbe, parseVpsSubscriptionProbe, parseVpsSystemProbe, parseVpsTrafficFuseProbe, trafficFuseWorldlineIntent, type VpsTrafficFuseEvent, VPS_SUBSCRIPTION_ACCOUNT_IDS } from '../src/vps.js';
 
 function config(directory: string): AmadeusConfig {
   return {
@@ -138,6 +138,34 @@ test('VPS SSH parsers mark missing or inactive facts instead of treating them as
   assert.equal(services.status, 'partial');
   assert.deepEqual(services.inactiveServices, ['Xray', 'frps']);
   assert.deepEqual(services.unknownServices, ['frps']);
+});
+
+test('daily probe keeps only managed rows and rejects wrong windows and unbalanced estimates', () => {
+  const ids = [...VPS_SUBSCRIPTION_ACCOUNT_IDS.slice(0, -1), 'edge-router'];
+  const accounts = ids.map((accountId) => ({ accountId, payloadBytes: 2, estimatedBytes: 4, partial: false, token: 'hidden' }));
+  const yesterday = {
+    day: '2026-12-31', startAt: '2026-12-30T16:00:00Z', endAt: '2026-12-31T16:00:00Z',
+    effectiveBytes: 32, localWanBytes: 34, unattributedBytes: 4, coverage: 'complete', partial: false, accounts,
+  };
+  const parse = (change: Record<string, unknown>) => {
+    const snapshot = {
+      accounts, legacy: { accountId: 'legacy' }, dailyUsage: { yesterday: { ...yesterday, ...change } },
+    };
+    const result = parseVpsSubscriptionProbe(`ACCOUNT_MAP_STATUS=ok\nACCOUNTING_SNAPSHOT_JSON=${JSON.stringify(snapshot)}`) as {
+      data: { dailyUsage: { yesterday: typeof yesterday | null; today: unknown } };
+    };
+    assert.equal(result.data.dailyUsage.today, null);
+    assert.doesNotMatch(JSON.stringify(result), /hidden/u);
+    return result.data.dailyUsage.yesterday;
+  };
+  assert.equal(parse({})?.accounts.at(-1)?.accountId, 'edge-router');
+  assert.equal(parse({})?.effectiveBytes, 32);
+  for (const change of [
+    { startAt: '2026-12-30T16:00:01Z' }, { endAt: '2026-12-31T00:00:00Z' },
+    { day: '2027-01-01' }, { effectiveBytes: 27 }, { unattributedBytes: 5 },
+    { accounts: [accounts[1], ...accounts.slice(1)] },
+    { accounts: [{ ...accounts[0], accountId: 'unknown' }, ...accounts.slice(1)] },
+  ]) assert.equal(parse(change), null);
 });
 
 test('traffic fuse probe preserves bounded source coverage and event facts', () => {

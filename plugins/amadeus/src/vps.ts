@@ -95,11 +95,24 @@ interface VpsSubscriptionAccount {
   windowComplete: boolean;
 }
 
+interface VpsDailyUsage {
+  day: string;
+  startAt: string;
+  endAt: string;
+  effectiveBytes: number | null;
+  localWanBytes: number | null;
+  coverage: 'complete' | 'partial_coverage' | 'unknown';
+  accounts: Array<{ accountId: string; payloadBytes: number | null; estimatedBytes: number | null; partial: boolean }>;
+  unattributedBytes: number | null;
+  partial: boolean;
+}
+
 interface VpsSubscriptionSnapshot {
   generatedAt: string | null;
   monitoringStartedAt: string | null;
   billingCycleStartedAt: string | null;
   accounts: VpsSubscriptionAccount[];
+  dailyUsage: { today: VpsDailyUsage | null; yesterday: VpsDailyUsage | null };
   legacy: VpsSubscriptionAccount;
   protocolTotals: Record<'hy2' | 'vless', { knownBytes: number | null; observedAccounts: number | null; complete: boolean; source: Record<string, unknown> }>;
   knownProxyAccountedBytes: number | null;
@@ -950,6 +963,37 @@ function sanitizeSecurity(value: unknown, accountMap = defaultVpsAccountMap()): 
   };
 }
 
+function sanitizeDailyUsage(value: unknown, managedIds: string[], yesterday: boolean): VpsDailyUsage | null {
+  const item = objectValue(value);
+  const startAt = safeIso(item.startAt);
+  const endAt = safeIso(item.endAt);
+  if (typeof item.day !== 'string' || !/^\d{4}-\d\d-\d\d$/u.test(item.day) || !startAt || !endAt
+    || Date.parse(startAt) !== Date.parse(`${item.day}T00:00:00+08:00`)) return null;
+  const duration = Date.parse(endAt) - Date.parse(startAt);
+  if (yesterday ? duration !== 86_400_000 : duration < 0 || duration >= 86_400_000) return null;
+  if (!Array.isArray(item.accounts) || item.accounts.length !== managedIds.length) return null;
+  const accounts: VpsDailyUsage['accounts'] = [];
+  const seen = new Set<string>();
+  for (const raw of item.accounts) {
+    const entry = objectValue(raw);
+    const accountId = safeAccountId(entry.accountId, managedIds);
+    if (!accountId || seen.has(accountId)) return null;
+    seen.add(accountId);
+    const payloadBytes = nonnegativeInteger(entry.payloadBytes);
+    const estimatedBytes = payloadBytes === null ? null : nonnegativeInteger(entry.estimatedBytes);
+    accounts.push({ accountId, payloadBytes, estimatedBytes, partial: entry.partial !== false || payloadBytes === null });
+  }
+  const effectiveBytes = nonnegativeInteger(item.effectiveBytes);
+  const unattributedBytes = nonnegativeInteger(item.unattributedBytes);
+  const estimated = accounts.reduce((sum, account) => sum + (account.estimatedBytes ?? 0), 0);
+  if (estimated > (effectiveBytes ?? 0) || (unattributedBytes !== null && estimated + unattributedBytes !== effectiveBytes)) return null;
+  return {
+    day: item.day, startAt, endAt, effectiveBytes, localWanBytes: nonnegativeInteger(item.localWanBytes),
+    coverage: item.coverage === 'complete' || item.coverage === 'partial_coverage' ? item.coverage : 'unknown',
+    accounts, unattributedBytes, partial: item.partial !== false || accounts.some((entry) => entry.partial),
+  };
+}
+
 function sanitizedSubscriptionSnapshot(value: unknown, accountMap = defaultVpsAccountMap()): VpsSubscriptionSnapshot {
   const item = objectValue(value);
   if (!Array.isArray(item.accounts)) throw new VpsReadOnlyError('ACCOUNTING_INVALID_RESPONSE', 'VPS accounting snapshot is invalid');
@@ -963,6 +1007,7 @@ function sanitizedSubscriptionSnapshot(value: unknown, accountMap = defaultVpsAc
   }
   if (!requiredIds.every((id) => rows.has(id))) throw new VpsReadOnlyError('ACCOUNTING_INVALID_RESPONSE', 'VPS accounting snapshot is incomplete');
   const managedIds = [...requiredIds, ...[...rows.keys()].filter((id) => !requiredIds.includes(id)).sort()];
+  const daily = objectValue(item.dailyUsage);
   const legacy = sanitizeSubscriptionAccount(item.legacy, accountMap.legacy);
   const sourcesIn = objectValue(item.sources);
   const sources = {
@@ -1002,6 +1047,10 @@ function sanitizedSubscriptionSnapshot(value: unknown, accountMap = defaultVpsAc
     monitoringStartedAt: safeIso(item.monitoringStartedAt),
     billingCycleStartedAt: safeIso(item.billingCycleStartedAt),
     accounts: managedIds.map((id) => sanitizeSubscriptionAccount(rows.get(id), id)),
+    dailyUsage: {
+      today: sanitizeDailyUsage(daily.today, managedIds, false),
+      yesterday: sanitizeDailyUsage(daily.yesterday, managedIds, true),
+    },
     legacy,
     protocolTotals,
     knownProxyAccountedBytes: knownProxyAccounted,

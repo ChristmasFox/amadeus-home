@@ -3,6 +3,24 @@ import test from 'node:test';
 import { progressBar, renderVpsReport, type VpsReportInput } from '../src/vps-report.js';
 
 const account = (accountId: string, total: number) => ({ accountId, totalsComplete: true, totalMonitoredBytes: total, knownMonitoredBytes: total, billingCycleBytes: total });
+const at = new Date('2026-10-21T02:17:06Z');
+const dailyAccounts = [
+  { accountId: 'Labmem001', payloadBytes: 1_500_000_000, estimatedBytes: 3_000_000_000, partial: false },
+  { accountId: 'Labmem002', payloadBytes: 100_000_000, estimatedBytes: 200_000_000, partial: false },
+  { accountId: 'Labmem003', payloadBytes: 0, estimatedBytes: 0, partial: false },
+  { accountId: 'Labmem004', payloadBytes: null, estimatedBytes: null, partial: true },
+];
+const today = {
+  day: '2026-10-21', startAt: '2026-10-20T16:00:00Z', endAt: '2026-10-21T02:16:20Z',
+  effectiveBytes: 3_500_000_000, localWanBytes: 3_540_000_000, coverage: 'complete',
+  accounts: dailyAccounts, unattributedBytes: 300_000_000, partial: true,
+};
+const yesterday = {
+  ...today, day: '2026-10-20', startAt: '2026-10-19T16:00:00Z', endAt: '2026-10-20T16:00:00Z',
+  effectiveBytes: 50_300_000_000, localWanBytes: 50_350_000_000, coverage: 'partial_coverage',
+  accounts: [{ ...dailyAccounts[0], payloadBytes: 30_000_000_000, estimatedBytes: 50_100_000_000 }, ...dailyAccounts.slice(1)],
+  unattributedBytes: 0,
+};
 const input: VpsReportInput = {
   live: { status: 'partial', live: { state: 'running', cpuThrottled: null } },
   usage: { status: 'ok', usage: { usedBytes: 88_689_600_868, totalBytes: 1_073_741_824_000, remainingBytes: 985_052_223_132, usedPercent: 8.259862742200493, resetAt: '2026-11-17T09:39:14.000Z', deltaSincePreviousSampleBytes: 92_214_195, counterReset: false }, checkedAt: '2026-10-21T02:17:06.272Z' },
@@ -11,6 +29,7 @@ const input: VpsReportInput = {
   overview: {
     status: 'partial',
     data: {
+      dailyUsage: { today, yesterday },
       monitoringStartedAt: '2026-10-17T12:27:16.000Z',
       billingCycleStartedAt: '2026-10-20T00:00:00.000Z',
       accounts: [account('Labmem001', 2_573_490_736), account('Labmem002', 3_900_000_000), account('Labmem003', 0), { accountId: 'Labmem004', totalsComplete: false, totalMonitoredBytes: null, knownMonitoredBytes: 5_000_000_000, billingCycleBytes: null }],
@@ -21,7 +40,7 @@ const input: VpsReportInput = {
       security: { hysteriaAuth: { authFailuresWindow: 233, authRateLimitedWindow: 0 }, realityFallback: { windowTotalBytes: 44_672 }, signals: [{ code: 'reality_fallback_traffic', value: 44_672, threshold: 1024 }] },
     },
   },
-  fuse: { status: 'ok', data: { state: 'NORMAL', effectiveBytes: 3_221_225_472, warningThresholdBytes: 42_949_672_960, capThresholdBytes: 53_687_091_200, coverage: 'complete', sourceStatus: 'provider_confirmed', rateBitsPerSecond: null, nextRecoveryAt: '2026-10-21T16:00:00.000Z' } },
+  fuse: { status: 'ok', data: { state: 'NORMAL', day: today.day, lastSampleAt: today.endAt, effectiveBytes: today.effectiveBytes, warningThresholdBytes: 40_000_000_000, capThresholdBytes: 50_000_000_000, coverage: 'complete', sourceStatus: 'provider_confirmed', rateBitsPerSecond: null, nextRecoveryAt: '2026-10-21T16:00:00.000Z' } },
 };
 
 /** Every bold span is followed by a space, a newline or the end, as the WhatsApp client requires. */
@@ -38,18 +57,32 @@ test('the progress bar fills in tenths and never shows a non-zero share as empty
   assert.equal(progressBar(null), '░░░░░░░░░░');
 });
 
-test('the VPS card is grouped, Chinese, bar-led and in one unit system', () => {
-  const card = renderVpsReport(input);
+test('morning uses the closed Shanghai day, with today’s protection separate', () => {
+  const { text } = renderVpsReport(input, 'morning', at);
+  assert.match(text, /昨日流量.*10-20 00:00 至 10-21 00:00/u);
+  assert.match(text, /整机计量 .*50\.30 GB.*网卡收发 50\.35 GB/u);
+  assert.match(text, /Labmem001 .*50\.10 GB.*30\.00 GB/u);
+  assert.match(text, /今日已用 .*3\.50 GB.*距保护线 .*46\.50 GB/u);
+  assert.doesNotMatch(text, /近 .*小时|近 24|昨日每人流量|增长最多|已限速/u);
+});
+
+test('evening and manual cards lead with today, using decimal traffic units and binary host units', () => {
+  const card = renderVpsReport(input, 'evening', at);
   const text = card.text;
-  for (const title of ['📊 **流量套餐**', '🕛 **近 12 小时**', '👥 **账号本计费周期累计**', '🖥️ **主机**', '🛡️ **流量保护与安全**', '🔎 **数据状态**']) assert.ok(text.includes(title), title);
-  assert.ok(text.includes('▓░░░░░░░░░ **8.3%** · 已用 **82.60 GiB** / 1000.00 GiB'));
-  assert.ok(text.includes('• 剩余 917.40 GiB · 重置日 **11-17** 17:39'));
-  assert.ok(text.includes('• 较上次采样 +88 MiB'));
-  assert.ok(text.includes('🕛 **近 12 小时** （10-20 22:16 – 10-21 10:16，采样 720 次）'));
-  assert.ok(text.includes('• 整机 **5.64 GiB** · 订阅账号 2.73 GiB'));
-  assert.ok(text.includes('未归因残差（未校准）2.91 GiB'));
-  assert.ok(text.includes('• 增长最多：M204-Net-Core 1.68 GiB'));
-  assert.ok(text.includes('• Labmem001 2.40 GiB\n• Labmem002 3.63 GiB\n• Labmem003 0 B\n• Labmem004 未知'));
+  assert.equal(text, renderVpsReport(input, undefined, at).text);
+  assert.match(text, /今日流量.*10-21 00:00 至 10-21 10:16/u);
+  assert.match(text, /整机计量 .*3\.50 GB.*网卡收发 3\.54 GB/u);
+  assert.match(text, /账号.*双向估算.*上下行载荷/u);
+  assert.match(text, /Labmem001 .*3\.00 GB.*1\.50 GB/u);
+  assert.match(text, /Labmem003 .*0 B.*0 B/u);
+  assert.match(text, /Labmem004 .*未知/u);
+  assert.match(text, /未归因 .*300\.00 MB/u);
+  assert.match(text, /预警 40 GB.*保护线 50 GB/u);
+  assert.doesNotMatch(text, /昨日流量|近 .*小时|50\.30 GB|46\.57 GiB/u);
+  assert.ok(text.includes('▓░░░░░░░░░ **8.3%** · 已用 **88.69 GB** / 1.07 TB'));
+  assert.ok(text.includes('• 剩余 985.05 GB · 重置日 **11-17** 17:39'));
+  assert.ok(text.includes('• 较上次采样 +92.21 MB'));
+  assert.ok(text.includes('• Labmem001 2.57 GB'));
   assert.ok(text.includes('• 运行 3 天 16 小时 · 负载 0.24 / 0.05 / 0.02'));
   assert.ok(text.includes('• 内存 已用 329 MiB / 1024 MiB（32%）'));
   assert.ok(text.includes('• 服务 ✅ Caddy、Xray、frps 全部运行'));
@@ -58,10 +91,35 @@ test('the VPS card is grouped, Chinese, bar-led and in one unit system', () => {
   assert.ok(text.includes('观察到可疑信号：Reality 回落流量 44 KiB，超过阈值 1 KiB'));
   assert.doesNotMatch(text, /Hysteria2|\bHY2\b/u);
   assert.doesNotMatch(text, /整机与代理归因的对账/u);
-  assert.doesNotMatch(text, /\bGB\b|\bMB\b|\bB\)|UTC|CST|uncalibrated|partial|liveStatus|providerBytes|null|undefined/u);
+  assert.doesNotMatch(text, /\bB\)|UTC|CST|uncalibrated|partial|liveStatus|providerBytes|null|undefined/u);
   assert.equal(boldSpansAreSpaced(text), true);
   assert.ok(text.length < 2_800, `${text.length} characters`);
   assert.equal(card.failed, false);
+});
+
+test('stale and previous-format reports cannot substitute a rolling window or old day', () => {
+  const old = renderVpsReport(input, 'morning', new Date('2026-10-22T01:30:00Z'));
+  assert.match(old.text, /昨日流量.*(不可用|缺失|过期)/u);
+  assert.doesNotMatch(old.text, /50\.30 GB|3\.50 GB|近 .*小时/u);
+  const morning = renderVpsReport({ ...input, overview: { status: 'ok', data: { reportWindow: { providerBytes: 1200 } } } }, 'morning', at);
+  assert.match(morning.text, /昨日流量.*(不可用|缺失|过期)/u);
+  assert.doesNotMatch(morning.text, /1\.20 KB|近 .*小时/u);
+  const late = renderVpsReport(input, 'evening', new Date('2026-10-21T02:25:00Z'));
+  assert.match(late.text, /今日流量.*(不可用|缺失|过期)/u);
+  assert.doesNotMatch(late.text, /3\.50 GB|保护状态 \*\*正常/u);
+});
+
+test('warnings are actionable and degraded metering never implies known headroom', () => {
+  const fuse = (input.fuse as { data: object }).data;
+  const report = (state: string, sourceStatus: string) => renderVpsReport({
+    ...input, fuse: { status: 'partial', data: { ...fuse, state, sourceStatus, effectiveBytes: 41_000_000_000 } },
+  }, 'morning', at);
+  const warned = report('WARNED', 'provider_confirmed');
+  assert.match(warned.conclusion, /需要关注.*已预警/u);
+  assert.match(warned.text, /距保护线 9\.00 GB/u);
+  const stale = report('DEGRADED', 'unknown');
+  assert.match(stale.text, /今日已用 .*未知.*距保护线 未知/u);
+  assert.doesNotMatch(stale.text, /41\.00 GB|9\.00 GB/u);
 });
 
 test('failures and incomplete data stay visible and change the conclusion', () => {
@@ -71,13 +129,13 @@ test('failures and incomplete data stay visible and change the conclusion', () =
     services: { status: 'ok', services: [{ name: 'Caddy', healthy: true }, { name: 'Xray', healthy: false }] },
     fuse: { status: 'error', data: null },
     live: { status: 'error' },
-  });
+  }, 'evening', at);
   assert.match(degraded.conclusion, /^⚠️ 需要关注：.*套餐已用 83\.4%.*Xray 未运行/u);
   assert.ok(degraded.text.includes('• ⚠️ 流量保护状态读取失败，无法确认是否正在限速'));
   assert.ok(degraded.text.includes('✅ Caddy ⚠️ **Xray** 异常'));
   assert.ok(degraded.text.includes('KiwiVM：⚠️ 状态未知'));
   const notInstalled = renderVpsReport({ ...input, fuse: { status: 'stale', error: { code: 'TRAFFIC_FUSE_UNAVAILABLE' }, data: null } });
-  assert.ok(notInstalled.text.includes('• 流量保护：⚠️ **尚未启用**（没有状态数据），目前没有日流量保护'));
+  assert.match(notInstalled.text, /无法确认是否正在限速/u);
   assert.equal(notInstalled.text.includes('入口流量可能已被计费'), false);
   const down = renderVpsReport({ ...input, usage: { status: 'error' }, system: { status: 'error' }, overview: { status: 'error' }, services: { status: 'error' }, fuse: { status: 'error' }, live: { status: 'error' } });
   assert.equal(down.failed, true);

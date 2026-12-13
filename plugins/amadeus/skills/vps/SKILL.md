@@ -22,7 +22,7 @@ endpoint, shell command, SQL, credential, channel, or recipient:
 - `amadeus_vps_services`: fixed SSH probe for Caddy, Xray, and frps.
 - `amadeus_vps_subscription_overview`: empty input; returns every active identity and dedicated operator identity from the
   protected account map, plus retired legacy
-  history, protocol totals, a 12-hour sample window when known, freshness, each
+  history, protocol totals, Shanghai today and yesterday under `dailyUsage`, the rolling diagnostic window, freshness, each
   account's monitoring start time, and sanitized proxy-security facts. The
   window also exposes the whole-provider bytes, active subscription-account
   bytes, legacy bytes when complete, and an explicitly uncalibrated
@@ -86,53 +86,19 @@ traffic report is invalid without one dedicated line containing exactly ten
 `█`/`░` cells followed by the percentage, including when the percentage is
 below 1% (for example `░░░░░░░░░░ 0.9%`).
 
-The scheduled report card (`amadeus_vps_report`, see the last section) is built from all of
-`amadeus_vps_live_status`, `amadeus_vps_usage`, `amadeus_vps_system_status`,
-`amadeus_vps_services`, `amadeus_vps_subscription_overview`, and
-`amadeus_vps_traffic_fuse`. Compose a
-concise Chinese report from returned facts. Include the mandatory ten-cell
-whole-plan line, used/total/remaining/reset time when known, provider growth
-since the prior successful sample, each active account's monitored total from
-its own `monitoringStartedAt`, and the retired legacy total only when
-non-zero. Include the
-the report window's start/end and sampling coverage. The report must include
-one separate line for the default 12-hour window: whole-provider bytes,
-active subscription-account bytes, legacy bytes when known, and
-`otherServiceBytes` as “其他服务/未归因残差（未校准）” when it is available.
-This residual is `providerBytes - active subscriptionBytes`; it is useful for
-tracking the gap but is not a precise per-service measurement while
-reconciliation is uncalibrated. Include the 12-hour account growth and top
-account only when the returned values are complete and comparable. Preserve
-unknown protocol counters as unknown; do not turn missing rows or stale/error
-sources into zero. State clearly that
-per-account attribution begins at the returned T0 and does not reconstruct
-earlier current-cycle usage. A monitored total is incomplete while its source
-or account counters are missing; never infer zero from a missing row.
+For daily traffic questions, read `dailyUsage.today` or `dailyUsage.yesterday`
+from `amadeus_vps_subscription_overview`. Use the Shanghai date and the exact
+start and end of that entry. The diagnostic `reportWindow` rolls continuously.
+Never substitute it for a calendar day or reconstruct a day from two reports.
 
-Keep provider growth since T0, proxy-accounted totals, and KiwiVM's current
-whole-plan quota as three distinct facts. While reconciliation is
-`uncalibrated`, say its relationship is unknown and do not calculate a gap or
-claim an anomaly. Do not include inactive protocol splits or authentication
-counters in routine reports. If a current security signal is present, explain
-it in plain Chinese and name the affected account when supplied. Do not print IPs,
-credentials, subscription URLs, or destination history. The unique failure
-source count is approximate and covers only the bounded limiter window; limiter
-state resets when the accounting service restarts. Highlight source
-staleness/degradation and report an unknown reset time as unavailable. Then call
-`amadeus_notify_owner` with the existing
-stable event key such as `vps-report:2026-09-18:evening`. A manually triggered
-cron run must never use the scheduled key; use
-`vps-report:manual:<current ISO time>:evening` instead. The plugin also
-isolates an accidentally reused scheduled key at the tool boundary. That
-notifier has one fixed destination: the WhatsApp owner DM. Do not use Telegram,
-KOOK, a group, cron fallback delivery, or an invented healthy status.
-
-Add one concise Shanghai-day fuse line to both scheduled reports: observed
-whole-VPS bytes and source/coverage, state and threshold, actual shared rate
-only when verified, time in protection when known, and the exact next
-Asia/Shanghai midnight recovery when capped. Keep this separate from the
-provider billing-cycle total and the six-account breakdown. If the fuse tool is
-unavailable or degraded, say so; never imply that no cap exists.
+`effectiveBytes` is the whole VPS reading used for protection. `localWanBytes`
+is the separate network interface receive plus transmit reading. Never add them.
+For each account, `payloadBytes` is observed upload plus download.
+`estimatedBytes` estimates both legs of forwarding. The collector limits the
+sum to the whole VPS reading. Call the remainder unattributed. A zero remainder
+does not establish that every byte came from subscriptions. Keep missing values
+unknown and flag partial observations. Only discuss active protocol facts unless
+the owner asks for inactive protocols. Keep addresses and credentials private.
 
 Describe a configured threshold crossing as an “observed suspicious signal”.
 Traffic volume, one online-count sample, failed-auth counts, or fallback bytes
@@ -142,12 +108,14 @@ differences remain unknown while reconciliation is `uncalibrated`.
 
 ## Scheduled and on-demand report card
 
-The morning/evening VPS report and an owner's request for a "VPS 报告/状态报告" are rendered by
-the native tool `amadeus_vps_report`, not composed by the model. It reads the six tools above in
-one call and returns the fixed WhatsApp card (traffic bar `▓░` with percentage, used/total and
-reset day, the 12-hour window, per-account totals, host, daily fuse and security, data state),
-with Chinese text, binary units (`GiB`/`TiB` two decimals, `MiB` whole) and Shanghai time.
-Scheduled runs call it with `notifyOwner=true` and `reportPeriod`; the tool delivers the card
-to the owner DM itself. For an owner who asks in chat, call it with no parameters and send the
-returned `text` unchanged; do not rewrite figures, convert units or drop sections. Use the
-individual VPS tools only for a narrower question.
+Use `amadeus_vps_report` for the scheduled reports and owner requests for
+a VPS status report. The morning card covers the previous Shanghai calendar
+day, midnight to midnight. Evening and manual cards cover today from midnight
+to the latest sample. The current protection state always belongs to today.
+The card uses decimal traffic units to match the 40 GB warning and 50 GB cap,
+and binary units for memory and disk.
+
+Scheduled runs pass `notifyOwner=true` and `reportPeriod`. The tool delivers
+the card to the owner DM and handles scheduled and manual event keys. Do not
+send a second notification. For chat requests, call it with no parameters
+and return its `text` unchanged. Use the individual tools for narrower questions.
