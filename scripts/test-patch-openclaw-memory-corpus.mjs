@@ -11,6 +11,8 @@ assert.equal(createHash('sha256').update(original).digest('hex'), PIN.moduleSha2
 
 const patched = patchMemoryContractSource(original);
 assert.equal(patched.split(MARKER).length - 1, 1);
+const dockerfile = fs.readFileSync('infra/docker/casaos/openclaw/Dockerfile', 'utf8');
+assert.ok(dockerfile.includes(`grep -q '${MARKER}' /app/dist/${PIN.module}`), 'Dockerfile must verify the current memory corpus marker');
 assert.equal(patchMemoryContractSource(patched), patched, 'idempotent');
 // Unregistered corpora are gone from the schema and from both descriptions.
 assert.doesNotMatch(patched, /"wiki"|corpus=(wiki|all|sessions)|compiled-wiki/u);
