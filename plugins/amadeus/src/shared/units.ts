@@ -1,5 +1,5 @@
 /**
- * One byte-size convention for owner-facing reports: binary units labelled as such, fixed precision.
+ * Hardware capacities use binary units labelled as such, with fixed precision.
  * TiB and GiB keep two decimals, MiB and KiB are whole numbers. The agents' own "GB" strings are 1024-based.
  */
 const UNIT_GIB: Record<string, number> = { B: 1 / 1024 ** 3, KB: 1 / 1024 ** 2, MB: 1 / 1024, GB: 1, TB: 1024, KIB: 1 / 1024 ** 2, MIB: 1 / 1024, GIB: 1, TIB: 1024 };
@@ -44,14 +44,14 @@ export function formatDecimalBytes(bytes: number): string {
  * Adds a ready-made `xxxBytesText` beside every `xxxBytes` number so the model copies one agreed string instead of
  * converting bytes itself. Chart-like `points` arrays are left alone.
  */
-export function withByteText<T>(value: T): T {
-  if (Array.isArray(value)) return value.map((item) => withByteText(item)) as T;
+export function withByteText<T>(value: T, format: (bytes: number, key: string) => string = formatBytes): T {
+  if (Array.isArray(value)) return value.map((item) => withByteText(item, format)) as T;
   if (!value || typeof value !== 'object') return value;
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'points') { out[key] = item; continue; }
-    out[key] = withByteText(item);
-    if (/Bytes$/u.test(key) && typeof item === 'number' && Number.isFinite(item) && item >= 0) out[`${key}Text`] = formatBytes(item);
+    out[key] = withByteText(item, format);
+    if (/Bytes$/u.test(key) && typeof item === 'number' && Number.isFinite(item) && item >= 0) out[`${key}Text`] = format(item, key);
   }
   return out as T;
 }

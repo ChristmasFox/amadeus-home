@@ -45,6 +45,10 @@ function traffic(value: unknown): string {
   return number === null ? '未知' : formatDecimalBytes(number);
 }
 
+function threshold(value: unknown): string {
+  return traffic(value).replace('.00 ', ' ');
+}
+
 function shanghaiDay(now: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: REPORT_TIMEZONE, dateStyle: 'short' }).format(now);
 }
@@ -122,6 +126,8 @@ export function renderVpsReport(
   const expectedDay = shanghaiDay(morning ? new Date(now.getTime() - 86_400_000) : now);
   const fuse = row(fuseResult.data);
   const currentFuse = fuse.day === shanghaiDay(now) && recent(fuse.lastSampleAt, now);
+  const cap = finite(fuse.capThresholdBytes);
+  const warning = finite(fuse.warningThresholdBytes);
   if (day.day !== expectedDay || (!morning && !recent(day.endAt, now))) {
     attention.push(`${label}流量数据不可用或已过期`);
     sections.push([`🕛 **${label}流量** · 自然日统计不可用或已过期`]);
@@ -130,7 +136,12 @@ export function renderVpsReport(
       `🕛 **${label}流量** （北京时间 ${stamp(day.startAt)} 至 ${stamp(day.endAt)}）`,
       `• 整机计量 **${traffic(day.effectiveBytes)}** · 网卡收发 ${traffic(day.localWanBytes)}`,
     ];
-    if (finite(day.effectiveBytes) === null) attention.push(`${label}整机计量未知`);
+    const used = finite(day.effectiveBytes);
+    if (used === null) attention.push(`${label}整机计量未知`);
+    else if (morning) {
+      if (cap !== null && cap > 0 && used >= cap) attention.push(`昨日用量已达 ${threshold(cap)} 保护线`);
+      else if (warning !== null && warning > 0 && used >= warning) attention.push(`昨日用量已达 ${threshold(warning)} 预警线`);
+    }
     if (day.coverage !== 'complete') lines.push(`• ${FUSE_COVERAGE[String(day.coverage)] ?? '完整性未知'}，跨零点采样按时长分摊`);
     sections.push(lines);
     const rows = Array.isArray(day.accounts) ? day.accounts.map(row) : [];
@@ -138,7 +149,10 @@ export function renderVpsReport(
     for (const entry of rows.sort((a, b) => (finite(b.estimatedBytes) ?? -1) - (finite(a.estimatedBytes) ?? -1))) {
       accounts.push(`• ${String(entry.accountId)} ${traffic(entry.estimatedBytes)} / ${traffic(entry.payloadBytes)}${entry.partial ? '（缺测）' : ''}`);
     }
-    accounts.push(`• 未归因 ${traffic(day.unattributedBytes)} · 按转发两段估算，合计以整机计量为限`);
+    const note = day.unattributedBytes === 0 && used !== null && used > 0
+      ? '按载荷占比分摊整机用量，无法单独确认其他服务用量'
+      : '按转发两段估算，合计以整机计量为限';
+    accounts.push(`• 未归因 ${traffic(day.unattributedBytes)} · ${note}`);
     if (day.partial) accounts.push('• 采样不完整，估算仅含已观测流量');
     if (!rows.some((entry) => finite(entry.payloadBytes) !== null)) attention.push(`${label}账号均缺测`);
     sections.push(accounts);
@@ -212,11 +226,10 @@ export function renderVpsReport(
     if (FUSE_BAD.has(state)) attention.push(`流量保护：${FUSE_STATE[state] ?? state}`);
     const watched = fuse.sourceStatus === 'provider_confirmed' || fuse.sourceStatus === 'local_wan_estimate'
       ? finite(fuse.effectiveBytes) : null;
-    const cap = finite(fuse.capThresholdBytes);
     const remaining = watched === null || cap === null ? '距保护线 未知'
       : watched >= cap ? '已达到保护线' : `距保护线 ${traffic(cap - watched)}`;
     safety.push(`• 今日已用 **${traffic(watched)}** · ${remaining} （截至 ${stamp(fuse.lastSampleAt, false)}）`);
-    safety.push(`• 预警 ${traffic(fuse.warningThresholdBytes).replace('.00 ', ' ')} · 保护线 ${traffic(cap).replace('.00 ', ' ')} · 北京时间 00:00 重置`);
+    safety.push(`• 预警 ${threshold(warning)} · 保护线 ${threshold(cap)} · 北京时间 00:00 重置`);
     const next = stamp(fuse.nextRecoveryAt);
     safety.push(`• 保护状态 ${FUSE_BAD.has(state) ? '⚠️ ' : ''}**${FUSE_STATE[state] ?? state}** · ${FUSE_SOURCE[String(fuse.sourceStatus)] ?? '来源未知'}，${FUSE_COVERAGE[String(fuse.coverage)] ?? '完整性未知'}${finite(fuse.rateBitsPerSecond) !== null && state === 'CAPPED' ? ` · 出口限速 ${fixed((finite(fuse.rateBitsPerSecond) ?? 0) / 1_000_000, 1)} Mbps` : ''}${next && state === 'CAPPED' ? ` · 恢复于 ${next}` : ''}`);
     safety.push('• 达到保护线后会限制 VPS 对外发送速度，但无法抵消已计费的入站流量');
@@ -234,7 +247,7 @@ export function renderVpsReport(
 
   // 🔎 data quality
   const sources = row(overview.sources);
-  const retiredSources = new Set(['hysteria_traffic', 'hysteria_online']);
+  const retiredSources = new Set(['hysteria_traffic', 'hysteria_online', 'reality_fallback']);
   const sourceNames: Record<string, string> = {
     provider: 'VPS 服务商计量', xray: '账号流量统计', xray_online: '账号在线状态',
   };
@@ -242,13 +255,15 @@ export function renderVpsReport(
     .filter(([name, source]) => !retiredSources.has(name) && row(source).status !== 'ok')
     .map(([name]) => sourceNames[name] ?? '其他监控来源');
   const quality: string[] = ['🔎 **数据状态**'];
+  if (bad.length) attention.push(`${bad.join('、')}异常或过期`);
   quality.push(!Object.keys(sources).length ? '• 监控来源状态未知' : bad.length ? `• ⚠️ 监控来源异常或过期：${bad.join('、')}` : '• 当前使用的监控来源均为最新');
   sections.push(quality);
 
   const failed = unavailable(usageResult) && unavailable(systemResult);
   const conclusion = failed
     ? '❌ 多项数据读取失败'
-    : attention.length ? `⚠️ 需要关注：${attention.join('；')}` : '✅ 运行正常';
+    : attention.length ? `⚠️ 需要关注：${attention.join('；')}`
+      : day.partial ? '部分流量数据缺测，以下为已观测用量' : '✅ 运行正常';
   const text = [`**结论：** ${conclusion}`, ...sections.flatMap((section) => ['', ...section])].join('\n');
   return { text, conclusion, attention, failed };
 }
