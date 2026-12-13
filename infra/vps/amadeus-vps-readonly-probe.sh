@@ -105,6 +105,35 @@ def account(value, expected_id):
         'windowComplete': value.get('windowComplete') is True,
     }
 
+def daily_usage(value, ids):
+    if not isinstance(value, dict) or not isinstance(value.get('day'), str) or not re.fullmatch(r'\d{4}-\d\d-\d\d', value['day']):
+        return None
+    rows = value.get('accounts')
+    if not isinstance(rows, list) or len(rows) != len(ids):
+        return None
+    clean = {}
+    for item in rows:
+        key = item.get('accountId') if isinstance(item, dict) else None
+        if key not in ids or key in clean:
+            return None
+        clean[key] = {
+            'accountId': key,
+            'payloadBytes': count(item.get('payloadBytes')),
+            'estimatedBytes': count(item.get('estimatedBytes')),
+            'partial': item.get('partial') is not False,
+        }
+    return {
+        'day': value['day'],
+        'startAt': timestamp(value.get('startAt')),
+        'endAt': timestamp(value.get('endAt')),
+        'effectiveBytes': count(value.get('effectiveBytes')),
+        'localWanBytes': count(value.get('localWanBytes')),
+        'coverage': value.get('coverage') if value.get('coverage') in ('complete', 'partial_coverage') else 'unknown',
+        'accounts': [clean[key] for key in ids],
+        'unattributedBytes': count(value.get('unattributedBytes')),
+        'partial': value.get('partial') is not False,
+    }
+
 try:
     raw = json.loads(snapshot_path.read_text(encoding='utf-8'))
     if not isinstance(raw, dict):
@@ -204,6 +233,7 @@ try:
         'resetAt': timestamp(provider_in.get('resetAt')),
         'sampledAt': timestamp(provider_in.get('sampledAt')),
     }
+    daily = raw.get('dailyUsage') if isinstance(raw.get('dailyUsage'), dict) else {}
     window_in = raw.get('reportWindow') if isinstance(raw.get('reportWindow'), dict) else {}
     top_in = window_in.get('topAccount') if isinstance(window_in.get('topAccount'), dict) else None
     top = None
@@ -213,6 +243,7 @@ try:
         'generatedAt': timestamp(raw.get('generatedAt')),
         'monitoringStartedAt': timestamp(raw.get('monitoringStartedAt')),
         'accounts': accounts,
+        'dailyUsage': {key: daily_usage(daily.get(key), account_ids) for key in ('today', 'yesterday')},
         'billingCycleStartedAt': timestamp(raw.get('billingCycleStartedAt')),
         'legacy': legacy,
         'protocolTotals': {

@@ -241,6 +241,7 @@ class TrafficFuseStore:
             "capThresholdBytes": CAP_BYTES,
             "remainingHeadroomBytes": max(CAP_BYTES - effective, 0) if isinstance(effective, int) else None,
             "coverage": state["coverage"],
+            "coverageStartedAt": state["first_sample_at"],
             "sourceStatus": state["source_status"],
             "dataUpdatedAt": state["last_sample_at"],
         }
@@ -444,6 +445,11 @@ class TrafficFuseStore:
             events = db.execute("SELECT * FROM events WHERE day=? OR occurred_at>=? ORDER BY occurred_at,event_key LIMIT 64", (day, day_start)).fetchall()
             if row is None:
                 return {"version": 1, "status": "unknown", "day": day, "state": "INIT", "events": []}
+            history = db.execute(
+                "SELECT day, effective_bytes, local_wan_bytes, local_last_sample_at, coverage, source_status, last_sample_at "
+                "FROM day_state WHERE day < ? AND day >= date(?, '-30 days') ORDER BY day DESC",
+                (day, day),
+            )
             return {
                 "version": 1,
                 "generatedAt": utc_timestamp(),
@@ -452,8 +458,19 @@ class TrafficFuseStore:
                 "coverage": row["coverage"],
                 "sourceStatus": row["source_status"],
                 "providerBytes": row["provider_bytes"],
-                "localWanBytes": row["local_wan_bytes"],
+                "localWanBytes": row["local_wan_bytes"] if row["local_last_sample_at"] else None,
                 "effectiveBytes": row["effective_bytes"],
+                "dailyHistory": [
+                    {
+                        "day": closed["day"],
+                        "effectiveBytes": closed["effective_bytes"],
+                        "localWanBytes": closed["local_wan_bytes"] if closed["local_last_sample_at"] else None,
+                        "coverage": closed["coverage"],
+                        "sourceStatus": closed["source_status"],
+                        "lastSampleAt": closed["last_sample_at"],
+                    }
+                    for closed in history
+                ],
                 "warningThresholdBytes": WARNING_BYTES,
                 "capThresholdBytes": CAP_BYTES,
                 "rateBitsPerSecond": CAP_RATE_BPS if row["state"] in {"CAPPED", "RELEASING", "RELEASE_FAILED"} else None,

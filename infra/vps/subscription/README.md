@@ -217,25 +217,29 @@ curl --noproxy '*' -fsS -D - -o /dev/null 'https://sub.example.com:8443/<RANDOM_
 `../systemd/amadeus-gateway-accounting.service.example` 是运行时源码。服务、账号数据库、HY2 Stats
 API secret、KiwiVM 凭据和生成的订阅文件已安装在 VPS 受保护路径；本地模板不含运行时 secret。
 
-### 12 小时流量窗口与采样周期
+### 上海自然日流量
 
-采集器默认每 **60 秒**成功采样一次。账号方向增量、整机 provider 增量和 Reality fallback
-增量都写入受限 SQLite 明细表，并只保留最近 **3 天**；这样 09:30/21:30 报告即使延迟或补跑，
-仍能重算最近 12 小时窗口，而不必依赖上一次消息是否发送成功。原始累计计数继续保留在状态表，
-不会因为窗口清理而丢失。
+采集器默认每 60 秒取一次样，SQLite 保留最近 3 天的账号和服务商增量。
+`dailyUsage.yesterday` 覆盖昨日 00:00 到今日 00:00，供 09:30 晨报使用。
+21:30 晚报和手动报告读取 `dailyUsage.today`，从今日 00:00 统计到最近一次采样。
+时间戳使用 UTC，日期按 `Asia/Shanghai` 划分。跨零点区间按时长分摊，重置后的增量只记入采样日。
 
-`reportWindow` 的 `startAt`/`endAt` 默认覆盖最近 12 小时，并分别给出：
+整机读数来自 `/var/lib/amadeus-traffic-fuse/public-snapshot.json`。
+`effectiveBytes` 是熔断采用的字节数，`localWanBytes` 是网卡收发之和。两个值分开显示。
+40 GB 预警和 50 GB 保护线均使用十进制。熔断快照的 `dailyHistory` 提供最近 30 个已结束自然日的读数。
+Grafana 以 `vps_daily_usage_bytes` 显示今日累计，以 `vps_daily_history_bytes` 绘制逐日曲线。
 
-- `providerBytes`：KiwiVM 整机计数在该窗口的成功采样增量；
-- `subscriptionBytes`：五个 managed 加 `example-device` 的活动账号归因增量；
-- `legacyBytes`：已退役 Legacy 仅在其窗口来源完整时给出；
-- `otherServiceBytes`：`providerBytes - subscriptionBytes` 的未校准残差，报告中必须称为“其他服务/未归因”，
-  不能当作精确的 Caddy/frps/SSH 等单服务计量。
+- `payloadBytes` 是账号上传和下载的合计。计费周期账号累计也使用载荷口径。
+- `estimatedBytes` 估算转发两段占用的双向流量。估算预算取已观测载荷合计的两倍和整机计量的较小值，
+  按账号载荷比例分配，剩余的整数字节按余数由大到小补齐。账号缺测时只统计已观测值，无样本保留未知。
+- `unattributedBytes` 是整机计量减去估算合计。余额为零也不能证明其他服务没有流量。
+  该估算不用于限速或计费。按账号精确计量网卡流量需要独立的转发链路计数。
+- `reportWindow` 仍用于滚动诊断和安全信号，窗口长度以返回的 `seconds` 为准。套餐用量仍取自 KiwiVM。
 
-窗口来源不完整、计数器重置或出现错误时，相关字段保持 `unknown`/`null`，绝不补零。整机套餐累计
-用量仍由 `amadeus_vps_usage` 提供，和上述 12 小时增量分开显示；`reconciliation=uncalibrated`
-时不把残差解释为异常。后续如需把残差拆成 Caddy、frps、SSH、系统出站等服务，再增加各服务的
-独立计数器和对应校准证据，不修改现有账号口径。
+采集服务通过 `amadeus-accounting-snapshot` 补充组读取熔断快照。
+`VPS_TRAFFIC_FUSE_SNAPSHOT_FILE` 默认指向上述文件，显式设为空值可关闭读取。
+只读 SSH 探针只返回已知账号的日汇总，不读取数据库。既有部署的账号清单可能包含额外的托管身份。
+更新采集服务时保留原有 `accounting_store.py`、数据库和账号映射，先核对托管身份集合。
 
 Phase 2 的部署顺序如下，供新环境恢复时参考；不得在 live VPS 上重复创建或轮换账号。先创建专用 `amadeus-accounting` 系统用户和
 `amadeus-accounting-snapshot` 只读共享组；新建 `/var/lib/amadeus-accounting`，使用

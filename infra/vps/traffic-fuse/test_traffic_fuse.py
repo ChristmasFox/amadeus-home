@@ -62,6 +62,28 @@ class TrafficFuseTests(unittest.TestCase):
         self.assertEqual(previous["coverage"], "partial_coverage")
         self.assertEqual(current["coverage"], "partial_coverage")
 
+    def test_history_includes_the_final_midnight_split_and_only_closed_days(self) -> None:
+        self.store.record_sample(sample("2026-12-31T15:59:30Z", 100, rx=40, tx=60))
+        snapshot = self.store.record_sample(sample("2026-12-31T16:00:30Z", 201, rx=90, tx=112))
+        self.assertEqual(snapshot["day"], "2027-01-01")
+        self.assertEqual(snapshot["effectiveBytes"], 51)
+        self.assertEqual(snapshot["dailyHistory"], [{
+            "day": "2026-12-31", "effectiveBytes": 51, "localWanBytes": 51,
+            "coverage": "partial_coverage", "sourceStatus": "provider_confirmed",
+            "lastSampleAt": "2026-12-31T16:00:30Z",
+        }])
+        self.assertEqual(self.store.public_snapshot(day="2026-12-31")["dailyHistory"], [])
+
+    def test_history_is_bounded_and_preserves_missing_wan_samples(self) -> None:
+        for day in range(1, 32):
+            self.store.record_sample(sample(f"2026-12-{day:02}T00:00:00Z", day * 100))
+        snapshot = self.store.record_sample(sample("2027-01-01T00:00:00Z", 3200))
+        history = snapshot["dailyHistory"]
+        self.assertEqual(len(history), 30)
+        self.assertEqual(history[0]["day"], "2026-12-31")
+        self.assertEqual(history[-1]["day"], "2026-12-02")
+        self.assertIsNone(history[0]["localWanBytes"])
+
     def test_dry_unknown_source_is_degraded(self) -> None:
         uncalibrated = TrafficFuseStore(Path(self.tmp.name) / "uncalibrated.sqlite3")
         result = uncalibrated.record_sample(sample("2026-10-10T00:00:00Z", None, rx=0, tx=0, status="unknown"))

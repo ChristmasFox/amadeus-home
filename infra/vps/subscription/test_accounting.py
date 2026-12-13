@@ -1203,6 +1203,8 @@ class PrometheusMetricsTests(unittest.TestCase):
             "version": 1,
             "day": "2026-10-08",
             "state": "WARNED",
+            "lastSampleAt": "2026-10-08T04:01:30Z",
+            "sourceStatus": "provider_confirmed",
             "effectiveBytes": 42_000_000_000,
             "warningThresholdBytes": 40_000_000_000,
             "capThresholdBytes": 50_000_000_000,
@@ -1259,7 +1261,9 @@ class PrometheusMetricsTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             default_cfg = ServiceConfig.from_env()
         self.assertIsNone(default_cfg.metrics_token_file)
-        self.assertIsNone(default_cfg.traffic_fuse_snapshot_file)
+        self.assertEqual(default_cfg.traffic_fuse_snapshot_file, Path("/var/lib/amadeus-traffic-fuse/public-snapshot.json"))
+        with patch.dict(os.environ, {"VPS_TRAFFIC_FUSE_SNAPSHOT_FILE": ""}, clear=True):
+            self.assertIsNone(ServiceConfig.from_env().traffic_fuse_snapshot_file)
 
         with patch.dict(
             os.environ,
@@ -1292,12 +1296,15 @@ class PrometheusMetricsTests(unittest.TestCase):
         metrics_token = "test-metrics-bearer-token-secret"
         token_file.write_text(metrics_token + "\n", encoding="utf-8")
 
+        now = datetime.now(timezone.utc)
         fuse_file = self.root / "fuse-snapshot.json"
         fuse_file.write_text(
             json.dumps(
                 {
                     "version": 1,
-                    "day": "2026-10-08",
+                    "day": now.astimezone(accounting_service.SHANGHAI).date().isoformat(),
+                    "lastSampleAt": now.isoformat(timespec="seconds"),
+                    "sourceStatus": "provider_confirmed",
                     "state": "NORMAL",
                     "effectiveBytes": 12_345_678,
                     "warningThresholdBytes": 40_000_000_000,
@@ -1372,7 +1379,22 @@ class PrometheusMetricsTests(unittest.TestCase):
         self.assertEqual(dashboard["title"], "02 VPS 流量与熔断（每日与总量）")
         self.assertEqual(dashboard["tags"], ["Amadeus", "VPS", "流量", "熔断"])
         panels = dashboard["panels"]
-        self.assertEqual(len(panels), 7)
+        self.assertEqual(dashboard["timezone"], "Asia/Shanghai")
+        self.assertEqual(dashboard["time"], {"from": "now/d", "to": "now"})
+        by_id = {panel["id"]: panel for panel in panels}
+        self.assertEqual(len(by_id), len(panels))
+        self.assertNotIn("[24h]", json.dumps(panels))
+        self.assertNotIn("近 24", str(panels))
+        today = by_id[2]
+        self.assertIn("vps_daily_usage_bytes", [target["expr"] for target in today["targets"]])
+        self.assertNotEqual(today["fieldConfig"]["defaults"].get("noValue"), "0 B")
+        self.assertEqual({target["expr"] for target in by_id[7]["targets"]},
+                         {"vps_account_daily_estimated_bytes", "vps_account_daily_payload_bytes", "vps_account_daily_partial"})
+        history = by_id[8]
+        self.assertEqual(history["type"], "timeseries")
+        self.assertIn("vps_daily_history_bytes", history["targets"][0]["expr"])
+        self.assertIn("+08:00", history["targets"][0]["expr"])
+        self.assertTrue(history["targets"][0]["instant"])
         cycle = next(panel for panel in panels if panel["id"] == 6)
         self.assertEqual(cycle["targets"][0]["expr"], "sort_desc(vps_account_cycle_bytes)")
         self.assertTrue(cycle["targets"][0]["instant"])

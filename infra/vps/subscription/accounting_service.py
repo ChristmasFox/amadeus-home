@@ -12,12 +12,16 @@ import math
 import os
 import re
 import signal
+import sqlite3
 import stat
 import subprocess
 import threading
 import time
 from collections import OrderedDict, deque
+from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Mapping
@@ -122,6 +126,228 @@ def _append_metric_family(
             lines.append(f"{name}{{{encoded}}} {_format_prom_value(value)}")
         else:
             lines.append(f"{name} {_format_prom_value(value)}")
+
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+MAX_SAMPLE_GAP = timedelta(seconds=180)
+MICROSECOND = timedelta(microseconds=1)
+
+
+def _utc(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _bytes(value: object) -> int | None:
+    return value if type(value) is int and 0 <= value < 2**53 else None
+
+
+def _history(fuse: Mapping, midnight: datetime) -> dict[str, Mapping]:
+    rows = fuse.get("dailyHistory")
+    past = {(midnight.date() - timedelta(days=i)).isoformat() for i in range(1, 31)}
+    return {
+        row["day"]: row for row in rows if isinstance(row, Mapping)
+        and isinstance(row.get("day"), str) and row["day"] in past
+    } if isinstance(rows, list) else {}
+
+
+@dataclass
+class _Payload:
+    through: datetime
+    total: int | None = None
+    partial: bool = False
+
+
+def _day_payloads(
+    db: sqlite3.Connection, generated_at: str, start: datetime, end: datetime, ids: tuple[str, ...],
+) -> dict[str, tuple[int | None, bool]]:
+    observed: dict[str, dict[str, _Payload]] = {account: {} for account in ids}
+    protocols = {"vless"}
+    next_day = start + timedelta(days=1)
+    rows = db.execute(
+        "SELECT account_id,protocol,interval_start_at,sampled_at,upload_bytes+download_bytes,counter_reset "
+        "FROM traffic_deltas WHERE sampled_at BETWEEN ? AND ? AND interval_start_at <= ? ORDER BY sampled_at,id",
+        (_utc(start), generated_at, _utc(end)),
+    )
+    for account, protocol, begin_at, sampled_at, amount, reset in rows:
+        if account not in observed:
+            continue
+        begin, sample = _parse_time(begin_at), _parse_time(sampled_at)
+        if begin is None or sample is None:
+            raise ValueError("invalid traffic interval")
+        if sample == start and begin < start and not reset:
+            continue
+        if begin == end and (sample != end or sample == next_day) and not reset:
+            continue
+        protocols.add(protocol)
+        counters = observed[account]
+        if protocol not in counters:
+            counters[protocol] = _Payload(start)
+        counter = counters[protocol]
+        if reset or sample <= begin:
+            counter.partial = True
+            if sample >= next_day or sample > end:
+                continue
+            share = amount
+        else:
+            duration = (sample - begin) // MICROSECOND
+            left = (max(start, begin) - begin) // MICROSECOND
+            right = (min(end, sample) - begin) // MICROSECOND
+            share = amount * right // duration - amount * left // duration
+            if begin > counter.through or sample - begin > MAX_SAMPLE_GAP:
+                counter.partial = True
+        counter.total = (counter.total or 0) + share
+        counter.through = sample
+
+    result = {}
+    for account, counters in observed.items():
+        known = [c.total for c in counters.values() if c.total is not None]
+        partial = not known or counters.keys() != protocols or any(
+            c.partial or end - c.through > MAX_SAMPLE_GAP for c in counters.values()
+        )
+        result[account] = (sum(known) if known else None, partial)
+    return result
+
+
+def _meter_bytes(fuse: Mapping) -> int | None:
+    if fuse.get("sourceStatus") not in ("provider_confirmed", "local_wan_estimate"):
+        return None
+    return _bytes(fuse.get("effectiveBytes"))
+
+
+def _day_usage(
+    fuse: Mapping, start: datetime, end: datetime, payloads: dict[str, tuple[int | None, bool]],
+) -> dict:
+    coverage = fuse.get("coverage")
+    if coverage not in ("complete", "partial_coverage"):
+        coverage = "unknown"
+    effective = _meter_bytes(fuse)
+    known = {key: value for key, (value, _) in payloads.items() if value is not None}
+    estimates = {}
+    remainder = None
+    if effective is not None and known:
+        total = sum(known.values())
+        budget = min(effective, 2 * total)
+        remainder = effective - budget
+        fractions = {}
+        for key, value in known.items():
+            estimates[key], fractions[key] = divmod(value * budget, total or 1)
+        ranked = sorted(known, key=lambda key: (-fractions[key], key))
+        for key in ranked[:budget - sum(estimates.values())]:
+            estimates[key] += 1
+    stamp = fuse.get("lastSampleAt")
+    sampled = _parse_time(stamp) if isinstance(stamp, str) else None
+    incomplete = sampled is None or abs(end - sampled) > MAX_SAMPLE_GAP
+    return {
+        "day": start.date().isoformat(), "startAt": _utc(start), "endAt": _utc(end),
+        "effectiveBytes": effective, "localWanBytes": _bytes(fuse.get("localWanBytes")),
+        "coverage": coverage, "unattributedBytes": remainder,
+        "partial": incomplete or coverage == "unknown" or effective is None or not known or any(partial for _, partial in payloads.values()),
+        "accounts": [
+            {"accountId": key, "payloadBytes": value, "estimatedBytes": estimates.get(key), "partial": partial}
+            for key, (value, partial) in payloads.items()
+        ],
+    }
+
+
+def _read_fuse(path: Path | None) -> dict | None:
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _today_sample(fuse: Mapping, now: datetime) -> datetime | None:
+    stamp = fuse.get("lastSampleAt")
+    sample = _parse_time(stamp) if isinstance(stamp, str) else None
+    today = now.astimezone(SHANGHAI).date()
+    if (sample and timedelta(0) <= now - sample <= MAX_SAMPLE_GAP
+            and sample.astimezone(SHANGHAI).date() == today and fuse.get("day") == today.isoformat()):
+        return sample
+    return None
+
+
+def _service_snapshot(store: AccountingStore, fuse_file: Path | None, **kwargs) -> tuple[dict, dict | None]:
+    fuse = _read_fuse(fuse_file)
+    snapshot = AccountingStore.public_snapshot(store, **kwargs)
+    daily = snapshot["dailyUsage"] = {"today": None, "yesterday": None}
+    if not fuse:
+        return snapshot, None
+    try:
+        now = _parse_time(snapshot["generatedAt"])
+        midnight = now.astimezone(SHANGHAI).replace(hour=0, minute=0, second=0, microsecond=0)
+        previous = midnight - timedelta(days=1)
+        ids = tuple(row["accountId"] for row in snapshot["accounts"] if row["accountId"] != LEGACY_ID)
+        uri = store.path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+            db.execute("BEGIN")
+            yesterday = _history(fuse, midnight).get(previous.date().isoformat())
+            if yesterday:
+                daily["yesterday"] = _day_usage(
+                    yesterday, previous, midnight, _day_payloads(db, snapshot["generatedAt"], previous, midnight, ids),
+                )
+            sample = _today_sample(fuse, now)
+            if sample:
+                daily["today"] = _day_usage(
+                    fuse, midnight, sample, _day_payloads(db, snapshot["generatedAt"], midnight, sample, ids),
+                )
+    except Exception as error:
+        logging.warning("daily accounting unavailable code=%s", type(error).__name__)
+    return snapshot, fuse
+
+
+class ServiceAccountingStore(AccountingStore):
+    def __init__(self, path: str | Path, fuse_file: Path | None):
+        super().__init__(path)
+        self.fuse_file = fuse_file
+
+    def public_snapshot(self, **kwargs) -> dict:
+        return _service_snapshot(self, self.fuse_file, **kwargs)[0]
+
+
+def _daily_metrics(lines: list[str], snapshot: Mapping, fuse: Mapping | None) -> None:
+    daily = snapshot.get("dailyUsage")
+    today = daily.get("today") if isinstance(daily, Mapping) else None
+    if isinstance(today, Mapping):
+        for field, name, help_text in (
+            ("unattributedBytes", "vps_daily_unattributed_bytes", "Daily bytes outside estimated account traffic."),
+            ("localWanBytes", "vps_daily_local_wan_bytes", "Daily local WAN receive and transmit bytes."),
+        ):
+            value = _bytes(today.get(field))
+            if value is not None:
+                _append_metric_family(lines, name, help_text, "gauge", [({}, value)])
+        managed = {item["accountId"] for item in snapshot.get("accounts", []) if isinstance(item, Mapping) and "accountId" in item}
+        accounts = today.get("accounts")
+        if isinstance(accounts, list):
+            for field, name, help_text in (
+                ("estimatedBytes", "vps_account_daily_estimated_bytes", "Estimated forwarded bytes by account today."),
+                ("payloadBytes", "vps_account_daily_payload_bytes", "Observed payload bytes by account today."),
+                ("partial", "vps_account_daily_partial", "Account payload has incomplete coverage today."),
+            ):
+                samples = []
+                for row in accounts:
+                    if not isinstance(row, Mapping):
+                        continue
+                    key = row.get("accountId")
+                    value = row.get(field)
+                    if not isinstance(key, str) or key not in managed or key == LEGACY_ID:
+                        continue
+                    if field == "partial" and isinstance(value, bool):
+                        samples.append(({"account": key}, int(value)))
+                    elif field != "partial" and _bytes(value) is not None:
+                        samples.append(({"account": key}, value))
+                _append_metric_family(lines, name, help_text, "gauge", samples)
+    if isinstance(fuse, Mapping):
+        generated = snapshot.get("generatedAt")
+        now = _parse_time(generated) if isinstance(generated, str) else None
+        history = _history(fuse, (now or datetime.now(timezone.utc)).astimezone(SHANGHAI))
+        _append_metric_family(
+            lines, "vps_daily_history_bytes", "Completed Shanghai calendar day traffic-fuse usage in bytes.", "gauge",
+            [({"day": day}, amount) for day, row in sorted(history.items())
+             if (amount := _meter_bytes(row)) is not None],
+        )
 
 
 def format_prometheus_metrics(
@@ -251,9 +477,12 @@ def format_prometheus_metrics(
         security_samples,
     )
 
+    _daily_metrics(lines, accounting_snapshot, fuse_snapshot)
     if isinstance(fuse_snapshot, Mapping):
         daily_samples: list[tuple[dict[str, str], int | float]] = []
-        daily_usage = _prom_number(fuse_snapshot.get("effectiveBytes"))
+        generated = accounting_snapshot.get("generatedAt")
+        now = _parse_time(generated) if isinstance(generated, str) else None
+        daily_usage = _meter_bytes(fuse_snapshot) if _today_sample(fuse_snapshot, now or datetime.now(timezone.utc)) else None
         if daily_usage is not None:
             daily_samples.append(({}, daily_usage))
         _append_metric_family(
@@ -735,7 +964,7 @@ class ServiceConfig:
             raise ValueError("HY2_AUTH_FAIL_MODE must be telemetry or enforce")
         raw_metrics_token_file = os.environ.get("VPS_METRICS_TOKEN_FILE", "").strip()
         metrics_token_file = Path(raw_metrics_token_file) if raw_metrics_token_file else None
-        raw_fuse_snapshot_file = os.environ.get("VPS_TRAFFIC_FUSE_SNAPSHOT_FILE", "").strip()
+        raw_fuse_snapshot_file = os.environ.get("VPS_TRAFFIC_FUSE_SNAPSHOT_FILE", "/var/lib/amadeus-traffic-fuse/public-snapshot.json").strip()
         traffic_fuse_snapshot_file = Path(raw_fuse_snapshot_file) if raw_fuse_snapshot_file else None
         return cls(
             db_path=os.environ.get("ACCOUNTING_DB_PATH", "/var/lib/amadeus-accounting/subscription-accounts.sqlite"),
@@ -899,7 +1128,7 @@ class AccountingCollector:
             generation = self._hysteria_generation()
             self.store.record_counter_sample(
                 source="hysteria_traffic", protocol="hy2", counters=counters,
-                generation=generation, sampled_at=sampled_at, baseline=first_sample or self.store.public_snapshot().get("monitoringStartedAt") is None,
+                generation=generation, sampled_at=sampled_at, baseline=first_sample or AccountingStore.public_snapshot(self.store).get("monitoringStartedAt") is None,
             )
             logging.info("accounting source=hysteria_traffic status=ok account_counters=%d", len(counters))
         except Exception as error:
@@ -921,7 +1150,7 @@ class AccountingCollector:
             self.store.record_counter_sample(
                 source="xray", protocol="vless", counters=counters,
                 generation=generation, sampled_at=sampled_at,
-                baseline=first_sample or self.store.public_snapshot().get("monitoringStartedAt") is None,
+                baseline=first_sample or AccountingStore.public_snapshot(self.store).get("monitoringStartedAt") is None,
             )
             logging.info("accounting source=xray status=ok account_counters=%d", len(counters))
         except Exception as error:
@@ -1045,21 +1274,13 @@ class AccountingRequestHandler(BaseHTTPRequestHandler):
             self._reply(401, {"status": "unauthorized"})
             return
         try:
-            accounting_snapshot = self.server.accounting_store.public_snapshot(
+            accounting_snapshot, fuse_snapshot = _service_snapshot(
+                self.server.accounting_store, self.server.traffic_fuse_snapshot_file,
                 auth_security=self.server.auth_failure_tracker.snapshot(),
             )
         except Exception:
             self._reply(503, {"status": "error"})
             return
-        fuse_snapshot: Mapping[str, object] | None = None
-        fuse_file = self.server.traffic_fuse_snapshot_file
-        if fuse_file is not None:
-            try:
-                parsed = json.loads(fuse_file.read_text(encoding="utf-8"))
-                if isinstance(parsed, dict):
-                    fuse_snapshot = parsed
-            except (OSError, ValueError, TypeError):
-                fuse_snapshot = None
         body = format_prometheus_metrics(accounting_snapshot, fuse_snapshot, read_systemd_service_states()).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", PROMETHEUS_CONTENT_TYPE)
@@ -1144,7 +1365,7 @@ class AccountingRequestHandler(BaseHTTPRequestHandler):
 def run_service() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(), format="%(levelname)s %(message)s")
     config = ServiceConfig.from_env()
-    store = AccountingStore(config.db_path)
+    store = ServiceAccountingStore(config.db_path, config.traffic_fuse_snapshot_file)
     auth_tracker = AuthFailureTracker(
         window_seconds=config.hy2_auth_fail_window_seconds,
         threshold=config.hy2_auth_fail_threshold,

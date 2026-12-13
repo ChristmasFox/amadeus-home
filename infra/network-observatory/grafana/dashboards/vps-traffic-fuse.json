@@ -10,6 +10,297 @@
         "type": "prometheus",
         "uid": "ano-vm"
       },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "noValue": "未知",
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "整机计量"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#73BF69",
+                      "value": null
+                    },
+                    {
+                      "color": "#FF9830",
+                      "value": 40000000000
+                    },
+                    {
+                      "color": "#F2495C",
+                      "value": 50000000000
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "距保护线"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    },
+                    {
+                      "color": "green",
+                      "value": 10000000001
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "网卡收发"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "未归因"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 14,
+        "x": 0,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 26
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_daily_usage_bytes",
+          "instant": true,
+          "range": false,
+          "refId": "A",
+          "legendFormat": "整机计量"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "clamp_min(vps_fuse_threshold_bytes{level=\"fuse\"} - ignoring(level) vps_daily_usage_bytes, 0)",
+          "instant": true,
+          "range": false,
+          "refId": "B",
+          "legendFormat": "距保护线"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_daily_local_wan_bytes",
+          "instant": true,
+          "range": false,
+          "refId": "C",
+          "legendFormat": "网卡收发"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_daily_unattributed_bytes",
+          "instant": true,
+          "range": false,
+          "refId": "D",
+          "legendFormat": "未归因"
+        }
+      ],
+      "title": "今日流量 · 北京时间 00:00 至今",
+      "type": "stat",
+      "description": "整机计量与 40 GB 预警、50 GB 保护线共用熔断读数。网卡收发为本地入站与出站之和，两者因采样时点等原因可能略有差异。未归因为整机计量扣除账号估算合计的余额。"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "noValue": "未知",
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "已用"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "总配额"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 14,
+        "y": 0
+      },
+      "id": 9,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_provider_cycle_used_bytes",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "vps_provider_cycle_quota_bytes",
+          "instant": true,
+          "range": false,
+          "refId": "B"
+        }
+      ],
+      "title": "本计费周期 · 整机",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
       "description": "当前计费周期已用流量占总配额的比例（已用 / 总配额）。",
       "fieldConfig": {
         "defaults": {
@@ -39,8 +330,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 12,
-        "x": 0,
+        "w": 4,
+        "x": 20,
         "y": 0
       },
       "id": 1,
@@ -70,11 +361,11 @@
           "expr": "vps_provider_cycle_used_bytes / vps_provider_cycle_quota_bytes",
           "instant": true,
           "range": false,
-          "legendFormat": "本月配额已用",
+          "legendFormat": "套餐已用",
           "refId": "A"
         }
       ],
-      "title": "本月流量总配额进度条",
+      "title": "本计费周期 · 配额进度",
       "type": "bargauge"
     },
     {
@@ -82,109 +373,128 @@
         "type": "prometheus",
         "uid": "ano-vm"
       },
+      "description": "载荷为代理上传和下载之和。按转发两段估算，若两倍载荷合计超过整机计量，则按载荷占比分摊整机计量。缺测只统计已观测值，无样本显示未知。",
       "fieldConfig": {
         "defaults": {
           "unit": "decbytes",
-          "noValue": "0 B"
+          "noValue": "未知",
+          "decimals": 2
         },
         "overrides": [
           {
             "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
+              "id": "byName",
+              "options": "账号"
             },
             "properties": [
               {
-                "id": "displayName",
-                "value": "本月已用"
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "双向估算"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
               },
               {
                 "id": "color",
                 "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#5794F2"
+                  "mode": "continuous-blues"
                 }
               }
             ]
           },
           {
             "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
+              "id": "byName",
+              "options": "上下行载荷"
             },
             "properties": [
               {
-                "id": "displayName",
-                "value": "本月总配额"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#73BF69"
-                }
+                "id": "custom.width",
+                "value": 130
               }
             ]
           },
           {
             "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
+              "id": "byName",
+              "options": "采样"
             },
             "properties": [
               {
-                "id": "displayName",
-                "value": "近 24h 流量"
+                "id": "unit",
+                "value": "none"
               },
               {
-                "id": "thresholds",
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.cellOptions",
                 "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "#73BF69",
-                      "value": null
-                    },
-                    {
-                      "color": "#FF9830",
-                      "value": 30000000000
-                    },
-                    {
-                      "color": "#F2495C",
-                      "value": 40000000000
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "color": "green",
+                        "index": 0,
+                        "text": "正常"
+                      },
+                      "1": {
+                        "color": "orange",
+                        "index": 1,
+                        "text": "缺测"
+                      }
                     }
-                  ]
-                }
+                  }
+                ]
               }
             ]
           }
         ]
       },
       "gridPos": {
-        "h": 5,
-        "w": 12,
-        "x": 12,
-        "y": 0
+        "h": 10,
+        "w": 14,
+        "x": 0,
+        "y": 5
       },
-      "id": 2,
+      "id": 7,
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "vertical",
-        "wideLayout": false,
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "value_and_name",
-        "text": {
-          "titleSize": 14,
-          "valueSize": 32
-        }
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "双向估算",
+            "desc": true
+          }
+        ]
       },
       "targets": [
         {
@@ -192,54 +502,97 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "vps_provider_cycle_used_bytes",
+          "expr": "vps_account_daily_estimated_bytes",
           "instant": true,
           "range": false,
-          "refId": "A"
+          "refId": "A",
+          "format": "table"
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "vps_provider_cycle_quota_bytes",
+          "expr": "vps_account_daily_payload_bytes",
           "instant": true,
           "range": false,
-          "refId": "B"
+          "refId": "B",
+          "format": "table"
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "increase(vps_provider_bytes_total[24h])",
+          "expr": "vps_account_daily_partial",
           "instant": true,
           "range": false,
-          "refId": "C"
+          "refId": "C",
+          "format": "table"
         }
       ],
-      "title": "流量概览（已用 / 总配额 / 近 24h）",
-      "type": "stat"
+      "title": "今日各账号 · 双向估算与上下行载荷",
+      "type": "table",
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "account",
+            "mode": "outerTabular"
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "account",
+                "Value #A",
+                "Value #B",
+                "Value #C"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "account": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3
+            },
+            "renameByName": {
+              "account": "账号",
+              "Value #A": "双向估算",
+              "Value #B": "上下行载荷",
+              "Value #C": "采样"
+            }
+          }
+        }
+      ]
     },
     {
       "datasource": {
         "type": "prometheus",
         "uid": "ano-vm"
       },
-      "description": "所有协议按账号合计。首次从启用统计时开始采集，此后随 KiwiVM 账期重置，在确认新周期后的首个采样点归零。",
+      "description": "各账号上传和下载之和，随 KiwiVM 账期重置。未折算转发的另一段。",
       "fieldConfig": {
         "defaults": {
           "unit": "decbytes",
           "color": {
             "mode": "continuous-BlPu"
-          }
+          },
+          "noValue": "未知"
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
+        "h": 10,
+        "w": 10,
+        "x": 14,
         "y": 5
       },
       "id": 6,
@@ -269,58 +622,7 @@
           "refId": "A"
         }
       ],
-      "title": "每账号本计费周期累计流量",
-      "type": "bargauge"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "ano-vm"
-      },
-      "description": "按账号汇总近 24 小时流量增量。",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "decbytes",
-          "color": {
-            "mode": "continuous-GrYlRd"
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 5
-      },
-      "id": 7,
-      "options": {
-        "orientation": "horizontal",
-        "displayMode": "gradient",
-        "showUnfilled": true,
-        "valueMode": "text",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "ano-vm"
-          },
-          "expr": "sort_desc(sum by (account) (increase(vps_account_bytes_total{direction=\"total\"}[24h])))",
-          "instant": true,
-          "range": false,
-          "legendFormat": "{{account}}",
-          "refId": "A"
-        }
-      ],
-      "title": "每账号近 24h 流量（合并统计）",
+      "title": "各账号本计费周期 · 上下行载荷",
       "type": "bargauge"
     },
     {
@@ -333,10 +635,11 @@
           "unit": "decbytes",
           "custom": {
             "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "fillOpacity": 15,
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 8,
             "lineWidth": 2,
-            "showPoints": "never"
+            "showPoints": "never",
+            "spanNulls": false
           }
         },
         "overrides": [
@@ -397,14 +700,48 @@
                 "value": 0
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "整机计量"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "网卡收发"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
           }
         ]
       },
       "gridPos": {
-        "h": 8,
+        "h": 9,
         "w": 12,
         "x": 0,
-        "y": 14
+        "y": 15
       },
       "id": 4,
       "options": {
@@ -423,8 +760,8 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "increase(vps_provider_bytes_total[24h])",
-          "legendFormat": "近 24h 全 VPS 流量",
+          "expr": "vps_daily_local_wan_bytes",
+          "legendFormat": "网卡收发",
           "refId": "A"
         },
         {
@@ -433,7 +770,7 @@
             "uid": "ano-vm"
           },
           "expr": "vps_daily_usage_bytes",
-          "legendFormat": "熔断口径当日流量",
+          "legendFormat": "整机计量",
           "refId": "B"
         },
         {
@@ -455,8 +792,9 @@
           "refId": "D"
         }
       ],
-      "title": "每日流量趋势与 40G / 50G 熔断线",
-      "type": "timeseries"
+      "title": "日内累计 · 每天 00:00 重置",
+      "type": "timeseries",
+      "description": "北京时间。整机计量决定熔断，网卡收发用于核对。图表时间范围可调整。"
     },
     {
       "datasource": {
@@ -477,10 +815,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 9,
         "w": 12,
         "x": 12,
-        "y": 14
+        "y": 15
       },
       "id": 5,
       "options": {
@@ -504,8 +842,140 @@
           "refId": "A"
         }
       ],
-      "title": "全 VPS 实时流量速率",
+      "title": "整机流量速率 · 5 分钟均值",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "noValue": "未知",
+          "decimals": 2,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 12,
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              },
+              {
+                "color": "#FF9830",
+                "value": 40000000000
+              },
+              {
+                "color": "#F2495C",
+                "value": 50000000000
+              }
+            ]
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#5794F2"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "label_replace(max by (day) (vps_daily_history_bytes), \"day\", \"${1}T00:00:00+08:00\", \"day\", \"(.+)\")",
+          "instant": true,
+          "range": false,
+          "refId": "A",
+          "format": "table"
+        }
+      ],
+      "title": "每日用量 · 最近 30 个自然日",
+      "type": "timeseries",
+      "description": "北京时间，每个点对应当日 00:00 到次日 00:00 的整机熔断计量，不含今天。缺失日不补零。跨零点采样按时长分摊。",
+      "timeFrom": "31d",
+      "hideTimeOverride": true,
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "day",
+                "Value"
+              ]
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "day",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DDTHH:mm:ssZ"
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "day": 0,
+              "Value": 1
+            },
+            "renameByName": {
+              "day": "Time",
+              "Value": "整机计量"
+            }
+          }
+        }
+      ]
     },
     {
       "datasource": {
@@ -606,7 +1076,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 33
       },
       "id": 3,
       "options": {
@@ -664,7 +1134,7 @@
       "type": "stat"
     }
   ],
-  "refresh": "30s",
+  "refresh": "1m",
   "schemaVersion": 39,
   "tags": [
     "Amadeus",
@@ -676,12 +1146,12 @@
     "list": []
   },
   "time": {
-    "from": "now-24h",
+    "from": "now/d",
     "to": "now"
   },
   "timepicker": {},
-  "timezone": "browser",
+  "timezone": "Asia/Shanghai",
   "title": "02 VPS 流量与熔断（每日与总量）",
   "uid": "vps-traffic-fuse",
-  "version": 1
+  "version": 2
 }
