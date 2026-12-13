@@ -53,6 +53,8 @@ test('chat sessions are told shared memory is searchable and private memory is o
   assert.match(MEMORY_RECALL_RULE, /共享记忆/u);
   assert.match(MEMORY_RECALL_RULE, /仅私聊保存的记忆不会出现在群聊/u);
   assert.match(MEMORY_RECALL_RULE, /换关键词/u);
+  assert.match(MEMORY_RECALL_RULE, /立即.*原文关键词.*语义检索需等索引/u);
+  assert.match(MEMORY_RECALL_RULE, /memory_get.*file/u);
   assert.match(MEMORY_RECALL_RULE, /corpus=memory/u);
   assert.doesNotMatch(MEMORY_RECALL_RULE, /owner/iu, 'no owner-only wording');
   assert.doesNotMatch(MEMORY_RECALL_RULE, /Arthur|Kurisu|MEMORY\.md|SOUL/u, 'neutral tool-behaviour wording only');

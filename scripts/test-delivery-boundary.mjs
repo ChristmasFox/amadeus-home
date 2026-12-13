@@ -4,8 +4,11 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import vm from 'node:vm';
-import { patchWhatsAppSource, patchWhatsAppIngressQueueSource } from './patch-openclaw-whatsapp-voice-lifecycle.mjs';
-import { installSource, upstream, boundaryHookKeys, verifyLiveSource } from '../integrations/openclaw/delivery-boundary/install.mjs';
+import { mock } from 'node:test';
+import { patchWhatsAppSource, patchWhatsAppIngressQueueSource, patchWhatsAppConversationBatchingSource, patchWhatsAppNativeBatchingSource } from './patch-openclaw-whatsapp-voice-lifecycle.mjs';
+import { patchWhatsAppMonitorSource } from './patch-openclaw-whatsapp-image-burst.mjs';
+import { patchSource as patchHabitatContext } from './patch-openclaw-habitat-context.mjs';
+import { PIN, installSource, upstream, boundaryHookKeys, verifyLiveSource } from '../integrations/openclaw/delivery-boundary/install.mjs';
 import { CORE_PIN as IMAGE_COMPLETION_PIN, assertPinnedCoreVersion, installCoreCompletionSource } from '../integrations/openclaw/delivery-boundary/core-completion.mjs';
 const require = createRequire(new URL('../plugins/amadeus/package.json', import.meta.url));
 const host = dirname(dirname(dirname(require.resolve('openclaw/plugin-sdk/core'))));
@@ -76,8 +79,308 @@ assert.ok(runnerBody.indexOf('scheduleMediaGenerationTaskCompletion')<runnerBody
 const runnerScope={};const runTask=vm.runInNewContext(`${coreOriginal.slice(runnerNode.start,runnerNode.end)}; runMediaGenerationTask`,runnerScope);
 await assert.rejects(runTask({generationLabel:'image',lifecycle:{createTaskRun(){throw new Error('admission rejected');}},sessionKey:'owner-session',requesterAgentId:'main',prompt:'image',scheduleBackgroundWork(){},onAsyncTaskStarted(){preAdmissionAck++;}}),/admission rejected/u);
 assert.equal(preAdmissionAck,0,'pre-admission failure cannot produce an accepted acknowledgement');
-const withLifecycle = patchWhatsAppIngressQueueSource(patchWhatsAppSource(transformed));
+const withLifecycle = patchWhatsAppIngressQueueSource(patchWhatsAppSource(patchWhatsAppMonitorSource(transformed)));
 assert.equal(acornParse(withLifecycle).type, 'Program');
+
+{
+  const batched = patchWhatsAppNativeBatchingSource(withLifecycle);
+  const source = patchHabitatContext(PIN.module, batched);
+  const previous = patchWhatsAppConversationBatchingSource(withLifecycle);
+  assert.equal(patchWhatsAppNativeBatchingSource(previous), batched);
+  assert.equal(patchWhatsAppNativeBatchingSource(source), source);
+  assert.equal(patchHabitatContext(PIN.module, source), source);
+  const plainTextOnly = source.replace(/^.*singleText: params.msg.amadeusSingleText.*\n/mu, '');
+  assert.notEqual(plainTextOnly, source);
+  assert.equal(patchHabitatContext(PIN.module, plainTextOnly), source);
+  assert.throws(() => patchWhatsAppNativeBatchingSource(previous.replace('trackKey(key, senderKey);', 'trackKey(key);')), /single text timer anchor count=0/u);
+  assert.throws(() => patchWhatsAppNativeBatchingSource(previous.replace('const messageDebouncer =', 'const other =')), /default text account anchor count=0/u);
+  const native = await import(require.resolve('openclaw/plugin-sdk/channel-inbound-debounce'));
+  const { shouldDebounceTextInbound } = await import(require.resolve('openclaw/plugin-sdk/channel-inbound'));
+  const { fanInChannelIngressLifecycles } = await import(require.resolve('openclaw/plugin-sdk/channel-ingress-runtime'));
+  const listener = source.slice(source.indexOf('const messageDebouncer = createWhatsAppInboundMessageDebouncer('),
+    source.indexOf('const shouldSkipStaleAppend ='));
+  const policy = source.slice(source.indexOf('const shouldDebounce = (msg) => amadeusIsAlbumChild(msg)'), source.indexOf('let connection;'));
+  const admission = functionNode('requireWhatsAppInboundAdmission', source);
+  const functions = source.slice(source.indexOf('const ingressLifecycleKey = Symbol('),
+    source.indexOf('//#region extensions/whatsapp/src/inbound/media.ts'));
+
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  mock.method(performance, 'now', () => Date.now());
+  try {
+    const tick = async ms => {
+      mock.timers.tick(ms);
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    const delivered = [], read = [], errors = [], decisions = new Map();
+    const isolation = Symbol.for('amadeus.whatsapp.single-text');
+    const create = vm.runInNewContext(`
+      ${source.slice(admission.start, admission.end)}
+      ${functions}
+      (options) => {
+        const cfg = options.cfg;
+        ${policy}
+        options.shouldDebounce ??= shouldDebounce;
+        ${listener}
+        return messageDebouncer;
+      }
+    `, {
+      ...native, fanInChannelIngressLifecycles, shouldDebounceTextInbound, setTimeout, clearTimeout, performance, getPrimaryIdentityId: () => 'sender',
+      maybeMarkInboundAsRead: id => read.push(id), publishPendingWorkState() {},
+      inboundLogger: { error: ({ error }) => errors.push(error) }, inboundConsoleLog: { error() {} },
+    });
+    const queue = (windowMs = 900, overrides = {}) => create({
+      cfg: { channels: { whatsapp: { defaultAccount: 'primary' } }, messages: { inbound: { debounceMs: windowMs } } },
+      onMessage: msg => {
+        delivered.push(msg.payload.body);
+        if (msg.amadeusSingleText) decisions.set(msg.payload.body, msg.amadeusSingleText[isolation]);
+      },
+      ...overrides,
+    });
+    const text = (body, payload = {}, fields = {}) => ({
+      admission: { accountId: 'primary', conversation: { kind: 'direct', id: 'chat' } },
+      platform: { fromMe: false }, event: { id: body }, readReceipt: body,
+      payload: { body, amadeusPlainText: true, amadeusHabitatForwarded: false, ...payload },
+      ...fields,
+    });
+
+    let loads = 0;
+    const dm = queue(900, { loadConfig: () => {
+      loads++;
+      return { messages: { inbound: { byChannel: { whatsapp: 900 } } } };
+    } });
+    const initialLoads = loads;
+    await dm.enqueue(text('one'));
+    assert.equal(loads - initialLoads, 1);
+    await tick(399);
+    assert.deepEqual(delivered, []);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), ['one']);
+    assert.deepEqual(read.splice(0), ['one']);
+    assert.equal(dm.hasPendingWork(), false);
+    await tick(499);
+    const outcome = decision => Promise.race([decision, new Promise(resolve => setImmediate(resolve, 'pending'))]);
+    assert.equal(await outcome(decisions.get('one')), 'pending');
+    await tick(1);
+    assert.equal(await outcome(decisions.get('one')), true);
+
+    await dm.enqueue(text('a'));
+    await tick(399);
+    await dm.enqueue(text('b'));
+    await tick(899);
+    assert.deepEqual(delivered, []);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), ['a\nb']);
+    assert.deepEqual(read.splice(0), ['a', 'b']);
+
+    await dm.enqueue(text('first'));
+    await tick(560);
+    await dm.enqueue(text('next'));
+    assert.deepEqual(delivered.splice(0), ['first']);
+    assert.equal(await outcome(decisions.get('first')), false);
+    await tick(899);
+    assert.deepEqual(delivered, []);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), ['next']);
+    assert.equal(await outcome(decisions.get('next')), false);
+    assert.deepEqual(read.splice(0), ['first', 'next']);
+
+    await dm.enqueue(text('early'));
+    await tick(400);
+    await dm.enqueue(text('second'));
+    await tick(560);
+    await dm.enqueue(text('third'));
+    await tick(900);
+    assert.deepEqual(delivered.splice(0), ['early', 'second\nthird']);
+    assert.equal(await outcome(decisions.get('early')), false);
+
+    for (let i = 0; i < 12; i++) {
+      if (i) await tick(380);
+      await dm.enqueue(text(String(i)));
+    }
+    await tick(319);
+    assert.deepEqual(delivered, []);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), [Array.from({ length: 12 }, (_, i) => i).join('\n')]);
+
+    await dm.enqueue(text('blocked'));
+    await tick(855);
+    mock.timers.setTime(Date.now() + 95);
+    await dm.enqueue(text('during-block'));
+    assert.equal(await outcome(decisions.get('blocked')), false);
+    await tick(900);
+    assert.deepEqual(delivered.splice(0), ['blocked', 'during-block']);
+    assert.equal(await outcome(decisions.get('during-block')), false);
+
+    await dm.enqueue(text('expired'));
+    await tick(950);
+    assert.deepEqual(delivered.splice(0), ['expired']);
+    assert.equal(decisions.has('expired'), false);
+
+    const start = Date.now();
+    for (const at of [0, 560, 1300, 2100, 2900, 3700, 4400]) {
+      await tick(start + at - Date.now());
+      await dm.enqueue(text(String(at)));
+    }
+    await tick(99);
+    assert.deepEqual(delivered.splice(0), ['0']);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), ['560\n1300\n2100\n2900\n3700\n4400']);
+    await tick(200);
+    await dm.enqueue(text('4700'));
+    await tick(600);
+    await dm.enqueue(text('5300'));
+    await tick(900);
+    assert.deepEqual(delivered.splice(0), ['4700', '5300']);
+    assert.equal(await outcome(decisions.get('4700')), false);
+    assert.equal(await outcome(decisions.get('5300')), false);
+
+    const hold = Promise.withResolvers();
+    const busy = queue(900, { onMessage: msg => {
+      delivered.push(msg.payload.body);
+      if (msg.payload.body === 'hold') return hold.promise;
+    } });
+    await busy.enqueue(text('hold'));
+    await tick(560);
+    await busy.enqueue(text('waiting'));
+    await tick(4140);
+    await busy.enqueue(text('new'));
+    await tick(600);
+    await busy.enqueue(text('batch'));
+    hold.resolve();
+    await tick(900);
+    assert.deepEqual(delivered.splice(0), ['hold', 'waiting', 'new\nbatch']);
+
+    const boundaryResults = {};
+    for (const boundary of ['command', 'drain']) {
+      const blocker = Promise.withResolvers();
+      const facts = [];
+      const blocked = queue(900, { onMessage: msg => {
+        if (msg.payload.body === 'hold') return blocker.promise;
+        if (msg.payload.body.startsWith('fact')) facts.push(msg.amadeusSingleText?.[isolation] ?? true);
+      } });
+      await blocked.enqueue(text('hold'));
+      await tick(1000);
+      await blocked.enqueue(text('fact1'));
+      await tick(100);
+      const stop = boundary === 'command' ? blocked.enqueue(text('/stop')) : blocked.drain();
+      await tick(350);
+      blocker.resolve();
+      await stop;
+      await tick(100);
+      await blocked.enqueue(text('fact2'));
+      await tick(900);
+      boundaryResults[boundary] = await Promise.all(facts.map(outcome));
+    }
+
+    let interval = 900;
+    const reload = queue(900, { loadConfig: () => ({ messages: { inbound: { debounceMs: interval } } }) });
+    await reload.enqueue(text('head'));
+    await tick(560);
+    interval = 200;
+    await reload.enqueue(text('tail'));
+    await tick(199);
+    assert.deepEqual(delivered.splice(0), ['head']);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), ['tail']);
+    assert.equal(await outcome(decisions.get('tail')), false);
+
+    const burst = Date.now();
+    for (const at of [0, 560, 700, 850, 1000, 1150, 1300, 1450, 1600]) {
+      await tick(burst + at - Date.now());
+      interval = at === 0 ? 900 : 200;
+      await reload.enqueue(text(String(at)));
+    }
+    await tick(200);
+    assert.deepEqual({ ...boundaryResults, reload: delivered.splice(0) }, {
+      command: [true, true],
+      drain: [true, true],
+      reload: ['0', '560\n700\n850\n1000\n1150\n1300\n1450\n1600'],
+    });
+
+    await dm.enqueue(text('solo'));
+    await tick(400);
+    await dm.enqueue(text('elsewhere', {}, { admission: { accountId: 'other', conversation: { kind: 'direct', id: 'chat' } } }));
+    await dm.enqueue(text('/stop'));
+    assert.equal(await outcome(decisions.get('solo')), true);
+    assert.deepEqual(delivered.splice(0), ['solo', '/stop']);
+    await tick(900);
+    assert.deepEqual(delivered.splice(0), ['elsewhere']);
+    assert.equal(decisions.has('elsewhere'), false);
+
+    await dm.enqueue(text('before'));
+    await tick(100);
+    await dm.enqueue(text('/stop'));
+    await dm.enqueue(text('after'));
+    await tick(399);
+    assert.deepEqual(delivered.splice(0), ['before', '/stop']);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), ['after']);
+
+    for (const [name, payload, fields, options, ms = 900] of [
+      ['group', {}, { admission: { accountId: 'primary', conversation: { kind: 'group', id: 'chat' } } }],
+      ['other', {}, { admission: { accountId: 'other', conversation: { kind: 'direct', id: 'chat' } } }],
+      ['self', {}, { platform: { fromMe: true } }],
+      ['unknown sender', {}, { platform: {} }],
+      ['batch', {}, { event: { isBatched: true } }],
+      ['quote', {}, { quote: {} }],
+      ['media', { media: { kind: 'image' } }],
+      ['album', { albumId: 'id' }],
+      ['forwarded', { amadeusHabitatForwarded: true }],
+      ['unknown', { amadeusPlainText: undefined }],
+      ['legacy', { amadeusHabitatForwarded: undefined }],
+      ['unspecified', {}, {}, { shouldDebounce: () => undefined }],
+      ['missing account', {}, {}, { cfg: { messages: { inbound: { debounceMs: 900 } } } }],
+      ['override', {}, {}, { debounceMs: 900 }],
+      ['custom', {}, {}, {}, 700],
+      ['slower', {}, {}, {}, 1200],
+      ['shorter', {}, {}, {}, 200],
+    ]) {
+      const instance = queue(ms, options);
+      await instance.enqueue(text(name, payload, fields));
+      await tick(ms - 1);
+      assert.deepEqual(delivered, [], name);
+      await tick(1);
+      assert.deepEqual(delivered.splice(0), [name]);
+    }
+    await dm.enqueue(text('quoted', {}, { quote: { id: 'q' } }));
+    await dm.enqueue(text('voice', { media: { type: 'audio/ogg' } }));
+    await dm.enqueue(text('location', { location: {} }));
+    assert.deepEqual(delivered.splice(0), ['quoted', 'voice', 'location']);
+    await queue(0).enqueue(text('disabled'));
+    assert.deepEqual(delivered.splice(0), ['disabled']);
+    await dm.enqueue(text('drain'));
+    await dm.drain();
+    assert.deepEqual(delivered.splice(0), ['drain']);
+    await tick(900);
+    assert.deepEqual(delivered, []);
+    assert.deepEqual(errors, []);
+    await dm.enqueue(text('drain-early'));
+    await tick(400);
+    await dm.drain();
+    await dm.enqueue(text('reused'));
+    await tick(400);
+    assert.deepEqual(delivered.splice(0), ['drain-early', 'reused']);
+    await tick(100);
+    assert.equal(await outcome(decisions.get('reused')), 'pending');
+    await tick(400);
+    assert.equal(await outcome(decisions.get('reused')), true);
+    const failed = queue(900, { onMessage: async msg => {
+      if (msg.payload.body === 'fail') throw new Error('rejected');
+      delivered.push(msg.payload.body);
+    } });
+    await failed.enqueue(text('fail'));
+    await tick(400);
+    await failed.enqueue(text('retry'));
+    await tick(400);
+    assert.deepEqual(delivered.splice(0), ['retry']);
+    await failed.drain();
+    assert.deepEqual(errors, ['Error: rejected']);
+    assert.equal(read.includes('fail'), false);
+  } finally {
+    mock.reset();
+  }
+  console.log('WHATSAPP_SINGLE_TEXT_DEBOUNCE=passed');
+}
 
 assert.throws(()=>installSource(original+'\n',template,host),/digest_mismatch/u);
 const node=acorn.parse(transformed,{ecmaVersion:'latest',sourceType:'module'}).body.find(node=>node.type==='FunctionDeclaration'&&node.id?.name==='createWhatsAppReplyPlan');

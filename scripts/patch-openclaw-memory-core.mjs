@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const MARKERS = Object.freeze({
+  visibleNotes: 'amadeus-memory-visible-notes-v1',
+  previewChunks: 'amadeus-memory-preview-chunks-v1',
   childEnv: 'amadeus-memory-knn-loader-path-v1',
   sessionAdmission: 'amadeus-memory-dreaming-peer-admission-v2',
   sessionBackfill: 'amadeus-memory-backfill-peer-admission-v1',
@@ -175,6 +177,246 @@ export function patchChildEnvSource(source) {
   return replaceOnce(source, BASE_CHILD_ENV, replacement, 'KNN child environment');
 }
 
+// Injected into the pinned manager. prepareIndexEntry takes the workspace
+// lock, so finish it before acquiring the read generation. Never publish rows.
+async function prepareVisibleNotes(manager, opts, sources, keywordEnabled) {
+  const read = opts?.[Symbol.for('amadeus.memory.readVisibleNotes.v1')];
+  if (typeof read !== 'function' || !keywordEnabled || !manager.fts.enabled || !manager.fts.available ||
+      !manager.sources.has('memory') || (sources && !sources.includes('memory'))) return [];
+  const { agentId, workspaceDir } = manager;
+  const prepared = [];
+  try {
+    const notes = await read({ agentId, workspaceDir, sessionKey: opts.sessionKey });
+    for (const { path: name, content, mtimeMs, size } of notes) {
+      opts.signal?.throwIfAborted();
+      const hash = hashText(content);
+      const entry = { kind: 'markdown', path: name, absPath: path.join(workspaceDir, name), hash, mtimeMs, size };
+      if (hash === resolveMemorySourceExistingHash({ db: manager.db, path: name, source: 'memory' })) {
+        prepared.push({ entry, source: 'memory' });
+        continue;
+      }
+      const snapshot = await manager.prepareIndexEntry(entry, { source: 'memory', content }, undefined);
+      if (snapshot) prepared.push(snapshot);
+    }
+  } catch {
+    opts.signal?.throwIfAborted();
+  }
+  return prepared;
+}
+
+function visibleNoteRows(manager, prepared) {
+  const paths = new Set();
+  const indexedPaths = new Set();
+  const rows = new Map();
+  const model = manager.provider?.model ?? 'fts-only';
+  for (const { entry, chunks, source } of prepared) {
+    if (entry.hash === resolveMemorySourceExistingHash({ db: manager.db, path: entry.path, source })) {
+      indexedPaths.add(entry.path);
+      continue;
+    }
+    if (!chunks) continue;
+    paths.add(entry.path);
+    for (const chunk of chunks) {
+      // Same identity as writeChunks, including unchanged chunks in a changed file.
+      const id = hashText(`${source}:${entry.path}:${chunk.startLine}:${chunk.endLine}:${chunk.hash}:${model}`);
+      const { text, importance, triggers, projectKey, provenance } = chunk;
+      rows.set(id, {
+        id, path: entry.path, source, text, start_line: chunk.startLine, end_line: chunk.endLine,
+        metadata: { importance, triggers, projectKey, provenance },
+      });
+    }
+  }
+  if (!paths.size && !indexedPaths.size) return;
+  function wordMatcher(query) {
+    const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+    const words = (text) => ' ' + Array.from(segmenter.segment(text), (part) => part.segment).join(' ') + ' ';
+    const phrase = literalSearchMatcher(words(query));
+    return { test: (text) => phrase.test(words(text)) };
+  }
+  return {
+    current: (hit) => hit.source !== 'memory' || !paths.has(hit.path) || rows.has(hit.id),
+    async reserveLiteral(selection, query, limit, finalizeKeywords) {
+      if (!(limit > 0) || !selection.keyword.length) return;
+      const normalized = query.normalize('NFC');
+      const literal = literalSearchMatcher(normalized);
+      const singleToken = normalized.match(FTS_QUERY_TOKEN_RE)?.[0] === normalized;
+      let indexedChunk;
+      const candidates = [];
+      let queryMatchers;
+      for (const hit of selection.keyword) {
+        if (hit.source !== 'memory' || !hit.hasBodyMatch || hit.exactPathSpecificity) continue;
+        let row = rows.get(hit.id);
+        if (!row && indexedPaths.has(hit.path)) {
+          // An indexed group fact can fall beyond the native snippet.
+          indexedChunk ??= manager.db.prepare('SELECT text FROM memory_index_chunks WHERE id = ?');
+          row = indexedChunk.get(hit.id);
+        }
+        if (!row || !literal.test(row.text.normalize('NFC'))) continue;
+        // The SDK treats unspaced mixed-script text as one token. Retry weak literals at
+        // ordinary settings with word boundaries, preserving the original hit.
+        if (hit.score < selection.minScore && selection.minScore <= manager.settings.query.minScore && singleToken) {
+          queryMatchers ??= [{ word: wordMatcher(normalized), substring: literal }];
+          const score = scoreFallbackKeywordResult({ queryMatchers, path: hit.path, text: row.text, ftsScore: hit.textScore });
+          candidates.push({ ...hit, score });
+        } else candidates.push(hit);
+      }
+      if (!candidates.length) return;
+      const [best] = await finalizeKeywords(candidates);
+      if (!best || best.score < selection.minScore) {
+        const below = new Set(candidates.map(hybridResultRangeKey));
+        selection.merged = selection.merged.filter((hit) => hit.score >= selection.minScore || !below.has(hybridResultRangeKey(hit)));
+        return;
+      }
+      const key = hybridResultRangeKey(best);
+      const { merged } = selection;
+      const index = merged.findIndex((hit) => hybridResultRangeKey(hit) === key);
+      if (index < 0) return;
+      if (merged[index].score < selection.minScore) merged[index].score = best.score;
+      if (index >= limit && !resolveExactPathSpecificity(query, merged[limit - 1].path)) {
+        merged.splice(limit - 1, 0, ...merged.splice(index, 1));
+      }
+    },
+    matches(query, indexed, options) {
+      // FTS drops punctuation. Compare the original word before the SDK caps
+      // keyword candidates, including when SQLite already returned the row.
+      const original = (options?.rankingQuery ?? query).normalize('NFC');
+      const anchor = options && !/\s/u.test(original) && original.match(FTS_QUERY_TOKEN_RE)?.[0];
+      const marked = anchor && anchor !== original && options.minScore <= manager.settings.query.minScore;
+      const literal = marked && literalSearchMatcher(original);
+      const phrase = marked && wordMatcher(original);
+      const queryMatchers = marked && [{ word: literalSearchMatcher(anchor), substring: literal }];
+      // SQLite trigram MATCH misses canonically equivalent NFC/NFD spellings.
+      const canonical = query.normalize('NFD') !== query.normalize('NFC') || /\p{M}/u.test(query);
+      const checkIndexed = indexedPaths.size > 0 && (marked || canonical);
+      if (!rows.size && !checkIndexed) return [];
+      const terms = uniqueStrings(normalizeSearchTokens(query)).map((term) => literalSearchMatcher(term));
+      if (!terms.length) return [];
+      const seen = new Map(indexed.map((hit) => [hit.id, hit]));
+      const matches = [];
+      const collect = (row) => {
+        const hit = seen.get(row.id);
+        if (hit && !marked) return;
+        const text = row.text.normalize('NFC');
+        if (marked && literal.test(text) && phrase.test(text)) {
+          const score = scoreFallbackKeywordResult({
+            queryMatchers,
+            path: row.path, text: row.text, ftsScore: hit?.textScore ?? 0,
+          });
+          if (hit) Object.assign(hit, { score: Math.max(score, hit.score), [verifiedLiteral]: true });
+          else matches.push({ ...row, literalScore: score });
+        } else if (!hit && (canonical || rows.has(row.id)) && terms.every((term) => term.test(text))) matches.push(row);
+      };
+      rows.forEach(collect);
+      if (checkIndexed) {
+        const chunks = manager.db.prepare(`SELECT id, path, source, start_line, end_line, text
+          FROM memory_index_chunks WHERE source = 'memory' AND path = ?`);
+        for (const name of indexedPaths) {
+          for (const row of chunks.iterate(name)) collect(row);
+        }
+      }
+      return matches;
+    },
+  };
+}
+
+// This runs inside the SDK workspace lock, after classification. The SDK adds
+// provenance and recall metadata to each returned chunk, so cache neither.
+function chunkVisibleMarkdown(manager, entry, content, options) {
+  if (!options.perEntry || (entry.path !== 'MEMORY.md' && entry.path !== 'USER.md')) return chunkMarkdown(content, options);
+  let slots = previewChunks.get(manager);
+  if (!slots) {
+    slots = new Map();
+    previewChunks.set(manager, slots);
+  }
+  let cached = slots.get(entry.path);
+  const { tokens, overlap } = options;
+  if (!cached || cached.content !== content || cached.tokens !== tokens || cached.overlap !== overlap) {
+    cached = { content, tokens, overlap, chunks: chunkMarkdown(content, options) };
+    slots.set(entry.path, cached);
+  }
+  return cached.chunks.map(chunk => ({ ...chunk, embeddingInput: { ...chunk.embeddingInput } }));
+}
+
+export function patchMemoryManagerSource(source, verifyPinnedDigest = true) {
+  const marker = MARKERS.visibleNotes;
+  const patched = source.includes(marker);
+  if (!patched && source.includes(MARKERS.childEnv)) throw new Error('incomplete memory manager patch');
+  if (!patched && verifyPinnedDigest && hash(source) !== PIN.childEnvSha256) throw new Error('pinned memory manager digest mismatch');
+  const lease = 'for (let identityAttempt = 0; identityAttempt < 2; identityAttempt += 1) {';
+  const sources = `const searchSources = opts?.sources && opts.sources.length > 0 ? uniqueValues(opts.sources).filter((s) => this.sources.has(s)) : void 0;
+			if (opts?.sources && opts.sources.length > 0 && (!searchSources || searchSources.length === 0)) return [];
+			const sourceFilterList = searchSources ?? this.settings.searchSources;`;
+  const rows = 'else rows = loadRows(null, plan.substringTerms);';
+  const join = 'const [bodyResults, pathResults] = await Promise.all([bodySearch, pathSearch]);';
+  const edits = [
+    [BASE_CHILD_ENV, patchChildEnvSource(BASE_CHILD_ENV)],
+    [rows, `${rows}
+	return mapKeywordRows(params, rows, usedMatch);
+}
+// ${marker}
+${prepareVisibleNotes}
+const verifiedLiteral = Symbol("amadeus.memory.verifiedLiteral");
+${visibleNoteRows}
+function mapKeywordRows(params, rows, usedMatch) {`],
+    [sources, 'const visibleNotes = preparedNotes.length ? visibleNoteRows(this, preparedNotes) : undefined;'],
+    [lease, `${sources}
+			const preparedNotes = await prepareVisibleNotes(this, opts, sourceFilterList,
+				embeddingBootstrapKeywordOnly || !this.provider || opts?.lexicalOnly || this.settings.query.hybrid.enabled);
+			${lease}`],
+    ['{ boostFallbackRanking: true }, sourceFilterList)', '{ boostFallbackRanking: true, visibleNotes, minScore }, sourceFilterList)'],
+    ['const relevanceDelta = b.score - a.score;', `if (!a.exactPathSpecificity && a[verifiedLiteral] !== b[verifiedLiteral]) return a[verifiedLiteral] ? -1 : 1;
+	const relevanceDelta = b.score - a.score;`],
+    [join, `let [bodyResults, pathResults] = await Promise.all([bodySearch, pathSearch]);
+		const notes = options?.visibleNotes;
+		if (notes) {
+			bodyResults = bodyResults.filter(notes.current);
+			pathResults = pathResults.filter(notes.current);
+			const matches = notes.matches(query, bodyResults, options);
+			const hits = mapKeywordRows({ ...options, query, snippetMaxChars: SNIPPET_MAX_CHARS$1 }, matches, false);
+			for (const [i, hit] of hits.entries()) {
+				const { literalScore, metadata } = matches[i];
+				if (literalScore !== undefined) Object.assign(hit, { score: Math.max(hit.score, literalScore), [verifiedLiteral]: true });
+				bodyResults.push(Object.assign(hit, metadata));
+			}
+		}`],
+    ['return selectHybridSearchResults({', 'const hybridSelection = {'],
+    [`keyword: keywordResults,
+				maxResults,
+				minScore
+			});`, `keyword: keywordResults,
+				maxResults,
+				minScore
+			};
+			await visibleNotes?.reserveLiteral(hybridSelection, cleaned, opts?.[Symbol.for("amadeus.memory.resultLimit.v1")], finalizeKeywords);
+			return selectHybridSearchResults(hybridSelection);`],
+    ['vector: vectorResults,', 'vector: visibleNotes ? vectorResults.filter(visibleNotes.current) : vectorResults,'],
+  ];
+  const upgrade = patched && !source.includes(MARKERS.previewChunks);
+  if (!upgrade) {
+    const before = 'const verifiedLiteral = Symbol("amadeus.memory.verifiedLiteral");';
+    const markdown = 'chunkMarkdown(indexingContent, chunkOptions)';
+    const request = "manager.prepareIndexEntry(entry, { source: 'memory', content }, undefined)";
+    const finish = '  return prepared;\n}';
+    edits.push(
+      [before, before + '\n// ' + MARKERS.previewChunks + '\nconst previewChunks = new WeakMap();\n' + chunkVisibleMarkdown],
+      [request, "manager.prepareIndexEntry(entry, { source: 'memory', content, amadeusPreview: true }, undefined)"],
+      [finish, '  const slots = previewChunks.get(manager);\n' +
+        '  if (slots) for (const name of slots.keys()) {\n' +
+        '    if (!prepared.some(note => note.entry.path === name && note.chunks)) slots.delete(name);\n' +
+        '  }\n' + finish],
+      [markdown, 'options.amadeusPreview ? chunkVisibleMarkdown(this, snapshot, indexingContent, chunkOptions) : ' + markdown],
+    );
+  }
+  let result = source;
+  for (const [before, after] of patched ? edits.reverse() : edits) {
+    if (patched && result.split(after).length !== 2) throw new Error('incomplete memory manager patch');
+    result = patched ? result.replace(after, before) : replaceOnce(result, before, after, 'memory manager');
+  }
+  if (patched && verifyPinnedDigest && hash(result) !== PIN.childEnvSha256) throw new Error('incomplete memory manager patch');
+  if (upgrade) return patchMemoryManagerSource(result, verifyPinnedDigest);
+  return patched ? source : result;
+}
+
 export function patchSessionAdmissionSource(source) {
   if (source.includes(MARKERS.sessionAdmission)) {
     if (!source.includes('const reasonPrefix = `${metadata.channel}-peer`;') || !source.includes('session-origin:missing') || !source.includes('admission-policy:invalid')) {
@@ -223,13 +465,72 @@ export function patchSessionBackfillSource(source) {
 }
 
 export function patchMemorySearchFtsStatusSource(source, verifyPinnedDigest = true) {
+  const chunkImports = `import { i as amadeusChunkMarkdown } from "./internal-Gju16AIr.mjs";
+import { t as amadeusSearchConfig } from "./memory-search-DY_i_lKB.mjs";
+import { r as amadeusTruncate } from "./utf16-slice-D_ngcYKd.mjs";
+`;
+  const search = 'candidates: await active.manager.search(query.text, {';
+  const guardedSearch = `${search}
+					[Symbol.for("amadeus.memory.resultLimit.v1")]: query.resultLimit,
+					[Symbol.for('amadeus.memory.readVisibleNotes.v1')]: (!searchSources || allowedSources.has("memory")) &&
+						typeof globalThis.__amadeusFilterMemorySearchHitsV1 === "function" ? globalThis.__amadeusReadVisibleNotesV1 : undefined,`;
+  const windowTail = ': MEMORY_SEARCH_POST_FILTER_MAX_CANDIDATES) : ';
+  const boundedWindow = windowTail + 'MEMORY_SEARCH_POST_FILTER_MAX_CANDIDATES;';
+  const slice = '\tconst rawResults = filtered.slice(0, query.resultLimit);';
+  const guardedSlice = '\tconst { results: rawResults, withheld } = await amadeusVisibleHits(filtered, query, visibility, status);';
+  const guardHelper = `function amadeusVisibleHits(filtered, query, visibility, status) {
+	const guard = globalThis.__amadeusFilterMemorySearchHitsV1;
+	if (filtered.length && typeof guard !== "function") throw new Error("Memory search visibility guard unavailable");
+	return filtered.length ? guard({
+		sessionKey: query.sessionKey,
+		agentId: visibility.agentId,
+		workspaceDir: status.workspaceDir,
+		hits: filtered,
+		query: query.text,
+		limit: query.resultLimit,
+		chunks(content, perEntry) {
+			const settings = amadeusSearchConfig(visibility.cfg, visibility.agentId);
+			if (!settings) return [];
+			return amadeusChunkMarkdown(stripMemoryAnnotationCarriers(content), { ...settings.chunking, perEntry })
+				.map(({ text, startLine, endLine }) => ({ startLine, endLine, text, snippet: amadeusTruncate(text, 700) }));
+		}
+	}) : { results: [], withheld: 0 };
+}`;
+  const attempt = 'const executed = attempted.value;';
+  const checkedAttempt = `let executed = attempted.value;
+				if (attempted.outcome === "partial") {
+					const { results, withheld } = await amadeusVisibleHits(executed.rawResults, {
+						text: query,
+						sessionKey: options.agentSessionKey,
+						resultLimit: executed.rawResults.length
+					}, { cfg, agentId }, executed.status);
+					callerSignal?.throwIfAborted();
+					executed = {
+						...executed,
+						rawResults: results,
+						debug: executed.debug && {
+							...executed.debug,
+							hits: results.length,
+							withheldHits: executed.debug.withheldHits + withheld
+						}
+					};
+				}`;
+  const nativeCount = 'withheldHits: Math.max(0, searched.candidates.length - filtered.length)';
+  const combinedCount = nativeCount + ' + withheld';
   if (source.includes(MARKERS.searchFtsStatus)) {
     if (
+      !source.includes(guardedSearch) ||
+      !source.includes(chunkImports) ||
+      !source.includes(boundedWindow) ||
+      !source.includes(guardHelper) ||
+      !source.includes(checkedAttempt) ||
+      !source.includes(guardedSlice) ||
+      !source.includes(combinedCount) ||
       !source.includes('resolveVisibleMemorySearchMode(status, params.effectiveMode, latestDebug)') ||
       !source.includes('searchMode: effectiveSearchMode,') ||
       !source.includes('effectiveMode: effectiveSearchMode ?? "n/a",')
     ) {
-      throw new Error('incomplete memory search FTS status patch');
+      throw new Error('incomplete memory search visibility or FTS status patch');
     }
     return source;
   }
@@ -238,11 +539,16 @@ export function patchMemorySearchFtsStatusSource(source, verifyPinnedDigest = tr
   }
   const helperAnchor = 'async function executeMemorySearchToolQuery(params) {';
   let result = replaceOnce(
-    source,
+    chunkImports + source,
     helperAnchor,
-    `// ${MARKERS.searchFtsStatus}\n${resolveVisibleMemorySearchMode.toString()}\n${helperAnchor}`,
+    `// ${MARKERS.searchFtsStatus}\n${resolveVisibleMemorySearchMode.toString()}\n${guardHelper}\n${helperAnchor}`,
     'memory search mode helper',
   );
+  result = replaceOnce(result, search, guardedSearch, 'memory search snapshot reader');
+  result = replaceOnce(result, windowTail + 'query.resultLimit;', boundedWindow, 'memory search candidate window');
+  result = replaceOnce(result, slice, guardedSlice, 'memory search visibility');
+  result = replaceOnce(result, attempt, checkedAttempt, 'memory search partial visibility');
+  result = replaceOnce(result, nativeCount, combinedCount, 'memory search withheld hits');
   result = replaceOnce(
     result,
     '\tconst latestDebug = runtimeDebug.at(-1);\n\treturn {',
@@ -511,7 +817,7 @@ function main(argv = process.argv.slice(2)) {
   const backfillFile = backfillFiles[0];
   const backfillSource = fs.readFileSync(backfillFile, 'utf8');
   verifySessionBackfillAdmissionBeforeScan(backfillSource, !backfillSource.includes(MARKERS.sessionBackfill));
-  patchFile(runtimeFile, PIN.childEnvSha256, MARKERS.childEnv, patchChildEnvSource, 'KNN child environment', apply);
+  patchFile(runtimeFile, PIN.childEnvSha256, MARKERS.childEnv, patchMemoryManagerSource, 'memory manager', apply);
   patchFile(sessionFile, PIN.sessionAdmissionSha256, MARKERS.sessionAdmission, patchSessionAdmissionSource, 'Dreaming session admission', apply);
   patchFile(dreamingFile, PIN.dreamingPhasesSha256, MARKERS.dreamingNoCorpus, patchDreamingNoCorpusSource, 'Dreaming no-corpus result', apply);
   patchFile(backfillFile, PIN.sessionBackfillSha256, MARKERS.sessionBackfill, patchSessionBackfillSource, 'session-backfill peer admission', apply);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test the derived Telegram Dreaming allowlist and explicit Memory Core config."""
+"""Test the Telegram Dreaming allowlist, Memory Core and owner memory policy."""
 
 from __future__ import annotations
 
@@ -121,4 +121,39 @@ assert memory_core["enabled"] is True
 assert memory_core["config"]["dreaming"] == {"enabled": True, "frequency": "0 3 * * *", "timezone": "Asia/Shanghai"}
 assert memory_core["config"]["memoryPolicy"]["allowlistedDirectPeerFiles"]["telegram"] == "/home/node/.openclaw/dreaming-telegram-peer"
 
-print("OPENCLAW_MEMORY_POLICY_TEST=passed telegram_allowlist=6 private_file=5 explicit_provider=6")
+amadeus = config["plugins"]["entries"]["amadeus"]["config"]
+assert amadeus["ownerMemoryMode"] == "auto"
+manifest = json.loads((ROOT / "plugins/amadeus/openclaw.plugin.json").read_text())
+mode = manifest["configSchema"]["properties"]["ownerMemoryMode"]
+assert set(mode["enum"]) == {"off", "recall", "auto"}
+assert mode.get("default", "off") == "off"
+unconfigured = copy.deepcopy(config)
+del unconfigured["plugins"]["entries"]["amadeus"]["config"]["ownerMemoryMode"]
+prepare.merge_preserved(unconfigured, config)
+assert "ownerMemoryMode" not in unconfigured["plugins"]["entries"]["amadeus"]["config"]
+
+for template, previous, expected in (
+    ("auto", "off", "off"),
+    ("auto", "recall", "recall"),
+    ("auto", "auto", "auto"),
+    ("off", "auto", "off"),
+    ("off", "recall", "off"),
+    ("recall", "off", "off"),
+    ("recall", "auto", "recall"),
+):
+    rebuilt = copy.deepcopy(config)
+    target = rebuilt["plugins"]["entries"]["amadeus"]["config"]
+    target["ownerMemoryMode"] = template
+    prior = {"ownerMemoryMode": previous, "ownerWhatsappAccountId": "stale"}
+    prepare.merge_preserved(rebuilt, {"plugins": {"entries": {"amadeus": {"config": prior}}}})
+    assert rebuilt["plugins"]["entries"]["amadeus"]["config"] == {**amadeus, "ownerMemoryMode": expected}
+
+for invalid in (None, [], {"ownerMemoryMode": None}, {"ownerMemoryMode": "AUTO"}, {"ownerMemoryMode": False}):
+    try:
+        prepare.merge_preserved(copy.deepcopy(config), {"plugins": {"entries": {"amadeus": {"config": invalid}}}})
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("invalid owner memory config must not enable automatic writes")
+
+print("OPENCLAW_MEMORY_POLICY_TEST=passed telegram_allowlist=6 private_file=5 explicit_provider=6 owner_memory=passed")

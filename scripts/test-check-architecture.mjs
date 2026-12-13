@@ -27,6 +27,22 @@ try {
   // Also link any hoisted @rine-kit if present
   try { symlinkSync(join(root, 'node_modules', '@rine-kit'), join(fixture, 'node_modules', '@rine-kit'), 'dir'); } catch {}
 
+  const associationFile = 'plugins/amadeus/src/owner-association.ts';
+  const associationPath = join(fixture, associationFile);
+  const associationSource = readFileSync(associationPath, 'utf8');
+  for (const [guard, bypass] of [
+    ['ctx.amadeusSenderIsOwner !== true || !current(turn, ctx)', '!current(turn, ctx)'],
+    ['ctx.inputProvenance', 'undefined'],
+    ['isOwnerDirectSession(turn.sessionKey, digits)', 'true'],
+    ['turn.state !== bound || !current(turn, ctx)', 'turn.state !== bound'],
+    ['return { prependContext }', 'return { prependSystemContext: prependContext }'],
+    ['return { prependContext }', 'return { appendSystemContext: prependContext }'],
+  ]) {
+    assert.ok(associationSource.includes(guard));
+    writeFileSync(associationPath, associationSource.replace(guard, bypass));
+    assert.ok(checkArchitecture(fixture).includes(`amadeus source contains unscoped prompt enrichment: ${associationFile}`), bypass);
+  }
+  writeFileSync(associationPath, associationSource);
   assert.deepEqual(checkArchitecture(fixture), []);
   const gateMemoryArchitecture = join(fixture, 'docs/GATE_MEMORY_ARCHITECTURE.md');
   writeFileSync(gateMemoryArchitecture, readFileSync(gateMemoryArchitecture, 'utf8') + '\n`GATE_MEMORY_READ_ENABLED` | missing = disabled\n');

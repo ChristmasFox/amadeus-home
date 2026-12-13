@@ -60,7 +60,7 @@ export function patchWhatsAppIngressQueueSource(original) {
   return result;
 }
 
-export function patchWhatsAppNativeBatchingSource(original) {
+export function patchWhatsAppConversationBatchingSource(original) {
   if (original.includes(WHATSAPP_NATIVE_BATCHING_MARKER)) return original;
   let result = replaceOnce(
     original,
@@ -93,6 +93,102 @@ export function patchWhatsAppNativeBatchingSource(original) {
     'WhatsApp same-sender batching',
   );
   return result;
+}
+
+function patchWhatsAppSingleTextSource(original) {
+  const marker = 'amadeus-whatsapp-single-text-v1';
+  const applied = original.includes(marker);
+  const listener = '\tconst messageDebouncer = createWhatsAppInboundMessageDebouncer({';
+  const withAccount = `${listener}
+		singleTextAccountId: options.debounceMs === void 0
+			? options.cfg?.channels?.whatsapp?.defaultAccount
+			: void 0,`;
+  let result = replaceOnce(original, applied ? withAccount : listener, withAccount, 'WhatsApp default text account');
+  const pending = '\tconst pendingKeys = /* @__PURE__ */ new Map();';
+  const guards = `${pending}
+	const singleTexts = new Map();
+	const isolation = Symbol.for("amadeus.whatsapp.single-text");
+	const clearBatchTimer = (batch) => {
+		if (!batch?.timer) return;
+		clearTimeout(batch.timer);
+		delete batch.timer;
+		delete batch.splitDeadline;
+	};
+	const watchSingleText = (key, message) => {
+		const first = pendingKeys.get(key);
+		const start = performance.now();
+		const { promise, resolve } = Promise.withResolvers();
+		const proof = { [isolation]: promise };
+		const finish = (alone) => {
+			if (singleTexts.get(key)?.proof !== proof) return;
+			singleTexts.delete(key);
+			clearTimeout(timer);
+			resolve(alone);
+		};
+		const timer = setTimeout(() => finish(true), message.debounceMs);
+		timer.unref?.();
+		first.timer = setTimeout((entry) => {
+			if (pendingKeys.get(key) !== first || performance.now() >= start + entry.debounceMs) return;
+			entry.amadeusSingleText = proof;
+			singleTexts.set(key, { proof, finish, deadline: start + 5 * entry.debounceMs });
+			void debouncer.flushKey(key).catch(options.onError);
+		}, 400, message);
+		first.timer.unref?.();
+	};`;
+  result = replaceOnce(result, applied ? guards : pending, guards, 'WhatsApp single text window');
+  const failure = '\t\tonError: options.onError\n\t});';
+  const cleanup = `		onError: (error, entries) => {
+			for (const entry of entries) {
+				const active = singleTexts.get(entry.debounceKey);
+				if (active && active.proof === entry.amadeusSingleText) active.finish(false);
+			}
+			options.onError(error, entries);
+		}
+	});`;
+  result = replaceOnce(result, applied ? cleanup : failure, cleanup, 'WhatsApp failed text window');
+  const drain = '\tconst drain = async () => {';
+  const drainWindows = `${drain}
+		for (const batch of pendingKeys.values()) clearBatchTimer(batch);
+		for (const active of singleTexts.values()) active.finish(true);`;
+  result = replaceOnce(result, applied ? drainWindows : drain, drainWindows, 'WhatsApp drain text windows');
+  const tracking = `			if (message.debounceMs > 0 && shouldDebounce(message)) {
+				message.debounceKeyTracked = true;
+				trackKey(key, senderKey);`;
+  const withTimer = `			// ${marker}
+			const decision = message.debounceMs > 0 && options.shouldDebounce?.(message);
+			const active = singleTexts.get(key);
+			const deadline = active?.deadline ?? pending?.splitDeadline;
+			clearBatchTimer(pending);
+			if (active) active.finish(!(decision ?? true));
+			if (decision ?? true) {
+				message.debounceKeyTracked = true;
+				trackKey(key, senderKey);
+				const { admission, payload } = message;
+				if (deadline !== void 0) {
+					if (active) message.amadeusSingleText = active.proof;
+					const batch = pendingKeys.get(key);
+					batch.splitDeadline = deadline;
+					batch.timer = setTimeout(() => {
+						if (pendingKeys.get(key) !== batch) return;
+						delete batch.splitDeadline;
+						void debouncer.flushKey(key).catch(options.onError);
+					}, Math.min(message.debounceMs, Math.max(0, deadline - performance.now())));
+					batch.timer.unref?.();
+					// The SDK derives its batch cap from the first delay. The timer above enforces the live quiet period.
+					if (active) message.debounceMs = Math.max(900, message.debounceMs);
+				} else if (!pending && decision === true && message.debounceMs === 900
+					&& admission.conversation.kind === "direct" && message.platform.fromMe === false
+					&& payload?.amadeusPlainText === true && payload.amadeusHabitatForwarded === false
+					&& !payload.media && !payload.albumId && !payload.location && !message.quote && !message.event?.isBatched
+					&& typeof admission.accountId === "string" && admission.accountId.trim()
+					&& admission.accountId === options.singleTextAccountId) {
+					watchSingleText(key, message);
+				}`;
+  return replaceOnce(result, applied ? withTimer : tracking, withTimer, 'WhatsApp single text timer');
+}
+
+export function patchWhatsAppNativeBatchingSource(original) {
+  return patchWhatsAppSingleTextSource(patchWhatsAppConversationBatchingSource(original));
 }
 
 async function patchFile(path, transform) {

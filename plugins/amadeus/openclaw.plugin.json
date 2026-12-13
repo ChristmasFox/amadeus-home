@@ -23,6 +23,7 @@
       "kookTokenFile": { "type": "string", "maxLength": 1024 },
       "ownerTargetFile": { "type": "string", "maxLength": 1024 },
       "ownerWhatsappAccountId": { "type": "string", "maxLength": 128 },
+      "ownerMemoryMode": { "type": "string", "enum": ["off", "recall", "auto"] },
       "notificationOutboxDir": { "type": "string", "maxLength": 1024 },
       "identityDatabasePath": { "type": "string", "maxLength": 1024 },
       "identityPresetsFile": { "type": "string", "maxLength": 1024 },

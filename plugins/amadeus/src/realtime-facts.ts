@@ -10,7 +10,10 @@ export interface SearchAuditRecord {
   timedOut: boolean; httpStatus: number | null; resultSummary: string; errorCode: string | null;
 }
 
-const SEARCH_TOOLS = new Set(['web_search', 'web_fetch']);
+function isSearchTool(tool: string): tool is SearchAuditRecord['tool'] {
+  return tool === 'web_search' || tool === 'web_fetch';
+}
+
 // Soft guidance only: the model decides whether a turn needs the web. No keyword
 // classifier, tool block or finalize revision (those misfired on changelogs and
 // the revise hook fails with a transcript-projection error → ❌ and no reply).
@@ -29,34 +32,75 @@ export function classifyRealtimeEvidence(evidence: Pick<RealtimeEvidence, 'sourc
 
 function httpStatus(result: unknown): number | null {
   if (!result || typeof result !== 'object') return null;
-  const value = result as Record<string, unknown>;
-  for (const key of ['httpStatus', 'statusCode', 'status']) if (typeof value[key] === 'number' && Number.isInteger(value[key]) && value[key] >= 100 && value[key] <= 599) return value[key];
+  for (const source of [result, (result as Record<string, unknown>).details]) {
+    if (!source || typeof source !== 'object') continue;
+    for (const key of ['httpStatus', 'statusCode', 'status']) {
+      const status = (source as Record<string, unknown>)[key];
+      if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) return status;
+    }
+  }
   return null;
 }
-function resultSummary(result: unknown, error?: string): string {
-  if (error) return error.slice(0, 160);
+function resultSummary(result: unknown): string {
   if (result === null || result === undefined) return 'empty';
   if (Array.isArray(result)) return `array:${result.length}`;
   if (typeof result === 'string') return `text:${result.length}`;
   if (typeof result === 'object') return `object:${Object.keys(result as Record<string, unknown>).slice(0, 12).join(',')}`.slice(0, 160);
   return typeof result;
 }
-function errorCode(error?: string): string | null { if (!error) return null; return /timeout|timed out/iu.test(error) ? 'timeout' : 'tool_error'; }
+function webErrorCode(result: unknown, error?: string): 'tool_error' | 'timeout' | null {
+  const value = result && typeof result === 'object' ? result as Record<string, unknown> : {};
+  const details = value.details && typeof value.details === 'object' ? value.details as Record<string, unknown> : {};
+  const message = error || value.error || details.error;
+  if (typeof message === 'string' && message) return /timeout|timed out/iu.test(message) ? 'timeout' : 'tool_error';
+  if (value.isError === true || details.status === 'error' || value.status === 'error' || (httpStatus(result) ?? 0) >= 400) return 'tool_error';
+  return null;
+}
+
+interface WebCall {
+  session: string;
+  tool: string;
+  runId?: string | undefined;
+  toolCallId?: string | undefined;
+}
+
+function auditKey(call: WebCall): string | undefined {
+  if (!call.toolCallId) return undefined;
+  return JSON.stringify([call.session, call.runId, call.tool, call.toolCallId]);
+}
 
 export class RealtimeToolAudit {
-  private readonly pending = new Map<string, { session: string; runId: string | null; tool: 'web_search' | 'web_fetch'; startedAt: string }>();
+  private readonly pending = new Map<string, number>();
   constructor(private readonly path = process.env.NEWS_TOOL_AUDIT_PATH?.trim() || '/var/lib/openclaw/telemetry/news-tool-audit.jsonl') {}
-  start(input: { session: string; runId?: string; tool: string; toolCallId?: string }): void {
-    if (!SEARCH_TOOLS.has(input.tool)) return;
-    const key = input.toolCallId || input.runId || `${input.session}:${input.tool}:${Date.now()}`;
-    this.pending.set(key, { session: input.session, runId: input.runId ?? null, tool: input.tool as 'web_search' | 'web_fetch', startedAt: new Date().toISOString() });
+
+  start(input: WebCall): void {
+    if (!isSearchTool(input.tool)) return;
+    const key = auditKey(input);
+    if (!key) return;
+    this.pending.set(key, Date.now());
+    if (this.pending.size > 500) this.pending.delete(this.pending.keys().next().value!);
   }
-  async finish(input: { session: string; runId?: string; tool: string; toolCallId?: string; result?: unknown; error?: string; durationMs?: number }): Promise<SearchAuditRecord | null> {
-    if (!SEARCH_TOOLS.has(input.tool)) return null;
-    const key = input.toolCallId || input.runId || `${input.session}:${input.tool}`;
-    const pending = this.pending.get(key) ?? { session: input.session, runId: input.runId ?? null, tool: input.tool as 'web_search' | 'web_fetch', startedAt: new Date(Date.now() - Math.max(0, input.durationMs ?? 0)).toISOString() };
-    this.pending.delete(key);
-    const record: SearchAuditRecord = { schema: 'amadeus-realtime-tool-audit/v1', session: pending.session, runId: pending.runId, tool: pending.tool, startedAt: pending.startedAt, endedAt: new Date().toISOString(), success: !input.error, timedOut: errorCode(input.error) === 'timeout', httpStatus: httpStatus(input.result), resultSummary: resultSummary(input.result, input.error), errorCode: errorCode(input.error) };
+
+  async finish(input: WebCall & { result?: unknown; error?: string; durationMs?: number }): Promise<SearchAuditRecord | null> {
+    if (!isSearchTool(input.tool)) return null;
+    const key = auditKey(input);
+    const end = Date.now();
+    const start = key ? this.pending.get(key) : undefined;
+    if (key) this.pending.delete(key);
+    const code = webErrorCode(input.result, input.error);
+    const record: SearchAuditRecord = {
+      schema: 'amadeus-realtime-tool-audit/v1',
+      session: input.session,
+      runId: input.runId ?? null,
+      tool: input.tool,
+      startedAt: new Date(start ?? end - Math.max(0, input.durationMs ?? 0)).toISOString(),
+      endedAt: new Date(end).toISOString(),
+      success: code === null,
+      timedOut: code === 'timeout',
+      httpStatus: httpStatus(input.result),
+      resultSummary: code ?? resultSummary(input.result),
+      errorCode: code,
+    };
     try { await mkdir(dirname(this.path), { recursive: true, mode: 0o700 }); await appendFile(this.path, `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 }); } catch { /* audit failure never hides native tool result */ }
     return record;
   }
@@ -78,12 +122,10 @@ export class WebFailureGuard {
   }
 }
 
-function webResultFailed(result: unknown, error?: string): boolean {
-  if (error) return true;
-  if (!result || typeof result !== 'object') return false;
-  const value = result as Record<string, unknown>;
-  const details = value.details && typeof value.details === 'object' ? value.details as Record<string, unknown> : {};
-  return value.isError === true || details.status === 'error' || value.status === 'error' || typeof value.error === 'string' || typeof details.error === 'string';
+function webTurnKey(runId?: string, sessionKey?: string): string | undefined {
+  if (runId) return `run:${runId}`;
+  if (sessionKey) return `session:${sessionKey}`;
+  return undefined;
 }
 
 const FRESHNESS_DAYS: Record<string, number> = {
@@ -170,23 +212,40 @@ export function rewriteSearxngWebSearchParams(params: Record<string, unknown>, n
 export function registerRealtimeFacts(api: OpenClawPluginApi): void {
   const audit = new RealtimeToolAudit();
   const webGuard = new WebFailureGuard();
-  api.on('before_prompt_build', () => ({ appendSystemContext: `${SEARCH_HINT}\n\n${IMAGE_HINT}` }));
+  api.on('before_prompt_build', (_event, context) => {
+    const session = webTurnKey(undefined, context.sessionKey);
+    if (session) webGuard.record(session, false);
+    return { appendSystemContext: `${SEARCH_HINT}\n\n${IMAGE_HINT}` };
+  });
   api.on('before_tool_call', (event, context) => {
-    if (SEARCH_TOOLS.has(event.toolName) && webGuard.blocked(event.runId ?? context.runId ?? context.sessionKey ?? 'unknown')) {
+    if (!isSearchTool(event.toolName)) return;
+    const runId = event.runId ?? context.runId;
+    const key = webTurnKey(runId, context.sessionKey);
+    if (key && webGuard.blocked(key)) {
       api.logger.warn('web tools failed twice in this turn; blocking further web calls');
       return { block: true, blockReason: WEB_FAILURE_BLOCK_REASON };
     }
-    if (SEARCH_TOOLS.has(event.toolName)) audit.start({ session: context.sessionKey ?? 'unknown', ...((event.runId ?? context.runId) ? { runId: (event.runId ?? context.runId)! } : {}), tool: event.toolName, ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}) });
-    if (event.toolName === 'web_search' && event.params && typeof event.params === 'object') {
-      const rewritten = rewriteSearxngWebSearchParams(event.params as Record<string, unknown>);
+    audit.start({ session: context.sessionKey ?? 'unknown', runId, tool: event.toolName, toolCallId: event.toolCallId ?? context.toolCallId });
+    if (event.toolName === 'web_search' && event.params) {
+      const rewritten = rewriteSearxngWebSearchParams(event.params);
       if (rewritten) return { params: rewritten };
     }
     return undefined;
   });
   api.on('after_tool_call', async (event, context) => {
-    if (!SEARCH_TOOLS.has(event.toolName)) return;
-    webGuard.record(event.runId ?? context.runId ?? context.sessionKey ?? 'unknown', webResultFailed(event.result, event.error));
-    const record = await audit.finish({ session: context.sessionKey ?? 'unknown', ...(event.runId ? { runId: event.runId } : {}), tool: event.toolName, ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}), ...(event.result !== undefined ? { result: event.result } : {}), ...(event.error ? { error: event.error } : {}), ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}) });
-    api.logger.info(JSON.stringify({ event: 'realtime_tool_audit', ...(record ?? { tool: event.toolName, success: false }) }));
+    if (!isSearchTool(event.toolName)) return;
+    const runId = event.runId ?? context.runId;
+    const key = webTurnKey(runId, context.sessionKey);
+    if (key) webGuard.record(key, webErrorCode(event.result, event.error) !== null);
+    const record = await audit.finish({
+      session: context.sessionKey ?? 'unknown',
+      runId,
+      tool: event.toolName,
+      toolCallId: event.toolCallId ?? context.toolCallId,
+      result: event.result,
+      ...(event.error ? { error: event.error } : {}),
+      ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+    });
+    api.logger.info(JSON.stringify({ event: 'realtime_tool_audit', ...record }));
   });
 }

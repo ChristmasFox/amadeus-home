@@ -51,16 +51,33 @@ allowlist and an enabled WhatsApp channel without persisted session secrets.
 files, writes concrete runtime values to the mounted config with a backup, and
 refuses to start if the identities or required secret files are missing.
 
-WhatsApp uses OpenClaw's native 900 ms inbound text debounce and `collect` queue
-mode. The debounce batches rapid text from one sender in one conversation before
-starting a turn; it applies to all WhatsApp chats. Messages queued during an
-active turn wait for that turn to finish, then compatible inputs are collected
-for one follow-up turn. This does not interrupt or replace a reply already in
-progress; media and control messages retain their native immediate handling.
-The pinned 2026.9.4 WhatsApp adapter also carries the upstream ingress-lane
-release fix: pending messages can reach the debounce window before the prior
-turn is adopted. Group messages from different senders end the current batch
-so participant attribution and conversation order stay intact.
+WhatsApp normally waits 900 ms to batch text from one sender in a conversation.
+On the default account, a single plain DM can enter reply processing after
+400 ms. This requires the standard 900 ms setting, no listener override and
+explicit plain-text and non-forwarded flags from the adapter. Groups, other
+accounts, quotes, forwarded messages, media and commands cannot trigger an
+early flush.
+
+Messages that arrive together still use the 900 ms sliding window. A pause
+of 400–900 ms can now produce two replies and two model calls. The second
+message waits for follow-ups under the original 4.5 s batch cap. Neither
+half of a split batch qualifies for automatic memory storage. When the
+first message contains a possible new memory, prompt assembly can wait for
+the original 900 ms window to close. Ordinary questions and recall requests
+skip this extra wait.
+
+OpenClaw's `collect` queue lets an active reply finish before collecting
+compatible follow-ups. The pinned 2026.9.4 adapter releases the ingress lane
+while a batch waits. A change of sender ends a group batch to preserve order
+and attribution.
+
+The template sets `dmHistoryLimit` to 32 for the primary WhatsApp account.
+OpenClaw keeps up to 48 completed user turns, then trims 49 to 32 before
+appending the current question. The first trim occurs on question 50 in an
+uninterrupted chat. The transcript, existing summaries and saved memories
+remain available. Older details that were never saved may drop out of the
+model's immediate context. Config preparation respects existing channel,
+account and per-peer limits, including an explicit 0 to disable this cap.
 
 WhatsApp Web pairing state is runtime data under `/DATA/AppData/openclaw`; it
 is never copied into Git. Channel admission remains open groups with

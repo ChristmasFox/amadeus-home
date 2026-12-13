@@ -22,6 +22,19 @@ test('accumulated tool-result bytes stop further calls even with few calls', () 
   assert.equal(resultBytes(undefined), 0);
 });
 
+test('tool output uses UTF-8 bytes and distinguishes result IDs from call IDs', () => {
+  assert.equal(resultBytes('中文🎮'), 10);
+  const payload = { content: [{ type: 'text', text: '中'.repeat(80_000) }] };
+  assert.equal(resultBytes(payload), Buffer.byteLength(JSON.stringify(payload)));
+  const budget = new ToolBudget();
+  assert.equal(budget.admit('run', 'r:fetch'), true);
+  budget.record('run', 'fetch', MAX_TOOL_RESULT_BYTES_PER_RUN);
+  budget.record('run', 'fetch', MAX_TOOL_RESULT_BYTES_PER_RUN);
+  assert.equal(budget.admit('run', 'next'), true, 'a repeated result still fits exactly at the limit');
+  budget.record('run', 'next', 1);
+  assert.equal(budget.admit('run', 'last'), false);
+});
+
 test('the hooks block the call past the budget with an answer-now reason and count results from after_tool_call', () => {
   const hooks: Record<string, (event: any, context: any) => any> = {};
   const logger = { warn() {}, info() {}, error() {}, debug() {} };
@@ -34,4 +47,10 @@ test('the hooks block the call past the budget with an answer-now reason and cou
   assert.deepEqual(hooks.before_tool_call!({ toolName: 'pubg_query_stats', runId: 'hook-run', toolCallId: 't3' }, {}), { block: true, blockReason: TOOL_BUDGET_REASON });
   assert.match(TOOL_BUDGET_REASON, /answer the user now/);
   assert.equal(hooks.before_tool_call!({ toolName: 'x', toolCallId: 'n' }, {}), undefined, 'no run id, no accounting');
+  const context = { runId: 'chinese-run', toolCallId: 'one' };
+  const chinese = { content: [{ type: 'text', text: '中'.repeat(40_000) }] };
+  for (let i = 0; i < 2; i++) hooks.after_tool_call!({ toolName: 'web_fetch', result: chinese }, context);
+  assert.equal(hooks.before_tool_call!({ toolName: 'web_search' }, { ...context, toolCallId: 'two' }), undefined);
+  hooks.after_tool_call!({ toolName: 'web_search', result: chinese }, { ...context, toolCallId: 'two' });
+  assert.equal(hooks.before_tool_call!({ toolName: 'web_fetch' }, { ...context, toolCallId: 'three' }).block, true);
 });

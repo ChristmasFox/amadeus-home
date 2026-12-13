@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { jsonResult } from 'openclaw/plugin-sdk/core';
 import { RealtimeToolAudit, classifyRealtimeEvidence, registerRealtimeFacts, rewriteSearxngWebSearchParams } from '../src/realtime-facts.js';
 
 test('evidence without provenance is unknown and expired evidence is stale', () => {
@@ -12,8 +13,9 @@ test('evidence without provenance is unknown and expired evidence is stale', () 
   assert.equal(classifyRealtimeEvidence({ source: 'https://example.test', observedAt: '2026-10-21T00:00:00Z', validUntil: '2026-10-23T00:00:00Z' }, now).freshness, 'fresh');
 });
 
-test('search audit records success, timeout and bounded result summary', async () => {
+test('search audit records success, timeout and bounded result summary', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'realtime-audit-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, 'audit.jsonl');
   const audit = new RealtimeToolAudit(path);
   audit.start({ session: 'wa:owner', runId: 'run-1', tool: 'web_search', toolCallId: 'call-1' });
@@ -28,6 +30,27 @@ test('search audit records success, timeout and bounded result summary', async (
   assert.equal(lines[0]?.schema, 'amadeus-realtime-tool-audit/v1');
   assert.equal(lines[1]?.errorCode, 'timeout');
   assert.equal(Object.hasOwn(lines[0]!, 'result'), false);
+});
+
+test('overlapping web tools keep their own metadata even without call IDs', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'realtime-overlap-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const audit = new RealtimeToolAudit(join(directory, 'audit.jsonl'));
+  const search = { session: 's', runId: 'one', tool: 'web_search' };
+  const fetch = { ...search, tool: 'web_fetch' };
+  audit.start(search);
+  audit.start(fetch);
+  const record = await audit.finish({ ...search, durationMs: 200, result: { details: { status: 'error' } } });
+  assert.equal(record?.tool, 'web_search');
+  assert.equal(record.success, false);
+  assert.equal(record.errorCode, 'tool_error');
+  assert.equal(Date.parse(record.endedAt) - Date.parse(record.startedAt), 200);
+  const other = await audit.finish({ ...fetch, error: 'request timed out: sensitive-argument' });
+  assert.equal(other?.timedOut, true);
+  assert.doesNotMatch(JSON.stringify(other), /sensitive-argument/u);
+  const ok = await audit.finish({ ...fetch, result: jsonResult({ status: 200 }) });
+  assert.equal(ok?.httpStatus, 200);
+  assert.equal(ok.success, true);
 });
 
 test('registered hooks give a soft hint, never block or revise, and still audit', async () => {
@@ -52,8 +75,14 @@ test('registered hooks give a soft hint, never block or revise, and still audit'
   assert.ok(logs.some(value => value.includes('realtime_tool_audit')));
 });
 
-test('two web failures in a row stop further web calls for that turn; a success or another turn starts fresh', async () => {
+test('two web failures in a row stop further web calls for that turn; a success or another turn starts fresh', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'realtime-guard-'));
+  const previousPath = process.env.NEWS_TOOL_AUDIT_PATH;
+  t.after(async () => {
+    if (previousPath === undefined) delete process.env.NEWS_TOOL_AUDIT_PATH;
+    else process.env.NEWS_TOOL_AUDIT_PATH = previousPath;
+    await rm(directory, { recursive: true, force: true });
+  });
   process.env.NEWS_TOOL_AUDIT_PATH = join(directory, 'audit.jsonl');
   const hooks = new Map<string, (...args: any[]) => any>();
   const api = { on(name: string, handler: (...args: any[]) => any) { hooks.set(name, handler); }, logger: { info() {}, warn() {}, error() {} } } as any;
@@ -75,6 +104,23 @@ test('two web failures in a row stop further web calls for that turn; a success 
   await after('web_fetch', 'r3', { result: { content: 'ok' } });
   await after('web_fetch', 'r3', { error: 'timeout' });
   assert.equal(await before('web_fetch', 'r3'), undefined);
+  const session = { sessionKey: 'no-run-id' };
+  const search = { toolName: 'web_search', params: {} };
+  const prompt = hooks.get('before_prompt_build')!;
+  prompt({}, session);
+  for (let i = 0; i < 2; i++) await hooks.get('after_tool_call')!({ ...search, error: 'timeout' }, session);
+  assert.equal(hooks.get('before_tool_call')!(search, session).block, true);
+  prompt({}, session);
+  assert.equal(hooks.get('before_tool_call')!(search, session), undefined, 'a new turn in the same session recovers without a run ID');
+  const current = { ...session, runId: 'context-only' };
+  await hooks.get('after_tool_call')!({ ...search, result: { statusCode: 503 } }, current);
+  await hooks.get('after_tool_call')!({ toolName: 'web_fetch', result: jsonResult({ status: 503 }) }, current);
+  assert.equal(hooks.get('before_tool_call')!(search, current)?.block, true);
+  const lines = (await readFile(process.env.NEWS_TOOL_AUDIT_PATH, 'utf8')).trim().split('\n');
+  const last = JSON.parse(lines.at(-1)!);
+  assert.equal(last.runId, 'context-only');
+  assert.equal(last.success, false);
+  assert.equal(last.httpStatus, 503);
 });
 
 test('rewriteSearxngWebSearchParams translates domain_filter, freshness/date_after/before, and language aliases', () => {

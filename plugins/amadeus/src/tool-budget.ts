@@ -18,8 +18,10 @@ interface RunUsage { calls: number; bytes: number; seen: Set<string> }
 
 export function resultBytes(result: unknown): number {
   if (result === undefined || result === null) return 0;
-  if (typeof result === 'string') return result.length;
-  try { return JSON.stringify(result)?.length ?? 0; } catch { return 0; }
+  try {
+    const text = typeof result === 'string' ? result : JSON.stringify(result);
+    return text ? Buffer.byteLength(text, 'utf8') : 0;
+  } catch { return 0; }
 }
 
 export class ToolBudget {
@@ -38,9 +40,11 @@ export class ToolBudget {
   /** Counts a call (once per toolCallId) and says whether it may run. */
   admit(run: string, callId?: string): boolean {
     const entry = this.usage(run);
-    if (callId && entry.seen.has(callId)) return entry.calls <= MAX_TOOL_CALLS_PER_RUN && entry.bytes <= MAX_TOOL_RESULT_BYTES_PER_RUN;
-    if (callId) entry.seen.add(callId);
-    entry.calls += 1;
+    const key = callId && `c:${callId}`;
+    if (!key || !entry.seen.has(key)) {
+      if (key) entry.seen.add(key);
+      entry.calls += 1;
+    }
     return entry.calls <= MAX_TOOL_CALLS_PER_RUN && entry.bytes <= MAX_TOOL_RESULT_BYTES_PER_RUN;
   }
 
@@ -51,19 +55,18 @@ export class ToolBudget {
   }
 }
 
-const budget = new ToolBudget();
-
 export function registerToolBudget(api: OpenClawPluginApi): void {
+  const budget = new ToolBudget();
   api.on('before_tool_call', (event, context) => {
     const run = event.runId ?? context.runId;
     if (!run) return;
-    if (budget.admit(run, event.toolCallId)) return;
+    if (budget.admit(run, event.toolCallId ?? context.toolCallId)) return;
     api.logger.warn(`tool budget exhausted for this turn; not running ${event.toolName}`);
     return { block: true, blockReason: TOOL_BUDGET_REASON };
   });
   api.on('after_tool_call', (event, context) => {
     const run = event.runId ?? context.runId;
     if (!run || event.error) return;
-    budget.record(run, event.toolCallId, resultBytes(event.result));
+    budget.record(run, event.toolCallId ?? context.toolCallId, resultBytes(event.result));
   });
 }

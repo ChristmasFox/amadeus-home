@@ -1,31 +1,103 @@
 #!/usr/bin/env python3
-"""arthur-combo must send a stable per-session prompt_cache_key so the Codex cache prefix grows with the session."""
+"""Both chat routes opt into SDK session keys unless an operator disables them."""
+from copy import deepcopy
 import json
 from pathlib import Path
 
+import openclaw_prepare as prepare
+
 ROOT = Path(__file__).resolve().parents[1]
 config = json.loads((ROOT / "integrations/openclaw/openclaw.json.example").read_text())
-model = next(item for item in config["models"]["providers"]["nine_router"]["models"] if item["id"] == "arthur-combo")
-assert model.get("compat", {}).get("supportsPromptCacheKey") is True, "arthur-combo must declare compat.supportsPromptCacheKey"
-assert model["compat"].get("supportsReasoningEffort") is True, "without it OpenClaw never sends reasoning_effort, so session thinkingLevel has no effect"
-assert config["models"]["providers"]["nine_router"]["api"] == "openai-completions"
-# The chat thinking level is max: OpenClaw rejects a level the model does not list, so the example must declare it.
-assert model["thinkingLevelMap"] == {"xhigh": "xhigh", "max": "max"}
-assert "max" in model["compat"]["supportedReasoningEfforts"] and "xhigh" in model["compat"]["supportedReasoningEfforts"]
-import importlib.util
-spec = importlib.util.spec_from_file_location("openclaw_prepare", ROOT / "scripts/openclaw_prepare.py")
-prepare = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(prepare)
-live = {"models": {"providers": {"nine_router": {"models": [{"id": "arthur-combo", "compat": {"supportsPromptCacheKey": True}}, {"id": "Qwen/qwen-plus"}]}}}}
-prepare.ensure_arthur_combo_thinking_levels(live)
-combo = live["models"]["providers"]["nine_router"]["models"][0]
-assert combo["thinkingLevelMap"] == {"xhigh": "xhigh", "max": "max"} and combo["compat"]["supportsPromptCacheKey"] is True
-assert combo["compat"]["supportedReasoningEfforts"] == ["low", "medium", "high", "xhigh", "max"] and combo["compat"]["supportsReasoningEffort"] is True
-assert "thinkingLevelMap" not in live["models"]["providers"]["nine_router"]["models"][1], "other models are untouched"
-prepare.ensure_arthur_combo_thinking_levels(live)
-assert live["models"]["providers"]["nine_router"]["models"][0] == combo, "idempotent"
+provider = config["models"]["providers"]["nine_router"]
+assert provider["api"] == "openai-completions"
+levels = {
+    "arthur-combo": {"xhigh": "xhigh", "max": "max"},
+    "kurisu-private-combo": {"medium": "low", "high": "low", "xhigh": "low", "max": "low"},
+}
+
+
+def check_routes(models, enabled):
+    for route, mapping in levels.items():
+        model, = [item for item in models if item["id"] == route]
+        assert model["thinkingLevelMap"] == mapping
+        compat = model["compat"]
+        assert compat.get("supportsPromptCacheKey") is enabled, route
+        assert compat["supportsReasoningEffort"] is True
+        assert compat["supportedReasoningEfforts"] == ["low", "medium", "high", "xhigh", "max"]
+
+
+def merge_twice(models):
+    fixture = {"models": {"providers": {"nine_router": {"models": models}}}}
+    prepare.ensure_arthur_combo_thinking_levels(fixture)
+    once = deepcopy(fixture)
+    prepare.ensure_arthur_combo_thinking_levels(fixture)
+    assert fixture == once
+    return fixture["models"]["providers"]["nine_router"]["models"]
+
+
+previous = deepcopy(config)
+previous_models = previous["models"]["providers"]["nine_router"]["models"]
+for model in previous_models:
+    if model["id"] in levels:
+        model["compat"] = {"supportsPromptCacheKey": False, "supportsStore": False}
+previous_models[-1]["compat"] = {"supportsStore": False}
+for _ in range(2):
+    rebuilt = deepcopy(config)
+    prepare.merge_preserved(rebuilt, previous)
+    routes = rebuilt["models"]["providers"]["nine_router"]["models"]
+    check_routes(routes, False)
+    assert all(model["compat"]["supportsStore"] is False for model in routes if model["id"] in levels)
+    assert routes[-1] == provider["models"][-1]
+    previous = rebuilt
+
+mixed = deepcopy(config)
+mixed["models"]["providers"]["nine_router"]["models"][1]["compat"]["supportsPromptCacheKey"] = False
+for template, current in ((config, mixed), (mixed, config)):
+    rebuilt = deepcopy(template)
+    prepare.merge_preserved(rebuilt, current)
+    owner, private, _ = rebuilt["models"]["providers"]["nine_router"]["models"]
+    assert owner["compat"]["supportsPromptCacheKey"] is True
+    assert private["compat"]["supportsPromptCacheKey"] is False
+
+template, existing = deepcopy(config), deepcopy(config)
+template["models"]["providers"]["nine_router"]["models"][0]["compat"]["supportsTools"] = True
+existing["models"]["providers"]["nine_router"]["models"][0]["compat"].update(
+    supportsTools=False, supportsStore=False, supportsPromptCacheKey=False,
+)
+prepare.merge_preserved(template, existing)
+compat = template["models"]["providers"]["nine_router"]["models"][0]["compat"]
+assert compat["supportsTools"] is True
+assert compat["supportsStore"] is False
+assert compat["supportsPromptCacheKey"] is False
+
+check_routes(provider["models"], True)
+assert merge_twice(deepcopy(provider["models"])) == provider["models"]
+other = {"id": "Qwen/qwen-plus"}
+created = merge_twice([{"id": "arthur-combo"}, deepcopy(other)])
+check_routes(created, True)
+assert created[1] == other
+for override in ({}, {"supportsPromptCacheKey": False}, {"supportsPromptCacheKey": True}):
+    existing = [{"id": route, "compat": {"supportsStore": False, **override}} for route in levels]
+    merged = merge_twice(existing)
+    check_routes(merged, override.get("supportsPromptCacheKey", True))
+    assert all(model["compat"]["supportsStore"] is False for model in merged)
+
+for route in levels:
+    for malformed in (None, [], {"supportsPromptCacheKey": "false"}, {"supportsPromptCacheKey": 0}):
+        try:
+            merge_twice([{"id": route, "compat": malformed}])
+        except SystemExit as exc:
+            assert route in str(exc)
+        else:
+            raise AssertionError(f"{route} accepted malformed compat")
+    try:
+        merge_twice([{"id": route}, {"id": route}])
+    except SystemExit as exc:
+        assert f"duplicate {route}" in str(exc)
+    else:
+        raise AssertionError(f"{route} accepted duplicates")
+
 prepare.ensure_arthur_combo_thinking_levels({})  # no provider configured: nothing to do
-print("OPENCLAW_PROMPT_CACHE_KEY=passed")
 
 # Private chats: the non-owner sender policy gains the Luckin tools once, owner rules stay untouched, unrelated policies are refused.
 senders_config = {"tools": {"toolsBySender": {"*": {"allow": list(prepare.NON_OWNER_TOOL_ALLOWLIST)}, "id:owner": {"allow": ["*"]}}}}
@@ -41,3 +113,51 @@ try:
 except SystemExit:
     pass
 
+
+whatsapp = config["channels"]["whatsapp"]
+primary = whatsapp["defaultAccount"]
+assert whatsapp["accounts"][primary]["dmHistoryLimit"] == 32
+assert "dmHistoryLimit" not in whatsapp
+
+
+def check_history(current, expected):
+    previous = {"channels": {"whatsapp": current}}
+    for _ in range(2):
+        original = deepcopy(previous)
+        rebuilt = deepcopy(config)
+        prepare.merge_preserved(rebuilt, previous)
+        assert previous == original
+        assert rebuilt["channels"]["whatsapp"] == expected
+        previous = rebuilt
+
+
+check_history({}, whatsapp)
+check_history(whatsapp, whatsapp)
+switched = deepcopy(whatsapp)
+switched["defaultAccount"] = "companion"
+del switched["accounts"][primary]["dmHistoryLimit"]
+check_history({"defaultAccount": "companion"}, switched)
+legacy = {"allowFrom": ["owner"], "dms": {"peer": {"historyLimit": 7}}}
+accounts = {primary: legacy, "companion": {"enabled": True}}
+upgraded = {**accounts, primary: {**legacy, "dmHistoryLimit": 32}}
+check_history({"accounts": accounts}, {**whatsapp, "accounts": upgraded})
+for limit in (0, 64):
+    for current in (
+        {"accounts": {**accounts, primary: {"dmHistoryLimit": limit}}},
+        {"accounts": accounts, "dmHistoryLimit": limit},
+    ):
+        check_history(current, {**whatsapp, **current})
+    mixed = {"dmHistoryLimit": 77, "accounts": {primary: {**legacy, "dmHistoryLimit": limit}}}
+    check_history(mixed, {**whatsapp, **mixed})
+    inherited = deepcopy(whatsapp)
+    del inherited["accounts"][primary]["dmHistoryLimit"]
+    check_history({"dmHistoryLimit": limit}, {**inherited, "dmHistoryLimit": limit})
+
+for current in (
+    {"accounts": {"companion": {}}},
+    {"accounts": accounts, "defaultAccount": "companion"},
+):
+    check_history(current, {**whatsapp, **current})
+
+
+print("OPENCLAW_PROMPT_CACHE_KEY=passed")

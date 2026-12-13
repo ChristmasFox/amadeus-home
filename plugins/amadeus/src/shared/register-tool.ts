@@ -1,5 +1,5 @@
 import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
-import { jsonResult } from 'openclaw/plugin-sdk/core';
+import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Static, type TSchema } from 'typebox';
 import { configFor } from '../config.js';
 import { OwnerNotifier } from '../owner.js';
@@ -18,8 +18,8 @@ const DIRECT_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'amadeus_web_image',
 ]);
 
-function failure(error: unknown): unknown {
-  return { status: 'error', message: error instanceof Error ? error.message : String(error) };
+function compactResult(details: unknown) {
+  return textResult(JSON.stringify(details), details);
 }
 
 function makeTool<S extends TSchema>(
@@ -39,10 +39,11 @@ function makeTool<S extends TSchema>(
     async execute(toolCallId, rawParams, signal) {
       try {
         const notifier = new OwnerNotifier(api, configFor(api));
-        return jsonResult(await handler(rawParams as Params<S>, context, notifier, signal, toolCallId));
+        return compactResult(await handler(rawParams as Params<S>, context, notifier, signal, toolCallId));
       } catch (error) {
-        api.logger.warn(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
-        return jsonResult(failure(error));
+        const message = error instanceof Error ? error.message : String(error);
+        api.logger.warn(`${name} failed: ${message}`);
+        return compactResult({ status: 'error', message });
       }
     },
   });

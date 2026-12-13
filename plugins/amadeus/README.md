@@ -49,48 +49,199 @@ The tool decides which answers carry a link; there is no keyword routing.
 All credentials, SSH keys, owner identity, and media paths are deployment
 configuration. They are not part of this package or the repository.
 
-## Memory writes and the recent-DM digest
+## Memory writes and session digests
+
+`plugins.entries.amadeus.config.ownerMemoryMode` controls [owner associations](src/owner-association.ts).
+The Lab template selects `auto`. A plugin with no setting leaves these hooks
+off. When preparing a new configuration, an existing `off` or `recall` setting
+can restrict the template.
+
+| Mode | Relevant context on a verified owner turn | Automatic private notes |
+| --- | --- | --- |
+| `off` | No | No |
+| `recall` | Yes | No |
+| `auto` | Yes | Yes, after a successful turn without tool use |
+
+The setting leaves the existing memory tool, search, transcripts and session
+digests in place. Turning it off keeps existing records. The private file is
+shared by the owner role in this workspace. Review it before transferring
+that role to another person.
+
+Only the configured WhatsApp owner account in a direct chat with `main`
+qualifies. The [channel patch](../../scripts/patch-openclaw-habitat-context.mjs)
+checks original text, message identity and sender authority. Quotes, forwards,
+media, batches and opt-outs are skipped. An inbound message has five minutes
+to complete. The prompt and completion hooks must agree on the same run,
+session and workspace. The current attempt must finish with a normal
+`stop`. Failed, aborted, truncated or timed-out attempts leave no automatic
+notes. Automatic writes require the provenance recorder. Before recall
+and again when reserving a write, the plugin checks the private file
+against the SDK's source and content hash. An untrusted or mismatched
+record prevents both operations. Legacy notes can lack a record. Once a
+file contains automatic rows, restore its provenance with the file or
+the automatic paths will skip it. An explicit memory request can still
+save its own change. When the prior automatic rows cannot be verified,
+the tool reports `provenance: "unavailable"` and leaves the prior source
+state alone.
+
+The [local recognizer](src/association-language.ts) accepts up to three complete
+statements about preferences, relationships, recent conditions or dated
+activities. For example, “小林是我的同事，明天和小林开会” links the meeting
+to a colleague. The date follows Shanghai time when the message was sent.
+A later question about today's meetings can retrieve both facts. A past plan stays unconfirmed
+until the owner reports completion or cancellation. Unqualified weekdays mean
+the next matching day, including today. Use “上午九点” or “09:00” for an
+exact time. A bare “九点” leaves the time of day unclear. For a calendar
+date, include the year, for example “2027年1月2日”. The plugin skips the
+whole write if any clause is unclear, conflicts with a known fact or would
+exceed the storage limit. Unrecognized wording may produce no cue.
+
+[Follow-up statements](src/association-updates.ts) can revise automatic
+notes. After “小林是我的同事”, “明天下午三点和她开会” can identify her as
+小林. “刚才那个会改到四点了” keeps the same afternoon. The reference
+stores a hash of one verified fact from the immediately preceding successful
+turn in the same session. It expires after five minutes. An intervening
+message, reset, failed attempt or missing source breaks the link. Named
+changes such as “和小林的会议取消了” need a single matching plan.
+Multiple possible targets call for clarification. “小林离职了，现在是前同事”
+can update the role while keeping the appointments.
+
+“我也喜欢喝摩卡” adds another choice. “我现在不喝咖啡了，改喝乌龙茶了”
+suppresses coffee variants in suggestions. “我现在又喝咖啡了” lifts that
+restriction. “我现在只喝美式” limits suggestions to that drink.
+The [association index](src/association-facts.ts) uses one cue per subject.
+It sorts the upcoming agenda by time and prefers reported completion when
+asked about the last meeting. The recognizer uses a limited vocabulary.
+
+Automatic rows use `- (YYYY-MM-DD 自动) text` in the managed section of
+`MEMORY.md`. They share 4,000 UTF-16 units within the private file limit.
+Plugin instances in the same process serialize edits to the same note.
+The normal bootstrap skips these rows. The current prompt can receive up to
+three relevant facts within 320 UTF-16 units. A related reply can wait up to
+200 ms for pending writes. The next accepted automatic write merges
+equivalent automatic rows and removes an old plan when an exact outcome
+already contains its details. The writer checks the targets again inside
+the serialized write. Explicit notes require the memory tool for edits. A full
+file keeps its unique history and refuses additions that would exceed the
+limit. Sleep, overtime, and preferences or projects qualified with “我最近”
+age out of current suggestions after seven Shanghai calendar days.
+“这周” ends at the next Monday. The original observations remain searchable
+until corrected or forgotten. The recognizer makes no model requests and
+creates no reminders or messages.
 
 `amadeus_remember` (`src/remember.ts`, `src/memory-store.ts`) is the only path that
 lets the model persist "remember this". It appends dated bullets to a managed
 section (`## 近期记住（由 remember 写入）`, delimited by HTML comment markers) and
-leaves the rest of the file untouched. A per-turn prompt rule (same
-`before_prompt_build` carrier as the voice-reply prompt, so the live `AGENTS.md`
-is never overwritten) tells the model to call it before saying "记住了".
+leaves the rest of the file untouched. The prompt describes the parameters
+on trusted chat turns. The model can choose whether to write and may only
+confirm a change after the tool returns `ok:true`. Explicitly adding the same
+sentence as an automatic note promotes it to the normal bootstrap.
 
-| Where | `scope=private` → `MEMORY.md` | `scope=public` → `USER.md` | recent-DM digest |
+Use `action=replace` to correct one fact in the same scope. Pass the complete
+old sentence in `previousText` and its replacement in `text`. A missing or
+ambiguous match leaves the file unchanged. A single atomic write keeps the
+old fact in place if validation fails. Only `action=forget` falls back to a
+keyword when it cannot find a complete match.
+
+| Session | `scope=private` (default) | `scope=public` | Digest |
 | --- | --- | --- | --- |
-| Owner direct chat | write | write | injected |
-| Owner in a group | refused | write (group-safe text only) | never |
-| Other participant / other DM | refused | refused | never |
-| cron / subagent / heartbeat | refused | refused | never |
+| Owner direct chat | `MEMORY.md` | `USER.md` when explicitly shared | Owner DM |
+| Group, any participant | Refused | Current group's file in `memory/sessions/` | Current group |
+| Other direct chat | Refused | Refused | Current session |
+| Cron, subagent or heartbeat | Refused | Refused | None |
 
 Writes are also refused when the turn's input provenance is not a direct user
 message, or when the turn already used a web/exec/session-reading tool (prompt
-injection guard). Text is one line, ≤300 chars, no secrets/markup; public text
+injection guard). Text is one line, ≤300 chars, without secrets or markup. Public text
 additionally excludes numbers, emails, links and chat identifiers. Files are
-replaced atomically (same dir, mode/owner preserved) with a 3000/1200-char
-section budget (oldest bullets compact into one line) and a 16000/6000-char file
-ceiling below `bootstrapMaxChars`. Provenance is recorded through the
+replaced atomically in the same directory with mode and owner preserved.
+The bootstrap hook keeps the newest whole facts within 3,000 UTF-16 code
+units for private notes and 1,200 for shared notes. It leaves manual text
+and the stored file intact. Older facts remain searchable and editable,
+including entries in legacy compacted rows. An addition or correction that
+would exceed 16,000 units for a private file or 6,000 for a shared or group
+file fails with `file_too_large`. A full legacy note can also refuse a
+deletion if the space freed cannot fit its first revision marker. In
+that case the original file remains intact. Provenance is recorded through the
 `markMemoryArtifactAgentWrite` export added by `scripts/patch-openclaw-memory-provenance.mjs`
-so the files stay `agent` (auto-injected); on an unpatched runtime the tool still
+so the files stay `agent` (auto-injected). On an unpatched runtime the tool still
 writes and reports `provenance: "unavailable"`.
 
-The digest (`src/dm-digest.ts`) is regenerated from the owner's direct session on
-reset/compaction (and at most every 6 h otherwise) through the configured 9router
-chat model, stored at `<workspace>/.amadeus-private/dm-digest.md` — deliberately
-outside `memory/**`, so `memory_search` of any session cannot return it — and
-injected only into the owner's direct sessions. A failed summary keeps the old file.
+The private reading path verifies the whole WhatsApp direct-session key
+against the current owner number on each access. The pinned
+[Memory Core patch](../../scripts/patch-openclaw-memory-core.mjs) checks
+the shared note and at most one private or group note visible to this
+session. While SQLite catches up, the manager uses the current file's
+chunks for keyword matches and discards superseded chunks. Within one
+manager the preview reuses the raw chunks of unchanged `MEMORY.md` and
+`USER.md` content with the same chunk settings. Each request still
+checks access, reads current content and applies fresh provenance.
+The preview drops an entry once it is indexed or no longer visible.
+Hybrid search
+can reserve one slot for a verified literal that meets the keyword
+threshold even when its vector is missing or weak. At the default
+threshold, it rechecks word boundaries for low-scoring terms in
+unspaced Chinese and mixed-script text. It checks names such as `C++`
+against the original text before trimming keyword results. Queries with combining marks
+also match canonically equivalent spellings in visible notes.
+Searches using the original words can succeed immediately. Semantic
+matches depend on the normal embedding update. The memory prompt requires
+`memory_search` for recall. Use `memory_get` for missing details or exact
+wording, reading only the relevant lines.
 
-Owner DM preferences (`src/owner-dm-preferences.ts`) are free text the owner keeps in the
-runtime file `<workspace>/.amadeus-private/owner-dm-preferences.md` plus optional sibling files
-`owner-dm-preferences.<part>.md` read in name order (outside git and outside the memory corpus,
-4000 characters per file and 9000 in total); they are injected only into the owner's direct
-sessions, and missing or empty files inject nothing.
+After OpenClaw checks session access, the [Lab guard](src/private-memory.ts)
+takes the first visible results in rank order from up to 200 candidates.
+It rechecks partial results before returning them on timeout. It
+checks file hits against current source lines, using OpenClaw's chunker
+for truncated or overlapping passages. For a matching group fact beyond
+the snippet cutoff, the guard can return the verified line with its line
+number. It skips linked files, obsolete snippets and duplicate matches
+for the same group fact across overlapping chunks.
 
-Runtime `MEMORY.md`, `USER.md`, `DREAMS.md`, `memory/**`, `.amadeus-private/`,
-session `*.jsonl`, SQLite sidecars and backups are never committed: `.gitignore`
-and `scripts/check-secrets.sh` enforce it; only `workspace-seed/*.seed.md` are tracked.
+The plugin updates digests in the background through the configured chat
+model. The owner's direct chats use `.amadeus-private/dm-digest.md`. Other
+chats use per-session files in `.amadeus-private/sessions/`. Both locations
+sit outside the indexed corpus. Short transcripts leave the refresh window
+open. If a reset arrives during generation, the latest bounded transcript
+waits for the current write. An identical reset can reuse a completed
+summary during its six-hour refresh window on the same Shanghai day.
+The session, owner scope, transcript, note stamp and saved output must
+still match. A failed summary leaves the previous file intact.
+Duplicate bullets take one slot. Earlier dated owner messages carry
+their Shanghai dates into the summary. Expired temporary reports that
+the recognizer understands are omitted from the owner prompt and summary
+inputs. These filters leave the original chat and saved digest intact.
+Digests track a hash of the visible note prefixes and their revisions.
+Appending a fact preserves prior context, including a digest being generated
+on the same turn. Reporting the same recent condition on a later day refreshes
+the date in place. Version 2 of the private digest omits only the valid dates
+of those renewable rows from its hash. It cannot distinguish a manual edit
+to such a date from an automatic refresh. Other dates and the text still
+participate in the hash. Earlier digests keep their original checks.
+The correcting prompt skips the old digest. Other owner turns skip it
+while the write is pending. Corrections and deletions update the revision in the same atomic
+write as the facts. Even if the original
+text returns, the old digest cannot supply context or seed a new summary.
+Each revision records a millisecond timestamp, incrementing on ties.
+Promoting an automatic note to an explicit note invalidates the digest.
+After a successful refresh, the next eligible owner turn can rebuild an
+invalidated digest before the usual interval. If the change interrupted
+a pending refresh, the normal 20-minute retry interval applies.
+After an edit, digest generation uses only messages with a valid timestamp
+later than every visible revision. This also covers public edits made in a
+different session. Before saving a digest, the plugin rechecks access,
+the note revisions and the previous summary. Chat history stays intact.
+When automatic compaction supplies only a session key, the hook needs an
+unambiguous workspace for that agent in configuration. For structured
+assistant replies the digest uses the text parts, skipping silent replies,
+reaction tags and speech metadata. The transcript drops whole old messages
+when it reaches the overall text limit.
+See [the reply paths](../../docs/LAB_GATE_REPLY_PATH.md) for the retrieval
+hooks and [the digest tests](tests/dm-digest.test.ts) for refresh behavior.
+
+Keep runtime `MEMORY.md`, `USER.md`, `DREAMS.md`, `memory/**`, `.amadeus-private/`,
+session `*.jsonl`, SQLite sidecars and backups out of Git. Track only
+`workspace-seed/*.seed.md`. See `.gitignore` and `scripts/check-secrets.sh`.
 
 ## Steam (online announcements and lookups)
 

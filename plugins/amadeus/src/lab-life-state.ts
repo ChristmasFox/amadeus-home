@@ -103,8 +103,8 @@ export function renderLifeStatePromptContext(input: {
 }): string | undefined {
   const nowMs = input.nowMs ?? Date.now();
   const tz = input.timezone ?? 'Asia/Shanghai';
-  const clock = localClockParts(nowMs, tz);
-  const daily = input.state.daily[input.agentId]?.dateKey === clock.dateKey ? input.state.daily[input.agentId] : undefined;
+  const entry = input.state.daily[input.agentId];
+  const daily = entry && entry.dateKey === localClockParts(nowMs, tz).dateKey ? entry : undefined;
   const ownStatuses = input.state.statuses.filter((s) => s.agentId === input.agentId && nowMs - s.postedAt <= STATUS_TTL_MS);
   const peerStatuses = input.isGroup
     ? input.state.statuses.filter((s) => s.agentId !== input.agentId && nowMs - s.postedAt <= 12 * 60 * 60_000)

@@ -120,18 +120,23 @@ export interface LocalClockParts {
   label: string;
 }
 
+let lastClockFormat: { timezone: string; formatter: Intl.DateTimeFormat } | undefined;
+
 export function localClockParts(nowMs: number, timezone = 'Asia/Shanghai'): LocalClockParts {
-  const date = new Date(nowMs);
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    weekday: 'short',
-    hour12: false,
-  }).formatToParts(date);
+  if (!lastClockFormat || lastClockFormat.timezone !== timezone) {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      weekday: 'short',
+      hour12: false,
+    });
+    lastClockFormat = { timezone, formatter };
+  }
+  const parts = lastClockFormat.formatter.formatToParts(new Date(nowMs));
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
   const hour = Number(get('hour')) % 24;
   const minute = Number(get('minute'));

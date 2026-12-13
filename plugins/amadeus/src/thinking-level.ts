@@ -10,10 +10,6 @@ export const TEST_GROUP_IDS = new Set([
   '120363434530752817@g.us',
 ]);
 
-export function isOwnerWhatsAppDm(key: unknown, owner: string | undefined): boolean {
-  return typeof key === 'string' && /^agent:[^:]+:whatsapp:/u.test(key) && isOwnerDirectSession(key, owner);
-}
-
 export function isTestWhatsAppGroup(key: unknown): boolean {
   if (typeof key !== 'string') return false;
   const match = /^agent:[^:]+:whatsapp:group:([^:\s]+@g\.us)(?::|$)/u.exec(key);
@@ -57,7 +53,7 @@ export async function ensureThinkingLevel(store: ThinkingStore, sessionKey: unkn
 export function registerThinkingLevel(api: OpenClawPluginApi, store: ThinkingStore = sdkStore, resolveOwner: () => Promise<string | undefined> = () => ownerDigits(api)): void {
   const ensure = async (sessionKey: unknown, agentId?: string): Promise<void> => {
     try {
-      if (isOwnerWhatsAppDm(sessionKey, await resolveOwner())) {
+      if (isOwnerDirectSession(sessionKey, await resolveOwner())) {
         if (await ensureThinkingLevel(store, sessionKey, agentId, OWNER_DM_THINKING_LEVEL)) api.logger.info('amadeus owner dm thinking set to low');
         return;
       }
@@ -70,7 +66,7 @@ export function registerThinkingLevel(api: OpenClawPluginApi, store: ThinkingSto
     }
   };
   api.on('before_model_resolve', async (_event, context) => {
-    if (isOwnerWhatsAppDm(context.sessionKey, await resolveOwner()) || isTestWhatsAppGroup(context.sessionKey)) {
+    if (isOwnerDirectSession(context.sessionKey, await resolveOwner()) || isTestWhatsAppGroup(context.sessionKey)) {
       return { providerOverride: 'nine_router', modelOverride: OWNER_DM_MODEL };
     }
     return undefined;

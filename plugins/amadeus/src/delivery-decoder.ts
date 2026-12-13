@@ -216,6 +216,13 @@ function normalizeVoiceSubtitles(context: DeliveryContext, envelope: DeliveryEnv
   return { envelope: Object.freeze({ ...envelope, parts }) };
 }
 
+export function assistantHistoryParts(raw: string, sessionKey: string): string[] {
+  const reply = decodeAgentReply({ runId: 'digest', sessionKey, channel: 'history', origin: 'external_user' }, raw);
+  if (reply.status !== 'structured') return [];
+  return reply.envelope.parts.flatMap((part) =>
+    part.kind === 'text' && !BARE_PROTOCOL_TOKEN.test(part.text.trim()) ? [part.text] : []);
+}
+
 /** Sole Agent protocol decoder. The wire object cannot supply asset ids/paths. */
 export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentReplyDecode {
   // External turns must receive a typed response even when the model violates

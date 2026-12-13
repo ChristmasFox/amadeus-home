@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { patchSource } from './patch-openclaw-habitat-context.mjs';
 import {
   MARKER,
   PIN,
@@ -35,8 +36,101 @@ const expectedPatchOrder = [
   'patch-openclaw-memory-corpus.mjs',
   'patch-openclaw-session-history-projection.mjs',
   'patch-openclaw-whatsapp-account-session.mjs',
+  'patch-openclaw-habitat-context.mjs',
 ];
 assert.deepEqual(patchCommands.map(({ script }) => script), expectedPatchOrder, 'Dockerfile patch order is covered');
+
+function testWhatsAppTransport() {
+  const name = 'monitor-DaIAK4fT.js';
+  const fixture = `
+  const messageProjection = [message];
+  const extractContextInfo = (layer) => layer.extendedTextMessage?.contextInfo;
+  const enriched = {
+		commandBody,
+		location: location ?? void 0,
+  };
+  const payload = {
+				commandBody: enriched.commandBody,
+				location: enriched.location ?? void 0,
+  };
+  const params = { msg: { payload, event, platform: { fromMe: false } }, sender: { e164: 'owner' }, command: { body: commandBody } };
+  const inbound = { context: {
+			transcript: params.transcript,
+			groupSubject: undefined,
+  } };
+  return {
+				Transcript: inbound.context?.transcript,
+				...inbound.context && "groupSubject" in inbound.context ? { GroupSubject: inbound.context.groupSubject } : {},
+  }.AmadeusHabitatWhatsAppEvent;`;
+  const patched = patchSource(name, fixture);
+  const previous = fixture
+    .replace('\t\tcommandBody,', `\t\tcommandBody,
+		amadeusHabitatForwarded: messageProjection.some((layer) => {
+			const info = extractContextInfo(layer);
+			return info?.isForwarded === true || (info?.forwardingScore ?? 0) > 0;
+		}),`)
+    .replace('commandBody: enriched.commandBody,', 'commandBody: enriched.commandBody,\n\t\t\t\tamadeusHabitatForwarded: enriched.amadeusHabitatForwarded,')
+    .replace('Transcript: inbound.context?.transcript,', 'Transcript: inbound.context?.transcript,\n\t\t\t\tAmadeusHabitatWhatsAppEvent: inbound.context?.amadeusHabitatWhatsAppEvent,')
+    .replace('transcript: params.transcript,', `transcript: params.transcript,
+			amadeusHabitatWhatsAppEvent: {
+				forwarded: params.msg.payload.amadeusHabitatForwarded,
+				fromMe: params.msg.platform.fromMe,
+				batched: params.msg.event.isBatched === true,
+				senderE164: params.sender.e164
+			},`);
+  assert.equal(patchSource(name, previous), patched);
+  assert.equal(patchSource(name, patched), patched);
+  assert.throws(() => patchSource(name, fixture + fixture), /anchor changed/u);
+  assert.throws(() => patchSource(name, patched.replace('plainText:', 'unexpected:')), /anchor changed/u);
+  const transport = new Function('message', 'commandBody', 'event', 'replyContext', 'mediaKind', 'mediaPath', 'location', patched);
+  const text = '我喜欢牛奶';
+  const plain = { conversation: text };
+  const extended = (contextInfo) => ({ extendedTextMessage: { text, contextInfo } });
+  assert.deepEqual(transport(plain, text, {}), { plainText: true, forwarded: false, batched: false, fromMe: false, senderE164: 'owner' });
+  assert.equal(transport({ ...extended({}), messageContextInfo: {} }, text, {}).plainText, true);
+  assert.equal(transport(plain, '改写后的文字', {}).plainText, false);
+  assert.equal(transport(plain, text, {}, { id: 'quoted' }).plainText, false);
+  assert.equal(transport(plain, text, { isBatched: true }).plainText, false);
+  for (const message of [
+    extended({ quotedMessage: {} }), extended({ stanzaId: 'quoted' }),
+    extended({ isForwarded: true }), extended({ forwardingScore: 1 }),
+    { imageMessage: { caption: text } }, { buttonsResponseMessage: { selectedDisplayText: text } },
+    { listResponseMessage: { title: text } }, { pollCreationMessage: { name: text } },
+    { ...plain, imageMessage: { caption: text } },
+  ]) assert.equal(transport(message, text, {}).plainText, false, JSON.stringify(message));
+}
+testWhatsAppTransport();
+
+function testAgentEndEvent(source) {
+  const event = source.match(/event: (\{[^}]+\}),\n\t{3}ctx: buildEmbeddedAgentEndContext/u)?.[1];
+  assert.ok(event, 'agent_end receives the attempt result');
+  const buildEvent = new Function('attempt', 'settled', 'lifecycleForAgentEnd', 'yieldAborted', `
+    const { promptError } = settled;
+    const agentEndError = promptError?.message;
+    const promptStartedAt = Date.now();
+    const messagesSnapshot = [{ role: 'assistant', stopReason: 'stop' }];
+    const nestedToolActivities = [];
+    const projectNestedToolActivityForHooks = (messages) => messages;
+    return ${event};`);
+  const inbound = { currentMessageId: 'inbound' };
+  const stopped = { currentAttemptAssistant: { stopReason: 'stop' } };
+  for (const stopReason of ['error', 'aborted', 'length', 'toolUse', undefined]) {
+    const result = buildEvent(inbound, { currentAttemptAssistant: { stopReason } }, {}, false);
+    assert.equal(result.success, true);
+    assert.equal(result.amadeusAttemptAccepted, false, String(stopReason));
+  }
+  assert.equal(buildEvent(inbound, {}, {}, false).amadeusAttemptAccepted, false);
+  assert.equal(buildEvent(inbound, { ...stopped, promptError: new Error('failed') }, {}, false).amadeusAttemptAccepted, false);
+  assert.equal(buildEvent(inbound, stopped, { aborted: true }, false).amadeusAttemptAccepted, false);
+  assert.equal(buildEvent(inbound, stopped, { timedOut: true }, false).amadeusAttemptAccepted, false);
+  assert.equal(buildEvent(inbound, stopped, {}, true).amadeusAttemptAccepted, false);
+  for (const currentMessageId of ['inbound', 'other', undefined]) {
+    const result = buildEvent({ currentMessageId }, stopped, { aborted: false, timedOut: false }, false);
+    assert.equal(result.success, true);
+    assert.equal(result.amadeusAttemptAccepted, true);
+    assert.equal(result.amadeusMessageId, currentMessageId);
+  }
+}
 
 const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-whatsapp-session-'));
 try {
@@ -72,7 +166,14 @@ try {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.join(runtimeRoot, relative), target);
   };
+  const habitatFiles = [
+    'dispatch-from-config-CmAXENud.mjs',
+    'get-reply-DlAuUdnm.mjs',
+    'openclaw-tools-Bo9W_tg_.mjs',
+    'agent-tools-DXxcrXNI.mjs',
+  ];
   for (const relative of [
+    ...habitatFiles,
     'worker/worker.mjs',
     'extensions/memory-core/manager-runtime.js',
     'extensions/memory-core/openclaw.plugin.json',
@@ -80,11 +181,21 @@ try {
     'plugin-sdk/memory-core-host-runtime-core.js',
   ]) copyRuntimeFile(relative);
 
-  for (const command of patchCommands.slice(0, -1)) {
+  const runPatch = (command) => {
     const args = [path.resolve('scripts', command.script), '--core-root', coreRoot];
     if (command.apply) args.push('--apply');
-    const result = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    return spawnSync(process.execPath, args, { encoding: 'utf8' });
+  };
+  const accountIndex = expectedPatchOrder.indexOf('patch-openclaw-whatsapp-account-session.mjs');
+  for (const command of patchCommands.slice(0, accountIndex)) {
+    const result = runPatch(command);
     assert.equal(result.status, 0, `${command.script} failed before account-session patch: ${result.stderr || result.stdout}`);
+  }
+
+  const memoryFiles = ['extensions/memory-core/manager-runtime.js', 'tools-CsMTOSB6.mjs'];
+  for (const relative of memoryFiles) {
+    const source = fs.readFileSync(path.join(coreRoot, relative), 'utf8');
+    assert.ok(source.includes('amadeus.memory.readVisibleNotes.v1'), `visible notes reader missing in ${relative}`);
   }
 
   const workerBeforeAccountPatch = fs.readFileSync(path.join(coreRoot, PIN.workerModule), 'utf8');
@@ -176,9 +287,7 @@ try {
   assertClassification(harness, 'main bundle');
   assertClassification(workerHarness, 'worker bundle');
 
-  const runAccountPatch = () => spawnSync(process.execPath, [
-    path.resolve('scripts/patch-openclaw-whatsapp-account-session.mjs'), '--core-root', coreRoot, '--apply',
-  ], { encoding: 'utf8' });
+  const runAccountPatch = () => runPatch(patchCommands[accountIndex]);
   const first = runAccountPatch();
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout, /OPENCLAW_WHATSAPP_ACCOUNT_SESSION=applied modules=2/u);
@@ -188,7 +297,55 @@ try {
   assert.equal(second.status, 0, second.stderr);
   assert.equal(fs.readFileSync(path.join(coreRoot, PIN.module), 'utf8'), patchedSessionKey, 'module CLI rerun is idempotent');
   assert.equal(fs.readFileSync(path.join(coreRoot, PIN.workerModule), 'utf8'), patchedWorker, 'worker CLI rerun is idempotent');
-  for (const relative of [PIN.module, PIN.workerModule]) {
+  const builtin = 'builtin-openclaw-B-H-7lKk.mjs';
+  const beforeHabitat = fs.readFileSync(path.join(coreRoot, builtin), 'utf8');
+  const habitat = runPatch(patchCommands[accountIndex + 1]);
+  assert.equal(habitat.status, 0, habitat.stderr);
+  for (const relative of habitatFiles) {
+    assert.match(fs.readFileSync(path.join(coreRoot, relative), 'utf8'), /amadeusHabitat/u, relative);
+  }
+  const dispatch = 'dispatch-from-config-CmAXENud.mjs';
+  const ingress = fs.readFileSync(path.join(coreRoot, dispatch), 'utf8');
+  const native = ingress.match(/amadeusHabitatNative: (\{[^}]+\})/u)?.[1];
+  assert.ok(native);
+  const nativeEvent = new Function('ctx', 'const state = {ctx}; return ' + native);
+  const original = { RawBody: '我喜欢喝茶', BodyForCommands: '我喜欢喝茶' };
+  assert.equal(nativeEvent(original).unchanged, true);
+  assert.equal(nativeEvent({ ...original, RawBody: '原文' }).unchanged, false);
+  assert.equal(nativeEvent({ ...original, RawBody: undefined }).unchanged, false);
+  assert.equal(patchSource(dispatch, ingress.replace(/^.*unchanged: typeof state.*\n/mu, '')), ingress);
+
+  const attempt = fs.readFileSync(path.join(coreRoot, builtin), 'utf8');
+  for (const command of patchCommands) {
+    const result = runPatch(command);
+    assert.equal(result.status, 0, `${command.script} failed on rerun: ${result.stderr || result.stdout}`);
+  }
+  assert.equal(fs.readFileSync(path.join(coreRoot, builtin), 'utf8'), attempt, 'full patch order keeps the same hook context');
+  testAgentEndEvent(attempt);
+  const previous = beforeHabitat.replace('inputProvenance: attempt.inputProvenance,\n\t\t...buildAgentHookContextChannelFields(attempt),',
+    `inputProvenance: attempt.inputProvenance,
+		amadeusMessageId: attempt.currentMessageId,
+		amadeusSenderIsOwner: attempt.senderIsOwner === true,
+		...buildAgentHookContextChannelFields(attempt),`);
+  assert.notEqual(previous, beforeHabitat);
+  assert.equal(patchSource(builtin, previous), attempt);
+  for (const field of ['amadeusSenderIsOwner:', 'amadeusAttemptAccepted:']) {
+    assert.throws(() => patchSource(builtin, attempt.replace(field, 'unexpected:')), /anchor changed/u);
+  }
+  const hookContext = attempt.match(/const hookCtx = (\{[^;]+\});\n\tconst promptBuildMessages/u)?.[1];
+  assert.ok(hookContext, 'before_prompt_build receives the patched hook context');
+  const buildContext = new Function('attempt', `
+    const input = {};
+    const freezeDiagnosticTraceContext = () => undefined;
+    const buildAgentHookContextChannelFields = () => ({});
+    const buildAgentHookContextIdentityFields = () => ({});
+    return ${hookContext};`);
+  for (const owner of [true, false, undefined, 'true']) {
+    const context = buildContext({ model: {}, currentMessageId: 'inbound', senderIsOwner: owner });
+    assert.equal(context.amadeusMessageId, 'inbound');
+    assert.equal(context.amadeusSenderIsOwner, owner === true);
+  }
+  for (const relative of [PIN.module, PIN.workerModule, ...memoryFiles, ...habitatFiles, builtin]) {
     const syntax = spawnSync(process.execPath, ['--check', path.join(coreRoot, relative)], { encoding: 'utf8' });
     assert.equal(syntax.status, 0, syntax.stderr);
   }

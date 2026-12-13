@@ -226,13 +226,37 @@ def set_env(lines: list[str], key: str, value: str) -> None:
     lines.append(prefix + value)
 
 
+def amadeus_config(config: dict) -> dict:
+    for key in ("plugins", "entries", "amadeus", "config"):
+        config = config.get(key, {})
+        if not isinstance(config, dict):
+            raise SystemExit("OpenClaw plugins.entries.amadeus.config must be an object")
+    if config.get("ownerMemoryMode", "off") not in ("off", "recall", "auto"):
+        raise SystemExit("OpenClaw ownerMemoryMode must be off, recall or auto")
+    return config
+
+
 def merge_preserved(config: dict, existing: dict) -> None:
+    target = amadeus_config(config)
+    previous = amadeus_config(existing).get("ownerMemoryMode")
+    if target.get("ownerMemoryMode") in ("recall", "auto") and previous in ("off", "recall"):
+        target["ownerMemoryMode"] = previous
+    ensure_arthur_combo_thinking_levels(config, existing)
     for key in ("commands", "meta", "security"):
         if key in existing:
             config[key] = existing[key]
     current_whatsapp = existing.get("channels", {}).get("whatsapp")
     if isinstance(current_whatsapp, dict):
-        config.setdefault("channels", {}).setdefault("whatsapp", {}).update(current_whatsapp)
+        whatsapp = config.setdefault("channels", {}).setdefault("whatsapp", {})
+        primary = whatsapp.get("defaultAccount")
+        limit = whatsapp.get("accounts", {}).get(primary, {}).pop("dmHistoryLimit", None)
+        whatsapp.update(deepcopy(current_whatsapp))
+        if limit is None or whatsapp.get("defaultAccount") != primary or "dmHistoryLimit" in whatsapp:
+            return
+        accounts = whatsapp.get("accounts")
+        account = accounts.get(primary) if isinstance(accounts, dict) else None
+        if isinstance(account, dict):
+            account.setdefault("dmHistoryLimit", limit)
 
 
 def valid_owner_targets(existing: dict) -> list[str]:
@@ -336,34 +360,59 @@ def ensure_tool_search_directory_mode(config: dict) -> None:
     tools["toolSearch"] = dict(TOOL_SEARCH_DIRECTORY_CONFIG)
 
 
-def ensure_arthur_combo_thinking_levels(config: dict) -> None:
-    """The chat thinking level is max (plugins/amadeus thinking-level.ts). OpenClaw refuses a session level the model does
-    not list ("Thinking level max is not supported for nine_router/arthur-combo"), so arthur-combo must declare
-    xhigh/max. 9Router accepts the wire value on every live route: cx/luna takes max, Gemini clamps it to high, grok
-    ignores it; the level is a request field, never a suffix on the model name."""
+def nine_router_models(config: dict) -> list | None:
     providers = config.get("models", {}).get("providers", {})
     provider = providers.get("nine_router") if isinstance(providers, dict) else None
     models = provider.get("models") if isinstance(provider, dict) else None
-    if not isinstance(models, list):
-        return
-    private_model = {"id": "kurisu-private-combo", "name": "kurisu-private-combo", "reasoning": True,
-                     "input": ["text", "image"], "contextWindow": 200000, "contextTokens": 100000,
-                     "maxTokens": 32768, "thinkingLevelMap": {"medium": "low", "high": "low", "xhigh": "low", "max": "low"},
-                     "compat": {"supportsReasoningEffort": True, "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"]}}
-    matches = [m for m in models if isinstance(m, dict) and m.get("id") == "kurisu-private-combo"]
-    if len(matches) > 1:
-        raise SystemExit("duplicate kurisu-private-combo model")
-    if matches:
-        matches[0].update(private_model)
-    else:
-        models.append(private_model)
+    if models is not None and not isinstance(models, list):
+        raise SystemExit("nine_router models must be a list")
+    return models
+
+
+def chat_combo_models(models: list) -> dict:
+    routes = {}
     for model in models:
-        if isinstance(model, dict) and model.get("id") == "arthur-combo":
-            compat = model.setdefault("compat", {})
-            if not isinstance(compat, dict):
-                raise SystemExit("arthur-combo compat must be an object")
-            compat["supportsReasoningEffort"] = True
-            compat["supportedReasoningEfforts"] = list(ARTHUR_COMBO_REASONING_EFFORTS)
+        if not isinstance(model, dict) or model.get("id") not in ("arthur-combo", "kurisu-private-combo"):
+            continue
+        route = model["id"]
+        if route in routes:
+            raise SystemExit(f"duplicate {route} model")
+        compat = model.get("compat", {})
+        if not isinstance(compat, dict):
+            raise SystemExit(f"{route} compat must be an object")
+        if not isinstance(compat.get("supportsPromptCacheKey", True), bool):
+            raise SystemExit(f"{route} compat.supportsPromptCacheKey must be a boolean")
+        routes[route] = model
+    return routes
+
+
+def ensure_arthur_combo_thinking_levels(config: dict, existing: dict | None = None) -> None:
+    """Keep session-key preferences across template rebuilds and in-place migrations."""
+    models = nine_router_models(config)
+    if models is None:
+        return
+    routes = chat_combo_models(models)
+    previous = chat_combo_models(nine_router_models(existing or {}) or [])
+    private_id = "kurisu-private-combo"
+    if private_id not in routes:
+        routes[private_id] = {"id": private_id}
+        models.append(routes[private_id])
+    routes[private_id].update({
+        "name": private_id, "reasoning": True, "input": ["text", "image"],
+        "contextWindow": 200000, "contextTokens": 100000, "maxTokens": 32768,
+        "thinkingLevelMap": {"medium": "low", "high": "low", "xhigh": "low", "max": "low"},
+    })
+    for route, model in routes.items():
+        compat = model.setdefault("compat", {})
+        prior = previous.get(route, {}).get("compat", {})
+        # The SDK derives the key from sessionId. Either config can explicitly opt out.
+        enabled = compat.get("supportsPromptCacheKey", True) and prior.get("supportsPromptCacheKey", True)
+        for key, value in prior.items():
+            compat.setdefault(key, deepcopy(value))
+        compat["supportsPromptCacheKey"] = enabled
+        compat["supportsReasoningEffort"] = True
+        compat["supportedReasoningEfforts"] = list(ARTHUR_COMBO_REASONING_EFFORTS)
+        if route == "arthur-combo":
             level_map = model.setdefault("thinkingLevelMap", {})
             if not isinstance(level_map, dict):
                 raise SystemExit("arthur-combo thinkingLevelMap must be an object")
@@ -705,7 +754,6 @@ def main() -> None:
     ensure_whatsapp_owner_allow_from(whatsapp, phone)
     ensure_group_image_policies(whatsapp, owner_tool_policy_keys(phone))
     ensure_heartbeat_disabled(config)
-    ensure_arthur_combo_thinking_levels(config)
     ensure_group_image_policies(config.setdefault("channels", {}).setdefault("telegram", {}))
     if okabe_requested(data_dir, config):
         config = configure_okabe(config)

@@ -23,6 +23,12 @@ export const PIN = Object.freeze({
   sdkModuleSha256: 'a1f73364bffe3733312444352af51648791bf44edd276f745942ffd81e1c4ad4',
 });
 
+const verifyPrevious = `		if (params.contentBefore !== void 0 && (current == null ? params.requirePriorRecord === true :
+			previous?.originClass !== "agent" || previous.fileHash !== sha256(params.contentBefore))) {
+			throw new Error("unverified memory source");
+		}
+`;
+
 export const MARK_FUNCTION = `// ${MARKER}
 async function markMemoryArtifactAgentWrite(params) {
 	const address = resolveAddress(params);
@@ -32,7 +38,7 @@ async function markMemoryArtifactAgentWrite(params) {
 	let previous;
 	store.update(address.storeKey, (current) => {
 		previous = normalizeStoredProvenance(current, address);
-		return {
+${verifyPrevious}		return {
 			version: 1,
 			workspaceKey: address.workspaceKey,
 			relativePath: address.relativePath,
@@ -64,7 +70,9 @@ function replaceOnce(source, find, replacement, label) {
 export function patchProvenanceModuleSource(original) {
   if (original.includes(MARKER)) {
     if (!original.includes('markMemoryArtifactAgentWrite as o')) throw new Error('incomplete memory provenance patch');
-    return original;
+    if (original.includes(MARK_FUNCTION)) return original;
+    const legacy = MARK_FUNCTION.replace(verifyPrevious, '');
+    return replaceOnce(original, legacy, MARK_FUNCTION, 'previous provenance writer');
   }
   let result = replaceOnce(original, '//#endregion\nexport { ', `${MARK_FUNCTION}//#endregion\nexport { `, 'provenance region end');
   result = replaceOnce(result, 'clearMemoryArtifactProvenance as t };', 'clearMemoryArtifactProvenance as t, markMemoryArtifactAgentWrite as o };', 'provenance export list');

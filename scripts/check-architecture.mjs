@@ -217,9 +217,19 @@ export function checkArchitecture(root = REPO_ROOT) {
   ]);
   for (const path of amadeusSourceFiles) {
     const content = readFileSync(path, 'utf8');
-    // Timing-only observation is permitted; it cannot add prompt context.
-    const timingOnly = path === join(root, 'plugins/amadeus/src/performance-observability.ts') && !/appendSystemContext|prependSystemContext/iu.test(content);
-    if (/before_prompt_build|appendSystemContext|prependSystemContext/iu.test(content) && !scopedPromptEnrichment.has(path) && !timingOnly) {
+    const systemContext = /appendSystemContext|prependSystemContext/iu.test(content);
+    const timingOnly = path === join(root, 'plugins/amadeus/src/performance-observability.ts') && !systemContext;
+    // Owner DM cues may prepend ordinary context only after verifying the inbound turn and rechecking it after preparation.
+    const ownerAssociation = path === join(root, 'plugins/amadeus/src/owner-association.ts') && !systemContext && [
+      "ctx.trigger !== 'user' || ctx.channel !== 'whatsapp'",
+      'const origin = ctx.inputProvenance',
+      "origin?.kind !== 'external_user'",
+      'event.isGroup !== false',
+      'isOwnerDirectSession(turn.sessionKey, digits) && phone(ctx.senderId) === digits',
+      'ctx.amadeusSenderIsOwner !== true || !current(turn, ctx)',
+      'if (!prepared || turn.state !== bound || !current(turn, ctx)) return close(turn)',
+    ].every((guard) => content.includes(guard));
+    if ((/before_prompt_build/iu.test(content) || systemContext) && !scopedPromptEnrichment.has(path) && !timingOnly && !ownerAssociation) {
       errors.push(`amadeus source contains unscoped prompt enrichment: ${path.slice(root.length + 1)}`);
     }
   }

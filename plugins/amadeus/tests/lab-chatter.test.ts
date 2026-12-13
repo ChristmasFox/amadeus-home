@@ -79,6 +79,15 @@ test('groupMemberWhatsAppMentions loads only verified E.164 identities for the r
   }
 });
 
+test('localClockParts follows DST and timezone changes and rejects invalid zones', () => {
+  const now = Date.parse('2026-03-08T07:00:00Z');
+  assert.equal(localClockParts(now - 60_000, 'America/New_York').label, '2026-03-08 周日 01:59');
+  assert.equal(localClockParts(now, 'America/New_York').label, '2026-03-08 周日 03:00');
+  assert.equal(localClockParts(now).label, '2026-03-08 周日 15:00');
+  assert.throws(() => localClockParts(now, 'Invalid/Zone'), RangeError);
+  assert.equal(localClockParts(now, 'America/New_York').label, '2026-03-08 周日 03:00');
+});
+
 test('active hours, speaker rotation, scene rotation, and mention resolution behave cleanly', () => {
   const policy = { timezone: 'Asia/Shanghai', activeStartHour: 10, activeEndHour: 23, activeEndMinute: 30, minGapMs: 60_000, maxGapMs: 120_000, quietAfterActivityMs: 20_000, maxPerDay: 4, photoProbability: 0.65, povProbability: 0.7 };
   // 2026-12-07T01:30:00Z = 09:30 Asia/Shanghai (outside)

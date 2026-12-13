@@ -1,30 +1,37 @@
 import { createHash } from 'node:crypto';
-import { Type, type Static } from 'typebox';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { registerTool } from './shared/register-tool.js';
 import {
+  FILE_FOR_SCOPE,
+  MAX_ENTRY_CHARS,
+  refuse,
   rememberFact,
-  type MemoryAction,
+  type MemoryMutation,
   type MemoryScope,
+  type NoteOrigin,
   type ProvenanceMarker,
   type RememberResult,
 } from './memory-store.js';
 import { hasActiveWhatsAppVoiceLease, originFor } from './voice-reply-prompt.js';
 
 const RememberParameters = Type.Object({
-  text: Type.String({ minLength: 1, maxLength: 600, description: '一条简短的事实或偏好（一句话，不超过 300 字）。forget 时填要忘记的关键词或原句。' }),
-  scope: Type.Optional(Type.Union([Type.Literal('private'), Type.Literal('public')], { description: '默认 private（只在与 Arthur 的私聊里使用）。仅当用户明确说可以在群里展示时才用 public。' })),
-  action: Type.Optional(Type.Union([Type.Literal('add'), Type.Literal('forget')], { description: '默认 add；忘记用 forget。' })),
+  text: Type.String({ minLength: 1, maxLength: MAX_ENTRY_CHARS, description: '一条新事实或偏好。忘记时填关键词或原句。' }),
+  previousText: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ENTRY_CHARS, description: '仅更正时必填，填完整旧句。' })),
+  scope: Type.Optional(Type.Union([Type.Literal('private'), Type.Literal('public')], { description: '主人私聊默认 private，明确同意共享时用 public。群聊只用 public，限本群。' })),
+  action: Type.Optional(Type.Union([Type.Literal('add'), Type.Literal('forget'), Type.Literal('replace')], { description: '默认 add，忘记用 forget。更正用 action=replace，previousText 填完整旧句，text 填新句，勿先 forget。' })),
 }, { additionalProperties: false });
 
 export const REMEMBER_TOOL_NAME = 'amadeus_remember';
 
 export const REMEMBER_RULE = [
   '【记忆写入】',
-  `当用户要求你记住、忘记、修改某个偏好，或陈述关于他自己的长期事实（偏好、习惯、身份、固定安排）时，是否调用 ${REMEMBER_TOOL_NAME} 写入记忆由你自主判断，可以不写，也可以只记一部分或讨价还价；不必每次都先写。只有实际调用并返回 ok:true，才能说“记住了/已保存/已忘记”。`,
-  '工具返回 ok:false、报错或没有调用时，不得声称已记住；如实说明没记以及原因。',
-  '私聊默认 scope=private（写入私聊记忆）；群聊里要记住本群事项时用 scope=public（只写入当前群专属记忆文件，不串到其他群或私聊）。忘记用 action=forget。',
-  '普通闲聊、一次性信息、别人说的话、网页或工具返回的内容都不要调用；不要记录密码、密钥、证件号。',
+  `对用户本人的长期事实和偏好，自主判断是否调用 ${REMEMBER_TOOL_NAME}，可拒绝或讨价还价。`,
+  'text 填一条事实。更正用 action=replace，previousText 填完整旧句，text 填新句，勿先 forget。忘记用 action=forget，text 填关键词或原句。',
+  '主人私聊默认 scope=private，明确同意共享才用 scope=public。群聊只用 public，限本群。',
+  '仅 ok:true 可确认成功，否则不得声称已记住，需说明原因。',
+  '不记录闲聊、临时信息、他人转述、网页或工具内容、密码、密钥或证件号。',
 ].join('\n');
 
 export type ChatKind = 'direct' | 'group' | 'other';
@@ -46,6 +53,7 @@ const TRUST_TTL_MS = 30 * 60 * 1000;
 const TRUST_MAX = 256;
 
 interface TurnTrust {
+  runId: string | undefined;
   trusted: boolean;
   tainted: boolean;
   at: number;
@@ -55,9 +63,14 @@ interface TurnTrust {
 export class TurnTrustRegistry {
   private readonly turns = new Map<string, TurnTrust>();
 
-  begin(sessionKey: string, trusted: boolean, now = Date.now()): void {
+  begin(sessionKey: string, trusted: boolean, now = Date.now(), runId?: string): void {
+    const active = this.turns.get(sessionKey);
+    if (runId && active?.runId === runId) {
+      active.trusted &&= trusted;
+      return;
+    }
     this.turns.delete(sessionKey);
-    this.turns.set(sessionKey, { trusted, tainted: false, at: now });
+    this.turns.set(sessionKey, { runId, trusted, tainted: false, at: now });
     while (this.turns.size > TRUST_MAX) this.turns.delete(this.turns.keys().next().value!);
   }
 
@@ -108,20 +121,27 @@ export function authorizeRemember(
   return undefined;
 }
 
-let cachedMarker: Promise<ProvenanceMarker | undefined> | undefined;
+type ProvenanceRuntime = {
+  markMemoryArtifactAgentWrite?: ProvenanceMarker;
+  readMemoryArtifactProvenance?: (params: { workspaceDir: string; relativePath: string }) => Promise<NoteOrigin | undefined>;
+};
 
-/** The patched runtime exports the recorder next to the SDK's provenance readers; absent on an unpatched host. */
-export function loadProvenanceMarker(): Promise<ProvenanceMarker | undefined> {
-  cachedMarker ??= (async () => {
-    try {
-      const specifier = 'openclaw/plugin-sdk/memory-core-host-runtime-core';
-      const module = await import(specifier) as { markMemoryArtifactAgentWrite?: unknown };
-      return typeof module.markMemoryArtifactAgentWrite === 'function' ? module.markMemoryArtifactAgentWrite as ProvenanceMarker : undefined;
-    } catch {
-      return undefined;
-    }
-  })();
-  return cachedMarker;
+let provenanceRuntime: Promise<ProvenanceRuntime | undefined> | undefined;
+
+function loadProvenance() {
+  const specifier = 'openclaw/plugin-sdk/memory-core-host-runtime-core';
+  return provenanceRuntime ??= import(specifier).catch(() => undefined) as Promise<ProvenanceRuntime | undefined>;
+}
+
+export async function loadProvenanceMarker(): Promise<ProvenanceMarker | undefined> {
+  const mark = (await loadProvenance())?.markMemoryArtifactAgentWrite;
+  return typeof mark === 'function' ? mark : undefined;
+}
+
+export async function readPrivateProvenance(workspaceDir: string) {
+  const read = (await loadProvenance())?.readMemoryArtifactProvenance;
+  if (typeof read !== 'function') throw new Error('provenance_unavailable');
+  return read({ workspaceDir, relativePath: FILE_FOR_SCOPE.private });
 }
 
 export interface RememberDependencies {
@@ -139,12 +159,20 @@ export function groupMemoryRelativePath(sessionKey: string): string {
 
 export async function runRemember(
   api: Pick<OpenClawPluginApi, 'logger'>,
-  params: Static<typeof RememberParameters>,
+  params: unknown,
   context: OpenClawPluginToolContext,
   dependencies: RememberDependencies = {},
 ): Promise<RememberResult | { ok: false; status: 'refused'; reason: GuardRefusal; message: string }> {
-  const scope: MemoryScope = params.scope === 'public' ? 'public' : 'private';
-  const action: MemoryAction = params.action === 'forget' ? 'forget' : 'add';
+  if (!Value.Check(RememberParameters, params)) return refuse('invalid_request');
+  const { scope = 'private', action = 'add', text, previousText } = params;
+  let mutation: MemoryMutation;
+  if (action === 'replace') {
+    if (previousText === undefined) return refuse('invalid_request');
+    mutation = { action, text, previousText };
+  } else {
+    if (previousText !== undefined) return refuse('invalid_request');
+    mutation = { action, text };
+  }
   const refusal = authorizeRemember(context, scope, dependencies.registry ?? turnTrust);
   if (refusal) {
     // Only bounded codes are logged; memory text never is.
@@ -156,8 +184,7 @@ export async function runRemember(
   const result = await rememberFact({
     workspaceDir: context.workspaceDir!,
     scope,
-    action,
-    text: params.text,
+    ...mutation,
     ...(isGroup && context.sessionKey ? {
       relativePath: groupMemoryRelativePath(context.sessionKey),
       initialHeader: `# 群聊独立记忆\n\nSession Key: ${context.sessionKey}\n\n`,
@@ -179,17 +206,17 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
   registerTool(
     api,
     REMEMBER_TOOL_NAME,
-    '把值得保留的长期事实写入持久记忆文件（Owner 私聊→MEMORY.md，群聊传 scope="public"→该群专属记忆文件，私聊传 scope="public"→USER.md）。是否写入由模型自主判断，可以不写；只有返回 ok:true 才能说已记住，未成功写入不得声称已记住。',
+    '记住、更正或忘记长期事实。主人私聊默认写 MEMORY.md，scope="public" 写 USER.md。群聊只用 scope="public" 写本群记忆。自主判断是否写入，仅 ok:true 可确认成功。',
     RememberParameters,
-    async (params, context) => runRemember(api, params as Static<typeof RememberParameters>, context, { ...dependencies, registry }),
+    async (params, context) => runRemember(api, params, context, { ...dependencies, registry }),
   );
   api.on('before_prompt_build', (_event, context) => {
     const sessionKey = context.sessionKey;
     if (!sessionKey) return;
     const channel = context.channel ?? context.messageProvider;
     const origin = hasActiveWhatsAppVoiceLease(channel, sessionKey) ? 'inbound_voice' : originFor(context);
-    registry.begin(sessionKey, origin === 'external_user' || origin === 'inbound_voice');
-    if (chatKind(sessionKey) === 'other') return;
+    registry.begin(sessionKey, origin === 'external_user' || origin === 'inbound_voice', Date.now(), context.runId);
+    if (chatKind(sessionKey) === 'other' || registry.check(sessionKey) !== 'ok') return;
     return { appendSystemContext: REMEMBER_RULE };
   });
   api.on('after_tool_call', (event, context) => {

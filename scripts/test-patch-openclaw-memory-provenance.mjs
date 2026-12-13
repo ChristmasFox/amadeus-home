@@ -24,6 +24,10 @@ const patchedProvenance = patchProvenanceModuleSource(provenance);
 const patchedSdk = patchSdkModuleSource(sdk);
 assert.equal(patchedProvenance.split(MARKER).length - 1, 1);
 assert.equal(patchProvenanceModuleSource(patchedProvenance), patchedProvenance, 'idempotent');
+const legacy = patchedProvenance.replace(/\t\tif \(params\.contentBefore !== void 0[\s\S]+?\t\t\}\n/u, '');
+assert.notEqual(legacy, patchedProvenance);
+assert.equal(patchProvenanceModuleSource(legacy), patchedProvenance);
+assert.throws(() => patchProvenanceModuleSource(legacy.replace('previous = normalizeStoredProvenance(current, address);\n\t\treturn {', 'changed')), /previous provenance writer/u);
 assert.equal(patchSdkModuleSource(patchedSdk), patchedSdk, 'idempotent');
 assert.match(patchedProvenance, /markMemoryArtifactAgentWrite as o \};/u);
 assert.match(patchedSdk, /o as markMemoryArtifactAgentWrite \} from/u);
@@ -53,6 +57,28 @@ assert.equal(store.get('w:MEMORY.md').fileHash, sha('abc'));
 await rollback();
 assert.equal(store.get('w:MEMORY.md').originClass, 'untrusted', 'rollback restores the previous record');
 assert.equal(await mark({ relativePath: 'elsewhere.md', contentAfter: 'x', observedAt: 1 }), undefined);
+const observe = { relativePath: 'MEMORY.md', contentBefore: 'abc', contentAfter: 'abcd', observedAt: 2 };
+for (const previous of [
+  { originClass: 'untrusted', fileHash: sha('abc'), reservationId: 'tainted' },
+  { originClass: 'agent', fileHash: sha('different'), reservationId: 'stale' },
+]) {
+  store.set('w:MEMORY.md', previous);
+  await assert.rejects(mark(observe), /unverified memory source/u);
+  assert.deepEqual(store.get('w:MEMORY.md'), previous);
+}
+const prior = { originClass: 'agent', fileHash: sha('abc'), reservationId: 'prior' };
+store.set('w:MEMORY.md', prior);
+const restore = await mark(observe);
+assert.equal(store.get('w:MEMORY.md').fileHash, sha('abcd'));
+await restore();
+assert.deepEqual(store.get('w:MEMORY.md'), prior);
+store.delete('w:MEMORY.md');
+await assert.rejects(mark({ ...observe, requirePriorRecord: true }), /unverified memory source/u);
+const remove = await mark({ ...observe, contentBefore: '' });
+assert.equal(store.get('w:MEMORY.md').originClass, 'agent');
+await remove();
+assert.equal(store.has('w:MEMORY.md'), false);
+
 
 for (const [name, source] of [['provenance', patchedProvenance], ['sdk', patchedSdk]]) {
   const temporary = path.join(os.tmpdir(), `openclaw-memory-provenance-${name}-${process.pid}.mjs`);

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { AnyAgentTool, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
-import { jsonResult } from 'openclaw/plugin-sdk/core';
+import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Static, Type, type TSchema as TypeSchema } from 'typebox';
 import { openClawConversationAdapter } from './adapters/openclaw.js';
@@ -963,7 +963,7 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
  */
 const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats']);
 
-export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender): ReturnType<typeof jsonResult> {
+export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender): ReturnType<typeof textResult> {
   const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share) as Record<string, unknown>;
   if (envelope.error?.code === 'invalid_selector') {
     shared.replyGuide = `工具参数缺少或无效（${envelope.error.reason}）：请修正参数后立即重新调用工具（例如今日/昨日传 selector: { type: "relative_period", value: "today" }），不要把参数错误说成官方数据源故障。`;
@@ -981,12 +981,9 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
         ...(shared.presentation !== undefined ? { presentation: shared.presentation } : {}),
         ...(shared.error !== undefined ? { error: shared.error } : {}),
       };
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(modelPayload, null, 2) }],
-        details: shared,
-      };
+      return textResult(JSON.stringify(modelPayload), shared);
     }
-    return jsonResult(shared);
+    return textResult(JSON.stringify(shared), shared);
   }
   const { displayText: _display, replyGuide: _guide, ...rest } = shared as Record<string, unknown>;
   const fullDetails = { displayText, replyGuide: compactTeamDamageReplyGuide, ...rest };
@@ -1009,10 +1006,7 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
     presentation: rest.presentation,
     ...(slimData !== undefined ? { data: slimData } : {}),
   };
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify(modelPayload, null, 2) }],
-    details: fullDetails,
-  };
+  return textResult(JSON.stringify(modelPayload), fullDetails);
 }
 
 const shareStores = new Map<string, SqlitePubgRepository>();

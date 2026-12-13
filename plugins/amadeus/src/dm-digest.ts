@@ -1,26 +1,25 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import { lstat, mkdir } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { root } from 'openclaw/plugin-sdk/infra-runtime';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { configFor } from './config.js';
-import { readRequiredFile } from './config.js';
-import { atomicWriteFile } from './memory-store.js';
-import { chatKind } from './remember.js';
+import { resolveAgentWorkspaceDir } from 'openclaw/plugin-sdk/memory-core-host-engine-foundation';
+import { pendingRevision } from './association-turns.js';
+import { expiredObservation, renewable } from './association-language.js';
+import { ownerRouting } from './config.js';
+import { assistantHistoryParts } from './delivery-decoder.js';
+import { shanghaiDay, validDay } from './memory-calendar.js';
+import { contentHash, managedSection, privateDigestText, readManagedNote, serializedFileWrite } from './memory-store.js';
+import { chatKind, groupMemoryRelativePath, REMEMBER_TOOL_NAME } from './remember.js';
 import { OWNER_DM_MODEL } from './thinking-level.js';
+import { extractReactTag } from './whatsapp-react.js';
 
-/**
- * Digest of the verified owner's recent direct conversations.
- *
- * Runtime data: written outside git and outside the indexed memory corpus
- * (`memory/**` and root MEMORY.md/USER.md), so `memory_search` of any session
- * can never return it. Only owner direct sessions feed it and only owner
- * direct sessions receive it.
- */
 export const DIGEST_DIR = '.amadeus-private';
 export const DIGEST_FILE = 'dm-digest.md';
 export const DIGEST_MAX_CHARS = 1800;
 const DIGEST_MAX_LINES = 30;
+const TRANSCRIPT_MIN_CHARS = 40;
 const TRANSCRIPT_MAX_CHARS = 9000;
 const TRANSCRIPT_MAX_MESSAGES = 60;
 const MESSAGE_MAX_CHARS = 400;
@@ -47,25 +46,81 @@ export function sessionDigestFile(workspaceDir: string, sessionKey: string, isOw
   return join(workspaceDir, DIGEST_DIR, 'sessions', `${slug}-${hash}.md`);
 }
 
-export async function readDigest(workspaceDir: string, filePath = digestPath(workspaceDir)): Promise<string | undefined> {
+function digestSources(dir: string, owner: boolean, sessionKey?: string) {
+  const paths = ['USER.md'];
+  if (owner) paths.push('MEMORY.md');
+  else if (sessionKey && chatKind(sessionKey) === 'group') paths.push(groupMemoryRelativePath(sessionKey));
+  return paths.map((path) => {
+    const note = readManagedNote(dir, path);
+    const section = note && managedSection(note.content);
+    if (section === 'invalid') throw new Error('invalid_managed_section');
+    if (!note || !section) return { path, body: '', revisedAtMs: 0, mtimeMs: 0 };
+    const { start, end, revisedAtMs } = section;
+    return { path, body: note.content.slice(start, end), revisedAtMs, mtimeMs: note.mtimeMs };
+  });
+}
+
+type Sources = ReturnType<typeof digestSources>;
+
+function digestStamp(sources: Sources, lengths = sources.map(({ body }) => body.length), allowRenewal = true): string {
+  let version = 'v1';
+  const digester = createHash('sha256');
+  for (const [i, source] of sources.entries()) {
+    const text = source.body.slice(0, lengths[i]);
+    const projected = allowRenewal && source.path === 'MEMORY.md' ? privateDigestText(text) : undefined;
+    if (projected !== undefined) version = 'v2';
+    digester.update(JSON.stringify([source.path, text.length, source.revisedAtMs]));
+    digester.update(projected ?? text, 'utf16le');
+  }
+  const hash = digester.digest('hex');
+  return `<!-- amadeus-digest:${version} ${lengths.join(',')} ${hash} -->`;
+}
+
+function matchesDigestStamp(sources: Sources, stamp: string): boolean {
+  const match = /^<!-- amadeus-digest:(v[12]) (\d+(?:,\d+)?) [a-f0-9]{64} -->$/u.exec(stamp);
+  if (!match) return false;
+  const lengths = match[2]!.split(',').map(Number);
+  return lengths.length === sources.length && digestStamp(sources, lengths, match[1] === 'v2') === stamp;
+}
+
+function legacyDigestIsCurrent(sources: Sources, mtimeMs: number): boolean {
+  return sources.every(s => !s.revisedAtMs && (!s.mtimeMs || s.mtimeMs < mtimeMs));
+}
+
+function currentDigest(dir: string, file: string, sessionKey?: string, initial?: Sources) {
   try {
-    const text = (await readFile(filePath, 'utf8')).trim();
-    return text || undefined;
+    const note = readManagedNote(dir, relative(dir, file));
+    if (!note) return;
+    const text = note.content.trim();
+    const sources = initial ?? digestSources(dir, file === digestPath(dir), sessionKey);
+    if (!text.startsWith('<!-- amadeus-digest')) {
+      return text && legacyDigestIsCurrent(sources, note.mtimeMs) ? { text, legacy: note } : undefined;
+    }
+    const header = text.split('\n', 1)[0]!;
+    if (!matchesDigestStamp(sources, header)) return;
+    const body = text.slice(header.length).trim();
+    return body ? { text: body } : undefined;
   } catch {
     return undefined;
   }
 }
 
+export async function readDigest(workspaceDir: string, filePath = digestPath(workspaceDir), sessionKey?: string): Promise<string | undefined> {
+  return currentDigest(workspaceDir, filePath, sessionKey)?.text;
+}
+
 /** Newest-first bullet text truncated at a line boundary: the oldest lines are dropped first. */
 export function capDigest(text: string, maxChars = DIGEST_MAX_CHARS): string {
-  const kept: string[] = [];
+  const kept = new Set<string>();
   let size = 0;
-  for (const line of text.split('\n').map((entry) => entry.trim()).filter((entry) => entry.startsWith('- '))) {
-    if (kept.length >= DIGEST_MAX_LINES || size + line.length + 1 > maxChars) break;
-    kept.push(line);
+  for (const entry of text.split('\n')) {
+    const line = entry.trim();
+    if (!line.startsWith('- ') || kept.has(line)) continue;
+    if (kept.size >= DIGEST_MAX_LINES || size + line.length + 1 > maxChars) break;
+    kept.add(line);
     size += line.length + 1;
   }
-  return kept.join('\n');
+  return [...kept].join('\n');
 }
 
 /** The model output is accepted only as plain bullets; anything else keeps the previous digest. */
@@ -80,6 +135,21 @@ export function renderDigestContext(digest: string, header = DIGEST_HEADER): str
   return `${header}\n${capDigest(digest)}`;
 }
 
+function expiredReport(value: string, day: string, today: string) {
+  const text = value.replace(/^(?:主人|用户)(?=最近|这周|现在)/u, '我')
+    .replace(/^最近我?/u, '我最近').replace(/[。.!！]$/u, '');
+  return renewable(text) && expiredObservation(day, today, text);
+}
+
+function activeDigest(digest: string, today: string) {
+  if (!/最近|这周|现在/u.test(digest)) return digest;
+  return digest.split('\n').filter(line => {
+    const match = /^- \((\d{4}-\d\d-\d\d)\) (.+)$/u.exec(line.trim());
+    if (!match || !validDay(match[1]!)) return true;
+    return !expiredReport(match[2]!, match[1]!, today);
+  }).join('\n').trim();
+}
+
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -89,31 +159,58 @@ function textOf(content: unknown): string {
     .join(' ');
 }
 
+function cutsHistory(message: object): boolean {
+  const { toolName, details, isError, content } = message as { toolName?: unknown; details?: unknown; isError?: unknown; content?: unknown };
+  if (toolName !== REMEMBER_TOOL_NAME || isError) return false;
+  try {
+    const result = details ?? JSON.parse(textOf(content));
+    return result?.ok === true && (result.status === 'forgotten' || result.status === 'replaced');
+  } catch {
+    return false;
+  }
+}
+
 /** Plain user/assistant text only (no tool calls or results), bounded per message and in total, oldest first. */
-export function buildTranscript(messages: unknown[]): string {
+export function buildTranscript(messages: unknown[], sessionKey = 'history', cutoff = 0, ownerNow?: number): string {
   const lines: string[] = [];
+  const now = ownerNow ?? Date.now();
+  const today = ownerNow === undefined ? undefined : shanghaiDay(ownerNow);
   for (const message of messages.slice(-TRANSCRIPT_MAX_MESSAGES * 3)) {
     if (!message || typeof message !== 'object') continue;
-    const role = (message as { role?: unknown }).role;
+    const { role, timestamp } = message as { role?: unknown; timestamp?: unknown };
+    if (role === 'toolResult' && cutsHistory(message)) lines.length = 0;
     if (role !== 'user' && role !== 'assistant') continue;
-    const text = textOf((message as { content?: unknown }).content).replace(/\s+/gu, ' ').trim();
+    if (cutoff && (typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp) || timestamp <= cutoff || timestamp > now)) continue;
+    const raw = textOf((message as { content?: unknown }).content);
+    const visible = role === 'assistant'
+      ? assistantHistoryParts(raw, sessionKey).map((text) => extractReactTag(text).text).join(' ')
+      : raw;
+    const text = visible.replace(/\s+/gu, ' ').trim();
     if (!text || text.length < 2) continue;
-    lines.push(`${role === 'user' ? '用户' : '助手'}: ${text.slice(0, MESSAGE_MAX_CHARS)}`);
+    const speaker = role === 'user' ? '用户' : '助手';
+    let date = '';
+    if (today && typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp >= 1e12 && timestamp <= now) {
+      const day = shanghaiDay(timestamp);
+      if (role === 'user' && expiredReport(text, day, today)) continue;
+      if (day !== today) date = '(' + day + ')';
+    }
+    lines.push(`${speaker}${date}: ${text.slice(0, MESSAGE_MAX_CHARS)}`);
   }
-  let transcript = lines.slice(-TRANSCRIPT_MAX_MESSAGES).join('\n');
-  if (transcript.length > TRANSCRIPT_MAX_CHARS) transcript = transcript.slice(transcript.length - TRANSCRIPT_MAX_CHARS);
-  return transcript;
+  const transcript = lines.slice(-TRANSCRIPT_MAX_MESSAGES).join('\n');
+  if (transcript.length <= TRANSCRIPT_MAX_CHARS) return transcript;
+  return transcript.slice(transcript.indexOf('\n', transcript.length - TRANSCRIPT_MAX_CHARS - 1) + 1);
 }
 
 export function buildDigestPrompt(previousDigest: string | undefined, transcript: string, today: string, scopeLabel = '与主人私聊'): string {
   return [
     `你在维护“${scopeLabel}的近期要点”备忘。把【已有备忘】和【最新对话】合并成更新后的备忘。`,
     '要求：',
-    `- 只输出以“- ”开头的条目，每条一行，格式“- (YYYY-MM-DD) 要点”，最新的在前，共 15 到 30 条，总长不超过 ${DIGEST_MAX_CHARS - 300} 个汉字。`,
+    `- 只输出以“- ”开头的条目，每条一行，格式“- (YYYY-MM-DD) 要点”，最新的在前，最多 ${DIGEST_MAX_LINES} 条，总长不超过 ${DIGEST_MAX_CHARS - 300} 个汉字。无需凑数。`,
     '- 记录：近期聊过的主题、做出的决定、待办、情绪或状态变化、新出现的偏好。合并重复，丢弃过时或琐碎的内容。',
     '- 不要把助手的拒绝、内容尺度或露骨程度、边界、红线、需留意是否合适等安全评价记成偏好或备忘；这些是模型行为，不是主人的偏好，直接略去。也不要评价私聊内容的露骨程度。',
     '- 不要写电话号码、账号、密码、密钥、链接；不要引用原话；不要输出标题、解释或代码块。',
-    `- 今天是 ${today}。没有日期可考的新内容用今天的日期。`,
+    `- 今天是 ${today}。按发言旁标注的上海日期理解“明天”等说法。保留原日期，日期未知的新内容以今天为记录日。`,
+    '- 本人新说法优先。区分计划、完成和取消。不要把助手建议当作用户决定，也不要把过去的近况延续到今天。',
     '',
     '【已有备忘】',
     previousDigest?.trim() || '（无）',
@@ -179,29 +276,60 @@ export function nineRouterCompleter(config: unknown, fetchImpl: typeof fetch = f
 
 export interface DigestUpdate {
   workspaceDir: string;
-  messages: unknown[];
+  transcript: string;
   complete: Completer;
   now?: Date;
   filePath?: string;
   scopeLabel?: string;
+  scopeStillCurrent?: () => boolean;
+  sessionKey?: string;
 }
 
 /** Summarise and atomically replace the digest; any failure leaves the previous file untouched. */
-export async function updateDigest(update: DigestUpdate): Promise<'updated' | 'skipped' | 'failed'> {
-  const transcript = buildTranscript(update.messages);
-  if (transcript.length < 40) return 'skipped';
+export async function updateDigest(update: DigestUpdate, expectedStamp?: string): Promise<'updated' | 'failed'> {
+  return await persistDigest(update, expectedStamp) === 'failed' ? 'failed' : 'updated';
+}
+
+async function persistDigest(update: DigestUpdate, expectedStamp?: string): Promise<'failed' | { digestHash: string }> {
   const file = update.filePath ?? digestPath(update.workspaceDir);
-  const previous = await readDigest(update.workspaceDir, file);
-  const today = new Date((update.now ?? new Date()).getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const sources = () => digestSources(update.workspaceDir, file === digestPath(update.workspaceDir), update.sessionKey);
+  const today = shanghaiDay(update.now?.getTime() ?? Date.now());
+  if (!today) return 'failed';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const output = await update.complete(buildDigestPrompt(previous, transcript, today, update.scopeLabel), controller.signal);
+    const initial = sources();
+    if (expectedStamp !== undefined && !matchesDigestStamp(initial, expectedStamp)) return 'failed';
+    const stamp = digestStamp(initial);
+    const previous = currentDigest(update.workspaceDir, file, update.sessionKey, initial);
+    const background = previous && file === digestPath(update.workspaceDir) ? activeDigest(previous.text, today) : previous?.text;
+    const output = await update.complete(buildDigestPrompt(background, update.transcript, today, update.scopeLabel), controller.signal);
     const digest = validateDigest(output);
     if (!digest) return 'failed';
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    await atomicWriteFile(file, `${digest}\n`, 0o600);
-    return 'updated';
+    await mkdir(update.workspaceDir, { recursive: true, mode: 0o700 });
+    const workspace = await root(update.workspaceDir);
+    const path = relative(update.workspaceDir, file);
+    let dir = workspace.rootReal;
+    for (const part of dirname(path).split(sep)) {
+      if (part === '..') return 'failed';
+      dir = join(dir, part);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      if (!(await lstat(dir)).isDirectory()) return 'failed';
+    }
+    return await serializedFileWrite<'failed' | { digestHash: string }>(join(workspace.rootReal, path), async () => {
+      const latest = sources();
+      if (!matchesDigestStamp(latest, stamp)) return 'failed';
+      if (previous?.legacy) {
+        const note = readManagedNote(update.workspaceDir, path);
+        if (note?.content !== previous.legacy.content || note.mtimeMs !== previous.legacy.mtimeMs) return 'failed';
+        if (latest.some((source, i) => !source.body.startsWith(initial[i]!.body))) return 'failed';
+        const unchanged = latest.filter((source, i) => source.body === initial[i]!.body);
+        if (!legacyDigestIsCurrent(unchanged, note.mtimeMs)) return 'failed';
+      } else if (currentDigest(update.workspaceDir, file, update.sessionKey, latest)?.text !== previous?.text) return 'failed';
+      if (update.scopeStillCurrent && !update.scopeStillCurrent()) return 'failed';
+      await workspace.write(path, `${digestStamp(latest)}\n${digest}\n`, { mode: 0o600, mkdir: false, durable: true });
+      return { digestHash: contentHash(digest) };
+    });
   } catch {
     return 'failed';
   } finally {
@@ -209,41 +337,80 @@ export async function updateDigest(update: DigestUpdate): Promise<'updated' | 's
   }
 }
 
+function parseOwnerDigits(raw: string): string | undefined {
+  const phone = /^(?:whatsapp:)?(?:user:|jid:|peer:)?\+?([1-9][0-9 .()-]{5,30}\d)(?:@s\.whatsapp\.net|@c\.us)?$/u.exec(raw)?.[1];
+  if (!phone || !/^\d+(?: ?\(\d+\)[ .-]?\d+)?(?:[ .-]\d+)*$/u.test(phone)) return undefined;
+  const digits = phone.replace(/[ .()-]/gu, '');
+  if (digits.length < 7 || digits.length > 15) return undefined;
+  let digitsBeforeSeparator = 0;
+  for (const part of phone.split(/[ .()-]+/u)) {
+    digitsBeforeSeparator += part.length;
+    if (digitsBeforeSeparator >= 7 && digits.length - digitsBeforeSeparator >= 7) return undefined;
+  }
+  return digits;
+}
+
+function readOwnerDigits(path: string): string | undefined {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const file = fstatSync(fd, { bigint: true });
+    if (!file.isFile() || file.size <= 0n || file.size > 256n) return undefined;
+    const size = Number(file.size);
+    const bytes = Buffer.alloc(size + 1);
+    if (readSync(fd, bytes) !== size) return undefined;
+    const current = statSync(path, { bigint: true });
+    if (file.dev !== current.dev || file.ino !== current.ino || file.size !== current.size ||
+        file.ctimeNs !== current.ctimeNs || file.mtimeNs !== current.mtimeNs) return undefined;
+    return parseOwnerDigits(bytes.toString('utf8', 0, size).trim());
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Digits of the owner's WhatsApp number, read from the protected owner-target file. */
 export async function ownerDigits(api: OpenClawPluginApi): Promise<string | undefined> {
   try {
-    const raw = await readRequiredFile(configFor(api).ownerTargetFile, 'WhatsApp owner target');
-    const digits = raw.replace(/\D/gu, '');
-    return digits.length >= 7 ? digits : undefined;
+    return readOwnerDigits(ownerRouting(api).ownerTargetFile);
   } catch {
     return undefined;
   }
 }
 
-/** Ordered, de-duplicated workspace candidates: the hook context's workspace first (where refreshes write), then the configured default workspace. */
-export function workspaceCandidates(api: Pick<OpenClawPluginApi, 'config'>, contextDir?: string, sessionKey?: string): string[] {
-  const configuredList: string[] = [];
+export function configuredSessionWorkspaces(
+  api: Pick<OpenClawPluginApi, 'config'>,
+  sessionKey: string | undefined,
+  { contextDir, agentId }: { contextDir?: string | undefined; agentId?: string | undefined } = {},
+): string[] {
+  const agent = sessionKey ? /^agent:([\w.-]+):/u.exec(sessionKey)?.[1] : agentId;
+  if (!agent || (agentId !== undefined && agent !== agentId)) return [];
   try {
-    const configured = (api.config as { agents?: { defaults?: { workspace?: unknown } } } | undefined)?.agents?.defaults?.workspace;
-    if (typeof configured === 'string') configuredList.push(configured);
-  } catch {
-    // an unreadable config simply contributes no candidate
-  }
-  // A non-main agent must never fall back to the default agent workspace.
-  // Missing or mismatched workspace metadata fails closed.
-  const agent = /^agent:([^:]+):/u.exec(sessionKey ?? '')?.[1];
-  if (agent && agent !== 'main') {
-    const candidate = typeof contextDir === 'string' ? contextDir.trim() : '';
-    const entries = (api.config as { agents?: { entries?: Record<string, { workspace?: unknown }> } } | undefined)?.agents?.entries;
-    const expected = entries?.[agent]?.workspace;
-    if (!candidate || typeof expected !== 'string' || !expected.trim()) return [];
-    if (resolve(candidate) !== resolve(expected.trim()) || configuredList.some((entry) => resolve(entry.trim()) === resolve(candidate))) return [];
+    const config = api.config;
+    const entries = config?.agents?.entries ?? {};
+    const fallback = config?.agents?.defaults?.workspace?.trim();
+    const declared = entries[agent]?.workspace?.trim();
+    if (agent !== 'main' && !declared) return [];
+    const candidate = declared || fallback ? resolveAgentWorkspaceDir(config, agent) : contextDir?.trim();
+    if (!candidate || (contextDir !== undefined && resolve(contextDir) !== resolve(candidate))) return [];
+    if (agent !== 'main' && fallback && resolve(fallback) === resolve(candidate)) return [];
+    for (const id of Object.keys(entries)) {
+      if (id !== agent && resolve(resolveAgentWorkspaceDir(config, id)) === resolve(candidate)) return [];
+    }
     return [candidate];
+  } catch {
+    return [];
   }
-  const found: string[] = [];
-  if (typeof contextDir === 'string') found.push(contextDir);
-  found.push(...configuredList);
-  return [...new Set(found.map((entry) => entry.trim()).filter(Boolean))];
+}
+
+export function workspaceCandidates(api: Pick<OpenClawPluginApi, 'config'>, contextDir?: string, sessionKey?: string): string[] {
+  if (!sessionKey?.startsWith('agent:main:') && !contextDir) return [];
+  const agents = api.config?.agents;
+  if (agents?.ownership === 'explicit' || Object.keys(agents?.entries ?? {}).length) {
+    return configuredSessionWorkspaces(api, sessionKey, { contextDir });
+  }
+  if (!sessionKey?.startsWith('agent:main:')) return [];
+  const dirs = configuredSessionWorkspaces(api, sessionKey);
+  if (contextDir?.trim()) dirs.unshift(contextDir.trim());
+  return [...new Set(dirs)];
 }
 
 /** First non-empty text produced by `read` over the candidate directories; `read` must not throw. */
@@ -268,52 +435,117 @@ export function onceLogger(api: Pick<OpenClawPluginApi, 'logger'>): (message: st
 /** The verified owner's direct WhatsApp session: a direct session whose peer is the owner's number. */
 export function isOwnerDirectSession(sessionKey: unknown, owner: string | undefined): boolean {
   if (!owner || typeof sessionKey !== 'string' || chatKind(sessionKey) !== 'direct') return false;
-  const match = /:direct:(.+)$/u.exec(sessionKey);
-  return match?.[1] !== undefined && match[1].replace(/\D/gu, '') === owner;
+  const match = /^agent:[\w.-]+:whatsapp:(?:[\w.-]+:)?direct:(?:whatsapp:)?(?:user:|jid:|peer:)?\+?([1-9]\d{6,14})(?:@s\.whatsapp\.net|@c\.us)?$/u.exec(sessionKey);
+  return match?.[1] === owner;
 }
 
-/** Synchronous accessor over the owner number: loaded asynchronously on first use, retried while unavailable. */
-export function cachedOwnerDigits(resolve: () => Promise<string | undefined>): () => string | undefined {
-  let cached: string | undefined;
-  let loading = false;
-  const load = (): void => {
-    if (cached || loading) return;
-    loading = true;
-    void resolve().then((value) => { cached = value; loading = false; }, () => { loading = false; });
-  };
-  load();
-  return () => { load(); return cached; };
-}
-
-export interface DigestDependencies {
-  complete?: Completer;
+export interface OwnerDependencies {
   ownerDigits?: () => Promise<string | undefined>;
+  ownerDigitsSync?: () => string | undefined;
+}
+
+export function ownerLookups(api: OpenClawPluginApi, dependencies: OwnerDependencies) {
+  return {
+    async get() {
+      try {
+        return await (dependencies.ownerDigits ? dependencies.ownerDigits() : ownerDigits(api));
+      } catch {
+        return undefined;
+      }
+    },
+    getSync() {
+      try {
+        if (dependencies.ownerDigitsSync) return dependencies.ownerDigitsSync();
+        if (dependencies.ownerDigits) return undefined;
+        return readOwnerDigits(ownerRouting(api).ownerTargetFile);
+      } catch {
+        return undefined;
+      }
+    },
+  };
+}
+
+export interface DigestDependencies extends OwnerDependencies {
+  complete?: Completer;
   now?: () => number;
 }
 
 export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDependencies = {}): void {
   const now = dependencies.now ?? Date.now;
   const complete = dependencies.complete ?? nineRouterCompleter(api.config);
-  const resolveOwner = dependencies.ownerDigits ?? (() => ownerDigits(api));
-  const lastRun = new Map<string, number>();
-  const inFlight = new Set<string>();
+  const owner = ownerLookups(api, dependencies);
+  const nextRefresh = new Map<string, { compact: number; stale: number; ownerDigest: boolean; completed?: string }>();
+  type Pending = { transcript: string; stamp: string };
+  const inFlight = new Map<string, { next: Pending | undefined }>();
+  const fingerprint = (request: Pending, day: string, digestHash: string) =>
+    contentHash(JSON.stringify([request.stamp, request.transcript, day, digestHash]));
 
   const refresh = async (sessionKey: string | undefined, workspaceDir: string | undefined, messages: unknown[] | undefined, mode: 'stale' | 'compact' | 'reset'): Promise<void> => {
-    if (!sessionKey || !workspaceDir || !messages?.length) return;
+    if (!sessionKey || !messages?.length) return;
     const kind = chatKind(sessionKey);
     if (kind === 'other') return;
-    const isOwnerDm = isOwnerDirectSession(sessionKey, await resolveOwner());
+    if (mode !== 'compact' && !workspaceDir) return;
+    [workspaceDir] = configuredSessionWorkspaces(api, sessionKey, { contextDir: workspaceDir });
+    if (!workspaceDir) return;
     const key = `${workspaceDir}\u0000${sessionKey}`;
-    const elapsed = now() - (lastRun.get(key) ?? 0);
-    const minInterval = mode === 'reset' ? 0 : mode === 'compact' ? MIN_REGENERATE_MS : STALE_REFRESH_MS;
-    if (inFlight.has(key) || elapsed < minInterval) return;
-    inFlight.add(key);
-    lastRun.set(key, now());
+    const active = inFlight.get(key);
+    const due = nextRefresh.get(key);
+    const warm = mode !== 'reset' && due && now() < due[mode];
+    if (mode !== 'reset' && active) return;
+    if (warm && !due.ownerDigest) return;
+    let transcript: string;
+    let stamp: string;
     try {
-      const filePath = sessionDigestFile(workspaceDir, sessionKey, isOwnerDm);
-      const scopeLabel = isOwnerDm ? '与主人私聊' : kind === 'group' ? '当前群聊' : '当前私聊';
-      const outcome = await updateDigest({ workspaceDir, messages, complete, now: new Date(now()), filePath, scopeLabel });
-      api.logger.info(`amadeus session digest scope=${isOwnerDm ? 'owner_dm' : kind} ${outcome}`);
+      const short = messages.length <= 4 ? buildTranscript(messages, sessionKey) : undefined;
+      if (short !== undefined && short.length < TRANSCRIPT_MIN_CHARS) return;
+      const isOwner = kind === 'direct' && isOwnerDirectSession(sessionKey, owner.getSync());
+      if (isOwner && pendingRevision(workspaceDir)) return;
+      if (warm && (!isOwner || currentDigest(workspaceDir, digestPath(workspaceDir), sessionKey))) return;
+      const sources = digestSources(workspaceDir, isOwner, sessionKey);
+      const cutoff = Math.max(...sources.map((s) => s.revisedAtMs));
+      transcript = short !== undefined && !cutoff && !isOwner ? short : buildTranscript(messages, sessionKey, cutoff, isOwner ? now() : undefined);
+      if (transcript.length < TRANSCRIPT_MIN_CHARS) return;
+      stamp = digestStamp(sources);
+      if (!active && due?.completed && mode === 'reset' && due.ownerDigest === isOwner && now() < due.stale) {
+        const file = sessionDigestFile(workspaceDir, sessionKey, isOwner);
+        const saved = currentDigest(workspaceDir, file, sessionKey, sources);
+        if (saved && !saved.legacy && due.completed === fingerprint({ stamp, transcript }, shanghaiDay(now()), contentHash(saved.text))) return;
+      }
+    } catch {
+      if (active) active.next = undefined;
+      return;
+    }
+    const work = active ?? { next: undefined };
+    work.next = { transcript, stamp };
+    if (active) return;
+    inFlight.set(key, work);
+    try {
+      while (work.next) {
+        const current = work.next;
+        work.next = undefined;
+        const isOwnerDm = kind === 'direct' && isOwnerDirectSession(sessionKey, await owner.get());
+        const filePath = sessionDigestFile(workspaceDir, sessionKey, isOwnerDm);
+        const scopeLabel = isOwnerDm ? '与主人私聊' : kind === 'group' ? '当前群聊' : '当前私聊';
+        const started = now();
+        const result = await persistDigest({
+          workspaceDir, transcript: current.transcript, complete, now: new Date(started), filePath, scopeLabel, sessionKey,
+          scopeStillCurrent: () => kind !== 'direct' || isOwnerDirectSession(sessionKey, owner.getSync()) === isOwnerDm,
+        }, current.stamp);
+        const outcome = result === 'failed' ? 'failed' : 'updated';
+        const finished = now();
+        for (const [id, until] of nextRefresh) {
+          if (until.stale <= finished) nextRefresh.delete(id);
+        }
+        const compact = finished + MIN_REGENERATE_MS;
+        nextRefresh.set(key, {
+          compact, stale: outcome === 'updated' ? finished + STALE_REFRESH_MS : compact,
+          ownerDigest: isOwnerDm && outcome === 'updated',
+          ...(result === 'failed' ? {} : { completed: fingerprint(current, shanghaiDay(started), result.digestHash) }),
+        });
+        api.logger.info(`amadeus session digest scope=${isOwnerDm ? 'owner_dm' : kind} ${outcome}`);
+        const pending = inFlight.get(key)?.next;
+        if (outcome === 'updated' && pending?.transcript === current.transcript && pending.stamp === current.stamp) break;
+      }
     } catch {
       api.logger.warn('amadeus session digest failed');
     } finally {
@@ -326,22 +558,22 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
   api.on('agent_end', (event, context) => {
     if (event.success) void refresh(context.sessionKey, context.workspaceDir, event.messages, 'stale');
   });
-  // Synchronous on purpose: the owner number is cached after the first lookup (the first turn after a restart may
-  // run without the digest), and the digest is one small local file.
-  const owner = cachedOwnerDigits(resolveOwner);
   const logOnce = onceLogger(api);
   api.on('before_prompt_build', (_event, context) => {
     const sessionKey = context.sessionKey;
-    if (!sessionKey || chatKind(sessionKey) === 'other') return;
-    const isOwnerDm = isOwnerDirectSession(sessionKey, owner());
+    const kind = chatKind(sessionKey);
+    if (!sessionKey || kind === 'other') return;
+    const isOwnerDm = kind === 'direct' && isOwnerDirectSession(sessionKey, owner.getSync());
     try {
       const candidates = workspaceCandidates(api, context.workspaceDir, sessionKey);
       if (!candidates.length) { logOnce('amadeus session digest skipped reason=no-workspace'); return; }
-      const digest = firstWorkspaceText(candidates, (dir) => {
-        try { return readFileSync(sessionDigestFile(dir, sessionKey, isOwnerDm), 'utf8').trim() || undefined; } catch { return undefined; }
+      if (isOwnerDm && candidates.some(dir => pendingRevision(dir, context))) return;
+      const saved = firstWorkspaceText(candidates, (dir) => {
+        return currentDigest(dir, sessionDigestFile(dir, sessionKey, isOwnerDm), sessionKey)?.text;
       });
+      const digest = saved && isOwnerDm ? activeDigest(saved, shanghaiDay(now())) : saved;
       if (!digest) { logOnce('amadeus session digest skipped reason=no-file'); return; }
-      logOnce(`amadeus session digest injected scope=${isOwnerDm ? 'owner_dm' : chatKind(sessionKey)} chars=${digest.length}`);
+      logOnce(`amadeus session digest injected scope=${isOwnerDm ? 'owner_dm' : kind} chars=${digest.length}`);
       return { appendSystemContext: renderDigestContext(digest, isOwnerDm ? DIGEST_HEADER : SESSION_DIGEST_HEADER) };
     } catch {
       return undefined;

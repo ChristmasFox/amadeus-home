@@ -17,6 +17,7 @@ import { registerImageAssets } from './image-assets.js';
 import { registerIdentityLifecycle, registerOwnerNotificationWorker } from './shared/lifecycle.js';
 import { registerRealtimeFacts } from './realtime-facts.js';
 import { registerRemember } from './remember.js';
+import { registerOwnerAssociation } from './owner-association.js';
 import { registerDmDigest } from './dm-digest.js';
 import { registerTruncatedOutputGuard } from './truncated-output.js';
 import { registerSteamPresenceService, registerSteamTools } from './steam/register.js';
@@ -45,6 +46,7 @@ const entry = definePluginEntry({
     registerRepairObservation(api);
     const performanceTrace = registerPerformanceObservability(api);
     registerRemember(api);
+    registerOwnerAssociation(api);
     registerTruncatedOutputGuard(api);
     registerDmDigest(api);
     registerMemoryOwnerOnly(api);

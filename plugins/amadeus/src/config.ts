@@ -119,8 +119,17 @@ function optionalProbability(value: unknown, name: string): number | undefined {
   return parsed;
 }
 
+export function ownerRouting(api: Pick<OpenClawPluginApi, 'pluginConfig'>) {
+  const value = api.pluginConfig ?? {};
+  return {
+    ownerTargetFile: stringValue(value.ownerTargetFile ?? process.env.OWNER_WHATSAPP_TARGET_FILE, '/run/secrets/owner_whatsapp_target'),
+    ownerWhatsappAccountId: stringValue(value.ownerWhatsappAccountId ?? process.env.OWNER_WHATSAPP_ACCOUNT_ID, 'secondary'),
+  };
+}
+
 export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   const value = api.pluginConfig ?? {};
+  const owner = ownerRouting(api);
   const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
   const file = (key: string, envName: string, fallback: string): string => stringValue(value[key] ?? env(envName), fallback);
   const optionalFile = (key: string, envName: string): string | undefined => stringValue(value[key] ?? env(envName), '') || undefined;
@@ -171,8 +180,7 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     ...(macSshKnownHostsFile ? { macSshKnownHostsFile } : {}),
     kookApiBaseUrl: file('kookApiBaseUrl', 'KOOK_API_BASE_URL', 'https://www.kookapp.cn/api/v3').replace(/\/$/u, ''),
     ...(kookTokenFile ? { kookTokenFile } : {}),
-    ownerTargetFile: file('ownerTargetFile', 'OWNER_WHATSAPP_TARGET_FILE', '/run/secrets/owner_whatsapp_target'),
-    ownerWhatsappAccountId: file('ownerWhatsappAccountId', 'OWNER_WHATSAPP_ACCOUNT_ID', 'secondary'),
+    ...owner,
     ownerNotificationDeliveryEnabled,
     notificationOutboxDir: file('notificationOutboxDir', 'OWNER_NOTIFICATION_OUTBOX_DIR', '/var/lib/openclaw/notifications'),
     ...(notificationHoldFile ? { notificationHoldFile } : {}),
@@ -219,7 +227,7 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     labLifeStateFile: file('labLifeStateFile', 'AMADEUS_LAB_LIFE_STATE_FILE', '/data/lab-life-state.json'),
     luckinAuthDir: file('luckinAuthDir', 'LUCKIN_AUTH_DIR', '/data/luckin-auth').replace(/\/$/u, ''),
     luckinMcpUrl: file('luckinMcpUrl', 'LUCKIN_MCP_URL', 'https://gwmcp.lkcoffee.com/order/user/mcp'),
-    steamWhatsappAccountId: file('steamWhatsappAccountId', 'STEAM_WHATSAPP_ACCOUNT_ID', file('ownerWhatsappAccountId', 'OWNER_WHATSAPP_ACCOUNT_ID', 'secondary')),
+    steamWhatsappAccountId: file('steamWhatsappAccountId', 'STEAM_WHATSAPP_ACCOUNT_ID', owner.ownerWhatsappAccountId),
     replyLinkOrigins: originList(value.replyLinkOrigins ?? env('AMADEUS_REPLY_LINK_ORIGINS')),
   };
 }

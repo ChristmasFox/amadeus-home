@@ -139,7 +139,7 @@
             "id": "kurisu-private-combo", "name": "kurisu-private-combo", "reasoning": true,
             "input": ["text", "image"], "contextWindow": 200000, "contextTokens": 100000, "maxTokens": 32768,
             "thinkingLevelMap": { "medium": "low", "high": "low", "xhigh": "low", "max": "low" },
-            "compat": { "supportsReasoningEffort": true, "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"] }
+            "compat": { "supportsPromptCacheKey": true, "supportsReasoningEffort": true, "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"] }
           },
           {
             "id": "Qwen/qwen-plus",
@@ -282,6 +282,7 @@
           "kookTokenFile": "/run/secrets/kook_bot_token",
           "ownerTargetFile": "/run/secrets/owner_whatsapp_target",
           "ownerWhatsappAccountId": "secondary",
+          "ownerMemoryMode": "auto",
           "notificationOutboxDir": "/var/lib/openclaw/notifications",
           "identityDatabasePath": "/data/identity.sqlite",
           "steamApiKeyFile": "/run/secrets/steam_web_api_key",
@@ -354,6 +355,7 @@
       "accounts": {
         "secondary": {
           "enabled": true,
+          "dmHistoryLimit": 32,
           "pluginHooks": { "messageReceived": true }
         }
       },

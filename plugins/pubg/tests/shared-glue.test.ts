@@ -18,12 +18,6 @@ const share = (_envelope: unknown, displayText: string) => ({
   url: 'https://share.example/s/AAAAAAAAAAAAAAAAAAAAAA',
 });
 
-/** What the model reads out of an OpenClaw tool result (jsonResult puts the JSON in content and details). */
-function payload(result: unknown): unknown {
-  const wrapped = result as { details?: unknown; content?: Array<{ text?: string }> };
-  return wrapped.details ?? JSON.parse(wrapped.content![0]!.text!);
-}
-
 for (const [name, fixture] of Object.entries(FIXTURES)) {
   for (const withShare of [false, true]) {
     test(`${name}${withShare ? ' with share link' : ''}: Lab's result is unchanged by the switch`, () => {
@@ -33,8 +27,14 @@ for (const [name, fixture] of Object.entries(FIXTURES)) {
         'Asia/Shanghai',
         withShare ? (share as never) : undefined,
       );
-      assert.deepEqual([...Value.Errors(ToolOutputSchema, payload(result))].map((error) => ({ path: error.instancePath, message: error.message })), []);
-      const actual = payload(result) as Record<string, unknown>;
+      const actual = result.details as Record<string, unknown>;
+      assert.deepEqual([...Value.Errors(ToolOutputSchema, actual)].map((error) => ({ path: error.instancePath, message: error.message })), []);
+      const block = result.content[0];
+      assert.ok(block?.type === 'text');
+      const model = JSON.parse(block.text);
+      assert.equal(block.text, JSON.stringify(model));
+      assert.equal(model.displayText, actual.displayText);
+      assert.deepEqual(model.error, actual.error);
       const expectedText = golden(`${name}${withShare ? '.share' : ''}`);
       if (name === 'team_damage') {
         // The Lab wrapper changes only this chat display block and its guide; shared facts stay byte-identical.
@@ -43,9 +43,9 @@ for (const [name, fixture] of Object.entries(FIXTURES)) {
       } else {
         assert.equal(`${JSON.stringify(actual, null, 2)}\n`, expectedText);
         if (fixture.tool === 'pubg_query_stats' && typeof actual.displayText === 'string' && actual.displayText.trim()) {
-          const modelText = (result as { content?: Array<{ text?: string }> }).content?.[0]?.text ?? '';
-          assert.ok(modelText.includes('"displayText"'));
-          assert.equal(modelText.includes('"data"'), false);
+          assert.equal('data' in model, false);
+        } else {
+          assert.equal(block.text, JSON.stringify(actual));
         }
       }
     });
@@ -77,7 +77,7 @@ test('team damage chat output groups short direction rows under descending actor
     },
     evidenceRefs: { matchIds: ['match.placeholder'], playerIds: ['subject.a', 'subject.b', 'subject.c'], fields: [], calculation: 'fixture' },
   } as never, 'Asia/Shanghai', share as never);
-  const output = payload(result) as { displayText: string; replyGuide: string; presentation: { directions: Array<{ damage: number | null }> } };
+  const output = result.details as { displayText: string; replyGuide: string; presentation: { directions: Array<{ damage: number | null }> } };
   const lines = output.displayText.split('\n');
   assert.match(lines[0]!, /^🥊 \*\*/u);
   assert.ok(lines.includes('📊 **已确认：** **7次** · **已知110伤害**（完整总量未知，未知不按 0 处理）'));
@@ -134,7 +134,7 @@ test('complete team damage rows retain every direction damage required by reply-
     },
     evidenceRefs: { matchIds: [], playerIds: ['subject.a', 'subject.b', 'subject.c'], fields: [], calculation: 'fixture' },
   } as never);
-  const output = payload(result) as { displayText: string; presentation: unknown };
+  const output = result.details as { displayText: string; presentation: unknown };
   assert.match(output.displayText, /🥇 \*\*成员甲\*\* · 5次 \/ 90伤害/u);
   assert.match(output.displayText, /└ 👉 成员乙：🦵踢3脚、👊打1拳 · 💥80伤害/u);
   assert.match(output.displayText, /└ 👉 成员丙：🚗撞1次 · 💥10伤害/u);

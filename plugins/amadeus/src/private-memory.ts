@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { posix, resolve } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { cachedOwnerDigits, isOwnerDirectSession, ownerDigits, workspaceCandidates } from './dm-digest.js';
+import { configuredSessionWorkspaces, isOwnerDirectSession, ownerLookups, type OwnerDependencies } from './dm-digest.js';
+import { canReadMemoryFile, FILE_FOR_SCOPE, isFactLine, managedSection, readManagedNote, readMemoryHeader, readSearchSource, SECTION_END, SECTION_START } from './memory-store.js';
 import { chatKind, groupMemoryRelativePath } from './remember.js';
 
 /**
@@ -39,14 +39,6 @@ export function visibilityFromHeader(header: string): MemoryVisibility {
   return 'unknown';
 }
 
-function readSessionHeader(workspaceDir: string, path: string): string {
-  try {
-    return readFileSync(join(workspaceDir, path), 'utf8').slice(0, HEADER_BYTES);
-  } catch {
-    return '';
-  }
-}
-
 /** True when this path is owner-private. Unreadable session logs fail closed. */
 export function createPathClassifier(workspaceDirs: readonly string[]): (path: string) => boolean {
   const cache = new Map<string, boolean>();
@@ -58,7 +50,7 @@ export function createPathClassifier(workspaceDirs: readonly string[]): (path: s
     if (cached !== undefined) return cached;
     let visibility: MemoryVisibility = 'unknown';
     for (const dir of workspaceDirs) {
-      const header = readSessionHeader(dir, normalized);
+      const header = readMemoryHeader(dir, normalized, HEADER_BYTES);
       if (!header) continue;
       visibility = visibilityFromHeader(header);
       if (visibility !== 'unknown') break;
@@ -69,12 +61,6 @@ export function createPathClassifier(workspaceDirs: readonly string[]): (path: s
   };
 }
 
-export function directPeerDigits(sessionKey: string): string | undefined {
-  const match = /:direct:(.+)$/u.exec(sessionKey);
-  const digits = match?.[1]?.replace(/\D/gu, '');
-  return digits || undefined;
-}
-
 /**
  * A direct-session target is hidden unless the caller is the verified owner
  * and the target is that same owner's direct session. `current` is this session.
@@ -83,9 +69,7 @@ export function privateSessionTargetHidden(callerKey: unknown, targetKey: string
   const target = targetKey.trim();
   if (!target || target === 'current') return false;
   if (chatKind(target) !== 'direct') return false;
-  const peer = directPeerDigits(target);
-  if (!peer || !owner || peer !== owner) return true;
-  return !isOwnerDirectSession(callerKey, owner);
+  return !isOwnerDirectSession(callerKey, owner) || !isOwnerDirectSession(target, owner);
 }
 
 export interface Redaction {
@@ -93,18 +77,102 @@ export interface Redaction {
   removed: number;
 }
 
-function sessionFileHidden(reference: string, callerKey: unknown): boolean | undefined {
-  const normalized = reference.replaceAll('\\', '/').replace(/^\.\//u, '').trim();
-  if (!normalized.startsWith('memory/sessions/')) return undefined;
-  if (typeof callerKey !== 'string' || chatKind(callerKey) !== 'group') return true;
-  return groupMemoryRelativePath(callerKey) !== normalized;
+function referenceHidden(reference: string, pathIsPrivate: (path: string) => boolean, callerKey: unknown, owner: string | undefined): boolean {
+  if (reference.startsWith('agent:')) return privateSessionTargetHidden(callerKey, reference, owner);
+  const path = posix.normalize(reference.replaceAll('\\', '/').trim());
+  if (posix.isAbsolute(path) || path === '..' || path.startsWith('../')) return true;
+  if (path.toLowerCase().startsWith('memory/sessions/')) {
+    return typeof callerKey !== 'string' || chatKind(callerKey) !== 'group' || groupMemoryRelativePath(callerKey) !== path;
+  }
+  return pathIsPrivate(path);
 }
 
-function referenceHidden(reference: string, pathIsPrivate: (path: string) => boolean, callerKey: unknown, owner: string | undefined): boolean {
-  if (reference.includes(':direct:')) return privateSessionTargetHidden(callerKey, reference, owner);
-  const perSession = sessionFileHidden(reference, callerKey);
-  if (perSession !== undefined) return perSession;
-  return pathIsPrivate(reference);
+interface RetrievalHit {
+  source?: 'memory' | 'sessions';
+  path?: string;
+  sessionKey?: string;
+  snippet?: string;
+  startLine?: number;
+  endLine?: number;
+}
+
+type MemoryChunk = Required<Pick<RetrievalHit, 'snippet' | 'startLine' | 'endLine'>> & { text: string };
+type ChunkMemory = (content: string, perEntry: boolean) => MemoryChunk[];
+
+function groupFactSnippet(chunk: MemoryChunk, chunks: MemoryChunk[], lines: string[], query: string) {
+  const normalizedQuery = query.normalize('NFC').trim();
+  const words = normalizedQuery.match(/[\p{L}\p{N}_]+/gu);
+  if (!words) return undefined;
+  const phrase = normalizedQuery.toLowerCase();
+  const terms = chunk.text.normalize('NFC').toLowerCase().includes(phrase)
+    ? [phrase]
+    : words.map(term => term.toLowerCase());
+  const start = lines.findIndex(line => line.trim() === SECTION_START);
+  const end = lines.findIndex(line => line.trim() === SECTION_END);
+  if (start < 0 || end <= start) return undefined;
+  for (const [offset, raw] of chunk.text.split('\n').entries()) {
+    const index = chunk.startLine - 1 + offset;
+    if (index <= start || index >= end || index >= chunk.endLine) continue;
+    const source = lines[index];
+    if (!source || !raw) continue;
+    const line = source.replace(/\r$/u, '');
+    if (!isFactLine(line) || line.length > 700) continue;
+    const normalized = raw.normalize('NFC').toLowerCase();
+    if (!terms.every(term => normalized.includes(term))) continue;
+    if (source !== raw) {
+      if (offset !== 0 || !source.endsWith(raw)) continue;
+      const previous = chunks[chunks.indexOf(chunk) - 1];
+      if (previous?.endLine !== chunk.startLine || previous.text.split('\n').at(-1) !== source) continue;
+    }
+    if (chunk.snippet.includes(line) && !chunks.some(other =>
+      other !== chunk && other.startLine <= index + 1 && other.endLine >= index + 1)) return undefined;
+    return { startLine: index + 1, endLine: index + 1, snippet: line };
+  }
+}
+
+function memorySourceVerifier(workspaceDir: string | undefined, chunks: ChunkMemory, query: string) {
+  const files = new Map<string, { content: string; lines: string[]; chunks?: MemoryChunk[] }>();
+  const seenFacts = new Set<string>();
+  let lastLargeFile: string | undefined;
+  return async (hit: RetrievalHit): Promise<RetrievalHit | undefined> => {
+    const { source, path, snippet, startLine, endLine } = hit;
+    if (source !== 'memory' || !path || !snippet) return hit;
+    if (!workspaceDir || !startLine || !endLine || startLine < 1 || endLine < startLine) return undefined;
+    let current = files.get(path);
+    if (current === undefined) {
+      const file = await readSearchSource(workspaceDir, path);
+      const content = file?.content ?? '';
+      current = { content, lines: content.split('\n') };
+      if (file?.large) {
+        if (lastLargeFile) files.delete(lastLargeFile);
+        lastLargeFile = path;
+      }
+      files.set(path, current);
+    }
+    if (!current.content || endLine > current.lines.length) return undefined;
+    const exact = current.lines.slice(startLine - 1, endLine).join('\n') === snippet;
+    const group = query && path.startsWith('memory/sessions/');
+    if (exact && !group) return hit;
+    if (typeof chunks !== 'function') return exact ? hit : undefined;
+    const perEntry = path === FILE_FOR_SCOPE.private || path === FILE_FOR_SCOPE.public;
+    current.chunks ??= chunks(current.content, perEntry);
+    const match = current.chunks.find((chunk) => chunk.startLine === startLine && chunk.endLine === endLine && chunk.snippet === snippet);
+    if (!match) return exact ? hit : undefined;
+    if (!group || !match.text) return hit;
+    const fact = groupFactSnippet(match, current.chunks, current.lines, query);
+    if (!fact) return hit;
+    const key = path + ':' + fact.startLine;
+    if (seenFacts.has(key)) return undefined;
+    seenFacts.add(key);
+    return { ...hit, ...fact };
+  };
+}
+
+function hitHidden(hit: RetrievalHit, pathIsPrivate: (path: string) => boolean, callerKey: unknown, owner: string | undefined): boolean {
+  const path = typeof hit.path === 'string' ? hit.path.trim() : '';
+  if (hit.source === 'memory' && !path) return true;
+  if (path && referenceHidden(path, pathIsPrivate, callerKey, owner)) return true;
+  return typeof hit.sessionKey === 'string' && referenceHidden(hit.sessionKey, pathIsPrivate, callerKey, owner);
 }
 
 /** Drop private hits from a memory or session tool payload. Shared hits stay. */
@@ -131,14 +199,9 @@ export function redactPrivateRetrieval(
     if (key === 'results' && Array.isArray(entry)) {
       const kept = [];
       for (const item of entry) {
-        if (item && typeof item === 'object') {
-          const hit = item as Record<string, unknown>;
-          const path = typeof hit.path === 'string' ? hit.path : '';
-          const sessionKey = typeof hit.sessionKey === 'string' ? hit.sessionKey : '';
-          if ((path && referenceHidden(path, pathIsPrivate, callerKey, owner)) || (sessionKey && referenceHidden(sessionKey, pathIsPrivate, callerKey, owner))) {
-            removed += 1;
-            continue;
-          }
+        if (item && typeof item === 'object' && hitHidden(item, pathIsPrivate, callerKey, owner)) {
+          removed += 1;
+          continue;
         }
         kept.push(item);
       }
@@ -219,53 +282,97 @@ function memoryPath(params: Record<string, unknown> | undefined): string {
   return typeof value === 'string' ? value : '';
 }
 
-export interface PrivateMemoryDependencies {
-  ownerDigits?: () => Promise<string | undefined>;
+export interface PrivateMemoryDependencies extends OwnerDependencies {
   classifyPath?: (path: string) => boolean;
 }
 
+interface SearchContext {
+  sessionKey: string | undefined;
+  agentId: string;
+  workspaceDir: string | undefined;
+}
+
+interface MemorySearchRequest extends SearchContext {
+  query: string;
+  hits: readonly RetrievalHit[];
+  limit: number;
+  chunks: ChunkMemory;
+}
+
 export function registerPrivateMemoryGuard(api: OpenClawPluginApi, dependencies: PrivateMemoryDependencies = {}): void {
-  const resolveOwner = dependencies.ownerDigits ?? (() => ownerDigits(api));
-  const owner = cachedOwnerDigits(resolveOwner);
-  // Resolve the current agent's workspace at each hook; using the default
-  // workspace for another agent could misclassify same-named memory files.
-  const classifiers = new Map<string, (path: string) => boolean>();
-  const classifier = (sessionKey?: string) => {
-    if (dependencies.classifyPath) return dependencies.classifyPath;
-    const agent = /^agent:([^:]+):/u.exec(sessionKey ?? '')?.[1];
-    const entries = (api.config as { agents?: { entries?: Record<string, { workspace?: unknown }> } } | undefined)?.agents?.entries;
-    const configured = agent && agent !== 'main' ? entries?.[agent]?.workspace : undefined;
-    const dirs = sessionKey ? workspaceCandidates(api, typeof configured === 'string' ? configured : undefined, sessionKey) : [];
-    const key = JSON.stringify(dirs);
-    let current = classifiers.get(key);
-    if (!current) { current = createPathClassifier(dirs); classifiers.set(key, current); }
-    return current;
+  const owner = ownerLookups(api, dependencies);
+  const classifier = (sessionKey: string | undefined, digits: string | undefined, dirs?: string[]) => {
+    if (isOwnerDirectSession(sessionKey, digits)) return () => false;
+    return dependencies.classifyPath ?? createPathClassifier(dirs ?? configuredSessionWorkspaces(api, sessionKey));
   };
+  const access = async ({ sessionKey: caller, agentId, workspaceDir }: SearchContext) => {
+    const dirs = workspaceDir && agentId
+      ? configuredSessionWorkspaces(api, caller, { agentId }).filter((dir) => resolve(dir) === resolve(workspaceDir))
+      : [];
+    const sessionKey = dirs.length ? caller : undefined;
+    const digits = chatKind(sessionKey) === 'direct' ? await owner.get() : undefined;
+    return { sessionKey, digits, dirs, pathIsPrivate: classifier(sessionKey, digits, dirs) };
+  };
+  Object.assign(globalThis, {
+    async __amadeusReadVisibleNotesV1(context: SearchContext) {
+      const { sessionKey, digits, dirs, pathIsPrivate } = await access(context);
+      const dir = dirs[0];
+      if (!sessionKey || !dir || chatKind(sessionKey) === 'other') return [];
+      const paths = [FILE_FOR_SCOPE.public, chatKind(sessionKey) === 'group' ? groupMemoryRelativePath(sessionKey) : FILE_FOR_SCOPE.private];
+      const notes = [];
+      for (const path of paths) {
+        if (referenceHidden(path, pathIsPrivate, sessionKey, digits)) continue;
+        try {
+          const note = readManagedNote(dir, path);
+          const section = note && managedSection(note.content);
+          if (note && section && section !== 'invalid') notes.push(note);
+        } catch {
+          continue;
+        }
+      }
+      return notes;
+    },
+    async __amadeusFilterMemorySearchHitsV1(request: MemorySearchRequest) {
+      const { hits, limit, chunks } = request;
+      const { sessionKey, digits, dirs, pathIsPrivate } = await access(request);
+      const current = memorySourceVerifier(dirs[0], chunks, request.query);
+      const results: RetrievalHit[] = [];
+      let withheld = 0;
+      for (const hit of hits) {
+        const verified = hitHidden(hit, pathIsPrivate, sessionKey, digits) ? undefined : await current(hit);
+        if (verified) results.push(verified);
+        else withheld++;
+        if (results.length >= limit) break;
+      }
+      return { results, withheld };
+    },
+  });
   api.on('before_tool_call', async (event, context) => {
-    const classify = classifier(context.sessionKey);
-    let digits = owner();
-    if (!digits) {
-      try { digits = await resolveOwner(); } catch { digits = undefined; }
+    const path = event.toolName === 'memory_get' ? memoryPath(event.params) : '';
+    const target = (PRIVATE_SESSION_TOOLS as readonly string[]).includes(event.toolName) ? targetSessionKey(event.params) : '';
+    if (!path && chatKind(target) !== 'direct') return undefined;
+    const { sessionKey } = context;
+    const digits = chatKind(sessionKey) === 'direct' ? await owner.get() : undefined;
+    if (path) {
+      const dirs = configuredSessionWorkspaces(api, sessionKey, { agentId: context.agentId });
+      const relative = posix.normalize(path.replaceAll('\\', '/').trim());
+      if (!dirs[0] || referenceHidden(relative, classifier(sessionKey, digits, dirs), sessionKey, digits)
+        || !await canReadMemoryFile(dirs[0], relative)) {
+        return { block: true, blockReason: 'private memory is not available in this session' };
+      }
     }
-    if (isOwnerDirectSession(context.sessionKey, digits)) return undefined;
-    const toolName = event.toolName;
-    if (toolName === 'memory_get') {
-      const path = memoryPath(event.params);
-      if (path && referenceHidden(path, classify, context.sessionKey, digits)) return { block: true, blockReason: 'private memory is not available in this session' };
-    }
-    if ((PRIVATE_SESSION_TOOLS as readonly string[]).includes(toolName) && privateSessionTargetHidden(context.sessionKey, targetSessionKey(event.params), digits)) {
+    if (privateSessionTargetHidden(sessionKey, target, digits)) {
       return { block: true, blockReason: 'private session history is not available in this session' };
     }
     return undefined;
   });
   api.on('tool_result_persist', (event, context) => {
-    const classify = classifier(context.sessionKey);
-    const toolName = event.toolName ?? '';
+    const toolName = event.toolName ?? context.toolName ?? '';
     const watched = (PRIVATE_MEMORY_TOOLS as readonly string[]).includes(toolName) || (PRIVATE_SESSION_TOOLS as readonly string[]).includes(toolName);
     if (!watched) return undefined;
-    const digits = owner();
-    if (isOwnerDirectSession(context.sessionKey, digits)) return undefined;
-    const redacted = redactToolResultMessage(event.message as ToolResultMessage, classify, context.sessionKey, digits);
+    const { sessionKey } = context;
+    const digits = chatKind(sessionKey) === 'direct' ? owner.getSync() : undefined;
+    const redacted = redactToolResultMessage(event.message as ToolResultMessage, classifier(sessionKey, digits), sessionKey, digits);
     if (!redacted.removed) return undefined;
     api.logger.info(`amadeus private memory hidden tool=${toolName} removed=${redacted.removed}`);
     return { message: redacted.message as typeof event.message };

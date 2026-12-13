@@ -12,7 +12,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const MARKER = 'amadeus-memory-corpus-memory-only-v1';
+const PREVIOUS = 'amadeus-memory-corpus-memory-only-v1';
+export const MARKER = 'amadeus-memory-corpus-memory-only-v2';
+const PREVIOUS_SHA = '03d4653348de09c197b04004bec241c71f8ece610e5fbe4575612299c622fb5e';
+const DEFAULT_READ = '; then use memory_get to pull only the needed lines';
+const TARGETED_READ = '. Use memory_get only for missing details or exact wording, and read just the relevant lines';
 export const PIN = Object.freeze({
   version: '2026.9.4',
   module: 'memory-tool-contract-Bockpo-h.mjs',
@@ -34,13 +38,18 @@ function replaceOnce(source, find, replacement, label) {
 
 export function patchMemoryContractSource(original) {
   if (original.includes(MARKER)) {
-    if (original.includes('"wiki"')) throw new Error('incomplete memory corpus patch');
+    if (original.includes('"wiki"') || original.includes(DEFAULT_READ) || !original.includes(TARGETED_READ)) throw new Error('incomplete memory corpus patch');
     return original;
+  }
+  if (original.includes(PREVIOUS)) {
+    if (createHash('sha256').update(original).digest('hex') !== PREVIOUS_SHA) throw new Error('previous memory corpus patch drift');
+    return replaceOnce(original.replace(PREVIOUS, MARKER), DEFAULT_READ, TARGETED_READ, 'optional excerpt read');
   }
   let result = replaceOnce(original, SEARCH_ENUM, 'enum: ["memory"]', 'search corpus enum');
   result = replaceOnce(result, GET_ENUM, 'enum: ["memory"]', 'get corpus enum');
   result = replaceOnce(result, SEARCH_DESCRIBE_OLD, SEARCH_DESCRIBE_NEW, 'search description');
   result = replaceOnce(result, GET_DESCRIBE_OLD, GET_DESCRIBE_NEW, 'get description');
+  result = replaceOnce(result, DEFAULT_READ, TARGETED_READ, 'optional excerpt read');
   return replaceOnce(result, '//#region extensions/memory-core/src/memory-tool-contract.ts\n', `//#region extensions/memory-core/src/memory-tool-contract.ts\n// ${MARKER}\n`, 'region start');
 }
 
@@ -65,7 +74,7 @@ function main(argv = process.argv.slice(2)) {
   const file = path.join(coreRoot, PIN.module);
   const original = fs.readFileSync(file, 'utf8');
   const digest = createHash('sha256').update(original).digest('hex');
-  if (digest !== PIN.moduleSha256 && !original.includes(MARKER)) throw new Error(`pinned module digest mismatch: ${PIN.module}`);
+  if (digest !== PIN.moduleSha256 && digest !== PREVIOUS_SHA && !original.includes(MARKER)) throw new Error(`pinned module digest mismatch: ${PIN.module}`);
   const patched = patchMemoryContractSource(original);
   if (apply && patched !== original) atomicWrite(file, patched);
   console.log(`OPENCLAW_MEMORY_CORPUS=${apply ? 'applied' : 'patchable'} module=${PIN.module}`);

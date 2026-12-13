@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 import {
   BASE_CHILD_ENV,
   MARKERS,
@@ -11,6 +13,7 @@ import {
   patchChildEnvSource,
   patchDreamingIndexResultSource,
   patchDreamingNoCorpusSource,
+  patchMemoryManagerSource,
   patchMemorySearchFtsStatusSource,
   patchPluginManifest,
   patchSessionAdmissionSource,
@@ -39,11 +42,134 @@ const patchedChildSource = patchChildEnvSource(originalChildSource);
 assert.match(patchedChildSource, new RegExp(MARKERS.childEnv));
 assert.equal(patchChildEnvSource(patchedChildSource), patchedChildSource);
 
+const managerFixture = `${BASE_CHILD_ENV}
+const relevanceDelta = b.score - a.score;
+chunkMarkdown(indexingContent, chunkOptions)
+else rows = loadRows(null, plan.substringTerms);
+const [bodyResults, pathResults] = await Promise.all([bodySearch, pathSearch]);
+for (let identityAttempt = 0; identityAttempt < 2; identityAttempt += 1) {
+const searchSources = opts?.sources && opts.sources.length > 0 ? uniqueValues(opts.sources).filter((s) => this.sources.has(s)) : void 0;
+			if (opts?.sources && opts.sources.length > 0 && (!searchSources || searchSources.length === 0)) return [];
+			const sourceFilterList = searchSources ?? this.settings.searchSources;
+{ boostFallbackRanking: true }, sourceFilterList)
+return selectHybridSearchResults({
+vector: vectorResults,
+keyword: keywordResults,
+				maxResults,
+				minScore
+			});`;
+const managerPatch = patchMemoryManagerSource(managerFixture, false);
+assert.equal(patchMemoryManagerSource(managerPatch, false), managerPatch);
+assert.throws(() => patchMemoryManagerSource(managerFixture), /digest mismatch/u);
+assert.throws(() => patchMemoryManagerSource(patchedChildSource), /incomplete/u);
+for (const anchor of ['reserveLiteral', 'prepareIndexEntry', 'filter(visibleNotes.current)', 'notes.matches', 'mapKeywordRows(params, rows, usedMatch)',
+  'chunkVisibleMarkdown(this', 'const previewChunks', 'amadeusPreview: true']) {
+  assert.throws(() => patchMemoryManagerSource(managerPatch.replace(anchor, ''), false), /incomplete/u);
+}
+assert.ok(managerPatch.indexOf('await prepareVisibleNotes(') < managerPatch.indexOf('for (let identityAttempt'));
+const helperCode = managerPatch.slice(managerPatch.indexOf('async function prepareVisibleNotes'), managerPatch.indexOf('function mapKeywordRows'));
+let chunkCalls = 0;
+const { prepareVisibleNotes, visibleNoteRows, chunkVisibleMarkdown } = runInNewContext(helperCode + '\n({ prepareVisibleNotes, visibleNoteRows, chunkVisibleMarkdown })', {
+  path,
+  chunkMarkdown(text) {
+    chunkCalls++;
+    return [{ text, embeddingInput: { text } }];
+  },
+  hashText: (s) => s,
+  resolveMemorySourceExistingHash: ({ db }) => db.hash,
+  normalizeSearchTokens: (text) => text.match(/[\p{L}\p{N}_]+/gu) ?? [],
+  uniqueStrings: (terms) => [...new Set(terms)],
+  literalSearchMatcher: (term) => new RegExp(term, 'iu'),
+});
+const manager = {
+  agentId: 'test', workspaceDir: '/fixture', db: {}, sources: new Set(['memory']), fts: { enabled: true, available: true },
+  async prepareIndexEntry(entry, { source, content }) {
+    return { entry, source, chunks: [{ text: content, hash: 'chunk', startLine: 3, endLine: 5, provenance: { observedAt: entry.mtimeMs } }] };
+  },
+};
+let reads = 0;
+const opts = {
+  sessionKey: 'test-session',
+  async [Symbol.for('amadeus.memory.readVisibleNotes.v1')](scope) {
+    reads += 1;
+    assert.deepEqual({ ...scope }, { agentId: 'test', sessionKey: 'test-session', workspaceDir: '/fixture' });
+    return [{ path: 'USER.md', content: '红茶 Earl', size: 11, mtimeMs: 123 }];
+  },
+};
+await prepareVisibleNotes(manager, opts, ['sessions'], true);
+await prepareVisibleNotes(manager, opts, ['memory'], false);
+await prepareVisibleNotes(manager, {}, ['memory'], true);
+assert.equal(reads, 0);
+const prepared = await prepareVisibleNotes(manager, opts, ['memory'], true);
+const notes = visibleNoteRows(manager, prepared);
+const [hit] = notes.matches('红 earl', []);
+assert.equal(hit.id, 'memory:USER.md:3:5:chunk:fts-only');
+assert.equal(hit.metadata.provenance.observedAt, 123);
+assert.equal(notes.matches('茶', [hit]).length, 0);
+assert.equal(notes.matches('红 咖啡', []).length, 0);
+assert.equal(notes.matches('!!', []).length, 0);
+assert.equal(notes.current(hit), true);
+assert.equal(notes.current({ ...hit, id: 'stale' }), false);
+assert.equal(notes.current({ ...hit, id: 'stale', source: 'sessions' }), true);
+manager.db.hash = '红茶 Earl';
+assert.equal(visibleNoteRows(manager, prepared).matches('红茶', []).length, 0);
+const indexed = await prepareVisibleNotes(manager, opts, ['memory'], true);
+assert.equal(indexed.length, 1);
+assert.equal(indexed[0].chunks, undefined);
+assert.equal(visibleNoteRows(manager, indexed).current(hit), true);
+
+const optsForChunks = { perEntry: true, tokens: 300, overlap: 30 };
+const take = (name, text, settings = optsForChunks, instance = manager) =>
+  chunkVisibleMarkdown(instance, { path: name }, text, settings)[0];
+const first = take('MEMORY.md', '测试一');
+first.provenance = { originClass: 'untrusted' };
+first.importance = 'changed';
+first.embeddingInput.text = 'not reusable';
+const second = take('MEMORY.md', '测试一');
+assert.equal(chunkCalls, 1);
+assert.equal(second.provenance, undefined);
+assert.equal(second.importance, undefined);
+assert.equal(second.embeddingInput.text, '测试一');
+assert.notEqual(first, second);
+assert.equal(take('MEMORY.md', '测试二').text, '测试二');
+take('USER.md', '测试二');
+take('MEMORY.md', '测试二');
+assert.equal(chunkCalls, 3);
+take('MEMORY.md', '测试二', { ...optsForChunks, tokens: 200 });
+take('MEMORY.md', '测试二', { ...optsForChunks, tokens: 200, overlap: 10 });
+take('MEMORY.md', '测试二', optsForChunks, {});
+take('MEMORY.md', '测试二', { ...optsForChunks, perEntry: false });
+take('memory/sessions/sample.md', '测试二');
+take('memory/sessions/sample.md', '测试二');
+assert.equal(chunkCalls, 9);
+await prepareVisibleNotes(manager, opts, ['memory'], true);
+take('USER.md', '测试二');
+take('MEMORY.md', '测试二', { ...optsForChunks, tokens: 200, overlap: 10 });
+assert.equal(chunkCalls, 11, 'drop notes that are indexed or no longer visible');
+const hidden = { [Symbol.for('amadeus.memory.readVisibleNotes.v1')]: async () => [] };
+assert.equal((await prepareVisibleNotes(manager, hidden, ['memory'], true)).length, 0);
+take('USER.md', '测试二');
+assert.equal(chunkCalls, 12);
+
 const searchToolsFixture = `async function executeMemorySearchToolQuery(params) {
+	return { candidates: await active.manager.search(query.text, {}) };
+\tconst searchWindow = searchesSessions ? Math.min(MEMORY_SEARCH_POST_FILTER_MAX_CANDIDATES, indexedCandidateCount > 0 ? indexedCandidateCount : MEMORY_SEARCH_POST_FILTER_MAX_CANDIDATES) : query.resultLimit;
+}
+async function returnAttempt(attempted, callerSignal, query, options, cfg, agentId) {
+				const executed = attempted.value;
+				return executed;
+}
+async function finalizeMemorySearchToolQuery(params) {
+	const { filtered, searched, query, visibility, status, runtimeDebug } = params;
+\tconst rawResults = filtered.slice(0, query.resultLimit);
 \tconst latestDebug = runtimeDebug.at(-1);
 \treturn {
+\t\trawResults, status,
 \t\tsearchMode: params.effectiveMode ?? latestDebug?.effectiveMode,
 \t\tdebug: {
+\t\t\thits: rawResults.length,
+\t\t\tcandidateHits: searched.candidates.length,
+\t\t\twithheldHits: Math.max(0, searched.candidates.length - filtered.length),
 \t\t\teffectiveMode: params.effectiveMode ?? "n/a",
 \t\t}
 \t};
@@ -61,6 +187,51 @@ assert.equal(resolveVisibleMemorySearchMode({ custom: { searchMode: 'fts-only' }
 assert.equal(resolveVisibleMemorySearchMode({ custom: { searchMode: 'hybrid' } }, 'keyword-only', { effectiveMode: 'hybrid' }), 'keyword-only');
 assert.throws(() => patchMemorySearchFtsStatusSource(searchToolsFixture), /digest mismatch/u);
 assert.throws(() => patchMemorySearchFtsStatusSource(patchedSearchTools.replace('effectiveMode: effectiveSearchMode ?? "n/a",', 'effectiveMode: "n/a",')), /incomplete/u);
+assert.match(patchedSearchTools, /allowedSources.has\("memory"\)/u);
+assert.throws(() => patchMemorySearchFtsStatusSource(patchedSearchTools.replace('__amadeusReadVisibleNotesV1', 'missing')), /incomplete/u);
+const oldFtsOnly = patchedSearchTools.replace(/\tconst guard = globalThis\.[\s\S]*?withheld: 0 \};/u, '\tconst rawResults = filtered.slice(0, query.resultLimit);');
+assert.throws(() => patchMemorySearchFtsStatusSource(oldFtsOnly), /incomplete/u);
+assert.throws(() => patchMemorySearchFtsStatusSource(patchedSearchTools.replace('__amadeusFilterMemorySearchHitsV1', 'missingGuard')), /incomplete/u);
+assert.throws(() => patchMemorySearchFtsStatusSource(patchedSearchTools.replace('i as amadeusChunkMarkdown', 'i as wrongBinding')), /incomplete/u);
+assert.throws(() => patchMemorySearchFtsStatusSource(patchedSearchTools.replace('amadeusTruncate(text, 700)', 'text')), /incomplete/u);
+assert.throws(() => patchMemorySearchFtsStatusSource(patchedSearchTools.replace(') : MEMORY_SEARCH_POST_FILTER_MAX_CANDIDATES;', ') : query.resultLimit;')), /incomplete/u);
+
+const context = {
+  amadeusSearchConfig: () => ({ chunking: {} }),
+  amadeusChunkMarkdown: (text) => [{ text, startLine: 1, endLine: 1 }],
+  stripMemoryAnnotationCarriers: (text) => text,
+  amadeusTruncate: (text) => text,
+  async __amadeusFilterMemorySearchHitsV1({ hits, sessionKey, agentId, workspaceDir, query, chunks }) {
+    assert.deepEqual([sessionKey, agentId, workspaceDir, query], ['session', 'test', '/fixture', 'tea']);
+    assert.equal(chunks('tea', true)[0].snippet, 'tea');
+    const results = hits.filter((hit) => visible.has(hit));
+    return { results, withheld: hits.length - results.length };
+  },
+};
+const { finalizeMemorySearchToolQuery, returnAttempt } = runInNewContext(
+  patchedSearchTools.replace(/^import .*$/gmu, '') + '\n({ finalizeMemorySearchToolQuery, returnAttempt })', context,
+);
+const visible = new Set(['kept', 'revoked']);
+const snapshot = await finalizeMemorySearchToolQuery({
+  query: { text: 'tea', resultLimit: 3, sessionKey: 'session' },
+  visibility: { agentId: 'test', cfg: {} },
+  status: { workspaceDir: '/fixture' },
+  runtimeDebug: [],
+  searched: { candidates: ['kept', 'revoked', 'hidden', 'other'] },
+  filtered: ['kept', 'revoked', 'hidden'],
+});
+assert.deepEqual(snapshot.rawResults, ['kept', 'revoked']);
+visible.delete('revoked');
+visible.add('hidden');
+const deliver = (outcome, signal) => returnAttempt({ outcome, value: snapshot }, signal, 'tea', { agentSessionKey: 'session' }, {}, 'test');
+const partial = await deliver('partial');
+assert.deepEqual(partial.rawResults, ['kept']);
+assert.deepEqual([partial.debug.hits, partial.debug.candidateHits, partial.debug.withheldHits], [1, 4, 3]);
+await assert.rejects(deliver('partial', AbortSignal.abort()), { name: 'AbortError' });
+assert.throws(() => patchMemorySearchFtsStatusSource(patchedSearchTools.replace('attempted.outcome === "partial"', 'false')), /incomplete/u);
+delete context.__amadeusFilterMemorySearchHitsV1;
+await assert.rejects(deliver('partial'), /guard unavailable/u);
+assert.deepEqual((await deliver('ok')).rawResults, ['kept', 'revoked']);
 
 const ownerPeer = 'whatsapp:+19995550123';
 const ownerSession = 'agent:main:whatsapp:secondary:direct:+19995550123@s.whatsapp.net';
@@ -255,4 +426,4 @@ assert.equal(patchedManifest.configSchema.properties.memoryPolicy.properties.all
 assert.equal(patchedManifest.configSchema.properties.memoryPolicy.properties.allowlistedDirectPeerFiles.properties.whatsapp.type, 'string');
 assert.equal(patchedManifest.configSchema.properties.memoryPolicy.properties.allowlistedDirectPeerFiles.properties.telegram.type, 'string');
 
-console.log('OPENCLAW_MEMORY_CORE_PATCH_TESTS=passed child_env=7 peer_match=15 admission=18 before_read=10 search_fts_status=12 source_patch=4 dreaming_skip=4 schema=4');
+console.log('OPENCLAW_MEMORY_CORE_PATCH_TESTS=passed');

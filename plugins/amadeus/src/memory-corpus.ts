@@ -39,6 +39,7 @@ export function normalizeMemoryCorpus(toolName: string, params: Record<string, u
 
 export function registerMemoryCorpus(api: OpenClawPluginApi): void {
   api.on('before_tool_call', (event) => {
+    if (!MEMORY_TOOLS.includes(event.toolName) || typeof event.params?.corpus !== 'string') return undefined;
     const params = normalizeMemoryCorpus(event.toolName, event.params, registeredCorpora(api.config));
     if (!params) return undefined;
     api.logger.info(`amadeus ${event.toolName} corpus ${JSON.stringify(event.params.corpus)} is not registered; searching memory instead`);
@@ -52,9 +53,10 @@ export function registerMemoryCorpus(api: OpenClawPluginApi): void {
  */
 export const MEMORY_RECALL_RULE = [
   '【记忆查询】',
-  '群聊和私聊都可以用 memory_search / memory_get 查共享记忆，不要因为在群里就让用户改到私聊再问共享的事。',
+  '群聊和私聊都可用 memory_search / memory_get 查共享记忆，无需转私聊。',
   '仅私聊保存的记忆不会出现在群聊或他人私聊的结果里。',
-  '搜索结果为空，或返回 corpus 警告 / not-registered 时，不代表没有共享记忆：换关键词，或改用 corpus=memory（或省略 corpus）再查一次，再下结论。',
+  '写入成功后可立即用原文关键词搜索，语义检索需等索引更新。仅需核实原文时用 memory_get 读取返回的 file。',
+  '搜索为空可换关键词，遇到 corpus 警告或 not-registered 时用 corpus=memory 再查。',
 ].join('\n');
 
 export function registerMemoryRecallRule(api: OpenClawPluginApi): void {

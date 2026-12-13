@@ -40,6 +40,20 @@ test('discoverLabPersonas automatically picks up built-in and future WhatsApp ag
   assert.equal(daru.mentionTag, '@Daru');
 });
 
+test('life context filters daily state by agent and local date', () => {
+  const nowMs = Date.parse('2026-12-07T15:59:00Z');
+  const input = { agentId: 'main', isGroup: false, nowMs };
+  const state = {
+    version: 1 as const,
+    daily: { main: { dateKey: '2026-12-07', mood: '开心', currentActivity: '看书', scheduleHint: '' } },
+    statuses: [],
+  };
+  assert.equal(renderLifeStatePromptContext({ ...input, state: { ...state, daily: {} } }), undefined);
+  assert.equal(renderLifeStatePromptContext({ ...input, state, agentId: 'okabe' }), undefined);
+  assert.match(renderLifeStatePromptContext({ ...input, state }) ?? '', /今日心情：开心/u);
+  assert.equal(renderLifeStatePromptContext({ ...input, state, nowMs: nowMs + 60_000 }), undefined);
+});
+
 test('LabLifeStateStore persists daily state and 24h Status history, and injects own/peer context cleanly', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'lab-life-'));
   const file = join(dir, 'lab-life-state.json');
@@ -84,6 +98,9 @@ test('LabLifeStateStore persists daily state and 24h Status history, and injects
     assert.match(dmContext, /秋叶原实验室桌面和黑咖啡/u);
     assert.doesNotMatch(dmContext, /昨天的旧动态/u);
     assert.doesNotMatch(dmContext, /机关的阴谋开始了/u, 'DM context only includes own statuses');
+
+    const statusOnly = renderLifeStatePromptContext({ agentId: 'okabe', isGroup: false, state: store.read(nowMs), nowMs });
+    assert.match(statusOnly ?? '', /\[16:50\] 「机关的阴谋开始了」/u);
 
     const groupContext = renderLifeStatePromptContext({ agentId: 'main', isGroup: true, state: store.read(nowMs), nowMs });
     assert.ok(groupContext);
