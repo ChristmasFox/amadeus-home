@@ -5,6 +5,7 @@ import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Static, Type, type TSchema as TypeSchema } from 'typebox';
 import { openClawConversationAdapter } from './adapters/openclaw.js';
 import { teamObservation } from './team-commentary.js';
+import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
 import { registerPubgEvidenceGuard } from './evidence-guard.js';
 import { registerPubgRepeatGuard } from './repeat-guard.js';
 import { registerEmptyReplyGuard } from './empty-reply-guard.js';
@@ -21,6 +22,7 @@ import {
   PubgDomainService,
   SqlitePubgRepository,
   SqlitePubgRepositoryAdapter,
+  TelemetryWorker,
   createTeamContext,
   loadTeamConfig,
   type CompareToolInput,
@@ -425,11 +427,20 @@ function makeService(config: PluginConfig): PubgDomainService {
     ? new PubgApiClient({ apiKey, ...(apiBaseUrl ? { baseUrl: apiBaseUrl } : {}) })
     : undefined;
   const teamContext = createTeamContext('private', team);
+  const Repository = apiClient ? LabTelemetryRepository : SqlitePubgRepositoryAdapter;
+  const repository = new Repository(new SqlitePubgRepository(databasePath), teamContext);
   return new PubgDomainService({
     teamContext,
-    repository: new SqlitePubgRepositoryAdapter(new SqlitePubgRepository(databasePath), teamContext),
-    rawTelemetryArchive: new RawTelemetryArchive(archiveDirectory),
-    ...(apiClient ? { apiClient } : {}),
+    repository,
+    ...(apiClient ? {
+      apiClient,
+      telemetryWorker: new TelemetryWorker({
+        team, store: repository,
+        downloader: new LabTelemetryDownloader({
+          apiKey: apiClient.apiKey, baseUrl: apiClient.baseUrl, archive: new RawTelemetryArchive(archiveDirectory),
+        }),
+      }),
+    } : {}),
     ...(configString(config, 'timezone', 'PUBG_TIMEZONE') ? { timezone: configString(config, 'timezone', 'PUBG_TIMEZONE') } : {}),
     ...(configString(config, 'businessDayStart', 'PUBG_BUSINESS_DAY_START') ? { businessDayStart: configString(config, 'businessDayStart', 'PUBG_BUSINESS_DAY_START') } : {}),
     ...(config.maxMatches ? { maxMatches: config.maxMatches } : {}),

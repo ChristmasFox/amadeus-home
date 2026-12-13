@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Value } from 'typebox/value';
 import { DEFAULT_REVIEW_FEATURE_VERSION, DEFAULT_TELEMETRY_PARSER_VERSION, SqlitePubgRepository } from '@rine-kit/pubg-domain';
-import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
+import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { getToolPluginMetadata } from 'openclaw/plugin-sdk/tool-plugin';
 import entry, { ToolOutputSchema, type PluginConfig } from '../src/index.js';
+import { createRegisteredTools } from './registered-tools.js';
 
 function collectUnionPaths(node: unknown, path = '$'): string[] {
   if (!node || typeof node !== 'object') return [];
@@ -22,29 +23,6 @@ function collectUnionPaths(node: unknown, path = '$'): string[] {
     found.push(...collectUnionPaths(value, `${path}.${key}`));
   }
   return found;
-}
-
-function createRegisteredTools(config: PluginConfig, toolContext: OpenClawPluginToolContext): Map<string, AnyAgentTool> {
-  const tools = new Map<string, AnyAgentTool>();
-  const api = {
-    pluginConfig: config,
-    logger: { info() {}, warn() {}, error() {}, debug() {} },
-    on() {},
-    registerService() {},
-    registerTool(toolOrFactory: unknown) {
-      const built = typeof toolOrFactory === 'function'
-        ? (toolOrFactory as (ctx: OpenClawPluginToolContext) => AnyAgentTool | AnyAgentTool[] | null | undefined)(toolContext)
-        : toolOrFactory;
-      const list = Array.isArray(built) ? built : built ? [built] : [];
-      for (const item of list) {
-        if (item && typeof item === 'object' && 'name' in item && typeof item.name === 'string') {
-          tools.set(item.name, item as AnyAgentTool);
-        }
-      }
-    },
-  } as unknown as OpenClawPluginApi;
-  entry.register(api);
-  return tools;
 }
 
 test('registered stats guidance separates group people from bare team records', () => {
