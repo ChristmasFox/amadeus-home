@@ -434,11 +434,11 @@ test('a blank draft cannot publish a team card for a personal question', () => {
   assert.equal(send(runId, { text: '**' }), undefined);
 });
 
-function nativeReport(runId: string, body: string, transport = {}, inbound = {}) {
-  const ctx = { ...groupCtx, runId, senderId: 'member', messageId: runId };
+function nativeReport(runId: string, body: string, transport = {}, inbound = {}, senderId = '+15550100000') {
+  const ctx = { ...groupCtx, runId, senderId, messageId: runId };
   const hooks = guardHooks();
   hooks.before_dispatch!({ ...inbound, body, amadeusHabitatNative: { body, unchanged: true, audio: false,
-    transport: { groupJid: '123-456@g.us', plainText: true, forwarded: false, fromMe: false, batched: false, senderE164: ctx.senderId, ...transport },
+    transport: { groupJid: '123-456@g.us', plainText: true, forwarded: false, fromMe: false, batched: false, senderE164: '+15550100000', ...transport },
   } }, ctx);
   hooks.before_prompt_build!({}, { ...ctx, amadeusMessageId: ctx.messageId });
   return {
@@ -447,6 +447,108 @@ function nativeReport(runId: string, body: string, transport = {}, inbound = {})
       { messages, lastAssistantMessage: '伤害 123' }, { ...ctx, ...override })?.reason,
   };
 }
+
+test('WhatsApp reports bind the sender JID even when the phone number differs or is unavailable', () => {
+  for (const senderJid of ['999000000000002@lid', '15550100000@s.whatsapp.net']) {
+    for (const body of ['@999000000000001 昨天战绩', '@999000000000001 近5场战绩']) {
+      const senderE164 = senderJid.endsWith('@lid') ? undefined : '+15550100000';
+      const turn = nativeReport(senderJid + body, body, { senderJid, senderE164, selfMention: true }, {}, senderJid);
+      assert.equal(turn.check([user(body), ...reportMessages.slice(1)]), undefined);
+      assert.equal(turn.query().team, true);
+      if (body.includes('近5场')) assert.equal(turn.query().recentMatches, 5);
+      assert.equal(turn.check([user(body)]), 'pubg_missing_data');
+    }
+  }
+});
+
+test('a conflicting or malformed WhatsApp sender cannot authorize a team report', () => {
+  const body = '@999000000000001 近5场战绩';
+  const lid = '999000000000002@lid';
+  for (const [i, [senderId, senderJid]] of [
+    ['+15550100000', lid], [lid, '999000000000002@s.whatsapp.net'], [lid, '999000000000003@lid'],
+    ...['123456@g.us', '123456:1@lid', '123456@lid.example', '123456@s.whatsapp.net.example',
+      '000000@lid', '1@lid', '123456789012345678901@lid'].map(id => [id, id]),
+  ].entries()) {
+    const turn = nativeReport('jid-conflict-' + i, body, { selfMention: true, senderJid }, {}, senderId);
+    assert.deepEqual(turn.query(), personal);
+    assert.equal(turn.check([user(body), ...reportMessages.slice(1)]), 'pubg_wrong_scope');
+  }
+});
+
+const memberId = '999000000000002@lid';
+const selfRequest = '@123456789012345 我的近五场战报';
+const selfLookup = { role: 'assistant', content: [{ type: 'toolCall', id: 'lookup', name: 'identity_resolve',
+  arguments: { reference: 'self', alias: 'ignored', personId: 'ignored', scope: 'group', mentionIndex: 0 } }] };
+const unboundIdentity = { channel: 'whatsapp', accountId: 'secondary', conversationId: '123-456@g.us', platformUserId: memberId };
+function unboundResult(fields = {}) {
+  const details = { status: 'unbound', reliable: false, resolutionPath: 'unbound',
+    reason: 'trusted_channel_identity_is_not_bound', unboundIdentity, ...fields };
+  return { role: 'toolResult', toolName: 'identity_resolve', toolCallId: 'lookup', isError: false, details,
+    content: [{ type: 'text', text: JSON.stringify(details) }] };
+}
+
+test('a confirmed unbound group sender gets binding guidance for their own PUBG report', () => {
+  const runId = 'self-unbound';
+  nativeReport(runId, selfRequest, { selfMention: true, senderJid: memberId }, {}, memberId);
+  const { finalize, send } = deliveryHooks();
+  const draft = wire('你的 WhatsApp 身份尚未绑定，所以暂时查不到你的 PUBG 战绩。');
+  const messages = [user(selfRequest), selfLookup, unboundResult(), assistant(draft)];
+  const revision = finalize({ runId, messages, lastAssistantMessage: draft }, { ...groupCtx, senderId: memberId });
+  assert.match(send(runId, { text: draft }), /未绑定.*请.*绑定/u);
+  assert.equal(revision, undefined);
+  assert.equal(send(runId, { text: '额外内容' }), undefined);
+});
+
+test('unbound guidance requires a unique successful self lookup for this sender, account and group', () => {
+  const ok = unboundResult();
+  const wrong = { ...selfLookup, content: [{ ...selfLookup.content[0], arguments: { reference: 'mention' } }] };
+  const pairs = [
+    [], [selfLookup], [ok], [wrong, ok], [ok, selfLookup], [selfLookup, ok, ok], [selfLookup, selfLookup, ok],
+    [selfLookup, ok, user(selfRequest)], [selfLookup, { ...ok, toolCallId: 'other' }], [selfLookup, { ...ok, isError: true }],
+    [selfLookup, { ...ok, content: 'invalid' }], [selfLookup, { ...ok, details: { status: 'resolved' } }],
+    [selfLookup, unboundResult({ reason: 'trusted_sender_metadata_unavailable' })],
+    [selfLookup, unboundResult({ status: 'ambiguous' })],
+    [selfLookup, unboundResult({ person: { personId: 'other' } })],
+    ...[{ channel: 'telegram' }, { accountId: 'primary' }, { conversationId: '789@g.us' }, { platformUserId: 'other' }]
+      .map(fields => [selfLookup, unboundResult({ unboundIdentity: { ...unboundIdentity, ...fields } })]),
+  ];
+  for (const [index, pair] of pairs.entries()) {
+    const runId = 'reject-lookup-' + index;
+    nativeReport(runId, selfRequest, { selfMention: true, senderJid: memberId }, {}, memberId);
+    const { finalize, send } = deliveryHooks();
+    const messages = [user(selfRequest), ...pair];
+    assert.equal(finalize({ runId, messages, lastAssistantMessage: draft }, { ...groupCtx, senderId: memberId })?.reason, 'pubg_missing_data');
+    assert.equal(send(runId, { text: draft }), SAFE_REPLY);
+  }
+});
+
+test('a self lookup cannot establish a binding failure for another request or a forwarded message', () => {
+  for (const [index, body] of ['昨日战绩', '昨天小王的战报', '@456 我的近五场战报', '我的昨天战绩'].entries()) {
+    const turn = nativeReport('reject-scope-' + index, body, { forwarded: index === 3, senderJid: memberId }, {}, memberId);
+    assert.equal(turn.check([user(body), selfLookup, unboundResult()]), 'pubg_missing_data', body);
+  }
+  const turn = nativeReport('reject-context', '我的昨天战绩', { senderJid: memberId }, {}, memberId);
+  const messages = [user('我的昨天战绩'), selfLookup, unboundResult()];
+  for (const override of [{ senderId: 'other' }, { senderId: undefined }, { accountId: 'primary' }, { runId: 'different' }]) {
+    assert.equal(turn.check(messages, override), 'pubg_missing_data');
+  }
+  assert.equal(turn.check([user('我的今天战绩'), selfLookup, unboundResult()]), 'pubg_missing_data');
+});
+
+test('the unbound reply cannot relay a draft, attachments, identifiers or a notice to another group', () => {
+  for (const [index, overrides] of [{}, { accountId: 'other' }, { conversationId: '789@g.us' }, { channelId: 'telegram' }].entries()) {
+    const runId = 'notice-scope-' + index;
+    nativeReport(runId, selfRequest, { selfMention: true, senderJid: memberId }, {}, memberId);
+    const hooks = guardHooks();
+    const messages = [user(selfRequest), selfLookup, unboundResult()];
+    hooks.before_agent_finalize!({ runId, messages, lastAssistantMessage: draft }, { ...groupCtx, senderId: memberId });
+    assert.equal(hooks.reply_payload_sending!({ sessionKey: group, payload: { text: '其他消息' } }, { channelId: 'whatsapp' }), undefined);
+    const payload = { text: draft, mediaUrl: 'file:///unsafe', attachments: [{}], spokenText: 'untrusted' };
+    const sent = hooks.reply_payload_sending!({ runId, sessionKey: group, payload }, { channelId: 'whatsapp', ...overrides });
+    if (index) assert.deepEqual(sent.payload, { text: SAFE_REPLY });
+    else assert.deepEqual(sent.payload, { text: '你的 WhatsApp 身份还未绑定，暂时查不到个人战绩。请联系机器人主人确认身份并完成绑定。' });
+  }
+});
 
 test('bound native reports use the same whole-team scope for the tool and the current answer', () => {
   for (const [body, count] of [['@123 近5场战绩', 5], ['最近三局战报', 3], ['近 5 场的 PUBG 战绩？', 5]] as const) {
@@ -564,7 +666,7 @@ test('a verified personal card can repair a text draft but never replace a voice
     ['named-draft', '小王昨天战绩', markup],
     ['voice-draft', '全队战绩', voice],
   ] as const) {
-    const ctx = { ...groupCtx, senderId: 'member' };
+    const ctx = { ...groupCtx, senderId: '+15550100000' };
     nativeReport(runId, body);
     after({ runId, toolName: 'pubg_query_stats', result: { status: 'ok', displayText: report } }, ctx);
     const messages = [user(body), call('pubg_query_stats', raw === voice ? { team: true } : personal), statsResult];
@@ -658,4 +760,58 @@ test('two unsupported results with a reused run id each get exactly one warning 
     assert.equal(send({ payload: { text: draft } }, ctx)?.payload.text, SAFE_REPLY);
     assert.equal(send({ payload: { text: draft } }, ctx)?.cancel, true);
   }
+});
+
+test('a weekly PUBG appointment is a schedule only when both the question and the whole text draft agree', (t) => {
+  const registry = globalThis as Record<string, unknown>;
+  const key = '__amadeusDeliveryBoundaryV2_20260930';
+  const old = registry[key];
+  t.after(() => { if (old === undefined) delete registry[key]; else registry[key] = old; });
+  const { finalize, send } = deliveryHooks();
+  const request = '@123456 请把「我们群每周五20:30打吃鸡」原样作为本群每周开黑约定再记一次。如果重复了直接告诉我。';
+  const answer = '已经有这条约定了，本群每周五 20:30 玩 PUBG，不用再记。';
+  const question = '周五几点打吃鸡？';
+  const schedule = '本群约定每周五 20:30 打吃鸡。';
+  const search = [call('memory_search', { query: '开黑' }), { role: 'toolResult', toolName: 'memory_search',
+    content: JSON.stringify({ results: [{ source: 'memory', snippet: '- (2026-10-01) 本群每周五 20:30 玩PUBG' }] }) }];
+  const examples: [string, string, boolean][] = [
+    [request, answer, true], [question, schedule, true], [question, answer, false],
+    [request, '重复了。群里已经记了「本群每周五 20:30 玩PUBG」，这次没再写入。', true],
+    [question, '本群曾约定每周五 20:30（上海时间）玩 PUBG。', true],
+    [question + '昨天战绩呢？', schedule, false], ['他说「周五几点打吃鸡？」', schedule, false],
+    [question, '本群每周五 20:30 吃鸡。', false], [question, schedule + '昨晚吃鸡了。', false],
+    [question, '本群周五 20:30 打吃鸡了。', false], [question, '本群每周五 20:30 玩 PUBG 了。', false],
+    [question, schedule + '上次赢了。', false], [question, schedule + '3 杀。', false],
+    [question, schedule + '他绑定了某账号。', false], [request, answer.replace('20:30', '21:30'), false],
+  ];
+  for (const [i, [body, text, allowed]] of examples.entries()) {
+    const runId = 'weekly-' + i;
+    const raw = wire(text);
+    registry[key] = { projectTextDraft: (value: string) => value === raw ? text : undefined };
+    const messages = [user(body), ...search];
+    const action = finalize({ runId, messages, lastAssistantMessage: raw }, groupCtx);
+    assert.equal(send(runId, { text: raw }), allowed ? raw : SAFE_REPLY, text);
+    assert.equal(action?.reason, allowed ? undefined : 'pubg_missing_data');
+    assert.equal(send(runId, { text: draft }), undefined);
+  }
+  for (const [index, result] of [
+    { results: [] }, { results: [{ source: 'memory', snippet: '本群每周五 21:30 玩 PUBG' }] },
+    { results: [{ source: 'memory', snippet: '本群每周四 20:30 玩 PUBG' }] },
+    { results: [{ source: 'memory', snippet: '本群每周五 20:30 玩 CS2' }] },
+    { error: 'offline', results: [{ source: 'memory', snippet: '本群每周五 20:30 玩 PUBG' }] },
+  ].entries()) {
+    const raw = wire(answer);
+    const runId = 'weekly-other-' + index;
+    registry[key] = { projectTextDraft: () => answer };
+    const messages = [user(request), search[0], { ...search[1], content: JSON.stringify(result) }];
+    finalize({ runId, messages, lastAssistantMessage: raw }, groupCtx);
+    assert.equal(send(runId, { text: raw }), SAFE_REPLY);
+  }
+  const raw = wire(schedule);
+  registry[key] = { projectTextDraft: (value: string) => value === raw ? schedule : undefined };
+  finalize({ runId: 'no-schedule-proof', messages: [user(question)], lastAssistantMessage: raw }, groupCtx);
+  assert.equal(send('no-schedule-proof', { text: raw }), SAFE_REPLY);
+  const runId = 'weekly-changed';
+  finalize({ runId, messages: [user(question), ...search], lastAssistantMessage: raw }, groupCtx);
+  assert.equal(send(runId, { text: draft }), SAFE_REPLY);
 });

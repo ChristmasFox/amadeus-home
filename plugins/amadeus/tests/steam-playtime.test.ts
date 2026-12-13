@@ -485,3 +485,37 @@ test('an outage or a restart that closes a session is not announced as the playe
   assert.ok(restarted);
   assert.equal(env.announcements.filter(({ kind }) => kind === 'stopped_playing').length, 0);
 });
+
+test('repeated alias references and game aliases select one sampled member or their live accounts', async () => {
+  const { deps, store } = toolEnv(D9 + 3 * HOUR);
+  const caller: SteamCaller = { isOwner: false, groupId: GROUP, mentions: [], personForAlias: alias => alias === '小王' ? 'p1' : undefined };
+  const person = { reference: 'alias', alias: '小王' } as const;
+  const params = { person, people: [person, person], game: 'CS2' };
+  setTrackingSince(store, D9);
+  play(store, ID1, { appId: '730', name: 'Counter-Strike 2' }, D9 + HOUR, 12);
+  const today = await steamGetPlaytime(deps, caller, {
+    ...params, period: 'today', date: '2026-11-09', start: '2026-11-09', end: '2026-11-09',
+  }) as Record<string, unknown>;
+  assert.deepEqual([today.period, today.totalMinutes], ['range', 12]);
+  deps.client.ownedGames = async id => id === ID1
+    ? { known: true, value: [{ appId: 730, name: 'Counter-Strike 2', totalMinutes: 150 }] }
+    : { known: false, reason: 'profile_private' };
+  const answer = await steamGetPlaytime(deps, caller, { ...params, period: 'lifetime' }) as { accounts: { result: unknown }[] };
+  assert.deepEqual(answer.accounts.map(account => account.result), [
+    { status: 'ok', found: true, game: [{ appId: 730, name: 'CS2', totalHours: 2.5 }] },
+    { status: 'ok', games: { known: false, reason: 'profile_private' } },
+  ]);
+});
+
+test('a group alias must still resolve to the same member after a lifetime lookup', async () => {
+  const { deps } = toolEnv(D9);
+  let approved = true;
+  const caller: SteamCaller = { isOwner: false, groupId: GROUP, mentions: [], personForAlias: () => approved ? 'p1' : undefined };
+  deps.client.ownedGames = async () => {
+    approved = false;
+    return { known: true, value: [{ appId: 730, name: 'Counter-Strike 2', totalMinutes: 150 }] };
+  };
+  const person = { reference: 'alias', alias: '小王' } as const;
+  const answer = await steamGetPlaytime(deps, caller, { person, people: [person, person], period: 'lifetime', game: 'CS2' });
+  assert.deepEqual(answer, { status: 'refused', reason: 'access_changed' });
+});

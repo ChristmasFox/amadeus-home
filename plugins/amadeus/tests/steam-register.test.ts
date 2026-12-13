@@ -258,12 +258,12 @@ test('group Steam schemas keep identity, playtime and friend filters distinct', 
   assert.equal(accepts('steam_friends_status', { filter: 'today' }), false);
 });
 
-test('only main WhatsApp groups get direct Steam profile and friends tools alongside playtime', (t) => {
+test('only main WhatsApp groups get direct Steam profile, friends and game info tools alongside playtime', (t) => {
   const { tools } = setup(t);
   const direct = (context: OpenClawPluginToolContext) => [...tools.values()]
     .map((factory) => factory(context)).filter((tool) => tool.catalogMode === 'direct-only').map((tool) => tool.name).sort();
   const sessionKey = `agent:main:whatsapp:group:${group}`;
-  const common = ['steam_friends_status', 'steam_get_playtime', 'steam_get_profile'];
+  const common = ['steam_friends_status', 'steam_game_info', 'steam_get_playtime', 'steam_get_profile'];
   assert.deepEqual(direct({ sessionKey, messageChannel: 'whatsapp' }), common);
   assert.deepEqual(direct({ sessionKey: 'agent:main:whatsapp:group:123-456@g.us' }), common);
   assert.deepEqual(direct({ sessionKey: 'agent:main:whatsapp:group:123-456@g.us:thread:whatsapp-account-secondary' }), common);
@@ -274,6 +274,34 @@ test('only main WhatsApp groups get direct Steam profile and friends tools along
     { sessionKey, messageChannel: 'telegram' }, { sessionKey, agentId: 'other' },
     { sessionKey: 'agent:main:whatsapp:group:123--456@g.us' }, { sessionKey: 'agent:main:whatsapp:group:123-456-789@g.us' },
   ]) assert.deepEqual(direct(context), ['steam_get_playtime'], JSON.stringify(context));
+});
+
+test('count-only friend queries reuse the same visible friends without returning names, cards or IDs', async t => {
+  const { run, client, store } = setup(t);
+  let reads = 0;
+  client.friendList = async () => { reads++; return { known: true, value: ['2', '3', '4', '5'] }; };
+  client.playerSummaries = async ids => ids.includes(steamId)
+    ? new Map([[steamId, { steamId, name: 'One', personaState: 1, profilePublic: true }]])
+    : new Map([
+    ['2', { steamId: '2', name: 'Two', personaState: 1, profilePublic: true }],
+    ['3', { steamId: '3', name: 'Three', personaState: 1, profilePublic: true, gameId: '730' }],
+    ['4', { steamId: '4', name: 'Hidden', personaState: 1, profilePublic: false }],
+    ['5', { steamId: '5', name: 'Offline', personaState: 0, profilePublic: true }],
+  ]);
+  const query = (filter: string) => run('steam_friends_status', { filter, countOnly: true, limit: 1 });
+  const counts = { status: 'ok', truncated: false, accountsChecked: 1, accountsWithPrivateFriendList: 0 };
+  assert.deepEqual(await query('online'), { ...counts, matched: 2 });
+  assert.deepEqual(await query('playing'), { ...counts, matched: 1 });
+  const byName = (name: string) => run('steam_friends_status', { name, filter: 'online', countOnly: true });
+  assert.deepEqual(await byName(''), { ...counts, matched: 2 });
+  assert.deepEqual(await byName('Absent'), { ...counts, matched: 0 });
+  assert.deepEqual(await byName('Offline'), { ...counts, matched: 0 });
+  for (const ignored of ['x', 'One']) assert.equal((await byName(ignored)).status, 'invalid_request');
+  const regular = await run('steam_friends_status', { filter: 'online' });
+  assert.match(String(regular.displayText), /Three/u);
+  assert.equal(reads, 1);
+  store.setBroadcast(steamId, false);
+  assert.equal((await run('steam_friends_status', { ...mention, countOnly: true }, member)).status, 'refused');
 });
 
 test('direct Steam tools respect sharing and distinguish private profiles from offline users', async (t) => {
@@ -578,3 +606,53 @@ for (const duringRead of [false, true]) {
     assert.equal((await friends('online')).matched, 1);
   });
 }
+
+test('strict playtime calls can select lifetime without fabricating a date or extra people', async (t) => {
+  const { tools, run, client } = setup(t);
+  const tool = tools.get('steam_get_playtime')!({ sessionKey: `agent:main:whatsapp:group:${group}` });
+  const params = { person: self, people: [], game: 'CS2', period: 'lifetime', date: '', start: '', end: '' };
+  assert.equal(Value.Check(tool.parameters, params), true);
+  assert.equal(Value.Check(tool.parameters, { ...params, game: '', period: 'today' }), true);
+  assert.equal(Value.Check(tool.parameters, { ...params, date: 'not-a-date' }), false);
+  assert.match(tool.description, /period=lifetime/u);
+  client.ownedGames = async () => ({ known: true, value: [
+    { appId: 99, name: 'CS2 Guide', totalMinutes: 20 },
+    { appId: 730, name: 'Counter-Strike 2', totalMinutes: 150 },
+  ] });
+  for (const game of ['CS2', 'cs2', '730', 'counter-strike']) {
+    const answer = await run('steam_get_playtime', { ...params, game });
+    assert.deepEqual(answer.game, [{ appId: 730, name: 'CS2', totalHours: 2.5 }]);
+  }
+});
+
+test('playtime preserves date precedence and rejects invalid input before any lifetime read', async (t) => {
+  const { run, client } = setup(t);
+  client.ownedGames = async () => assert.fail('unexpected lifetime lookup');
+  const ask = (params: object) => run('steam_get_playtime', params);
+  const single = { person: self, people: [], game: '', period: 'lifetime', start: '', end: '', date: '' };
+  assert.equal((await ask({ ...single, period: 'today' })).period, 'today');
+  assert.equal((await ask({ ...single, period: 'date' })).status, 'invalid_date');
+  const range = { start: '2026-11-09', end: '2026-11-10' };
+  for (const dates of [range, { date: range.start }, { date: '2026-02-30' }, { start: range.start }]) {
+    const conflict = await ask({ ...single, ...dates });
+    assert.equal(conflict.status, 'invalid_request');
+    assert.match(String(conflict.note), /date.*start.*end.*空串/u);
+  }
+  assert.equal((await ask({ ...single, period: 'today', ...range })).period, 'range');
+  assert.equal((await ask({ person: self, date: '2026-11-09' })).period, 'date');
+  assert.equal((await ask({ person: self, date: '' })).status, 'invalid_date');
+  assert.equal((await ask({ person: self, start: '', end: '' })).status, 'invalid_range');
+  assert.equal((await ask({ ...single, people: [self, mention.person] })).status, 'invalid_request');
+  assert.equal((await ask({ ...single, people: [mention.person, mention.person] })).status, 'invalid_request');
+  assert.equal((await ask({ period: 'lifetime', people: [] })).status, 'invalid_request');
+});
+
+test('a single playtime target cannot contradict the requested person for any period', async t => {
+  const { run } = setup(t);
+  for (const people of [[mention.person], [mention.person, mention.person]]) {
+    for (const fields of [{ period: 'today' }, { start: '2026-11-09', end: '2026-11-10' }, { period: 'lifetime' }]) {
+      const result = await run('steam_get_playtime', { person: self, people, ...fields });
+      assert.equal(result.status, 'invalid_request');
+    }
+  }
+});

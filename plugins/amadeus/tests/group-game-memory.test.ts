@@ -160,6 +160,35 @@ test('a question is not an agreement, and an evening question never selects a mo
   assert.doesNotMatch(await ask('明晚老时间吗'), /20:00/u);
 });
 
+test('group plans use the original WhatsApp sender id, including a group LID without a phone number', async t => {
+  const { save, clock, turn, reads } = await fixture(t);
+  await save(original);
+  clock.now = friday;
+  const lid = '999000000000001@lid';
+  async function recall(sender: string, senderJid: string | undefined, phone?: string, atPrompt = sender) {
+    const current = turn('@999000000000005 周五老时间吗？', true);
+    const transport = { ...current.transport, senderE164: phone, senderJid };
+    await current.stage({ senderId: sender, amadeusHabitatNative: { ...current.native, transport } }, { senderId: sender });
+    return current.build({ senderId: atPrompt });
+  }
+  assert.match(await recall(lid, lid), /20:00/u);
+  assert.match(await recall(lid, lid, senderId), /20:00/u);
+  const jid = '15550100001@s.whatsapp.net';
+  assert.match(await recall(jid, jid, senderId), /20:00/u);
+  assert.equal(reads.length, 3);
+  reads.length = 0;
+  for (const bad of [undefined, jid, '999000000000002@lid', '123456789@g.us']) {
+    assert.doesNotMatch(await recall(lid, bad, senderId), /20:00/u);
+  }
+  for (const bad of ['123456789@g.us', '123456:1@lid', '1@lid', '000000@lid', '123456@lid.example', '123456789012345678901@lid']) {
+    assert.doesNotMatch(await recall(bad, bad), /20:00/u);
+  }
+  assert.doesNotMatch(await recall(senderId, lid, senderId), /20:00/u);
+  assert.doesNotMatch(await recall(lid, undefined, lid), /20:00/u);
+  assert.doesNotMatch(await recall(lid, lid, senderId, jid), /20:00/u);
+  assert.equal(reads.length, 0);
+});
+
 test('native group identity is required for either SDK conversation id', async t => {
   for (const jid of ['123456789@g.us', '123-456@g.us', '123-456-789@g.us', 'abc@g.us']) {
     const { save, clock, turn, reads } = await fixture(t, group.replace('123456789@g.us', jid));
