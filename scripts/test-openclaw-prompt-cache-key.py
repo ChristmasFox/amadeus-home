@@ -3,6 +3,8 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import openclaw_prepare as prepare
 
@@ -159,5 +161,79 @@ for current in (
 ):
     check_history(current, {**whatsapp, **current})
 
+
+deploy = (ROOT / "scripts/deploy-openclaw.sh").read_text()
+marker = '"$ROOT_DIR/scripts/openclaw_prepare.py" "$OPENCLAW_DATA_DIR/config/openclaw.json" <<\'PY\'\n'
+migration = deploy.split(marker, 1)[1].split("\nPY\n", 1)[0]
+old = deepcopy(config)
+del prepare.amadeus_config(old)["ownerMemoryMode"]
+wa = old["channels"]["whatsapp"]
+del wa["accounts"][primary]["dmHistoryLimit"]
+wa["accounts"][primary].update(legacy)
+wa["accounts"]["companion"] = {"dmHistoryLimit": 12}
+old.setdefault("commands", {})["ownerAllowFrom"] = ["whatsapp:+15555550123"]
+with TemporaryDirectory() as temp:
+    path = Path(temp) / "config/openclaw.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(old))
+    with patch("sys.argv", ["-", prepare.__file__, str(path)]), patch("os.chown"):
+        exec(migration, {})
+        once = path.read_bytes()
+        migrated = json.loads(once)
+        assert prepare.amadeus_config(migrated).get("ownerMemoryMode") == "auto", "candidate skipped owner memory defaults"
+        assert migrated["channels"]["whatsapp"]["accounts"][primary].get("dmHistoryLimit") == 32, "candidate skipped DM history defaults"
+        exec(migration, {})
+        assert path.read_bytes() == once
+
+
+def check_scoped(current, template=config, *, memory=False, history=False):
+    expected = deepcopy(current)
+    if memory:
+        prepare.amadeus_config(expected)["ownerMemoryMode"] = "auto"
+    if history:
+        expected["channels"]["whatsapp"]["accounts"][primary]["dmHistoryLimit"] = 32
+    for _ in range(2):
+        prepare.ensure_whatsapp_chat_defaults(current, template)
+        assert current == expected
+
+
+check_scoped(deepcopy(old), memory=True, history=True)
+for mode, limit in (("off", 0), ("recall", 64)):
+    fixture = deepcopy(old)
+    prepare.amadeus_config(fixture)["ownerMemoryMode"] = mode
+    check_scoped(fixture, history=True)
+    for scope in ("account", "channel"):
+        fixture = deepcopy(old)
+        channel = fixture["channels"]["whatsapp"]
+        (channel if scope == "channel" else channel["accounts"][primary])["dmHistoryLimit"] = limit
+        check_scoped(fixture, memory=True)
+for key in ("ownerTargetFile", "ownerWhatsappAccountId"):
+    for value in (None, "custom"):
+        fixture = deepcopy(old)
+        del prepare.amadeus_config(fixture)[key]
+        if value:
+            prepare.amadeus_config(fixture)[key] = value
+        check_scoped(fixture, history=True)
+for default in (None, "companion"):
+    fixture = deepcopy(old)
+    fixture["channels"]["whatsapp"]["defaultAccount"] = default
+    check_scoped(fixture)
+fixture = deepcopy(old)
+del fixture["channels"]["whatsapp"]["accounts"][primary]
+check_scoped(fixture)
+check_scoped(deepcopy(old), old)
+for mode in ("off", "recall"):
+    template = deepcopy(config)
+    prepare.amadeus_config(template)["ownerMemoryMode"] = mode
+    check_scoped(deepcopy(old), template, history=True)
+for invalid_template in (False, True):
+    current, template = deepcopy(old), deepcopy(config)
+    prepare.amadeus_config(template if invalid_template else current)["ownerMemoryMode"] = "invalid"
+    try:
+        prepare.ensure_whatsapp_chat_defaults(current, template)
+    except SystemExit as exc:
+        assert "ownerMemoryMode" in str(exc)
+    else:
+        raise AssertionError("invalid memory mode must abort migration")
 
 print("OPENCLAW_PROMPT_CACHE_KEY=passed")
