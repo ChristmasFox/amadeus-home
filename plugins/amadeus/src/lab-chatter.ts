@@ -267,10 +267,9 @@ export function resolveChatterMentions(input: {
   personas?: readonly LabPersona[];
   companionE164s: Readonly<Record<string, string | undefined>>;
   members: readonly GroupMemberMention[];
-}): { message: string; wokeCompanion: boolean; mentionedJids: string[] } {
+}): { message: string; wokeCompanion: boolean } {
   let out = input.text;
   let wokeCompanion = false;
-  const mentionedJids = new Set<string>();
   const personas = input.personas?.length ? input.personas : LAB_SPEAKERS;
   for (const persona of personas) {
     const tagWord = persona.mentionTag.replace(/^@/u, '');
@@ -281,20 +280,12 @@ export function resolveChatterMentions(input: {
     const e164 = persona.accountId !== input.speakerAccountId ? input.companionE164s[persona.accountId] : undefined;
     if (e164 && /^\+[1-9]\d{6,14}$/u.test(e164)) {
       out = out.replace(marker, `@${e164}`);
-      mentionedJids.add(`${e164.replace(/\D/gu, '')}@s.whatsapp.net`);
       wokeCompanion = true;
     } else {
       out = out.replace(marker, tagWord);
     }
   }
-  const beforeMembers = out;
-  out = resolveGroupMemberMentions(out, input.members);
-  if (out !== beforeMembers) {
-    for (const m of out.matchAll(/@\+(\d{7,15})\b/gu)) {
-      if (m[1]) mentionedJids.add(`${m[1]}@s.whatsapp.net`);
-    }
-  }
-  return { message: out, wokeCompanion, mentionedJids: [...mentionedJids] };
+  return { message: resolveGroupMemberMentions(out, input.members), wokeCompanion };
 }
 
 export interface LabChatterStateData {
@@ -361,7 +352,7 @@ export interface LabChatterDeps {
   complete: Completer;
   generateImage?: ImageGenerator;
   directSenderFor?: (accountId: string) => WhatsAppDirectSender | undefined;
-  send: (input: { groupId: string; speaker: LabPersona; message: string; idempotencyKey: string; image?: Buffer; mentionedJids?: string[] }) => Promise<void>;
+  send: (input: { groupId: string; speaker: LabPersona; message: string; idempotencyKey: string; image?: Buffer; nameCaption?: string }) => Promise<void>;
   markCompanionChain?: (groupId: string, depth: number) => void;
   log?: (message: string) => void;
 }
@@ -520,7 +511,7 @@ export class LabChatterController {
     }
     const companionE164s = await this.deps.companionE164s();
     const members = this.deps.groupMembers(groupId);
-    const { message, wokeCompanion, mentionedJids } = resolveChatterMentions({
+    const { message, wokeCompanion } = resolveChatterMentions({
       text,
       speakerAccountId: speaker.accountId,
       personas: enabled,
@@ -531,7 +522,8 @@ export class LabChatterController {
       this.deps.markCompanionChain?.(groupId, 1);
     }
     const idempotencyKey = `lab-chatter:${groupId}:${clock.dateKey}:${this.sentCountToday + 1}:${speaker.id}`;
-    await this.deps.send({ groupId, speaker, message, idempotencyKey, ...(imageBuf ? { image: imageBuf } : {}), mentionedJids });
+    // Keep the original names for photos when WhatsApp cannot map the phone tokens to group LIDs.
+    await this.deps.send({ groupId, speaker, message, idempotencyKey, ...(imageBuf ? { image: imageBuf, nameCaption: text } : {}) });
     this.sentCountToday += 1;
     this.lastSpeakerId = speaker.id;
     this.lastSceneId = scene.id;
@@ -601,11 +593,11 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     complete: nineRouterCompleter(api.config, fetch, { temperature: 0.9, maxTokens: 1200 }),
     generateImage: nineRouterImageGenerator(api.config, fetch),
     directSenderFor: (accountId) => getWhatsAppDirectSender(accountId),
-    send: async ({ groupId, speaker, message, idempotencyKey, image, mentionedJids }) => {
+    send: async ({ groupId, speaker, message, idempotencyKey, image, nameCaption }) => {
       if (image) {
         const direct = getWhatsAppDirectSender(speaker.accountId);
         if (direct) {
-          await direct.sendGroupImage(groupId, image, message, mentionedJids);
+          await direct.sendGroupImage(groupId, image, message, nameCaption);
           return;
         }
       }

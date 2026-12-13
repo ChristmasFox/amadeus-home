@@ -187,7 +187,7 @@ test('LabStatusController posts image Status to verified main-group audience and
 
 test('LabChatterController attaches generated photo when photoProbability triggers', async () => {
   let nowMs = Date.parse('2026-12-07T06:00:00Z');
-  const sent: Array<{ message: string; hasImage: boolean; mentions: string[] }> = [];
+  const sent: Array<{ message: string; hasImage: boolean; nameCaption: string | undefined }> = [];
   const personas = discoverLabPersonas({
     channels: { whatsapp: { defaultAccount: 'secondary', accounts: { secondary: { enabled: true }, mayuri: { enabled: true } } } },
     bindings: [{ agentId: 'mayuri', match: { channel: 'whatsapp', accountId: 'mayuri' } }],
@@ -211,8 +211,8 @@ test('LabChatterController attaches generated photo when photoProbability trigge
       sendStatus: async () => undefined,
       sendGroupImage: async () => ({ key: { id: 'GIMG1' } }),
     }),
-    send: async ({ message, image, mentionedJids }) => {
-      sent.push({ message, hasImage: Boolean(image), mentions: mentionedJids ?? [] });
+    send: async ({ message, image, nameCaption }) => {
+      sent.push({ message, hasImage: Boolean(image), nameCaption });
     },
   });
 
@@ -224,5 +224,5 @@ test('LabChatterController attaches generated photo when photoProbability trigge
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.hasImage, true);
   assert.match(sent[0]!.message, /@\+8613800138000/u);
-  assert.deepEqual(sent[0]!.mentions, ['8613800138000@s.whatsapp.net']);
+  assert.equal(sent[0]!.nameCaption, '嘟嘟噜♪ 真由理刚缝好的新裙子，@Arthur 觉得好看吗～');
 });

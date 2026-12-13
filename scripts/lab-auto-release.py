@@ -607,7 +607,8 @@ def run_preflight(tree: Path, *, managed: bool = False) -> str | None:
         checks.append(["bash", "scripts/sync-main-deps.sh"])
     checks.append(["bash", "-n", "scripts/deploy-openclaw.sh"])
     for patch in ("memory-corpus", "memory-core", "memory-provenance", "heartbeat-silence",
-                  "session-history-projection", "whatsapp-voice-lifecycle", "whatsapp-account-session"):
+                  "session-history-projection", "whatsapp-voice-lifecycle", "whatsapp-account-session",
+                  "whatsapp-status"):
         checks.append(["node", f"scripts/test-patch-openclaw-{patch}.mjs"])
     for test in ("memory-policy", "prompt-cache-key"):
         checks.append([sys.executable, "-B", f"scripts/test-openclaw-{test}.py"])
