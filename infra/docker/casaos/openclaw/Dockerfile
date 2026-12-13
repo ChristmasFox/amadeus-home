@@ -117,7 +117,7 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
     && node /tmp/patch-openclaw-session-history-projection.mjs --core-root /app/dist --apply \
     && node /tmp/patch-openclaw-whatsapp-account-session.mjs --core-root /app/dist --apply \
     && node --check /app/dist/memory-tool-contract-Bockpo-h.mjs \
-    && grep -q 'amadeus-memory-corpus-memory-only-v1' /app/dist/memory-tool-contract-Bockpo-h.mjs \
+    && grep -q 'amadeus-memory-corpus-memory-only-v2' /app/dist/memory-tool-contract-Bockpo-h.mjs \
     && node --check /app/dist/memory-artifact-provenance-DfnnFfMY.mjs \
     && node --check /app/dist/session-key-PQkfotIJ.mjs \
     && node --check /app/dist/plugin-sdk/memory-core-host-runtime-core.js \
