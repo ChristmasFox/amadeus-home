@@ -1,7 +1,7 @@
 # Lab / Gate release engineering
 
-This runbook describes source and runtime release controls. Lab publication is
-the automatic one-stage main-merge path below. Gate M2 remains paused, and this
+A change to Lab on `main` triggers an automatic candidate deployment.
+Formal Lab releases need separate approval. Gate M2 remains paused, and this
 runbook does not authorize Gate-Staging/Prod promotion.
 
 ## Product identities
@@ -11,9 +11,8 @@ runbook does not authorize Gate-Staging/Prod promotion.
 | Lab | Root `VERSION` | Root `RELEASE_NOTES.md` | `lab/vX.Y.Z` | External Lab maintenance profile |
 | Gate | `apps/pubg-saas/package.json.version` | `apps/pubg-saas/RELEASE_NOTES.md` | `gate/vX.Y.Z` | Separate environment; M2 remains paused |
 
-Root `package.json.version` is Monorepo metadata. Lab feature PRs do not carry a
-separate version-only PR: after a green main merge, the M204 deploy timer adds
-the next patch version and one release note as a bot commit. Gate versions
+Root `package.json.version` is monorepo metadata. A Lab candidate retains
+the current `VERSION` and identifies its source by commit SHA. Gate versions
 remain independent. The recorded image digest is the artifact identity; the
 Docker tag is a locator.
 
@@ -32,43 +31,47 @@ checks.
 
 ## Lab command flow
 
-The normal Lab release is one automatic operation after a PR is merged to
-`main` and the `lab-regression` check passes. A short M204 launchd timer reads
-GitHub's check status; it does not expose the private Lab host to GitHub Actions
-and does not run on Gate.
+The M204 launchd timer checks `origin/main` every two minutes. Lab changes
+become eligible after a 60-second debounce. The runner checks out the source
+revision in its managed worktree. GitHub CI runs independently.
+
+Before pushing, run the same fast checks locally with dependencies installed.
 
 ```sh
-scripts/release-lab.sh --help
-scripts/release-lab.sh plan
-scripts/release-lab.sh verify
-scripts/release-lab.sh status --live
-scripts/release-lab.sh rollback-plan
+python3 scripts/lab-auto-release.py preflight
 python3 scripts/lab-auto-release.py status
 ```
 
-The read-only `release-lab.sh` commands remain useful for planning, local
-verification and runtime inspection. Manual Lab `candidate` and `release`
-promotion commands have been retired. The M204 timer increments the root
-`VERSION` patch, writes the matching single-release note, commits both files to
-`main` without a separate version PR, waits for that commit's CI, and then:
+`preflight` runs offline in the current checkout. It checks the deployment
+script syntax, pinned runtime patches, memory policy and a temporary upgrade
+of the WhatsApp configuration. It stops at the first failure and prints the
+script name and elapsed time. It leaves the release state and services alone.
 
-1. Creates and verifies a protected external Lab checkpoint.
-2. Builds an immutable OpenClaw image from the versioned main commit.
-3. Switches only the OpenClaw Compose image.
-4. Requires OpenClaw container health, WhatsApp linked/running/connected, and
-   a real native PUBG stats query.
-5. On any failed post-switch check, restores the prior Compose image/config and
-   verifies the prior container health and health endpoint. Persistent user
-   data is preserved.
-6. On success, records the released runtime manifest, pushes `lab/vX.Y.Z`, and
-   creates the GitHub Release from `RELEASE_NOTES.md`.
+For an automatic candidate, the runner syncs the managed checkout's
+dependencies first. A failed preflight leaves the current image running and
+preserves the deployment retry budget. The owner gets one alert per failed
+check and revision. Look for `PENDING_PREFLIGHT_FAILURE` in `status`.
+The timer rechecks the pending candidate on the next cycle. A newer main
+revision can supersede it.
 
-The timer stores only its small control state under
-`~/.local/state/amadeus/lab-auto-release` (mode `0700`); deployment logs and
-release manifests stay outside Git with mode `0600`. It retries a rolled-back
-deployment after a short cooldown. Remove the scheduled job with
-`python3 scripts/lab-auto-release.py uninstall`; protected backups and release
-records remain available for recovery.
+After preflight the automatic candidate still runs the full Lab checks.
+The runner creates a protected checkpoint, builds and verifies the immutable
+image, then switches the OpenClaw service. It checks container health and
+WhatsApp connectivity and runs a real chat smoke without delivery. Affected
+changes also trigger the PUBG and voice checks. A post-switch failure
+restores the prior image and configuration while preserving user data.
+
+The runner records successful candidates in `LAST_CANDIDATE_SHA`. A change
+outside the Lab runtime can advance `LAST_PROCESSED_MAIN_SHA` on its own.
+Only an approved formal release bumps `VERSION`, updates release notes and
+publishes a tag and GitHub release.
+
+Control state and logs are under `~/.local/state/amadeus/lab-auto-release`.
+The directory is private to the owner. Deployment logs and manifests stay
+outside Git with mode `0600`. The read-only `scripts/release-lab.sh` commands
+`plan`, `verify`, `status --live` and `rollback-plan` provide more detail.
+To remove the timer, use `python3 scripts/lab-auto-release.py uninstall`.
+Protected backups and release records remain available for recovery.
 
 ## Gate candidate and promotion flow
 

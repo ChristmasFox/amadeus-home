@@ -12,6 +12,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -309,7 +310,6 @@ def summarize_commit_zh(subject: str, body: str, *, run=subprocess.run) -> str |
 
 def budgeted(summarize, budget_seconds: float = SUMMARY_BUDGET_SECONDS, clock=None):
     """Stop calling the model once the per-release budget is spent."""
-    import time
     clock = clock or time.monotonic
     deadline = clock() + budget_seconds
     def call(subject: str, body: str) -> str | None:
@@ -600,23 +600,67 @@ def live_release_sha(root: Path, release_sha: str) -> str | None:
     return max(live, key=lambda sha: int(git(root, "show", "-s", "--format=%ct", sha) or 0))
 
 
-def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, attempt: int, final: bool = False) -> None:
+def run_preflight(tree: Path, *, managed: bool = False) -> str | None:
+    """Return the first failing script. Only the managed checkout may install dependencies."""
+    checks = []
+    if managed:
+        checks.append(["bash", "scripts/sync-main-deps.sh"])
+    checks.append(["bash", "-n", "scripts/deploy-openclaw.sh"])
+    for patch in ("memory-corpus", "memory-core", "memory-provenance", "heartbeat-silence",
+                  "session-history-projection", "whatsapp-voice-lifecycle", "whatsapp-account-session"):
+        checks.append(["node", f"scripts/test-patch-openclaw-{patch}.mjs"])
+    for test in ("memory-policy", "prompt-cache-key"):
+        checks.append([sys.executable, "-B", f"scripts/test-openclaw-{test}.py"])
+
+    start = time.monotonic()
+    for args in checks:
+        name = Path(args[-1]).name
+        started = time.monotonic()
+        try:
+            result = subprocess.run(args, cwd=tree, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL if managed else None,
+                                    timeout=1800 if name == "sync-main-deps.sh" else 30)
+            status = "passed" if result.returncode == 0 else f"failed rc={result.returncode}"
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+        except OSError:
+            status = f"cannot_start runtime={Path(args[0]).name}"
+        elapsed = round((time.monotonic() - started) * 1000)
+        print(f"LAB_PREFLIGHT={status} check={name} elapsed_ms={elapsed}", flush=True)
+        if status != "passed":
+            if not managed and args[0] == "node" and not (tree / "node_modules/.pnpm").is_dir():
+                print("Check Node.js and local OpenClaw dependencies (pnpm install --frozen-lockfile).")
+            return name
+    print(f"LAB_PREFLIGHT_TOTAL=passed checks={len(checks)} elapsed_ms={round((time.monotonic() - start) * 1000)}")
+    return None
+
+
+def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, attempt: int = 0,
+                                final: bool = False, preflight: str | None = None) -> None:
     """Best-effort WhatsApp owner alert when auto-release fails or abandons a deployment."""
     notify_script = root / "scripts/notify-owner.sh"
     if not notify_script.is_file():
         return
     short_sha = release_sha[:12]
-    log_path = STATE_ROOT / "logs" / f"deploy-{short_sha}.log"
-    reason = "unknown failure"
-    if log_path.is_file():
-        lines = [line.strip() for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
-        if lines:
-            reason = lines[-1][:240]
     env = deployment_environment(release_sha)
     machine = env.get("ORBSTACK_MACHINE", "nyannyan")
-    stage = "abandoned" if final else f"attempt-{attempt}"
     severity = "error" if final else "warning"
-    status_text = "连续失败已中止" if final else f"第 {attempt} 次尝试失败（已回滚）"
+    if preflight:
+        stage = f"preflight-{preflight}"
+        headline = f"世界线偏移 · Lab 候选预检失败 ({short_sha})"
+        summary = (f"检查 {_neutral(preflight)} 未通过（sha={short_sha}）。本轮未启动部署，将自动复检。"
+                   "在对应提交运行 python3 scripts/lab-auto-release.py preflight 可查看详情。")
+    else:
+        log_path = STATE_ROOT / "logs" / f"deploy-{short_sha}.log"
+        reason = "unknown failure"
+        if log_path.is_file():
+            lines = [line.strip() for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+            if lines:
+                reason = lines[-1][:240]
+        stage = "abandoned" if final else f"attempt-{attempt}"
+        status_text = "连续失败已中止" if final else f"第 {attempt} 次尝试失败"
+        headline = f"世界线偏移 · Lab 自动部署失败 ({short_sha})"
+        summary = f"{kind} 自动部署{status_text}（sha={short_sha}）。最后报错：{reason}。日志：{log_path}"
     res = subprocess.run(
         [
             "bash",
@@ -625,8 +669,8 @@ def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, atte
             "--outbox-dir", "/DATA/AppData/openclaw/notifications",
             "--event-key", f"lab-auto-release:failed:{kind}:{short_sha}:{stage}",
             "--source", "amadeus-release",
-            "--headline", f"世界线偏移 · Lab 自动部署失败 ({short_sha})",
-            "--summary", f"{kind} 自动部署{status_text}（sha={short_sha}）。最后报错：{reason}。日志：{log_path}",
+            "--headline", headline,
+            "--summary", summary,
             "--severity", severity,
             "--significance", "major",
             "--theme", "worldline_divergence",
@@ -875,6 +919,21 @@ def release_once(root: Path) -> None:
                     save_state(state)
                     print("LAB_AUTO_RELEASE=candidate_abandoned sha=" + release_sha[:12])
                 return
+            if kind == "candidate":
+                failure = run_preflight(checkout_for_sha(source_root, release_sha), managed=True)
+                if failure:
+                    if pending.get("preflightFailure") != failure:
+                        pending["preflightFailure"] = failure
+                        notified = pending.setdefault("preflightNotified", [])
+                        first_failure = failure not in notified
+                        if first_failure:
+                            notified.append(failure)
+                        save_state(state)
+                        if first_failure:
+                            notify_owner_deploy_failure(source_root, kind, release_sha, preflight=failure)
+                    print(f"LAB_AUTO_RELEASE=preflight_failed sha={release_sha[:12]} check={failure}")
+                    return
+                pending.pop("preflightFailure", None)
             pending["attempts"] = int(pending.get("attempts", 0)) + 1
             pending["lastAttemptAt"] = datetime.now(timezone.utc).isoformat()
             state["pending"] = pending
@@ -1092,8 +1151,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "operation",
-        choices=("once", "formal", "install", "uninstall", "status"),
-        help="once=auto candidate on main Lab changes; formal=Arthur-approved SemVer tag+deploy",
+        choices=("once", "preflight", "formal", "install", "uninstall", "status"),
+        help="preflight=offline local checks; once=auto candidate on main Lab changes; formal=Arthur-approved SemVer tag+deploy",
     )
     parser.add_argument("--baseline-sha")
     parser.add_argument("--bump", choices=("patch", "minor", "major"), default="patch",
@@ -1102,6 +1161,8 @@ def main() -> int:
                         help="Preview formal release notes without bumping, deploying or tagging")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    if args.operation == "preflight":
+        return int(run_preflight(root) is not None)
     if args.operation == "install":
         install(root, args.baseline_sha)
     elif args.operation == "uninstall":
@@ -1124,6 +1185,8 @@ def main() -> int:
                 print("PENDING_RELEASE_SHA=" + str(pending.get("releaseSha", "unknown"))[:12])
                 print("PENDING_RELEASE_VERSION=" + str(pending.get("version", "unknown")))
                 print("PENDING_DEPLOYED=" + str(bool(pending.get("deployed"))))
+                if pending.get("preflightFailure"):
+                    print("PENDING_PREFLIGHT_FAILURE=" + pending["preflightFailure"])
     elif args.operation == "formal":
         formal_release(root, bump=args.bump, dry_run=args.dry_run)
     else:

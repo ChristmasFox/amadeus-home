@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -42,6 +44,84 @@ with tempfile.TemporaryDirectory(prefix="lab-release-notification-") as temporar
             auto.notify_owner_deploy_failure(repo, "candidate", "a" * 40, attempt=3, final=final)
             command = run.call_args.args[0]
             assert command[command.index("--severity") + 1] == expected
+            assert "已回滚" not in command[command.index("--summary") + 1]
+        auto.notify_owner_deploy_failure(repo, "candidate", "a" * 40, preflight="deploy-openclaw.sh")
+        command = run.call_args.args[0]
+        summary = command[command.index("--summary") + 1]
+        assert command[command.index("--event-key") + 1].endswith(":preflight-deploy-openclaw.sh")
+        assert "未启动部署" in summary and "回滚" not in summary and "日志" not in summary
+
+
+with (
+    patch.object(auto.sys, "argv", ["lab-auto-release.py", "preflight"]),
+    patch.object(auto, "load_state", side_effect=AssertionError),
+    patch.object(subprocess, "run", side_effect=FileNotFoundError("PRIVATE_OUTPUT_FIXTURE")) as check,
+    redirect_stdout(io.StringIO()) as output,
+):
+    assert auto.main() == 1
+    assert check.call_count == 1 and check.call_args.args[0][0:2] == ["bash", "-n"]
+    assert "deploy-openclaw.sh" in output.getvalue() and "elapsed_ms=" in output.getvalue()
+    for installed in (True, False):
+        check.side_effect = [subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 1)]
+        with patch.object(Path, "is_dir", return_value=installed), redirect_stdout(io.StringIO()) as log:
+            assert auto.main() == 1
+        assert "test-patch-openclaw-memory-corpus.mjs" in log.getvalue()
+        assert ("pnpm install --frozen-lockfile" in log.getvalue()) == (not installed)
+
+with (
+    tempfile.TemporaryDirectory(prefix="lab-preflight-") as temporary,
+    patch.object(auto, "STATE_ROOT", Path(temporary)),
+    patch.dict(auto.os.environ, LAB_AUTO_RELEASE_MANAGED="1"),
+    patch.object(auto, "sync_main_tree_dependencies"),
+    patch.object(auto, "git", return_value="a" * 40),
+    patch.object(auto, "checkout_for_sha", return_value=Path(temporary)) as checkout,
+    patch.object(auto, "notify_owner_deploy_failure") as notify,
+    patch.object(auto, "deploy_pending", return_value={}) as deploy_candidate,
+    patch.object(auto, "ensure_release_manifest"),
+    patch.object(auto, "publish_release") as publish,
+    patch.object(subprocess, "run") as check,
+    redirect_stdout(io.StringIO()) as output,
+):
+    sha = "a" * 40
+    candidate = dict(kind="candidate", sourceSha=sha, releaseSha=sha, version="1", attempts=1)
+    state = dict(schema=auto.STATE_SCHEMA, lastProcessedMainSha="old", pending=candidate)
+    auto.save_state(state)
+    ok = subprocess.CompletedProcess([], 0)
+    failed = subprocess.CompletedProcess([], 1, stdout="PRIVATE_OUTPUT_FIXTURE")
+    check.side_effect = [ok, failed, ok, subprocess.TimeoutExpired("PRIVATE_OUTPUT_FIXTURE", 1)]
+    for _ in range(2):
+        auto.release_once(ROOT)
+    assert checkout.call_args.args[1] == sha
+    assert check.call_args_list[0].args[0][1] == "scripts/sync-main-deps.sh"
+    assert all(call.kwargs["cwd"] == Path(temporary) for call in check.call_args_list)
+    assert all(call.kwargs["stdout"] == call.kwargs["stderr"] == subprocess.DEVNULL
+               for call in check.call_args_list)
+    assert "LAB_PREFLIGHT=timeout" in output.getvalue()
+    stalled = auto.load_state()
+    assert stalled["lastProcessedMainSha"] == "old" and stalled["pending"]["attempts"] == 1
+    assert stalled["pending"]["preflightFailure"] == "deploy-openclaw.sh"
+    assert auto.should_supersede_candidate(stalled["pending"], "b" * 40)
+    assert notify.call_count == 1 and not deploy_candidate.called
+    with patch.object(auto.sys, "argv", ["runner", "status"]):
+        auto.main()
+    assert "PENDING_PREFLIGHT_FAILURE=deploy-openclaw.sh" in output.getvalue()
+    assert "PRIVATE_OUTPUT_FIXTURE" not in output.getvalue() + str(stalled) + str(notify.call_args)
+    check.side_effect = [failed, ok, failed]
+    auto.release_once(ROOT)
+    auto.release_once(ROOT)
+    assert notify.call_count == 2 and not deploy_candidate.called
+    check.side_effect = None
+    check.return_value = ok
+    auto.release_once(ROOT)
+    deployed = deploy_candidate.call_args.args[1]
+    assert deployed["attempts"] == 2 and "preflightFailure" not in deployed
+    assert auto.load_state()["lastCandidateSha"] == sha
+
+    check.reset_mock()
+    for overrides in (dict(deployed=True), dict(kind="formal"), dict(attempts=auto.MAX_DEPLOY_ATTEMPTS)):
+        auto.save_state(dict(state, pending=dict(candidate, **overrides)))
+        auto.release_once(ROOT)
+    assert not check.called and deploy_candidate.call_count == 2 and publish.call_count == 1
 
 with tempfile.TemporaryDirectory(prefix="lab-auto-release-git-") as temporary:
     repo = Path(temporary)
