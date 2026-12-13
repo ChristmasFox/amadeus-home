@@ -975,3 +975,90 @@ test('a blocked PUBG draft cannot attach the tool link, even if the refusal has 
   finalize({ runId, messages: reportMessages, lastAssistantMessage: report }, groupCtx);
   assert.deepEqual(decisions, [[runId, true], [runId, true], [runId, false]]);
 });
+
+const filledDamageArgs = {
+  actorPlayer: 'all', victimPlayer: 'all', source: 'GUN', meleeKind: 'OTHER',
+  selector: { type: 'relative_period', value: 'today' }, refresh: false,
+};
+
+test('the current native all-team damage question overrides every invented direction and action filter', () => {
+  for (const [i, [question, period]] of [
+    ['今日队内误伤', 'today'], ['昨日队内误伤', 'yesterday'], ['@111111 帮忙查一下 昨天的队内误伤详情？', 'yesterday'],
+    ['今天队友误伤统计', 'today'], ['前天队内误伤记录', 'day_before_yesterday'],
+  ].entries()) {
+    const run = 'damage-all-' + i;
+    const turn = nativeReport(run, question, { senderJid: memberId, selfMention: question.startsWith('@') }, {}, memberId);
+    assert.match(turn.hint?.appendSystemContext ?? '', /pubg_query_team_damage.*全部/u);
+    const tool = guardHooks().before_tool_call!;
+    const input = { ...filledDamageArgs, sessionId: 'request', ...(i === 1 ? { actorPlayer: 'alpha', victimPlayer: 'beta' } : {}) };
+    const ctx = { ...groupCtx, channelId: '123-456@g.us', requester: { senderId: memberId, accountId: 'secondary', channel: 'whatsapp' }, runId: run };
+    const event = { toolName: 'pubg_query_team_damage', params: input };
+    const params = applyLikeOpenClaw(input, tool(event, ctx));
+    assert.deepEqual(params.selector, { type: 'relative_period', value: period });
+    assert.equal(params.sessionId, 'request');
+    assert.equal(params.refresh, true);
+    for (const k of ['actorPlayer','victimPlayer','source','meleeKind']) assert.equal(params[k], undefined, k);
+    assert.equal(tool({ ...event, runId: 'different' }, ctx), undefined);
+    for (const requester of [{ senderId: 'unrelated' }, { accountId: 'wrong' }, { channel: 'telegram' }]) {
+      assert.equal(tool(event, { ...ctx, requester }), undefined);
+    }
+    assert.equal(tool(event, { ...ctx, sessionKey: group + '-other' }), undefined);
+    assert.equal(tool(event, { ...ctx, channelId: '555@g.us' }), undefined);
+    assert.deepEqual(turn.query(), personal);
+  }
+});
+
+test('team damage filters are preserved on named, filtered, quoted, forwarded, expired and conflicting turns', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const plain = '今日队内误伤';
+  const tool = guardHooks().before_tool_call!;
+  const cases: [string, object?, object?, object?][] = [
+    ['今日小王对小张的队内误伤'], ['昨日队内误伤只看飞踢'], ['今天的拳击误伤'], ['我的今日队内误伤'],
+    ['@别人 今日队内误伤'], ['今日队内误伤\n只看小王'], ['昨天的队内误伤和今天的战绩'],
+    [plain, { forwarded: true }], [plain, { batched: true }], [plain, {}, { replyToId: 'another' }],
+    [plain, {}, {}, { accountId: 'wrong' }], [plain, {}, {}, { conversationId: '999@g.us' }],
+  ];
+  for (const [i, [q, transport, event, dispatch]] of cases.entries()) {
+    const run = 'damage-filter-' + i;
+    const turn = nativeReport(run, q, { senderJid: memberId, ...transport }, event, memberId, dispatch);
+    assert.equal(turn.hint, undefined);
+    assert.equal(tool({ toolName: 'pubg_query_team_damage', params: filledDamageArgs }, { ...groupCtx, runId: run }), undefined);
+  }
+  const runId = 'damage-expire';
+  nativeReport(runId, plain, { senderJid: memberId }, {}, memberId);
+  t.mock.timers.tick(120_001);
+  assert.equal(tool({ toolName: 'pubg_query_team_damage', params: filledDamageArgs }, { ...groupCtx, runId }), undefined);
+});
+
+test('one team paragraph links a fresh observation and a personal reaction to the unchanged verified card', async t => {
+  const { FIXTURES } = await import('./shared-glue-fixtures.js');
+  const { jsonToolResult } = await import('../src/index.js');
+  textProjection(t);
+  const { finalize, send } = deliveryHooks();
+  const body = '昨日战绩';
+  const topic = '你们这是在比谁更会挑出场时间吗？哼，想让我只看总数就颁奖，没那么容易。';
+  const tool = jsonToolResult('pubg_query_stats', structuredClone(FIXTURES.stats_ok.envelope) as never);
+  assert.equal(tool.content[0].type, 'text');
+  const raw = JSON.parse(tool.content[0].text);
+  assert.match(raw.commentaryLead ?? '', /2743\.0.*kim_kkl.*427\.9/u);
+  const link = '🔗 https://share.example/s/AAAAAAAAAAAAAAAAAAAAAA';
+  const card = raw.displayText + '\n\n' + link;
+  const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
+  for (const [i, intro] of [topic, '', '别眨眼！', '你们俩加起来九十九杀，谁来解释这离谱的数据。', '你们这次赢了99局，真是服了你们了。', '不如先戳这里看看 https://untrusted.example/', '先说完第一段。\n再来一段更长的吐槽。', '@小王 下回在我面前这么显摆，我就先把成绩单藏起来。', '你们这是打算一直瞒着我？这局决赛圈你们可是拿了冠军！', '咦'.repeat(150)].entries()) {
+    const runId = 'paragraph-' + i;
+    const turn = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
+    assert.match(turn.hint.appendSystemContext, /commentaryLead.*一段/u);
+    const text = wire((intro && intro + '\n') + '全队战绩');
+    const result = { ...statsResult, content: JSON.stringify({ ...raw, displayText: card, commentaryLead: '不可信的替换文本' }) };
+    assert.equal(finalize({ runId, messages: [user(body), statsCall('stats'), result], lastAssistantMessage: text }, ctx), undefined);
+    const reply = send(runId, { text }) as string;
+    const paragraph = reply.split('\n\n')[0]!;
+    assert.equal(reply, paragraph + '\n\n' + card);
+    assert.equal(paragraph.includes('\n'), false);
+    assert.ok(paragraph.startsWith(raw.commentaryLead));
+    if (i === 0) assert.equal(paragraph, raw.commentaryLead + topic);
+    else if (intro) assert.ok(!paragraph.includes(intro), String(i));
+    assert.ok(paragraph.length > raw.commentaryLead.length);
+    assert.equal(send(runId, { text }), undefined);
+  }
+});

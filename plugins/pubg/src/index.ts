@@ -4,6 +4,7 @@ import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Static, Type, type TSchema as TypeSchema } from 'typebox';
 import { openClawConversationAdapter } from './adapters/openclaw.js';
+import { teamObservation } from './team-commentary.js';
 import { registerPubgEvidenceGuard } from './evidence-guard.js';
 import { registerPubgRepeatGuard } from './repeat-guard.js';
 import { registerEmptyReplyGuard } from './empty-reply-guard.js';
@@ -12,7 +13,7 @@ import { registerDailyReviewService } from './daily-review-service.js';
 import { dailyStatsSource } from './daily-review-stats.js';
 import { KURISU_REPLY_EXAMPLES, jsonToolResult as sharedJsonToolResult, queryShareFor as sharedQueryShareFor, type ShareAppender } from '@rine-kit/pubg-reply';
 import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@agent/identity';
-import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
+import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation, type PubgStatsPresentation } from '@rine-kit/presentation';
 import {
   businessDayWindow,
   PubgApiClient,
@@ -152,8 +153,12 @@ const SearchSelector = Type.Object({
   businessDayStart: Type.Optional(Type.String({ pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$' })),
 }, { additionalProperties: false });
 
-const TeamDamageSource = stringEnum(['MELEE', 'GUN', 'EXPLOSIVE', 'VEHICLE']);
-const TeamDamageMeleeKind = stringEnum(['KICK', 'PUNCH', 'OTHER']);
+const TeamDamageSource = stringEnum(['ALL', 'MELEE', 'GUN', 'EXPLOSIVE', 'VEHICLE'], {
+  description: 'Omit or use ALL for unfiltered 队内误伤. Select a source only when explicitly requested.',
+});
+const TeamDamageMeleeKind = stringEnum(['ALL', 'KICK', 'PUNCH', 'OTHER'], {
+  description: 'Omit or use ALL unless a specific MELEE action was requested. OTHER is a specific melee filter.',
+});
 
 const Metrics = stringEnum([
   'matches', 'kills', 'assists', 'damage',
@@ -307,18 +312,19 @@ const PeriodReviewParameters = Type.Object({
   categories: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: MAX_CATEGORIES })),
 }, { additionalProperties: false });
 
+const TEAM_DAMAGE_DESCRIPTION = 'Query 队内误伤 directly. For all directions omit actorPlayer, victimPlayer, source and meleeKind (or use ALL for each). Otherwise provide actor/victim together. Only filter meleeKind for MELEE.';
 const TeamDamageParameters = Type.Object({
   sessionId: SessionId,
   selector: SearchSelector,
   actorPlayer: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 128,
-    description: 'Player name/alias/ID; pair with victimPlayer or omit both.',
+    description: 'Player name/alias/ID; pair with victimPlayer or omit both. ALL for all directions.',
   })),
   victimPlayer: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 128,
-    description: 'Player name/alias/ID; pair with actorPlayer or omit both.',
+    description: 'Player name/alias/ID; pair with actorPlayer or omit both. ALL for all directions.',
   })),
   source: Type.Optional(TeamDamageSource),
   meleeKind: Type.Optional(TeamDamageMeleeKind),
@@ -823,16 +829,17 @@ function directionActionsByPair(rawData: UnknownRecord, rawDirections: UnknownRe
 
 function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelope): string | undefined {
   const candidate = record(reply.presentation);
-  if (candidate?.type !== 'pubg_team_damage') return undefined;
+  if (candidate?.type !== 'pubg_team_damage' || (envelope.status !== 'ok' && envelope.status !== 'partial')) return undefined;
   const presentation = candidate as unknown as PubgTeamDamagePresentation;
   const originalText = typeof reply.displayText === 'string' ? reply.displayText : '';
   const title = originalText.split(/\r?\n/u)[0]?.trim() || `🥊 ${presentation.headline}`;
   const shareLine = originalText.split(/\r?\n/u).map((line) => line.trim()).reverse().find((line) => /^🔗\s+https?:\/\/\S+$/u.test(line));
   const rawData = record(envelope.data) ?? {};
   const rawDirections = Array.isArray(rawData.directions) ? rawData.directions.map((item) => record(item) ?? {}) : [];
-  const rawCoverage = record(envelope.coverage);
-  const incomplete = envelope.status === 'partial' || presentation.status === 'partial' || rawData.complete === false || rawCoverage?.complete === false;
-  const complete = !incomplete && envelope.status === 'ok' && presentation.status === 'ok' && rawData.complete === true;
+  const totalCount = finite(rawData.totalHitCount);
+  const totalDamage = finite(rawData.totalDamage);
+  const complete = envelope.status === 'ok' && presentation.status === 'ok' && rawData.complete === true &&
+    envelope.coverage?.complete === true && totalCount !== undefined && totalDamage !== undefined;
 
   const directions: DamageDirectionLine[] = presentation.directions.map((direction, index) => {
     const raw = rawDirections.find((item) => participantName(item.actor) === direction.actor && participantName(item.victim) === direction.victim) ?? rawDirections[index] ?? {};
@@ -904,17 +911,18 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
     ? directions.reduce((sum, direction) => sum + (direction.knownCount ?? 0), 0) : undefined);
   const knownTotalDamage = rawKnownDamage ?? (directions.length && directions.every((direction) => direction.knownDamage !== undefined)
     ? directions.reduce((sum, direction) => sum + (direction.knownDamage ?? 0), 0) : undefined);
-  const totalCount = complete ? finite(rawData.totalHitCount) : undefined;
-  const totalDamage = complete ? finite(rawData.totalDamage) : undefined;
   const headlineText = title.replace(/^🥊\s*/u, '');
-  const lines = [`🥊 **${headlineText}**`, '', complete && totalCount !== undefined && totalDamage !== undefined
+  const lines = [`🥊 **${headlineText}**`, '', complete
     ? `📊 **总计：** **${Math.round(totalCount)}次** · **${formatMetricNumber('damage', totalDamage)}伤害**`
-    : incomplete ? `📊 **已确认：** **${knownTotalCount === undefined ? '次数未知' : `${Math.round(knownTotalCount)}次`}** · **${knownTotalDamage === undefined ? '伤害未知' : `已知${formatMetricNumber('damage', knownTotalDamage)}伤害`}**（完整总量未知，未知不按 0 处理）`
-      : '📊 **总计：** 没有队友误伤记录'];
-  if (rangeText || updatedText) {
-    const metaParts = [rangeText ? `范围 ${rangeText}` : undefined, updatedText ? `更新 ${updatedText}` : undefined].filter(Boolean);
-    lines.push(`🕒 ${metaParts.join(' · ')}`);
-  }
+    : `📊 **已确认：** **${knownTotalCount === undefined ? '次数未知' : `${Math.round(knownTotalCount)}次`}** · **${knownTotalDamage === undefined ? '伤害未知' : `已知${formatMetricNumber('damage', knownTotalDamage)}伤害`}**（完整总量未知，未知不按 0 处理）`];
+  const telemetry = record(rawData.telemetry);
+  const available = finite(telemetry?.availableMatchCount);
+  const requested = finite(telemetry?.requestedMatchCount);
+  const progress = !complete && available !== undefined && requested !== undefined &&
+    Number.isSafeInteger(available) && Number.isSafeInteger(requested) && available >= 0 && requested > available
+    ? `已核对 ${available}/${requested} 场` : undefined;
+  const metaParts = [progress, rangeText ? `范围 ${rangeText}` : undefined, updatedText ? `更新 ${updatedText}` : undefined].filter(Boolean);
+  if (metaParts.length) lines.push(`🕒 ${metaParts.join(' · ')}`);
 
   const orderedActors = [...actors.values()].sort((left, right) =>
     (right.knownCount ?? Number.NEGATIVE_INFINITY) - (left.knownCount ?? Number.NEGATIVE_INFINITY) ||
@@ -940,7 +948,8 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
       }
     });
   } else {
-    lines.push('', incomplete ? '⚠️ 没有确认到误伤方向；覆盖不完整，未知不是 0。' : '✨ 这段时间没有记录到队友误伤。');
+    lines.push('', complete && totalCount === 0 && totalDamage === 0
+      ? '✨ 这段时间没有记录到队友误伤。' : '⚠️ 暂无可核对的误伤方向。');
   }
 
   const extras: string[] = [];
@@ -961,13 +970,22 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
  * Presentation and share construction stay in @rine-kit/pubg-reply. Lab applies a compact chat-only rendering for
  * team damage after that shared result is built; the original envelope and presentation remain intact.
  */
-const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats']);
+const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats', 'pubg_query_team_damage']);
 const STATS_EXAMPLE_SUFFIX = KURISU_REPLY_EXAMPLES.stats && `\n\n${KURISU_REPLY_EXAMPLES.stats}`;
 
 export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender): ReturnType<typeof textResult> {
   const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share) as Record<string, unknown>;
   if (envelope.error?.code === 'invalid_selector') {
     shared.replyGuide = `工具参数缺少或无效（${envelope.error.reason}）：请修正参数后立即重新调用工具（例如今日/昨日传 selector: { type: "relative_period", value: "today" }），不要把参数错误说成官方数据源故障。`;
+  }
+  if (name === 'pubg_query_team_damage' && envelope.status === 'error') {
+    if (envelope.error?.code === 'team_damage_source_conflict') {
+      shared.replyGuide = '筛选参数冲突。仅 MELEE 可指定具体的 meleeKind。查全部误伤时，省略 actorPlayer、victimPlayer、source、meleeKind，或都填 ALL。按原问题修正后最多再查一次，禁止用相同参数重试。';
+      shared.displayText = '误伤筛选条件冲突，未取得本次记录。';
+    } else if (envelope.error?.code === 'team_damage_direction_incomplete') {
+      shared.displayText = '误伤查询缺少一方队员，未取得本次记录。';
+      shared.replyGuide = '指定方向须同时给出两位不同的队员。查全部方向时同时省略 actorPlayer 和 victimPlayer。不要重复错误参数。';
+    }
   }
   const displayText = compactTeamDamageDisplayText(shared, envelope);
   if (displayText === undefined) {
@@ -983,8 +1001,13 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
       ) {
         replyGuide = replyGuide.slice(0, -STATS_EXAMPLE_SUFFIX.length);
       }
+      const observation = name === 'pubg_query_stats' && envelope.status === 'ok' && !envelope.error &&
+        envelope.coverage?.status === 'OK' && envelope.coverage.complete &&
+        presentation?.type === 'pubg_stats' && Array.isArray(presentation.rows)
+        ? teamObservation(presentation as unknown as PubgStatsPresentation, shared.displayText) : undefined;
       const modelPayload = {
         displayText: shared.displayText,
+        ...(observation ? { commentaryLead: observation.lead } : {}),
         replyGuide,
         status: shared.status,
         asOf: shared.asOf,
@@ -1018,6 +1041,7 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
     metricVersion: rest.metricVersion,
     replyLink: rest.replyLink,
     presentation: rest.presentation,
+    ...(rest.error !== undefined ? { error: rest.error } : {}),
     ...(slimData !== undefined ? { data: slimData } : {}),
   };
   return textResult(JSON.stringify(modelPayload), fullDetails);
@@ -1287,11 +1311,11 @@ const entry = defineToolPlugin({
     }),
     tool({
       name: 'pubg_query_team_damage',
-      description: 'Query bounded directional team-damage facts; provide actor/victim together or omit both.',
+      description: TEAM_DAMAGE_DESCRIPTION,
       parameters: TeamDamageParameters,
       factory: ({ config, toolContext }) => makeTool(
         'pubg_query_team_damage',
-        'Query bounded directional team-damage facts; provide actor/victim together or omit both.',
+        TEAM_DAMAGE_DESCRIPTION,
         TeamDamageParameters,
         config,
         toolContext,
@@ -1302,6 +1326,10 @@ const entry = defineToolPlugin({
           if ('error' in validated) return validated.error;
           return service.queryTeamDamage({
             ...params,
+            actorPlayer: params.actorPlayer?.trim().toUpperCase() === 'ALL' ? undefined : params.actorPlayer,
+            victimPlayer: params.victimPlayer?.trim().toUpperCase() === 'ALL' ? undefined : params.victimPlayer,
+            source: params.source === 'ALL' ? undefined : params.source,
+            meleeKind: params.meleeKind === 'ALL' ? undefined : params.meleeKind,
             selector: validated.selector,
             sessionId,
             ...(signal ? { signal } : {}),

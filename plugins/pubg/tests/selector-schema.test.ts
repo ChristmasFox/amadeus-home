@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Value } from 'typebox/value';
+import { DEFAULT_REVIEW_FEATURE_VERSION, DEFAULT_TELEMETRY_PARSER_VERSION, SqlitePubgRepository } from '@rine-kit/pubg-domain';
 import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { getToolPluginMetadata } from 'openclaw/plugin-sdk/tool-plugin';
 import entry, { ToolOutputSchema, type PluginConfig } from '../src/index.js';
@@ -90,8 +91,8 @@ test('PUBG tool parameter schemas avoid anyOf/oneOf unions so Gemini/9Router tra
   const teamDamage = metadata.tools.find((tool) => tool.name === 'pubg_query_team_damage')!;
   const teamDamageProps = teamDamage.parameters.properties as Record<string, any>;
   assert.deepEqual(teamDamageProps.selector.properties.type.enum, ['relative_period', 'time_range']);
-  assert.deepEqual(teamDamageProps.source.enum, ['MELEE', 'GUN', 'EXPLOSIVE', 'VEHICLE']);
-  assert.deepEqual(teamDamageProps.meleeKind.enum, ['KICK', 'PUNCH', 'OTHER']);
+  assert.deepEqual(teamDamageProps.source.enum, ['ALL', 'MELEE', 'GUN', 'EXPLOSIVE', 'VEHICLE']);
+  assert.deepEqual(teamDamageProps.meleeKind.enum, ['ALL', 'KICK', 'PUNCH', 'OTHER']);
 
   const compare = metadata.tools.find((tool) => tool.name === 'pubg_compare_stats')!;
   const compareProps = compare.parameters.properties as Record<string, any>;
@@ -202,4 +203,99 @@ test('pubg_query_stats returns recoverable invalid_selector (not SOURCE_UNAVAILA
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('provider-required neutral damage filters reach the real service, errors reach the model, and directed actions stay directed', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pubg-damage-filters-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const teamConfigFile = join(dir, 'team.json');
+  await writeFile(teamConfigFile, JSON.stringify({
+    id: 'test', label: 'Squad', platform: 'steam',
+    players: [{ id: 'a', name: 'alpha' }, { id: 'b', name: 'beta' }],
+  }));
+  const databasePath = join(dir, 'db.sqlite');
+  const tool = createRegisteredTools({
+    teamConfigFile, databasePath, telemetryArchiveDir: join(dir, 'archive'),
+  }, {}).get('pubg_query_team_damage')!;
+  assert.equal(tool.description, getToolPluginMetadata(entry)!.tools.find(item => item.name === tool.name)?.description);
+  assert.match(tool.description, /ALL.*actor\/victim together.*MELEE/u);
+  const selector = { type: 'relative_period', value: 'today' };
+  async function run(args: object) {
+    const input = { sessionId: 'session-sentinel', selector, refresh: false, ...args };
+    assert.deepEqual([...Value.Errors(tool.parameters, input)], []);
+    const result = await tool.execute('damage', input);
+    const block = result.content[0]!;
+    assert.ok(block.type === 'text');
+    assert.doesNotMatch(block.text, /session-sentinel|queryResolved|playerIds/u);
+    return { details: result.details as Record<string, any>, model: JSON.parse(block.text) };
+  }
+  for (const args of [
+    { actorPlayer: 'all', victimPlayer: 'all', source: 'GUN', meleeKind: 'OTHER' },
+    { actorPlayer: 'alpha', victimPlayer: 'beta', source: 'VEHICLE', meleeKind: 'KICK' },
+  ]) {
+    const { details, model } = await run(args);
+    assert.equal(details.error.code, 'team_damage_source_conflict');
+    assert.deepEqual(model.error, details.error);
+    assert.match(model.replyGuide, /MELEE.*meleeKind/u);
+    assert.doesNotMatch(model.displayText, /没有队友误伤记录|总计|没有记录到/u);
+  }
+  const invalid = await run({ selector: { type: 'relative_period' } });
+  assert.equal(invalid.model.error.code, 'invalid_selector');
+  assert.match(invalid.model.replyGuide, /修正参数/u);
+  for (const args of [{}, { actorPlayer: 'ALL', victimPlayer: 'ALL', source: 'ALL', meleeKind: 'ALL' }, { actorPlayer: 'all', victimPlayer: 'all' }]) {
+    const { details, model } = await run(args);
+    assert.equal(model.status, 'no_matches');
+    assert.equal(details.queryResolved.direction, null);
+    assert.equal(details.queryResolved.source, null);
+    assert.equal(details.queryResolved.meleeKind, null);
+    assert.match(model.replyGuide, /没有.*比赛/);
+    assert.doesNotMatch(model.displayText, /没有队友误伤记录|总计/u);
+  }
+  const store = new SqlitePubgRepository(databasePath);
+  t.after(() => store.close());
+  const day = { type: 'time_range', from: '2026-01-01T22:00:00Z', to: '2026-01-02T22:00:00Z' };
+  const match = {
+    matchId: 'sample', createdAt: '2026-01-02T10:30:00Z', isCompetitive: true,
+    players: [{ accountId: 'a', playerName: 'alpha' }, { accountId: 'b', playerName: 'beta' }],
+  };
+  store.upsertMatches([match]);
+  await store.set({
+    matchId: match.matchId, createdAt: match.createdAt,
+    parserVersion: DEFAULT_TELEMETRY_PARSER_VERSION, featureVersion: DEFAULT_REVIEW_FEATURE_VERSION,
+    facts: { match: { ordinal: 1 }, teamDamage: [
+      { id: 'hit1', actorPlayerId: 'a', victimPlayerId: 'b', source: 'MELEE', meleeKind: 'KICK', damage: 15, hitCount: 2 },
+      { id: 'hit2', actorPlayerId: 'b', victimPlayerId: 'a', source: 'VEHICLE', damage: 24, hitCount: 1 },
+    ] } as never,
+  });
+  const full = await run({ selector: day, actorPlayer: 'all', victimPlayer: 'all', source: 'ALL', meleeKind: 'ALL' });
+  assert.equal(full.model.status, 'ok');
+  assert.equal(full.model.data.totalHitCount, 3);
+  assert.equal(full.model.data.totalDamage, 39);
+  assert.equal(full.model.presentation.directions.length, 2);
+  assert.match(full.model.displayText, /总计.*3次.*39伤害/u);
+  const directed = await run({ selector: day, actorPlayer: 'alpha', victimPlayer: 'beta', source: 'MELEE', meleeKind: 'KICK' });
+  assert.deepEqual(directed.details.queryResolved.direction, { actorPlayerId: 'a', victimPlayerId: 'b' });
+  assert.equal(directed.details.queryResolved.meleeKind, 'KICK');
+  assert.equal(directed.model.data.totalHitCount, 2);
+  const action = await run({ selector: day, source: 'VEHICLE', meleeKind: 'ALL' });
+  assert.equal(action.model.data.totalHitCount, 1);
+  assert.equal(action.details.queryResolved.source, 'VEHICLE');
+  assert.equal(action.details.queryResolved.meleeKind, null);
+  const zero = await run({ selector: day, source: 'MELEE', meleeKind: 'PUNCH' });
+  assert.equal(zero.model.status, 'ok');
+  assert.equal(zero.model.data.totalHitCount, 0);
+  assert.match(zero.model.displayText, /总计.*0次.*0伤害/u);
+  store.upsertMatches([{ ...match, matchId: 'uncached' }]);
+  const incomplete = await run({ selector: day });
+  assert.equal(incomplete.model.status, 'partial');
+  assert.equal(incomplete.model.error?.code, 'telemetry_unavailable');
+  assert.equal(incomplete.model.data.totalHitCount, null);
+  assert.equal(incomplete.model.data.knownHitCount, 3);
+  assert.match(incomplete.model.displayText, /已确认.*3次.*总量未知/u);
+  assert.match(incomplete.model.displayText, /已核对 1\/2 场/u);
+  assert.doesNotMatch(incomplete.model.displayText, /没有记录到|没有队友误伤记录|清白/u);
+  const half = await run({ actorPlayer: 'ALL', victimPlayer: 'beta' });
+  assert.equal(half.model.status, 'error');
+  assert.equal(half.model.error.code, 'team_damage_direction_incomplete');
+  assert.match(half.model.replyGuide, /同时给出两位/u);
 });

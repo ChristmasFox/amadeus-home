@@ -9,6 +9,7 @@ import {
   isBareRecordRequest,
   SAFE_REPLY,
 } from '@rine-kit/pubg-reply';
+import { teamObservation, teamParagraph, type TeamObservation } from './team-commentary.js';
 import { discardObtainedReply, isDegenerateReply, isFinalReply, obtainedReply } from './empty-reply-guard.js';
 import { isWhatsAppGroup, remember, turnKeys } from './turn-keys.js';
 import { dropConflictingRecentMatches, enforceRecentMatches, parseRecentMatchCount, normalizePeriodForBareReport } from './recent-matches.js';
@@ -35,7 +36,8 @@ type Native = {
 type SelfTarget = { accountId: string; conversationId: string; platformUserId: string };
 type Policy = {
   team: boolean; count: number | null; at: number; reportHash?: string; named?: boolean;
-  senderId?: string; selfTarget?: SelfTarget; teamTarget?: SelfTarget; shortMessageId?: string;
+  damagePeriod?: 'today' | 'yesterday' | 'day_before_yesterday';
+  senderId?: string; selfTarget?: SelfTarget; teamTarget?: SelfTarget; boundMessageId?: string;
 };
 const BINDING_REPLY = '你的 WhatsApp 身份还未绑定，暂时查不到个人战绩。请联系机器人主人确认身份并完成绑定。';
 type DeliveryBoundary = {
@@ -55,7 +57,7 @@ function teamContext(policy: Policy, context: {
   return !!policy.teamTarget && context.senderId === policy.senderId && context.trigger === 'user' &&
     (context.channel ?? context.messageProvider) === 'whatsapp' &&
     (context.messageProvider === undefined || context.messageProvider === 'whatsapp') &&
-    (!policy.shortMessageId || context.amadeusMessageId === undefined || context.amadeusMessageId === policy.shortMessageId) &&
+    (!policy.boundMessageId || context.amadeusMessageId === undefined || context.amadeusMessageId === policy.boundMessageId) &&
     (context.accountId === undefined || context.accountId === policy.teamTarget.accountId) &&
     (!context.inputProvenance || context.inputProvenance.kind === 'external_user');
 }
@@ -72,6 +74,12 @@ function isNamedReport(request: string): boolean {
   return isBareRecordRequest(tail.replace(/^[^\s的]+的/u, ''));
 }
 
+function wholeTeamDamagePeriod(request: string): Policy['damagePeriod'] {
+  const match = /^(?:查|看)?(今天|今日|昨天|昨日|前天)\s*的?\s*(?:PUBG|吃鸡)?\s*(?:队内|队友|全队)误伤(?:详情|记录|统计|情况|明细|账本|汇总)?[?？!！。.~]*$/iu.exec(request);
+  if (!match) return;
+  return match[1] === '前天' ? 'day_before_yesterday' : match[1].startsWith('昨') ? 'yesterday' : 'today';
+}
+
 function nativePolicy(native: Native, senderId: string, sessionKey: string, quoted: boolean): Policy {
   const text = typeof native.body === 'string' ? native.body.trim() : '';
   const transport = native.transport;
@@ -86,6 +94,7 @@ function nativePolicy(native: Native, senderId: string, sessionKey: string, quot
   const body = transport?.selfMention === true ? text.replace(/^@\d+\s+/u, '') : text;
   const request = body.replace(/^(?:请\s*)?(?:帮忙\s*)?(?:查(?:一?下|查|询)|看(?:一?下|看))\s*/u, '');
   const count = original ? parseRecentMatchCount(request) : null;
+  const damagePeriod = original ? wholeTeamDamagePeriod(request) : undefined;
   const report = count === null ? request : normalizePeriodForBareReport(request);
   const team = original && !request.includes('@') && isBareRecordRequest(report);
   const unprefixed = normalizePeriodForBareReport(request.replace(/^(?:@\S+\s+)+/u, ''));
@@ -97,7 +106,7 @@ function nativePolicy(native: Native, senderId: string, sessionKey: string, quot
   const accountId = original && (!group[1] || !group[3] || group[1] === group[3]) ? group[3] ?? group[1] ?? 'default' : undefined;
   const target = accountId && group ? { accountId, conversationId: group[2], platformUserId: senderId } : undefined;
   const selfTarget = restricted && !request.includes('@') && firstPerson ? target : undefined;
-  return { team, teamTarget: team ? target : undefined, count, named, selfTarget, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
+  return { team, teamTarget: team || damagePeriod ? target : undefined, damagePeriod, count, named, selfTarget, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
 }
 
 function messageText(content: unknown): string {
@@ -223,7 +232,7 @@ function policyFor({ sessionKey, runId }: ReturnType<typeof turnKeys>): Policy |
   return policy && fresh(policy) ? policy : undefined;
 }
 
-function currentStatsCard(messages: unknown): { text: string; complete: boolean; report: boolean } | undefined {
+function currentStatsCard(messages: unknown): { text: string; complete: boolean; report: boolean; observation?: TeamObservation } | undefined {
   if (!Array.isArray(messages)) return undefined;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index] as { role?: string; toolName?: string; content?: unknown } | undefined;
@@ -240,7 +249,8 @@ function currentStatsCard(messages: unknown): { text: string; complete: boolean;
         presentation.operation === 'report' && presentation.groupBy === 'player' && coverage?.complete === true && coverage.status === 'OK' &&
         presentation.rows.length > 0 && presentation.rows.every((row: { label?: string; values?: { kd?: number; damage?: number } }) =>
           typeof row?.label === 'string' && row.label.trim() && (Number.isFinite(row.values?.kd) || Number.isFinite(row.values?.damage)));
-      return { text: result.displayText, complete, report };
+      const observation = report ? teamObservation(presentation, result.displayText) : undefined;
+      return { text: result.displayText, complete, report, observation };
     } catch { return undefined; }
   }
   return undefined;
@@ -291,7 +301,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
       if (policy.team || policy.count !== null) remember(legacy, sessionKey, policy);
       return;
     }
-    if (!messageId?.trim() || !senderId?.trim() || (!policy.team && policy.count === null && !policy.reportHash)) return;
+    if (!messageId?.trim() || !senderId?.trim() || (!policy.team && policy.count === null && !policy.reportHash && !policy.damagePeriod)) return;
     if ((event.sessionKey && event.sessionKey !== sessionKey) || (event.messageId && event.messageId !== messageId) ||
         (event.senderId && event.senderId !== senderId)) return;
     while (groupTurns.length && !fresh(groupTurns[0]!)) groupTurns.shift();
@@ -311,11 +321,29 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     }
     if (!turn || turn.invalid || !fresh(turn) || (turn.runId && turn.runId !== runId)) return;
     turn.runId = runId;
-    if (!teamContext(turn, context) || typeof deliveryBoundary()?.projectTextDraft !== 'function') return;
-    turn.shortMessageId = messageId;
-    return { appendSystemContext: `仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，服务端会按 replyGuide 完整展示 displayText。只输出一个 text part，末行只写「全队战绩」，前面可另起一行选一句「${reactions.join('」「')}」。不要抄写数据、数字、链接或提及成员。其他情况照常回答。` };
+    if (!teamContext(turn, context)) return;
+    if (!turn.damagePeriod && typeof deliveryBoundary()?.projectTextDraft !== 'function') return;
+    turn.boundMessageId = messageId;
+    if (turn.damagePeriod) {
+      return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。` };
+    }
+    return { appendSystemContext: '仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，服务端会完整展示 displayText 和链接。只输出一个 text part，末行单独写「全队战绩」。若结果有 commentaryLead，它是已写好的开头。请在末行之前用 Kurisu 的口吻接着它写一段 35～70 字的群聊点评，接住开头的亮点或反差，认真夸或俏皮吐槽一两句。只写你的感受，别复述开头，别再加名字、数字、名次、战果、比赛情节、链接或标题。不要逐人点评或抄数据。其他情况按 replyGuide 回答。' };
   });
   api.on('before_tool_call', (event, context) => {
+    if (event.toolName === 'pubg_query_team_damage') {
+      const turn = policyFor(turnKeys(event, context));
+      const requester = context.requester;
+      if (!turn?.damagePeriod || !turn.boundMessageId ||
+          (context.channelId && context.channelId !== turn.teamTarget?.conversationId) ||
+          (requester?.channel && requester.channel !== 'whatsapp') ||
+          (requester?.senderId && requester.senderId !== turn.senderId) ||
+          (requester?.accountId && requester.accountId !== turn.teamTarget?.accountId)) return;
+      return { params: {
+        ...event.params,
+        selector: { type: 'relative_period', value: turn.damagePeriod }, refresh: true,
+        actorPlayer: undefined, victimPlayer: undefined, source: undefined, meleeKind: undefined,
+      } };
+    }
     if (event.toolName !== 'pubg_query_stats') return;
     let params: Record<string, unknown> | null | undefined = event.params as Record<string, unknown> | undefined;
     let changed = false;
@@ -347,7 +375,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
       }
     }
     return changed && params ? { params } : undefined;
-  }, { matcher: ['pubg_query_stats'] });
+  }, { matcher: ['pubg_query_stats', 'pubg_query_team_damage'] });
   api.on('before_agent_finalize', (event, context) => {
     if (context.trigger && context.trigger !== 'user') return; // scheduled prefetch/report has its own contract
     const turn = turnKeys(event, context);
@@ -371,7 +399,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
       ? { key, accountId: target.accountId, conversationId: target.conversationId } : undefined;
     const card = assessment === 'verified' ? currentStatsCard(event.messages) : undefined;
     const short = projected !== undefined && /(?:^|\n)全队战绩$/u.test(projected.trim());
-    const ready = short && policy?.shortMessageId && teamContext(policy, context) && policy.reportHash && card?.report &&
+    const ready = short && policy?.boundMessageId && teamContext(policy, context) && policy.reportHash && card?.report &&
       singleStatsResult(event.messages, policy.reportHash) &&
       !droppedReplyFacts(event.messages, card.text).length;
     const verdict = assessment === 'unbound_self' || (short && !ready) ? 'missing_data' : assessment;
@@ -384,7 +412,8 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const dropped = !ready && verdict === 'verified' ? droppedReplyFacts(event.messages, fallback ?? reply) : [];
     if (key && ready) {
       const intro = projected.trim().slice(0, -'全队战绩'.length).trim();
-      const text = reactions.includes(intro) ? intro + '\n\n' + card.text : card.text;
+      const paragraph = card.observation ? teamParagraph(card.observation, intro) : reactions.includes(intro) ? intro : '';
+      const text = paragraph ? paragraph + '\n\n' + card.text : card.text;
       remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
     } else if (key && projected !== undefined && empty && !binding) {
       const text = fallback && canReplace && fallback === displayText ? displayText : undefined;
@@ -453,7 +482,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
           (context.accountId !== undefined && context.accountId !== target.accountId) ||
           (context.conversationId !== undefined && context.conversationId !== target.conversationId) ||
           (context.senderId !== undefined && context.senderId !== target.platformUserId) ||
-          (context.messageId !== undefined && context.messageId !== card.short.shortMessageId)) {
+          (context.messageId !== undefined && context.messageId !== card.short.boundMessageId)) {
         return { cancel: true, reason: 'pubg_short_report_mismatch' };
       }
     }
