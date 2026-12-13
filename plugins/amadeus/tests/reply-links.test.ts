@@ -4,7 +4,8 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { createDeliveryEnvelope, createVoiceDelivery } from '../src/delivery-envelope.js';
 import { applyReplyLink, trustedReplyLink, turnReplyLink } from '../src/reply-links.js';
 import { registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
-import { DELIVERY_BOUNDARY_GLOBAL, type WhatsAppDeliveryPort } from '../src/delivery-boundary.js';
+import { deliveryRuns } from '../src/delivery-runs.js';
+import { registerDeliveryBoundary, DELIVERY_BOUNDARY_GLOBAL, type WhatsAppDeliveryPort } from '../src/delivery-boundary.js';
 
 const ORIGINS = ['https://pubg.example.test'];
 const LINK = 'https://pubg.example.test/s/3Xpoo-lXol4pf4Mgy4dpWA';
@@ -48,6 +49,29 @@ test('a retold answer gains the link as its last line, once; invented share link
   const voice = createVoiceDelivery(context, '昨天 12 局', 'きのうは十二戦よ');
   assert.deepEqual(applyReplyLink(voice, LINK).parts.map((part) => part.kind), ['voice', 'text']);
   assert.equal((applyReplyLink(voice, LINK).parts[1] as { text: string }).text, `昨天 12 局\n\n🔗 ${LINK}`);
+});
+
+test('a refusal blocks only its run’s share link in either finalize order, and an approved retry can restore it', async () => {
+  const boundary = registerDeliveryBoundary({ on() {}, config: {}, logger: { info() {}, warn() {} } } as unknown as OpenClawPluginApi);
+  const prepare = async (runId: string, answer: string) => {
+    const wire = JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: answer }] });
+    return (await deliveryRuns.prepare(runId, wire)).parts;
+  };
+  for (const runId of ['block-first', 'link-first', 'approved-retry', 'other-run']) {
+    deliveryRuns.start({ ...context, runId, deliveryId: runId + ':delivery' });
+    if (runId === 'block-first') boundary.setReplyLinkBlocked(runId, true);
+    deliveryRuns.setReplyLink(runId, LINK);
+    if (runId === 'link-first' || runId === 'approved-retry') boundary.setReplyLinkBlocked(runId, true);
+  }
+  const refusal = [{ kind: 'text', text: '无法核实。' }];
+  assert.deepEqual(await prepare('block-first', '无法核实。'), refusal);
+  assert.deepEqual(await prepare('link-first', `无法核实。\n🔗 ${LINK}`), refusal);
+  const approved = [{ kind: 'text', text: `已核实。\n\n🔗 ${LINK}` }];
+  assert.deepEqual(await prepare('other-run', '已核实。'), approved);
+  boundary.setReplyLinkBlocked('approved-retry', false);
+  const pending = prepare('approved-retry', '已核实。');
+  boundary.setReplyLinkBlocked('approved-retry', true);
+  assert.deepEqual(await pending, approved);
 });
 
 test('reproduced 昨日战绩: the WhatsApp delivery ends a paraphrased answer with the tool link', async () => {

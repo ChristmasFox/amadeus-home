@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { SAFE_REPLY } from '@rine-kit/pubg-reply';
 import { registerEmptyReplyGuard } from '../src/empty-reply-guard.js';
@@ -360,12 +360,15 @@ const wire = (text: string) => JSON.stringify({ version: 2, silent: false, parts
 const draft = wire('昨天 PUBG 战绩 9 场');
 const report = '昨日战绩 PlayerA KD 1.56 伤害 1935.3';
 const statsResult = {
-  role: 'toolResult', toolName: 'pubg_query_stats',
-  content: JSON.stringify({ status: 'ok', displayText: report, presentation: {
-    type: 'pubg_stats', status: 'ok', rows: [{ label: 'PlayerA', values: { kd: 1.56, damage: 1935.3 } }],
+  role: 'toolResult', toolName: 'pubg_query_stats', toolCallId: 'stats', isError: false,
+  content: JSON.stringify({ status: 'ok', displayText: report, coverage: { complete: true, status: 'OK' }, presentation: {
+    type: 'pubg_stats', status: 'ok', operation: 'report', groupBy: 'player', rows: [{ label: 'PlayerA', values: { kd: 1.56, damage: 1935.3 } }],
   } }),
 };
-const reportMessages = [user('昨天战绩'), call('pubg_query_stats', { team: true }), statsResult];
+const statsCall = (id?: string, args = {}) => ({ role: 'assistant', content: [
+  { type: 'toolCall', id, name: 'pubg_query_stats', arguments: { team: true, ...args } },
+] });
+const reportMessages = [user('昨天战绩'), statsCall('stats'), statsResult];
 const groupCtx = { sessionKey: group, trigger: 'user' };
 
 test('the envelope prepared first in registration order never sends an unsupported score', () => {
@@ -434,14 +437,16 @@ test('a blank draft cannot publish a team card for a personal question', () => {
   assert.equal(send(runId, { text: '**' }), undefined);
 });
 
-function nativeReport(runId: string, body: string, transport = {}, inbound = {}, senderId = '+15550100000') {
+function nativeReport(runId: string, body: string, transport = {}, inbound = {}, senderId = '+15550100000', dispatch = {}) {
   const ctx = { ...groupCtx, runId, senderId, messageId: runId };
   const hooks = guardHooks();
   hooks.before_dispatch!({ ...inbound, body, amadeusHabitatNative: { body, unchanged: true, audio: false,
     transport: { groupJid: '123-456@g.us', plainText: true, forwarded: false, fromMe: false, batched: false, senderE164: '+15550100000', ...transport },
-  } }, ctx);
-  hooks.before_prompt_build!({}, { ...ctx, amadeusMessageId: ctx.messageId });
+  } }, { ...ctx, ...dispatch });
+  const prompt = (override = {}) => hooks.before_prompt_build!({}, { ...ctx, channel: 'whatsapp', amadeusMessageId: ctx.messageId, ...override });
+  const hint = prompt();
   return {
+    hint, prompt,
     query: () => applyLikeOpenClaw(personal, hooks.before_tool_call!(stats, ctx)),
     check: (messages: unknown[], override = {}) => hooks.before_agent_finalize!(
       { messages, lastAssistantMessage: '伤害 123' }, { ...ctx, ...override })?.reason,
@@ -476,6 +481,145 @@ test('a conflicting or malformed WhatsApp sender cannot authorize a team report'
 });
 
 const memberId = '999000000000002@lid';
+function textProjection(t: TestContext) {
+  const registry = globalThis as Record<string, unknown>;
+  const key = '__amadeusDeliveryBoundaryV2_20260930';
+  const old = registry[key];
+  t.after(() => { registry[key] = old; });
+  registry[key] = { projectTextDraft: (raw: string, runId: string) => {
+    assert.ok(runId);
+    const part = JSON.parse(raw).parts[0];
+    return part.kind === 'text' ? part.text : undefined;
+  } };
+}
+
+test('only a bound original WhatsApp group team report with text projection gets the short reply hint', t => {
+  assert.equal(nativeReport('no-projection', '昨天战绩').hint, undefined);
+  textProjection(t);
+  const turn = nativeReport('short-prompt', '昨天战绩', { senderJid: memberId }, {}, memberId);
+  assert.match(turn.hint.appendSystemContext, /pubg_query_stats.*report.*player.*displayText.*全队战绩/u);
+  assert.deepEqual(turn.prompt(), turn.hint);
+  for (const override of [{ channel: 'telegram' }, { messageProvider: 'telegram' }, { trigger: 'cron' }, { inputProvenance: { kind: 'internal' } }, { runId: 'not-bound' },
+    { accountId: 'other' }, { sessionKey: 'whatsapp:direct:1' }, { senderId: 'other' }]) {
+    assert.equal(turn.prompt(override), undefined);
+  }
+  assert.equal(turn.prompt(), undefined);
+  for (const body of ['我的昨天战绩', '昨日小王的战绩', '你好']) assert.equal(nativeReport('no-hint-' + body, body).hint, undefined);
+  for (const [i, transport] of [{ forwarded: true }, { plainText: false }, { senderJid: memberId }, { groupJid: '999@g.us' }].entries()) {
+    assert.equal(nativeReport('no-hint-' + i, '昨天战绩', transport).hint, undefined);
+  }
+  assert.equal(nativeReport('no-hint-channel', '昨天战绩', {}, { channel: 'telegram' }).hint, undefined);
+  assert.equal(nativeReport('no-hint-quote', '昨天战绩', {}, { replyToId: 'other' }).hint, undefined);
+  const inbound = { isGroup: true, channel: 'whatsapp' };
+  const route = { channelId: 'whatsapp', accountId: 'secondary', conversationId: '+15550100002' };
+  const viaAccount = (run: string, event: object, dest: object) =>
+    nativeReport(run, '昨天战绩', { senderJid: memberId }, event, memberId, dest).hint;
+  assert.ok(viaAccount('account-recipient', inbound, route));
+  assert.equal(viaAccount('other-group', inbound, { ...route, conversationId: '789@g.us' }), undefined);
+  assert.equal(viaAccount('wrong-account', inbound, { ...route, accountId: 'primary' }), undefined);
+  assert.equal(viaAccount('not-group', { ...inbound, isGroup: false }, route), undefined);
+});
+
+test('short team drafts keep only a nonfactual reaction above the complete current card, once', t => {
+  textProjection(t);
+  const { finalize, send } = deliveryHooks();
+  const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
+  const reaction = '哼，挺能折腾嘛。';
+  for (const [i, intro] of ['', reaction, '全队赢了！', '十杀！', '９９杀', 'KD 3.14', '@小王', 'https://bad.example',
+    '哼，自己看！\n再来', '哼'.repeat(100)].entries()) {
+    const runId = 'short-card-' + i;
+    nativeReport(runId, '昨天战绩', { senderJid: memberId }, {}, memberId);
+    const text = wire(intro ? intro + '\n全队战绩' : '全队战绩');
+    assert.equal(finalize({ runId, messages: reportMessages, lastAssistantMessage: text }, ctx), undefined);
+    assert.equal(send(runId, { text }), intro === reaction ? intro + '\n\n' + report : report);
+    assert.equal(send(runId, { text }), undefined);
+  }
+  const voice = wire(reaction + '\n全队战绩').replace('"kind":"text"', '"kind":"voice"');
+  nativeReport('short-voice-draft', '昨天战绩', { senderJid: memberId }, {}, memberId);
+  assert.equal(finalize({ runId: 'short-voice-draft', messages: reportMessages, lastAssistantMessage: voice }, ctx)?.reason, 'pubg_reply_incomplete');
+  assert.equal(send('short-voice-draft', { text: voice }), voice);
+  for (const [i, value] of ['战绩在这里！', report + '。哼！'].entries()) {
+    const runId = 'ordinary-draft-' + i;
+    nativeReport(runId, '昨天战绩', { senderJid: memberId }, {}, memberId);
+    const text = wire(value);
+    assert.equal(finalize({ runId, messages: reportMessages, lastAssistantMessage: text }, ctx), undefined);
+    assert.equal(send(runId, { text }), i === 0 ? report : text);
+  }
+});
+
+test('an unbound, invalidated or expired heading cannot fall through to ordinary card repair', t => {
+  textProjection(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { finalize, send } = deliveryHooks();
+  const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
+  for (const runId of ['no-policy', 'invalid-policy', 'expired-policy']) {
+    if (runId !== 'no-policy') {
+      const turn = nativeReport(runId, '昨天战绩', { senderJid: memberId }, {}, memberId);
+      if (runId === 'invalid-policy') turn.prompt({ amadeusMessageId: 'other' });
+      else t.mock.timers.tick(120_001);
+    }
+    const text = wire(runId === 'expired-policy' ? '别眨眼！\n全队战绩' : '全队战绩');
+    assert.equal(finalize({ runId, messages: reportMessages, lastAssistantMessage: text }, ctx)?.action, 'revise', runId);
+    assert.equal(send(runId, { text }), SAFE_REPLY);
+  }
+});
+
+test('a synthesized card is reserved for the original draft and recipient until sent once', t => {
+  textProjection(t);
+  const runId = 'reserved-card';
+  nativeReport(runId, '昨天战绩', { senderJid: memberId }, {}, memberId);
+  const text = wire('全队战绩');
+  const ctx = { ...groupCtx, runId, channel: 'whatsapp', senderId: memberId };
+  const { before_agent_finalize: finalize, reply_payload_sending: send } = guardHooks();
+  const event = { messages: reportMessages, lastAssistantMessage: text };
+  assert.equal(finalize!(event, ctx), undefined);
+  const target = { ...ctx, channelId: 'whatsapp', messageId: runId, conversationId: '123-456@g.us', accountId: 'secondary' };
+  for (const override of [{ channelId: undefined }, { channelId: 'telegram' }, { messageId: 'other' }, { senderId: 'other' }, { accountId: 'other' },
+    { conversationId: '789@g.us' }, { conversationId: '123-456@g.us:thread:whatsapp-account-primary' }]) {
+    assert.equal(send!({ payload: { text } }, { ...target, ...override })?.cancel, true);
+  }
+  assert.equal(send!({ payload: { text }, channel: 'telegram' }, target)?.cancel, true);
+  for (const payload of [{ text: wire('别眨眼！\n全队战绩') }, { text: '**' }, { text, mediaUrl: 'file:///photo' }]) {
+    assert.equal(send!({ payload }, target)?.cancel, true);
+  }
+  assert.equal(send!({ payload: { text } }, target)?.payload.text, report);
+  assert.equal(finalize!(event, ctx), undefined);
+  assert.equal(send!({ payload: { text } }, target)?.cancel, true);
+});
+
+test('a heading cannot authorize another subject, request, sender, failed or incomplete tool result', t => {
+  textProjection(t);
+  const { finalize, send } = deliveryHooks();
+  const text = wire('哼，自己看！\n全队战绩');
+  const output = JSON.parse(statsResult.content);
+  const changed = (fields: object) => [...reportMessages.slice(0, 2), { ...statsResult, content: JSON.stringify({ ...output, ...fields }) }];
+  const presentation = (fields: object) => changed({ presentation: { ...output.presentation, ...fields } });
+  const cases: [unknown[], Record<string, unknown>?][] = [
+    [reportMessages, { senderId: 'other' }], [reportMessages, { senderId: undefined }], [reportMessages, { accountId: 'other' }],
+    [[user('今日战绩'), ...reportMessages.slice(1)]], [[user('昨天战绩'), call('pubg_query_stats', personal), statsResult]],
+    [[...reportMessages, statsResult]], [[...reportMessages.slice(0, 2), { ...statsResult, isError: true }]],
+    [[...reportMessages.slice(0, 2), { ...statsResult, toolCallId: 'another-call' }]],
+    [reportMessages, { messageProvider: 'telegram' }], [reportMessages, { amadeusMessageId: 'other' }],
+    [[user('昨天战绩'), statsResult, statsCall('stats')]], [[user('昨天战绩'), statsCall('stats', { groupBy: 'map' }), statsResult]],
+    ...[undefined, '', ' '].map(id => [[user('昨天战绩'), statsCall(id), { ...statsResult, toolCallId: id }]] as [unknown[]]),
+    [changed({ coverage: undefined })], [changed({ coverage: { complete: true, status: 'PARTIAL' } })],
+    [presentation({ operation: undefined })], [presentation({ groupBy: undefined })], [presentation({ groupBy: 'map' })],
+    [presentation({ groupBy: 'team' })], [presentation({ status: 'partial' })],
+    ...[null, {}, { label: ' ', values: { kd: 1.56 } }, { label: 'X', values: {} }, { label: 'X', values: { kd: 'none' } }]
+      .map(row => [presentation({ rows: [row] })] as [unknown[]]),
+    [changed({ status: 'partial' })], [changed({ status: 'no_matches' })], [changed({ status: 'error' })],
+    [changed({ presentation: { ...output.presentation, rows: [] } })], [changed({ coverage: { complete: false } })],
+    [changed({ displayText: '缺少数据' })], [changed({ displayText: '1.56 1935.3' })], [reportMessages, { inputProvenance: { kind: 'internal' } }],
+  ];
+  for (const [i, [messages, overrides]] of cases.entries()) {
+    const runId = 'bad-heading-' + i;
+    nativeReport(runId, '昨天战绩', { senderJid: memberId }, {}, memberId);
+    const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId, ...overrides };
+    assert.equal(finalize({ runId, messages, lastAssistantMessage: text }, ctx)?.action, 'revise', String(i));
+    assert.equal(send(runId, { text }), SAFE_REPLY);
+  }
+});
+
 const selfRequest = '@123456789012345 我的近五场战报';
 const selfLookup = { role: 'assistant', content: [{ type: 'toolCall', id: 'lookup', name: 'identity_resolve',
   arguments: { reference: 'self', alias: 'ignored', personId: 'ignored', scope: 'group', mentionIndex: 0 } }] };
@@ -814,4 +958,20 @@ test('a weekly PUBG appointment is a schedule only when both the question and th
   const runId = 'weekly-changed';
   finalize({ runId, messages: [user(question), ...search], lastAssistantMessage: raw }, groupCtx);
   assert.equal(send(runId, { text: draft }), SAFE_REPLY);
+});
+
+test('a blocked PUBG draft cannot attach the tool link, even if the refusal has no match claims', t => {
+  const key = '__amadeusDeliveryBoundaryV2_20260930';
+  const registry = globalThis as Record<string, unknown>;
+  const old = registry[key];
+  t.after(() => { registry[key] = old; });
+  const decisions: [string, boolean][] = [];
+  registry[key] = { setReplyLinkBlocked: (runId: string, blocked: boolean) => decisions.push([runId, blocked]) };
+  const { finalize } = deliveryHooks();
+  const runId = 'wrong-scope-share';
+  const messages = [user('我的昨天战绩'), ...reportMessages.slice(1)];
+  finalize({ runId, messages, lastAssistantMessage: report }, groupCtx);
+  finalize({ runId, messages, lastAssistantMessage: '无法确认。' }, groupCtx);
+  finalize({ runId, messages: reportMessages, lastAssistantMessage: report }, groupCtx);
+  assert.deepEqual(decisions, [[runId, true], [runId, true], [runId, false]]);
 });

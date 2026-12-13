@@ -36,6 +36,7 @@ for (const [name, fixture] of Object.entries(FIXTURES)) {
       assert.equal(model.displayText, actual.displayText);
       assert.deepEqual(model.error, actual.error);
       assert.deepEqual(model.presentation, actual.presentation);
+      assert.deepEqual(model.replyLink, actual.replyLink);
       if (name === 'stats_ok' || name === 'stats_partial') {
         const [instructions, example] = String(actual.replyGuide).split('\n\n写法示例');
         assert.ok(example);
