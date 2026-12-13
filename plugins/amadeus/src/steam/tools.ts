@@ -4,7 +4,7 @@ import { AchievementCatalog, summariseAchievements, type AchievementClient, type
 import { SteamReadCache, type Visibility } from './read-cache.js';
 import { parseSteamReference } from './domain.js';
 import { CARD_REPLY_GUIDE, renderPlayingCard, renderPlaytimeCard, renderPlaytimeGroupCard } from './cards.js';
-import { gameLabel } from './game-aliases.js';
+import { GAME_ALIASES, gameLabel } from './game-aliases.js';
 import type { SteamLink, SteamStore } from './store.js';
 
 /** Everything a tool needs to know about who is asking, taken from the host's trusted metadata (never message text). */
@@ -453,14 +453,21 @@ export const durationText = (minutes: number): string => {
 
 interface PlaySession { appId: string; gameName?: string; start: number; end: number }
 
+function playtimeFilter(game?: string) {
+  const wanted = game?.trim().toLowerCase();
+  if (!wanted) return undefined;
+  const id = /^\d+$/u.test(wanted) ? wanted : Object.entries(GAME_ALIASES).find(([, label]) => label.toLowerCase() === wanted)?.[0];
+  return (appId: string, name?: string) => id ? appId === id : name?.toLowerCase().includes(wanted);
+}
+
 /** Clips sessions to [from, to) and sums them per game and per business day; a session crossing the day boundary is split between the two days. */
 export function aggregatePlay(calendar: BusinessCalendar, sessions: PlaySession[], from: number, to: number, game?: string): { games: Array<{ appId: string; name: string; minutes: number; text: string }>; totalMinutes: number; days: Array<{ date: string; minutes: number; text: string }> } {
-  const wanted = game?.trim().toLowerCase();
+  const matches = playtimeFilter(game);
   const perGame = new Map<string, { appId: string; name: string; ms: number }>();
   const perDay = new Map<string, number>();
   for (const session of sessions) {
     const name = session.gameName ?? session.appId;
-    if (wanted && !name.toLowerCase().includes(wanted)) continue;
+    if (matches && !matches(session.appId, name)) continue;
     const start = Math.max(session.start, from);
     const end = Math.min(session.end, to);
     if (end <= start) continue;
@@ -576,36 +583,50 @@ function trackedPlaytime(deps: SteamToolDependencies, caller: SteamCaller, perso
   };
 }
 
-/**
- * Without a period: Steam's lifetime hours (total, top games, or one game). With a period (today / yesterday / this
- * week / a date): the time actually played in that window, per game and in total, merged over the person's accounts.
- */
-export function steamGetPlaytime(deps: SteamToolDependencies, caller: SteamCaller, params: { person?: Person; people?: Person[]; game?: string; period?: PlaytimePeriod; date?: string; start?: string; end?: string }): Promise<unknown> {
-  const everyone = params.people?.length ? params.people : params.person ? [params.person] : [];
+function playtimeReference(person: Person) {
+  if (person.reference === 'alias') return `alias:${person.alias}`;
+  if (person.reference === 'mention') return `mention:${person.mentionIndex ?? 0}`;
+  return person.reference;
+}
+
+export function steamGetPlaytime(deps: SteamToolDependencies, caller: SteamCaller, params: { person?: Person; people?: Person[]; game?: string; period?: PlaytimePeriod | 'lifetime'; date?: string; start?: string; end?: string }): Promise<unknown> {
+  const people = params.people?.length ? params.people : params.person ? [params.person] : [];
+  const everyone = [...new Map(people.map(person => [playtimeReference(person), person])).values()];
   if (!everyone.length) return Promise.resolve({ status: 'invalid_request', reason: 'person_or_people_required' });
-  if (params.start !== undefined || params.end !== undefined) {
+  if (everyone.length === 1 && params.person && playtimeReference(params.person) !== playtimeReference(everyone[0]!)) {
+    return Promise.resolve({ status: 'invalid_request', reason: 'conflicting_people', note: '单人时长请仅填 person，people 填空数组。' });
+  }
+  if (params.period === 'lifetime' && (params.date || params.start || params.end)) {
+    return Promise.resolve({ status: 'invalid_request', reason: 'lifetime_with_dates', note: '查询生涯时长请用 period=lifetime，date、start、end 均填空串。' });
+  }
+  const blankRange = (params.period || params.date) && params.start === '' && params.end === '';
+  if (!blankRange && (params.start !== undefined || params.end !== undefined)) {
     const range = playtimeRangeWindow(deps.calendar ?? businessCalendar(), params.start, params.end);
     if (!range.valid) return Promise.resolve(range.result);
     // Explicit dates take precedence over period/date, including when a shortcut is also present.
     if (everyone.length > 1) return Promise.resolve(groupPlaytime(deps, caller, everyone, 'date', undefined, params.game, range.range));
     return Promise.resolve(trackedPlaytime(deps, caller, everyone[0]!, 'date', undefined, params.game, range.range));
   }
-  if (params.period || params.date) {
-    const period: PlaytimePeriod = params.period ?? 'date';
+  if (params.period !== 'lifetime' && (params.period !== undefined || params.date !== undefined)) {
+    const period = params.period ?? 'date';
     if (everyone.length > 1) return Promise.resolve(groupPlaytime(deps, caller, everyone, period, params.date, params.game));
     return Promise.resolve(trackedPlaytime(deps, caller, everyone[0]!, period, params.date, params.game));
   }
-  if (everyone.length > 1) return Promise.resolve({ status: 'invalid_request', reason: 'several_people_need_a_period', note: '一次问多个人的时长时请带 period（例如 today）。' });
+  if (everyone.length > 1) {
+    return Promise.resolve({ status: 'invalid_request', reason: 'several_people_need_a_period', note: '生涯时长仅限一人，多人请指定采样时段。' });
+  }
   const only = everyone[0]!;
   return withTarget(deps, caller, only, async (link, request) => {
     const owned = await request.live('owned', link.steamId, () => deps.client.ownedGames(link.steamId));
     if (!owned.known) return { status: 'ok', games: owned };
     deps.reads?.discard(`owned:${link.steamId}`);
     const games = owned.value;
-    const wanted = params.game?.trim().toLowerCase();
-    const matches = wanted ? games.filter((game) => game.name?.toLowerCase().includes(wanted)) : [];
+    const matches = playtimeFilter(params.game);
+    if (matches) {
+      const selected = games.filter(game => matches(String(game.appId), game.name));
+      return { status: 'ok', game: selected.slice(0, 5).map(gameView), found: selected.length > 0 };
+    }
     const totalMinutes = games.reduce((sum, game) => sum + game.totalMinutes, 0);
-    if (wanted) return { status: 'ok', game: matches.slice(0, 5).map(gameView), found: matches.length > 0 };
     return {
       status: 'ok',
       gameCount: games.length,
@@ -785,7 +806,7 @@ export const FRIENDS_LIMIT_GROUP = { default: 15, max: 30 };
  * unless they switched their announcements off. Several accounts are merged, a private friend list is reported as
  * such, and the answer is capped. Nothing is stored beyond a short cache and nothing is ever announced.
  */
-export async function steamFriendsStatus(deps: SteamToolDependencies, caller: SteamCaller, params: { person?: Person; filter?: FriendFilter; name?: string; limit?: number }): Promise<unknown> {
+export async function steamFriendsStatus(deps: SteamToolDependencies, caller: SteamCaller, params: { person?: Person; filter?: FriendFilter; name?: string; limit?: number; countOnly?: boolean }): Promise<unknown> {
   if (!caller.senderKey) return { status: 'refused', reason: 'trusted_sender_metadata_unavailable' };
   const request = new SteamRequest(deps, caller);
   const target = request.target(params.person ?? { reference: 'self' });
@@ -823,13 +844,24 @@ export async function steamFriendsStatus(deps: SteamToolDependencies, caller: St
       if ([...own.values()].some((summary) => summary.name.trim().toLowerCase() === wanted)) { nameIgnored = 'own_nickname'; wanted = undefined; }
     }
     const visible = entry.friends.filter((friend) => friend.profilePublic);
-    if (wanted && !visible.some((friend) => friend.name.toLowerCase().includes(wanted!))) { nameIgnored = 'no_match'; wanted = undefined; }
+    if (params.countOnly && nameIgnored) return { status: 'invalid_request', reason: nameIgnored };
+    if (!params.countOnly && wanted && !visible.some((friend) => friend.name.toLowerCase().includes(wanted!))) {
+      nameIgnored = 'no_match';
+      wanted = undefined;
+    }
     const filter = nameIgnored ? 'all' : params.filter ?? 'playing';
     const rank = (friend: PlayerSummary): number => (friend.gameId ? 0 : friend.personaState && friend.personaState !== 0 ? 1 : 2);
     const matching = visible
       .filter((friend) => !wanted || friend.name.toLowerCase().includes(wanted))
       .filter((friend) => filter === 'all' || (filter === 'online' ? rank(friend) <= 1 : rank(friend) === 0))
       .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    const counts = {
+      matched: matching.length,
+      truncated: entry.truncated,
+      accountsChecked: entry.accountCount,
+      accountsWithPrivateFriendList: entry.accountsHidden,
+    };
+    if (params.countOnly === true) return { status: 'ok', ...counts };
     const limit = Math.min(Math.max(params.limit ?? cap.default, 1), cap.max);
     const hidden = entry.friends.length - visible.length;
     const shown = matching.slice(0, limit).map((friend) => ({
@@ -843,12 +875,9 @@ export async function steamFriendsStatus(deps: SteamToolDependencies, caller: St
       status: 'ok',
       ...(shown.length ? { displayText: renderPlayingCard({ friends: shown }, new Date(now)), replyGuide: CARD_REPLY_GUIDE } : {}),
       friendCount: entry.friends.length,
-      truncated: entry.truncated,
-      accountsChecked: entry.accountCount,
-      accountsWithPrivateFriendList: entry.accountsHidden,
+      ...counts,
       // Friends with a hidden profile look offline whatever they are doing, so they are counted, never listed as offline.
       hiddenOrOfflineUnknown: hidden,
-      matched: matching.length,
       ...(nameIgnored ? { note: '这次传的 name 无效（太短、是被查者自己的昵称或没有好友叫这个名字），已忽略，下面是完整结果；不要再用 name 重查。', nameIgnored } : {}),
       friends: matching.slice(0, limit).map((friend) => ({
         name: friend.name,

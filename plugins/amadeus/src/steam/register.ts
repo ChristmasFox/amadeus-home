@@ -40,19 +40,21 @@ const BroadcastParameters = Type.Object({
 }, { additionalProperties: false });
 const EmptyParameters = Type.Object({}, { additionalProperties: false });
 const ProfileParameters = Type.Object({ person: PersonParameters }, { additionalProperties: false });
+const playtimeDate = (description: string) => Type.Optional(Type.String({ pattern: '^(?:\\d{4}-\\d{2}-\\d{2})?$', description }));
 const PlaytimeParameters = Type.Object({
   person: Type.Optional(PersonParameters),
-  people: Type.Optional(Type.Array(PersonParameters, { minItems: 2, maxItems: 8, description: '代替person，须带period或start/end。' })),
-  game: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: '游戏名片段。' })),
-  period: Type.Optional(Type.Enum(['today', 'yesterday', 'this_week', 'last_week', 'date'], { type: 'string', description: '今天/昨天/本周/上周/指定日。' })),
-  date: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '单日YYYY-MM-DD。' })),
-  start: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '起始日，与end同传，优先于period/date。' })),
-  end: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '含结束日，至次日切日点前。' })),
+  people: Type.Optional(Type.Array(PersonParameters, { maxItems: 8, description: '单人填[]，多人填不同成员并指定采样时段。' })),
+  game: Type.Optional(Type.String({ maxLength: 128, description: '应用ID、游戏别名或原名片段，全部游戏填空串。' })),
+  period: Type.Optional(Type.Enum(['today', 'yesterday', 'this_week', 'last_week', 'date', 'lifetime'], { type: 'string', description: '今天/昨天/本周/上周/指定日/生涯累计。' })),
+  date: playtimeDate('仅date填YYYY-MM-DD，否则填空串。'),
+  start: playtimeDate('仅自定义区间填起始日，与end同传，优先于采样时段。生涯填空串。'),
+  end: playtimeDate('含结束日，至次日切日点前。非区间填空串。'),
 }, { additionalProperties: false });
 const FriendsParameters = Type.Object({
+  countOnly: Type.Optional(Type.Boolean({ description: '只问人数时填 true，仅返回匹配人数与可见范围；问谁在线或在玩什么时填 false。' })),
   person: Type.Optional(PersonParameters),
   filter: Type.Optional(Type.Enum(['playing', 'online', 'all'], { type: 'string', description: '默认playing在玩，online在线含在玩，列全部可见好友用filter=all且省略name。' })),
-  name: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: '仅按Steam昵称片段查某位好友，非游戏昵称，禁止逐字母试探。' })),
+  name: Type.Optional(Type.String({ maxLength: 64, description: '查全部或计数时填空串。仅按Steam昵称片段查某位好友，非游戏昵称，禁止逐字母试探。' })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 }, { additionalProperties: false });
 const AchievementParameters = Type.Object({
@@ -157,11 +159,8 @@ export function registerSteamTools(api: OpenClawPluginApi): void {
     async (params, context) => steamSetBroadcast(snapshot(), caller(context), params as Static<typeof BroadcastParameters>));
   registerTool(api, 'steam_get_profile', '查已绑定的自己或群友本人在玩什么、是否在线、Steam昵称和注册时间。查他人须开播报。未公开known:false，勿猜在线或离线。', ProfileParameters,
     async (params, context) => steamGetProfile(snapshot(), caller(context), { person: person(params as { person: unknown }) }));
-  registerTool(api, 'steam_get_playtime', '查已绑定成员游戏时长，关播报也可查。单人填person，多人填people。问“玩了多久”没有说生涯、总共或日期时用 period=today，不要用不带 period 的总时长顶替。上周用 period=last_week。按本地采样跨账号合计，按配置切日（默认06:00）。区间按当前日期换算start/end（YYYY-MM-DD）。仅明确问生涯总时长才省略全部时间参数，按账号查Steam。有displayText则原样回复。', PlaytimeParameters,
-    async (params, context) => {
-      const typed = params as Static<typeof PlaytimeParameters>;
-      return steamGetPlaytime(snapshot(), caller(context), { ...(typed.person ? { person: typed.person as Person } : {}), ...(typed.people ? { people: typed.people as Person[] } : {}), ...(typed.game ? { game: typed.game } : {}), ...(typed.period ? { period: typed.period } : {}), ...(typed.date ? { date: typed.date } : {}), ...(typed.start !== undefined ? { start: typed.start } : {}), ...(typed.end !== undefined ? { end: typed.end } : {}) });
-    });
+  registerTool(api, 'steam_get_playtime', '查已绑定成员时长，关播报也可查。单人用person、people=[]。单款游戏总共玩多久或生涯累计用 period=lifetime，按账号查Steam，游戏详情未公开就直说。问“玩了多久”没有说生涯、总共或日期时用 period=today，不要用不带 period 的总时长顶替。上周用 period=last_week，按本地采样跨账号合计（默认06:00切日）。仅指定日填date，仅自定义区间填start/end，未用日期均填空串。有displayText则原样回复。', PlaytimeParameters,
+    async (params, context) => steamGetPlaytime(snapshot(), caller(context), params as Static<typeof PlaytimeParameters>));
   registerTool(api, 'steam_get_recent_games', '查某个已绑定 Steam 的人 Steam 官方 Web API 返回的近两周游戏及时长；这是近 14 天数据，不是按本地业务周统计的本周/上周时长，不能替代 steam_get_playtime 的 period 查询。不公开时返回 known:false。', ProfileParameters,
     async (params, context) => steamGetRecentGames(snapshot(), caller(context), { person: person(params as { person: unknown }) }));
   registerTool(api, 'steam_get_achievements', '查某个已绑定 Steam 的人在某个游戏里的成就：完成度、已解锁数、最稀有/最近解锁的成就（含全球解锁率）、还差哪些。对方游戏详情不公开、或游戏没有成就时返回 known:false，不要编造数字。', AchievementParameters,
@@ -179,7 +178,7 @@ export function registerSteamTools(api: OpenClawPluginApi): void {
       const typed = params as Static<typeof AccountInfoParameters>;
       return steamGetAccountInfo(snapshot(), caller(context), { ...(typed.person ? { person: person(typed as { person: unknown }) } : {}), ...(typed.all ? { all: true } : {}), ...(typed.include ? { include: typed.include } : {}), ...(typed.limit ? { limit: typed.limit } : {}) });
     });
-  registerTool(api, 'steam_game_info', '查某个游戏当前的 Steam 在线人数和最新新闻（官方接口）。问“XX 现在多少人在玩/有什么新闻、更新了什么”时调用；game 可填游戏名或应用 ID，会先在提问者的游戏库里找，再用官方商店搜索。不要爬网页。PUBG 的战绩/数据仍然用 pubg_* 工具。', GameInfoParameters,
+  registerTool(api, 'steam_game_info', '查 Steam 游戏实时在线人数和最新新闻的官方接口。只问在线人数用 info=players，只问新闻用 news。已知应用 ID 直接填 game，否则填游戏名。无需网页搜索。PUBG 战绩用 pubg_* 工具。', GameInfoParameters,
     async (params, context) => steamGameInfo(snapshot(), caller(context), params as Static<typeof GameInfoParameters>));
   registerTool(api, 'steam_get_game_stats', '查某个已绑定 Steam 的人在某个游戏里的个人统计数字（如 CS2 的击杀、胜场等，官方 GetUserStatsForGame）。游戏没有统计或对方游戏详情未公开时如实说，不要编造。PUBG 不适用：PUBG 的战绩请用 pubg_* 工具。', GameStatsParameters,
     async (params, context) => {
@@ -191,7 +190,7 @@ export function registerSteamTools(api: OpenClawPluginApi): void {
       const typed = params as Static<typeof OverlapParameters>;
       return steamLibraryOverlap(snapshot(), caller(context), { mode: typed.mode, ...(typed.people ? { people: typed.people.map((entry) => entry as unknown as Person) } : {}), ...(typed.all ? { all: true } : {}), ...(typed.limit ? { limit: typed.limit } : {}) });
     });
-  registerTool(api, 'steam_friends_status', '“我的Steam好友有哪些、谁在线、谁在玩什么”必用此API，禁止爬网页或搜索好友页。默认查自己的绑定账号，查已绑定群友须开播报。多账号合并，群内上限更低。未公开known:false，勿猜。有displayText则原样回复，后续绑定或查询用steamId（SteamID64）。', FriendsParameters,
+  registerTool(api, 'steam_friends_status', '查 Steam 好友人数或名单只用此工具，问人数填 countOnly=true，禁止爬网页或搜索好友页。默认查自己的绑定账号，查已绑定群友须开播报。多账号合并，群内上限更低。未公开known:false，勿猜。有displayText则原样回复，后续绑定或查询用steamId（SteamID64）。', FriendsParameters,
     async (params, context) => steamFriendsStatus(snapshot(), caller(context), params as Static<typeof FriendsParameters>));
   registerTool(api, 'steam_group_settings', '查看或（仅 owner）开启/关闭当前群的 Steam 自动播报（默认开启；播报内容含开始玩、换游戏、结束游戏、成就解锁）。返回的是开关和名单人数，不列出播报事件；事件范围见技能说明。', GroupParameters,
     async (params, context) => steamGroupSettings(snapshot(), caller(context), params as Static<typeof GroupParameters>));

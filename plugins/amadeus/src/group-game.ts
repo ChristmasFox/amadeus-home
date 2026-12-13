@@ -41,5 +41,5 @@ export function gameHint(query: NonNullable<ReturnType<typeof gameQuery>>, facts
     selected = slot;
   }
   if (!selected) return;
-  return `本群曾约定每周${selected.weekday} ${selected.time}（上海时间）玩 ${selected.game}。仅供本轮参考，不代表有人上线或一定参加。`;
+  return `本群曾约定每周${selected.weekday} ${selected.time}（上海时间）玩 ${selected.game}。本轮只问时间时，直接答“每周${selected.weekday} ${selected.time} 开黑”，不必重复搜索或提及旧时间。约定不代表有人上线或一定参加。`;
 }

@@ -121,6 +121,7 @@ patches[whatsAppMonitor] = [
     '\t\t\t\t...params.msg.amadeusSingleText && { singleText: params.msg.amadeusSingleText },',
     '\t\t\t\t...params.msg.admission?.conversation?.kind === "group" && { groupJid: params.msg.admission.conversation.id },',
     '\t\t\t\t...params.msg.admission?.conversation?.kind === "group" && params.msg.amadeusSelfMention === true && params.msg.event.isBatched !== true && { selfMention: true },',
+    '\t\t\t\t...params.msg.admission?.conversation?.kind === "group" && { senderJid: params.msg.platform.senderJid },',
   ),
 ];
 

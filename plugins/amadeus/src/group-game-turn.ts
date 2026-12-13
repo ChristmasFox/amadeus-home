@@ -4,7 +4,7 @@ import { gameQuery } from './group-game.js';
 
 type Native = {
   body?: string; unchanged?: boolean; audio?: boolean; transcript?: unknown; provenance?: string;
-  transport?: { groupJid?: string; senderE164?: string; plainText?: boolean; forwarded?: boolean; fromMe?: boolean; batched?: boolean; selfMention?: boolean };
+  transport?: { groupJid?: string; senderJid?: string; senderE164?: string; plainText?: boolean; forwarded?: boolean; fromMe?: boolean; batched?: boolean; selfMention?: boolean };
 };
 type Agent = {
   sessionKey?: string; workspaceDir?: string; agentId?: string; trigger?: string; runId?: string;
@@ -48,15 +48,18 @@ export function registerGameQueries(api: OpenClawPluginApi, now: () => number) {
       }
     }
     if (replay || turns.size >= 256 || !id(messageId) || messageId !== event.messageId ||
-        !e164(senderId) || senderId !== event.senderId || accountId !== (route[2] ?? 'default') ||
+        !senderId || senderId !== event.senderId || accountId !== (route[2] ?? 'default') ||
         (ctx.conversationId !== route[1] && !e164(ctx.conversationId)) ||
         sessionKey !== event.sessionKey || ctx.channelId !== 'whatsapp' || event.channel !== 'whatsapp' || event.isGroup !== true ||
         !event.timestamp || !fresh(event.timestamp) || quoted(event) || quoted(ctx)) return;
     const native = (event as { amadeusHabitatNative?: Native }).amadeusHabitatNative;
     const transport = native?.transport;
+    const sameSender = transport?.senderJid !== undefined
+      ? transport.senderJid === senderId && /^[1-9]\d{5,19}@(lid|s\.whatsapp\.net)$/u.test(senderId)
+      : transport?.senderE164 === senderId && e164(senderId);
     if (!native || native.unchanged !== true || typeof native.body !== 'string' || (native.audio !== undefined && native.audio !== false) || native.transcript !== undefined ||
         (native.provenance !== undefined && native.provenance !== 'external_user') || transport?.plainText !== true ||
-        transport.senderE164 !== senderId || transport.groupJid !== route[1] ||
+        !sameSender || transport.groupJid !== route[1] ||
         transport.forwarded !== false || transport.batched !== false || transport.fromMe !== false) return;
     if (native.body.trimStart().startsWith('@') && transport.selfMention !== true) return;
     const query = gameQuery(native.body, event.timestamp);

@@ -30,9 +30,11 @@ export function forceTeamScope(params: Record<string, unknown>): Record<string, 
 
 type Native = {
   body?: string; unchanged?: boolean; audio?: boolean; transcript?: unknown; provenance?: string;
-  transport?: { groupJid?: string; senderE164?: string; plainText?: boolean; forwarded?: boolean; fromMe?: boolean; batched?: boolean; selfMention?: boolean };
+  transport?: { groupJid?: string; senderJid?: string; senderE164?: string; plainText?: boolean; forwarded?: boolean; fromMe?: boolean; batched?: boolean; selfMention?: boolean };
 };
-type Policy = { team: boolean; count: number | null; at: number; reportHash?: string; named?: boolean; senderId?: string };
+type SelfTarget = { accountId: string; conversationId: string; platformUserId: string };
+type Policy = { team: boolean; count: number | null; at: number; reportHash?: string; named?: boolean; senderId?: string; selfTarget?: SelfTarget };
+const BINDING_REPLY = '你的 WhatsApp 身份还未绑定，暂时查不到个人战绩。请联系机器人主人确认身份并完成绑定。';
 type DeliveryBoundary = { projectTextDraft?(raw: string, runId?: string): string | undefined };
 
 function reportHash(text: string) {
@@ -50,11 +52,14 @@ function isNamedReport(request: string): boolean {
 function nativePolicy(native: Native, senderId: string, sessionKey: string, quoted: boolean): Policy {
   const text = typeof native.body === 'string' ? native.body.trim() : '';
   const transport = native.transport;
-  const group = /(?:^|:)whatsapp:(?:[^:]+:)?group:(\d+(?:-\d+)?@g\.us)(?::thread:whatsapp-account-[\w-]+)?$/u.exec(sessionKey);
+  const group = /(?:^|:)whatsapp:(?:([^:]+):)?group:(\d+(?:-\d+)?@g\.us)(?::thread:whatsapp-account-([\w-]+))?$/u.exec(sessionKey);
+  const sameSender = transport?.senderJid !== undefined
+    ? transport.senderJid === senderId && /^[1-9]\d{5,19}@(lid|s\.whatsapp\.net)$/u.test(senderId)
+    : transport?.senderE164 === senderId && /^\+[1-9]\d{6,14}$/u.test(senderId);
   const original = !quoted && native.unchanged === true && native.audio === false && native.transcript === undefined &&
     (native.provenance === undefined || native.provenance === 'external_user') && transport?.plainText === true &&
-    group !== null && group[1] === transport.groupJid &&
-    transport.senderE164 === senderId && transport.forwarded === false && transport.fromMe === false && transport.batched === false;
+    group !== null && group[2] === transport.groupJid &&
+    sameSender && transport.forwarded === false && transport.fromMe === false && transport.batched === false;
   const body = transport?.selfMention === true ? text.replace(/^@\d+\s+/u, '') : text;
   const request = body.replace(/^(?:请\s*)?(?:帮忙\s*)?(?:查(?:一?下|查|询)|看(?:一?下|看))\s*/u, '');
   const count = original ? parseRecentMatchCount(request) : null;
@@ -65,12 +70,82 @@ function nativePolicy(native: Native, senderId: string, sessionKey: string, quot
   const restricted = !self.includes('日报') && isBareRecordRequest(self);
   const named = !restricted && isNamedReport(report);
   const check = team || restricted || named || isBareRecordRequest(text);
-  return { team, count, named, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
+  const firstPerson = /^(?:(?:[昨今][日天]|前天|[本这上]周|最近)\s*)?(?:我(?!们)|本人)/u.test(unprefixed);
+  const selfTarget = original && restricted && !request.includes('@') && firstPerson &&
+    (!group[1] || !group[3] || group[1] === group[3])
+    ? { accountId: group[3] ?? group[1] ?? 'default', conversationId: group[2], platformUserId: senderId } : undefined;
+  return { team, count, named, selfTarget, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
 }
 
 function messageText(content: unknown): string {
   if (typeof content === 'string') return content;
   return Array.isArray(content) ? content.filter(part => part?.type === 'text').map(part => part.text ?? '').join('\n') : '';
+}
+
+const weeklySlot = /每周([一二三四五六日天])((?:[01]?\d|2[0-3]):[0-5]\d)(?:（上海时间）)?(?:玩|打)(?:PUBG|绝地求生|吃鸡)/iu;
+const scheduleIntro = /^(?:[「『“，。！：*]|本群|我们群|群里|曾约定|约定了?|重复了?|已经|已|有|这条|记了|记过)*$/u;
+const scheduleEnd = /^[」』”*，。]*(?:这次)?(?:(?:没再|不用再)(?:写入|记录|记))?。?$/u;
+
+function weeklySchedule(messages: unknown, draft: string): boolean {
+  if (!Array.isArray(messages) || draft.length > 160) return false;
+  const reply = draft.trim().replaceAll(' ', '');
+  const slot = weeklySlot.exec(reply);
+  if (!slot || !scheduleIntro.test(reply.slice(0, slot.index)) ||
+      !scheduleEnd.test(reply.slice(slot.index + slot[0].length))) return false;
+  let index = messages.length - 1;
+  while (index >= 0 && messages[index]?.role !== 'user') index--;
+  const request = messageText(messages[index]?.content).trim().replace(/^@\d+ +/u, '').replaceAll(' ', '');
+  if (request.length > 200) return false;
+  const question = /^每?周([一二三四五六日天])几点(?:玩|打)(?:PUBG|绝地求生|吃鸡)[?？]?$/iu.exec(request);
+  if (question) {
+    if (question[1] !== slot[1] || /记|重复|写入/u.test(reply)) return false;
+  } else {
+    const agreement = weeklySlot.exec(request);
+    if (!agreement || agreement[1] !== slot[1] || agreement[2] !== slot[2]) return false;
+    const instruction = request.replace(weeklySlot, '');
+    if (!/记住|再记|记下|记录|保存/u.test(instruction) || FACT.test(instruction) || /战报|战况|赢|输|胜|负|击败|淘汰|排名|名次/u.test(instruction)) return false;
+  }
+  return messages.slice(index + 1).some(message => {
+    if (message?.role !== 'toolResult' || message.toolName !== 'memory_search' || message.isError) return false;
+    try {
+      const result = JSON.parse(messageText(message.content));
+      return !result?.error && Array.isArray(result?.results) && result.results.some((hit: { source?: string; snippet?: string }) => {
+        if (hit?.source !== 'memory' || typeof hit.snippet !== 'string') return false;
+        const found = weeklySlot.exec(hit.snippet.replaceAll(' ', ''));
+        return found?.[1] === slot[1] && found?.[2] === slot[2];
+      });
+    } catch { return false; }
+  });
+}
+
+function unboundSelf(turn: unknown[], target: SelfTarget): boolean {
+  let lookup: string | undefined;
+  let confirmed = false;
+  for (const item of turn) {
+    const message = item as { role?: string; content?: unknown; toolName?: string; toolCallId?: string; isError?: boolean; details?: unknown };
+    if (message?.role === 'assistant' && Array.isArray(message.content)) {
+      for (const part of message.content) {
+        if (part?.type !== 'toolCall') continue;
+        if (lookup || part.name !== 'identity_resolve' || part.arguments?.reference !== 'self' ||
+            typeof part.id !== 'string' || !part.id.trim()) return false;
+        lookup = part.id;
+      }
+    }
+    if (message?.role !== 'toolResult') continue;
+    if (confirmed || !lookup || message.toolCallId !== lookup || message.toolName !== 'identity_resolve' || message.isError !== false) return false;
+    try {
+      const result = JSON.parse(messageText(message.content));
+      for (const value of message.details === undefined ? [result] : [result, message.details]) {
+        const identity = value?.unboundIdentity;
+        if (value?.status !== 'unbound' || value.reliable !== false || value.person || value.channelIdentity || value.resolutionPath !== 'unbound' ||
+            value.reason !== 'trusted_channel_identity_is_not_bound' || identity?.channel !== 'whatsapp' ||
+            identity.accountId !== target.accountId || identity.conversationId !== target.conversationId ||
+            identity.platformUserId !== target.platformUserId) return false;
+      }
+      confirmed = true;
+    } catch { return false; }
+  }
+  return confirmed;
 }
 
 function assessReport(messages: unknown, reply: string, policy: Policy | undefined) {
@@ -82,6 +157,7 @@ function assessReport(messages: unknown, reply: string, policy: Policy | undefin
     if (message?.role !== 'user') continue;
     const text = messageText(message.content);
     if (reportHash(text) !== policy.reportHash) break;
+    if (policy.selfTarget && unboundSelf(messages.slice(index + 1), policy.selfTarget)) return 'unbound_self';
     const copy = messages.slice();
     const subject = policy.named ? text : policy.team ? '全队' : '指定对象';
     copy[index] = { ...message, content: subject + '战绩' };
@@ -98,7 +174,8 @@ const groupTurns: GroupTurn[] = [];
 const legacy = new Map<string, Policy>();
 const shapeRevised = new Set<string>();
 type Verdict = { at: number; delivered: boolean };
-const pending = new Map<string, Verdict & { runs: string[] }>();
+type BindingNotice = { key: string; accountId: string; conversationId: string };
+const pending = new Map<string, Verdict & { runs: string[]; binding?: BindingNotice; scheduleHash?: string }>();
 const finalReplies = new Map<string, Verdict & { text?: string; markupHash?: string }>();
 
 function pendingGuard({ cardKey, runs, guardKeys }: ReturnType<typeof turnKeys>) {
@@ -239,12 +316,17 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const reply = projected ?? raw;
     const empty = isDegenerateReply(reply);
     const fallback = empty ? obtained : undefined;
-    const verdict = assessReport(event.messages, fallback ?? reply, current ? policy : undefined);
+    const assessment = assessReport(event.messages, fallback ?? reply, current ? policy : undefined);
+    const target = policy?.selfTarget;
+    const binding = assessment === 'unbound_self' && key && target && canReplace && context.trigger === 'user' &&
+      context.senderId === target.platformUserId && (context.accountId === undefined || context.accountId === target.accountId)
+      ? { key, accountId: target.accountId, conversationId: target.conversationId } : undefined;
+    const verdict = assessment === 'unbound_self' ? 'missing_data' : assessment;
     if (key && policy?.reportHash && verdict === 'not_applicable') discardObtainedReply(key);
     const card = verdict === 'verified' ? currentStatsCard(event.messages) : undefined;
     const displayText = card?.text;
     const dropped = verdict === 'verified' ? droppedReplyFacts(event.messages, fallback ?? reply) : [];
-    if (key && projected !== undefined && empty) {
+    if (key && projected !== undefined && empty && !binding) {
       const text = fallback && canReplace && fallback === displayText ? displayText : undefined;
       remember(finalReplies, key, { at: Date.now(), markupHash: reportHash(raw), text, delivered: false });
     } else if (key && verdict === 'verified') {
@@ -254,8 +336,11 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     }
     if (verdict === 'missing_data' || verdict === 'wrong_scope') {
       if (key) discardObtainedReply(key);
-      const entry = { at: Date.now(), delivered: false, runs: turn.runs };
+      const scheduleHash = verdict === 'missing_data' && key && current && !policy?.reportHash && projected &&
+        context.trigger === 'user' && weeklySchedule(event.messages, projected) ? reportHash(raw) : undefined;
+      const entry = { at: Date.now(), delivered: false, runs: turn.runs, binding, scheduleHash };
       for (const k of guardKeys) remember(pending, k, entry);
+      if (binding || scheduleHash) return;
     } else if (!turn.conflict) {
       for (const k of guardKeys) pending.delete(k);
     }
@@ -308,13 +393,23 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
         return { payload: { ...event.payload, text: card.text, mediaUrl: undefined, mediaUrls: undefined, audioAsVoice: false, spokenText: undefined } };
       }
       if (!card.markupHash) return;
-    } else if (!FACT.test(event.payload.text ?? '')) {
+    } else if (!FACT.test(event.payload.text ?? '') && !(turn.cardKey && pending.get(turn.cardKey)?.binding)) {
       return;
     }
     const guard = pendingGuard(turn);
     if (!guard) return matched ? { cancel: true, reason: 'empty_reply' } : undefined;
+    const { binding } = guard;
     if (guard.delivered) return { cancel: true, reason: 'pubg_unverified_followup_chunk' };
     guard.delivered = true;
+    if (guard.scheduleHash && turn.cardKey && pending.get(turn.cardKey) === guard &&
+        guard.scheduleHash === reportHash(event.payload.text ?? '') && !event.payload.mediaUrl && !event.payload.mediaUrls?.length &&
+        !event.payload.attachments?.length && !event.payload.audioAsVoice && !event.payload.spokenText) return;
+    if (binding) {
+      const sameTarget = binding.key === turn.cardKey && context.channelId === 'whatsapp' &&
+        (context.accountId === undefined || context.accountId === binding.accountId) &&
+        (context.conversationId === undefined || context.conversationId === binding.conversationId);
+      return { payload: { text: sameTarget ? BINDING_REPLY : SAFE_REPLY } };
+    }
     api.logger.warn('pubg evidence guard replaced unverified outbound match claim');
     return {
       payload: {

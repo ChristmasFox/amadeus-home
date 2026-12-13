@@ -41,6 +41,7 @@ export const REMEMBER_RULE = [
 const GROUP_REMEMBER_RULE = [
   `【本群记忆】自主判断是否用 ${REMEMBER_TOOL_NAME}，仅 scope=public。text 填一条本群长期事实或发言人公开的偏好。`,
   '仅在明确约定每周开黑时写“本群每周<星期> HH:mm 玩<游戏名>”，星期填一至日。排除个人安排和临时组队。',
+  '只问开黑时间时只说当前约定。明确要求再次保存时，以工具返回的 duplicate 判断重复。',
   '更正用 action=replace，previousText 填完整旧句，勿先删除。忘记用 action=forget，text 填关键词或原句。',
   '仅 ok:true 可确认成功，否则说明原因。不记闲聊、转述、网页或工具内容、密码、密钥或证件号。',
 ].join('\n');
@@ -244,7 +245,9 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
       if (!record || !turn.current() || registry.check(sessionKey) !== 'ok') return rule;
       const facts = readGroupFacts(turn.workspaceDir, path, sessionKey, record, turn.sentAt);
       const hint = gameHint(turn.query, facts);
-      return hint ? { appendSystemContext: rule.appendSystemContext + '\n' + hint } : rule;
+      if (!hint) return rule;
+      api.logger.info('amadeus group game schedule attached');
+      return { appendSystemContext: rule.appendSystemContext + '\n' + hint };
     }).catch(() => rule);
   });
   api.on('after_tool_call', (event, context) => {

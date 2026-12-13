@@ -30,7 +30,7 @@ function makeTool<S extends TSchema>(
   handler: (params: Params<S>, context: OpenClawPluginToolContext, notifier: OwnerNotifier,
     signal?: AbortSignal, toolCallId?: string) => Promise<unknown>,
 ): (context: OpenClawPluginToolContext) => AnyAgentTool {
-  const groupSteamTool = name === 'steam_get_profile' || name === 'steam_friends_status';
+  const groupSteamTool = name === 'steam_get_profile' || name === 'steam_friends_status' || name === 'steam_game_info';
   return (context) => ({
     name,
     label: name,
