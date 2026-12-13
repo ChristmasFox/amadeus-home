@@ -301,9 +301,9 @@
         "type": "prometheus",
         "uid": "ano-vm"
       },
-      "description": "当前计费周期已用流量占总配额的比例（已用 / 总配额）。",
       "fieldConfig": {
         "defaults": {
+          "description": "当前计费周期已用流量占总配额的比例（已用 / 总配额）。",
           "unit": "percentunit",
           "min": 0,
           "max": 1,
@@ -336,9 +336,10 @@
       },
       "id": 1,
       "options": {
-        "displayMode": "gradient",
-        "orientation": "horizontal",
+        "displayMode": "basic",
+        "orientation": "vertical",
         "showUnfilled": true,
+        "textMode": "value",
         "valueMode": "color",
         "reduceOptions": {
           "calcs": [
@@ -348,8 +349,7 @@
           "values": false
         },
         "text": {
-          "titleSize": 15,
-          "valueSize": 28
+          "valueSize": 32
         }
       },
       "targets": [
@@ -365,7 +365,7 @@
           "refId": "A"
         }
       ],
-      "title": "本计费周期 · 配额进度",
+      "title": "套餐已用",
       "type": "bargauge"
     },
     {
@@ -1153,5 +1153,5 @@
   "timezone": "Asia/Shanghai",
   "title": "02 VPS 流量与熔断（每日与总量）",
   "uid": "vps-traffic-fuse",
-  "version": 2
+  "version": 3
 }
