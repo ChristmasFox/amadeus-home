@@ -53,7 +53,7 @@ function testWhatsAppTransport() {
 				commandBody: enriched.commandBody,
 				location: enriched.location ?? void 0,
   };
-  const params = { msg: { payload, event, platform: { fromMe: false } }, sender: { e164: 'owner' }, command: { body: commandBody } };
+  const params = { msg: { ...native, payload, event, platform: { fromMe: false } }, sender: { e164: 'owner' }, command: { body: commandBody } };
   const inbound = { context: {
 			transcript: params.transcript,
 			groupSubject: undefined,
@@ -82,11 +82,20 @@ function testWhatsAppTransport() {
   assert.equal(patchSource(name, patched), patched);
   assert.throws(() => patchSource(name, fixture + fixture), /anchor changed/u);
   assert.throws(() => patchSource(name, patched.replace('plainText:', 'unexpected:')), /anchor changed/u);
-  const transport = new Function('message', 'commandBody', 'event', 'replyContext', 'mediaKind', 'mediaPath', 'location', patched);
+  const transport = new Function('message', 'commandBody', 'event', 'replyContext', 'mediaKind', 'mediaPath', 'location', 'native', patched);
   const text = '我喜欢牛奶';
   const plain = { conversation: text };
   const extended = (contextInfo) => ({ extendedTextMessage: { text, contextInfo } });
   assert.deepEqual(transport(plain, text, {}), { plainText: true, forwarded: false, batched: false, fromMe: false, senderE164: 'owner' });
+  const groupJid = '123-456@g.us';
+  const mention = (kind, event = {}) => transport(plain, text, event, undefined, undefined, undefined, undefined, {
+    admission: { conversation: { kind, id: groupJid } }, amadeusSelfMention: true,
+  });
+  assert.equal(mention('group').groupJid, groupJid);
+  assert.equal(mention('group').selfMention, true);
+  assert.equal(mention('group', { isBatched: true }).selfMention, undefined);
+  assert.equal(mention('direct').groupJid, undefined);
+  assert.equal(mention('direct').selfMention, undefined);
   assert.equal(transport({ ...extended({}), messageContextInfo: {} }, text, {}).plainText, true);
   assert.equal(transport(plain, '改写后的文字', {}).plainText, false);
   assert.equal(transport(plain, text, {}, { id: 'quoted' }).plainText, false);

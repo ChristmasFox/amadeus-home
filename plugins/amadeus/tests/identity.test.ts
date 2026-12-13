@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
+import { registerIdentity } from '../src/capabilities/identity/register.js';
+import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import {
   identityAddAlias,
   identityBindChannel,
@@ -38,6 +39,24 @@ function context(senderIsOwner = true, sessionKey?: string): OpenClawPluginToolC
     },
   } as OpenClawPluginToolContext;
 }
+
+test('registered identity guidance requires fresh group PUBG resolution before recall', () => {
+  const tools = new Map<string, AnyAgentTool>();
+  registerIdentity({
+    on() {},
+    registerTool(factory: (ctx: OpenClawPluginToolContext) => AnyAgentTool) {
+      const tool = factory(context(false));
+      tools.set(tool.name, tool);
+    },
+  } as unknown as OpenClawPluginApi);
+  const hint = tools.get('identity_resolve')!.description;
+  assert.doesNotMatch(hint, /except PUBG|without calling identity_resolve/i);
+  assert.match(hint, /group PUBG.*this turn.*personIds/i);
+  assert.match(hint, /reference=self/);
+  assert.match(hint, /reference=alias/);
+  assert.match(hint, /before memory_search.*memory_get/i);
+  assert.match(hint, /same-session sessions_search then sessions_history/);
+});
 
 test('OpenClaw identity tools use trusted metadata and persist owner-confirmed learning', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'amadeus-identity-'));

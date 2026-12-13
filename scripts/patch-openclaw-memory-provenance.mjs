@@ -21,10 +21,17 @@ export const PIN = Object.freeze({
   moduleSha256: '6b2f2a81f1eb0f5b524d5b61e57c56564ca8f8bbd3cb2056cb197a2f8a50046a',
   sdkModule: 'plugin-sdk/memory-core-host-runtime-core.js',
   sdkModuleSha256: 'a1f73364bffe3733312444352af51648791bf44edd276f745942ffd81e1c4ad4',
+  patchedSdkModuleSha256: '057ecfb34c456d343d412040d900854c6f02eb2aaeb4af56bf0d43090a9f6f67',
 });
 
 const verifyPrevious = `		if (params.contentBefore !== void 0 && (current == null ? params.requirePriorRecord === true :
 			previous?.originClass !== "agent" || previous.fileHash !== sha256(params.contentBefore))) {
+			throw new Error("unverified memory source");
+		}
+`;
+
+const verifyGroup = `		if (address.relativePath.startsWith("memory/sessions/") &&
+			(!params.sessionKey || current != null && previous?.sessionKey !== params.sessionKey)) {
 			throw new Error("unverified memory source");
 		}
 `;
@@ -38,7 +45,7 @@ async function markMemoryArtifactAgentWrite(params) {
 	let previous;
 	store.update(address.storeKey, (current) => {
 		previous = normalizeStoredProvenance(current, address);
-${verifyPrevious}		return {
+${verifyPrevious}${verifyGroup}		return {
 			version: 1,
 			workspaceKey: address.workspaceKey,
 			relativePath: address.relativePath,
@@ -69,10 +76,13 @@ function replaceOnce(source, find, replacement, label) {
 
 export function patchProvenanceModuleSource(original) {
   if (original.includes(MARKER)) {
-    if (!original.includes('markMemoryArtifactAgentWrite as o')) throw new Error('incomplete memory provenance patch');
-    if (original.includes(MARK_FUNCTION)) return original;
-    const legacy = MARK_FUNCTION.replace(verifyPrevious, '');
-    return replaceOnce(original, legacy, MARK_FUNCTION, 'previous provenance writer');
+    const hashOnly = MARK_FUNCTION.replace(verifyGroup, '');
+    const legacy = hashOnly.replace(verifyPrevious, '');
+    const writer = [MARK_FUNCTION, hashOnly, legacy].find(source => original.includes(source));
+    if (!writer) throw new Error('unknown previous provenance writer');
+    original = replaceOnce(original, writer + '//#endregion\nexport { ', '//#endregion\nexport { ', 'previous provenance writer');
+    original = replaceOnce(original, 'clearMemoryArtifactProvenance as t, markMemoryArtifactAgentWrite as o };', 'clearMemoryArtifactProvenance as t };', 'previous provenance export');
+    verifyDigest(original, PIN.moduleSha256, PIN.module);
   }
   let result = replaceOnce(original, '//#endregion\nexport { ', `${MARK_FUNCTION}//#endregion\nexport { `, 'provenance region end');
   result = replaceOnce(result, 'clearMemoryArtifactProvenance as t };', 'clearMemoryArtifactProvenance as t, markMemoryArtifactAgentWrite as o };', 'provenance export list');
@@ -80,7 +90,10 @@ export function patchProvenanceModuleSource(original) {
 }
 
 export function patchSdkModuleSource(original) {
-  if (original.includes('markMemoryArtifactAgentWrite')) return original;
+  if (original.includes('markMemoryArtifactAgentWrite')) {
+    verifyDigest(original, PIN.patchedSdkModuleSha256, PIN.sdkModule);
+    return original;
+  }
   let result = replaceOnce(
     original,
     'import { i as readMemoryArtifactProvenance, n as listMemoryArtifactProvenance } from "../memory-artifact-provenance-DfnnFfMY.mjs";',
@@ -99,12 +112,15 @@ function atomicWrite(target, content) {
   fs.renameSync(temporary, target);
 }
 
+function verifyDigest(source, sha256, relative) {
+  if (createHash('sha256').update(source).digest('hex') !== sha256) throw new Error(`pinned module digest mismatch: ${relative}`);
+}
+
 function readPinned(root, relative, sha256, markerCheck) {
   const file = path.join(root, relative);
   if (!fs.statSync(file).isFile()) throw new Error(`pinned module missing: ${relative}`);
   const original = fs.readFileSync(file, 'utf8');
-  const digest = createHash('sha256').update(original).digest('hex');
-  if (digest !== sha256 && !markerCheck(original)) throw new Error(`pinned module digest mismatch: ${relative}`);
+  if (!markerCheck(original)) verifyDigest(original, sha256, relative);
   return { file, original };
 }
 

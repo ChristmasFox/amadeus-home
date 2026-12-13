@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // WhatsApp adapter patches: native batching plus the Amadeus transport lifecycle.
 // Reply delivery semantics belong to the version-pinned typed channel boundary.
+import { createHash } from 'node:crypto';
 import { chmod, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -95,17 +96,69 @@ export function patchWhatsAppConversationBatchingSource(original) {
   return result;
 }
 
+function readSingleTextV1(source) {
+  if (!source.includes('amadeus-whatsapp-single-text-v1')) return;
+  const guards = source.match(/\tconst singleTexts = new Map\(\);[\s\S]*?first\.timer\.unref\?\.\(\);\n\t\};/u)?.[0];
+  const timer = source.match(/\t\t\t\/\/ amadeus-whatsapp-single-text-v1[\s\S]*?watchSingleText\(key, message\);\n\t\t\t\t\}/u)?.[0];
+  if (!guards || !timer || createHash('sha256').update(guards).update(timer).digest('hex') !==
+    '72f401e780899c0faf1c0e7ef4ac582443a3e50a7e50520ffda91d9519b67249') {
+    throw new Error('WhatsApp v1 single text patch mismatch');
+  }
+  return { guards, timer };
+}
+
 function patchWhatsAppSingleTextSource(original) {
-  const marker = 'amadeus-whatsapp-single-text-v1';
-  const applied = original.includes(marker);
+  const marker = 'amadeus-whatsapp-single-text-v2';
+  const legacy = readSingleTextV1(original);
+  const applied = legacy || original.includes(marker);
   const listener = '\tconst messageDebouncer = createWhatsAppInboundMessageDebouncer({';
   const withAccount = `${listener}
 		singleTextAccountId: options.debounceMs === void 0
 			? options.cfg?.channels?.whatsapp?.defaultAccount
 			: void 0,`;
-  let result = replaceOnce(original, applied ? withAccount : listener, withAccount, 'WhatsApp default text account');
+  const withPreview = `${withAccount}
+		previewGroupActivation: ({ accountId, conversation }) => {
+			const cfg = options.loadConfig?.() ?? options.cfg;
+			if (accountId !== cfg?.channels?.whatsapp?.defaultAccount) return;
+			const base = resolveWhatsAppGroupSessionRoute(resolveAgentRoute({
+				cfg, channel: "whatsapp", accountId, peer: { kind: "group", id: conversation.id }
+			}));
+			const { route } = resolveConfiguredBindingRoute({
+				cfg, channel: "whatsapp", accountId: base.accountId ?? accountId, route: base, conversationId: conversation.id
+			});
+			return resolveGroupActivationFor({
+				cfg, accountId, agentId: route.agentId, sessionKey: route.sessionKey, conversationId: conversation.id, readOnly: true
+			});
+		},`;
+  let result = replaceOnce(original, legacy ? withAccount : applied ? withPreview : listener, withPreview, 'WhatsApp default text account');
+  const backfill = 'if (scopedEntry) await patchSessionEntry({';
+  const writable = 'if (!params.readOnly && scopedEntry) await patchSessionEntry({';
+  result = replaceOnce(result, original.includes(marker) ? writable : backfill, writable, 'WhatsApp activation backfill');
   const pending = '\tconst pendingKeys = /* @__PURE__ */ new Map();';
-  const guards = `${pending}
+  const guards = String.raw`${pending}
+	const nativeUser = (jid) => typeof jid === "string"
+		? jid.match(/^(\d+)(?::\d+)?@(s\.whatsapp\.net|lid)$/u)?.slice(1).join("@")
+		: void 0;
+	const groupMentionText = ({ admission, group, platform, event, payload }) => {
+		const targets = group?.mentions?.jids;
+		if (admission.conversation.kind !== "group" || !Array.isArray(targets) || targets.length !== 1
+			|| typeof event?.id !== "string" || !event.id.trim() || payload.channelStructuredContext || payload.mediaList
+			|| typeof payload.body !== "string" || payload.body !== payload.commandBody) return;
+		const target = nativeUser(targets[0]);
+		const sender = nativeUser(platform.senderJid);
+		const jid = nativeUser(platform.self?.jid ?? platform.selfJid);
+		const lid = nativeUser(platform.self?.lid ?? platform.selfLid);
+		if (!target || !sender || (target !== jid && target !== lid) || sender === jid || sender === lid) return;
+		const mention = /^@(\d+) +([^@＠]+)$/u.exec(payload.body.trim());
+		if (mention && (mention[1] === jid?.split("@")[0] || mention[1] === lid?.split("@")[0])) return mention[2];
+	};
+	const isStandaloneQuestion = (text) => {
+		const question = text.replace(/[?？]$/u, "");
+		return question === "在吗"
+			|| /^(?:我的)?(?:[今昨][天日]|最?近(?:[1-9]\d?|100|[一二两三四五六七八九十])[场局把盘])(?:战绩|战报)$/u.test(question)
+			|| /^(?:今晚|明晚|周[一二三四五六日天])(?:几点开黑|有人吃鸡吗|老时间吗)$/u.test(question)
+			|| /^(?:看[下看] *我的 *Steam *资料|(?:我的? *)?Steam *(?:好友谁在线|今天玩了多久|生涯总时长是多少))$/iu.test(question);
+	};
 	const singleTexts = new Map();
 	const isolation = Symbol.for("amadeus.whatsapp.single-text");
 	const clearBatchTimer = (batch) => {
@@ -117,35 +170,47 @@ function patchWhatsAppSingleTextSource(original) {
 	const watchSingleText = (key, message) => {
 		const first = pendingKeys.get(key);
 		const start = performance.now();
-		const { promise, resolve } = Promise.withResolvers();
-		const proof = { [isolation]: promise };
-		const finish = (alone) => {
-			if (singleTexts.get(key)?.proof !== proof) return;
-			singleTexts.delete(key);
-			clearTimeout(timer);
-			resolve(alone);
-		};
-		const timer = setTimeout(() => finish(true), message.debounceMs);
-		timer.unref?.();
-		first.timer = setTimeout((entry) => {
-			if (pendingKeys.get(key) !== first || performance.now() >= start + entry.debounceMs) return;
-			entry.amadeusSingleText = proof;
-			singleTexts.set(key, { proof, finish, deadline: start + 5 * entry.debounceMs });
+		first.timer = setTimeout(async () => {
+			if (message.admission.conversation.kind === "group") {
+				try {
+					if (await options.previewGroupActivation(message.admission) !== "always") return;
+				} catch {
+					return;
+				}
+			}
+			const remaining = start + message.debounceMs - performance.now();
+			if (pendingKeys.get(key) !== first || !first.timer || remaining <= 0) return;
+			const isolationCheck = message.admission.conversation.kind === "direct" ? Promise.withResolvers() : void 0;
+			const finish = (alone) => {
+				if (singleTexts.get(key)?.entry !== message) return;
+				singleTexts.delete(key);
+				clearTimeout(timer);
+				isolationCheck?.resolve(alone);
+			};
+			const timer = setTimeout(() => finish(true), Math.ceil(remaining));
+			timer.unref?.();
+			if (isolationCheck) message.amadeusSingleText = { [isolation]: isolationCheck.promise };
+			singleTexts.set(key, { entry: message, senderKey: first.senderKey, finish, deadline: start + 5 * message.debounceMs });
 			void debouncer.flushKey(key).catch(options.onError);
-		}, 400, message);
+		}, 400);
 		first.timer.unref?.();
 	};`;
-  result = replaceOnce(result, applied ? guards : pending, guards, 'WhatsApp single text window');
+  const previousGuards = legacy ? `${pending}\n${legacy.guards}` : applied ? guards : pending;
+  result = replaceOnce(result, previousGuards, guards, 'WhatsApp single text window');
+  const combined = 'await options.onMessage(combinedMessage);';
+  const merged = `delete combinedMessage.amadeusSelfMention;\n\t\t\t\t\t\t${combined}`;
+  result = replaceOnce(result, original.includes(marker) ? merged : combined, merged, 'WhatsApp merged mention cleanup');
   const failure = '\t\tonError: options.onError\n\t});';
   const cleanup = `		onError: (error, entries) => {
 			for (const entry of entries) {
 				const active = singleTexts.get(entry.debounceKey);
-				if (active && active.proof === entry.amadeusSingleText) active.finish(false);
+				if (active?.entry === entry) active.finish(false);
 			}
 			options.onError(error, entries);
 		}
 	});`;
-  result = replaceOnce(result, applied ? cleanup : failure, cleanup, 'WhatsApp failed text window');
+  const previousCleanup = legacy ? cleanup.replace('active?.entry === entry', 'active && active.proof === entry.amadeusSingleText') : applied ? cleanup : failure;
+  result = replaceOnce(result, previousCleanup, cleanup, 'WhatsApp failed text window');
   const drain = '\tconst drain = async () => {';
   const drainWindows = `${drain}
 		for (const batch of pendingKeys.values()) clearBatchTimer(batch);
@@ -155,17 +220,25 @@ function patchWhatsAppSingleTextSource(original) {
 				message.debounceKeyTracked = true;
 				trackKey(key, senderKey);`;
   const withTimer = `			// ${marker}
+			const { admission, payload } = message;
+			const plainText = message.platform.fromMe === false
+				&& payload?.amadeusPlainText === true && payload.amadeusHabitatForwarded === false
+				&& !payload.media && !payload.albumId && !payload.location && !message.quote && !message.event?.isBatched;
+			const mention = plainText && groupMentionText(message);
+			message.amadeusSelfMention = mention ? true : void 0;
 			const decision = message.debounceMs > 0 && options.shouldDebounce?.(message);
 			const active = singleTexts.get(key);
-			const deadline = active?.deadline ?? pending?.splitDeadline;
+			const prior = active ?? pending;
+			const deadline = prior && prior.senderKey === senderKey ? active?.deadline ?? pending?.splitDeadline : void 0;
 			clearBatchTimer(pending);
 			if (active) active.finish(!(decision ?? true));
 			if (decision ?? true) {
+				// A sender change may already have flushed the previous batch.
+				const startsBatch = !pendingKeys.has(key);
 				message.debounceKeyTracked = true;
 				trackKey(key, senderKey);
-				const { admission, payload } = message;
 				if (deadline !== void 0) {
-					if (active) message.amadeusSingleText = active.proof;
+					if (active?.entry.amadeusSingleText) message.amadeusSingleText = active.entry.amadeusSingleText;
 					const batch = pendingKeys.get(key);
 					batch.splitDeadline = deadline;
 					batch.timer = setTimeout(() => {
@@ -176,15 +249,13 @@ function patchWhatsAppSingleTextSource(original) {
 					batch.timer.unref?.();
 					// The SDK derives its batch cap from the first delay. The timer above enforces the live quiet period.
 					if (active) message.debounceMs = Math.max(900, message.debounceMs);
-				} else if (!pending && decision === true && message.debounceMs === 900
-					&& admission.conversation.kind === "direct" && message.platform.fromMe === false
-					&& payload?.amadeusPlainText === true && payload.amadeusHabitatForwarded === false
-					&& !payload.media && !payload.albumId && !payload.location && !message.quote && !message.event?.isBatched
+				} else if (startsBatch && decision === true && message.debounceMs === 900 && plainText
 					&& typeof admission.accountId === "string" && admission.accountId.trim()
-					&& admission.accountId === options.singleTextAccountId) {
+					&& admission.accountId === options.singleTextAccountId
+					&& (admission.conversation.kind === "direct" || (mention && isStandaloneQuestion(mention)))) {
 					watchSingleText(key, message);
 				}`;
-  return replaceOnce(result, applied ? withTimer : tracking, withTimer, 'WhatsApp single text timer');
+  return replaceOnce(result, legacy?.timer ?? (applied ? withTimer : tracking), withTimer, 'WhatsApp single text timer');
 }
 
 export function patchWhatsAppNativeBatchingSource(original) {

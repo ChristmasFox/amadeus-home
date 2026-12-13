@@ -3,6 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, type
 import { chown, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import { FsSafeError, root } from 'openclaw/plugin-sdk/infra-runtime';
+import { weeklyGame } from './group-game.js';
 import { recentState, renewable } from './association-language.js';
 import { dayValidator, shanghaiDay, validDay } from './memory-calendar.js';
 
@@ -11,7 +12,7 @@ export type PrivateFact = { day: string; text: string; automatic: boolean };
 export type MemoryMutation =
   | { action: 'add' | 'forget'; text: string; previousText?: never }
   | { action: 'replace'; text: string; previousText: string };
-export type NoteOrigin = { originClass: string; fileHash: string };
+export type NoteOrigin = { originClass: string; fileHash: string; sessionKey?: string };
 export type ProvenanceStatus = 'recorded' | 'unavailable' | 'unchanged';
 
 export const SECTION_TITLE = '## 近期记住（由 remember 写入）';
@@ -76,6 +77,7 @@ export type RememberResult =
 export type RefusalReason =
   | 'invalid_request'
   | 'automatic_refused'
+  | 'group_provenance_failed'
   | 'invalid_managed_section'
   | 'unsafe_path'
   | 'ambiguous_match'
@@ -89,6 +91,7 @@ export type RefusalReason =
 
 const refusals: Record<RefusalReason, string> = {
   automatic_refused: '未满足自动记录条件，没有写入。',
+  group_provenance_failed: '无法确认或记录本群记忆的来源，本次没有改动，请稍后重试。',
   invalid_managed_section: '记忆区块的标记或换行异常，请先检查文件，这次没有写入。',
   invalid_request: '请检查操作、范围和文本。仅更正时需要 previousText 填完整旧句。',
   unsafe_path: '无法确认记忆文件归属，未写入。',
@@ -127,14 +130,23 @@ function normalizeForCompare(value: string): string {
     .replace(/[。、,!?;.]+$/u, '').trimEnd();
 }
 
-function containsFact(bullets: string[], text: string): boolean {
+function weeklyKey(text: string) {
+  const slot = weeklyGame(text);
+  return slot && `${slot.weekday} ${slot.time} ${slot.game}`;
+}
+
+function containsFact(bullets: string[], text: string, group = false): boolean {
+  const slot = group && weeklyKey(text);
   const key = normalizeForCompare(text);
   if (!key) return false;
   return bullets.some((line) => {
     const bullet = line.replace(/\r?\n$/u, '');
     if (!isFactLine(bullet)) return false;
     const entries = bullet.startsWith(COMPACT_PREFIX) ? bullet.slice(COMPACT_PREFIX.length).split(COMPACT_SEPARATOR) : [bulletText(bullet)];
-    return entries.some((entry) => normalizeForCompare(entry) === key);
+    return entries.some((entry) => {
+      const prior = group && weeklyKey(entry);
+      return slot || prior ? slot === prior : normalizeForCompare(entry) === key;
+    });
   });
 }
 
@@ -190,7 +202,7 @@ function isAutomatic(line: string): boolean {
   return Boolean(DATED_PREFIX.exec(line)?.[2]);
 }
 
-function privateFacts(lines: string[], positions?: number[]): PrivateFact[] {
+function datedFacts(lines: string[], scope: MemoryScope, positions?: number[]): PrivateFact[] {
   const facts: PrivateFact[] = [];
   const valid = dayValidator();
   for (const [index, line] of lines.entries()) {
@@ -199,7 +211,7 @@ function privateFacts(lines: string[], positions?: number[]): PrivateFact[] {
     const day = match[1]!;
     if (!valid(day)) continue;
     const text = line.slice(match[0].length).replace(/\r?\n$/u, '');
-    const clean = sanitizeEntry(text, 'private');
+    const clean = sanitizeEntry(text, scope);
     if ('text' in clean && clean.text === text) {
       positions?.push(index);
       facts.push({ day, text, automatic: Boolean(match[2]) });
@@ -224,6 +236,20 @@ export function privateFactReader(workspaceDir: string) {
   };
 }
 
+export function groupMemoryHeader(sessionKey: string) {
+  return `# 群聊独立记忆\n\nSession Key: ${sessionKey}\n\n`;
+}
+
+export function readGroupFacts(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number) {
+  if (source.originClass !== 'agent' || source.sessionKey !== sessionKey) return [];
+  const content = readManagedNote(workspaceDir, path)?.content;
+  if (!content || sha256(content) !== source.fileHash || !content.startsWith(groupMemoryHeader(sessionKey))) return [];
+  const section = splitSection(content);
+  if (!section || section === 'invalid') return [];
+  const today = shanghaiDay(sentAt);
+  return datedFacts(section.lines, 'public').filter(row => !row.automatic && row.day <= today).map(row => row.text);
+}
+
 function readSnapshot(workspaceDir: string, source?: NoteOrigin | null, last?: Snapshot): Snapshot | undefined {
   const empty = { hash: undefined, rows: [], revisedAtMs: 0 };
   try {
@@ -234,7 +260,7 @@ function readSnapshot(workspaceDir: string, source?: NoteOrigin | null, last?: S
     const section = note && splitSection(note.content);
     if (section === 'invalid') return source === undefined ? empty : undefined;
     if (source === null && section?.lines.some(isAutomatic)) return;
-    return section ? { hash: source?.fileHash, rows: privateFacts(section.lines), revisedAtMs: section.revisedAtMs } : empty;
+    return section ? { hash: source?.fileHash, rows: datedFacts(section.lines, 'private'), revisedAtMs: section.revisedAtMs } : empty;
   } catch {
     return source === undefined ? empty : undefined;
   }
@@ -277,13 +303,15 @@ function compactEntry(text: string): string {
   return text.replaceAll(COMPACT_SEPARATOR, ';');
 }
 
-function removeMatching(bullets: string[], query: string): { bullets: string[]; removed: number } {
+function removeMatching(bullets: string[], query: string, group: boolean) {
+  const slot = group && weeklyKey(query);
+  if (slot) return removeFacts(bullets, entry => weeklyKey(entry) === slot);
   const needle = normalizeForCompare(query);
   const exact = containsFact(bullets, query);
   if (!exact && needle.length < 2) return { bullets, removed: 0 };
   return removeFacts(bullets, (entry) => {
     const value = normalizeForCompare(entry);
-    return exact ? value === needle : value.includes(needle);
+    return exact ? value === needle && !(group && weeklyGame(entry)) : value.includes(needle);
   });
 }
 
@@ -463,7 +491,7 @@ function applyObservations(section: Section, request: Observation): string[] | R
   const day = shanghaiDay(request.observedAtMs);
   if (!day || request.observedAtMs <= section.revisedAtMs || request.stillCurrent() !== true) return 'automatic_refused';
   const positions: number[] = [];
-  const previous = privateFacts(section.lines, positions);
+  const previous = datedFacts(section.lines, 'private', positions);
   const entries = request.entries(previous);
   if (!entries.length || entries.length > 3) return 'automatic_refused';
   const retired = new Set<number>();
@@ -502,6 +530,7 @@ function applyObservations(section: Section, request: Observation): string[] | R
  */
 export function rememberFact(request: RememberRequest): Promise<RememberResult> {
   const relativePath = request.relativePath ?? FILE_FOR_SCOPE[request.scope];
+  const group = request.scope === 'public' && relativePath.startsWith('memory/sessions/');
   const automatic = request.action === 'observe' ? request : undefined;
   if (automatic && (request.scope !== 'private' ||
       relativePath !== FILE_FOR_SCOPE.private || request.initialHeader !== undefined ||
@@ -527,6 +556,10 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
       if (automatic && before.length > FILE_BUDGET.private) return refuse('file_too_large');
       const section = splitSection(before) ?? newSection(before);
       if (section === 'invalid') return refuse('invalid_managed_section');
+      if (group && !request.markProvenance &&
+          ((cleaned && weeklyGame(cleaned.text)) || datedFacts(section.lines, 'public').some(({ text }) => weeklyGame(text)))) {
+        return refuse('group_provenance_failed');
+      }
       let bullets = section.lines;
       let removed: number | undefined;
       if (automatic) {
@@ -538,8 +571,9 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         bullets = updated;
       } else if (!cleaned) return refuse('invalid_request');
       else if (request.action === 'forget') {
-        const outcome = removeMatching(bullets, cleaned.text);
+        const outcome = removeMatching(bullets, cleaned.text, group);
         if (outcome.removed === 0) return refuse('not_found');
+        if (outcome.removed > 1 && group && weeklyGame(cleaned.text)) return refuse('ambiguous_match');
         bullets = outcome.bullets;
         removed = outcome.removed;
       } else {
@@ -547,9 +581,12 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         if (previous) {
           const oldDigest = compactEntry(previous.text);
           const newDigest = compactEntry(cleaned.text);
+          const oldSlot = group && weeklyKey(previous.text);
+          const newSlot = group && weeklyKey(cleaned.text);
           const outcome = removeFacts(bullets, (entry, compacted, wasAutomatic) => {
-            const matchesOld = entry === (compacted ? oldDigest : previous.text);
-            const matchesNew = entry === (compacted ? newDigest : cleaned.text);
+            const slot = group && weeklyKey(entry);
+            const matchesOld = oldSlot ? slot === oldSlot : entry === (compacted ? oldDigest : previous.text);
+            const matchesNew = newSlot ? slot === newSlot : entry === (compacted ? newDigest : cleaned.text);
             unchanged ||= matchesOld && matchesNew && !wasAutomatic;
             return matchesOld;
           });
@@ -560,7 +597,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         const day = shanghaiDay(request.now?.getTime() ?? Date.now());
         if (!day) return refuse('invalid_request');
         if (request.scope === 'private') bullets = withoutAutomaticMatch(bullets, cleaned.text);
-        const targetExists = containsFact(bullets, cleaned.text);
+        const targetExists = containsFact(bullets, cleaned.text, group);
         if (unchanged || (!previous && targetExists)) {
           return { ok: true, status: 'duplicate', file: relativePath, scope: request.scope, provenance: 'unchanged' };
         }
@@ -582,7 +619,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
           rollback = await request.markProvenance({
             workspaceDir,
             relativePath,
-            ...(automatic || priorAutomatic ? { contentBefore: before, requirePriorRecord: priorAutomatic } : {}),
+            ...(automatic || priorAutomatic || group ? { contentBefore: before, requirePriorRecord: priorAutomatic || (group && !!existing) } : {}),
             contentAfter: after,
             observedAt: (request.now ?? new Date()).getTime(),
             ...(request.sessionId ? { sessionId: request.sessionId } : {}),
@@ -594,6 +631,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         }
       }
       if (automatic && typeof rollback !== 'function') return refuse('automatic_refused');
+      if (group && request.markProvenance && typeof rollback !== 'function') return refuse('group_provenance_failed');
       let committed = false;
       try {
         const current = await readCurrent();

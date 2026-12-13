@@ -23,6 +23,15 @@ import { registerThinkingLevel } from '../../thinking-level.js';
 import { registerMemoryCorpus, registerMemoryRecallRule } from '../../memory-corpus.js';
 import { registerToolBudget } from '../../tool-budget.js';
 
+const IDENTITY_RESOLVE_DESCRIPTION = [
+  'For identity questions and person-specific group PUBG, call first this turn before memory_search or memory_get.',
+  'Use reference=self for 我/我的/本人 (trusted sender), reference=alias and alias=X per nickname (confirmed group aliases before global presets), mention/reply_sender for trusted references.',
+  'Pass resolved personId to PUBG personIds. Never infer self from USER.md or assume owner when unbound.',
+  'Channel names, phones and JIDs are never PUBG accounts. Never treat tool errors as not_found.',
+  'Recall only in this DM/group session. Missing scope means unavailable.',
+  'Only for past chat after alias not_found use same-session sessions_search then sessions_history. Retrieval failure means unknown, not absence.',
+].join(' ');
+
 const IdentityResolveParameters = Type.Object({
   reference: Type.Union([
     Type.Literal('self'), Type.Literal('alias'), Type.Literal('person'), Type.Literal('mention'), Type.Literal('reply_sender'),
@@ -118,7 +127,7 @@ export function registerIdentity(api: OpenClawPluginApi): void {
   registerToolBudget(api);
   registerMemoryCorpus(api);
   registerMemoryRecallRule(api);
-  registerTool(api, 'identity_resolve', 'MANDATORY FIRST ROUTE for identity questions (except PUBG queries, where pubg_* tools accept personAliases or omit subject for self directly without calling identity_resolve first): before any memory_search or memory_get, call this once for every named alias with reference=alias and alias=X, and for 我/我的/本人 with reference=self. Never use USER.md to answer 我是谁, never substitute Arthur/owner for an unbound sender, and never treat a tool failure as not_found. Scoped facts stay in the current direct or group session; never widen recall across conversations, and missing scope means unavailable. Only when an alias is not_found and the question is about past conversation may you call same-session sessions_search then sessions_history; retrieval failure is unknown, not absence. Resolve a canonical Person from trusted sender metadata, a preloaded/confirmed alias, or a person id. Alias resolution checks group aliases before global presets. This tool never treats a channel display name, phone number, or JID as a PUBG account.', IdentityResolveParameters, async (params, context) => compactIdentityResolveResult(await identityResolve(configFor(api), params as Static<typeof IdentityResolveParameters> as IdentityResolveInput, context)));
+  registerTool(api, 'identity_resolve', IDENTITY_RESOLVE_DESCRIPTION, IdentityResolveParameters, async (params, context) => compactIdentityResolveResult(await identityResolve(configFor(api), params as Static<typeof IdentityResolveParameters> as IdentityResolveInput, context)));
   registerTool(api, 'identity_get_person', 'Read one canonical Person, including confirmed aliases, channel bindings, and provider-neutral external accounts.', IdentityGetPersonParameters, async (params) => identityGetPerson(configFor(api), params as Static<typeof IdentityGetPersonParameters> as IdentityGetPersonInput));
   registerTool(api, 'identity_bind_channel', 'Owner-confirm a trusted current sender, mention, or replied sender as a canonical Person. Channel identity comes only from OpenClaw metadata, never from tool text.', IdentityBindChannelParameters, async (params, context) => identityBindChannel(configFor(api), params as Static<typeof IdentityBindChannelParameters> as IdentityBindChannelInput, context));
   registerTool(api, 'identity_add_alias', 'Add a confirmed alias or a group-scoped observed alias candidate. Observed candidates never become reliable without confirmation.', IdentityAddAliasParameters, async (params, context) => identityAddAlias(configFor(api), params as Static<typeof IdentityAddAliasParameters> as IdentityAddAliasInput, context));

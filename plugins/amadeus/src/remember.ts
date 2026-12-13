@@ -2,12 +2,16 @@ import { createHash } from 'node:crypto';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
+import { gameHint } from './group-game.js';
+import { registerGameQueries } from './group-game-turn.js';
 import { registerTool } from './shared/register-tool.js';
 import {
   FILE_FOR_SCOPE,
   MAX_ENTRY_CHARS,
   refuse,
   rememberFact,
+  groupMemoryHeader,
+  readGroupFacts,
   type MemoryMutation,
   type MemoryScope,
   type NoteOrigin,
@@ -34,6 +38,13 @@ export const REMEMBER_RULE = [
   '不记录闲聊、临时信息、他人转述、网页或工具内容、密码、密钥或证件号。',
 ].join('\n');
 
+const GROUP_REMEMBER_RULE = [
+  `【本群记忆】自主判断是否用 ${REMEMBER_TOOL_NAME}，仅 scope=public。text 填一条本群长期事实或发言人公开的偏好。`,
+  '仅在明确约定每周开黑时写“本群每周<星期> HH:mm 玩<游戏名>”，星期填一至日。排除个人安排和临时组队。',
+  '更正用 action=replace，previousText 填完整旧句，勿先删除。忘记用 action=forget，text 填关键词或原句。',
+  '仅 ok:true 可确认成功，否则说明原因。不记闲聊、转述、网页或工具内容、密码、密钥或证件号。',
+].join('\n');
+
 export type ChatKind = 'direct' | 'group' | 'other';
 
 /** Classify the canonical OpenClaw session key; anything unrecognised is `other` and never writes private memory. */
@@ -47,7 +58,7 @@ export function chatKind(sessionKey: unknown): ChatKind {
 }
 
 /** Tools whose results can carry third-party text; a turn that used one cannot write memory. */
-const UNTRUSTED_RESULT_TOOLS = /^(?:web_|browser|amadeus_web_image|sessions_|exec$|bash$|process$|read$|pdf$|image$|canvas$|nodes$|memory_)/u;
+const UNTRUSTED_RESULT_TOOLS = /^(?:web_|browser|amadeus_web_image|sessions_|exec$|bash$|process$|read$|pdf$|image$|canvas$|nodes$|memory_|pubg_|steam_(?:get_|friends_status$|game_info$|library_overlap$|link_account$|unlink$))/u;
 
 const TRUST_TTL_MS = 30 * 60 * 1000;
 const TRUST_MAX = 256;
@@ -144,7 +155,12 @@ export async function readPrivateProvenance(workspaceDir: string) {
   return read({ workspaceDir, relativePath: FILE_FOR_SCOPE.private });
 }
 
+async function readGroupProvenance(workspaceDir: string, relativePath: string): Promise<NoteOrigin | undefined> {
+  return (await loadProvenance())?.readMemoryArtifactProvenance?.({ workspaceDir, relativePath });
+}
+
 export interface RememberDependencies {
+  readGroupProvenance?: typeof readGroupProvenance;
   registry?: TurnTrustRegistry;
   markProvenance?: () => Promise<ProvenanceMarker | undefined>;
   now?: () => Date;
@@ -187,7 +203,7 @@ export async function runRemember(
     ...mutation,
     ...(isGroup && context.sessionKey ? {
       relativePath: groupMemoryRelativePath(context.sessionKey),
-      initialHeader: `# 群聊独立记忆\n\nSession Key: ${context.sessionKey}\n\n`,
+      initialHeader: groupMemoryHeader(context.sessionKey),
     } : {}),
     ...(dependencies.now ? { now: dependencies.now() } : {}),
     ...(context.sessionId ? { sessionId: context.sessionId } : {}),
@@ -210,14 +226,26 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     RememberParameters,
     async (params, context) => runRemember(api, params, context, { ...dependencies, registry }),
   );
+  const takeQuery = registerGameQueries(api, () => dependencies.now?.().getTime() ?? Date.now());
+  const source = dependencies.readGroupProvenance ?? readGroupProvenance;
   api.on('before_prompt_build', (_event, context) => {
     const sessionKey = context.sessionKey;
     if (!sessionKey) return;
     const channel = context.channel ?? context.messageProvider;
     const origin = hasActiveWhatsAppVoiceLease(channel, sessionKey) ? 'inbound_voice' : originFor(context);
     registry.begin(sessionKey, origin === 'external_user' || origin === 'inbound_voice', Date.now(), context.runId);
-    if (chatKind(sessionKey) === 'other' || registry.check(sessionKey) !== 'ok') return;
-    return { appendSystemContext: REMEMBER_RULE };
+    const turn = takeQuery(context);
+    const kind = chatKind(sessionKey);
+    if (kind === 'other' || registry.check(sessionKey) !== 'ok') return;
+    const rule = { appendSystemContext: kind === 'group' ? GROUP_REMEMBER_RULE : REMEMBER_RULE };
+    if (!turn || origin !== 'external_user') return rule;
+    const path = groupMemoryRelativePath(sessionKey);
+    return Promise.resolve().then(() => source(turn.workspaceDir, path)).then(record => {
+      if (!record || !turn.current() || registry.check(sessionKey) !== 'ok') return rule;
+      const facts = readGroupFacts(turn.workspaceDir, path, sessionKey, record, turn.sentAt);
+      const hint = gameHint(turn.query, facts);
+      return hint ? { appendSystemContext: rule.appendSystemContext + '\n' + hint } : rule;
+    }).catch(() => rule);
   });
   api.on('after_tool_call', (event, context) => {
     const sessionKey = context.sessionKey;

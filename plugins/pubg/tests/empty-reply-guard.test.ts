@@ -27,3 +27,53 @@ test('a bare ** is dropped when nothing was obtained, and replaced by the PUBG d
   hooks.after_tool_call!({ toolName: 'pubg_query_stats', runId: 'run-b', result: { status: 'error', displayText: 'x' } }, {});
   assert.deepEqual(hooks.reply_payload_sending!({ payload: { text: '**' }, runId: 'run-b' }, {}), { cancel: true, reason: 'empty_reply' }, 'only successful results are reused');
 });
+
+test('group empty replies need a successful result with a matching run ID', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const after = harness().after_tool_call!;
+  const send = harness().reply_payload_sending!;
+  const ctx = { sessionKey: 'agent:main:whatsapp:group:empty' };
+  const result = { toolName: 'pubg_query_stats', result: { status: 'ok', displayText: '战报' } };
+  const payload = { text: '**' };
+  after(result, { ...ctx, runId: 'one' });
+  assert.equal(send({ payload, runId: 'two' }, ctx)?.cancel, true);
+  assert.equal(send({ payload }, ctx)?.cancel, true);
+  assert.equal(send({ payload, runId: 'one' }, ctx)?.payload?.text, '战报');
+  assert.equal(send({ payload, runId: 'one' }, { ...ctx, runId: 'two' })?.cancel, true);
+  t.mock.timers.tick(600_001);
+  assert.equal(send({ payload, runId: 'one' }, ctx)?.cancel, true);
+  after(result, ctx);
+  assert.equal(send({ payload }, ctx)?.cancel, true);
+});
+
+test('markup recovery ignores native payloads and cannot resurrect an earlier result after a tool failure', () => {
+  const hooks = harness();
+  const context = { sessionKey: 'agent:main:whatsapp:group:markup', runId: 'markup-retry' };
+  const tool = { toolName: 'pubg_query_stats', result: { status: 'ok', displayText: '昨日战绩' } };
+  hooks.after_tool_call!(tool, context);
+  const send = hooks.reply_payload_sending!;
+  for (const payload of [
+    { channelData: { amadeusDelivery: {} } }, { text: '**', isStatusNotice: true }, { text: '', spokenText: '语音' },
+    { text: 'NO_REPLY' }, { text: '**', mediaUrls: ['file:///photo'] }, { text: '', audioAsVoice: true },
+  ]) assert.equal(send({ kind: 'final', payload }, context), undefined);
+  assert.equal(send({ kind: 'block', payload: { text: '**' } }, context), undefined);
+  hooks.after_tool_call!({ ...tool, error: 'timeout' }, context);
+  assert.equal(send({ kind: 'final', payload: { text: '**' } }, context)?.cancel, true);
+});
+
+test('a tool card needs the same session and run even when groups reuse a run ID', () => {
+  const after = harness().after_tool_call!;
+  const send = harness().reply_payload_sending!;
+  const a = { sessionKey: 'agent:main:whatsapp:group:alpha:thread:whatsapp-account-secondary', runId: 'shared-empty' };
+  const b = { ...a, sessionKey: a.sessionKey.replace('alpha', 'beta') };
+  const otherAccount = { ...a, sessionKey: a.sessionKey.replace('secondary', 'primary') };
+  const tool = { toolName: 'pubg_query_stats', result: { status: 'ok', displayText: '甲组战报' } };
+  const payload = { text: '**' };
+  after(tool, a);
+  for (const ctx of [b, otherAccount, { runId: a.runId }]) assert.equal(send({ payload }, ctx)?.cancel, true);
+  assert.equal(send({ payload, sessionKey: b.sessionKey }, a)?.cancel, true);
+  after({ ...tool, sessionKey: a.sessionKey }, b);
+  assert.equal(send({ payload }, b)?.cancel, true);
+  after({ ...tool, error: 'timeout' }, b);
+  assert.equal(send({ payload }, a)?.payload.text, '甲组战报');
+});

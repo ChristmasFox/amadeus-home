@@ -1,6 +1,7 @@
 import { SteamApiError, type GameStat, type PlayerSummary, type SteamClient, type Unknown } from './client.js';
 import { businessCalendar, type BusinessCalendar } from './business-day.js';
 import { AchievementCatalog, summariseAchievements, type AchievementClient, type AchievementMode } from './achievements.js';
+import { SteamReadCache, type Visibility } from './read-cache.js';
 import { parseSteamReference } from './domain.js';
 import { CARD_REPLY_GUIDE, renderPlayingCard, renderPlaytimeCard, renderPlaytimeGroupCard } from './cards.js';
 import { gameLabel } from './game-aliases.js';
@@ -12,6 +13,7 @@ export interface SteamCaller {
   senderKey?: string;
   /** The WhatsApp group of this session, absent in a direct chat. */
   groupId?: string;
+  readScope?: string;
   isOwner: boolean;
   /** Trusted sender keys of @mentions and of the replied-to message, in host order. */
   mentions: string[];
@@ -33,16 +35,11 @@ export interface SteamCaller {
 export interface SteamToolDependencies {
   store: SteamStore;
   client: Pick<SteamClient, 'resolveVanity' | 'playerSummaries' | 'ownedGames' | 'recentGames' | 'friendList' | 'hasKey'> & Partial<AchievementClient> & Partial<Pick<SteamClient, 'steamLevel' | 'badges' | 'playerBans' | 'currentPlayers' | 'news' | 'userStats' | 'wishlist' | 'storeNames' | 'storeSearch'>>;
-  /** Short-lived answers of the extra Web API reads (level, bans, players online, news, wishlists, names). */
-  extraCache?: Map<string, { at: number; value: unknown }>;
+  reads?: SteamReadCache;
   /** The business day used for play time: the same calendar the PUBG daily review uses (defaults to PUBG's own defaults). */
   calendar?: BusinessCalendar;
   /** Cached achievement names and rarity; created on first use. */
   achievementCatalog?: AchievementCatalog;
-  /** Short-lived friend snapshots, shared by calls so a follow-up question does not refetch. */
-  /** Owned-game lists per account, kept briefly: a library changes slowly and the endpoint is rate limited. */
-  ownedCache?: Map<string, { at: number; value: Unknown<GameStat[]> }>;
-  friendsCache?: Map<string, { at: number; friends: PlayerSummary[]; truncated: boolean; accountCount: number; accountsHidden: number }>;
   now?: () => number;
 }
 
@@ -122,6 +119,7 @@ export async function steamLinkAccount(deps: SteamToolDependencies, caller: Stea
     if (!steamId) return { status: 'not_found', reason: 'vanity_not_found' };
     const summary = (await deps.client.playerSummaries([steamId])).get(steamId);
     if (!summary) return { status: 'not_found', reason: 'profile_not_found' };
+    if (summary.profilePublic === false) deps.reads?.revokeProfile(steamId);
     const candidate = { steamId, name: summary.name, ...(summary.avatarUrl ? { avatarUrl: summary.avatarUrl } : {}), profilePublic: summary.profilePublic };
     if (params.confirm !== true) {
       return { status: 'needs_confirmation', candidate, instruction: '请把昵称告诉用户并问是不是这个账号；用户明确确认后，再用 confirm=true 重新调用。' };
@@ -147,8 +145,8 @@ export async function steamLinkAccount(deps: SteamToolDependencies, caller: Stea
 }
 
 /** Removes one of the sender's accounts (named by SteamID, link or nickname), or all of them when asked, or the only one. */
-export function steamUnlink(deps: SteamToolDependencies, caller: SteamCaller, params: { account?: string; all?: boolean } = {}): unknown {
-  const own = ownLinks(deps, caller);
+export function steamUnlink(runtime: SteamToolDependencies, caller: SteamCaller, params: { account?: string; all?: boolean } = {}): unknown {
+  const own = ownLinks(runtime, caller);
   if (!own.length) return { status: 'not_linked' };
   let chosen: SteamLink[];
   if (params.all) chosen = own;
@@ -160,7 +158,10 @@ export function steamUnlink(deps: SteamToolDependencies, caller: SteamCaller, pa
     if (chosen.length !== 1) return { status: chosen.length ? 'needs_choice' : 'account_not_found', accounts: own.map((link) => link.personaName) };
   } else if (own.length === 1) chosen = own;
   else return { status: 'needs_choice', accounts: own.map((link) => link.personaName) };
-  for (const link of chosen) deps.store.unlink(link.senderKey, link.steamId);
+  for (const link of chosen) {
+    runtime.reads?.revokeProfile(link.steamId);
+    runtime.store.unlink(link.senderKey, link.steamId);
+  }
   return { status: 'unlinked', removed: chosen.map((link) => link.personaName), remaining: own.length - chosen.length };
 }
 
@@ -222,13 +223,122 @@ export function targetFor(deps: SteamToolDependencies, caller: SteamCaller, pers
   return { links, self };
 }
 
+function binding(link: SteamLink) {
+  return [link.steamId, link.senderKey, link.personId, link.linkedAt];
+}
+
+export class SteamRequest {
+  private readonly checks: Array<() => boolean> = [];
+  private readonly observed = new Set<Visibility>();
+  private readonly withheld = new Set<string>();
+  private readonly reads: SteamReadCache;
+
+  constructor(readonly deps: SteamToolDependencies, private readonly caller: SteamCaller) {
+    this.reads = deps.reads ??= new SteamReadCache();
+  }
+
+  run(work: () => Promise<unknown>): Promise<unknown> {
+    return guarded(this.deps, async () => {
+      const stop = this.reads.watch(this.observed);
+      try {
+        const result = await work();
+        if (this.containsRevokedData() || !this.checks.every((check) => check())) {
+          return { status: 'refused', reason: 'access_changed' };
+        }
+        return result;
+      } finally {
+        stop();
+      }
+    });
+  }
+
+  private containsRevokedData(): boolean {
+    for (const read of this.observed) {
+      for (const [source, state] of read) if (state === 'revoked' && !this.withheld.has(source)) return true;
+    }
+    return false;
+  }
+
+  privateAchievements(id: string) {
+    this.withheld.add(`owned:${id}`);
+    return { status: 'ok', achievements: { known: false, reason: 'profile_private' } };
+  }
+
+  target(person: Person, options: { includeUnshared?: boolean } = {}): Target {
+    const resolve = () => targetFor(this.deps, this.caller, person, options);
+    const target = resolve();
+    if ('links' in target) {
+      const before = JSON.stringify(target.links.map(binding));
+      this.checks.push(() => {
+        const after = resolve();
+        return 'links' in after && JSON.stringify(after.links.map(binding)) === before;
+      });
+    }
+    return target;
+  }
+
+  members() {
+    const resolve = () => groupMembersOf(this.deps, this.caller);
+    const members = resolve();
+    const bindings = (group: typeof members) => JSON.stringify(group.flatMap(({ links }) => links.map(binding)));
+    const before = bindings(members);
+    this.checks.push(() => bindings(resolve()) === before);
+    return members;
+  }
+
+  async live<T>(endpoint: 'owned' | 'friends' | 'profile', id: string, load: () => Promise<Unknown<T>>, visibility: Visibility = new Map()): Promise<Unknown<T>> {
+    const source = `${endpoint}:${id}`;
+    this.observed.add(visibility);
+    visibility.set(source, 'open');
+    const result = await load();
+    if (!result.known) {
+      visibility.delete(source);
+      if (result.reason === 'profile_private') {
+        if (endpoint === 'profile') this.reads.revokeProfile(id);
+        else this.reads.revoke(source);
+      }
+    }
+    return result;
+  }
+
+  async summaries(ids: string[], visibility: Visibility = new Map()): Promise<Map<string, PlayerSummary>> {
+    this.observed.add(visibility);
+    for (const id of ids) {
+      visibility.set(`profile:${id}`, 'open');
+      visibility.set(`owned:${id}`, 'open');
+    }
+    const summaries = await this.deps.client.playerSummaries(ids);
+    for (const id of ids) {
+      const summary = summaries.get(id);
+      if (!summary?.profilePublic || !(summary.gameId || summary.gameName)) visibility.delete(`owned:${id}`);
+      if (summary?.profilePublic) continue;
+      visibility.delete(`profile:${id}`);
+      if (summary?.profilePublic === false) this.reads.revokeProfile(id);
+    }
+    return summaries;
+  }
+
+  personal<T>(endpoint: 'owned' | 'friends', links: SteamLink[], ttl: number, load: (visibility: Visibility) => Promise<T>): Promise<T> {
+    const { caller, deps, reads } = this;
+    const key = JSON.stringify([endpoint, caller.readScope, caller.groupId, caller.senderKey, links.map(binding)]);
+    const visibility: Visibility = new Map();
+    return reads.read(key, (deps.now ?? Date.now)(), ttl, () => load(visibility), { visibility, observed: this.observed });
+  }
+
+  owned(link: SteamLink): Promise<Unknown<GameStat[]>> {
+    return this.personal('owned', [link], OWNED_CACHE_MS, (visibility) =>
+      this.live('owned', link.steamId, () => this.deps.client.ownedGames(link.steamId), visibility));
+  }
+}
+
 /** One account answers as before; several accounts answer as a list, each labelled with its Steam nickname. */
-async function withTarget(deps: SteamToolDependencies, caller: SteamCaller, person: Person, work: (link: SteamLink) => Promise<unknown>, options: { includeUnshared?: boolean } = {}): Promise<unknown> {
-  const target = targetFor(deps, caller, person, options);
+async function withTarget(deps: SteamToolDependencies, caller: SteamCaller, person: Person, work: (link: SteamLink, request: SteamRequest) => Promise<unknown>, options: { includeUnshared?: boolean } = {}): Promise<unknown> {
+  const request = new SteamRequest(deps, caller);
+  const target = request.target(person, options);
   if (!('links' in target)) return target;
-  return guarded(deps, async () => {
-    if (target.links.length === 1) return work(target.links[0]!);
-    const accounts = await Promise.all(target.links.map(async (link) => ({ account: link.personaName, result: await work(link) })));
+  return request.run(async () => {
+    if (target.links.length === 1) return work(target.links[0]!, request);
+    const accounts = await Promise.all(target.links.map(async (link) => ({ account: link.personaName, result: await work(link, request) })));
     return { status: 'ok', accountCount: accounts.length, accounts };
   });
 }
@@ -237,8 +347,8 @@ export const minutesToHours = (minutes: number): number => Math.round(minutes / 
 export const gameView = (game: GameStat) => ({ appId: game.appId, name: gameLabel(String(game.appId), game.name) ?? null, totalHours: minutesToHours(game.totalMinutes), ...(game.recentMinutes !== undefined ? { recentHours: minutesToHours(game.recentMinutes) } : {}) });
 
 export function steamGetProfile(deps: SteamToolDependencies, caller: SteamCaller, params: { person: Person }): Promise<unknown> {
-  return withTarget(deps, caller, params.person, async (link) => {
-    const summary: PlayerSummary | undefined = (await deps.client.playerSummaries([link.steamId])).get(link.steamId);
+  return withTarget(deps, caller, params.person, async (link, request) => {
+    const summary = (await request.summaries([link.steamId])).get(link.steamId);
     if (!summary) return { status: 'not_found', reason: 'profile_not_found' };
     return {
       status: 'ok',
@@ -487,9 +597,10 @@ export function steamGetPlaytime(deps: SteamToolDependencies, caller: SteamCalle
   }
   if (everyone.length > 1) return Promise.resolve({ status: 'invalid_request', reason: 'several_people_need_a_period', note: '一次问多个人的时长时请带 period（例如 today）。' });
   const only = everyone[0]!;
-  return withTarget(deps, caller, only, async (link) => {
-    const owned = unknownValue(await deps.client.ownedGames(link.steamId));
+  return withTarget(deps, caller, only, async (link, request) => {
+    const owned = await request.live('owned', link.steamId, () => deps.client.ownedGames(link.steamId));
     if (!owned.known) return { status: 'ok', games: owned };
+    deps.reads?.discard(`owned:${link.steamId}`);
     const games = owned.value;
     const wanted = params.game?.trim().toLowerCase();
     const matches = wanted ? games.filter((game) => game.name?.toLowerCase().includes(wanted)) : [];
@@ -521,14 +632,9 @@ export const OWNED_CACHE_MS = 5 * 60_000;
 export const OWNED_TOP_MAX = 20;
 export const OWNED_RANK_MAX = 15;
 
-export async function ownedFor(deps: SteamToolDependencies, steamId: string): Promise<Unknown<GameStat[]>> {
-  const now = (deps.now ?? Date.now)();
-  const cache = deps.ownedCache ??= new Map();
-  const hit = cache.get(steamId);
-  if (hit && now - hit.at <= OWNED_CACHE_MS) return hit.value;
-  const value = await deps.client.ownedGames(steamId);
-  cache.set(steamId, { at: now, value });
-  return value;
+export function cached<T>(deps: SteamToolDependencies, key: string, ttl: number, load: () => Promise<T>): Promise<T> {
+  const reads = deps.reads ??= new SteamReadCache();
+  return reads.read(key, (deps.now ?? Date.now)(), ttl, load);
 }
 
 interface LibraryResult {
@@ -541,12 +647,12 @@ interface LibraryResult {
 }
 
 /** One person's library over all their accounts: a game owned on two accounts counts once, play time adds up. */
-export async function libraryOf(deps: SteamToolDependencies, links: SteamLink[]): Promise<LibraryResult> {
+export async function libraryOf(request: SteamRequest, links: SteamLink[]): Promise<LibraryResult> {
   const merged = new Map<number, GameStat>();
   const accounts: LibraryResult['accounts'] = [];
   let readable = 0;
   let totalMinutes = 0;
-  const ownedResults = await Promise.all(links.map((link) => ownedFor(deps, link.steamId)));
+  const ownedResults = await Promise.all(links.map((link) => request.owned(link)));
   for (let index = 0; index < links.length; index += 1) {
     const link = links[index]!;
     const owned = unknownValue(ownedResults[index]!);
@@ -569,19 +675,13 @@ export async function libraryOf(deps: SteamToolDependencies, links: SteamLink[])
  * details are private is left out of the ranking and named as such. Several accounts of one person are merged.
  */
 export function steamGetOwnedGames(deps: SteamToolDependencies, caller: SteamCaller, params: { person?: Person; all?: boolean; limit?: number; rankBy?: 'games' | 'hours' }): Promise<unknown> {
-  return guarded(deps, async () => {
+  const request = new SteamRequest(deps, caller);
+  return request.run(async () => {
     if (params.all) {
       if (!caller.groupId) return { status: 'refused', reason: 'ranking_needs_a_group' };
-      const byPerson = new Map<string, { name: string; links: SteamLink[] }>();
-      for (const link of deps.store.broadcastMembers(caller.groupId)) {
-        const key = link.personId ?? link.senderKey;
-        const entry = byPerson.get(key) ?? { name: (link.personId ? caller.displayName?.(link.personId) : undefined) ?? link.personaName, links: [] };
-        entry.links.push(link);
-        byPerson.set(key, entry);
-      }
       const ranked: Array<{ name: string; gameCount: number; totalHours: number; accountCount: number; topGame?: string }> = [];
       const hidden: string[] = [];
-      const libraries = await Promise.all([...byPerson.values()].map(async ({ name, links }) => ({ name, links, library: await libraryOf(deps, links) })));
+      const libraries = await Promise.all(request.members().map(async ({ name, links }) => ({ name, links, library: await libraryOf(request, links) })));
       for (const { name, links, library } of libraries) {
         if (!library.readable) { hidden.push(name); continue; }
         const top = library.games[0];
@@ -597,9 +697,9 @@ export function steamGetOwnedGames(deps: SteamToolDependencies, caller: SteamCal
         ...(ranked.length ? {} : { ranking: [], note: '群里没有人公开游戏详情，无法排名。' }),
       };
     }
-    const target = targetFor(deps, caller, params.person ?? { reference: 'self' });
+    const target = request.target(params.person ?? { reference: 'self' });
     if (!('links' in target)) return target;
-    const library = await libraryOf(deps, target.links);
+    const library = await libraryOf(request, target.links);
     if (!library.readable) return { status: 'ok', games: { known: false, reason: 'profile_private', note: '游戏详情未公开' }, accountCount: target.links.length };
     const limit = Math.min(Math.max(params.limit ?? 5, 1), OWNED_TOP_MAX);
     return {
@@ -615,8 +715,8 @@ export function steamGetOwnedGames(deps: SteamToolDependencies, caller: SteamCal
 }
 
 export function steamGetRecentGames(deps: SteamToolDependencies, caller: SteamCaller, params: { person: Person }): Promise<unknown> {
-  return withTarget(deps, caller, params.person, async (link) => {
-    const recent = await deps.client.recentGames(link.steamId);
+  return withTarget(deps, caller, params.person, async (link, request) => {
+    const recent = await request.live('owned', link.steamId, () => deps.client.recentGames(link.steamId));
     return recent.known ? { status: 'ok', recent: { known: true, value: recent.value.map(gameView) } } : { status: 'ok', recent };
   });
 }
@@ -624,11 +724,12 @@ export function steamGetRecentGames(deps: SteamToolDependencies, caller: SteamCa
 const ACHIEVEMENT_LIMIT_MAX = 20;
 
 /** Which game: a numeric app id as given, else the best match among the person's games by name, else what they are playing now or played last. */
-async function achievementGame(deps: SteamToolDependencies, link: SteamLink, game: string | undefined): Promise<{ appId: string; name?: string } | { status: string; reason: string }> {
+async function achievementGame(request: SteamRequest, link: SteamLink, game: string | undefined): Promise<{ appId: string; name?: string } | { status: string; reason: string }> {
+  const { deps } = request;
   const wanted = game?.trim();
   if (wanted && /^\d{1,10}$/u.test(wanted)) return { appId: wanted };
   if (wanted) {
-    const owned = unknownValue(await deps.client.ownedGames(link.steamId));
+    const owned = unknownValue(await request.owned(link));
     if (!owned.known) return { status: 'ok', reason: owned.reason };
     const lower = wanted.toLowerCase();
     const matches = owned.value.filter((entry) => entry.name?.toLowerCase().includes(lower))
@@ -636,9 +737,10 @@ async function achievementGame(deps: SteamToolDependencies, link: SteamLink, gam
     const best = matches[0];
     return best ? { appId: String(best.appId), ...(best.name ? { name: best.name } : {}) } : { status: 'not_found', reason: 'game_not_in_library' };
   }
-  const summary = (await deps.client.playerSummaries([link.steamId])).get(link.steamId);
+  const summary = (await request.summaries([link.steamId])).get(link.steamId);
+  if (summary?.profilePublic === false) return { status: 'ok', reason: 'profile_private' };
   if (summary?.gameId) return { appId: summary.gameId, ...(summary.gameName ? { name: summary.gameName } : {}) };
-  const recent = unknownValue(await deps.client.recentGames(link.steamId));
+  const recent = await request.live('owned', link.steamId, () => deps.client.recentGames(link.steamId));
   const last = recent.known ? recent.value[0] : undefined;
   return last ? { appId: String(last.appId), ...(last.name ? { name: last.name } : {}) } : { status: 'not_found', reason: 'no_game_to_look_up' };
 }
@@ -652,13 +754,14 @@ export function steamGetAchievements(deps: SteamToolDependencies, caller: SteamC
   if (!client.playerAchievements || !client.achievementSchema || !client.achievementPercentages) return Promise.resolve({ status: 'unavailable', reason: 'achievements_not_supported' });
   const catalog = deps.achievementCatalog ??= new AchievementCatalog({ achievementSchema: client.achievementSchema.bind(client), achievementPercentages: client.achievementPercentages.bind(client) }, deps.now);
   const limit = Math.min(Math.max(params.limit ?? 5, 1), ACHIEVEMENT_LIMIT_MAX);
-  return withTarget(deps, caller, params.person, async (link) => {
-    const chosen = await achievementGame(deps, link, params.game);
+  return withTarget(deps, caller, params.person, async (link, request) => {
+    const chosen = await achievementGame(request, link, params.game);
     if (!('appId' in chosen)) return chosen.status === 'ok' ? { status: 'ok', achievements: { known: false, reason: chosen.reason } } : chosen;
     const [result, entry] = await Promise.all([
-      client.playerAchievements!(link.steamId, chosen.appId),
+      request.live('owned', link.steamId, () => client.playerAchievements!(link.steamId, chosen.appId)),
       catalog.lookup(chosen.appId),
     ]);
+    if (!result.known && result.reason === 'profile_private') return request.privateAchievements(link.steamId);
     const shownName = gameLabel(chosen.appId, chosen.name);
     const publicGame = { appId: chosen.appId, ...(shownName ? { name: shownName } : {}) };
     if (!result.known) return { status: 'ok', game: publicGame, achievements: { known: false, reason: result.reason } };
@@ -684,53 +787,51 @@ export const FRIENDS_LIMIT_GROUP = { default: 15, max: 30 };
  */
 export async function steamFriendsStatus(deps: SteamToolDependencies, caller: SteamCaller, params: { person?: Person; filter?: FriendFilter; name?: string; limit?: number }): Promise<unknown> {
   if (!caller.senderKey) return { status: 'refused', reason: 'trusted_sender_metadata_unavailable' };
-  const target = targetFor(deps, caller, params.person ?? { reference: 'self' });
+  const request = new SteamRequest(deps, caller);
+  const target = request.target(params.person ?? { reference: 'self' });
   if (!('links' in target)) return target.status === 'not_linked' && (params.person ?? { reference: 'self' }).reference === 'self'
     ? { status: 'not_linked', reason: 'link_your_own_steam_account_first' } : target;
   const own = target.links;
   const accountIds = own.map((link) => link.steamId);
   const cap = caller.groupId ? FRIENDS_LIMIT_GROUP : FRIENDS_LIMIT_DIRECT;
-  return guarded(deps, async () => {
+  return request.run(async () => {
     const now = (deps.now ?? Date.now)();
-    const cache = deps.friendsCache ??= new Map();
-    const cacheKey = own.map((link) => link.steamId).sort().join(',');
-    let entry = cache.get(cacheKey);
-    if (!entry || now - entry.at > FRIENDS_CACHE_MS) {
-      // Several accounts: the friends of all of them, once each, without the person's own accounts.
-      const mine = new Set(own.map((link) => link.steamId));
+    const entry = await request.personal('friends', own, FRIENDS_CACHE_MS, async (visibility) => {
+      const mine = new Set(accountIds);
       const merged = new Set<string>();
       let hidden = 0;
       let privateReason = 'friend_list_private';
-      const lists = await Promise.all(own.map((link) => deps.client.friendList(link.steamId)));
+      const lists = await Promise.all(accountIds.map((id) =>
+        request.live('friends', id, () => deps.client.friendList(id), visibility)));
       for (const list of lists) {
         if (!list.known) { hidden += 1; privateReason = list.reason; continue; }
         for (const id of list.value) if (!mine.has(id)) merged.add(id);
       }
-      if (hidden === own.length) return { status: 'ok', friends: { known: false, reason: privateReason, note: '好友列表未公开' }, ...(own.length > 1 ? { accountsChecked: own.length } : {}) };
+      if (hidden === own.length) return { known: false as const, reason: privateReason };
       const all = [...merged];
       const ids = all.slice(0, FRIENDS_MAX);
-      const summaries = await deps.client.playerSummaries(ids);
-      entry = { at: now, friends: ids.flatMap((id) => { const summary = summaries.get(id); return summary ? [summary] : []; }), truncated: all.length > FRIENDS_MAX, accountCount: own.length, accountsHidden: hidden };
-      cache.set(cacheKey, entry);
-    }
+      const summaries = await request.summaries(ids, visibility);
+      return { known: true as const, friends: ids.flatMap((id) => { const summary = summaries.get(id); return summary ? [summary] : []; }), truncated: all.length > FRIENDS_MAX, accountCount: own.length, accountsHidden: hidden };
+    });
+    if (!entry.known) return { status: 'ok', friends: { known: false, reason: entry.reason, note: '好友列表未公开' }, ...(own.length > 1 ? { accountsChecked: own.length } : {}) };
     let wanted = params.name?.trim().toLowerCase() || undefined;
     let nameIgnored: 'too_short' | 'own_nickname' | 'no_match' | undefined;
     // A one-character name is a probe, not a nickname; a name equal to the asked account's own nickname is that person, not a friend.
     if (wanted && [...wanted].length < 2) { nameIgnored = 'too_short'; wanted = undefined; }
     if (wanted) {
-      const own = await deps.client.playerSummaries(accountIds);
+      const own = await request.summaries(accountIds);
       if ([...own.values()].some((summary) => summary.name.trim().toLowerCase() === wanted)) { nameIgnored = 'own_nickname'; wanted = undefined; }
     }
-    if (wanted && !entry.friends.some((friend) => friend.name.toLowerCase().includes(wanted!))) { nameIgnored = 'no_match'; wanted = undefined; }
+    const visible = entry.friends.filter((friend) => friend.profilePublic);
+    if (wanted && !visible.some((friend) => friend.name.toLowerCase().includes(wanted!))) { nameIgnored = 'no_match'; wanted = undefined; }
     const filter = nameIgnored ? 'all' : params.filter ?? 'playing';
     const rank = (friend: PlayerSummary): number => (friend.gameId ? 0 : friend.personaState && friend.personaState !== 0 ? 1 : 2);
-    const matching = entry.friends
-      .filter((friend) => friend.profilePublic || friend.personaState !== 0 || friend.gameId)
+    const matching = visible
       .filter((friend) => !wanted || friend.name.toLowerCase().includes(wanted))
       .filter((friend) => filter === 'all' || (filter === 'online' ? rank(friend) <= 1 : rank(friend) === 0))
       .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
     const limit = Math.min(Math.max(params.limit ?? cap.default, 1), cap.max);
-    const hidden = entry.friends.filter((friend) => !friend.profilePublic && friend.personaState === 0 && !friend.gameId).length;
+    const hidden = entry.friends.length - visible.length;
     const shown = matching.slice(0, limit).map((friend) => ({
       name: friend.name,
       steamId: friend.steamId,

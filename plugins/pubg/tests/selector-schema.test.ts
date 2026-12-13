@@ -46,6 +46,20 @@ function createRegisteredTools(config: PluginConfig, toolContext: OpenClawPlugin
   return tools;
 }
 
+test('registered stats guidance separates group people from bare team records', () => {
+  const stats = createRegisteredTools({}, {}).get('pubg_query_stats')!;
+  const declared = getToolPluginMetadata(entry)!.tools.find((tool) => tool.name === stats.name)!;
+  assert.equal(stats.description, declared.description);
+  assert.match(stats.description, /group.*我.*alias.*mention.*identity_resolve.*this turn.*personIds/i);
+  assert.match(stats.description, /bare.*战绩.*战报.*team=true.*only/i);
+  assert.deepEqual(stats.parameters, declared.parameters);
+  const props = declared.parameters.properties as Record<string, any>;
+  assert.match(props.personIds.items.description, /identity_resolve/);
+  assert.match(props.personAliases.items.description, /group.*personIds/i);
+  assert.match(props.team.description, /no other subject/i);
+  assert.doesNotMatch(JSON.stringify([stats.description, props]), /without calling identity_resolve|personAliases directly|omit subject/i);
+});
+
 test('PUBG tool parameter schemas avoid anyOf/oneOf unions so Gemini/9Router translators keep all selector kinds and enums', () => {
   const metadata = getToolPluginMetadata(entry);
   assert.ok(metadata);

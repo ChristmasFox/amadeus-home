@@ -156,6 +156,21 @@ test('Telegram accepted/failure lifecycle notices use the original native text r
  assert.deepEqual(lifecycleInputs.map(({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})=>({kind,taskId,agentId,sessionKey,channel,requestContext,requestLanguage})),[{kind:'accepted',taskId:input.taskId,agentId:'main',sessionKey:input.sessionKey,channel:'telegram',requestContext:userRequest,requestLanguage:'chinese'},{kind:'failed',taskId:input.taskId,agentId:'main',sessionKey:input.sessionKey,channel:'telegram',requestContext:userRequest,requestLanguage:'chinese'}]);
 });
 
+test('draft inspection exposes only visible text from a text-only response', () => {
+  registerVoiceReplyPrompt({ config: {}, pluginConfig: {}, on() {} } as unknown as OpenClawPluginApi);
+  const boundary = (globalThis as Record<string, unknown>)[DELIVERY_BOUNDARY_GLOBAL] as { projectTextDraft(raw: string): string | undefined };
+  const wire = (...parts: unknown[]) => JSON.stringify({ version: 2, silent: !parts.length, parts });
+  const markup = { kind: 'text', text: '**' };
+  assert.equal(boundary.projectTextDraft(wire(markup)), '**');
+  assert.equal(boundary.projectTextDraft(wire({ ...markup, text: '**[react:👍]' })), '**');
+  assert.equal(boundary.projectTextDraft(wire({ ...markup, text: '[react:👍]' })), undefined);
+  assert.equal(boundary.projectTextDraft(wire(markup, { kind: 'text', text: '🏆' })), '**\n\n🏆');
+  for (const raw of [wire(), '{"version":2', wire({ kind: 'attachment' }), wire({ ...markup, unknown: 1 }),
+    wire({ kind: 'voice', speechText: '結論です。', emotion: 'soft' }, { kind: 'text', text: '中文：结论。' })]) {
+    assert.equal(boundary.projectTextDraft(raw), undefined);
+  }
+});
+
 test('WhatsApp final deliver bypass re-runs typed preparation and preserves internal origin', async () => {
  const hooks = new Map<string, Array<(...args: any[]) => any>>();
  const api = {

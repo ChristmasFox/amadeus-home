@@ -60,7 +60,7 @@ test('the guard rewrites the tool call only on a turn that asked for the last N 
   dispatch({ body: '近5场战绩' }, context);
   const rewritten = beforeTool(todayCall, context) as { params: Record<string, unknown> };
   assert.equal(rewritten.params.recentMatches, 5);
-  assert.equal('selector' in rewritten.params, false);
+  assert.equal({ ...todayCall.params, ...rewritten.params }.selector, undefined);
   assert.match(warnings.join('\n'), /last-5-matches/);
 
   assert.equal(beforeTool({ toolName: 'pubg_search_matches', params: todayCall.params }, context), undefined, 'other tools are untouched');
@@ -90,7 +90,7 @@ test('the guard strips a recentMatches copied next to a 昨日 selector (the 732
   const yesterday = { type: 'relative_period', value: 'yesterday', label: '昨日' };
   handlers.before_dispatch!({ body: '昨日战绩' }, { sessionKey: 'loop-session' });
   const stripped = handlers.before_tool_call!({ toolName: 'pubg_query_stats', params: { team: true, recentMatches: 15, selector: yesterday } }, { sessionKey: 'loop-session' });
-  assert.equal(stripped.params.recentMatches, undefined);
+  assert.equal({ recentMatches: 15, ...stripped.params }.recentMatches, undefined);
   assert.deepEqual(stripped.params.selector, yesterday);
   handlers.before_dispatch!({ body: '近5场战绩' }, { sessionKey: 'recent-session' });
   const kept = handlers.before_tool_call!({ toolName: 'pubg_query_stats', params: { team: true, recentMatches: 5, selector: yesterday } }, { sessionKey: 'recent-session' });

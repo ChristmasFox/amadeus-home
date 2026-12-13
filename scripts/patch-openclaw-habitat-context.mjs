@@ -68,10 +68,10 @@ const patches = {
 const names = Object.keys(patches);
 const whatsAppMonitor = 'monitor-DaIAK4fT.js';
 
-function extendPatch(before, prefix, field, suffix, extra) {
-  const previous = [prefix, suffix].join('\n');
-  const after = [prefix, field, suffix].join('\n');
-  return extra ? [before, [prefix, field, extra, suffix].join('\n'), previous, after] : [before, after, previous];
+function extendPatch(before, prefix, field, suffix, ...extras) {
+  const fields = [field, ...extras];
+  const version = (count) => [prefix, ...fields.slice(0, count), suffix].join('\n');
+  return [before, version(fields.length), ...fields.map((_, i) => version(i))];
 }
 
 patches[whatsAppMonitor] = [
@@ -119,6 +119,8 @@ patches[whatsAppMonitor] = [
 			},
 			groupSubject:`,
     '\t\t\t\t...params.msg.amadeusSingleText && { singleText: params.msg.amadeusSingleText },',
+    '\t\t\t\t...params.msg.admission?.conversation?.kind === "group" && { groupJid: params.msg.admission.conversation.id },',
+    '\t\t\t\t...params.msg.admission?.conversation?.kind === "group" && params.msg.amadeusSelfMention === true && params.msg.event.isBatched !== true && { selfMention: true },',
   ),
 ];
 

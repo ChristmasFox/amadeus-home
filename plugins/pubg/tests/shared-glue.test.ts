@@ -35,6 +35,15 @@ for (const [name, fixture] of Object.entries(FIXTURES)) {
       assert.equal(block.text, JSON.stringify(model));
       assert.equal(model.displayText, actual.displayText);
       assert.deepEqual(model.error, actual.error);
+      assert.deepEqual(model.presentation, actual.presentation);
+      if (name === 'stats_ok' || name === 'stats_partial') {
+        const [instructions, example] = String(actual.replyGuide).split('\n\n写法示例');
+        assert.ok(example);
+        assert.equal(model.replyGuide, instructions);
+        if (name === 'stats_partial') assert.match(model.replyGuide, /未知不是 0/u);
+      } else {
+        assert.equal(model.replyGuide, actual.replyGuide);
+      }
       const expectedText = golden(`${name}${withShare ? '.share' : ''}`);
       if (name === 'team_damage') {
         // The Lab wrapper changes only this chat display block and its guide; shared facts stay byte-identical.
@@ -51,6 +60,29 @@ for (const [name, fixture] of Object.entries(FIXTURES)) {
     });
   }
 }
+
+test('stats without a full player card keep the worked example', () => {
+  const { tool, envelope } = FIXTURES.stats_ok;
+  const result = jsonToolResult(tool, structuredClone(envelope) as never, 'Asia/Shanghai', () => ({ text: '仅分享链接' }));
+  const block = result.content[0];
+  assert.ok(block?.type === 'text');
+  const model = JSON.parse(block.text);
+  assert.equal(model.displayText, '仅分享链接');
+  assert.match(model.replyGuide, /写法示例/u);
+});
+
+test('a stats report with one short row keeps the worked example for the whole report', () => {
+  const { tool, envelope } = FIXTURES.stats_ok;
+  const input = structuredClone(envelope) as { data: { rows: { metrics: Record<string, number> }[] } };
+  input.data.rows[0].metrics = { matches: 3, kills: 5 };
+  const result = jsonToolResult(tool, input as never);
+  const block = result.content[0];
+  assert.ok(block?.type === 'text');
+  const model = JSON.parse(block.text);
+  assert.equal(model.status, 'ok');
+  assert.equal(model.displayText.match(/• 个人数据：/gu)?.length, 2);
+  assert.match(model.replyGuide, /写法示例/u);
+});
 
 test('team damage chat output groups short direction rows under descending actor totals and keeps partial/share facts', () => {
   const result = jsonToolResult('pubg_query_team_damage', {

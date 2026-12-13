@@ -23,12 +23,19 @@ assert.equal(sha(sdk), PIN.sdkModuleSha256);
 const patchedProvenance = patchProvenanceModuleSource(provenance);
 const patchedSdk = patchSdkModuleSource(sdk);
 assert.equal(patchedProvenance.split(MARKER).length - 1, 1);
-assert.equal(patchProvenanceModuleSource(patchedProvenance), patchedProvenance, 'idempotent');
-const legacy = patchedProvenance.replace(/\t\tif \(params\.contentBefore !== void 0[\s\S]+?\t\t\}\n/u, '');
-assert.notEqual(legacy, patchedProvenance);
-assert.equal(patchProvenanceModuleSource(legacy), patchedProvenance);
-assert.throws(() => patchProvenanceModuleSource(legacy.replace('previous = normalizeStoredProvenance(current, address);\n\t\treturn {', 'changed')), /previous provenance writer/u);
+const hashOnly = patchedProvenance.replace(/\t\tif \(address\.relativePath\.startsWith[\s\S]+?\t\t\}\n/u, '');
+const legacy = hashOnly.replace(/\t\tif \(params\.contentBefore !== void 0[\s\S]+?\t\t\}\n/u, '');
+assert.equal(sha(hashOnly), '09588b628a2fdb1a89fc8979c2dfef3975e3290100bcd6aae85d6320b6016965');
+assert.equal(sha(legacy), '8a5e05c650f7f4b8d31fbd1f23e664c6671a6dd713aea9a0bf424533d64966f4');
+for (const source of [legacy, hashOnly, patchedProvenance]) {
+  assert.equal(patchProvenanceModuleSource(source), patchedProvenance);
+  assert.throws(() => patchProvenanceModuleSource(source.replace('async function markMemoryArtifactAgentWrite(params)', 'changed')), /previous provenance writer/u);
+  assert.throws(() => patchProvenanceModuleSource(source.replace('params.contentAfter),\n\t\t\toriginClass: "agent"', 'changed')), /previous provenance writer/u);
+  assert.throws(() => patchProvenanceModuleSource(source.replace('markMemoryArtifactAgentWrite as o', 'markMemoryArtifactAgentWrite as x')));
+  assert.throws(() => patchProvenanceModuleSource(source + MARKER), /digest mismatch/u);
+}
 assert.equal(patchSdkModuleSource(patchedSdk), patchedSdk, 'idempotent');
+assert.throws(() => patchSdkModuleSource(patchedSdk.replace('markMemoryArtifactAgentWrite, parseAgentSessionKey', 'parseAgentSessionKey')));
 assert.match(patchedProvenance, /markMemoryArtifactAgentWrite as o \};/u);
 assert.match(patchedSdk, /o as markMemoryArtifactAgentWrite \} from/u);
 assert.match(patchedSdk, /markMemoryArtifactAgentWrite, parseAgentSessionKey/u);
@@ -39,7 +46,7 @@ assert.throws(() => patchSdkModuleSource(sdk.replace('listMemoryCorpusSupplement
 const store = new Map();
 const harness = new Function('store', 'sha256', `
   const randomUUID = () => 'r' + (++globalThis.__n);
-  const resolveAddress = (p) => /^(MEMORY|USER)\\.md$/u.test(p.relativePath) ? { workspaceKey: 'w', relativePath: p.relativePath, storeKey: 'w:' + p.relativePath } : undefined;
+  const resolveAddress = (p) => ['MEMORY.md', 'USER.md', 'memory/sessions/group.md'].includes(p.relativePath) ? { workspaceKey: 'w', relativePath: p.relativePath, storeKey: 'w:' + p.relativePath } : undefined;
   const openStore = () => ({
     update(key, fn) { const next = fn(store.get(key)); if (next === undefined) store.delete(key); else store.set(key, next); },
     deleteIf(key, pred) { const cur = store.get(key); if (cur && pred(cur)) store.delete(key); },
@@ -79,6 +86,22 @@ assert.equal(store.get('w:MEMORY.md').originClass, 'agent');
 await remove();
 assert.equal(store.has('w:MEMORY.md'), false);
 
+const group = { ...observe, relativePath: 'memory/sessions/group.md', sessionKey: 'group-one', requirePriorRecord: true };
+const groupKey = 'w:' + group.relativePath;
+for (const previous of [prior, { ...prior, sessionKey: 'group-two' }]) {
+  store.set(groupKey, previous);
+  await assert.rejects(mark(group), /unverified memory source/u);
+  assert.deepEqual(store.get(groupKey), previous);
+}
+const local = { ...prior, sessionKey: group.sessionKey };
+store.set(groupKey, local);
+const undo = await mark(group);
+assert.equal(store.get(groupKey).fileHash, sha(group.contentAfter));
+await undo();
+assert.deepEqual(store.get(groupKey), local);
+store.set('w:MEMORY.md', { ...prior, sessionKey: 'direct-one' });
+await mark({ ...observe, sessionKey: 'direct-two' });
+assert.equal(store.get('w:MEMORY.md').sessionKey, 'direct-two');
 
 for (const [name, source] of [['provenance', patchedProvenance], ['sdk', patchedSdk]]) {
   const temporary = path.join(os.tmpdir(), `openclaw-memory-provenance-${name}-${process.pid}.mjs`);

@@ -1,3 +1,4 @@
+import { SteamReadCache } from './read-cache.js';
 import type { AchievementDefinition, AchievementState, Unknown } from './client.js';
 
 /** The three achievement endpoints, so tools and the poller can run against a fake in tests. */
@@ -26,25 +27,22 @@ const PERCENT_TTL_MS = 6 * 3_600_000;
 
 /** Names, descriptions and global rarity per game, cached so a follow-up question or a poll tick costs nothing extra. */
 export class AchievementCatalog {
-  private readonly schemas = new Map<string, { at: number; definitions: Map<string, AchievementDefinition> }>();
-  private readonly percents = new Map<string, { at: number; percent: Map<string, number> }>();
+  private readonly reads = new SteamReadCache();
 
   constructor(private readonly client: Pick<AchievementClient, 'achievementSchema' | 'achievementPercentages'>, private readonly now: () => number = Date.now) {}
 
   /** A failed lookup only loses the extra detail (names or rarity); it never blocks the answer. */
   async lookup(appId: string): Promise<CatalogEntry> {
     const now = this.now();
-    let schema = this.schemas.get(appId);
-    if (!schema || now - schema.at > SCHEMA_TTL_MS) {
-      try { schema = { at: now, definitions: new Map((await this.client.achievementSchema(appId)).map((entry) => [entry.apiName, entry])) }; } catch { schema = schema ?? { at: now - SCHEMA_TTL_MS + 60_000, definitions: new Map() }; }
-      this.schemas.set(appId, schema);
-    }
-    let percent = this.percents.get(appId);
-    if (!percent || now - percent.at > PERCENT_TTL_MS) {
-      try { percent = { at: now, percent: await this.client.achievementPercentages(appId) }; } catch { percent = percent ?? { at: now - PERCENT_TTL_MS + 60_000, percent: new Map() }; }
-      this.percents.set(appId, percent);
-    }
-    return { at: now, definitions: schema.definitions, percent: percent.percent };
+    const [definitions, percent] = await Promise.all([
+      this.reads.read(`schema:${appId}`, now, SCHEMA_TTL_MS, async () => {
+        const schema = await this.client.achievementSchema(appId);
+        return new Map(schema.map((entry) => [entry.apiName, entry]));
+      }, { staleOr: new Map<string, AchievementDefinition>() }),
+      this.reads.read(`percent:${appId}`, now, PERCENT_TTL_MS,
+        async () => this.client.achievementPercentages(appId), { staleOr: new Map<string, number>() }),
+    ]);
+    return { at: now, definitions, percent };
   }
 }
 

@@ -27,6 +27,10 @@ export function parseRecentMatchCount(text: unknown): number | null {
   return count !== null && count >= 1 && count <= 100 ? count : null;
 }
 
+export function normalizePeriodForBareReport(text: string): string {
+  return text.replace(RECENT_MATCHES, '最近');
+}
+
 export interface RecentMatchesSelector { type: 'last_n_matches'; count: number }
 
 /**

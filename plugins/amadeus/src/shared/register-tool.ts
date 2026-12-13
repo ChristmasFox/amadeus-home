@@ -30,11 +30,15 @@ function makeTool<S extends TSchema>(
   handler: (params: Params<S>, context: OpenClawPluginToolContext, notifier: OwnerNotifier,
     signal?: AbortSignal, toolCallId?: string) => Promise<unknown>,
 ): (context: OpenClawPluginToolContext) => AnyAgentTool {
+  const groupSteamTool = name === 'steam_get_profile' || name === 'steam_friends_status';
   return (context) => ({
     name,
     label: name,
     description,
-    ...(DIRECT_ONLY_TOOL_NAMES.has(name) ? { catalogMode: 'direct-only' as const } : {}),
+    ...((groupSteamTool &&
+        (context.agentId ?? 'main') === 'main' && (context.messageChannel ?? 'whatsapp') === 'whatsapp' &&
+        /^agent:main:whatsapp:group:\d+(?:-\d+)?@g\.us(?::thread:whatsapp-account-[a-z0-9_-]+)?$/u.test(context.sessionKey ?? '')) ||
+      DIRECT_ONLY_TOOL_NAMES.has(name) ? { catalogMode: 'direct-only' as const } : {}),
     parameters,
     async execute(toolCallId, rawParams, signal) {
       try {

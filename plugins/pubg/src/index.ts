@@ -10,7 +10,7 @@ import { registerEmptyReplyGuard } from './empty-reply-guard.js';
 import { IGNORED_RECENT_MATCHES, recentMatchesIgnored, statsSelector } from './recent-matches.js';
 import { registerDailyReviewService } from './daily-review-service.js';
 import { dailyStatsSource } from './daily-review-stats.js';
-import { jsonToolResult as sharedJsonToolResult, queryShareFor as sharedQueryShareFor, type ShareAppender } from '@rine-kit/pubg-reply';
+import { KURISU_REPLY_EXAMPLES, jsonToolResult as sharedJsonToolResult, queryShareFor as sharedQueryShareFor, type ShareAppender } from '@rine-kit/pubg-reply';
 import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@agent/identity';
 import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
 import {
@@ -81,15 +81,15 @@ const PlayerNames = Type.Optional(Type.Array(Type.String({
 const PersonIds = Type.Optional(Type.Array(Type.String({
   minLength: 1,
   maxLength: 128,
-  description: 'Canonical Person IDs; for human nicknames pass personAliases directly.',
+  description: 'Group: personId from identity_resolve this turn.',
 }), { maxItems: MAX_SUBJECT_ITEMS }));
 const PersonAliases = Type.Optional(Type.Array(Type.String({
   minLength: 1,
   maxLength: 128,
-  description: 'Human nicknames (e.g. Arthur) resolved in-process without calling identity_resolve.',
+  description: 'Human nicknames. In groups use personIds instead.',
 }), { maxItems: MAX_SUBJECT_ITEMS }));
 const ExplicitTeam = Type.Optional(Type.Boolean({
-  description: 'Query whole configured PUBG team (never implicit fallback).',
+  description: 'Whole team only, no other subject or identity fallback.',
 }));
 const SubjectProperties = {
   sessionId: SessionId,
@@ -962,6 +962,7 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
  * team damage after that shared result is built; the original envelope and presentation remain intact.
  */
 const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats']);
+const STATS_EXAMPLE_SUFFIX = KURISU_REPLY_EXAMPLES.stats && `\n\n${KURISU_REPLY_EXAMPLES.stats}`;
 
 export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender): ReturnType<typeof textResult> {
   const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share) as Record<string, unknown>;
@@ -971,9 +972,20 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
   const displayText = compactTeamDamageDisplayText(shared, envelope);
   if (displayText === undefined) {
     if (SLIM_PUBG_DISPLAY_TOOLS.has(name) && typeof shared.displayText === 'string' && shared.displayText.trim()) {
+      const presentation = record(shared.presentation);
+      let replyGuide = typeof shared.replyGuide === 'string' ? shared.replyGuide : undefined;
+      if (
+        name === 'pubg_query_stats' && presentation?.type === 'pubg_stats' &&
+        (shared.status === 'ok' || shared.status === 'partial') &&
+        STATS_EXAMPLE_SUFFIX && replyGuide?.endsWith(STATS_EXAMPLE_SUFFIX) &&
+        Array.isArray(presentation.rows) && presentation.rows.length > 0 &&
+        shared.displayText.match(/^• \*\*出战 .+\n• 个人数据：.+/gmu)?.length === presentation.rows.length
+      ) {
+        replyGuide = replyGuide.slice(0, -STATS_EXAMPLE_SUFFIX.length);
+      }
       const modelPayload = {
         displayText: shared.displayText,
-        ...(typeof shared.replyGuide === 'string' ? { replyGuide: shared.replyGuide } : {}),
+        replyGuide,
         status: shared.status,
         asOf: shared.asOf,
         metricVersion: shared.metricVersion,
@@ -1105,6 +1117,14 @@ function normalizeDateOnlyStatsSelector(
   };
 }
 
+const QUERY_STATS_DESCRIPTION = [
+  'PUBG stats with validated presentation/displayText.',
+  'In groups for 我/本人, alias, mention or reply sender, call identity_resolve first this turn then pass resolved personIds.',
+  'Bare 战绩/战报: skip identity, use team=true as the only subject.',
+  '今日/昨天: relative_period (today/yesterday), never same-day time_range. Date-only ranges use PUBG business days, to exclusive.',
+  'Last N: recentMatches=N and no selector. Date/period: selector and no recentMatches.',
+].join(' ');
+
 const entry = defineToolPlugin({
   id: PLUGIN_ID,
   name: 'PUBG Stats',
@@ -1149,11 +1169,11 @@ const entry = defineToolPlugin({
     }),
     tool({
       name: 'pubg_query_stats',
-      description: 'Query deterministic PUBG aggregates and return validated presentation/displayText. For human nicknames (e.g. Arthur), pass personAliases directly without calling identity_resolve first; for 我/本人 omit subject fields. For 今日/昨天 use a relative_period selector (today/yesterday), not a same-day from/to time_range. Date-only time_range endpoints are interpreted at the configured PUBG business-day boundary, with to exclusive. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
+      description: QUERY_STATS_DESCRIPTION,
       parameters: QueryStatsParameters,
       factory: ({ config, toolContext }) => makeTool(
         'pubg_query_stats',
-        'Query deterministic PUBG aggregates and return validated presentation/displayText. For human nicknames (e.g. Arthur), pass personAliases directly without calling identity_resolve first; for 我/本人 omit subject fields. For 今日/昨天 use a relative_period selector (today/yesterday), not a same-day from/to time_range. Date-only time_range endpoints are interpreted at the configured PUBG business-day boundary, with to exclusive. For a last-N request (近5场战绩) pass recentMatches=N and no selector; for a date or period (昨日战绩) pass a selector and no recentMatches.',
+        QUERY_STATS_DESCRIPTION,
         QueryStatsParameters,
         config,
         toolContext,

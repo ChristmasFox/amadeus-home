@@ -1,4 +1,5 @@
-import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { remember, turnKeys } from './turn-keys.js';
+import type { OpenClawPluginApi, PluginHookReplyPayloadSendingEvent } from 'openclaw/plugin-sdk/core';
 
 /**
  * A run that times out or fails over can end with a reply that is only markup (a lone "**" was once delivered to a
@@ -34,28 +35,41 @@ function pubgDisplayText(result: unknown): string | null {
 const obtained = new Map<string, { text: string; at: number }>();
 const REMEMBER_MS = 10 * 60_000;
 
+export function obtainedReply(key: string): string | undefined {
+  const found = obtained.get(key);
+  return found && Date.now() - found.at <= REMEMBER_MS ? found.text : undefined;
+}
+
+export function discardObtainedReply(key: string): void {
+  obtained.delete(key);
+}
+
+export function isFinalReply({ kind, payload }: PluginHookReplyPayloadSendingEvent): boolean {
+  return (kind === undefined || kind === 'final') && !payload.isStatusNotice && !payload.isFallbackNotice &&
+    !payload.isCompactionNotice && !payload.isError && !payload.channelData?.amadeusDelivery &&
+    typeof payload.text === 'string' && payload.text.trim() !== 'NO_REPLY';
+}
+
 export function registerEmptyReplyGuard(api: OpenClawPluginApi): void {
   api.on('after_tool_call', (event, context) => {
-    if (!event.toolName.startsWith('pubg_') || event.error) return;
-    const text = pubgDisplayText(event.result);
-    if (!text) return;
-    for (const key of [event.runId, context.runId, context.sessionKey]) {
-      if (!key) continue;
-      obtained.delete(key);
-      obtained.set(key, { text, at: Date.now() });
-    }
-    while (obtained.size > 200) obtained.delete(obtained.keys().next().value!);
+    if (!event.toolName.startsWith('pubg_')) return;
+    const { cardKey: key } = turnKeys(event, context);
+    if (!key) return;
+    const text = !event.error && pubgDisplayText(event.result);
+    if (text) remember(obtained, key, { text, at: Date.now() });
+    else obtained.delete(key);
   });
   api.on('reply_payload_sending', (event, context) => {
     const payload = event.payload;
-    if (payload.mediaUrl || payload.mediaUrls?.length || payload.audioAsVoice || !isDegenerateReply(payload.text)) return;
-    const keys = [event.runId, context.runId, event.sessionKey, context.sessionKey].filter((value): value is string => typeof value === 'string' && value.length > 0);
-    const found = keys.map((key) => obtained.get(key)).find((entry) => entry && Date.now() - entry.at <= REMEMBER_MS);
-    if (found) {
+    if (!isFinalReply(event) || payload.mediaUrl || payload.mediaUrls?.length || payload.attachments?.length ||
+        payload.audioAsVoice || payload.spokenText || payload.channelData || !isDegenerateReply(payload.text)) return;
+    const { cardKey: key } = turnKeys(event, context);
+    const text = key && obtainedReply(key);
+    if (text) {
       api.logger.warn('empty reply replaced by the PUBG result already obtained in this run');
-      return { payload: { ...payload, text: found.text } };
+      return { payload: { ...payload, text } };
     }
     api.logger.warn('empty reply (markup only) not sent');
     return { cancel: true, reason: 'empty_reply' };
-  });
+  }, { priority: 1 });
 }

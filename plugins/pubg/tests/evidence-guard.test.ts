@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { SAFE_REPLY } from '@rine-kit/pubg-reply';
+import { registerEmptyReplyGuard } from '../src/empty-reply-guard.js';
 import { assessPubgEvidence, droppedReplyFacts, forceTeamScope, isBareRecordRequest, registerPubgEvidenceGuard } from '../src/evidence-guard.js';
 
 const user = (value: string) => ({ role: 'user', content: [{ type: 'text', text: value }] });
@@ -116,7 +118,10 @@ test('incomplete verified stats reply uses the current tool card at delivery', (
   const result = { role: 'toolResult', toolName: 'pubg_query_stats', content: [{ type: 'text', text: JSON.stringify({ status: 'ok', displayText: card, presentation }) }] };
   const reply = '今日战绩 PlayerA KD 1.5 伤害 1200';
   hooks.get('before_agent_finalize')!({ runId: 'r-card', sessionKey: 'group', lastAssistantMessage: reply, messages: [user('今日战绩'), call('pubg_query_stats', { team: true }), result] }, { sessionKey: 'group', trigger: 'user' });
-  const sent = hooks.get('reply_payload_sending')!({ payload: { text: reply }, runId: 'r-card', sessionKey: 'group' }, {});
+  const send = hooks.get('reply_payload_sending')!;
+  assert.equal(send({ payload: { text: '好的' }, runId: 'other', sessionKey: 'group' }, {}), undefined);
+  assert.equal(send({ payload: { text: '好的' }, sessionKey: 'group' }, {}), undefined);
+  const sent = send({ payload: { text: reply }, runId: 'r-card', sessionKey: 'group' }, {});
   assert.equal(sent?.payload?.text, card);
 });
 
@@ -168,7 +173,7 @@ test('bare record detection and scope rewrite', () => {
 // OpenClaw applies a before_tool_call hook's params on top of the model's own: {...original, ...hook.params}.
 const applyLikeOpenClaw = (original: Record<string, unknown>, hook: { params?: Record<string, unknown> } | undefined) => (hook?.params ? { ...original, ...hook.params } : original);
 // The identity rule of the pubg tool: team=true must come with no other subject.
-const conflicts = (params: Record<string, unknown>) => params.team === true && ['playerIds', 'playerNames', 'personIds'].some((key) => Array.isArray(params[key]) && (params[key] as unknown[]).length > 0);
+const conflicts = (params: Record<string, unknown>) => params.team === true && ['playerIds', 'playerNames', 'personIds', 'personAliases'].some((key) => Array.isArray(params[key]) && (params[key] as unknown[]).length > 0);
 
 test('the three squad-record phrasings reach the tool as the whole team, never as identity_subject_conflict', () => {
   const hooks = new Map<string, (event: any, context: any) => any>();
@@ -199,4 +204,458 @@ test('the three squad-record phrasings reach the tool as the whole team, never a
   const oldWay = { ...cases[0]![1], ...{ ...base, team: true } };
   assert.equal(conflicts(oldWay), true);
   assert.deepEqual(finals[3], cases[3]![1], 'an explicit team request is untouched');
+});
+
+test('alternating group senders clear carried aliases only for bare team reports', () => {
+  const hooks = new Map<string, (event: any, context: any) => any>();
+  registerPubgEvidenceGuard({ on: (name: string, handler: any) => hooks.set(name, handler), logger: { warn() {} } } as unknown as OpenClawPluginApi);
+  for (const [senderId, body, subject, team] of [
+    ['a', '昨天战绩', {}, true],
+    ['b', '@Kurisu 本周战报', { team: true }, true],
+    ['a', '猴昨日战绩', {}, false],
+    ['b', '昨天我的战绩', {}, false],
+  ] as const) {
+    const context = { sessionKey: 'agent:main:whatsapp:group:alias-test', senderId };
+    hooks.get('before_dispatch')!({ body }, context);
+    const params = { ...subject, personAliases: ['猴'], metrics: ['matches'] };
+    const final = applyLikeOpenClaw(params, hooks.get('before_tool_call')!({ toolName: 'pubg_query_stats', params }, context));
+    assert.equal(final.team, team ? true : undefined, body);
+    assert.deepEqual(final.personAliases, team ? [] : ['猴'], body);
+    assert.deepEqual(final.metrics, ['matches'], body);
+  }
+});
+
+function guardHooks() {
+  const hooks: Record<string, (event: any, context: any) => any> = {};
+  registerPubgEvidenceGuard({ on: (name: string, handler: any) => hooks[name] = handler, logger: { warn() {} } } as unknown as OpenClawPluginApi);
+  return hooks;
+}
+
+const group = 'agent:main:whatsapp:group:123-456@g.us:thread:whatsapp-account-secondary';
+const yesterday = { type: 'relative_period', value: 'yesterday' };
+const personal = { personIds: ['me'], selector: yesterday };
+const stats = { toolName: 'pubg_query_stats', params: personal };
+
+test('interleaved group requests keep their own scope and match count across hook registrations', () => {
+  const dispatch = guardHooks().before_dispatch!;
+  const prompt = guardHooks().before_prompt_build!;
+  const tool = guardHooks().before_tool_call!;
+  const a = { sessionKey: group, senderId: 'a', messageId: '1' };
+  const b = { ...a, senderId: 'b' };
+  const c = { ...a, messageId: '2' };
+  dispatch({ body: '昨天我的战绩' }, a);
+  dispatch({ body: '近5场战绩' }, b);
+  dispatch({ body: '昨天战绩' }, c);
+  for (const [ctx, runId] of [[c, 'third'], [b, 'second'], [a, 'first'], [b, 'second']] as const) {
+    prompt?.({}, { ...ctx, runId, amadeusMessageId: ctx.messageId });
+  }
+  const query = (runId: string) => applyLikeOpenClaw(personal, tool({ ...stats, runId }, { sessionKey: group }));
+  assert.deepEqual(query('first'), personal);
+  assert.deepEqual(query('second'), { ...personal, selector: undefined, recentMatches: 5 });
+  assert.equal(query('third').team, true);
+  assert.deepEqual(query('third').personIds, []);
+  assert.deepEqual(query('second'), { ...personal, selector: undefined, recentMatches: 5 });
+});
+
+test('missing, mismatched, duplicate or expired bindings never borrow group policy', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { before_dispatch: dispatch, before_prompt_build: prompt, before_tool_call: tool } = guardHooks();
+  const ctx = { sessionKey: group, senderId: 'a', amadeusMessageId: 'bound', runId: 'good' };
+  dispatch!({ body: '近7场战绩', messageId: 'bound' }, { sessionKey: group, senderId: 'a' });
+  prompt?.({}, ctx);
+  for (const mismatch of [{ senderId: 'b' }, { senderId: undefined }, { amadeusMessageId: undefined },
+    { amadeusMessageId: 'unknown' }, { sessionKey: group + '-other' }, {}]) {
+    prompt?.({}, { ...ctx, ...mismatch, runId: 'wrong' });
+    assert.equal(tool!(stats, { sessionKey: group, runId: 'wrong' }), undefined);
+  }
+  assert.equal(tool!(stats, { sessionKey: group }), undefined);
+  assert.equal(tool!(stats, { ...ctx, sessionKey: group + '-other' }), undefined);
+  assert.equal(tool!({ ...stats, runId: 'other' }, ctx), undefined);
+  assert.equal(tool!(stats, ctx).params.recentMatches, 7);
+  t.mock.timers.tick(120_001);
+  assert.equal(tool!(stats, ctx), undefined);
+  prompt?.({}, ctx);
+  assert.equal(tool!(stats, ctx), undefined);
+});
+
+test('a missing-data retry blocks its own run only, even after another run finalizes', () => {
+  const finalize = guardHooks().before_agent_finalize!;
+  const send = guardHooks().reply_payload_sending!;
+  const ctx = { sessionKey: group };
+  const bad = { ...ctx, runId: 'missing' };
+  const good = { ...ctx, runId: 'other' };
+  assert.equal(finalize({ lastAssistantMessage: reply, messages: [user('昨天战绩')] }, bad).action, 'revise');
+  assert.equal(send({ payload: { text: reply } }, good), undefined);
+  finalize({ lastAssistantMessage: '好的', messages: [user('你好')] }, good);
+  assert.match(send({ payload: { text: reply } }, bad)?.payload.text ?? '', /不能确认结果/);
+  assert.equal(send({ payload: { text: reply } }, bad)?.cancel, true);
+});
+
+test('account-scoped groups reject conflicts, replay and unbound runs while direct messages retain their scope', () => {
+  const { before_dispatch: dispatch, before_prompt_build: prompt, before_tool_call: tool } = guardHooks();
+  const sessionKey = 'agent:main:whatsapp:secondary:group:records';
+  const ctx = { sessionKey, senderId: 'a', messageId: 'record' };
+  const run = { ...ctx, runId: 'records', amadeusMessageId: ctx.messageId };
+  dispatch!({ body: '近9场', senderId: 'b' }, ctx);
+  prompt!({}, run);
+  assert.equal(tool!(stats, run), undefined);
+  dispatch!({ body: '近4场' }, ctx);
+  prompt!({}, { ...run, trigger: 'cron' });
+  assert.equal(tool!(stats, run), undefined);
+  prompt!({}, run);
+  dispatch!({ body: '昨天战绩' }, ctx);
+  prompt!({}, { ...run, runId: 'replay' });
+  assert.equal(tool!(stats, { sessionKey, runId: 'replay' }), undefined);
+  assert.equal(tool!(stats, run).params.recentMatches, 4);
+  prompt!({}, { ...run, amadeusMessageId: 'other' });
+  assert.equal(tool!(stats, run), undefined);
+  const dm = { ...ctx, sessionKey: 'agent:main:whatsapp:secondary:direct:records' };
+  dispatch!({ body: '近9场' }, dm);
+  assert.equal(tool!(stats, { ...dm, runId: 'direct' }).params.recentMatches, 9);
+});
+
+test('oldest group binding expires under load without redirecting its tool to newer requests', () => {
+  const h = guardHooks();
+  const sessionKey = group + '-busy';
+  for (let i = 0; i <= 200; i++) {
+    const senderId = 'one';
+    const messageId = 'm' + i;
+    h.before_dispatch!({ body: '近3场' }, { sessionKey, messageId, senderId });
+    h.before_prompt_build!({}, { sessionKey, amadeusMessageId: messageId, senderId, runId: 'busy-' + i });
+  }
+  assert.equal(h.before_tool_call!(stats, { sessionKey, runId: 'busy-0' }), undefined);
+  assert.equal(h.before_tool_call!(stats, { sessionKey, runId: 'busy-200' }).params.recentMatches, 3);
+});
+
+function deliveryHooks() {
+  type Hook = (event: any, context: any) => any;
+  const hooks: Record<string, Hook> = {};
+  const sending: { handler: Hook; priority: number }[] = [];
+  const api = {
+    logger: { warn() {} },
+    on(name: string, handler: Hook, options?: { priority?: number }) {
+      if (name === 'reply_payload_sending') sending.push({ handler, priority: options?.priority ?? 0 });
+      else hooks[name] = handler;
+    },
+  };
+  api.on('reply_payload_sending', ({ payload }) => {
+    if (payload.channelData?.amadeusDelivery) return;
+    return { payload: { text: payload.text, channelData: { amadeusDelivery: { text: payload.text } } } };
+  });
+  registerPubgEvidenceGuard(api as unknown as OpenClawPluginApi);
+  registerEmptyReplyGuard(api as unknown as OpenClawPluginApi);
+  sending.sort((a, b) => b.priority - a.priority);
+  function send(runId: string, payload: any, kind = 'final') {
+    for (const { handler } of sending) {
+      const result = handler({ kind, payload, runId, sessionKey: group }, { channelId: 'whatsapp' });
+      if (result?.cancel) return;
+      payload = result?.payload ?? payload;
+    }
+    return payload.channelData?.amadeusDelivery?.text;
+  }
+  return { send, finalize: hooks.before_agent_finalize!, after: hooks.after_tool_call! };
+}
+
+const wire = (text: string) => JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text }] });
+const draft = wire('昨天 PUBG 战绩 9 场');
+const report = '昨日战绩 PlayerA KD 1.56 伤害 1935.3';
+const statsResult = {
+  role: 'toolResult', toolName: 'pubg_query_stats',
+  content: JSON.stringify({ status: 'ok', displayText: report, presentation: {
+    type: 'pubg_stats', status: 'ok', rows: [{ label: 'PlayerA', values: { kd: 1.56, damage: 1935.3 } }],
+  } }),
+};
+const reportMessages = [user('昨天战绩'), call('pubg_query_stats', { team: true }), statsResult];
+const groupCtx = { sessionKey: group, trigger: 'user' };
+
+test('the envelope prepared first in registration order never sends an unsupported score', () => {
+  const { finalize, send } = deliveryHooks();
+  const runId = 'wire-missing';
+  assert.equal(finalize({ runId, messages: [user('昨天战绩')], lastAssistantMessage: draft }, groupCtx).reason, 'pubg_missing_data');
+  assert.match(send(runId, { text: draft }), /不能确认结果/);
+  assert.equal(send(runId, { text: draft }), undefined);
+});
+
+test('nonfinal blocks and status notices leave the pending verdict for the answer', () => {
+  const { finalize, send } = deliveryHooks();
+  const runId = 'wire-block';
+  finalize({ runId, messages: [user('昨天战绩')], lastAssistantMessage: draft }, groupCtx);
+  assert.equal(send(runId, { text: draft }, 'block'), draft);
+  assert.equal(send(runId, { text: draft, isStatusNotice: true }), draft);
+  assert.match(send(runId, { text: draft }), /不能确认结果/);
+  assert.equal(send(runId, { text: draft }), undefined);
+});
+
+test('prepared WhatsApp replies use the complete current report once and keep sibling runs intact', () => {
+  const { finalize, send } = deliveryHooks();
+  const runId = 'wire-short';
+  const full = wire(report + '。打得不错！');
+  finalize({ runId, messages: reportMessages, lastAssistantMessage: draft }, groupCtx);
+  finalize({ runId: 'wire-full', messages: reportMessages, lastAssistantMessage: full }, groupCtx);
+  assert.equal(send('wire-full', { text: full }), full);
+  assert.equal(send(runId, { text: '查询中' }, 'tool'), '查询中');
+  assert.equal(send(runId, { text: 'NO_REPLY' }), 'NO_REPLY');
+  assert.equal(send(runId, { text: '附件', mediaUrl: 'file:///photo' }), '附件');
+  assert.equal(send(runId, { text: draft }), report);
+  assert.equal(send(runId, { channelData: { amadeusDelivery: { text: report } } }), report);
+  assert.equal(send(runId, { text: draft }), undefined);
+});
+
+test('only a single, complete verified group card can skip the rewrite', () => {
+  const { finalize } = deliveryHooks();
+  const check = (runId: string, messages: unknown[], ctx = groupCtx) =>
+    finalize({ runId, messages, lastAssistantMessage: draft }, ctx)?.reason;
+  assert.equal(check('one-card', reportMessages), undefined);
+  assert.equal(check('partial-card', [...reportMessages.slice(0, 2), { ...statsResult, content: statsResult.content.replace('ok', 'partial') }]), 'pubg_reply_incomplete');
+  assert.equal(check('two-cards', [...reportMessages, statsResult]), 'pubg_reply_incomplete');
+  assert.equal(check('direct-card', reportMessages, { ...groupCtx, sessionKey: 'whatsapp:direct:sample' }), 'pubg_reply_incomplete');
+  assert.equal(check('bad-card', [...reportMessages.slice(0, 2), { ...statsResult, content: statsResult.content.replace(report, '不完整') }]), 'pubg_reply_incomplete');
+});
+
+test('markup recovery runs before preparation and cannot reuse a rejected team report', () => {
+  const { after, finalize, send } = deliveryHooks();
+  const tool = { toolName: 'pubg_query_stats', result: { status: 'ok', displayText: report } };
+  after({ ...tool, runId: 'wire-empty' }, groupCtx);
+  assert.equal(send('wire-empty', { text: '**' }), report);
+  const runId = 'wire-scope';
+  after({ ...tool, runId }, groupCtx);
+  const messages = [user('昨天小王的战绩'), ...reportMessages.slice(1)];
+  assert.equal(finalize({ runId, messages, lastAssistantMessage: draft }, groupCtx).reason, 'pubg_wrong_scope');
+  assert.notEqual(send(runId, { text: '**' }), report);
+  assert.match(send(runId, { text: draft }), /不能确认结果/);
+});
+
+test('a blank draft cannot publish a team card for a personal question', () => {
+  const { after, finalize, send } = deliveryHooks();
+  const runId = 'wire-scope-blank';
+  after({ runId, toolName: 'pubg_query_stats', result: { status: 'ok', displayText: report } }, groupCtx);
+  const messages = [user('昨天小王的战绩'), ...reportMessages.slice(1)];
+  finalize({ runId, messages, lastAssistantMessage: '**' }, groupCtx);
+  assert.equal(send(runId, { text: '**' }), undefined);
+});
+
+function nativeReport(runId: string, body: string, transport = {}, inbound = {}) {
+  const ctx = { ...groupCtx, runId, senderId: 'member', messageId: runId };
+  const hooks = guardHooks();
+  hooks.before_dispatch!({ ...inbound, body, amadeusHabitatNative: { body, unchanged: true, audio: false,
+    transport: { groupJid: '123-456@g.us', plainText: true, forwarded: false, fromMe: false, batched: false, senderE164: ctx.senderId, ...transport },
+  } }, ctx);
+  hooks.before_prompt_build!({}, { ...ctx, amadeusMessageId: ctx.messageId });
+  return {
+    query: () => applyLikeOpenClaw(personal, hooks.before_tool_call!(stats, ctx)),
+    check: (messages: unknown[], override = {}) => hooks.before_agent_finalize!(
+      { messages, lastAssistantMessage: '伤害 123' }, { ...ctx, ...override })?.reason,
+  };
+}
+
+test('bound native reports use the same whole-team scope for the tool and the current answer', () => {
+  for (const [body, count] of [['@123 近5场战绩', 5], ['最近三局战报', 3], ['近 5 场的 PUBG 战绩？', 5]] as const) {
+    const turn = nativeReport('native-' + count + '-' + body.length, body, { selfMention: body.startsWith('@') });
+    const query = turn.query();
+    assert.equal(query.team, true);
+    assert.deepEqual(query.personIds, []);
+    assert.equal(query.recentMatches, count);
+    assert.equal(query.selector, undefined);
+    const messages = [user(body), call('pubg_query_stats', { team: true, recentMatches: count }), statsResult];
+    assert.equal(turn.check(messages), undefined);
+    assert.equal(turn.check([user('我的近五场战绩'), ...messages.slice(1)]), 'pubg_wrong_scope');
+    assert.equal(turn.check([user('我的近五场战绩'), ...messages.slice(1)], { runId: 'unbound' }), 'pubg_wrong_scope');
+  }
+});
+
+test('native reports require fresh evidence even when the request only says 战报 or 日报', () => {
+  for (const [i, body] of ['昨日战报', '今日日报', '最近三局战报'].entries()) {
+    const turn = nativeReport('missing-native-' + i, body);
+    assert.equal(turn.check([...reportMessages, user(body)]), 'pubg_missing_data');
+    assert.equal(turn.check([user(body), call('pubg_query_stats', { team: true }), result('pubg_query_stats', 'error')]), 'pubg_missing_data');
+  }
+});
+
+test('native group reports never infer the whole team from a named, ambiguous or forwarded request', () => {
+  for (const [i, body] of ['@123 昨日战绩', '@123 @456 昨日战绩', '@某人 昨日战绩', '我的近五场战绩',
+    '猴近5场战绩', '近5场', '近101场战绩', '昨日前5场战绩', '近5场战绩', '昨天战绩'].entries()) {
+    const turn = nativeReport('unsafe-native-' + i, body, { selfMention: i === 1, forwarded: i >= 8 });
+    assert.equal(turn.query().team, undefined, body);
+    assert.deepEqual(turn.query().personIds, ['me']);
+    if (i <= 4) assert.equal(turn.check([user(body), ...reportMessages.slice(1)]), 'pubg_wrong_scope');
+  }
+});
+
+test('a short request prefix does not turn a squad report into a personal report', () => {
+  for (const [index, body] of ['查一下昨天战报', '@123 帮忙查一下昨天战报', '请看看昨日战绩', '看下近五场战绩'].entries()) {
+    const turn = nativeReport('request-prefix-' + index, body, { selfMention: true });
+    assert.equal(turn.query().team, true, body);
+    assert.equal(turn.check([user(body), ...reportMessages.slice(1)]), undefined);
+    assert.equal(turn.check([user(body)]), 'pubg_missing_data');
+  }
+});
+
+test('personal 战报 requires individual evidence without treating an ordinary daily update as a game', () => {
+  for (const [index, body] of ['@123 我的近五场战报', '本人昨日战报', '我的战报', '@123 猴昨天战报', '小王近五场战报', '昨天我的战报',
+    '昨天小王的战报', '请查一下小王昨天战报', '@123 看看我的近五场战报'].entries()) {
+    const turn = nativeReport('personal-report-' + index, body, { selfMention: true });
+    assert.equal(turn.query().team, undefined);
+    assert.equal(turn.check([user(body), ...reportMessages.slice(1)]), 'pubg_wrong_scope');
+    assert.equal(turn.check([user(body)]), 'pubg_missing_data');
+    assert.equal(turn.check([user(body), call('pubg_query_stats', personal), result('pubg_query_stats', 'ok')]), undefined);
+  }
+  for (const [index, body] of ['我的工作日报', '我的日报', '我的战报做成海报了吗', '阅读今天的销售战报', '小王的工作日报'].entries()) {
+    assert.equal(nativeReport('ordinary-' + index, body).check([user(body)]), undefined);
+  }
+});
+
+test('only original text from the same WhatsApp group can override the selector or subject', () => {
+  for (const [index, transport] of [{ forwarded: true }, { batched: true }, { plainText: false },
+    { groupJid: undefined }, { groupJid: '123@g.us' }, { senderE164: 'other' }].entries()) {
+    const turn = nativeReport('foreign-report-' + index, '近三局战报', transport);
+    assert.deepEqual(turn.query(), personal, JSON.stringify(transport));
+    assert.equal(turn.check([user('近三局战报'), ...reportMessages.slice(1)]), 'pubg_wrong_scope');
+  }
+  const quoted = nativeReport('quoted-report', '近三局战报', {}, { replyToId: 'another' });
+  assert.deepEqual(quoted.query(), personal);
+  assert.equal(quoted.check([user('近三局战报'), ...reportMessages.slice(1)]), 'pubg_wrong_scope');
+  const named = nativeReport('named-report', '@456 近三局战报');
+  assert.equal(named.query().team, undefined);
+  assert.equal(named.check([user('@456 近三局战报'), ...reportMessages.slice(1)]), 'pubg_wrong_scope');
+  const alias = nativeReport('named-team', '@team 昨日战报');
+  assert.equal(alias.check([user('@team 昨日战报'), ...reportMessages.slice(1)]), 'pubg_wrong_scope');
+});
+
+test('only verified group results can replace a markup-only typed draft before preparation', (t) => {
+  const registry = globalThis as Record<string, unknown>;
+  const key = '__amadeusDeliveryBoundaryV2_20260930';
+  const old = registry[key];
+  t.after(() => { if (old === undefined) delete registry[key]; else registry[key] = old; });
+  const markup = wire('**');
+  registry[key] = { projectTextDraft: (raw: string) => raw === markup ? '**' : undefined };
+  const { after, finalize, send } = deliveryHooks();
+  const turns = [
+    ['@123 昨天战绩', report], ['@123 我的近5场战绩', SAFE_REPLY],
+    ['@123 我的近五场战报', SAFE_REPLY], ['昨日战报', undefined],
+  ] as const;
+  for (const [index, [body, expected]] of turns.entries()) {
+    const runId = 'typed-markup-' + index;
+    nativeReport(runId, body, { selfMention: true });
+    const failed = expected === undefined;
+    after({ runId, toolName: 'pubg_query_stats', result: { status: failed ? 'error' : 'ok', displayText: report } }, groupCtx);
+    const messages = [user(body), reportMessages[1], failed ? result('pubg_query_stats', 'error') : statsResult];
+    finalize({ runId, messages, lastAssistantMessage: markup }, groupCtx);
+    assert.equal(send(runId, { text: markup }, 'block'), markup);
+    assert.equal(send(runId, { text: markup, mediaUrl: 'file:///photo' }), markup);
+    assert.equal(send(runId, { text: wire('🏆') }), wire('🏆'));
+    assert.equal(send(runId, { text: markup }), expected, body);
+    assert.equal(send(runId, { text: markup }), undefined);
+  }
+});
+
+test('a verified personal card can repair a text draft but never replace a voice reply', (t) => {
+  const registry = globalThis as Record<string, unknown>;
+  const key = '__amadeusDeliveryBoundaryV2_20260930';
+  const old = registry[key];
+  t.after(() => { if (old === undefined) delete registry[key]; else registry[key] = old; });
+  const markup = wire('**');
+  registry[key] = { projectTextDraft: (raw: string) => raw === markup ? '**' : undefined };
+  const { after, finalize, send } = deliveryHooks();
+  const voice = JSON.stringify({ version: 2, silent: false, parts: [
+    { kind: 'voice', speechText: '結論です。', emotion: 'soft' }, { kind: 'text', text: '中文：昨天战绩 9 场。' },
+  ] });
+  for (const [runId, body, raw] of [
+    ['personal-draft', '昨天我的战绩', markup],
+    ['named-draft', '小王昨天战绩', markup],
+    ['voice-draft', '全队战绩', voice],
+  ] as const) {
+    const ctx = { ...groupCtx, senderId: 'member' };
+    nativeReport(runId, body);
+    after({ runId, toolName: 'pubg_query_stats', result: { status: 'ok', displayText: report } }, ctx);
+    const messages = [user(body), call('pubg_query_stats', raw === voice ? { team: true } : personal), statsResult];
+    const action = finalize({ runId, messages, lastAssistantMessage: raw }, ctx);
+    assert.equal(action?.reason, raw === voice ? 'pubg_reply_incomplete' : undefined, body);
+    assert.equal(send(runId, { text: raw }), raw === voice ? voice : report, body);
+  }
+});
+
+test('the last-N exception needs the same sender, run, user message and successful result', () => {
+  const body = '近五场战绩';
+  const turn = nativeReport('native-bound', body);
+  const messages = [user(body), ...reportMessages.slice(1)];
+  assert.equal(turn.check(messages, { runId: 'wrong-run' }), 'pubg_wrong_scope');
+  assert.equal(turn.check(messages, { senderId: 'another-member' }), 'pubg_wrong_scope');
+  assert.equal(turn.check(messages, { sessionKey: group + '-other' }), 'pubg_wrong_scope');
+  assert.equal(turn.check(messages.slice(1)), undefined);
+  assert.equal(turn.check([user(body), call('pubg_query_stats', { team: true }), result('pubg_query_stats', 'error')]), 'pubg_missing_data');
+  assert.equal(turn.check(messages), undefined);
+  assert.deepEqual(messages[0], user(body));
+});
+
+test('an absent request or failed tool never releases an obtained group card', () => {
+  const { after, finalize, send } = deliveryHooks();
+  const body = '最近三局战报';
+  for (const [i, messages] of [reportMessages.slice(1), [user(body), reportMessages[1], { ...statsResult, isError: true }]].entries()) {
+    const runId = 'native-card-' + i;
+    nativeReport(runId, body);
+    after({ runId, toolName: 'pubg_query_stats', result: { status: 'ok', displayText: report } }, groupCtx);
+    finalize({ runId, messages, lastAssistantMessage: '**' }, groupCtx);
+    assert.equal(send(runId, { text: '**' }), undefined);
+  }
+});
+
+test('a canonical card cannot cross group, account or conflicting hook identities', () => {
+  const finalize = guardHooks().before_agent_finalize!;
+  const send = guardHooks().reply_payload_sending!;
+  const a = { ...groupCtx, runId: 'shared-card' };
+  const b = { ...a, sessionKey: group.replace('123-456', '789') };
+  const payload = { text: draft };
+  const event = { messages: reportMessages, lastAssistantMessage: draft };
+  finalize(event, a);
+  for (const ctx of [b, { ...a, sessionKey: group.replace('secondary', 'primary') }, { runId: a.runId }]) {
+    assert.equal(send({ payload }, ctx), undefined);
+  }
+  assert.equal(send({ payload, sessionKey: b.sessionKey }, a), undefined);
+  finalize({ ...event, sessionKey: a.sessionKey }, b);
+  assert.equal(send({ payload }, b), undefined);
+  assert.equal(send({ payload }, a)?.payload.text, report);
+});
+
+test('a conflicting delivery run ID cannot bypass a missing-data verdict', () => {
+  const finalize = guardHooks().before_agent_finalize!;
+  const send = guardHooks().reply_payload_sending!;
+  const ctx = { ...groupCtx, runId: 'unsupported' };
+  const payload = { text: draft };
+  finalize({ messages: [user('昨日战绩')], lastAssistantMessage: draft }, ctx);
+  assert.match(send({ payload, runId: 'other' }, ctx)?.payload.text ?? '', /不能确认结果/);
+  assert.equal(send({ payload, runId: ctx.runId }, { ...ctx, runId: '' })?.cancel, true);
+  assert.equal(send({ payload }, { ...ctx, runId: 'other' }), undefined);
+});
+
+test('a verified answer in another group with the same run ID leaves the original verdict intact', () => {
+  const finalize = guardHooks().before_agent_finalize!;
+  const send = guardHooks().reply_payload_sending!;
+  const a = { ...groupCtx, runId: 'shared-verdict' };
+  const b = { ...a, sessionKey: group.replace('123-456', '789') };
+  finalize({ messages: [user('昨日战绩')], lastAssistantMessage: draft }, a);
+  finalize({ messages: reportMessages, lastAssistantMessage: report }, b);
+  assert.equal(send({ payload: { text: report } }, b), undefined);
+  assert.match(send({ payload: { text: draft } }, a)?.payload.text ?? '', /不能确认结果/);
+});
+
+test('a shortened or missing delivery session keeps the unsupported run blocked', () => {
+  const finalize = guardHooks().before_agent_finalize!;
+  const send = guardHooks().reply_payload_sending!;
+  const runId = 'short-session';
+  finalize({ runId, messages: [user('昨日战绩')], lastAssistantMessage: draft }, groupCtx);
+  const event = { runId, payload: { text: draft } };
+  assert.match(send(event, { sessionKey: 'whatsapp:group:123-456@g.us' })?.payload.text ?? '', /不能确认结果/);
+  assert.equal(send(event, {})?.cancel, true);
+});
+
+test('two unsupported results with a reused run id each get exactly one warning in their own group', () => {
+  const finalize = guardHooks().before_agent_finalize!;
+  const send = guardHooks().reply_payload_sending!;
+  const a = { ...groupCtx, runId: 'duplicate-run' };
+  const b = { ...a, sessionKey: group.replace('123-456', '789') };
+  for (const ctx of [a, b]) finalize({ messages: [user('昨日战绩')], lastAssistantMessage: draft }, ctx);
+  for (const ctx of [b, a]) {
+    assert.equal(send({ payload: { text: draft } }, ctx)?.payload.text, SAFE_REPLY);
+    assert.equal(send({ payload: { text: draft } }, ctx)?.cancel, true);
+  }
 });

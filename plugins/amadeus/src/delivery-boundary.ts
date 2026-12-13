@@ -7,12 +7,13 @@ import { createImageGenerationMessageEnricher, type ImageGenerationFailureReason
 import { ImageGenerationLifecycleCoordinator } from './image-generation-lifecycle.js';
 import { settleTelegramDelivery } from './telegram-runtime.js';
 import { deliveryRuns } from './delivery-runs.js';
+import { decodeAgentReply } from './delivery-decoder.js';
 import { createTextDelivery, validateDeliveryEnvelope, type AttachmentPart, type DeliveryEnvelope } from './delivery-envelope.js';
 import { deliverySettlementState, settleDelivery, type DeliveryReceipt } from './delivery-settlement.js';
 import { createDeliverySpeech } from './delivery-speech.js';
 import { speakerVoiceForSessionKey } from './speech-profile.js';
 import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
-import { reactAfterDelivery } from './whatsapp-react.js';
+import { reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { detectImageRequestLanguage, type ImageRequestLanguage } from './image-generation-context.js';
@@ -229,6 +230,15 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
   };
 
   const boundary = {
+    projectTextDraft(raw: string, runId = 'draft'): string | undefined {
+      const origin = deliveryRuns.originFor(runId) ?? 'external_user';
+      if (origin !== 'external_user') return;
+      const draft = decodeAgentReply({ runId, sessionKey: 'draft', channel: 'whatsapp', origin }, raw);
+      if (draft.status !== 'structured') return;
+      const { envelope } = stripReactFromEnvelope(draft.envelope);
+      if (envelope.silent || !envelope.parts.every(part => part.kind === 'text')) return;
+      return envelope.parts.map(part => part.text).join('\n\n');
+    },
     async acceptImageGeneration(input: ImageGenerationLifecycleInput): Promise<void> {
       if (!validLifecycleInput(input)) return;
       // A failed acknowledgement is observable but cannot escape into the

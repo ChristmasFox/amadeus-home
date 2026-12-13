@@ -88,8 +88,12 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
   const previous = patchWhatsAppConversationBatchingSource(withLifecycle);
   assert.equal(patchWhatsAppNativeBatchingSource(previous), batched);
   assert.equal(patchWhatsAppNativeBatchingSource(source), source);
+  assert.throws(() => patchWhatsAppNativeBatchingSource(source.replace('amadeus-whatsapp-single-text-v2', 'amadeus-whatsapp-single-text-v1')), /v1 single text patch mismatch/u);
   assert.equal(patchHabitatContext(PIN.module, source), source);
-  const plainTextOnly = source.replace(/^.*singleText: params.msg.amadeusSingleText.*\n/mu, '');
+  const withDmIsolation = source.replace(/^.*(?:groupJid: params.msg.admission|selfMention: true).*\n/gmu, '');
+  assert.notEqual(withDmIsolation, source);
+  assert.equal(patchHabitatContext(PIN.module, withDmIsolation), source);
+  const plainTextOnly = withDmIsolation.replace(/^.*singleText: params.msg.amadeusSingleText.*\n/mu, '');
   assert.notEqual(plainTextOnly, source);
   assert.equal(patchHabitatContext(PIN.module, plainTextOnly), source);
   assert.throws(() => patchWhatsAppNativeBatchingSource(previous.replace('trackKey(key, senderKey);', 'trackKey(key);')), /single text timer anchor count=0/u);
@@ -103,6 +107,21 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
   const admission = functionNode('requireWhatsAppInboundAdmission', source);
   const functions = source.slice(source.indexOf('const ingressLifecycleKey = Symbol('),
     source.indexOf('//#region extensions/whatsapp/src/inbound/media.ts'));
+  const activation = functionNode('resolveGroupActivationFor', source);
+  const writes = [];
+  const resolveActivation = vm.runInNewContext(`${source.slice(activation.start, activation.end)}; resolveGroupActivationFor`, {
+    resolveStorePath: () => 'fixture', resolveWhatsAppLegacyGroupSessionKey: () => 'legacy',
+    getSessionEntry: ({ sessionKey }) => sessionKey === 'legacy' ? { groupActivation: 'mention' } : {},
+    patchSessionEntry: entry => writes.push(entry), DEFAULT_ACCOUNT_ID: 'default', normalizeAccountId: id => id,
+    normalizeGroupActivation: mode => mode, resolveWhatsAppInboundPolicy: () => ({ resolveConversationRequireMention: () => false }),
+  });
+  const scoped = { cfg: {}, accountId: 'primary', agentId: 'bound', sessionKey: 'scoped', conversationId: 'room@g.us' };
+  assert.equal(await resolveActivation({ ...scoped, readOnly: true }), 'mention');
+  assert.deepEqual(writes, [], 'activation preview keeps legacy session metadata read-only');
+  assert.equal(await resolveActivation(scoped), 'mention');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].sessionKey, 'scoped');
+  assert.equal(writes[0].update({}).groupActivation, 'mention');
 
   mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   mock.method(performance, 'now', () => Date.now());
@@ -113,6 +132,10 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
     };
     const delivered = [], read = [], errors = [], decisions = new Map();
     const isolation = Symbol.for('amadeus.whatsapp.single-text');
+    const resolveAgentRoute = mock.fn(() => ({ accountId: 'primary', agentId: 'base', sessionKey: 'base' }));
+    const resolveWhatsAppGroupSessionRoute = mock.fn(route => ({ ...route, sessionKey: 'scoped' }));
+    const resolveConfiguredBindingRoute = mock.fn(({ route }) => ({ route: { ...route, agentId: 'bound', sessionKey: 'bound-group' } }));
+    const resolveGroupActivationFor = mock.fn(({ cfg }) => cfg.activation ? cfg.activation() : 'always');
     const create = vm.runInNewContext(`
       ${source.slice(admission.start, admission.end)}
       ${functions}
@@ -124,7 +147,8 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
         return messageDebouncer;
       }
     `, {
-      ...native, fanInChannelIngressLifecycles, shouldDebounceTextInbound, setTimeout, clearTimeout, performance, getPrimaryIdentityId: () => 'sender',
+      ...native, fanInChannelIngressLifecycles, shouldDebounceTextInbound, setTimeout, clearTimeout, performance, getPrimaryIdentityId: sender => sender?.jid ?? sender?.lid,
+      resolveAgentRoute, resolveWhatsAppGroupSessionRoute, resolveConfiguredBindingRoute, resolveGroupActivationFor,
       maybeMarkInboundAsRead: id => read.push(id), publishPendingWorkState() {},
       inboundLogger: { error: ({ error }) => errors.push(error) }, inboundConsoleLog: { error() {} },
     });
@@ -143,18 +167,305 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       ...fields,
     });
 
+    const jid = '1000001@s.whatsapp.net', lid = '1000002@lid';
+    const alice = '2000001@s.whatsapp.net', bob = '2000002@lid';
+    const groupText = (body, senderJid = alice, mentions = [jid]) => text(body, { commandBody: body }, {
+      admission: { accountId: 'primary', sender: { id: senderJid }, conversation: { kind: 'group', id: 'room@g.us' } },
+      group: { mentions: { jids: mentions } },
+      platform: { fromMe: false, senderJid, self: { jid, lid } },
+    });
+    const group = queue();
+    const stats = '@1000001 昨天战绩', party = '@1000001 今晚几点开黑？';
+    const online = '@1000001 我的Steam好友谁在线？', ping = '@1000001 在吗';
+    const marked = [];
+    let lastTargets;
+    const recordMention = msg => {
+      lastTargets = msg.group?.mentions?.jids;
+      marked.push([msg.payload.body, msg.amadeusSelfMention]);
+    };
+    const config = activation => ({
+      channels: { whatsapp: { defaultAccount: 'primary' } },
+      messages: { inbound: { debounceMs: 900 } },
+      activation,
+    });
+    let current = config(() => 'always');
+    const gated = queue(900, { loadConfig: () => current, onMessage: recordMention });
+    const correction = '只看我的';
+    await gated.enqueue(groupText(stats));
+    await tick(399);
+    assert.equal(resolveAgentRoute.mock.callCount(), 0);
+    current = config(() => 'mention');
+    await tick(1);
+    await tick(150);
+    await gated.enqueue(groupText(correction, alice, []));
+    await tick(899);
+    assert.deepEqual(marked, [], 'mention-only groups keep a correction sent after 550 ms with the question');
+    await tick(1);
+    assert.deepEqual(marked.splice(0), [[stats + '\n' + correction, undefined]]);
+    assert.deepEqual([...lastTargets], [jid]);
+    assert.deepEqual(read.splice(0), [stats, correction]);
+    await gated.drain();
+    const routeInput = resolveAgentRoute.mock.calls[0].arguments[0];
+    assert.deepEqual({ ...routeInput, peer: { ...routeInput.peer } }, {
+      cfg: current, channel: 'whatsapp', accountId: 'primary', peer: { kind: 'group', id: 'room@g.us' },
+    });
+    assert.deepEqual({ ...resolveConfiguredBindingRoute.mock.calls[0].arguments[0] }, {
+      cfg: current, channel: 'whatsapp', accountId: 'primary', conversationId: 'room@g.us',
+      route: { accountId: 'primary', agentId: 'base', sessionKey: 'scoped' },
+    });
+    assert.deepEqual({ ...resolveGroupActivationFor.mock.calls[0].arguments[0] }, {
+      cfg: current, accountId: 'primary', conversationId: 'room@g.us', agentId: 'bound', sessionKey: 'bound-group', readOnly: true,
+    });
+
+    const slow = Promise.withResolvers();
+    for (const [name, lookup] of [
+      ['mention', () => 'mention'],
+      ['unknown', () => undefined],
+      ['unavailable', () => { throw new Error('unavailable'); }],
+      ['rejected', () => Promise.reject(new Error('rejected'))],
+      ['pending', () => slow.promise],
+    ]) {
+      const normal = queue(900, { cfg: config(lookup), onMessage: recordMention });
+      await normal.enqueue(groupText(stats));
+      await tick(400);
+      await tick(499);
+      assert.deepEqual(marked, [], name);
+      await tick(1);
+      assert.deepEqual(marked.splice(0), [[stats, true]], name);
+      assert.deepEqual(read.splice(0), [stats]);
+      await normal.drain();
+    }
+    slow.resolve('always');
+    await tick(0);
+    assert.deepEqual(marked, []);
+
+    for (const sender of [alice, bob]) {
+      const pending = Promise.withResolvers();
+      const delayed = queue(900, { cfg: config(() => pending.promise), onMessage: recordMention });
+      await delayed.enqueue(groupText(stats));
+      await tick(400);
+      await tick(150);
+      await delayed.enqueue(groupText(correction, sender, []));
+      if (sender === bob) assert.deepEqual(marked.splice(0), [[stats, true]]);
+      pending.resolve('always');
+      await tick(0);
+      await tick(899);
+      assert.deepEqual(marked, [], 'a stale activation cannot dispatch a new or expanded batch');
+      await tick(1);
+      assert.deepEqual(marked.splice(0), [[sender === alice ? stats + '\n' + correction : correction, undefined]]);
+      assert.deepEqual(read.splice(0), [stats, correction]);
+      await delayed.drain();
+    }
+    console.log('WHATSAPP_GROUP_ACTIVATION_PREVIEW=passed');
+
+    const proof = queue(900, { onMessage: recordMention });
+    await proof.enqueue(groupText(stats));
+    await tick(550);
+    await proof.enqueue(groupText(party));
+    await tick(899);
+    assert.deepEqual(marked.splice(0), [[stats, true]]);
+    await tick(1);
+    assert.deepEqual(marked.splice(0), [[party, true]]);
+    assert.deepEqual(read.splice(0), [stats, party]);
+
+    const lead = '@1000001 帮我查一下', tail = '最近五场吃鸡战绩';
+    await proof.enqueue(groupText(lead));
+    await tick(550);
+    await proof.enqueue(groupText(tail, alice, []));
+    await tick(899);
+    assert.deepEqual(marked, []);
+    await tick(1);
+    assert.deepEqual(marked.splice(0), [[lead + '\n' + tail, undefined]]);
+    assert.deepEqual([...lastTargets], [jid], 'the merged request retains its original native mention');
+    assert.deepEqual(read.splice(0), [lead, tail]);
+
+    await proof.enqueue(groupText(lead));
+    await tick(550);
+    await proof.enqueue(groupText(stats));
+    await tick(900);
+    assert.deepEqual(marked.splice(0), [[lead + '\n' + stats, undefined]]);
+    assert.deepEqual(read.splice(0), [lead, stats]);
+
+    await proof.enqueue({ ...text(stats), amadeusSelfMention: true });
+    await tick(900);
+    assert.deepEqual(marked.splice(0), [[stats, undefined]]);
+    assert.deepEqual(read.splice(0), [stats]);
+    for (const [body, targets, expected] of [
+      [lead, [jid], true],
+      ['@1000001 帮我查一下？', [jid], true],
+      ['@1000001 近5场', [jid], true],
+      ['@1000001 近101场战绩', [jid], true],
+      ['@1000001 昨天战绩和今天', [jid], true],
+      ['@1000001 我Steam今天玩了', [jid], true],
+      ['@1000001 我的Steam好友', [jid], true],
+      ['@1000001 Steam', [jid], true],
+      ['@1000001 今晚有人', [jid], true],
+      ['@1000001 明天天气？', [jid], true],
+      ['@1000001 昨天战绩还有', [jid], true],
+      ['@1000001', [jid], undefined],
+      ['昨天战绩', [jid], undefined],
+      ['@2000002 昨天战绩', [jid], undefined],
+      ['@1000001 @2000002 昨天战绩', [jid], undefined],
+      ['@1000001 昨天战绩 @2000002', [jid], undefined],
+      ['@1000001 昨天战绩', [bob], undefined],
+      ['@1000001 昨天战绩', [], undefined],
+    ]) {
+      await proof.enqueue(groupText(body, alice, targets));
+      await tick(899);
+      assert.deepEqual(marked, [], body);
+      await tick(1);
+      assert.deepEqual(marked.splice(0), [[body, expected]], body);
+      assert.deepEqual(read.splice(0), [body]);
+    }
+    for (const [body, target = jid] of [
+      [stats], [party], [online], [ping],
+      ['@1000002 昨天战绩', lid], ['@1000002 昨天战绩', '1000002:3@lid'],
+      ['@1000001 近5场战绩'], ['@1000001 我的近五场战绩'], ['@1000001 昨日战报'],
+      ['@1000001 最近10场战绩？'], ['@1000001 近三局战报'], ['@1000001 今天战绩'],
+      ['@1000001 今晚有人吃鸡吗'], ['@1000001 周五老时间吗'],
+      ['@1000001 看下我的Steam资料'], ['@1000001 Steam今天玩了多久？'],
+      ['@1000001 我Steam今天玩了多久？'], ['@1000001 我的 Steam 生涯总时长是多少？'],
+      ['@1000001 steam 好友谁在线'], ['@1000001 看看我的 Steam 资料'],
+    ]) {
+      await proof.enqueue(groupText(body, alice, [target]));
+      await tick(399);
+      assert.deepEqual(marked, []);
+      await tick(1);
+      assert.deepEqual(marked.splice(0), [[body, true]], body);
+      assert.deepEqual(read.splice(0), [body]);
+      assert.equal(proof.hasPendingWork(), false);
+      await tick(500);
+      assert.deepEqual(marked, []);
+    }
+    await proof.drain();
+
+    for (const [name, change, options, ms = 900, expected] of [
+      ['text only', m => { delete m.group; }],
+      ['forged', m => { m.amadeusSelfMention = true; m.group.mentions.jids = []; }],
+      ['other target', m => { m.group.mentions.jids = [bob]; }],
+      ['multiple', m => { m.group.mentions.jids = [jid, bob]; }],
+      ['wrong namespace', m => { m.group.mentions.jids = ['1000001@lid']; }],
+      ['invalid list', m => { m.group.mentions.jids = jid; }],
+      ['invalid identity', m => { m.platform.self.jid = 'not-a-jid'; m.group.mentions.jids = ['not-a-jid']; }],
+      ['missing self', m => { delete m.platform.self; }],
+      ['missing sender', m => { delete m.platform.senderJid; }],
+      ['outbound', m => { m.platform.fromMe = true; }],
+      ['self sender', m => { m.platform.senderJid = '1000002:1@lid'; }],
+      ['missing id', m => { delete m.event.id; }],
+      ['batched', m => { m.event.isBatched = true; }],
+      ['structured', m => { m.payload.channelStructuredContext = [{ type: 'contact' }]; }],
+      ['changed text', m => { m.payload.commandBody = 'other'; }],
+      ['quoted', m => { m.quote = {}; }],
+      ['media', m => { m.payload.media = { kind: 'image' }; }],
+      ['media list', m => { m.payload.mediaList = [{ kind: 'image' }]; }],
+      ['forwarded', m => { m.payload.amadeusHabitatForwarded = true; }],
+      ['not plain', m => { m.payload.amadeusPlainText = false; }],
+      ['wrong account', m => { m.admission.accountId = 'other'; }, {}, 900, true],
+      ['override', null, { debounceMs: 900 }, 900, true],
+      ['custom', null, {}, 700, true],
+    ]) {
+      const msg = groupText(stats);
+      change?.(msg);
+      await queue(ms, { ...options, onMessage: recordMention }).enqueue(msg);
+      await tick(ms - 1);
+      assert.deepEqual(marked, [], name);
+      await tick(1);
+      assert.deepEqual(marked.splice(0), [[stats, expected]], name);
+      assert.deepEqual(read.splice(0), [stats], name);
+    }
+
+    await group.enqueue(groupText(stats));
+    await tick(399);
+    await group.enqueue(groupText('part two', alice, []));
+    await tick(899);
+    assert.deepEqual(delivered, []);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), [stats + '\npart two']);
+    assert.deepEqual(read.splice(0), [stats, 'part two']);
+
+    await group.enqueue(groupText(stats));
+    await tick(100);
+    await group.enqueue(groupText(party, bob));
+    assert.deepEqual(delivered.splice(0), [stats]);
+    await tick(399);
+    assert.deepEqual(delivered, []);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), [party]);
+    assert.deepEqual(read.splice(0), [stats, party]);
+    await tick(500);
+
+    const groupStart = Date.now();
+    const burstMessages = [stats, party, online, ping, '@1000001 近5场战绩', '@1000001 今晚有人吃鸡吗', '@1000001 昨日战报'];
+    for (const [index, at] of [0, 560, 1300, 2100, 2900, 3700, 4400].entries()) {
+      await tick(groupStart + at - Date.now());
+      await group.enqueue(groupText(burstMessages[index]));
+    }
+    await tick(99);
+    assert.deepEqual(delivered.splice(0), [stats]);
+    await tick(1);
+    assert.deepEqual(delivered.splice(0), [burstMessages.slice(1).join('\n')]);
+    assert.deepEqual(read.splice(0), burstMessages);
+
+    await group.enqueue(groupText(stats));
+    await tick(400);
+    await group.enqueue(groupText(party, bob));
+    await tick(400);
+    assert.deepEqual(delivered.splice(0), [stats, party]);
+    await group.enqueue(groupText(online, bob));
+    await tick(100);
+    await group.enqueue(groupText(ping));
+    assert.deepEqual(delivered.splice(0), [online]);
+    await tick(400);
+    assert.deepEqual(delivered.splice(0), [ping]);
+    await group.drain();
+    await tick(900);
+    assert.deepEqual(delivered, []);
+    assert.deepEqual(read.splice(0), [stats, party, online, ping]);
+    assert.equal(decisions.size, 0, 'group mentions and split batches never carry DM isolation evidence');
+
+    const gate = Promise.withResolvers();
+    const ordered = queue(900, { onMessage: msg => {
+      delivered.push([msg.platform.senderJid, msg.payload.body]);
+      if (msg.platform.senderJid === alice) return gate.promise;
+    } });
+    await ordered.enqueue(groupText(stats));
+    await tick(400);
+    await ordered.enqueue(groupText(party, bob));
+    await tick(500);
+    assert.deepEqual(delivered.splice(0), [[alice, stats]]);
+    gate.resolve();
+    await ordered.drain();
+    assert.deepEqual(delivered.splice(0), [[bob, party]]);
+    assert.deepEqual(read.splice(0), [stats, party]);
+
+    const retry = queue(900, { onMessage: msg => {
+      if (msg.payload.body === stats) throw new Error('group rejection');
+      delivered.push(msg.payload.body);
+    } });
+    await retry.enqueue(groupText(stats));
+    await tick(400);
+    assert.deepEqual(errors.splice(0), ['Error: group rejection']);
+    await retry.enqueue(groupText(party));
+    await tick(400);
+    assert.deepEqual(delivered.splice(0), [party]);
+    assert.deepEqual(read.splice(0), [party]);
+    await retry.drain();
+    console.log('WHATSAPP_GROUP_MENTION_DEBOUNCE=passed');
+
     let loads = 0;
     const dm = queue(900, { loadConfig: () => {
       loads++;
       return { messages: { inbound: { byChannel: { whatsapp: 900 } } } };
     } });
     const initialLoads = loads;
+    const initialRoutes = resolveAgentRoute.mock.callCount();
     await dm.enqueue(text('one'));
     assert.equal(loads - initialLoads, 1);
     await tick(399);
     assert.deepEqual(delivered, []);
     await tick(1);
     assert.deepEqual(delivered.splice(0), ['one']);
+    assert.equal(resolveAgentRoute.mock.callCount(), initialRoutes, 'DM bypasses group activation lookup');
     assert.deepEqual(read.splice(0), ['one']);
     assert.equal(dm.hasPendingWork(), false);
     await tick(499);
@@ -317,7 +628,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
     assert.deepEqual(delivered.splice(0), ['after']);
 
     for (const [name, payload, fields, options, ms = 900] of [
-      ['group', {}, { admission: { accountId: 'primary', conversation: { kind: 'group', id: 'chat' } } }],
+      ['group', {}, { admission: { accountId: 'primary', sender: { id: alice }, conversation: { kind: 'group', id: 'chat' } } }],
       ['other', {}, { admission: { accountId: 'other', conversation: { kind: 'direct', id: 'chat' } } }],
       ['self', {}, { platform: { fromMe: true } }],
       ['unknown sender', {}, { platform: {} }],

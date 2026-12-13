@@ -1,62 +1,197 @@
+import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import {
   assessPubgEvidence,
   BARE_RECORD_TTL_MS,
   droppedReplyFacts,
   FACT,
-  forceTeamScope,
+  forceTeamScope as sharedForceTeamScope,
   isBareRecordRequest,
   SAFE_REPLY,
 } from '@rine-kit/pubg-reply';
-import { dropConflictingRecentMatches, enforceRecentMatches, parseRecentMatchCount } from './recent-matches.js';
+import { discardObtainedReply, isDegenerateReply, isFinalReply, obtainedReply } from './empty-reply-guard.js';
+import { isWhatsAppGroup, remember, turnKeys } from './turn-keys.js';
+import { dropConflictingRecentMatches, enforceRecentMatches, parseRecentMatchCount, normalizePeriodForBareReport } from './recent-matches.js';
 
 // This is an outbound evidence policy, not an intent router: it neither chooses a tool nor answers a PUBG question.
 // The checks themselves are shared (moved unchanged to @rine-kit/pubg-reply); only the OpenClaw hooks stay here.
 export {
   assessPubgEvidence,
   droppedReplyFacts,
-  forceTeamScope,
   isBareRecordRequest,
   type EvidenceVerdict,
 } from '@rine-kit/pubg-reply';
 
-// Session key -> when the latest inbound message was a bare record request. Module-level on purpose: the plugin is
-// registered several times per process and the dispatch and tool-call hooks may run in different registrations.
-const bareRecordTurns = new Map<string, number>();
-// Session key -> the N of the latest inbound "last N matches" request (same lifetime rules as bare record turns).
-const recentMatchTurns = new Map<string, { count: number; at: number }>();
+export function forceTeamScope(params: Record<string, unknown>): Record<string, unknown> | undefined {
+  const forced = sharedForceTeamScope(params);
+  if (!Array.isArray(params.personAliases) || !params.personAliases.length) return forced;
+  return { ...(forced ?? params), personAliases: [] };
+}
 
-function currentStatsDisplayText(messages: unknown): string | undefined {
+type Native = {
+  body?: string; unchanged?: boolean; audio?: boolean; transcript?: unknown; provenance?: string;
+  transport?: { groupJid?: string; senderE164?: string; plainText?: boolean; forwarded?: boolean; fromMe?: boolean; batched?: boolean; selfMention?: boolean };
+};
+type Policy = { team: boolean; count: number | null; at: number; reportHash?: string; named?: boolean; senderId?: string };
+type DeliveryBoundary = { projectTextDraft?(raw: string, runId?: string): string | undefined };
+
+function reportHash(text: string) {
+  return createHash('sha256').update(text.trim()).digest('hex');
+}
+
+function isNamedReport(request: string): boolean {
+  if (request.includes('@') || request.includes('日报')) return false;
+  const period = /(?:[昨今][日天]|前天|[本这上]周|最近)/u.exec(request);
+  if (!period) return false;
+  const tail = request.slice(period.index + period[0].length).trim();
+  return isBareRecordRequest(tail.replace(/^[^\s的]+的/u, ''));
+}
+
+function nativePolicy(native: Native, senderId: string, sessionKey: string, quoted: boolean): Policy {
+  const text = typeof native.body === 'string' ? native.body.trim() : '';
+  const transport = native.transport;
+  const group = /(?:^|:)whatsapp:(?:[^:]+:)?group:(\d+(?:-\d+)?@g\.us)(?::thread:whatsapp-account-[\w-]+)?$/u.exec(sessionKey);
+  const original = !quoted && native.unchanged === true && native.audio === false && native.transcript === undefined &&
+    (native.provenance === undefined || native.provenance === 'external_user') && transport?.plainText === true &&
+    group !== null && group[1] === transport.groupJid &&
+    transport.senderE164 === senderId && transport.forwarded === false && transport.fromMe === false && transport.batched === false;
+  const body = transport?.selfMention === true ? text.replace(/^@\d+\s+/u, '') : text;
+  const request = body.replace(/^(?:请\s*)?(?:帮忙\s*)?(?:查(?:一?下|查|询)|看(?:一?下|看))\s*/u, '');
+  const count = original ? parseRecentMatchCount(request) : null;
+  const report = count === null ? request : normalizePeriodForBareReport(request);
+  const team = original && !request.includes('@') && isBareRecordRequest(report);
+  const unprefixed = normalizePeriodForBareReport(request.replace(/^(?:@\S+\s+)+/u, ''));
+  const self = unprefixed.replace(/(?:我(?!们)|本人)的?\s*/u, '');
+  const restricted = !self.includes('日报') && isBareRecordRequest(self);
+  const named = !restricted && isNamedReport(report);
+  const check = team || restricted || named || isBareRecordRequest(text);
+  return { team, count, named, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
+}
+
+function messageText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  return Array.isArray(content) ? content.filter(part => part?.type === 'text').map(part => part.text ?? '').join('\n') : '';
+}
+
+function assessReport(messages: unknown, reply: string, policy: Policy | undefined) {
+  if (!policy?.reportHash || !Array.isArray(messages)) return assessPubgEvidence(messages, reply);
+  let failed: boolean | undefined;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.role === 'toolResult' && message.toolName === 'pubg_query_stats') failed ??= !!message.isError;
+    if (message?.role !== 'user') continue;
+    const text = messageText(message.content);
+    if (reportHash(text) !== policy.reportHash) break;
+    const copy = messages.slice();
+    const subject = policy.named ? text : policy.team ? '全队' : '指定对象';
+    copy[index] = { ...message, content: subject + '战绩' };
+    const verdict = assessPubgEvidence(copy, reply);
+    return failed && verdict === 'verified' ? 'missing_data' : verdict;
+  }
+  return assessPubgEvidence(messages, reply);
+}
+
+type GroupTurn = Policy & { sessionKey: string; messageId: string; senderId: string; runId?: string; invalid?: boolean };
+
+// Dispatch, prompt, tool and delivery may each use a different plugin registration.
+const groupTurns: GroupTurn[] = [];
+const legacy = new Map<string, Policy>();
+const shapeRevised = new Set<string>();
+type Verdict = { at: number; delivered: boolean };
+const pending = new Map<string, Verdict & { runs: string[] }>();
+const finalReplies = new Map<string, Verdict & { text?: string; markupHash?: string }>();
+
+function pendingGuard({ cardKey, runs, guardKeys }: ReturnType<typeof turnKeys>) {
+  const since = Date.now() - 120_000;
+  const exact = cardKey && pending.get(cardKey);
+  if (exact && exact.at >= since) return exact;
+  if (!runs.length) return guardKeys.map(key => pending.get(key)).find(guard => guard && guard.at >= since);
+  for (const guard of pending.values()) {
+    if (guard.at >= since && guard.runs.some(run => runs.includes(run))) return guard;
+  }
+}
+
+function fresh(policy: Policy): boolean {
+  return Date.now() - policy.at <= BARE_RECORD_TTL_MS;
+}
+
+function policyFor({ sessionKey, runId }: ReturnType<typeof turnKeys>): Policy | undefined {
+  if (!sessionKey) return;
+  const policy = runId && isWhatsAppGroup(sessionKey)
+    ? groupTurns.find(t => t.sessionKey === sessionKey && t.runId === runId && !t.invalid)
+    : legacy.get(sessionKey);
+  return policy && fresh(policy) ? policy : undefined;
+}
+
+function currentStatsCard(messages: unknown): { text: string; complete: boolean } | undefined {
   if (!Array.isArray(messages)) return undefined;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index] as { role?: string; toolName?: string; content?: unknown } | undefined;
     if (!message || typeof message !== 'object') continue;
     if (message.role === 'user') return undefined;
     if (message.role !== 'toolResult' || message.toolName !== 'pubg_query_stats') continue;
-    const content = typeof message.content === 'string' ? message.content : Array.isArray(message.content)
-      ? message.content.filter((part) => part && part.type === 'text').map((part) => part.text ?? '').join('\n') : '';
+    const content = messageText(message.content);
     try {
       const result = JSON.parse(content);
       return ['ok', 'partial', 'no_matches'].includes(result.status) && typeof result.displayText === 'string' && result.displayText.trim()
-        ? result.displayText : undefined;
+        ? { text: result.displayText, complete: result.status === 'ok' && result.presentation?.status === 'ok' } : undefined;
     } catch { return undefined; }
   }
   return undefined;
+}
+
+function singleStatsResult(messages: unknown): boolean {
+  if (!Array.isArray(messages)) return false;
+  let start = messages.length;
+  while (start > 0 && messages[start - 1]?.role !== 'user') start--;
+  const turn = messages.slice(start);
+  const calls = turn.flatMap(message => message?.role === 'assistant' && Array.isArray(message.content)
+    ? message.content.filter((part: { type?: string }) => part?.type === 'toolCall') : []);
+  const results = turn.filter(message => message?.role === 'toolResult');
+  return calls.length === 1 && calls[0].name === 'pubg_query_stats' && results.length === 1 &&
+    results[0].toolName === 'pubg_query_stats' && !results[0].isError;
 }
 
 export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
   api.on('before_dispatch', (event, context) => {
     const sessionKey = context.sessionKey ?? event.sessionKey;
     if (!sessionKey) return;
-    if (isBareRecordRequest(event.body ?? event.content)) bareRecordTurns.set(sessionKey, Date.now());
-    else bareRecordTurns.delete(sessionKey);
-    const recent = parseRecentMatchCount(event.body ?? event.content);
-    if (recent === null) recentMatchTurns.delete(sessionKey);
-    else recentMatchTurns.set(sessionKey, { count: recent, at: Date.now() });
+    const body = event.body ?? event.content;
+    const messageId = context.messageId ?? event.messageId;
+    const senderId = context.senderId ?? event.senderId;
+    const native = isWhatsAppGroup(sessionKey) && (event as { amadeusHabitatNative?: Native }).amadeusHabitatNative;
+    legacy.delete(sessionKey);
+    if (native && (!messageId?.trim() || !senderId?.trim())) return;
+    const quoted = [event, context].some(source => source.replyToIsQuote || source.replyToId !== undefined ||
+      source.replyToIdFull !== undefined || source.replyToBody !== undefined || source.replyToSender !== undefined);
+    const policy: Policy = native && senderId ? nativePolicy(native, senderId, sessionKey, quoted) :
+      { team: isBareRecordRequest(body), count: parseRecentMatchCount(body), at: Date.now() };
+    if (!isWhatsAppGroup(sessionKey) || messageId === undefined) {
+      if (policy.team || policy.count !== null) remember(legacy, sessionKey, policy);
+      return;
+    }
+    if (!messageId?.trim() || !senderId?.trim() || (!policy.team && policy.count === null && !policy.reportHash)) return;
+    if ((event.sessionKey && event.sessionKey !== sessionKey) || (event.messageId && event.messageId !== messageId) ||
+        (event.senderId && event.senderId !== senderId)) return;
+    while (groupTurns.length && !fresh(groupTurns[0]!)) groupTurns.shift();
+    if (groupTurns.some(t => t.sessionKey === sessionKey && t.messageId === messageId && t.senderId === senderId)) return;
+    if (groupTurns.length >= 200) groupTurns.shift();
+    groupTurns.push({ sessionKey, messageId, senderId, ...policy });
+  });
+  api.on('before_prompt_build', (_event, context) => {
+    const { sessionKey, runId, senderId } = context;
+    const messageId = (context as { amadeusMessageId?: string }).amadeusMessageId;
+    if (!sessionKey || !runId?.trim() || !senderId || !messageId || (context.trigger && context.trigger !== 'user')) return;
+    const turn = groupTurns.find(t => t.sessionKey === sessionKey && t.messageId === messageId && t.senderId === senderId);
+    const bound = groupTurns.find(t => t.sessionKey === sessionKey && t.runId === runId && fresh(t));
+    if (bound) {
+      if (bound !== turn) bound.invalid = true;
+      return;
+    }
+    if (turn && !turn.runId && fresh(turn)) turn.runId = runId;
   });
   api.on('before_tool_call', (event, context) => {
     if (event.toolName !== 'pubg_query_stats') return;
-    const sessionKey = context.sessionKey;
     let params: Record<string, unknown> | null | undefined = event.params as Record<string, unknown> | undefined;
     let changed = false;
     // recentMatches and selector are mutually exclusive: a recentMatches sent next to a date/period (typically copied from an
@@ -64,21 +199,21 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const unconflicted = params ? dropConflictingRecentMatches(params) : null;
     if (unconflicted) {
       api.logger.warn('pubg_query_stats: dropping recentMatches that came with a selector');
-      params = unconflicted;
+      // OpenClaw spreads the override over the original params. Omission would restore the stale value.
+      params = { ...unconflicted, recentMatches: undefined };
       changed = true;
     }
     // "近N场战绩" is a count, not a period: a model-chosen date range (today) must not replace it.
-    const recent = sessionKey ? recentMatchTurns.get(sessionKey) : undefined;
-    if (recent && Date.now() - recent.at <= BARE_RECORD_TTL_MS) {
-      const enforced = enforceRecentMatches(params, recent.count);
+    const policy = policyFor(turnKeys(event, context));
+    if (policy && policy.count !== null) {
+      const enforced = enforceRecentMatches(params, policy.count);
       if (enforced) {
-        api.logger.warn(`pubg last-${recent.count}-matches request: replacing the model-chosen selector with recentMatches=${recent.count}`);
-        params = enforced;
+        api.logger.warn(`pubg last-${policy.count}-matches request: replacing the model-chosen selector with recentMatches=${policy.count}`);
+        params = { ...enforced, selector: undefined };
         changed = true;
       }
     }
-    const at = sessionKey ? bareRecordTurns.get(sessionKey) : undefined;
-    if (at !== undefined && Date.now() - at <= BARE_RECORD_TTL_MS) {
+    if (policy?.team) {
       const forced = params ? forceTeamScope(params) : null;
       if (forced) {
         api.logger.warn('pubg bare record request: forcing team=true over a model-chosen person subject');
@@ -88,45 +223,57 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     }
     return changed && params ? { params } : undefined;
   }, { matcher: ['pubg_query_stats'] });
-  const shapeRevised = new Set<string>();
-  const pending = new Map<string, { at: number; delivered: boolean }>();
-  const canonical = new Map<string, { at: number; text: string; delivered: boolean }>();
   api.on('before_agent_finalize', (event, context) => {
     if (context.trigger && context.trigger !== 'user') return; // scheduled prefetch/report has its own contract
-    // The outbound hook may see a different session-key spelling (or none), so the verdict is also filed under the run id.
-    const keys = [context.sessionKey ?? event.sessionKey, event.runId].filter((value): value is string => Boolean(value));
-    const reply = event.lastAssistantMessage ?? '';
-    const verdict = assessPubgEvidence(event.messages, reply);
-    const displayText = verdict === 'verified' ? currentStatsDisplayText(event.messages) : undefined;
-    if (displayText && droppedReplyFacts(event.messages, reply).length) {
-      const entry = { at: Date.now(), text: displayText, delivered: false };
-      for (const key of keys) canonical.set(key, entry);
-    } else {
-      for (const key of keys) canonical.delete(key);
+    const turn = turnKeys(event, context);
+    const { runId, sessionKey, cardKey: key, guardKeys } = turn;
+    const raw = event.lastAssistantMessage ?? '';
+    const policy = policyFor(turn);
+    const current = !policy?.senderId || !context.senderId || context.senderId === policy.senderId;
+    const obtained = key ? obtainedReply(key) : undefined;
+    const boundary = (globalThis as Record<string, unknown>).__amadeusDeliveryBoundaryV2_20260930 as DeliveryBoundary | undefined;
+    const inspect = key && sessionKey && isWhatsAppGroup(sessionKey) && (policy?.reportHash || obtained || FACT.test(raw))
+      ? boundary?.projectTextDraft : undefined;
+    const projected = inspect?.(raw, runId);
+    const canReplace = current && (!inspect || projected !== undefined);
+    const reply = projected ?? raw;
+    const empty = isDegenerateReply(reply);
+    const fallback = empty ? obtained : undefined;
+    const verdict = assessReport(event.messages, fallback ?? reply, current ? policy : undefined);
+    if (key && policy?.reportHash && verdict === 'not_applicable') discardObtainedReply(key);
+    const card = verdict === 'verified' ? currentStatsCard(event.messages) : undefined;
+    const displayText = card?.text;
+    const dropped = verdict === 'verified' ? droppedReplyFacts(event.messages, fallback ?? reply) : [];
+    if (key && projected !== undefined && empty) {
+      const text = fallback && canReplace && fallback === displayText ? displayText : undefined;
+      remember(finalReplies, key, { at: Date.now(), markupHash: reportHash(raw), text, delivered: false });
+    } else if (key && verdict === 'verified') {
+      remember(finalReplies, key, { at: Date.now(), text: canReplace && dropped.length ? displayText : undefined, delivered: false });
+    } else if (key) {
+      finalReplies.delete(key);
     }
     if (verdict === 'missing_data' || verdict === 'wrong_scope') {
-      const entry = { at: Date.now(), delivered: false };
-      for (const key of keys) pending.set(key, entry);
-    } else {
-      for (const key of keys) pending.delete(key);
+      if (key) discardObtainedReply(key);
+      const entry = { at: Date.now(), delivered: false, runs: turn.runs };
+      for (const k of guardKeys) remember(pending, k, entry);
+    } else if (!turn.conflict) {
+      for (const k of guardKeys) pending.delete(k);
     }
-    if (verdict === 'verified' && event.runId && !shapeRevised.has(event.runId)) {
-      const dropped = droppedReplyFacts(event.messages, reply);
-      if (dropped.length) {
-        // One rewrite per run: a second miss is delivered as is rather than looping.
-        shapeRevised.add(event.runId);
-        if (shapeRevised.size > 200) shapeRevised.delete(shapeRevised.values().next().value!);
-        api.logger.warn(`pubg reply dropped ${dropped.length} fact(s) from the result block; asking for one rewrite`);
-        return {
-          action: 'revise',
-          reason: 'pubg_reply_incomplete',
-          retry: {
-            instruction: `The draft dropped facts from the PUBG result block: ${dropped.slice(0, 8).join('；')}. Rewrite the whole reply following the result's replyGuide, keeping every card/direction line of displayText with its numbers and titles. Do not call any tool again.`,
-            idempotencyKey: `pubg-shape:${event.runId}`,
-            maxAttempts: 1,
-          },
-        };
-      }
+    if (runId && dropped.length && !shapeRevised.has(runId)) {
+      if (canReplace && context.trigger === 'user' && sessionKey && isWhatsAppGroup(sessionKey) && card?.complete && displayText &&
+          singleStatsResult(event.messages) && !droppedReplyFacts(event.messages, displayText).length) return;
+      shapeRevised.add(runId);
+      if (shapeRevised.size > 200) shapeRevised.delete(shapeRevised.values().next().value!);
+      api.logger.warn(`pubg reply dropped ${dropped.length} fact(s) from the result block; asking for one rewrite`);
+      return {
+        action: 'revise',
+        reason: 'pubg_reply_incomplete',
+        retry: {
+          instruction: `The draft dropped facts from the PUBG result block: ${dropped.slice(0, 8).join('；')}. Rewrite the whole reply following the result's replyGuide, keeping every card/direction line of displayText with its numbers and titles. Do not call any tool again.`,
+          idempotencyKey: `pubg-shape:${runId}`,
+          maxAttempts: 1,
+        },
+      };
     }
     if (verdict !== 'missing_data' && verdict !== 'wrong_scope') return;
     api.logger.warn(`pubg evidence guard will block unsupported outbound claim: ${verdict}`);
@@ -139,30 +286,33 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
       reason: `pubg_${verdict}`,
       retry: {
         instruction: 'The previous draft contains PUBG facts without a successful native PUBG tool result for the current user request. Call the relevant native PUBG tool now, using the current sender/mention identity and a fresh selector, then answer only from that result. Do not use web_fetch or an earlier answer as a substitute.',
-        idempotencyKey: event.runId ? `pubg-evidence:${event.runId}` : undefined,
+        idempotencyKey: runId ? `pubg-evidence:${runId}` : undefined,
         maxAttempts: 1,
       },
     };
   });
   api.on('reply_payload_sending', (event, context) => {
+    if (!isFinalReply(event)) return;
     // WhatsApp's inbound delivery runs this hook with the canonical session key.
     // Its legacy message_sending hook may omit that key, so it cannot correlate
     // the current-turn verdict and must not be used for this safety boundary.
-    const keys = [event.sessionKey, context.sessionKey, event.runId, context.runId]
-      .filter((value): value is string => typeof value === 'string' && value.length > 0);
-    const card = keys.map((key) => canonical.get(key)).find((entry) => entry !== undefined);
-    if (card && Date.now() - card.at <= 120_000) {
-      if (card.delivered) return { cancel: true, reason: 'pubg_canonical_followup_chunk' };
-      card.delivered = true;
-      return { payload: { ...event.payload, text: card.text, mediaUrl: undefined, mediaUrls: undefined, audioAsVoice: false, spokenText: undefined } };
-    }
-    const guard = keys.map((key) => pending.get(key)).find((entry) => entry !== undefined);
-    if (!guard || Date.now() - guard.at > 120_000) {
-      for (const key of keys) pending.delete(key);
+    const turn = turnKeys(event, context);
+    const card = turn.cardKey ? finalReplies.get(turn.cardKey) : undefined;
+    const matched = card && Date.now() - card.at <= 120_000 && (!card.markupHash || card.markupHash === reportHash(event.payload.text ?? ''));
+    if (matched) {
+      const { payload } = event;
+      if (payload.mediaUrl || payload.mediaUrls?.length || payload.attachments?.length || payload.audioAsVoice || payload.spokenText) return;
+      if (card.text) {
+        if (card.delivered) return { cancel: true, reason: 'pubg_canonical_followup_chunk' };
+        card.delivered = true;
+        return { payload: { ...event.payload, text: card.text, mediaUrl: undefined, mediaUrls: undefined, audioAsVoice: false, spokenText: undefined } };
+      }
+      if (!card.markupHash) return;
+    } else if (!FACT.test(event.payload.text ?? '')) {
       return;
     }
-    const content = event.payload.text ?? '';
-    if (!FACT.test(content)) return;
+    const guard = pendingGuard(turn);
+    if (!guard) return matched ? { cancel: true, reason: 'empty_reply' } : undefined;
     if (guard.delivered) return { cancel: true, reason: 'pubg_unverified_followup_chunk' };
     guard.delivered = true;
     api.logger.warn('pubg evidence guard replaced unverified outbound match claim');
@@ -176,5 +326,5 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
         spokenText: undefined,
       },
     };
-  });
+  }, { priority: 2 });
 }
