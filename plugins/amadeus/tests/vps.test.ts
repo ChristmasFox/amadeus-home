@@ -3,6 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
+import { registerVps } from '../src/capabilities/vps/register.js';
+import { formatDecimalBytes, withByteText } from '../src/shared/units.js';
 import type { AmadeusConfig } from '../src/config.js';
 import { adaptWorldlineNotification } from '@rine-kit/presentation';
 import { getVpsUsage, parseVpsServicesProbe, parseVpsSubscriptionProbe, parseVpsSystemProbe, parseVpsTrafficFuseProbe, trafficFuseWorldlineIntent, type VpsTrafficFuseEvent, VPS_SUBSCRIPTION_ACCOUNT_IDS } from '../src/vps.js';
@@ -57,6 +60,54 @@ function config(directory: string): AmadeusConfig {
     replyLinkOrigins: [],
   };
 }
+
+test('VPS shortcuts use decimal traffic and binary host capacities', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'amadeus-vps-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const current = config(directory);
+  await writeFile(current.kiwiVmCredentialsFile, JSON.stringify({ veid: '12345', apiKey: 'test-api-key' }));
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    error: 0, data_counter: 50_000_000_000, plan_monthly_data: 1_000_000_000_000,
+    plan_disk: 20 * 1024 ** 3, plan_ram: 1024 ** 3, mem_available_kb: 512 * 1024,
+    data: [{ timestamp: 1_799_999_000, network_in_bytes: 500, network_out_bytes: 750 }],
+  }));
+  type Factory = (context: OpenClawPluginToolContext) => AnyAgentTool;
+  const tools = new Map<string, Factory>();
+  registerVps({
+    pluginConfig: current, logger: { warn() {} },
+    registerTool(factory: Factory, { name }: { name: string }) { tools.set(name, factory); },
+  } as unknown as OpenClawPluginApi);
+  const run = async (name: string) => {
+    const factory = tools.get(name);
+    assert.ok(factory);
+    return (await factory({}).execute('check', {})).details;
+  };
+  const { data: { service } } = await run('amadeus_vps_service_info') as { data: { service: Record<string, unknown> } };
+  assert.equal(service.trafficCounterBytesText, '50.00 GB');
+  assert.equal(service.monthlyTrafficBytesText, '1.00 TB');
+  assert.equal(service.memoryBytesText, '1.00 GiB');
+  assert.equal(service.diskBytesText, '20.00 GiB');
+  const { live } = await run('amadeus_vps_live_status') as { live: Record<string, unknown> };
+  assert.equal(live.memoryAvailableBytesText, '512 MiB');
+  const { usage, history } = await run('amadeus_vps_usage') as {
+    usage: Record<string, unknown>; history: { points: Record<string, unknown>[] };
+  };
+  assert.equal(usage.usedBytes, 50_000_000_000);
+  assert.equal(usage.usedBytesText, '50.00 GB');
+  assert.equal(usage.remainingBytesText, '950.00 GB');
+  assert.equal('deltaSincePreviousSampleBytesText' in usage, false);
+  assert.equal(history.points[0]?.totalBytes, 1250);
+  assert.equal('totalBytesText' in history.points[0]!, false);
+});
+
+test('decimal byte formatting reaches nested fuse and account counters without filling missing readings', () => {
+  const accounts = [{ estimatedBytes: 1_500_000_000 }, { estimatedBytes: null }];
+  const input = { capThresholdBytes: 50_000_000_000, dailyUsage: { today: { accounts } } };
+  assert.deepEqual(withByteText(input, formatDecimalBytes), {
+    ...input, capThresholdBytesText: '50.00 GB',
+    dailyUsage: { today: { accounts: [{ ...accounts[0], estimatedBytesText: '1.50 GB' }, accounts[1]] } },
+  });
+});
 
 test('VPS usage computes numeric counters and persists only the successful baseline', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'amadeus-vps-'));

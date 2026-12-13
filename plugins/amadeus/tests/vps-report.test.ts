@@ -58,12 +58,43 @@ test('the progress bar fills in tenths and never shows a non-zero share as empty
 });
 
 test('morning uses the closed Shanghai day, with today’s protection separate', () => {
-  const { text } = renderVpsReport(input, 'morning', at);
+  const { text, conclusion } = renderVpsReport(input, 'morning', at);
+  assert.match(conclusion, /昨日用量已达 50 GB 保护线/u);
   assert.match(text, /昨日流量.*10-20 00:00 至 10-21 00:00/u);
   assert.match(text, /整机计量 .*50\.30 GB.*网卡收发 50\.35 GB/u);
   assert.match(text, /Labmem001 .*50\.10 GB.*30\.00 GB/u);
+  assert.match(text, /未归因 0 B.*按载荷占比.*其他服务/u);
   assert.match(text, /今日已用 .*3\.50 GB.*距保护线 .*46\.50 GB/u);
   assert.doesNotMatch(text, /近 .*小时|近 24|昨日每人流量|增长最多|已限速/u);
+});
+
+test('yesterday’s thresholds use the meter without claiming a throttle event', () => {
+  const report = (amount: number) => renderVpsReport({
+    ...input, overview: { status: 'ok', data: { dailyUsage: { yesterday: {
+      ...yesterday, effectiveBytes: amount, accounts: [{ ...yesterday.accounts[0], estimatedBytes: amount }],
+    } } } },
+  }, 'morning', at);
+  assert.doesNotMatch(report(39_999_999_999).conclusion, /昨日用量/u);
+  assert.match(report(40_000_000_000).conclusion, /昨日用量已达 40 GB 预警线/u);
+  assert.match(report(50_000_000_000).conclusion, /昨日用量已达 50 GB 保护线/u);
+  assert.doesNotMatch(report(50_000_000_000).text, /昨日已限速|正在限速/u);
+  const delayed = renderVpsReport(input, 'morning', new Date('2026-10-21T02:19:21Z'));
+  assert.match(delayed.conclusion, /昨日用量已达 50 GB 保护线.*流量保护状态未知/u);
+  assert.doesNotMatch(delayed.text, /距保护线 46\.50 GB/u);
+});
+
+test('inactive counters stay out of data quality while stale metering is visible', () => {
+  const data = (input.overview as { data: { sources: object } }).data;
+  const report = (xray: string) => renderVpsReport({
+    ...input, overview: { status: 'stale', data: { ...data, sources: {
+      ...data.sources, xray: { status: xray }, reality_fallback: { status: 'stale' }, hysteria_traffic: { status: 'stale' },
+    } } },
+  }, 'evening', at);
+  const active = report('ok');
+  assert.doesNotMatch(active.text, /其他监控来源|监控来源异常或过期/u);
+  assert.match(active.conclusion, /部分流量数据缺测/u);
+  assert.match(active.text, /观察到可疑信号.*回落流量/u);
+  assert.match(report('stale').conclusion, /账号流量统计/u);
 });
 
 test('evening and manual cards lead with today, using decimal traffic units and binary host units', () => {
