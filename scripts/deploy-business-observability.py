@@ -50,6 +50,11 @@ def compose(*args):
     call('docker','compose','-f',str(root/'compose.yaml'),'-f',str(root/'compose.live.yaml'),
          '--env-file','/DATA/AppData/network-observatory/runtime.env',*args,
          cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=300)
+def verify_bridge_image(ref, expected_id):
+    result=subprocess.run(['docker','image','inspect',ref,'--format','{{.Id}}'],
+                          capture_output=True,text=True,timeout=15)
+    if result.returncode or result.stdout.strip()!=expected_id:
+        raise RuntimeError('bridge image missing or changed; no safe rollback to that image')
 def check_probe_series():
     expected={'integrations/blackbox/immich_public','integrations/blackbox/emby_public','integrations/blackbox/vps_derp_public'}
     result=vm_query('probe_success{job=~"integrations/blackbox/(immich_public|emby_public|vps_derp_public)"}')
@@ -160,6 +165,7 @@ if p.get('rollback'):
             raise RuntimeError('resolve active alerts and pending messages before bridge rollback')
         if not image['id'].startswith('sha256:') or not image['ref'].startswith('local/amadeus-network-observatory-alert-bridge:'):
             raise RuntimeError('invalid saved bridge image')
+        verify_bridge_image(image.get('recoveryRef',image['id']),image['id'])
         print('ROLLBACK_PREFLIGHT bridge ready',flush=True)
         if not apply: sys.exit(0)
         atomic(source,(saved/'alert_bridge.py').read_bytes()); atomic(live,original.encode())
@@ -219,10 +225,16 @@ if stage=='bridge':
     image_ref=docker('inspect',name,'--format','{{.Config.Image}}')
     if not image_id.startswith('sha256:') or not image_ref.startswith('local/amadeus-network-observatory-alert-bridge:'):
         raise RuntimeError('unexpected bridge image')
+    verify_bridge_image(image_ref,image_id)
     print('PREFLIGHT bridge ready',flush=True)
     if not apply: sys.exit(0)
     saved=checkpoint(); shutil.copy2(source,saved/'alert_bridge.py'); shutil.copy2(live,saved/'compose.live.yaml')
-    (saved/'image.json').write_text(json.dumps({'id':image_id,'ref':image_ref,'mode':'update' if update else 'install'}))
+    # Compose replaces the live tag. Keep the old OCI index reachable for rollback.
+    recovery_ref=image_ref.split(':')[0]+':rollback-'+image_id.split(':')[1]
+    call('docker','tag',image_id,recovery_ref,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=20)
+    verify_bridge_image(recovery_ref,image_id)
+    (saved/'image.json').write_text(json.dumps({'id':image_id,'ref':image_ref,'recoveryRef':recovery_ref,
+                                               'mode':'update' if update else 'install'}))
     try:
         atomic(source,get('bridge','candidate'))
         if not update:
@@ -234,8 +246,10 @@ if stage=='bridge':
             raise RuntimeError('bridge reminder configuration missing')
     except BaseException:
         atomic(source,(saved/'alert_bridge.py').read_bytes()); atomic(live,(saved/'compose.live.yaml').read_bytes())
-        subprocess.run(['docker','tag',image_id,image_ref],check=False)
-        try: compose('up','-d','--no-build','--no-deps','alert-bridge')
+        try:
+            verify_bridge_image(recovery_ref,image_id)
+            call('docker','tag',image_id,image_ref,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=20)
+            compose('up','-d','--no-build','--no-deps','alert-bridge')
         except Exception: print('ROLLBACK bridge failed; checkpoint='+str(saved),file=sys.stderr)
         raise
     print('APPLIED bridge checkpoint='+str(saved),flush=True)

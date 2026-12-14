@@ -67,7 +67,7 @@
 
 按 `bridge`、`probes`、`rules` 顺序运行 `python3 scripts/deploy-business-observability.py <stage>` 预检。确认结果后在对应命令末尾加 `--apply`。脚本检查现场文件、服务和指标，保存检查点，失败时尝试恢复。它不会覆盖线上 Alloy 的其他配置。发布前先运行隔离测试，确认所用工作树中的候选文件正确。
 
-更新已启用提醒的桥接器时，先取得当前运行文件的 SHA-256，再使用 `bridge --update-expected-sha <sha256>` 预检。加 `--apply` 后脚本保留现有提醒状态并保存旧镜像检查点。预检要求没有活动告警和待发送消息。
+更新已启用提醒的桥接器时，先取得当前运行文件的 SHA-256，再使用 `bridge --update-expected-sha <sha256>` 预检。加 `--apply` 后脚本保留现有提醒状态，在重新构建前给旧镜像加独立的回退标签，并将其写入检查点。预检要求没有活动告警和待发送消息。回退预检会核对旧镜像是否仍在本地且 ID 一致，镜像缺失时会在写入前停止。
 
 回滚时先还原 `rules`，再还原 `probes`，最后按需还原 `bridge`。使用 `python3 scripts/deploy-business-observability.py <stage> --rollback-checkpoint <checkpoint>` 预检，在命令末尾加 `--apply` 执行。桥接器回滚要求没有活动告警和待发送通知。提醒状态目录会保留，旧桥接器不会使用它。各阶段的检查点路径由发布命令输出。
 
