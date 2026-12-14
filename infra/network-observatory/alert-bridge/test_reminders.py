@@ -101,6 +101,25 @@ class ReminderTests(unittest.TestCase):
         self.store.due(self.dispatch, 100 + 2 * bridge.DEFAULT_REPEAT_SECONDS)
         self.assertEqual(list(self.outbox.glob('*.pending.json')), [])
 
+    def test_reality_issues_repeat_independently_until_resolved(self):
+        alerts = {}
+        for name in ('VPSRealitySwitchError', 'VPSRealityNoticePending'):
+            alert = {'labels': {'alertname': name, 'severity': 'warning'}, 'fingerprint': name,
+                     'startsAt': '2026-12-14T06:00:00Z'}
+            event, = bridge.build_outbox_events({'status': 'firing', 'alerts': [alert]})
+            key = event['idempotencyKey']
+            self.store.observe(key, 'firing', event, name, 100)
+            self.mark_sent(key)
+            alerts[name] = (key, event)
+        self.store.due(self.dispatch, 100 + 4 * 3600 - 1)
+        self.assertEqual(list(self.outbox.glob('*.pending.json')), [])
+        name = 'VPSRealityNoticePending'
+        key, event = alerts[name]
+        self.store.observe(key, 'resolved', event, name, 100 + 4 * 3600 - 1)
+        self.store.due(self.dispatch, 100 + 4 * 3600)
+        reminder, = self.outbox.glob('*.pending.json')
+        self.assertIn('VPS Reality 主备切换持续异常', json.loads(reminder.read_text())['headline'])
+
     def test_disk_alert_uses_existing_thirty_day_policy(self):
         self.observe('M204AvalonDiskLow')
         self.mark_sent(self.incident)

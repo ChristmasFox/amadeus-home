@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     'bridge': ['infra/network-observatory/alert-bridge/alert_bridge.py'],
     'probes': ['infra/network-observatory/alloy/config.alloy', 'infra/network-observatory/alloy/blackbox.yml'],
+    'reality': ['infra/network-observatory/grafana/provisioning/alerting/vps-reality.yaml'],
     'rules': ['infra/network-observatory/grafana/provisioning/alerting/availability.yaml',
               'infra/network-observatory/grafana/provisioning/alerting/vps-reality.yaml'],
 }
@@ -59,7 +60,86 @@ def wait_running(name):
         except (RuntimeError,subprocess.CalledProcessError): time.sleep(1)
     raise RuntimeError('container did not start: '+name)
 
+def install_reality_alerts():
+    """Append only the failover group. Removing YAML alone leaves provisioned rules in Grafana."""
+    import sqlite3
+    name='amadeus-network-observatory-grafana-1'
+    running(name)
+    mounts=json.loads(docker('inspect',name,'--format','{{json .Mounts}}'))
+    sources={v['Destination']:pathlib.Path(v['Source']) for v in mounts}
+    if sources.get('/etc/grafana/provisioning')!=root/'grafana/provisioning':
+        raise RuntimeError('unexpected Grafana provisioning mount')
+    db=sources['/var/lib/grafana']/'grafana.db'
+    target=root/'grafana/provisioning/alerting/vps-reality.yaml'
+    additions={'vps-reality-switch-error','vps-reality-notice-pending'}
+    required={'vps-reality-probe-failed','vps-subscription-probe-failed','vps-reality-probe-stale'}
+    candidate=get('reality','candidate')
+    marker=b'\n  - orgId: 1\n    name: vps-reality-failover\n'
+    original,sep,group=candidate.partition(marker)
+    if not sep or group.count(b'- uid: ')!=len(additions) or not all(
+            b'- uid: '+uid.encode()+b'\n' in group for uid in additions):
+        raise RuntimeError('unexpected Reality failover group')
+    def rule_ids():
+        with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=4) as conn:
+            conn.execute('PRAGMA query_only=ON')
+            return {row[0] for row in conn.execute('SELECT uid FROM alert_rule WHERE org_id=1')}
+    def reload_rules(data, expected):
+        # Explicitly remove only our two UIDs on rollback, then restore byte-identical YAML.
+        provision=data
+        if data==original:
+            provision+=b'\ndeleteRules:\n'+b''.join(b'  - orgId: 1\n    uid: '+uid.encode()+b'\n' for uid in sorted(additions))
+        atomic(target,provision)
+        started=datetime.datetime.now(datetime.timezone.utc).isoformat()
+        call('docker','restart',name,timeout=45,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+        for _ in range(45):
+            result=call('docker','logs','--since',started,name,capture_output=True,text=True,timeout=5)
+            lines=[line for line in (result.stdout+result.stderr).splitlines() if 'logger=provisioning.alerting' in line]
+            if any('level=error' in line for line in lines):
+                raise RuntimeError('Grafana alert provisioning failed')
+            if any('finished to provision alerting' in line for line in lines):
+                health=subprocess.run(['docker','exec',name,'curl','-fsS','--max-time','3',
+                                       'http://localhost:3000/api/health'],capture_output=True,text=True,timeout=6)
+                if health.returncode==0 and json.loads(health.stdout)['database']=='ok' and rule_ids()==expected:
+                    if provision!=data:
+                        exact(target,provision)
+                        atomic(target,data)
+                    return
+            time.sleep(1)
+        raise RuntimeError('Grafana did not load the expected rule set')
+    rollback=p.get('rollback')
+    before,after=(candidate,original) if rollback else (original,candidate)
+    exact(target,before)
+    installed=rule_ids()
+    if not required<=installed or (installed & additions)!=(additions if rollback else set()):
+        raise RuntimeError('unexpected installed Reality rules')
+    if rollback:
+        saved=pathlib.Path(rollback).resolve(strict=True)
+        if saved.parent!=backup_root.resolve() or not saved.name.startswith('business-health-reality-'):
+            raise RuntimeError('invalid Reality checkpoint')
+        exact(saved/target.name,original)
+    else:
+        for signal in ('switch_error','notice_pending'):
+            result=vm_query('last_over_time(m204_vps_reality_'+signal+'{job="vps-reality"}[10m])')
+            if len(result)!=1: raise RuntimeError('missing or ambiguous Reality metric: '+signal)
+    print(('ROLLBACK_' if rollback else '')+'PREFLIGHT reality ready',flush=True)
+    if not apply: return
+    if not rollback:
+        saved=checkpoint()
+        shutil.copy2(target,saved/target.name)
+        exact(saved/target.name,original)
+    print('REALITY_CHECKPOINT='+str(saved),flush=True)
+    exact(target,before)
+    try:
+        reload_rules(after,installed-additions if rollback else installed|additions)
+    except BaseException:
+        reload_rules(before,installed)
+        raise
+    print(('ROLLED_BACK' if rollback else 'APPLIED')+' reality checkpoint='+str(saved),flush=True)
+
 running('amadeus-network-observatory-victoriametrics-1')
+if stage=='reality':
+    install_reality_alerts()
+    sys.exit(0)
 if p.get('rollback'):
     saved=pathlib.Path(p['rollback']).resolve(strict=True)
     if saved.parent!=backup_root.resolve() or not saved.name.startswith('business-health-'+stage+'-'):
@@ -228,7 +308,7 @@ def main():
     if args.update_expected_sha and (args.stage != 'bridge' or args.rollback_checkpoint or len(args.update_expected_sha) != 64 or any(x not in '0123456789abcdef' for x in args.update_expected_sha)):
         parser.error('--update-expected-sha requires bridge and a lowercase SHA-256')
     base_ref = subprocess.check_output(['git', '-C', str(ROOT), 'merge-base', 'HEAD', 'origin/main'], text=True).strip()
-    names = {'bridge': ['bridge'], 'probes': ['config', 'modules'], 'rules': ['availability', 'reality']}[args.stage]
+    names = {'bridge': ['bridge'], 'probes': ['config', 'modules'], 'reality': ['reality'], 'rules': ['availability', 'reality']}[args.stage]
     files = {}
     for name, path in zip(names, FILES[args.stage]):
         candidate = (ROOT / path).read_bytes()

@@ -141,3 +141,96 @@ groups:
               expression: $B >= 0
               refId: C
               type: math
+
+  - orgId: 1
+    name: vps-reality-failover
+    folder: "01 总览与告警"
+    interval: 1m
+    rules:
+      # Allow the five-minute probe to retry. A missing sample is not a recovery.
+      - uid: vps-reality-switch-error
+        title: VPSRealitySwitchError
+        condition: C
+        for: 6m
+        noDataState: KeepLast
+        execErrState: Error
+        labels:
+          severity: warning
+          component: vps
+        annotations:
+          summary: "VPS Reality 主备切换持续异常，请检查 M204 的选择组和控制器"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: 'last_over_time(m204_vps_reality_switch_error{job="vps-reality"}[10m])'
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B > 0
+              refId: C
+              type: math
+      - uid: vps-reality-notice-pending
+        title: VPSRealityNoticePending
+        condition: C
+        for: 6m
+        noDataState: KeepLast
+        execErrState: Error
+        labels:
+          severity: warning
+          component: vps
+        annotations:
+          summary: "VPS Reality 通知持续积压在 M204，尚未写入 Lab 通知队列"
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: ano-vm
+            model:
+              expr: 'last_over_time(m204_vps_reality_notice_pending{job="vps-reality"}[10m])'
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: $B > 0
+              refId: C
+              type: math

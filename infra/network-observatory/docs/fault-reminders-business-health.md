@@ -17,6 +17,7 @@
 | VPS DERP 公网入口 | HTTPS `generate_204` 返回 204 | 约 3.5 至 4.5 分钟 |
 | VPS Reality | 独立客户端经主用节点访问 HTTPS 204 目标，单轮最多 3 次 | 下轮采样加重试耗时，失败指标提交后每 10 秒求值 |
 | VPS 订阅服务 | 读取本机私有订阅地址，检查 HTTPS 状态和响应格式 | 下轮采样加重试耗时，失败指标提交后每 10 秒求值 |
+| Reality 主备异常、探针通知积压 | 两条规则独立判断，异常持续 6 分钟 | 从首次异常上报起约 6.5 至 7.5 分钟 |
 | Reality 和订阅探针 | 探针时间戳缺失或超过十分钟 | 约 11 至 12 分钟 |
 | 三项公网黑盒目标的数据消失 | 每个目标五分钟无采样 | 约 6.5 至 7.5 分钟 |
 
@@ -34,21 +35,27 @@
 | --- | --- |
 | 主用或订阅在一轮内连续三次失败 | Grafana 的 `VPSRealityProbeFailed`、`VPSSubscriptionProbeFailed` 分别告警，经告警桥接器投递。主用告警不随备用接管而解除。 |
 | 探针停报 | `VPSRealityProbeStale` 监测主用与订阅的整轮上报时间。它不能单独发现主备状态指标停报。 |
+| 主备切换或控制器检查持续异常 | Grafana 的 `VPSRealitySwitchError` 监测 `m204_vps_reality_switch_error`，最新值持续大于 0 达 6 分钟时告警。 |
+| 本机未交给 Lab 的主备通知持续积压 | Grafana 的 `VPSRealityNoticePending` 监测 `m204_vps_reality_notice_pending`，最新值持续大于 0 达 6 分钟时告警。 |
 | 切至备用、回切、切换失败、控制器异常、检查恢复 | M204 探针直接写入 Lab 的 WhatsApp owner outbox，连续相同异常只报一次。主用首次失败且指标上报失败时，探针也会尝试将主用故障写入队列。 |
 
-探针未能写入 outbox 时，事件保留在本机私有状态文件中，下轮使用相同事件键重试。进入 outbox 后由 OpenClaw 负责发送。切换通知不走 Grafana 的四小时持续提醒。
+探针每 5 分钟运行一次。切换结果由探针立即尝试投递，写入 outbox 失败时用原事件键在下一轮重试。Grafana 的两条持续告警每分钟求值一次，等待 6 分钟让探针先重试。若下一轮已恢复，Grafana 不再发持续告警。只切到备用且切换验证成功不会触发切换异常告警。
 
-以下三个指标只有观测数据，没有独立的 Grafana 告警规则。指标和事件均不包含凭据、订阅链接或收件人。
+两条规则各自读取最近 10 分钟内的最新样本。明确上报 0 后解除对应告警。没有样本时保留上次状态，避免把指标停报当作恢复。正常采集时，从首次上报异常到告警桥接器收到首报通常约 6.5 至 7.5 分钟。两条规则使用默认的 `amadeus-alert-bridge` 路由，各自发送 WhatsApp 首报、每 4 小时的持续提醒和解除通知。探针的即时通知仍独立发送。
 
-- `m204_vps_reality_active_slot` 取 0、1、2、3 时分别表示主用、备用一、备用二和 TLS，-1 表示未知。
+- `m204_vps_reality_active_slot` 仅供观测。0、1、2、3 分别表示主用、备用一、备用二和 TLS，-1 表示未知。
 - `m204_vps_reality_switch_error` 为 1 表示本轮切换或控制器检查异常。
-- `m204_vps_reality_notice_pending` 只统计尚未写入 outbox 的本机积压。值为 0 不能证明 WhatsApp 已送达。
+- `m204_vps_reality_notice_pending` 只统计尚未写入 outbox 的本机通知。进入 outbox 后由 OpenClaw 负责发送，已有的 `OwnerOutboxStuck` 监控队列下游积压。两个环节都正常也不能证明手机已收件。
 
 ### 启用与回退
 
 在[服务端和本机配置](../../vps/proxy/README.md)就绪后，运行 `python3 infra/macos/manage-vps-reality-probe.py enable-failover` 可预览文件更新计划。获授权后加 `--apply` 才会检查选择组、拨测和 outbox 接口并更新探针，保留原有作业和周期。其输出的备份号可用于 `python3 infra/macos/manage-vps-reality-probe.py restore --restore 备份号 --apply`。恢复旧探针后再按私有部署记录回退客户端和服务端。
 
+已有三条 Reality 规则的环境先按下文更新桥接器，再运行 `python3 scripts/deploy-business-observability.py reality` 预检。脚本核对原规则文件、Grafana 挂载、规则标识和两项指标。获授权后加 `--apply` 保存检查点并仅重启 Grafana，检查健康状态和完整规则集合。恢复时用 `python3 scripts/deploy-business-observability.py reality --rollback-checkpoint <checkpoint>` 预检，确认后加 `--apply`。回退会显式删除新增的两个规则标识并恢复原文件。全新环境通过下文的 `rules` 阶段一次安装全部规则。
+
 ## 验证结果
+
+`infra/network-observatory/tests/test_reality_metricsql.py` 在独立 VictoriaMetrics 中检查两个指标的缺失、异常、恢复和来源隔离。`grafana_candidate_rule_probe.py` 使用隔离网络、临时 Grafana 和通知队列，将主备告警等待时间缩短至 20 秒，校验真实 webhook 首报和解除文案。桥接器单元测试通过模拟时钟验证独立的 4 小时提醒。以上测试均不向真实收件人发消息。
 
 隔离 VictoriaMetrics 验证了指标缺失、失败和恢复查询。与线上相同版本的 Alloy 在隔离配置中检查了三个公网接口，并对错误响应体返回失败。桥接器和 OpenClaw 消费代码在临时队列中验证了首报、重复提醒、重复 webhook、重启和恢复。另用与线上一致的桥接器代码、隔离提醒状态和真实 outbox 加速了提醒时间，用户确认在 WhatsApp 收到首报、提醒和恢复三条演练消息。这个演练没有等待实际四小时，也没有使用生产桥接器的状态目录。
 

@@ -24,13 +24,32 @@ with tempfile.TemporaryDirectory(prefix='reality-metrics-test-') as root:
         def query(name, at):
             args=urllib.parse.urlencode({'query':rules[name],'time':at})
             return json.load(urllib.request.urlopen(url+'/api/v1/query?'+args))['data']['result']
+        def ingest(rows):
+            req=urllib.request.Request(url+'/api/v1/import/prometheus',data=('\n'.join(rows)+'\n').encode(),method='POST')
+            urllib.request.urlopen(req).read(); urllib.request.urlopen(url+'/internal/force_flush').read()
         def write(success, value, stamp, subscription=1, failures=None):
             rows=[f'm204_vps_reality_probe_success{{job="vps-reality"}} {success} {stamp*1000}',f'm204_vps_subscription_probe_success{{job="vps-reality"}} {subscription} {stamp*1000}',f'm204_vps_reality_probe_timestamp_seconds{{job="vps-reality"}} {value} {stamp*1000}']
             if failures is not None:
                 rows.extend(f'm204_vps_probe_failed_attempts{{job="vps-reality",probe="{probe}"}} {count} {stamp*1000}'
                             for probe,count in zip(('reality','subscription'),failures))
-            req=urllib.request.Request(url+'/api/v1/import/prometheus',data=('\n'.join(rows)+'\n').encode(),method='POST')
-            urllib.request.urlopen(req).read(); urllib.request.urlopen(url+'/internal/force_flush').read()
+            ingest(rows)
+        def route(stamp, switch, pending, job='vps-reality'):
+            ingest([f'm204_vps_reality_switch_error{{job="{job}"}} {switch} {stamp*1000}',
+                    f'm204_vps_reality_notice_pending{{job="{job}"}} {pending} {stamp*1000}'])
+        def check_route(at, expected):
+            values=[]
+            for uid in ('vps-reality-switch-error','vps-reality-notice-pending'):
+                results=query(uid,at)
+                assert len(results)<=1, uid
+                values.append(float(results[0]['value'][1]) if results else None)
+            assert tuple(values)==expected, (at,values,expected)
+        route(now,1,9,'unrelated')
+        check_route(now,(None,None))
+        for offset,values in [(1,(0,0)), (301,(1,0)), (601,(1,3)), (901,(0,1)), (1201,(0,0))]:
+            route(now+offset,*values)
+            check_route(now+offset,values)
+            check_route(now+offset+295,values)
+        check_route(now+1802,(None,None))
         assert len(query('vps-reality-probe-stale',now)) == 1
         write(1,now,now)
         assert not query('vps-reality-probe-failed',now)

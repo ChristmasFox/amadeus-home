@@ -10,7 +10,7 @@
 - 其他 Clash/Mihomo 订阅刷新后使用有序 `fallback` 组。原先固定了具体节点的设备需选择自动组。客户端自行检测并选择可用节点，判断时机取决于内核。
 - Quantumult X、Shadowrocket 和节点片段均提供主用、备用一、备用二和 TLS 四条线路。纯节点订阅不改写个人策略组，设备需要自行选用支持的故障转移策略。
 
-主用、订阅和探针停报由 Grafana 告警。M204 切换结果通过 WhatsApp owner outbox 单独通知，其他客户端的自主切换不在采集范围内。详见[通知范围与指标含义](../../network-observatory/docs/fault-reminders-business-health.md#哪些情况会通知)。
+Grafana 监控主用、订阅和探针停报。M204 的切换异常或本机通知积压持续 6 分钟时，Grafana 会分别告警，持续期间每 4 小时提醒，解除时通知。探针仍通过 WhatsApp owner outbox 即时报告切换结果。其他客户端的自主切换不在采集范围内。详见[通知范围与指标含义](../../network-observatory/docs/fault-reminders-business-health.md#哪些情况会通知)。
 
 ## 历史单入口方案
 

@@ -115,6 +115,30 @@ class BuildOutboxEventsTests(unittest.TestCase):
         self.assertEqual(event["summary"], "El Psy Kongroo")
         self.assertEqual(event["facts"], [])
 
+    def test_reality_failover_has_distinct_and_redacted_incidents(self):
+        keys = set()
+        for name, problem, recovery in (
+            ("VPSRealitySwitchError", "主备切换持续异常", "主备检查已恢复"),
+            ("VPSRealityNoticePending", "通知积压", "本机通知积压已清零"),
+        ):
+            alert = {"labels": {"alertname": name, "severity": "warning", "job": "vps-reality"},
+                     "annotations": {"summary": "private-selector-name"}, "fingerprint": name,
+                     "startsAt": "2026-12-14T06:00:00Z"}
+            for status, subject in (("firing", problem), ("resolved", recovery)):
+                with self.subTest(rule=name, status=status):
+                    payload = {"status": status, "alerts": [alert]}
+                    event, = alert_bridge.build_outbox_events(payload)
+                    self.assertIn("VPS Reality " + subject, event["headline"])
+                    self.assertEqual(event["severity"], "warning" if status == "firing" else "success")
+                    self.assertNotIn("private-selector-name", json.dumps(event))
+                    self.assertNotIn("送达", event["headline"])
+                    if status == "firing":
+                        self.assertIn("6 分钟", event["summary"])
+                    duplicate, = alert_bridge.build_outbox_events(payload)
+                    self.assertEqual(event["eventKey"], duplicate["eventKey"])
+                    keys.add(event["eventKey"])
+        self.assertEqual(len(keys), 4)
+
     def test_traffic_threshold_describes_conditional_cap_and_scheduled_release(self):
         payload = {
             "status": "firing",
