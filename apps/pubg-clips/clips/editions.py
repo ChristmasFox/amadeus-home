@@ -37,12 +37,17 @@ def _music(home: Home) -> str | None:
     return digest
 
 
-def _music_path(home: Home, music: str | None, frames: int, scratch: Path) -> Path | None:
+def _music_path(home: Home, music: str | None, edit: dict, folder: Path) -> Path | None:
     if music is None:
         return None
     if music == score.VERSION:
-        track = scratch / "rejoin.wav"
-        score.compose(track, frames)
+        track = folder / "rejoin.wav"
+        climax = next((shot for shot in reversed(edit["shots"])
+                       if shot["role"] in ("climax", "payoff")), None)
+        frame = None
+        if climax:
+            frame = climax["accent_frame"] if climax["accent_frame"] is not None else climax["at_frame"]
+        score.compose(track, edit["frames"], climax_frame=frame or None)
         return track
     if len(music) != 64 or not all(c in "0123456789abcdef" for c in music):
         raise ValueError("unknown_music_version")
@@ -52,11 +57,10 @@ def _music_path(home: Home, music: str | None, frames: int, scratch: Path) -> Pa
     return path
 
 
-def _render(home, edit, materials, path, settings, voice=()):
-    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
-        track = _music_path(home, settings["music"], edit["frames"], Path(folder))
-        return render.render(edit, materials, path, voice=voice, score=track,
-                             music_db=settings["music_db"], encoder=settings["encoder"])
+def _render(home, edit, materials, path, settings, voice=(), locked_score=None):
+    track = locked_score or _music_path(home, settings["music"], edit, path.parent)
+    return render.render(edit, materials, path, voice=voice, score=track,
+                         music_db=settings["music_db"], encoder=settings["encoder"])
 
 
 def _tracks(edit: dict, materials: list[dict]) -> list[dict]:
@@ -138,7 +142,8 @@ def voice(home: Home, day: str, parent: str, requests: list[dict] | None = None,
         cues = narration.prepare(home.state, requests, synth=synth, voice_id=voice_id)
         text = [{k: v for k, v in cue.items() if k != "audio_path"} for cue in cues]
         (path.parent / "script.json").write_text(json.dumps(text, ensure_ascii=False))
-        return _render(home, edit, materials, path, settings, cues)
+        track = Path(version["path"]).with_name("rejoin.wav") if "rejoin.wav" in version["files"] else None
+        return _render(home, edit, materials, path, settings, cues, locked_score=track)
 
     return jobs.publish(home.state, home.exports, day, edit, kind="voice", mix=mix,
                         parent=parent, render=generate, current=lambda: _mounted(home))

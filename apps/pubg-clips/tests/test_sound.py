@@ -210,3 +210,12 @@ class SoundTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sound.mix(timeline((0, 240)), [self.material], self.output, **kwargs)
         self.assertFalse(self.output.exists())
+
+    def test_short_loud_impacts_do_not_turn_down_the_entire_movie(self):
+        material = tone(350, 4, .036)
+        for i in range(4):
+            at = i * RATE + 2000
+            material[at:at + 150] += tone(1300, 150 / RATE, .44)
+        levels = sound._master(np.repeat(material[:, None], 2, axis=1), self.output)
+        self.assertAlmostEqual(levels["lufs"], -16, delta=.65)
+        self.assertLessEqual(levels["true_peak_db"], -2)

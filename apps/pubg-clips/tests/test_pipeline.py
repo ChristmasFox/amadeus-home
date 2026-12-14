@@ -124,7 +124,9 @@ class PipelineTest(unittest.TestCase):
                 audio.writeframes((b"\x00\x11" * 60 + b"\x00\xef" * 60) * 400)
             return blob.getvalue()
 
-        voice = editions.voice(self.home, DAY, parent, cues, synth=speak, voice_id="tone")
+        self.assertTrue(movie.with_name("rejoin.wav").is_file())
+        with patch("clips.score.compose", side_effect=AssertionError("must reuse original score")):
+            voice = editions.voice(self.home, DAY, parent, cues, synth=speak, voice_id="tone")
         self.assertEqual(voice["status"], "published", voice)
         self.assertNotEqual(movie, Path(voice["path"]))
         metadata = jobs.latest(self.home.exports, DAY, kind="voice")

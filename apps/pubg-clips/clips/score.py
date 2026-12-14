@@ -10,8 +10,9 @@ import numpy as np
 
 RATE = 24000
 BPM = 144
-VERSION = "rejoin-1"
+VERSION = "rejoin-2"
 BEAT = RATE * 60 // BPM
+FRAMES_PER_BAR = 4 * 60 * BEAT // RATE
 TAU = 2 * math.pi
 
 
@@ -94,7 +95,7 @@ def _kit():
     }
 
 
-def compose(path: Path, frames: int) -> None:
+def compose(path: Path, frames: int, *, climax_frame: int | None = None) -> None:
     if type(frames) is not int or not 1 <= frames <= 240 * 60:
         raise ValueError("invalid_score_length")
     length = frames * RATE // 60
@@ -102,6 +103,10 @@ def compose(path: Path, frames: int) -> None:
     end = max(0, full_bars - min(2, full_bars // 6))
     opening = min(8, end // 2)
     drop = opening + min(2, end // 7)
+    if full_bars >= 24:
+        target = round(climax_frame / FRAMES_PER_BAR) if climax_frame is not None else end - 8
+        drop = max(12, min(target, end - 4))
+        opening = drop - 2
     mix = np.zeros((length, 2), np.float32)
     kit = _kit()
 
@@ -136,10 +141,12 @@ def compose(path: Path, frames: int) -> None:
                 voice(start, "keys", 71, 3, .21)
                 voice(start + 1.5, "keys", 75, 2, .15)
             continue
-        chorus = bar >= drop
-        running = chorus or bar >= max(2, opening // 2)
-        line = (bar - drop) % len(REFRAIN)
-        chord = REFRAIN[line] if chorus else HARMONY[bar]
+        phrase = bar - drop if bar >= drop else bar
+        chapter = phrase % 16
+        chorus = chapter >= 8 if bar < drop else chapter < 8 or end - bar <= 4
+        running = chorus or chapter % 8 >= min(4, max(2, opening // 2))
+        line = phrase % len(REFRAIN)
+        chord = REFRAIN[line] if chorus else HARMONY[line]
         root = chord.root
         for i, pitch in enumerate(chord):
             pan = (.31, -.45, .62, -.7)[i]
@@ -178,7 +185,7 @@ def compose(path: Path, frames: int) -> None:
             for i in range(6):
                 play(start + 2.5 + .25 * i, kit["snare" if i < 3 else "tom"],
                      .14 + .045 * i, -.48 + i * .19)
-        if (chorus and line % 4 == 0) or bar == opening // 2:
+        if (chorus and line % 4 == 0) or bar == min(4, opening // 2):
             play(start, kit["crash"], .122, -.38)
         if bar == opening - 1:
             play(start - .8, kit["lift"], .07)

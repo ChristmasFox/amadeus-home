@@ -168,16 +168,21 @@ def _master(program, output):
         args = ["-f", "f32le", "-ar", str(_RATE), "-ac", "2", "-i", str(raw)]
         lufs, peak = _measure(args)
         gain = -16 - lufs
-        filters = f"volume={gain:.2f}dB"
-        if peak + gain > -2.5:
-            filters += (",aresample=192000,alimiter=limit=0.72:attack=5:release=80:"
-                        "level=false:latency=true,aresample=48000")
-        subprocess.run([*_FFMPEG, "-v", "error", *args, "-af", filters, "-c:a", "pcm_s16le",
-                        str(wav)], check=True, timeout=120, stderr=subprocess.DEVNULL)
-        with wave.open(str(wav), "rb") as check:
-            if check.getnframes() != len(program):
-                raise ValueError("master_duration_mismatch")
-        lufs, peak = _measure(["-i", str(wav)])
+        limiting = peak + gain > -2.5
+        for attempt in range(2):
+            filters = f"volume={gain:.2f}dB"
+            if limiting:
+                filters += (",aresample=192000,alimiter=limit=0.72:attack=5:release=80:"
+                            "level=false:latency=true,aresample=48000")
+            subprocess.run([*_FFMPEG, "-y", "-v", "error", *args, "-af", filters, "-c:a", "pcm_s16le",
+                            str(wav)], check=True, timeout=120, stderr=subprocess.DEVNULL)
+            with wave.open(str(wav), "rb") as check:
+                if check.getnframes() != len(program):
+                    raise ValueError("master_duration_mismatch")
+            lufs, peak = _measure(["-i", str(wav)])
+            if attempt or not limiting or lufs >= -16.6:
+                break
+            gain += min(3, -16 - lufs)
         if abs(lufs + 16) > 2 or peak > -2:
             raise ValueError("master_out_of_range")
         wav.replace(output)

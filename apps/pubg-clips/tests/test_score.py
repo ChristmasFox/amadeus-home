@@ -37,3 +37,18 @@ class OriginalMusic(unittest.TestCase):
             for n in (-1, 0, 14401, True):
                 with self.assertRaises(ValueError):
                     score.compose(track, n)
+
+    def test_long_cut_break_follows_the_final_payoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            track = Path(tmp) / "long.wav"
+            for climax in (2480, 4220):
+                score.compose(track, 5400, climax_frame=climax)
+                with wave.open(str(track)) as source:
+                    pcm = np.frombuffer(source.readframes(source.getnframes()), "<i2").astype("f4")
+                bars = pcm.reshape(54, -1)
+                rms = np.sqrt(np.mean(bars**2, axis=1))
+                drop = round(climax / 100)
+                self.assertLess(rms[drop - 1], rms[drop] / 2)
+                self.assertLess(rms[drop - 2], rms[drop] / 2)
+                self.assertLess(rms[-1], rms[drop] / 2)
+                self.assertLess(rms[16], rms[12] * .7)
