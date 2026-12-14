@@ -1,0 +1,104 @@
+import gzip
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from clips.telemetry import TelemetryError, read_match
+
+
+def character(identity, team):
+    return {"accountId": identity, "teamId": team, "name": "private"}
+
+
+ME = character("pilot", 1)
+ALLY = character("ally", 1)
+ENEMY = character("enemy", 2)
+OTHER = character("stranger", 3)
+
+
+def logs(match_id, start="2026-01-01T15:59:59Z", end="2026-01-01T16:15:00Z"):
+    return [
+        {"_T": "LogMatchDefinition", "MatchId": f"region.server.{match_id}", "_D": start},
+        {"_T": "LogMatchStart", "_D": start, "characters": [
+            {"character": p} for p in (ME, ALLY, ENEMY, OTHER)
+        ]},
+        {"_T": "LogMatchEnd", "_D": end},
+    ]
+
+
+def archive_match(archive, match_id, events):
+    directory = archive / hashlib.sha256(match_id.encode()).hexdigest()
+    directory.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(events).encode()
+    compressed = gzip.compress(raw)
+    capture = {"archivedAt": "2026-01-01T16:20:00Z"}
+    for label, data in (("raw", raw), ("gzip", compressed)):
+        capture[label + "Bytes"] = len(data)
+        capture[label + "Sha256"] = hashlib.sha256(data).hexdigest()
+    meta = {"schema": "pubg-raw-telemetry-archive-v1", "matchId": match_id, "captures": [capture]}
+    payload = directory / (capture["rawSha256"] + ".json.gz")
+    payload.write_bytes(compressed)
+    manifest = directory / "manifest.json"
+    manifest.write_text(json.dumps(meta))
+    return payload, manifest
+
+
+class TelemetryTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def test_evidence_restricts_team_and_distinguishes_roles(self):
+        events = logs("abc")
+        events[-1]["gameResultOnFinished"] = {"results": [{"teamId": 1, "rank": 1}]}
+        events[2:2] = [
+            {"_T": "LogPlayerMakeGroggy", "_D": "2026-01-01T16:00:00Z", "attacker": ENEMY, "victim": ALLY},
+            {"_T": "LogPlayerRevive", "_D": "2026-01-01T16:00:08Z", "reviver": ME, "victim": ALLY},
+            {"_T": "LogPlayerMakeGroggy", "_D": "2026-01-01T16:01:00Z", "attacker": ALLY, "victim": ENEMY},
+            {"_T": "LogPlayerKillV2", "_D": "2026-01-01T16:02:01Z", "killer": OTHER, "victim": ENEMY},
+            {"_T": "LogPlayerKillV2", "_D": "2026-01-01T16:02:05Z", "killer": ME, "victim": OTHER},
+            {"_T": "LogPlayerKillV2", "_D": "2026-01-01T16:02:06Z", "killer": ENEMY, "victim": ME},
+            {"_T": "LogPlayerKillV2", "_D": "2026-01-01T16:18:01Z", "killer": ME, "victim": ENEMY},
+        ]
+        events.insert(4, events[3])
+        archive_match(self.root, "abc", events)
+        match = read_match(self.root, "abc", "pilot")
+        self.assertNotIn("private", json.dumps(match))
+        self.assertNotIn("pilot", json.dumps(match))
+        evidence = match["events"]
+        self.assertEqual([(x["kind"], x["actor"]) for x in evidence], [
+            ("down", "squad"), ("revive", "self"), ("knock", "squad"),
+            ("kill", "self"), ("death", "self"), ("win", "squad"),
+        ])
+        self.assertEqual(evidence[1]["target"], "squad")
+        self.assertEqual(len({x["id"] for x in evidence}), 6)
+        self.assertEqual(match, read_match(self.root, "abc", "pilot"))
+
+    def test_identity_start_end_and_participant_required(self):
+        valid = logs("abc")
+        for invalid in [logs("wrongabc"), valid[1:], valid[:-1], valid + [valid[-1]],
+                        logs("abc", end="2026-01-01T00:00:00Z"), logs("abc", start="2026-01-01")]:
+            with self.subTest(), self.assertRaises(TelemetryError):
+                archive_match(self.root, "abc", invalid)
+                read_match(self.root, "abc", "pilot")
+        archive_match(self.root, "abc", valid)
+        with self.assertRaises(TelemetryError):
+            read_match(self.root, "abc", "missing")
+
+    def test_integrity_and_symlinks(self):
+        for key in ("gzipBytes", "gzipSha256", "rawBytes", "rawSha256"):
+            payload, manifest = archive_match(self.root, "abc", logs("abc"))
+            data = json.loads(manifest.read_bytes())
+            data["captures"][0][key] = "0" * 64 if "Sha" in key else 7
+            if key == "rawSha256":
+                payload.rename(payload.parent / ("0" * 64 + ".json.gz"))
+            manifest.write_text(json.dumps(data))
+            with self.subTest(key=key), self.assertRaises(TelemetryError):
+                read_match(self.root, "abc", "pilot")
+        payload, _ = archive_match(self.root, "abc", logs("abc"))
+        payload.symlink_to(payload.rename(self.root / "elsewhere"))
+        with self.assertRaises(TelemetryError):
+            read_match(self.root, "abc", "pilot")

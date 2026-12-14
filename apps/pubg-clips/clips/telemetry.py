@@ -1,0 +1,128 @@
+"""Read a single raw telemetry archive entry without changing the archive."""
+
+import gzip
+import hashlib
+import io
+import json
+import re
+import zlib
+from datetime import UTC, datetime
+from pathlib import Path
+
+
+class TelemetryError(ValueError):
+    """A safe reason code for missing or unusable match evidence."""
+
+
+def instant(value: str) -> datetime:
+    at = datetime.fromisoformat(value)
+    if at.tzinfo is None:
+        raise ValueError("timezone_required")
+    return at.astimezone(UTC)
+
+
+def _bytes(path: Path, limit: int) -> bytes:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+        raise TelemetryError("archive_invalid")
+    return path.read_bytes()
+
+
+def _payload(archive: Path, match_id: str) -> tuple[bytes, str]:
+    directory = archive / hashlib.sha256(match_id.encode()).hexdigest()
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", match_id) or archive.is_symlink() or directory.is_symlink():
+        raise TelemetryError("archive_invalid")
+    if not directory.exists():
+        raise TelemetryError("archive_missing")
+    manifest = json.loads(_bytes(directory / "manifest.json", 1024 * 1024))
+    captures = manifest["captures"]
+    if (manifest["schema"] != "pubg-raw-telemetry-archive-v1" or manifest["matchId"] != match_id
+            or not isinstance(captures, list) or not captures):
+        raise TelemetryError("archive_invalid")
+    for item in captures:
+        instant(item["archivedAt"])
+        for prefix in ("raw", "gzip"):
+            size = item[prefix + "Bytes"]
+            if (type(size) is not int or size <= 0
+                    or not re.fullmatch("[0-9a-f]{64}", item[prefix + "Sha256"])):
+                raise TelemetryError("archive_invalid")
+    latest = captures[-1]
+    digest = latest["rawSha256"]
+    compressed = _bytes(directory / (digest + ".json.gz"), 32 * 1024 * 1024)
+    if len(compressed) != latest["gzipBytes"] or hashlib.sha256(compressed).hexdigest() != latest["gzipSha256"]:
+        raise TelemetryError("archive_invalid")
+    if latest["rawBytes"] > 96 * 1024 * 1024:
+        raise TelemetryError("archive_invalid")
+    with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as source:
+        raw = source.read(latest["rawBytes"] + 1)
+    if len(raw) != latest["rawBytes"] or hashlib.sha256(raw).hexdigest() != digest:
+        raise TelemetryError("archive_invalid")
+    return raw, digest
+
+
+_ACTIONS = {
+    "LogPlayerMakeGroggy": ("attacker", "knock", "down"),
+    "LogPlayerKill": ("killer", "kill", "death"),
+    "LogPlayerKillV2": ("killer", "kill", "death"),
+    "LogPlayerRevive": ("reviver", "revive", None),
+}
+
+
+def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
+    definition, = [x for x in logs if x["_T"] == "LogMatchDefinition"]
+    opening, = [x for x in logs if x["_T"] == "LogMatchStart"]
+    ending, = [x for x in logs if x["_T"] == "LogMatchEnd"]
+    start, end = instant(opening["_D"]), instant(ending["_D"])
+    if definition["MatchId"].split(".")[-1] != match_id or start >= end:
+        raise TelemetryError("match_invalid")
+
+    roster = [c["character"] for c in opening["characters"]]
+    team, = [p["teamId"] for p in roster if p.get("accountId") == player_id]
+    if type(team) is not int or team < 0 or not player_id:
+        raise TelemetryError("player_unknown")
+    squad = {p["accountId"] for p in roster if p.get("teamId") == team and p.get("accountId")}
+
+    def role(identity):
+        return "self" if identity == player_id else "squad" if identity in squad else "other"
+
+    events = {}
+
+    def add(at, kind, actor, target=None):
+        key = json.dumps([match_id, at.isoformat(), kind, actor, target])
+        uid = hashlib.sha256(key.encode()).hexdigest()
+        events[uid] = {"id": uid, "at": at.isoformat(), "kind": kind,
+                       "actor": role(actor) if actor else "squad"}
+        if target:
+            events[uid]["target"] = role(target)
+
+    for item in logs:
+        if item["_T"] not in _ACTIONS:
+            continue
+        at = instant(item["_D"])
+        if not start <= at <= end:
+            continue
+        source, kind, loss = _ACTIONS[item["_T"]]
+        actor = (item.get(source) or {}).get("accountId")
+        victim = item["victim"].get("accountId")
+        if kind == "revive":
+            if actor in squad and victim in squad:
+                add(at, kind, actor, victim)
+        elif victim in squad:
+            add(at, loss, victim)
+        elif actor in squad and victim:
+            add(at, kind, actor, victim)
+    results = (ending.get("gameResultOnFinished") or {}).get("results", [])
+    if any(r.get("teamId") == team and r.get("rank") == 1 for r in results):
+        add(end, "win", None)
+    return {"match_id": match_id, "start": start.isoformat(), "end": end.isoformat(),
+            "events": sorted(events.values(), key=lambda e: instant(e["at"]))}
+
+
+def read_match(archive: Path, match_id: str, player_id: str) -> dict:
+    try:
+        raw, digest = _payload(archive, match_id)
+        return {**_normalize(json.loads(raw), match_id, player_id), "raw_sha256": digest}
+    except TelemetryError:
+        raise
+    except (OSError, EOFError, zlib.error, ValueError, KeyError, AttributeError,
+            TypeError, OverflowError, RecursionError):
+        raise TelemetryError("match_invalid") from None
