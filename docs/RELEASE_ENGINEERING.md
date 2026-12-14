@@ -1,15 +1,14 @@
-# Lab / Gate release engineering
+# Lab release engineering and archived Gate records
 
 A change to Lab on `main` triggers an automatic candidate deployment.
-Formal Lab releases need separate approval. Gate M2 remains paused, and this
-runbook does not authorize Gate-Staging/Prod promotion.
+Formal Lab releases need separate approval. [Gate is frozen](GATE_FREEZE.md) in all environments. No Gate release or migration is scheduled.
 
 ## Product identities
 
 | Product | Version | Release notes | Formal tag | Local state |
 | --- | --- | --- | --- | --- |
 | Lab | Root `VERSION` | Root `RELEASE_NOTES.md` | `lab/vX.Y.Z` | External Lab maintenance profile |
-| Gate | `apps/pubg-saas/package.json.version` | `apps/pubg-saas/RELEASE_NOTES.md` | `gate/vX.Y.Z` | Separate environment; M2 remains paused |
+| Gate | `apps/pubg-saas/package.json.version` | `apps/pubg-saas/RELEASE_NOTES.md` | `gate/vX.Y.Z` | Frozen, historical identifiers only |
 
 Root `package.json.version` is monorepo metadata. A Lab candidate retains
 the current `VERSION` and identifies its source by commit SHA. Gate versions
@@ -22,12 +21,7 @@ build timestamp, plus
 distinguishes product values from labels inherited from an upstream base
 image. The Lab runtime reader trusts standard labels only when this marker is
 present; legacy images fall back to an immutable tag and reachable Git source,
-otherwise provenance remains unknown. Gate CI verifies labels and the marker
-in both amd64 and arm64 OCI images and verifies descriptor/config hashes. CI
-builds and tests on PRs and main pushes; it does not create release tags, push
-a registry image, or deploy. Changes under `packages/pubg-domain` trigger Lab
-and Gate checks; `packages/presentation` triggers Lab, Product Radar, and Gate
-checks.
+otherwise provenance remains unknown. The archived Gate workflows are manual. Do not dispatch them or schedule Gate checks for Lab or shared package updates.
 
 ## Lab command flow
 
@@ -73,50 +67,9 @@ outside Git with mode `0600`. The read-only `scripts/release-lab.sh` commands
 To remove the timer, use `python3 scripts/lab-auto-release.py uninstall`.
 Protected backups and release records remain available for recovery.
 
-## Gate candidate and promotion flow
+## Gate release freeze
 
-```sh
-scripts/release-gate.sh --help
-scripts/release-gate.sh plan --environment gate-staging
-scripts/release-gate.sh verify
-scripts/release-gate.sh candidate --environment gate-staging
-scripts/release-gate.sh status --environment gate-staging --manifest <external-file> --runtime-snapshot <sanitized-snapshot>
-scripts/release-gate.sh rollback-plan --environment gate-staging
-```
-
-Gate M2 remains paused. The protected Gate-Local candidate path may switch a
-safe application candidate while preserving that pause; it neither resumes
-M2 nor creates M2 clearance. Without a real snapshot from a protected
-environment adapter, `status` returns `UNKNOWN`; synthetic snapshots are test
-evidence only. No Gate-Staging or Gate-Prod adapter currently exists, so those
-Gate `--apply` operations fail closed. Adding an adapter requires a separate
-reviewed source change and environment authorization.
-
-`release-gate.sh verify` now refuses to run the SaaS suite without
-`PUBG_SAAS_TEST_DATABASE_URL` targeting loopback and a database named `test`,
-`testing`, or with a `_test`/`_testing` suffix. This prevents the release check
-from silently passing while PostgreSQL-backed tests are skipped and keeps the
-test runner away from a remote/shared database. URI query parameters and
-fragments are rejected so they cannot override connection fields. GitHub
-Actions validates its isolated `pubg_test` service with the same check.
-
-The eventual promotion path builds one Gate image for a committed source,
-records its multi-platform digest, and promotes that exact digest from
-Gate-Local to Gate-Staging and then Gate-Prod without rebuilding. Each
-environment must use its own credentials, database, session data, and Bot
-identity. The public registry, cloud host, and Gate-Prod remain separate
-approval decisions.
-
-Before a Gate migration, verify the exact image and schema contract, validate
-the current database, create and verify a protected encrypted backup, and
-confirm the migration is idempotent and compatible with both the old and new
-application versions. Run the one-shot Migrator first with the same image
-digest as Gateway and Worker. Verify the resulting schema and constraints,
-then replace Gateway and Worker in a controlled order and check health and
-KOOK connection state. Keep the PostgreSQL volume throughout. Application
-rollback is allowed only when the new schema remains backward compatible;
-otherwise use a reviewed forward repair or a specific recovery plan. The
-whole PostgreSQL volume is not an automatic rollback target.
+The [2026-12-14 freeze](GATE_FREEZE.md) cancels M2 resumption and the former Gate-Local candidate authorization, including automatic migrations. Do not use old approval files or audit references to apply candidates. Gate-Staging and Gate-Prod have no active promotion path. Preserve the [deployment records](../infra/pubg-saas/README.md) and existing data in place.
 
 ## Manifests and drift doctor
 
@@ -136,9 +89,6 @@ roll back, or push images.
 
 ```sh
 scripts/release-lab.sh status --live
-scripts/release-gate.sh status --environment gate-staging \
-  --manifest /secure/state/gate-gate-staging-<timestamp>-candidate.json \
-  --runtime-snapshot /secure/status/gate-staging-runtime.json
 ```
 
 `release-state.py write` and `compose` require `--apply`, an existing external
@@ -165,6 +115,5 @@ CLI does not force or synthesize lineage.
 
 `rollback-plan` is read-only. Lab recovery uses the protected deploy checkpoint
 and saved Compose files; it preserves live SQLite/WAL, Workspace, and memory
-files, and does not restore an old whole-data snapshot over newer writes. Gate
-recovery keeps PostgreSQL in place and follows schema compatibility. Any
+files, and does not restore an old whole-data snapshot over newer writes. Any
 actual recovery needs a separate explicit approval and a reviewed checkpoint.

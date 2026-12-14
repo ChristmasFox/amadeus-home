@@ -107,6 +107,12 @@ def operations(**overrides):
 
 
 class GateAutopilotContracts(unittest.TestCase):
+    def test_frozen_candidate_exits_before_reading_any_approval(self):
+        with patch.object(candidate, "validate_private_state") as read_policy:
+            with self.assertRaisesRegex(candidate.CandidateError, "gate_frozen"):
+                candidate.gate_apply("historical-review")
+        read_policy.assert_not_called()
+
     def test_candidate_explicitly_requests_verified_full_postgres_backup(self):
         self.assertEqual(candidate.parse_candidate_command([
             "candidate", "--apply", "--approval-ref", "r5-gate-canary", "--database-backup", "full",

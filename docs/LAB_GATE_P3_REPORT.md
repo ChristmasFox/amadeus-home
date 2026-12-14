@@ -1,5 +1,7 @@
 # Lab / Gate release engineering P3 report
 
+> [Gate was frozen on 2026-12-14](GATE_FREEZE.md). Gate plans, approvals and open items below are historical only.
+
 Date: 2026-10-15 (Asia/Shanghai)
 Status: **`SOURCE_COMPLETE_WITH_GATE_ENVIRONMENT_APPLY_BLOCKED`**
 Scope: product release CLIs, protected manifest/status tooling, build impact,

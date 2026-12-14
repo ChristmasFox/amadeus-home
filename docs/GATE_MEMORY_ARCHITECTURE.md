@@ -1,5 +1,7 @@
 # Gate memory boundaries
 
+> [Gate is frozen](GATE_FREEZE.md). This is an archived description of the adapter. Shared packages and Lab do not require Gate follow-up.
+
 This document records product and privacy decisions that are not fully
 derivable from implementation. Runtime contracts live in application code,
 migrations, types, and tests; this file is not a deployment record.

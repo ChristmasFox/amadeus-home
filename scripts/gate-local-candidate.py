@@ -20,6 +20,7 @@ from typing import Any
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from gate_autopilot import (  # noqa: E402
+    GATE_FROZEN,
     IDENTIFIER,
     classify_changed_scope,
     migration_risk,
@@ -52,6 +53,8 @@ def deployment_status(error: CandidateError) -> str:
 
 
 def recovery_step(reason: str) -> str:
+    if reason == "gate_frozen":
+        return "Gate is frozen. See docs/GATE_FREEZE.md. Do not reuse previous approvals."
     if reason.startswith("approval_"):
         return "restore the protected repo-wide Gate-Local authorization/configuration; no per-worktree opt-in or terminal confirmation is required"
     if reason.startswith("m2_") or reason == "m2_pause_active":
@@ -730,7 +733,9 @@ def restore_remote_files(machine: str, layout: dict[str, str], old_compose: byte
 
 
 def gate_apply(approval_ref: str, *, force_full_database_backup: bool = False) -> int:
-    """Deploy the repo-authorized Gate-Local canary with a full database checkpoint."""
+    """Reject legacy approvals before reading any local policy or reaching a runtime."""
+    if GATE_FROZEN:
+        raise CandidateError("gate_frozen")
     policy, policy_reason = validate_private_state(POLICY_PATH, ROOT)
     if policy is None:
         raise OperatorAuthorizationRequired("approval_" + policy_reason)
@@ -1011,7 +1016,7 @@ def gate_apply(approval_ref: str, *, force_full_database_backup: bool = False) -
 def main() -> int:
     args = sys.argv[1:]
     if args and args[0] in {"--help", "-h"}:
-        print("Usage: gate-local-candidate.py candidate --apply --approval-ref <id> [--database-backup full]")
+        print("Gate is frozen. Candidate deployments are disabled. See docs/GATE_FREEZE.md.")
         return 0
     parsed = parse_candidate_command(args)
     if parsed is None:

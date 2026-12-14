@@ -44,7 +44,7 @@ The live review API persistence check used a sanitized fixture case only. No ana
 - The available independently reviewed historical holdout for this R4 label is zero. A prior episode audit does not label first-knock ownership under this benchmark contract, so it is not reused as a substitute.
 - The fixture corpus has only eight cases. Its small sample is useful for deterministic regression mechanics, not statistical claims.
 - The report includes false-positive and false-negative evidence links and unresolved examples, but useful human preference labels require analyst review.
-- R5 may consume only the stable deterministic package API and Gate-owned authorized data. It must not ingest Lab experiment results or access the Lab SQLite database.
+- [R5 is frozen](../../GATE_FREEZE.md). Gate must never ingest Lab experiment results or access the Lab SQLite database.
 
 ## RELEASED
 

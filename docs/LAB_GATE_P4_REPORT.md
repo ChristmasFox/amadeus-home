@@ -1,5 +1,7 @@
 # Lab / Gate P4 delivery evidence
 
+> [Gate was frozen on 2026-12-14](GATE_FREEZE.md). Gate plans, approvals and open items below are historical only.
+
 Date: 2026-10-15 (Asia/Shanghai)
 Status: **`SOURCE_EVIDENCE_COMPLETE; LAB_P1_LIVE_VERIFIED_AND_RELEASED; GATE_M2_ACCEPTANCE_OPEN; PRODUCT_RADAR_PROVENANCE_UNKNOWN`**
 

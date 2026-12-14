@@ -1,5 +1,7 @@
 # Lab / Gate P0 baseline audit
 
+> [Gate was frozen on 2026-12-14](GATE_FREEZE.md). Gate plans, approvals and open items below are historical only.
+
 Date: 2026-10-15 (Asia/Shanghai)  
 Source: `main` after fetching `origin/main`; HEAD `1261eee` matched the remote
 tip and the worktree was clean before this audit.  

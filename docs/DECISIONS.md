@@ -1,6 +1,10 @@
 # Decisions
 
-更新时间：2026-09-24（Asia/Shanghai）
+更新时间：2026-12-14（Asia/Shanghai）
+
+## 2026-12-14 冻结 Gate 产品线
+
+[Gate 冻结决定](GATE_FREEZE.md)取代 M2 自动恢复计划和 Gate-Local 长期部署授权。停止后续投入，保留源码和隔离数据。Lab 继续独立开发和自动部署。
 
 ## OpenClaw 是唯一 Agent 宿主
 

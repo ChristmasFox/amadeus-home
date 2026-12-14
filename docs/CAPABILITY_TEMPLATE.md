@@ -215,11 +215,9 @@ This records the required capability decisions for `docs/AMADEUS_VPS_DAILY_TRAFF
 - **Safety / recovery:** Maintain SSH management reachability, never overwrite a foreign root qdisc, checkpoint/verify active `tc` state, arm timed rescue, and release only fuse-owned rules. A reported cap/release must match actual kernel verification. Existing six tokens/proxy secrets, REALITY fallback hardening, HY2 security, scheduled report job IDs and Legacy retirement remain unchanged.
 - **Proof:** Fake-clock day/midnight tests, provider reset and source-staleness tests, NIC counter rollover, simulated high-speed trigger, isolated 2 Mbps aggregate-shaping proof, existing-qdisc preservation, SSH/reboot/rescue, outbox retry/idempotence, themed WhatsApp proof, focused test/typecheck, secrets scan and protected runtime checkpoint. Phase 0/1 are source-only; actual runtime apply requires explicit owner authorization.
 
-## Planning record — PUBG KOOK SaaS V0.1 (2026-10-13)
+## Archived planning record — PUBG KOOK SaaS V0.1 (2026-10-13)
 
-This records the capability decisions for `docs/PUBG_KOOK_SAAS_V0_1_GOAL.md`.
-The Goal, repository source, and separate private/public deployment state remain
-authoritative; this record is not a runtime registry.
+> [Gate is frozen](GATE_FREEZE.md). This historical design describes the former public service. Do not use it to plan new development, tests or deployment.
 
 - **Intent and identity:** Public users can associate their KOOK identity with
   PUBG accounts, join one or more squads, and request their own or authorized

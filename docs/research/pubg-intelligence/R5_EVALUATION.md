@@ -1,5 +1,7 @@
 # R5 — Controlled Gate adoption
 
+> [Gate adoption (R5) was frozen on 2026-12-14](../../GATE_FREEZE.md). Gate canary results and rollout plans are historical. Local Lab research remains independent.
+
 Updated: 2026-10-17
 Branch: `research/pubg-intelligence`
 Gate API: `@rine-kit/pubg-intelligence/gate` `1.0.0`
@@ -43,7 +45,7 @@ The R5 AI SDK tool path was exercised with a mock model and an authorized fake r
 
 ## RELEASED
 
-Gate-Local canary candidate is deployed (not a formal product release). PR #14 merged at `9954570199480d004e4db7bd4a9550926829cf5c`, PR #15 at `e69d92c570134db66935b777230318818127ddb0`, and PR #16 at `e90b36f0281f78514e1aa2df65a8906adfd9c418`. The live image is `local/pubg-saas:git-e90b36f0281f78514e1aa2df65a8906adfd9c418`, digest `sha256:b9063ee922dad157b8d479473bc347fd65225976834b0ddb0e88d9063ee8dbf0`. Its verified full encrypted backup is `~/.local/share/pubg-saas-backup/gate-local-20261016T181118Z-e90b36f0281f`; the complete checkpoint directory is the same path. Health failure rollback restores the checkpointed PostgreSQL database and prior Compose/environment/image; the canary can be disabled with `GATE_PUBG_INTELLIGENCE_ENABLED=0`. M2 remains PAUSED and no clearance was created or resumed.
+Gate-Local canary candidate was deployed at this checkpoint (not a formal product release). PR #14 merged at `9954570199480d004e4db7bd4a9550926829cf5c`, PR #15 at `e69d92c570134db66935b777230318818127ddb0`, and PR #16 at `e90b36f0281f78514e1aa2df65a8906adfd9c418`. The live image is `local/pubg-saas:git-e90b36f0281f78514e1aa2df65a8906adfd9c418`, digest `sha256:b9063ee922dad157b8d479473bc347fd65225976834b0ddb0e88d9063ee8dbf0`. Its verified full encrypted backup is `~/.local/share/pubg-saas-backup/gate-local-20261016T181118Z-e90b36f0281f`; the complete checkpoint directory is the same path. Health failure rollback restores the checkpointed PostgreSQL database and prior Compose/environment/image; the canary can be disabled with `GATE_PUBG_INTELLIGENCE_ENABLED=0`. M2 remains PAUSED and no clearance was created or resumed.
 
 ## Rollback
 

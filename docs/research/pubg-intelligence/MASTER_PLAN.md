@@ -1,8 +1,10 @@
 # PUBG Intelligence Lab — Research & Delivery Plan
 
+> [Gate adoption (R5) was frozen on 2026-12-14](../../GATE_FREEZE.md). Gate canary results and rollout plans are historical. Local Lab research remains independent.
+
 Status: Initial R0–R5 engineering implemented; real-data evaluation and algorithm improvement are ongoing — see [`STATUS.md`](STATUS.md) and stage reports.
 Active development branch: `main` (former research branch is historical)  
-Scope: Lab historical PUBG telemetry research; Gate consumes only validated, versioned insights.  
+Scope: Lab historical PUBG telemetry research; Gate integration is archived.
 Owner of execution: Codex via /goal, with stage-by-stage acceptance.
 
 ## 0. Goals and non-goals
@@ -109,22 +111,13 @@ Acceptance:
 - Diff includes changed episodes/insights, evidence, regressions, unresolved cases.
 - Clear promotion gate: tests green, baseline not regressed on critical labels, human reviewed, no privacy violations.
 
-### R5 — Controlled Gate adoption
-Tasks:
-- Extract stable engine as versioned package API, not new microservice by default. Respect existing `pubg-domain` contracts.
-- Gate obtains insights **only from its own authorized data** and PostgreSQL adapter, never from Lab SQLite.
-- Preserve per-tenant and per-player boundaries, quotas, fallbacks, stale/partial indicators and AI tool permissions.
-- Introduce feature flag/canary, output rendering in KOOK, rollback path and perf/cost observability.
+### R5 — Gate adoption (frozen)
 
-Acceptance:
-- Tenant A cannot query tenant B's raw events or derived insight.
-- Existing stats, telemetry prefetch and bot conversations regression-tested.
-- Gate-Local canary before any production decision; repo-wide standing Gate-Local authorization, verified PostgreSQL backup, red warning for destructive migrations, and automatic database/application rollback on failure. M2 remains PAUSED.
-- Measurable usefulness from actual squad testers, with opt-out and corrections.
+The [R5 evaluation](R5_EVALUATION.md) records the historical canary and rollback checks. Preserve tenant and player boundaries. Gate has no access to Lab SQLite or experiment data. No Gate rollout, additional evaluation, or production decision is pending.
 
 ## 4. Dependency / implementation order
 
-R0 → R1 → R2 → R3 → R4 → R5 is the **promotion order**. R3 UI shell can be scaffolded during R0; preliminary evaluation fixtures should start during R1; do not interpret this as permission to skip acceptance. R2 and R3 may iterate within the research branch. Keep focused commits and a stage-specific changelog.
+R0 → R1 → R2 → R3 → R4 is the active research sequence. R3 UI shell can be scaffolded during R0; preliminary evaluation fixtures should start during R1; do not interpret this as permission to skip acceptance. R2 and R3 may iterate within the research branch. Keep focused commits and a stage-specific changelog.
 
 ## 5. Initial experiment questions (hypotheses, not conclusions)
 
@@ -156,6 +149,6 @@ R0 → R1 → R2 → R3 → R4 → R5 is the **promotion order**. R3 UI shell ca
 - R2: complete; see `STATUS.md` and `R2_EVALUATION.md`.
 - R3: complete; source, build, scoped mock-model, and real-snapshot evidence at [`STATUS.md`](STATUS.md) and [`R3_EVALUATION.md`](R3_EVALUATION.md). No real-provider request was verified because local AI configuration is absent.
 - R4: complete; see [`R4_EVALUATION.md`](R4_EVALUATION.md). The fixture promotion gate remains closed because no independently labeled historical holdout is available.
-- R5: source implementation is complete on `research/pubg-intelligence`; see [`R5_EVALUATION.md`](R5_EVALUATION.md). Isolated PostgreSQL CI, merge to `main`, host-local authorization, explicit backup, Gate-Local deployment, and canary verification remain pending. No Gate runtime was accessed; M2 remains paused.
+- R5 is archived under the [Gate freeze](../../GATE_FREEZE.md).
 
 Update this ledger only from verified repository and local runtime evidence.

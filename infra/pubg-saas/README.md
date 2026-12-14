@@ -1,5 +1,7 @@
 # Public PUBG SaaS Compose unit
 
+> [Gate frozen on 2026-12-14](../../docs/GATE_FREEZE.md). Archived operations only. Do not start a stack, run drills, change data or deploy from these instructions.
+
 This folder is the independently movable public KOOK SaaS deployment unit. It
 contains no private Kurisu/OpenClaw mount, secret, network, or runtime
 dependency. PostgreSQL sits on an internal network; Compose requests a

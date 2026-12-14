@@ -1,5 +1,7 @@
 # Gate memory package boundary
 
+> [Gate is frozen](GATE_FREEZE.md). This is an archived description of the adapter. Shared packages and Lab do not require Gate follow-up.
+
 This document records the current source boundary for `@rine-kit/agent-memory` and its
 Gate adapter. Gate-specific authorization and persistence stay in the SaaS app.
 

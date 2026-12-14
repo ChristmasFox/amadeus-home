@@ -54,10 +54,7 @@ is_env_path() {
 }
 
 has_pubg=0
-has_pubg_private=0
-has_pubg_saas=0
-has_gate_specific=0
-has_pubg_domain=0
+has_frozen_gate=0
 has_identity=0
 has_amadeus=0
 has_presentation=0
@@ -76,10 +73,13 @@ unknown=()
 
 for path in "${FILES[@]-}"; do
   [[ -n "$path" ]] || continue
+  case "$path" in
+    apps/pubg-saas/*|infra/pubg-saas/*|infra/docker/casaos/9router/docker-compose.gate-local.yml|.github/workflows/pubg-saas.yml|.github/workflows/gate-9router.yml)
+      has_frozen_gate=1; continue ;;
+  esac
   if is_env_path "$path"; then env_count=$((env_count + 1)); continue; fi
   case "$path" in
-    plugins/pubg/*) has_pubg=1; has_pubg_private=1 ;;
-    apps/pubg-saas/src/*|apps/pubg-saas/tests/*|apps/pubg-saas/tsconfig.json) has_pubg=1; has_pubg_saas=1; has_gate_specific=1 ;;
+    plugins/pubg/*) has_pubg=1 ;;
     packages/identity/*) has_identity=1 ;;
     plugins/amadeus/*) has_amadeus=1 ;;
     apps/product-radar/src/*|apps/product-radar/tests/*|apps/product-radar/scripts/*|apps/product-radar/tsconfig.json) has_product=1 ;;
@@ -136,7 +136,6 @@ elif ((has_router)); then
 elif ((has_pubg || has_identity || has_amadeus)); then
   LEVEL=RUNTIME; WORKFLOW=PUBG_DOMAIN_PLUGIN
   if ((has_identity || has_amadeus)) && ((has_pubg == 0)); then WORKFLOW=AMADEUS_IDENTITY; fi
-  if ((has_pubg_saas)); then WORKFLOW=PUBG_SAAS; fi
 elif ((has_storage || has_backup)); then
   LEVEL=FAST; WORKFLOW=STORAGE_RUNTIME
   COMPOSE_MODE='none'
@@ -170,17 +169,7 @@ if ((has_router)); then
     DOCKER_IMAGE_SET=9router
   fi
 fi
-if ((has_pubg_saas)); then
-  if ((has_pubg_private)); then
-    DOCKER_IMAGE_SET='openclaw+pubg-saas'
-  elif ((has_product)); then
-    DOCKER_IMAGE_SET='product-radar+pubg-saas'
-  else
-    DOCKER_IMAGE_SET='pubg-saas'
-  fi
-fi
-if ((has_pubg_domain)); then DOCKER_IMAGE_SET='openclaw+pubg-saas'; fi
-if ((has_presentation)); then DOCKER_IMAGE_SET='openclaw+product-radar+pubg-saas'; fi
+if ((has_frozen_gate)); then printf '%s\n' 'GATE_WORKFLOW=FROZEN'; fi
 printf 'DOCKER_IMAGE_SET=%s\n' "$DOCKER_IMAGE_SET"
 printf 'CHANGED_PATHS=%s\n' "${#FILES[@]}"
 for path in "${FILES[@]-}"; do printf 'PATH=%s\n' "$path"; done
@@ -189,10 +178,9 @@ if ((${#unknown[@]})); then printf 'UNKNOWN_PATHS=%s\n' "${unknown[*]}"; fi
 case "$WORKFLOW" in
   FAST) printf '%s\n' 'VERIFY=targeted local tests, affected typecheck, git diff --check; Docker/Compose/deploy are prohibited by default.' ;;
   PUBG_DOMAIN_PLUGIN) printf '%s\n' 'VERIFY=pnpm typecheck:pubg, pnpm test:pubg, git diff --check; deployment remains explicit.' ;;
-  PUBG_SAAS) printf '%s\n' 'VERIFY=pnpm typecheck:pubg, pnpm test:pubg, pnpm typecheck:pubg-saas, pnpm test:pubg-saas, git diff --check; deployment remains explicit.' ;;
   AMADEUS_IDENTITY) printf '%s\n' 'VERIFY=pnpm typecheck:amadeus, pnpm test:amadeus, git diff --check; deployment remains explicit.' ;;
   PRESENTATION) printf '%s\n' 'VERIFY=presentation typecheck/tests, pnpm check:architecture, git diff --check; deployment remains explicit.' ;;
-  SHARED_PRESENTATION) printf '%s\n' 'VERIFY=shared presentation + Lab OpenClaw/Product Radar + Gate SaaS tests/typechecks; no synchronized version bump or deployment.' ;;
+  SHARED_PRESENTATION) printf '%s\n' 'VERIFY=shared presentation + Lab OpenClaw/Product Radar tests/typechecks; no synchronized version bump or deployment.' ;;
   PRODUCT_RADAR) printf '%s\n' 'VERIFY=Product Radar typecheck/tests, git diff --check; deployment remains explicit.' ;;
   QWEN3_TTS) printf '%s\n' 'VERIFY=Python speech tests, host plist/shell lint, git diff --check; deployment remains explicit.' ;;
   VOICE_PATCH) printf '%s\n' 'VERIFY=pnpm verify:openclaw-patch, git diff --check; Docker/Compose/deploy remain explicit.' ;;
@@ -235,12 +223,6 @@ fi
 if ((has_pubg)); then
   printf '+ pnpm typecheck:pubg\n'; pnpm typecheck:pubg
   printf '+ pnpm test:pubg\n'; pnpm test:pubg
-fi
-if ((has_pubg_saas)); then
-  printf '+ pnpm typecheck:pubg-saas\n'; pnpm typecheck:pubg-saas
-  if ((has_gate_specific)); then
-    printf '+ pnpm test:pubg-saas\n'; pnpm test:pubg-saas
-  fi
 fi
 if ((has_identity || has_amadeus)); then
   printf '+ pnpm typecheck:amadeus\n'; pnpm typecheck:amadeus

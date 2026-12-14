@@ -6,14 +6,14 @@
 | --- | --- | --- |
 | `plugins/pubg` | PUBG 原生 plugin、确定性工具、bundled Skill | 私有 OpenClaw 进程内 |
 | `plugins/amadeus` | Amadeus 原生工具、VPS 通知、owner outbox worker | OpenClaw 进程内 |
-| `packages/pubg-domain` | PUBG API、确定性统计/查询/Telemetry domain | 被独立 plugin/app 构建并调用 |
-| `apps/pubg-saas` | Public Postgres schema, KOOK SaaS query app and independent sync worker | Public app source; not deployed |
+| `@rine-kit/pubg-domain` | PUBG API、确定性统计/查询/Telemetry domain | 被独立 plugin/app 构建并调用 |
+| `apps/pubg-saas` | Public Postgres schema, KOOK SaaS query app and independent sync worker | [Gate 已冻结，仅供归档](GATE_FREEZE.md) |
 | `apps/product-radar` | 商品监控、匹配、watch scheduler 和事件 outbox | 独立 CasaOS app |
 | `integrations/openclaw` | 脱敏 config、workspace、Codex hook | CasaOS OpenClaw |
 | `infra/docker/casaos/openclaw` | 固定镜像和 OpenClaw Compose 模板 | OrbStack CasaOS |
 | `infra/docker/casaos/product-radar` | Product Radar Compose 模板 | OrbStack CasaOS |
 | `infra/macos` | NAS 宿主机命令 | macOS SSH target |
-| `scripts/deploy-openclaw.sh` | 预检、备份、选择性构建、切换和验收 | 显式 `--apply` |
+| `scripts/lab-auto-release.py` | Lab 自动构建、部署和验证 | 仅跟踪 `origin/main` 中的 Lab 变更 |
 
 ## Existing private PUBG request path
 
@@ -21,7 +21,7 @@
 OpenClaw native channel event
   -> plugins/pubg (trusted channel/identity adapter and native tool schemas)
   -> packages/identity (private canonical Person/account bindings)
-  -> packages/pubg-domain (PUBG API client, deterministic query/review logic)
+  -> @rine-kit/pubg-domain (PUBG API client, deterministic query/review logic)
   -> private SQLite match, telemetry-feature, sync, result-set and context data
   -> packages/presentation (validated contracts/renderers)
 ```
@@ -33,13 +33,19 @@ selectors, telemetry analysis, evidence references and coverage/unknown states.
 The SQLite repository owns private persistence. `packages/identity` has its own
 private SQLite store and is not a public SaaS user registry.
 
-## Public KOOK PUBG target boundary
+## Gate 历史架构（已冻结）
+
+> [冻结决定](GATE_FREEZE.md)已取消后续验收和发布。下列 P0 至 P6 记录保留原始证据，未完成项不再列入任务。
+
+<details>
+<summary>查看历史 KOOK 请求路径、边界和验收记录</summary>
+
 
 The selected Goal adds a separate `apps/pubg-saas` application and
 `infra/pubg-saas` deployment unit. KOOK transport and verified event metadata,
 tenant/team authorization, public identity, AI planning, public PostgreSQL and
 the public ingestion worker belong to that application/deployment. The public
-application may depend on a built `packages/pubg-domain` artifact, but it must
+application may depend on a built `@rine-kit/pubg-domain` artifact, but it must
 not call the private plugin, OpenClaw, private SQLite, private identity store,
 private worker, private credentials or household-only service endpoints.
 
@@ -116,7 +122,7 @@ cycle log without tenant identifiers. Host alert rules/delivery, persistent
 backup scheduling, M204 thresholds, full independent runtime operation,
 verified quota eligibility and live PUBG/model benchmarks remain open.
 
-## Request paths and guardrails
+### Request paths and guardrails
 
 自然语言只由 OpenClaw 为私有 runtime 规划；公共应用的自然语言入口由其 AI SDK
 planner 处理。两边通过结构化应用调用共享 Domain；Domain 不读取聊天、不做关键词路由、
@@ -148,9 +154,11 @@ planner 处理。两边通过结构化应用调用共享 Domain；Domain 不读�
   The bounded `listMatches` child-row query and its SQLite plan regression test
   were added during P0/P1 execution; they do not change or inspect live data.
 
+</details>
+
 ## 修改映射
 
-- PUBG 规则、指标或 API：改 `packages/pubg-domain` 并补测试。
+- PUBG 规则、指标或 API：在独立的 rine-kit 仓库修改 `@rine-kit/pubg-domain` 并补相关测试，无需安排 Gate 回归。
 - PUBG 工具 schema/SDK 接线/Skill：改 `plugins/pubg`。
 - 非 PUBG 工具、通知、VPS 和外部服务 policy：改 `plugins/amadeus`。
 - 商品监控业务：改 `apps/product-radar`，保持 channel-free outbox。

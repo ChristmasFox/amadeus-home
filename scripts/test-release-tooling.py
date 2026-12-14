@@ -392,19 +392,22 @@ with tempfile.TemporaryDirectory(prefix="release-oci-test-") as temporary:
         raise AssertionError("wrong product version label unexpectedly passed")
 
 gate_plan = invoke("bash", str(ROOT / "scripts/release-gate.sh"), "plan")
-assert gate_plan.returncode == 0 and "GATE_ADAPTER=protected-local-autopilot" in gate_plan.stdout
+assert gate_plan.returncode == 0 and "GATE_RELEASE=FROZEN" in gate_plan.stdout
+assert "GATE_ADAPTER=disabled" in gate_plan.stdout
 gate_status = invoke("bash", str(ROOT / "scripts/release-gate.sh"), "status")
 assert gate_status.returncode == 0 and "DRIFT_STATUS=UNKNOWN" in gate_status.stdout
 gate_apply = invoke("bash", str(ROOT / "scripts/release-gate.sh"), "candidate", "--apply")
 assert gate_apply.returncode != 0 and "--approval-ref" in gate_apply.stderr
-gate_verify_env = dict(os.environ)
-gate_verify_env.pop("PUBG_SAAS_TEST_DATABASE_URL", None)
-gate_verify_without_database = invoke(
-    "bash", str(ROOT / "scripts/release-gate.sh"), "verify", env=gate_verify_env,
-)
-assert gate_verify_without_database.returncode != 0
-assert "GATE_TEST_DATABASE=BLOCKED reason=missing" in gate_verify_without_database.stderr
-assert "test:pubg-saas" not in gate_verify_without_database.stdout
+for environment in ("gate-local", "gate-staging", "gate-prod"):
+    for operation in ("verify", "candidate", "release"):
+        options = [] if operation == "verify" else ["--apply", "--approval-ref", "historic-review"]
+        if operation == "release":
+            options.append("--create-tag")
+        with tempfile.TemporaryDirectory() as home:
+            blocked = invoke("bash", str(ROOT / "scripts/release-gate.sh"), operation,
+                             "--environment", environment, *options, env={**os.environ, "HOME": home})
+        assert blocked.returncode != 0 and "GATE_RELEASE=FROZEN" in blocked.stderr, blocked
+        assert "test:pubg-saas" not in blocked.stdout
 credential_ref = invoke(
     "bash", str(ROOT / "scripts/release-lab.sh"), "candidate", "--apply",
     "--approval-ref", "deployment-token-123",
@@ -452,13 +455,9 @@ assert "Lab build selection" in lab_help and "automatic operation" in lab_help
 assert "--memory-acceptance" not in lab_help and "--candidate-manifest" not in lab_help
 assert "--environment" not in lab_help and "Gate" not in lab_help
 assert "gate-local|gate-staging|gate-prod" in gate_help
-assert "M2 may remain paused" in gate_help and "does not clear or resume M2" in gate_help
-assert "formal release" in gate_help
-assert "converges stale application images" in gate_help or "reconciles" in gate_help or "applies tested compatible" in gate_help
-assert "--allow-reviewed-control-plane" not in gate_help
-assert "--reviewed-migration-authorization" not in gate_help
-assert "PUBG_SAAS_TEST_DATABASE_URL" in gate_help
-assert "database named `test`/`testing`" in gate_help
+assert "Gate is frozen" in gate_help and "read-only" in gate_help
+assert "standing host authorization" not in gate_help
+assert "--apply" not in gate_help
 assert all(option not in gate_help for option in ("--build-auto", "--lineage-bridge", "--live", "--memory-acceptance"))
 release_cli = (ROOT / "scripts/release-cli.sh").read_text(encoding="utf-8")
 assert "--promote-live-candidate" in release_cli and "promotion-check" in release_cli

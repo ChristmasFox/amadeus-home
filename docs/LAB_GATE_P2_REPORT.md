@@ -1,5 +1,7 @@
 # Lab / Gate independent versioning P2 report
 
+> [Gate was frozen on 2026-12-14](GATE_FREEZE.md). Gate plans, approvals and open items below are historical only.
+
 Date: 2026-10-15 (Asia/Shanghai)  
 Status: **`SOURCE_COMPLETE`**  
 Scope: product version sources, SemVer helpers, release-note validation,

@@ -57,25 +57,15 @@ checks, rollback, and release tag/GitHub Release creation. Manual candidate and
 promotion commands are retired.
 USAGE
   else
-    printf 'Usage: scripts/release-%s.sh plan|verify|candidate|release|status|rollback-plan [options]\n' "$PRODUCT"
     cat <<'USAGE'
+Usage: scripts/release-gate.sh plan|status|rollback-plan [options]
 
-Options:
-  --apply                         required for any release/runtime write
-  --approval-ref <non-secret-id> required with --apply
-  --create-tag                    required with an applied formal release
+Gate is frozen (docs/GATE_FREEZE.md). Only read-only inspection is available.
+Previous approvals cannot authorize verification, candidates or releases.
+
   --environment <name>            gate-local|gate-staging|gate-prod (default: gate-local)
   --manifest <path>               protected external release manifest (status)
   --runtime-snapshot <path>       sanitized Gate runtime snapshot (status)
-
-Gate-Local candidate apply uses the protected local autopilot and the
-repo-wide standing host authorization shared by linked worktrees; no
-per-worktree opt-in or terminal confirmation is required. M2 may remain paused; candidate apply does not clear or resume M2. M2 clearance is reserved for future formal
-release. Gate-Local converges stale application images automatically and
-applies tested compatible migrations after a protected database backup.
-Staging/Prod apply requires a reviewed environment adapter.
-Gate verify requires `PUBG_SAAS_TEST_DATABASE_URL` to point to a loopback
-database named `test`/`testing` or ending in `_test`/`_testing`.
 USAGE
   fi
 }
@@ -144,16 +134,17 @@ fi
 if [[ "$PRODUCT" == gate ]]; then
   ENVIRONMENT="${ENVIRONMENT:-gate-local}"
   [[ "$ENVIRONMENT" =~ ^gate-(local|staging|prod)$ ]] || fail 'Gate environment must be gate-local, gate-staging, or gate-prod'
-  ((BUILD_MODE_SET == 0)) || fail 'Gate build selection is owned by its future protected environment adapter'
+  ((BUILD_MODE_SET == 0)) || fail 'Gate is frozen. Build options are unavailable.'
   ((LINEAGE_BRIDGE == 0)) || fail 'lineage bridge applies only to the Lab image pair'
   ((LIVE == 0)) || fail 'Gate runtime reads require an explicit sanitized --runtime-snapshot'
   [[ -z "$MEMORY_ACCEPTANCE" ]] || fail '--memory-acceptance applies only to Lab'
+  case "$COMMAND" in
+    plan|status|rollback-plan) ;;
+    *) fail 'GATE_RELEASE=FROZEN See docs/GATE_FREEZE.md. Previous approvals are no longer valid.' ;;
+  esac
 else
   [[ -z "$ENVIRONMENT" || "$ENVIRONMENT" == lab-maintainer ]] || fail 'Lab environment is fixed to lab-maintainer'
   ENVIRONMENT=lab-maintainer
-fi
-if [[ "$PRODUCT" == gate && "$COMMAND" == verify ]]; then
-  python3 "$ROOT_DIR/scripts/validate-pubg-saas-test-database.py" || fail 'Gate verify requires a dedicated loopback PostgreSQL test database; see apps/pubg-saas/README.md'
 fi
 ((CREATE_TAG == 0)) || [[ "$COMMAND" == release ]] || fail '--create-tag is valid only for release'
 ((LIVE == 0)) || [[ "$COMMAND" == status ]] || fail '--live is valid only for status'
@@ -331,15 +322,7 @@ case "$COMMAND" in
       bash "$ROOT_DIR/scripts/developer-workflow.sh" --plan
       run_lab_deploy_plan
     else
-      bash "$ROOT_DIR/scripts/pubg-saas-version.sh" check
-      printf 'GATE_RELEASE=DRY_RUN\n'
-      if [[ "$ENVIRONMENT" == gate-local ]]; then
-        printf '%s\n' 'GATE_ADAPTER=protected-local-autopilot' 'GATE_M2_CLEARANCE=formal-release-only'
-      else
-        printf 'GATE_ADAPTER=%s\n' "$([[ -x "$ROOT_DIR/infra/pubg-saas/release-adapters/$ENVIRONMENT.sh" ]] && printf configured || printf unconfigured)"
-      fi
-      printf '%s\n' 'SEQUENCE=verify -> same-digest build -> backup/precheck -> migrator -> gateway/worker -> health/rollback-plan'
-      printf '%s\n' 'NO_RUNTIME_QUERY=planning never queries Gate-Local; candidate apply uses repo-wide standing host authorization; M2 clearance is formal-release-only.'
+      printf '%s\n' 'GATE_RELEASE=FROZEN' 'GATE_ADAPTER=disabled' 'NO_RUNTIME_QUERY=true'
     fi
     ;;
   verify)
@@ -410,7 +393,7 @@ case "$COMMAND" in
       fi
     else
       printf 'APPLY=not-requested\nRELEASE_STATUS=%s\n' "$([[ $COMMAND == candidate ]] && printf UNRELEASED_CANDIDATE || printf PLAN_ONLY)"
-      printf 'APPLY_REQUIRED=explicit --apply with a non-secret audit reference; Gate-Local host authorization is repo-wide and standing%s\n' "$([[ $COMMAND == release ]] && printf ' --create-tag' || true)"
+      printf 'APPLY_REQUIRED=explicit --apply with a non-secret audit reference%s\n' "$([[ $COMMAND == release ]] && printf ' --create-tag' || true)"
       if [[ "$PRODUCT" == lab ]]; then
         if ((PROMOTE_LIVE_CANDIDATE)); then
           [[ -n "$MEMORY_ACCEPTANCE" ]] || fail 'live-candidate promotion plan requires --memory-acceptance evidence.'

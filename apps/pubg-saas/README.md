@@ -1,24 +1,15 @@
 # Gate — KOOK 小队服务（AI SDK）
 
-**Gate** 是基于 Vercel AI SDK 的开源 KOOK 小队 Agent 产品，与 **Lab（OpenClaw 自托管 Kurisu）** 并列。二者采用 Kurisu 风格，通过 `@rine-kit/pubg-domain` 复用 PUBG 领域 API，并按需复用 `@rine-kit/presentation` 事实契约；运行进程、数据库、会话、长期记忆、凭据与权限相互隔离。共享包源码由 rine-kit 仓库维护。Lab 不是未开源的“私人 Agent”，任何人也可自行部署 Lab。
+**[Gate 已冻结](../../docs/GATE_FREEZE.md)**。自 2026-12-14 起停止开发、维护、验收与部署。Gate-Local 和 M2 不再恢复，Gate-Staging 与 Gate-Prod 不再筹备。以下代码、操作说明和测试均为历史资料。
 
-**Gate-Local** 是 Mac mini / OrbStack 上的 M2 测试实例；**Gate-Staging** 是未来的预发布环境；**Gate-Prod** 是未来云端正式生产环境（尚未上线，主机未定，不能默认视为现有 `amadeus-gateway` VPS）。云端正式切换后，不能让本地与云端两个 Gateway/Worker 同时持有同一正式 KOOK Bot 身份。任何迁移、部署和停机仍需单独批准。
+Gate 是基于 Vercel AI SDK 的 KOOK 小队服务，与 [Lab](../../README.md) 独立。二者通过 `@rine-kit/pubg-domain` 和 `@rine-kit/presentation` 复用领域和展示契约。进程、数据库、会话、长期记忆、凭据与权限始终隔离。详见[架构边界](../../docs/ARCHITECTURE.md)。
 
-项目级命名规范见 [AGENTS.md](../../AGENTS.md)，双产品架构见 [ARCHITECTURE.md](../../docs/ARCHITECTURE.md)。
+## Archived version
 
-## Gate product version
+The version in [package.json](package.json) and [release notes](RELEASE_NOTES.md) identify the development baseline. No human M2 acceptance or production launch is implied. No version bump, candidate, or release is planned.
 
-Gate's independent product version lives in this package's `package.json`.
-Validate it with `bash scripts/pubg-saas-version.sh check` and preview the
-release notes with `bash scripts/pubg-saas-version.sh notes`. Standard SemVer
-bumps are available through `bump patch`, `bump minor`, and `bump major`.
-Formal Gate tags use `gate/vX.Y.Z`; the current `0.1.0` value is a development
-baseline and does not mean M2 has passed human KOOK acceptance or that
-Gate-Prod has launched. Gate-Local candidates remain identified by Git SHA and
-immutable image digest.
-
-This package implements public persistence, authorization and the current KOOK
-transport slice from `docs/PUBG_KOOK_SAAS_V0_1_GOAL.md`: PostgreSQL migrations
+This package implements public persistence, authorization and the archived KOOK
+transport slice: PostgreSQL migrations
 and a `PubgRepositoryPort` adapter, a trusted group-message parser, fresh guild
 permission checks, transactional squad/channel/roster management with one-use
 confirmations, and direct-message scoped self-declared account claims. The KOOK

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Small, dependency-free Goal executor: state and affected validation.
 
-Gate-Local's protected host approval is repo-wide across linked worktrees.
-Runtime changes still go through the guarded release adapters.
+Gate is frozen. Old approvals may be revoked, but never reused.
 """
 from __future__ import annotations
 
@@ -20,6 +19,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from gate_autopilot import (  # noqa: E402
+    GATE_FROZEN,
     APPROVAL_SCHEMA as GATE_APPROVAL_SCHEMA,
     CLEARANCE_SCHEMA as GATE_CLEARANCE_SCHEMA,
     IDENTIFIER as GATE_IDENTIFIER,
@@ -184,6 +184,8 @@ def gate_policy() -> tuple[dict | None, str]:
 
 
 def gate_auto_status() -> tuple[str, str]:
+    if GATE_FROZEN:
+        return "frozen", "gate_frozen"
     policy, state_reason = gate_policy()
     if policy is None:
         return ("disabled" if state_reason == "state_missing" else "misconfigured", state_reason)
@@ -276,6 +278,8 @@ def gate_auto_enable_document(environment: dict[str, str], lab_machine: str) -> 
 
 
 def gate_auto_enable() -> None:
+    if GATE_FROZEN:
+        die("Gate is frozen. See docs/GATE_FREEZE.md.")
     try:
         document = gate_auto_enable_document(os.environ, configured_lab_machine())
     except ValueError as error:
@@ -320,6 +324,8 @@ def configured_lab_machine() -> str:
 
 
 def gate_m2_clear() -> None:
+    if GATE_FROZEN:
+        die("Gate is frozen. See docs/GATE_FREEZE.md.")
     if not sys.stdin.isatty():
         die("M2 pause clearance requires an interactive local terminal")
     policy, reason = gate_policy()
@@ -433,19 +439,19 @@ def check(level: str, data: dict, dry_run: bool = False) -> None:
     base = data["baseCommit"] if level == "release" else data.get("phaseBaseCommit", data["baseCommit"])
     paths = scope_paths(base)
     key = fingerprint(paths, level, base)
+    if GATE_FROZEN and level in ("edit", "task"):
+        paths = [p for p in paths if not p.startswith(("apps/pubg-saas/", "infra/pubg-saas/"))]
     if level in ("edit", "task") and data.get("checks", {}).get(level) == key and not dry_run:
         print("CHECK_REUSED=" + level + " input=" + key[:12])
         return
     if level == "release":
-        lab, gate, _ = scope_kind(paths)
+        lab, _, _ = scope_kind(paths)
         if not paths:
             print("NO_CHANGED_FILES=1")
             return
         if lab:
             execute(["bash", "scripts/release-lab.sh", "verify"], "lab-release", dry_run)
-        if gate and not lab:
-            execute(["bash", "scripts/release-gate.sh", "verify"], "gate-release", dry_run)
-        if not lab and not gate:
+        else:
             execute(["pnpm", "check:architecture"], "architecture", dry_run)
         execute(["pnpm", "check:secrets"], "secrets", dry_run)
     elif level == "phase":
@@ -529,7 +535,7 @@ def finish_phase(phase: str, dry_run: bool) -> None:
     if lab:
         print("LAB_DEPLOYMENT=AFTER_MAIN_UPDATE ci=not_required candidate=automatic formal=on_approval")
     if gate and not lab:
-        print("GATE_DEPLOYMENT=NOT_BLOCKING; deploy Gate-Local separately when needed")
+        print("GATE_DEPLOYMENT=FROZEN")
     data["completedPhases"].append(phase)
     data["phaseBaseCommit"] = source
     data["checks"] = {}
@@ -581,7 +587,7 @@ def main() -> None:
             gate_state, gate_reason = gate_auto_status()
             print("GATE_AUTO_STATUS=" + gate_state)
             print("GATE_AUTO_REASON=" + gate_reason)
-            print("GATE_M2_CLEARANCE_SCOPE=formal-release-only")
+            print("GATE_M2_CLEARANCE_SCOPE=frozen" if GATE_FROZEN else "GATE_M2_CLEARANCE_SCOPE=formal-release-only")
         elif args.option == "gate-auto-enable":
             gate_auto_enable()
         elif args.option == "gate-auto-disable":

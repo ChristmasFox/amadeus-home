@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Fixtureable Gate-Local candidate authorization and execution guards.
 
-Gate-Local authorization is host-local and repo-wide: linked worktrees share a
-Git common directory. M2 clearance remains reserved for future formal release
-and does not gate local candidates.
+The Gate product is frozen. A legacy host approval cannot lift the freeze.
 """
 from __future__ import annotations
 
@@ -17,6 +15,8 @@ import subprocess
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+# Source policy only. Do not accept a host or environment override (docs/GATE_FREEZE.md).
+GATE_FROZEN = True
 APPROVAL_SCHEMA = "gate-local-auto-approval/v1"
 CLEARANCE_SCHEMA = "gate-local-m2-clearance/v1"
 GATE_PREFIXES = ("apps/pubg-saas/", "infra/pubg-saas/")

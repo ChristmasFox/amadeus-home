@@ -50,6 +50,25 @@ class DevctlContracts(unittest.TestCase):
         self.assertEqual(devctl.scope_kind(["apps/product-radar/src/main.ts"])[2],
                          "radar-only-requires-review")
 
+    def test_freeze_skips_gate_checks_but_keeps_mixed_and_repository_checks(self):
+        paths = ["apps/pubg-saas/src/gateway.ts", "apps/pubg-saas/tests/message-adapter.test.ts",
+                 "packages/identity/src/index.ts"]
+        with mock.patch.object(devctl, "scope_paths", return_value=paths), \
+                mock.patch.object(devctl, "fingerprint", return_value="fixture"), \
+                mock.patch.object(devctl, "execute") as execute:
+            devctl.check("task", {"baseCommit": "base"}, dry_run=True)
+            self.assertEqual([call.args[1] for call in execute.call_args_list],
+                             ["diff", "typecheck:@agent/identity"])
+            execute.reset_mock()
+            devctl.check("release", {"baseCommit": "base"}, dry_run=True)
+            self.assertEqual([call.args[1] for call in execute.call_args_list],
+                             ["lab-release", "secrets"])
+            paths.pop()  # Only the archived application remains.
+            execute.reset_mock()
+            devctl.check("release", {"baseCommit": "base"}, dry_run=True)
+            self.assertEqual([call.args[1] for call in execute.call_args_list],
+                             ["architecture", "secrets"])
+
     def test_affected_typechecks_are_not_entire_suite(self):
         commands = devctl.typechecks_for_task(["apps/pubg-saas/src/gateway.ts",
                                                "packages/identity/src/index.ts"])

@@ -1,14 +1,6 @@
 # Gate Memory Human Acceptance and Privacy
 
-This checklist is for a separately approved Gate-Local test using a dedicated
-test Bot and consenting test account. It is not a deployment or M2 clearance.
-Keep Gate M2 paused until the owner records the completed acceptance through
-the separate local procedure. Do not use Lab accounts, production users, or
-real personal facts in synthetic checks.
-
-Safe Gate-Local application candidates may deploy while M2 stays paused; they
-do not enable memory flags or require this human acceptance. The recorded M2
-clearance is reserved for a future formal Release.
+> [Gate frozen on 2026-12-14](GATE_FREEZE.md). This checklist is archived. Do not resume M2, run KOOK acceptance, or deploy candidates. Retain the privacy boundaries below.
 
 ## Preconditions
 

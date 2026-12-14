@@ -9,25 +9,11 @@ continues to apply the requested emotion. Cloud text has inline tags removed.
 The router API key and Fish voice ID are protected files outside the repository.
 Logs do not contain text, audio, credentials or the voice ID.
 
-## Gate-Local runtime
+## Gate-Local runtime (archived)
 
-`docker-compose.gate-local.yml` is the source definition for the Gate Router
-container `pubg-saas-9router`. Install that file as
-`/srv/pubg-saas-9router/docker-compose.yml` on `pubg-saas-m2-clean`; keep the
-existing protected `9router.env`, `data/`, and individual `secrets/` files in
-that directory. Its only network is the external
-`pubg-saas-public_egress_internal` network, with HTTP(S) proxy variables set to
-`egress-proxy:8080`. It publishes no host ports. The main API and the ASR/TTS
-bridge health endpoints are checked from inside the container.
+[Gate is frozen](../../../../docs/GATE_FREEZE.md). The historical `docker-compose.gate-local.yml` defines the separate `pubg-saas-9router` service. Keep its data and credentials isolated. Do not rebuild, update or deploy it alongside Lab. The source revision, private environment and network configuration remain independent.
 
-The untracked `/srv/pubg-saas-9router/.env` stores the full source revision as
-`NINE_ROUTER_SOURCE_SHA`; Compose forms the immutable image tag
-`local/9router-saas:git-<full-sha>`. Build with that same SHA passed as
-`--build-arg SOURCE_SHA`, and use Compose project name `9router` so the existing
-Gate hostname and state remain stable. The Dockerfile pins upstream 0.6.2 by
-digest, applies all eight local patches, and retains the ASR/TTS bridges and
-launcher. The application env file is
-`9router.env`; it stays separate from the non-secret Compose interpolation file.
+## Lab voice configuration
 
 S3 speech text may carry short square-bracket acting directions; the typed
 emotion is used as a default cue when no leading direction is supplied. The

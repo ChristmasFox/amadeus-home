@@ -59,13 +59,20 @@ class GateAutoAuthorizationCli(unittest.TestCase):
             env=environment, capture_output=True, text=True, check=False,
         )
 
-    def test_noninteractive_enable_writes_indefinite_default_scope(self):
+    def test_legacy_approval_is_ignored_but_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             env = self.config(pathlib.Path(directory))
-            result = self.run_devctl(env, "gate-auto-enable")
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("GATE_AUTO_ENABLED=true", result.stdout)
+            # Simulate a valid record written before the freeze, using an isolated home.
             policy_path = pathlib.Path(env["HOME"]) / ".config/amadeus/gate-local-auto-approval.json"
+            document = DEVCTL.gate_auto_enable_document(env, "lab-fixture")
+            DEVCTL.write_gate_private_state(policy_path, ROOT, document)
+            original = policy_path.read_bytes()
+            status = self.run_devctl(env, "status")
+            self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+            self.assertIn("GATE_AUTO_STATUS=frozen", status.stdout)
+            self.assertIn("GATE_AUTO_REASON=gate_frozen", status.stdout)
+            self.assertIn("GATE_M2_CLEARANCE_SCOPE=frozen", status.stdout)
+            self.assertEqual(policy_path.read_bytes(), original)
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
             self.assertEqual(
                 policy["riskCategories"],
@@ -79,17 +86,14 @@ class GateAutoAuthorizationCli(unittest.TestCase):
             self.assertEqual(policy_path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(policy_path.parent.stat().st_mode & 0o777, 0o700)
 
-    def test_gate_status_allows_paused_m2_without_clearance_record(self):
+    def test_freeze_prevents_enabling_or_clearing_even_with_valid_config(self):
         with tempfile.TemporaryDirectory() as directory:
             env = self.config(pathlib.Path(directory))
-            enabled = self.run_devctl(env, "gate-auto-enable")
-            self.assertEqual(enabled.returncode, 0, enabled.stdout + enabled.stderr)
-            status = self.run_devctl(env, "status")
-            self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
-            self.assertIn("GATE_AUTO_STATUS=enabled", status.stdout)
-            self.assertIn("GATE_AUTO_REASON=ready_for_candidate_preflight", status.stdout)
-            self.assertIn("GATE_M2_CLEARANCE_SCOPE=formal-release-only", status.stdout)
-            self.assertFalse((pathlib.Path(env["HOME"]) / ".config/amadeus/gate-local-m2-clearance.json").exists())
+            for action in ("gate-auto-enable", "gate-m2-clear"):
+                result = self.run_devctl(env, action)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Gate is frozen", result.stderr)
+            self.assertFalse((pathlib.Path(env["HOME"]) / ".config/amadeus").exists())
 
     def test_noninteractive_enable_without_external_configuration_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -98,7 +102,7 @@ class GateAutoAuthorizationCli(unittest.TestCase):
             env = {"HOME": str(home)}
             result = self.run_devctl(env, "gate-auto-enable")
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("GATE_LOCAL_INSTANCE_ID", result.stderr)
+            self.assertIn("Gate is frozen", result.stderr)
             self.assertFalse((home / ".config/amadeus/gate-local-auto-approval.json").exists())
 
     def test_m2_revoke_removes_only_clearance(self):

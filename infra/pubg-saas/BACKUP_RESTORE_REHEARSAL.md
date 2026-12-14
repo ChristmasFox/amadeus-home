@@ -1,5 +1,7 @@
 # PUBG SaaS PostgreSQL backup and restore rehearsal
 
+> [Gate frozen on 2026-12-14](../../docs/GATE_FREEZE.md). Archived operations only. Do not start a stack, run drills, change data or deploy from these instructions.
+
 This runbook covers only the public SaaS PostgreSQL `public` schema. The
 tooling does not read or archive private Kurisu SQLite/OpenClaw state, 9Router
 state, application secrets, or container volumes. It does not deploy, start a

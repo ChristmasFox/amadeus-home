@@ -1,9 +1,6 @@
 # Gate Memory Operations
 
-This runbook covers the Gate SaaS PostgreSQL data only. It does not operate on
-Lab/OpenClaw data or authorize Gate-Staging/Prod changes. Gate-Local candidate
-authorization is repo-wide and standing; formal-release and M2 clearance remain
-separate. A Gate-Local candidate does not clear or resume M2.
+> [Gate frozen on 2026-12-14](GATE_FREEZE.md). This runbook documents historical Gate PostgreSQL procedures. Do not perform maintenance, rebuild indexes or deploy candidates. Lab data is out of scope.
 
 ## Before a schema or image change
 
@@ -29,105 +26,9 @@ execution. The normal PG18 image does not provide pgvector. Installing the
 extension or replacing that database image remains outside this candidate
 path.
 
-## Gate-Local candidate autopilot
+## Gate-Local candidate autopilot retired
 
-Gate-Local has a protected host authorization shared by every linked worktree
-through the Git common directory. The owner-only record lives outside Git at:
-
-- `~/.config/amadeus/gate-local-auto-approval.json`
-- `~/.config/amadeus/gate-local-m2-clearance.json`
-
-`gate-local-auto-approval.json` is an owner-only `0600` file in an owner-only
-`0700` directory. It binds this repository to one Gate-Local instance, one Bot
-account, one OrbStack machine, external backup/encryption files, and the private
-Gate notification hook. Arthur granted standing authorization: there is no
-per-worktree opt-in or interactive confirmation, and the record has no expiry.
-`gate-auto-disable` revokes it. The separate M2 clearance file is reserved for
-formal release and remains untouched by candidate deployments. The record's
-host configuration originated from these non-secret fields:
-
-| Variable | Value |
-| --- | --- |
-| `GATE_LOCAL_INSTANCE_ID` | Bounded Gate-Local instance identifier |
-| `GATE_LOCAL_BOT_ACCOUNT_ID` | The single authorized KOOK Bot account ID |
-| `GATE_LOCAL_ORBSTACK_MACHINE` | The dedicated Gate-Local OrbStack machine |
-| `GATE_LOCAL_BACKUP_ROOT` | Existing external directory, owner-only mode `0700` |
-| `GATE_LOCAL_AGE_RECIPIENTS_FILE` | External age recipients file |
-| `GATE_LOCAL_AGE_IDENTITY_FILE` | External age identity file, mode `0600` |
-| `GATE_LOCAL_NOTIFICATION_HOOK` | Executable external Gate-private test notification hook |
-
-Linked worktrees match with `git rev-parse --git-common-dir`; unrelated
-repositories, wrong targets, malformed records, and unsafe external paths still
-fail closed. The Gate authorization does not enable memory features or clear
-the M2 pause.
-
-M2 is a separate human-acceptance gate. Safe Gate-Local candidates do not
-require M2 clearance and leave the M2 pause unchanged. M2 clearance is reserved
-for a future formal release. After the operator completes M2 acceptance, the
-operator can record an indefinite local clearance with a separate interactive
-command and evidence reference:
-
-```sh
-pnpm devctl configure gate-m2-clear
-```
-
-This command records an operator decision; it does not change a running
-Gateway, Worker, Bot token, database, or M2 service. The clearance has no
-expiry; `gate-m2-revoke` removes only that clearance, while
-`gate-auto-disable` removes both Gate authorization records.
-
-For a Gate-only phase, `pnpm devctl goal finish-phase P<N>` uses the protected
-candidate route after validation. It requires a clean committed tree, checks
-the target machine and Bot ID, discovers Compose from the active Gateway
-labels, enforces one Gateway and Worker, builds a SHA-tagged immutable local
-image, and verifies the transferred image config and rootfs layers.
-
-Every candidate first saves the prior Compose, application environment, and
-Gateway environment in a mode-`0700` external checkpoint, then creates and
-authenticates a full encrypted PostgreSQL dump. The checkpoint records the
-encrypted size, SHA-256, and `pg_restore --list` entry count; no plaintext dump
-is retained. Migration deltas are compared with the active image's source SHA.
-Destructive database SQL emits a prominent warning after backup and proceeds
-automatically. A failed migration or post-switch health/smoke check stops
-Gateway and Worker, restores the full database checkpoint and previous
-Compose/environment files, then restarts the previous application image.
-
-The canary path prefers exactly one tenant marked test/fixture/canary for the
-Gate Bot. If no marker exists, it may use the sole tenant bound to the verified
-Gate-Local Bot; multiple unmarked tenants remain ambiguous and stop deployment
-before backup or migration. The ID is written only to the protected Gateway
-environment, and status output is redacted. The canary sets only
-`GATE_PUBG_INTELLIGENCE_ENABLED=1` and the exact one-tenant allowlist. Existing
-Gate tenant authorization and bounded PostgreSQL reads remain in force. Health
-checks cover PostgreSQL, egress, Gateway, and Worker, followed by local health
-probes. The private Gate notification hook receives a small status object.
-Notification failure is reported as `DEPLOYED_NOTIFICATION_FAILED`.
-
-M2 remains PAUSED; candidate deployment does not create or modify an M2
-clearance. `GATE_MEMORY_READ_ENABLED`, `GATE_MEMORY_WRITE_ENABLED`, and
-`GATE_MEMORY_AUTO_LEARN_ENABLED` remain independent capability flags. This path
-does not target Gate-Staging/Prod or Lab.
-
-To recover data from the encrypted full-database checkpoint, decrypt it and
-stream it to `pg_restore` targeting a newly named, empty recovery database.
-Verify the restored database there before any operator-approved connection
-change. Do not overwrite the active database or replace its PostgreSQL volume
-as a manual recovery action; the guarded candidate rollback restores its
-verified encrypted checkpoint before restarting the prior application image.
-
-To revoke a future formal-release M2 clearance without disabling Gate candidate
-authorization:
-
-```sh
-pnpm devctl configure gate-m2-revoke
-```
-
-To revoke Gate-Local candidate automation and any M2 clearance together, remove
-both local records:
-
-```sh
-pnpm devctl configure gate-auto-disable
-```
+The standing authorization was revoked by the [freeze](GATE_FREEZE.md). Preserve the existing environment and backups. A protected host file, an old canary receipt or a completed Lab release grants no deployment rights. Do not re-enable automation or clear M2.
 
 ## Automatic memory learning and Deep promotion
 

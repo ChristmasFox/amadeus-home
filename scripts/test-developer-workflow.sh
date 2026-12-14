@@ -20,17 +20,16 @@ assert_line "$pubg" 'CHANGE_SCOPE_WORKFLOW=PUBG_DOMAIN_PLUGIN'
 assert_line "$pubg" 'DOCKER_IMAGE_SET=openclaw'
 assert_line "$pubg" 'DOCKER_BUILD=forbidden'
 
-pubg_golden_fixture="$(scope apps/pubg-saas/src/infrastructure/postgres/pubg-repository.ts)"
-assert_line "$pubg_golden_fixture" 'DOCKER_IMAGE_SET=pubg-saas'
+gate="$(scope apps/pubg-saas/src/infrastructure/postgres/pubg-repository.ts infra/pubg-saas/Dockerfile)"
+assert_line "$gate" 'GATE_WORKFLOW=FROZEN'
+assert_line "$gate" 'CHANGE_SCOPE_LEVEL=FAST'
+assert_line "$gate" 'DOCKER_BUILD=forbidden'
+assert_line "$gate" 'DOCKER_IMAGE_SET=none'
 
-plugin="$(scope plugins/pubg/src/index.ts)"
-assert_line "$plugin" 'CHANGE_SCOPE_WORKFLOW=PUBG_DOMAIN_PLUGIN'
-
-pubg_saas="$(scope apps/pubg-saas/src/infrastructure/postgres/pubg-repository.ts)"
-assert_line "$pubg_saas" 'CHANGE_SCOPE_LEVEL=RUNTIME'
-assert_line "$pubg_saas" 'CHANGE_SCOPE_WORKFLOW=PUBG_SAAS'
-assert_line "$pubg_saas" 'DOCKER_BUILD=forbidden'
-assert_line "$pubg_saas" 'DOCKER_IMAGE_SET=pubg-saas'
+mixed="$(scope apps/pubg-saas/src/gateway.ts plugins/pubg/src/index.ts)"
+assert_line "$mixed" 'GATE_WORKFLOW=FROZEN'
+assert_line "$mixed" 'CHANGE_SCOPE_WORKFLOW=PUBG_DOMAIN_PLUGIN'
+assert_line "$mixed" 'DOCKER_IMAGE_SET=openclaw'
 
 identity="$(scope packages/identity/src/index.ts)"
 assert_line "$identity" 'CHANGE_SCOPE_LEVEL=RUNTIME'
