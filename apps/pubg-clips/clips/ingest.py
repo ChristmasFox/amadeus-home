@@ -58,12 +58,12 @@ def _emit(db: sqlite3.Connection, key: str, kind: str, **details: str | float) -
     return event if result.rowcount else None
 
 
-def _roots(state: Path, inbox: Path, library: Path, volume_id: str | None) -> tuple[Path, Path]:
+def roots(state: Path, inbox: Path, library: Path, volume_id: str | None) -> tuple[Path, Path]:
     paths = state, inbox, library
     if any(p.is_symlink() for p in paths):
         raise ValueError("bad_root")
-    roots = [p.resolve() for p in paths]
-    if any(p.is_relative_to(q) for i, p in enumerate(roots) for j, q in enumerate(roots) if i != j):
+    resolved = [p.resolve() for p in paths]
+    if any(p.is_relative_to(q) for i, p in enumerate(resolved) for j, q in enumerate(resolved) if i != j):
         raise ValueError("shared_private_root")
     drop, replies = inbox / "drop", inbox / "replies"
     if volume_id is None:
@@ -116,10 +116,10 @@ def _probe(path: Path, roles: dict) -> dict:
     return dict(duration=duration, tracks=tracks, audio_check=set(tracks) != wire.ROLES)
 
 
-def _index(db: sqlite3.Connection, key: str, item: dict) -> dict | None:
+def _index(db: sqlite3.Connection, key: str, item: dict) -> None:
     db.execute("INSERT INTO library VALUES (?,?)", (key, json.dumps(item)))
     db.execute("DELETE FROM incoming WHERE id=?", (key,))
-    return _emit(db, key, "upload_ok", duration=item["duration"])
+    _emit(db, key, "upload_ok", duration=item["duration"])
 
 
 def _recover(library: Path, key: str) -> dict:
@@ -196,13 +196,12 @@ def _progress(drop: Path, replies: Path, key: str, plan: dict) -> None:
         wire.publish(path, verified, shared=True)
 
 
-def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, library: Path) -> dict | None:
+def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, library: Path) -> None:
     row = db.execute("SELECT item FROM library WHERE id=?", (key,)).fetchone()
     pending_path = drop / f"{key}.pending.json"
     plan_path = drop / f"{key}.plan.json"
     ready = drop / f"{key}.ready.json"
     answer = replies / f"{key}.receipt.json"
-    event = None
     if row:
         item = json.loads(row[0])
         source = library / key / "original.mkv"
@@ -210,41 +209,46 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
             raise ValueError("bad_original")
     elif (library / key).exists():
         item = _recover(library, key)
-        event = _index(db, key, item)
+        _index(db, key, item)
     else:
         if not pending_path.exists():
             raise ValueError("no_intent")
         request = wire.read_json(pending_path)
         who = wire.identity(key, request)
         nonce = request["nonce"]
+        issue = request.pop("issue", None)
+        if issue not in (None, "obs_failed", "upload_interrupted"):
+            raise ValueError("bad_issue")
         if request.keys() != who.keys() | {"nonce", "cancelled"} or type(request["cancelled"]) is not bool:
             raise ValueError("bad_fields")
         if not isinstance(nonce, str) or not wire.NONCE.fullmatch(nonce):
             raise ValueError("bad_nonce")
-        if request.get("cancelled") is True and not ready.exists():
+        if issue:
+            _emit(db, key, "upload_failed", reason=issue)
+        if request["cancelled"] and not ready.exists():
             with db:
                 db.execute("DELETE FROM incoming WHERE id=?", (key,))
-            return None
+            return
         with db:
             db.execute("INSERT OR IGNORE INTO incoming VALUES (?,?)", (key, json.dumps(who)))
         ack = replies / f"{key}.ack.json"
         if not ack.exists() or wire.read_json(ack).get("nonce") != nonce:
             wire.publish(ack, {"nonce": nonce, "received": wire.utc()}, shared=True)
         if not plan_path.exists():
-            return None
+            return
         plan = wire.plan(key, wire.read_json(plan_path))
         if wire.identity(key, plan) != who:
             raise ValueError("bad_plan")
         if not ready.exists():
             _progress(drop, replies, key, plan)
-            return None
+            return
         clock = wire.timing(key, plan, wire.read_json(ready))
         try:
             item = _store(library, drop, key, plan, clock)
         except (OSError, ValueError):
             _progress(drop, replies, key, plan)
             raise
-        event = _index(db, key, item)
+        _index(db, key, item)
     if plan_path.exists():
         attempt = wire.plan(key, wire.read_json(plan_path))
         if (attempt["sha256"], attempt["bytes"]) != (item["sha256"], item["bytes"]):
@@ -258,22 +262,22 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
         if row and _recover(library, key) != item:
             raise ValueError("receipt_conflict")
         wire.publish(answer, expected, shared=True)
-    return event
 
 
 def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = None) -> list[dict]:
-    drop, replies = _roots(state, inbox, library, volume_id)
-    result = []
+    drop, replies = roots(state, inbox, library, volume_id)
     with closing(_database(state)) as db, (state / "ingest.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        keys = {p.name for p in library.iterdir() if wire.KEY.fullmatch(p.name)}
-        for path in drop.iterdir():
-            key, _, name = path.name.partition(".")
-            if wire.KEY.fullmatch(key) and name in {"pending.json", "plan.json", "ready.json"}:
-                keys.add(key)
+        last, = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM events").fetchone()
+        keys = {name for name in os.listdir(library) if wire.KEY.fullmatch(name)}
+        for name in os.listdir(drop):
+            if name.endswith(".json"):
+                key, _, suffix = name.partition(".")
+                if suffix in {"pending.json", "plan.json", "ready.json"} and wire.KEY.fullmatch(key):
+                    keys.add(key)
         for key in sorted(keys):
             try:
-                event = _process(db, key, drop, replies, library)
+                _process(db, key, drop, replies, library)
             except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError) as error:
                 db.rollback()
                 reason = "upload_invalid"
@@ -285,6 +289,5 @@ def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = 
                 failure = replies / f"{key}.error.json"
                 if event or not failure.exists():
                     wire.publish(failure, dict(reason=reason), shared=True)
-            if event:
-                result.append(event)
-    return result
+        rows = db.execute("SELECT item FROM events WHERE rowid>? ORDER BY rowid", (last,))
+        return [json.loads(row[0]) for row in rows]

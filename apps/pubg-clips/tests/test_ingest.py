@@ -206,7 +206,7 @@ class IngestTests(unittest.TestCase):
             ingest.receive(root / "state", root / "inbox", root / "library", volume_id="wrong")
         self.assertFalse(root.exists())
         with self.assertRaises(ValueError):
-            ingest.receive(self.state, self.inbox, self.inbox / "library")
+            ingest.roots(self.state, self.inbox, self.inbox / "library", None)
         self.assertFalse((self.inbox / "library").exists())
 
     def test_existing_wrong_mount_uuid_never_creates_state(self):
@@ -320,3 +320,51 @@ class IngestTests(unittest.TestCase):
             actual, = ingest.catalog(self.state, self.library)
             self.assertTrue(actual["timing_trusted"])
             self.assertLessEqual(actual["clock_uncertainty_ms"], 1000)
+
+    def test_route_failure_prevents_first_smb_write_then_reports_once(self):
+        shutil.copy(self.fixture, self.source)
+        self.queue.scan()
+        self.queue.scan()
+
+        def offline():
+            raise subprocess.CalledProcessError(1, "route")
+
+        self.sender = Sender(self.queue, self.drop, self.replies, check_route=offline)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.send()
+        self.assertFalse(list(self.drop.iterdir()))
+        self.queue.close()
+        self.connect()
+        self.send()
+        failure, = self.receive()
+        self.assertEqual(failure["reason"], "upload_interrupted")
+        self.assertEqual(self.receive(), [])
+        self.send()
+        success, = self.receive()
+        self.assertEqual(success["kind"], "upload_ok")
+        self.assertEqual(ingest.events(self.state), [failure, success])
+
+    def test_route_rechecked_during_transfer(self):
+        now = [0.]
+        calls = []
+
+        def route():
+            calls.append(now[0])
+            if now[0] > 0:
+                raise subprocess.CalledProcessError(1, "route")
+
+        with patch("time.monotonic", side_effect=lambda: now[0]), patch.object(wire, "BLOCK", 64 << 10):
+            self.sender = Sender(self.queue, self.drop, self.replies, check_route=route)
+            self.save()
+            real = wire.publish
+
+            def upload(path, data, **kwargs):
+                real(path, data, **kwargs)
+                if path == self.part:
+                    now[0] += 16
+
+            with patch.object(wire, "publish", upload), self.assertRaises(subprocess.CalledProcessError):
+                self.send()
+            self.assertEqual(calls, [0, 16])
+            self.assertFalse(self.ready.exists())
+            self.assertNotEqual(self.queue.status(), "safe")

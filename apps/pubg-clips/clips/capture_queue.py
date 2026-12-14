@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import threading
 import time
 import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import BinaryIO, Iterator
@@ -74,6 +76,7 @@ class Queue:
         self.db.execute("""CREATE TABLE IF NOT EXISTS saves (
             key TEXT PRIMARY KEY, requested TEXT, tick REAL NOT NULL, status TEXT NOT NULL,
             path TEXT, signature TEXT, receipt TEXT, plan TEXT)""")
+        self.db.execute("CREATE TABLE IF NOT EXISTS interrupted (key TEXT PRIMARY KEY)")
         with self.db:
             if self.db.execute("SELECT 1 FROM saves WHERE key NOT GLOB ?", (device + "_*",)).fetchone():
                 raise ValueError("changed_device")
@@ -95,7 +98,13 @@ class Queue:
     def outstanding(self) -> list[dict]:
         with self.lock:
             return [dict(row) for row in self.db.execute(
-                "SELECT * FROM saves WHERE status NOT IN ('accepted','cancelled') ORDER BY rowid")]
+                "SELECT *, key IN interrupted AS interrupted FROM saves "
+                "WHERE status NOT IN ('accepted','cancelled') ORDER BY rowid")]
+
+    def interrupted(self) -> None:
+        with self.lock, self.db:
+            self.db.execute("""INSERT OR IGNORE INTO interrupted
+                SELECT key FROM saves WHERE status IN ('upload','saving')""")
 
     def status(self) -> str:
         with self.lock:
@@ -189,6 +198,7 @@ class Queue:
     def finish(self, key: str, answer: dict | None) -> None:
         with self.lock, self.db:
             self.scanned = False
+            self.db.execute("DELETE FROM interrupted WHERE key=?", (key,))
             if answer is None:
                 self.db.execute("UPDATE saves SET status='cancelled' WHERE key=? AND status='cancel'", (key,))
             else:
@@ -196,31 +206,69 @@ class Queue:
                                 (json.dumps(answer), key))
 
 
-class Sender:
-    def __init__(self, queue: Queue, drop: Path, replies: Path):
-        self.queue, self.drop, self.replies = queue, drop, replies
-        self.sent: dict[str, tuple[str, str, float]] = {}
-        self.clocks: dict[str, dict] = {}
+def _identity(row: dict) -> dict:
+    device, cid = row["key"].split("_")
+    return dict(device_id=device, capture_id=cid, requested_at=row["requested"])
 
-    def _clock(self, key: str, who: dict, cancelled: bool) -> dict:
-        if key not in self.sent or cancelled:
-            nonce, now, tick = uuid.uuid4().hex, wire.utc(), time.monotonic()
-            wire.publish(self.drop / f"{key}.pending.json", dict(who, nonce=nonce, cancelled=cancelled))
-            self.sent[key] = nonce, now, tick
-        if key in self.clocks:
-            return self.clocks[key]
-        nonce, now, tick = self.sent[key]
-        ack = self.replies / f"{key}.ack.json"
-        if ack.exists():
-            answer = wire.read_json(ack)
-            if answer.get("nonce") == nonce:
-                elapsed = time.monotonic() - tick
-                middle = wire.timestamp(now) + timedelta(seconds=elapsed / 2)
-                delta = wire.timestamp(answer["received"]) - middle
-                self.clocks[key] = dict(clock_offset_ms=round(delta.total_seconds() * 1000),
-                                        clock_uncertainty_ms=round(elapsed * 500))
-                return self.clocks[key]
-        return {}
+
+@dataclass
+class Handshake:
+    nonce: str
+    sent_at: str
+    tick: float
+    issue: str | None
+    retried: bool
+    clock: dict | None = None
+
+
+class Sender:
+    def __init__(self, queue: Queue, drop: Path, replies: Path, *, check_route: Callable[[], None] | None = None):
+        self.queue, self.drop, self.replies = queue, drop, replies
+        self.check_route = check_route
+        self.sent: dict[str, Handshake] = {}
+        self.next_poll = self.next_route = 0.0
+
+    def _clock(self, row: dict) -> dict:
+        key = row["key"]
+        cancelled = row["status"] == "cancel"
+        if cancelled or row["status"] == "review":
+            issue = "obs_failed" if row["path"] is None else "upload_interrupted"
+        else:
+            issue = "upload_interrupted" if row["interrupted"] else None
+        handshake = self.sent.get(key)
+        retry = bool(handshake and not handshake.clock and not handshake.retried
+                     and time.monotonic() - handshake.tick > 2)
+        if not handshake or handshake.issue != issue or cancelled or retry:
+            handshake = Handshake(uuid.uuid4().hex, wire.utc(), time.monotonic(), issue, retry)
+            request = dict(_identity(row), nonce=handshake.nonce, cancelled=cancelled)
+            if issue:
+                request["issue"] = issue
+            wire.publish(self.drop / f"{key}.pending.json", request)
+            self.sent[key] = handshake
+        if not handshake.clock and not cancelled:
+            ack = self.replies / f"{key}.ack.json"
+            if ack.exists():
+                answer = wire.read_json(ack)
+                if answer.get("nonce") == handshake.nonce:
+                    elapsed = time.monotonic() - handshake.tick
+                    middle = wire.timestamp(handshake.sent_at) + timedelta(seconds=elapsed / 2)
+                    delta = wire.timestamp(answer["received"]) - middle
+                    handshake.clock = {
+                        "clock_offset_ms": round(delta.total_seconds() * 1000),
+                        "clock_uncertainty_ms": round(elapsed * 500),
+                    }
+        return handshake.clock or {}
+
+    def _poll(self) -> None:
+        now = time.monotonic()
+        if self.check_route and now >= self.next_route:
+            self.check_route()
+            self.next_route = time.monotonic() + 15
+        if now >= self.next_poll:
+            for item in self.queue.outstanding():
+                if item["status"] != "cancel":
+                    self._clock(item)
+            self.next_poll = time.monotonic() + 0.3
 
     def _plan(self, row: dict, who: dict, file: BinaryIO) -> dict:
         if row["plan"]:
@@ -230,6 +278,7 @@ class Sender:
             raise ValueError("bad_size")
         blocks, digest = [], hashlib.sha256()
         while data := file.read(wire.BLOCK):
+            self._poll()
             blocks.append(wire.block_digest(data))
             digest.update(data)
         item = dict(who, blocks=blocks, bytes=size, sha256=digest.hexdigest(), tracks=self.queue.tracks)
@@ -237,14 +286,21 @@ class Sender:
         return item
 
     def send(self, row: dict) -> str:
+        try:
+            self._poll()
+            return self._send(row)
+        except (OSError, subprocess.SubprocessError):
+            self.next_route = 0.0
+            self.queue.interrupted()
+            raise
+
+    def _send(self, row: dict) -> str:
         key, status = row["key"], row["status"]
-        device, cid = key.split("_")
-        who = dict(device_id=device, capture_id=cid, requested_at=row["requested"])
-        clock = self._clock(key, who, status == "cancel")
+        who = _identity(row)
+        clock = self._clock(row)
         if status == "cancel":
             self.queue.finish(key, None)
             self.sent.pop(key, None)
-            self.clocks.pop(key, None)
             return "cancelled"
         if status != "upload":
             return status
@@ -256,7 +312,6 @@ class Sender:
                 raise ValueError("receipt_mismatch")
             self.queue.finish(key, reply)
             self.sent.pop(key, None)
-            self.clocks.pop(key, None)
             return "accepted"
         commit = self.drop / f"{key}.ready.json"
         failure = self.replies / f"{key}.error.json"
@@ -272,8 +327,7 @@ class Sender:
             progress = self.replies / f"{key}.progress.json"
             verified = wire.read_json(progress) if progress.exists() else {}
             for i, digest in enumerate(plan["blocks"]):
-                if not clock:
-                    clock = self._clock(key, who, False)
+                self._poll()
                 path = self.drop / f"{key}.{i}.part"
                 if verified.get(str(i), [None])[0] == digest and path.exists():
                     continue
@@ -282,9 +336,10 @@ class Sender:
                 if wire.block_digest(data) != digest:
                     raise ValueError("replay_changed")
                 wire.publish(path, data)
+        self._poll()
         if not clock:
-            clock = self._clock(key, who, False)
-        if not clock and time.monotonic() - self.sent[key][2] < 5:
+            clock = self._clock(row)
+        if not clock and time.monotonic() - self.sent[key].tick < 5:
             return "upload"
         if not clock:
             clock = dict(clock_offset_ms=None, clock_uncertainty_ms=None)

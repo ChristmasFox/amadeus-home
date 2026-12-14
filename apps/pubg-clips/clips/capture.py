@@ -13,7 +13,6 @@ import re
 import sqlite3
 import subprocess
 import threading
-import time
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
@@ -113,7 +112,8 @@ def tray(state: Path, config: dict) -> None:
     password = win32crypt.CryptUnprotectData(base64.b64decode(config["obs"]), None, None, None, 0)[1].decode()
     queue = Queue(state, folder, "gaming", config["tracks"])
     host = config["host"]
-    sender = Sender(queue, Path(share(host, config["drop"])), Path(share(host, config["replies"])))
+    sender = Sender(queue, Path(share(host, config["drop"])), Path(share(host, config["replies"])),
+                    check_route=lambda: check_route(host))
     finished = threading.Event()
     wake = threading.Event()
     display_lock = threading.Lock()
@@ -181,20 +181,15 @@ def tray(state: Path, config: dict) -> None:
 
     def upload() -> None:
         nonlocal transfer
-        route_checked = -15.0
         while not finished.is_set():
             wake.clear()
             rows = queue.outstanding()
             results = []
             for row in rows:
                 try:
-                    if time.monotonic() - route_checked > 15:
-                        check_route(config["host"])
-                        route_checked = time.monotonic()
                     results.append(sender.send(row))
                 except (OSError, subprocess.SubprocessError):
                     results.append("offline")
-                    route_checked = -15.0
                     break
                 except (ValueError, KeyError, TypeError, IndexError):
                     results.append("rejected")
