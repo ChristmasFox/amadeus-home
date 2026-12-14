@@ -20,12 +20,25 @@ Windows 端只适用于一台游戏电脑和一个 Windows 账户。按 F10 后�
 
 ## 设置 Windows
 
-1. 在本机固定磁盘上建一个空的专用目录。让 OBS 的回放缓冲区写入这里。选 MKV，关闭覆盖同名文件和自动分目录。建议 1080p60、120 秒。启用回放缓冲区并启动它。
+1. 在本机固定磁盘上建一个空的专用目录。让 OBS 的回放缓冲区写入这里。选 MKV，关闭覆盖同名文件和自动分目录。建议 1080p60、60 秒。想给开场多留一段时可延长到 120 秒。启用回放缓冲区并启动它。
 2. 设置录制音轨，依次为混音、游戏、队友和麦克风。若实际顺序不同，完成安装后编辑 `%LOCALAPPDATA%\AmadeusClips\settings.json` 的 `tracks`。填文件中的音频流序号，从 0 开始。没有的角色删掉。重新运行设置程序会恢复默认顺序。
 3. 在 OBS 的工具菜单开启 WebSocket v5 身份验证，限制为本机访问。取消 OBS 和其他程序里的 F10 绑定。助手用 [RegisterHotKey](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerhotkey) 接管 F10，并在本机请求 [SaveReplayBuffer](https://raw.githubusercontent.com/obsproject/obs-websocket/master/docs/generated/protocol.md)。
 4. 用 Windows 资源管理器登录两个共享，凭据留在 Windows。记录 M204 家庭网卡的固定内网 IPv4 地址。助手只接受同一物理局域网的私网地址。传输前用 [Find-NetRoute](https://learn.microsoft.com/powershell/module/nettcpip/find-netroute) 检查直连路由和物理网卡，活动期间定期复查。路由异常就等候重试。系统防火墙仍需限制 SMB 的出站网卡，防止传输中网络切换。
 5. 在 Windows 安装带 `py` 启动器和 Tk 的 Python 3.11 以上。把整个 `apps/pubg-clips` 目录放在本机可写目录，保留 `windows` 与 `clips` 的相对位置。双击 `windows\setup.cmd`。它在本目录创建虚拟环境、安装 `windows\requirements.txt` 中的依赖并提示输入配置。只填写共享名。OBS 密码由 Windows DPAPI 保护，配置与队列放在 `%LOCALAPPDATA%\AmadeusClips`。不要分享这个目录。
-6. 双击 `windows\start.cmd`，确认系统托盘中有助手图标。需要登录自启时，可以将该文件的快捷方式放进 `shell:startup`。助手不会自动注册自启。要停用时，从托盘退出并移走你创建的快捷方式。
+6. 双击 `windows\check.cmd`。程序用 [GetReplayBufferStatus](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md#getreplaybufferstatus) 读取缓冲区状态，检查本机路由、SMB 端口与两个目录的可读性。检查不触发保存，不修改任何共享、路由或防火墙。
+7. 双击 `windows\start.cmd`，确认系统托盘中有助手图标。需要登录自启时，可以将该文件的快捷方式放进 `shell:startup`。助手不会自动注册自启。要停用时，从托盘退出并移走你创建的快捷方式。
+
+## M204 在 Windows 网络里消失时
+
+先用 `windows\check.cmd` 检查固定家庭地址。这个检查不依赖“网络”列表或主机名，不能单凭列表为空就认定是 Tailscale。
+
+| 结果 | 优先排查 |
+| --- | --- |
+| 网卡直连失败 | 检查 M204 地址是否变化、两机是否在同一家庭子网、是否受访客网络隔离，以及 Tailscale 或其他虚拟网卡是否接管了该目的地址。程序不会回退到远程路径 |
+| 端口不可达 | 确认 M204 在线且已开启 SMB 文件共享，检查家庭网卡之间的访问策略。保留系统防火墙 |
+| 端口正常，只有共享打不开 | 从 Windows 资源管理器使用与助手相同的地址和共享名重新验证账户与目录权限 |
+| 固定地址通过，名字或“网络”列表失败 | 先排查名称解析和设备发现。助手可继续使用固定家庭地址 |
+| 两个目录均能列出 | 还要验证投递区可写、回执区只读和 M204 验收进程。自检通过不代表录像已到达 |
 
 ## 试存和恢复
 

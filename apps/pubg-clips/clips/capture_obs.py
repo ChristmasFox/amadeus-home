@@ -9,7 +9,7 @@ import json
 import socket
 import time
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Protocol
 
@@ -23,7 +23,7 @@ def _hash(value: str) -> str:
     return base64.b64encode(hashlib.sha256(value.encode()).digest()).decode()
 
 
-def save_replay(ws: Socket, password: str) -> Path:
+def _authenticate(ws: Socket, password: str) -> None:
     hello = json.loads(ws.recv())
     if hello["op"] != 0:
         raise ValueError("no_hello")
@@ -34,6 +34,25 @@ def save_replay(ws: Socket, password: str) -> Path:
     }}))
     if json.loads(ws.recv())["op"] != 2:
         raise ValueError("obs_auth_failed")
+
+
+def active(ws: Socket, password: str) -> bool:
+    _authenticate(ws, password)
+    request_id = uuid.uuid4().hex
+    ws.send(json.dumps({"op": 6, "d": {"requestType": "GetReplayBufferStatus", "requestId": request_id}}))
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        message = json.loads(ws.recv())
+        data = message["d"]
+        if message["op"] == 7 and data["requestId"] == request_id:
+            if data["requestStatus"]["result"] is not True:
+                raise ValueError("obs_status_failed")
+            return data["responseData"]["outputActive"] is True
+    raise TimeoutError("no_obs_status")
+
+
+def save_replay(ws: Socket, password: str) -> Path:
+    _authenticate(ws, password)
     request_id = uuid.uuid4().hex
     ws.send(json.dumps({"op": 6, "d": {"requestType": "SaveReplayBuffer", "requestId": request_id}}))
     deadline = time.monotonic() + 20
@@ -54,7 +73,8 @@ def save_replay(ws: Socket, password: str) -> Path:
     raise TimeoutError("no_saved_event")
 
 
-def request(port: int, password: str) -> Path:
+@contextmanager
+def _connect(port: int):
     import websocket
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as local:
@@ -62,4 +82,19 @@ def request(port: int, password: str) -> Path:
         local.connect((str(ipaddress.IPv4Address(socket.INADDR_LOOPBACK)), port))
         with closing(websocket.create_connection(f"ws://localhost:{port}", socket=local,
                                                   redirect_limit=0, timeout=20)) as ws:
-            return save_replay(ws, password)
+            yield ws
+
+
+def running(port: int, password: str) -> bool:
+    import websocket
+
+    try:
+        with _connect(port) as ws:
+            return active(ws, password)
+    except websocket.WebSocketException as error:
+        raise OSError("obs_unreachable") from error
+
+
+def request(port: int, password: str) -> Path:
+    with _connect(port) as ws:
+        return save_replay(ws, password)

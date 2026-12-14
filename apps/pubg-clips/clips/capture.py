@@ -10,6 +10,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import sqlite3
 import subprocess
 import threading
@@ -93,13 +94,44 @@ def setup(state: Path) -> None:
     print("已保存。核对 OBS 音轨顺序后运行 windows\\start.cmd。")
 
 
-def tray(state: Path, config: dict) -> None:
+def diagnose(config: dict, password: str) -> bool:
+    try:
+        ready = capture_obs.running(config["port"], password)
+        print("OBS 回放缓冲区已启动。" if ready else "OBS 回放缓冲区未启动，请先在 OBS 中启动。")
+    except (OSError, ValueError, KeyError, TypeError):
+        print("OBS 无响应或验证失败，请检查本机 WebSocket、端口和密码。")
+        ready = False
+    host = config["host"]
+    try:
+        check_route(host)
+    except (OSError, subprocess.SubprocessError):
+        print("未确认家庭网卡直连，停止检查共享。请核对内网地址、路由和 Tailscale。")
+        return False
+    print("系统选择了直连的家庭网卡。")
+    try:
+        with socket.create_connection((host, 445), timeout=4):
+            print("M204 的 SMB 端口可达。")
+    except OSError:
+        print("无法连接 SMB 端口 445。请确认 M204 在线、文件共享已开启且局域网允许访问。")
+        return False
+    for role, label in (("drop", "投递"), ("replies", "回执")):
+        try:
+            with os.scandir(share(host, config[role])) as entries:
+                next(entries, None)
+            print(label + "目录可列出。")
+        except OSError:
+            print(label + "目录打不开。请核对共享名、Windows 登录凭据与目录权限。")
+            ready = False
+    print("本次只读检查不验证写入权限。请用非私人画面试存，收到入库回执后再关机。")
+    return ready
+
+
+def tray(state: Path, config: dict, password: str) -> None:
     from ctypes import wintypes
 
     import pystray
     import websocket
     import win32api
-    import win32crypt
     import win32event
     from PIL import Image, ImageDraw
 
@@ -111,7 +143,6 @@ def tray(state: Path, config: dict) -> None:
         raise ValueError("回放目录不可用")
     if ctypes.windll.kernel32.GetDriveTypeW(folder.anchor) != 3:
         raise ValueError("需要本机固定磁盘")
-    password = win32crypt.CryptUnprotectData(base64.b64decode(config["obs"]), None, None, None, 0)[1].decode()
     queue = Queue(state, folder, "gaming", config["tracks"])
     host = config["host"]
     sender = Sender(queue, Path(share(host, config["drop"])), Path(share(host, config["replies"])),
@@ -229,7 +260,9 @@ def tray(state: Path, config: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Amadeus OBS 回放助手")
-    parser.add_argument("--setup", action="store_true", help="配置回放目录及共享")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="只读检查 OBS、直连网卡和两个共享")
+    mode.add_argument("--setup", action="store_true", help="配置回放目录及共享")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("托盘仅在 Windows 上运行")
@@ -240,7 +273,12 @@ def main() -> None:
     try:
         config = json.loads((state / "settings.json").read_text("utf-8"))
         validate(config)
-        tray(state, config)
+        import win32crypt
+
+        password = win32crypt.CryptUnprotectData(base64.b64decode(config["obs"]), None, None, None, 0)[1].decode()
+        if args.check:
+            raise SystemExit(0 if diagnose(config, password) else 1)
+        tray(state, config, password)
     except (OSError, ValueError, KeyError, ImportError, sqlite3.Error):
         ctypes.windll.user32.MessageBoxW(None, "启动失败。检查依赖、回放目录及配置，确认未重复运行。", "Amadeus", 16)
         raise
