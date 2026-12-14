@@ -14,7 +14,7 @@ EDIT = {
     "revision": "e" * 64, "frames": 60, "fps": 60, "version": 1, "bpm": 144, "beat_offset": 0,
     "template": "single", "shots": [
         {"sha256": "a" * 64, "at_frame": 0, "in_frame": 30, "out_frame": 90,
-         "role": "hook", "accent_frame": None, "evidence": ["event"]},
+         "role": "hook", "accent_frame": None, "evidence": ["event"], "event_frames": [45]},
     ], "rejected": [],
 }
 MIX = {"music": "local-1", "gain_db": -7}
@@ -276,3 +276,25 @@ jobs.publish(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], json.loads(sys.a
         self.assertEqual(self.active()["id"], original["id"])
         self.assertEqual(self.submit()["status"], "published")
         self.assertEqual(Path(self.active()["path"]).read_bytes(), CLIP)
+
+    def test_foreground_watch_retries_with_backoff_and_deduplicates_alerts(self):
+        def failing_render(_):
+            raise ValueError("render_failed")
+
+        with patch.object(jobs, "time", return_value=1000):
+            self.assertEqual(self.submit(render=failing_render, automatic=True)["status"], "failed")
+            self.assertEqual(self.submit(automatic=True)["status"], "cooldown")
+        with patch.object(jobs, "time", return_value=1601):
+            self.assertEqual(self.submit(render=failing_render, automatic=True)["status"], "failed")
+        with patch.object(jobs, "time", return_value=2202):
+            self.assertEqual(self.submit(automatic=True)["status"], "cooldown")
+        self.assertEqual(len({event["key"] for event in self.events}), 2)
+        self.assertEqual(self.submit()["status"], "published")
+        self.assertEqual(self.submit(automatic=True)["status"], "reused")
+
+    def test_selected_event_correction_cannot_reuse_stale_narration_evidence(self):
+        before = self.submit()
+        corrected = dict(EDIT, shots=[dict(EDIT["shots"][0], evidence=["correction"])])
+        after = self.submit(edit=corrected)
+        self.assertNotEqual(before["id"], after["id"])
+        self.assertEqual(self.active()["edit"]["shots"][0]["evidence"], ["correction"])

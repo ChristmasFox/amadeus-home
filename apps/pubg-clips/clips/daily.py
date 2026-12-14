@@ -95,7 +95,7 @@ def preview(home: Home, date: str, *, now: datetime | None = None, manual=False)
     return {"status": "preview", "pending": len(pending), "edit": edit, "events": events}
 
 
-def reconcile(home: Home, date: str, *, now: datetime | None = None) -> dict:
+def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=False) -> dict:
     if not home.player_id:
         raise ValueError("player_required")
     local = day.now_utc(now).astimezone(day.SHANGHAI)
@@ -140,7 +140,7 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None) -> dict:
             return bool(latest and latest["revision"] == revision and latest["status"] == "ready"
                         and not _marker(home, date, "lock").get("pinned") and inputs == _inputs(home, report))
 
-        result = editions.original(home, date, edit, materials, report=report, current=current)
+        result = editions.original(home, date, edit, materials, report=report, current=current, automatic=automatic)
         return {**summary, **result}
     except (ValueError, OSError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError):
         _notice(home, date, "edit_failed", revision + "/prepare", reason="render_failed")

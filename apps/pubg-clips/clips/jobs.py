@@ -14,6 +14,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from time import time
 
 from . import notify
 
@@ -35,9 +36,10 @@ class Edition:
     parent: str | None
     edit: dict
     mix: dict
+    automatic: bool = False
 
     def identity(self) -> str:
-        fields = ("sha256", "in_frame", "out_frame", "role", "accent_frame")
+        fields = ("sha256", "in_frame", "out_frame", "role", "accent_frame", "evidence", "event_frames")
         shots = [[s[field] for field in fields] for s in self.edit["shots"]]
         key = [self.day, self.kind, self.parent, shots, self.edit["fps"], self.mix]
         return hashlib.sha256(_encode(key).encode()).hexdigest()
@@ -161,6 +163,7 @@ def _database(state: Path) -> sqlite3.Connection:
             day TEXT, kind TEXT, id TEXT NOT NULL, PRIMARY KEY(day, kind));
         CREATE TABLE IF NOT EXISTS attempts (
             id TEXT PRIMARY KEY, attempt INTEGER NOT NULL, stage TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS retry (id TEXT PRIMARY KEY, retry_at REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS notices (event TEXT NOT NULL);
     """)
     return db
@@ -186,7 +189,13 @@ def _stage(db: sqlite3.Connection, job: Edition, stage: str, **facts) -> None:
     db.execute("INSERT OR REPLACE INTO attempts VALUES (?,?,?)", (key, attempt, stage))
     if job.kind == "draft" or stage == "superseded":
         return
-    event = {"day": job.day, "key": f"clips-job:{key}:{attempt}:{stage}", **facts}
+    if stage == "failed" and job.automatic:
+        delay = min(6 * 3600, 600 * 2 ** min(6, attempt - 1))
+        db.execute("INSERT OR REPLACE INTO retry VALUES (?,?)", (key, time() + delay))
+    if stage == "ready":
+        db.execute("DELETE FROM retry WHERE id=?", (key,))
+    notice = "auto" if job.automatic else str(attempt)
+    event = {"day": job.day, "key": f"clips-job:{key}:{notice}:{stage}", **facts}
     event["kind"] = ("voice_" if job.kind == "voice" else "edit_") + stage
     db.execute("INSERT INTO notices VALUES (?)", (_encode(event),))
 
@@ -236,6 +245,10 @@ def _render(db: sqlite3.Connection, state: Path, exports: Path, job: Edition,
             render: Callable[[Path], dict]) -> str | None:
     shelf = _shelf(exports, job.day, job.kind)
     final = shelf / job.identity()
+    if job.automatic:
+        retry = db.execute("SELECT retry_at FROM retry WHERE id=?", (job.identity(),)).fetchone()
+        if retry and retry[0] > time():
+            return "cooldown"
     if final.is_symlink():
         raise ValueError("unsafe_edition_directory")
     if final.exists():
@@ -293,7 +306,8 @@ def _roots(state: Path, exports: Path) -> tuple[Path, Path]:
 
 
 def publish(state: Path, exports: Path, day: str, edit: dict, *, mix: dict, render: Callable[[Path], dict],
-            current: Callable[[], bool], kind: str = "original", parent: str | None = None) -> dict:
+            current: Callable[[], bool], kind: str = "original", parent: str | None = None,
+            automatic: bool = False) -> dict:
     state, exports = _roots(state, exports)
     _shelf(exports, day, kind)
     if kind == "voice":
@@ -302,7 +316,7 @@ def publish(state: Path, exports: Path, day: str, edit: dict, *, mix: dict, rend
         raise ValueError("unexpected_parent")
     if not isinstance(mix, dict) or not mix or not edit["shots"] or not edit["frames"]:
         raise ValueError("empty_job")
-    job = Edition(day, kind, parent, *json.loads(_encode([edit, mix])))
+    job = Edition(day, kind, parent, *json.loads(_encode([edit, mix])), automatic=automatic)
     key = job.identity()
     if not job.eligible(exports) or not current():
         return {"id": key, "status": "superseded"}

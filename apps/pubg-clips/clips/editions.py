@@ -73,7 +73,7 @@ def _tracks(edit: dict, materials: list[dict]) -> list[dict]:
 
 
 def original(home: Home, date: str, edit: dict, materials: list[dict], *,
-             report: dict | None, current) -> dict:
+             report: dict | None, current, automatic: bool = False) -> dict:
     director.validate(edit, materials)
     music = _music(home)
     settings = {"version": 1, "music": music, "music_db": home.music_db if music else 0,
@@ -90,7 +90,7 @@ def original(home: Home, date: str, edit: dict, materials: list[dict], *,
         return _render(home, edit, materials, path, settings)
 
     return jobs.publish(home.state, home.exports, date, edit, mix=settings, render=create,
-                        current=current, kind="original" if report else "draft")
+                        current=current, kind="original" if report else "draft", automatic=automatic)
 
 
 def draft(home: Home, date: str, overrides: dict) -> dict:

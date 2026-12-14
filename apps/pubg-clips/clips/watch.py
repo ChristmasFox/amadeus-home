@@ -59,18 +59,21 @@ def _monitor(home: Home, stop: threading.Event) -> None:
             now = datetime.now(day.SHANGHAI)
             days = daily.closed_days(home, now)
             markers = [decisions / f"{date}.json" for date in days]
-            signature = (days, now.hour >= 3, _signature([ledger, home.state / "ingest.sqlite", *markers]))
+            markers.extend(home.state / "days" / f"{date}.lock.json" for date in days)
+            signature = (days, now.hour >= 3, _signature([ledger, home.state / "ingest.sqlite", home.archive, *markers]))
             if signature != last or monotonic() >= next_check:
+                retry = False
                 for date in days:
                     if stop.is_set():
                         return
                     try:
-                        result = daily.reconcile(home, date)
+                        result = daily.reconcile(home, date, automatic=True)
+                        retry |= result["status"] in ("busy", "superseded")
                         _log("daily", day=date, status=result["status"], reason=result.get("reason"))
                     except ERRORS as error:
                         _log("daily", day=date, status="failed", reason=type(error).__name__)
-                last = (days, now.hour >= 3, _signature([ledger, home.state / "ingest.sqlite", *markers]))
-                next_check = monotonic() + 600
+                last = signature
+                next_check = monotonic() + (10 if retry else 600)
         except ERRORS as error:
             _log("monitor", status="failed", reason=type(error).__name__)
         stop.wait(2)
