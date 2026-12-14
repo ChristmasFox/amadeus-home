@@ -9,6 +9,7 @@ import {
   isBareRecordRequest,
   SAFE_REPLY,
 } from '@rine-kit/pubg-reply';
+import { commentaryAddressRule, groupNames, type ReadGroupRoster } from './group-addressing.js';
 import { completeTeamReport, teamParagraph } from './team-commentary.js';
 import { discardObtainedReply, isDegenerateReply, isFinalReply, obtainedReply } from './empty-reply-guard.js';
 import { isWhatsAppGroup, remember, turnKeys } from './turn-keys.js';
@@ -36,11 +37,13 @@ type Native = {
 type SelfTarget = { accountId: string; conversationId: string; platformUserId: string };
 type Policy = {
   team: boolean; count: number | null; at: number; reportHash?: string; named?: boolean;
+  damageHash?: string;
   damagePeriod?: 'today' | 'yesterday' | 'day_before_yesterday';
   senderId?: string; selfTarget?: SelfTarget; teamTarget?: SelfTarget; boundMessageId?: string; statsCallId?: string;
 };
 const BINDING_REPLY = '你的 WhatsApp 身份还未绑定，暂时查不到个人战绩。请联系机器人主人确认身份并完成绑定。';
 type DeliveryBoundary = {
+  pubgGroupNames?: ReadGroupRoster;
   projectTextDraft?(raw: string, runId?: string): string | undefined;
   setReplyLinkBlocked?(runId: string, blocked: boolean): void;
 };
@@ -104,7 +107,7 @@ function nativePolicy(native: Native, senderId: string, sessionKey: string, quot
   const accountId = original && (!group[1] || !group[3] || group[1] === group[3]) ? group[3] ?? group[1] ?? 'default' : undefined;
   const target = accountId && group ? { accountId, conversationId: group[2], platformUserId: senderId } : undefined;
   const selfTarget = restricted && !request.includes('@') && firstPerson ? target : undefined;
-  return { team, teamTarget: team || damagePeriod ? target : undefined, damagePeriod, count, named, selfTarget, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
+  return { team, teamTarget: team || damagePeriod ? target : undefined, damagePeriod, damageHash: damagePeriod ? reportHash(text) : undefined, count, named, selfTarget, at: Date.now(), reportHash: check ? reportHash(text) : undefined };
 }
 
 function messageText(content: unknown): string {
@@ -261,23 +264,51 @@ function currentStatsCard(messages: unknown): { text: string; complete: boolean;
   return undefined;
 }
 
-function singleStatsResult(messages: unknown, requestHash?: string): boolean {
-  if (!Array.isArray(messages)) return false;
+function singleToolResult(messages: unknown, name: string, requestHash?: string): { content: unknown } | undefined {
+  if (!Array.isArray(messages)) return;
   let start = messages.length;
   while (start > 0 && messages[start - 1]?.role !== 'user') start--;
   const turn = messages.slice(start);
   const calls = turn.flatMap((message, index) => message?.role === 'assistant' && Array.isArray(message.content)
     ? message.content.flatMap((part: { type?: string }) => part?.type === 'toolCall' ? [{ part, index }] : []) : []);
   const results = turn.filter(message => message?.role === 'toolResult');
-  if (calls.length !== 1 || calls[0].part.name !== 'pubg_query_stats' || results.length !== 1 ||
-      results[0].toolName !== 'pubg_query_stats' || results[0].isError) return false;
-  if (!requestHash) return true;
+  if (calls.length !== 1 || calls[0].part.name !== name || results.length !== 1 ||
+      results[0].toolName !== name || results[0].isError) return;
+  if (!requestHash) return results[0];
   const { id, arguments: args } = calls[0].part;
-  return start > 0 && reportHash(messageText(messages[start - 1].content)) === requestHash &&
-    typeof id === 'string' && !!id.trim() && id === results[0].toolCallId &&
-    calls[0].index < turn.indexOf(results[0]) &&
-    args?.team === true && !forceTeamScope(args) && (args.operation === undefined || args.operation === 'report') &&
-    (args.groupBy === undefined || args.groupBy === 'player');
+  if (!start || reportHash(messageText(messages[start - 1].content)) !== requestHash ||
+      typeof id !== 'string' || !id.trim() || id !== results[0].toolCallId ||
+      calls[0].index >= turn.indexOf(results[0])) return;
+  if (name === 'pubg_query_stats' && (args?.team !== true || forceTeamScope(args) ||
+      (args.operation !== undefined && args.operation !== 'report') || (args.groupBy !== undefined && args.groupBy !== 'player'))) return;
+  return results[0];
+}
+
+// Unlike the short stats draft, a damage reply already contains the whole card. Only touch prose outside it.
+function addressDamageCommentary(
+  messages: unknown, raw: string, projected: string, policy: Policy, readRoster: ReadGroupRoster,
+): string | undefined {
+  if (!policy.damageHash || !policy.teamTarget) return;
+  const result = singleToolResult(messages, 'pubg_query_team_damage', policy.damageHash);
+  if (!result) return;
+  try {
+    const { status, displayText, presentation, error } = JSON.parse(messageText(result.content));
+    if (status !== 'ok' || error || presentation?.type !== 'pubg_team_damage' || presentation.status !== 'ok' ||
+        !Array.isArray(presentation.directions) || typeof displayText !== 'string' || !displayText.trim() ||
+        !projected.includes(displayText) || projected.trim() === displayText.trim()) return;
+    const wire = JSON.parse(raw);
+    const part = wire?.parts?.[0];
+    if (wire?.version !== 2 || wire.silent || wire.parts?.length !== 1 || part?.kind !== 'text' || typeof part.text !== 'string') return;
+    const parts = part.text.split(displayText);
+    if (parts.length !== 2 || /https?:|@/iu.test(parts.join(' '))) return;
+    const handles = presentation.directions.flatMap((row: { actor: string; victim: string }) => [row.actor, row.victim]);
+    const names = groupNames(readRoster, policy.teamTarget.conversationId, handles);
+    if (!names) return;
+    const addressed = parts.map(names.forChat).join(displayText);
+    if (addressed === part.text) return;
+    part.text = addressed;
+    return JSON.stringify(wire);
+  } catch { return; }
 }
 
 export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
@@ -330,9 +361,9 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     if (!turn.damagePeriod && typeof deliveryBoundary()?.projectTextDraft !== 'function') return;
     turn.boundMessageId = messageId;
     if (turn.damagePeriod) {
-      return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。` };
+      return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。${commentaryAddressRule}` };
     }
-    return { appendSystemContext: '仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，服务端会原样附上 displayText 和链接。沿用当前人设，像平时在群里接话那样写一段有内容的点评。留意谁在问、大家刚聊到哪儿，顺着当下的情绪或玩笑聊聊战绩里让你在意的细节。没有相关话题就直接聊表现。别套用上次的说法，不必逐人点评或硬凑吐槽。数字和名次留给卡片，不编造比赛过程、对话或关系。只输出一个 text part，末行单独写「全队战绩」。其他情况按 replyGuide 回答。' };
+    return { appendSystemContext: '仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，服务端会原样附上 displayText 和链接。沿用当前人设，像平时在群里接话那样写一段有内容的点评。留意谁在问、大家刚聊到哪儿，顺着当下的情绪或玩笑聊聊战绩里让你在意的细节。没有相关话题就直接聊表现。' + commentaryAddressRule + '别套用上次的说法，不必逐人点评或硬凑吐槽。数字和名次留给卡片，不编造比赛过程、对话或关系。只输出一个 text part，末行单独写「全队战绩」。其他情况按 replyGuide 回答。' };
   });
   api.on('before_tool_call', (event, context) => {
     if (event.toolName === 'pubg_query_team_damage') {
@@ -413,7 +444,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const card = assessment === 'verified' ? currentStatsCard(event.messages) : undefined;
     const short = projected !== undefined && /(?:^|\n)全队战绩$/u.test(projected.trim());
     const ready = short && policy?.boundMessageId && teamContext(policy, context) && policy.reportHash && card &&
-      singleStatsResult(event.messages, policy.reportHash) &&
+      singleToolResult(event.messages, 'pubg_query_stats', policy.reportHash) &&
       !droppedReplyFacts(event.messages, card.text).length && card.report;
     const verdict = assessment === 'unbound_self' || (short && !ready) ? 'missing_data' : assessment;
     const blockLink = turn.conflict || !current || verdict === 'missing_data' || verdict === 'wrong_scope' ||
@@ -423,9 +454,16 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     if (key && policy?.reportHash && verdict === 'not_applicable') discardObtainedReply(key);
     const displayText = card?.text;
     const dropped = !ready && verdict === 'verified' ? droppedReplyFacts(event.messages, fallback ?? reply) : [];
-    if (key && ready) {
+    const readRoster = boundary?.pubgGroupNames;
+    const damage = key && readRoster && projected && policy?.damagePeriod && policy.boundMessageId &&
+      teamContext(policy, context) && !blockLink && !dropped.length &&
+      addressDamageCommentary(event.messages, raw, projected, policy, readRoster);
+    if (key && damage) {
+      remember(finalReplies, key, { at: Date.now(), text: damage, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
+    } else if (key && ready) {
       const intro = projected.trim().slice(0, -'全队战绩'.length).trim();
-      const paragraph = teamParagraph(intro, ready);
+      const names = policy.teamTarget && groupNames(readRoster, policy.teamTarget.conversationId, ready.players.keys());
+      const paragraph = teamParagraph(intro, ready, names);
       const text = paragraph ? paragraph + '\n\n' + card.text : card.text;
       remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
     } else if (key && projected !== undefined && empty && !binding) {
@@ -448,7 +486,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     }
     if (runId && dropped.length && !shapeRevised.has(runId)) {
       if (canReplace && context.trigger === 'user' && sessionKey && isWhatsAppGroup(sessionKey) && card?.complete && displayText &&
-          singleStatsResult(event.messages) && !droppedReplyFacts(event.messages, displayText).length) return;
+          singleToolResult(event.messages, 'pubg_query_stats') && !droppedReplyFacts(event.messages, displayText).length) return;
       shapeRevised.add(runId);
       if (shapeRevised.size > 200) shapeRevised.delete(shapeRevised.values().next().value!);
       api.logger.warn(`pubg reply dropped ${dropped.length} fact(s) from the result block; asking for one rewrite`);

@@ -1,7 +1,8 @@
 import { FACT } from '@rine-kit/pubg-reply';
+import { commentaryAddressRule, isAmount, playerNumber, type GroupNames } from './group-addressing.js';
 import type { PubgStatsPresentation } from '@rine-kit/presentation';
 
-export const teamReplyGuide = '战绩卡和链接由服务端附上。沿用当前人设，结合群里正在聊的事和这份战绩，自由写一段有内容的点评。称呼和称号要对得上这张卡，统计数字留给卡片。末行单独写「全队战绩」。';
+export const teamReplyGuide = '战绩卡和链接由服务端附上。沿用当前人设，结合群里正在聊的事和这份战绩，自由写一段有内容的点评。' + commentaryAddressRule + '称号要对得上这张卡，统计数字留给卡片。末行单独写「全队战绩」。';
 
 type TeamReport = { players: Map<string, ReadonlySet<string> | null> };
 
@@ -22,7 +23,7 @@ export function completeTeamReport(result: Record<string, unknown>): TeamReport 
     if (!block) continue;
     const titles = new Set(Array.from(block.matchAll(/（(?:全队)?([^（）\n]+)）/gu), match => match[1]));
     // A zero-padded player number is a nickname only when exactly one displayed handle owns it.
-    const short = /[a-z_-](0\d\d)$/iu.exec(row.label)?.[1];
+    const short = playerNumber(row.label);
     for (const name of [row.label.toLowerCase(), short]) {
       if (name) players.set(name, players.has(name) ? null : titles);
     }
@@ -34,8 +35,6 @@ const unsafeText = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@]|\[\[|(?:https?|media|file|data|f
 const unsupportedResult = /冠军|吃鸡|决赛圈|团灭|赢了|输了|全队战绩|第[零〇一二两三四五六七八九十百千万]+(?!眼|印象|反应|感觉|时间|天)/u;
 const score = /[零〇一二两三四五六七八九十百千万]+\s*(?:次|场|局|杀|个?人头|分(?!钟)|连|点(?:伤害|输出)|名|助攻|救援|击杀|淘汰|伤害)|(?<!拉)[一二两三四五六七八九十百千万]+把/u;
 
-const beforeAmount = /(?:第|伤害|击杀|助攻|救援|人头|击倒|KD|K\/D|\.)\s*[:*]*\s*$/iu;
-const afterAmount = /^[\s*]*(?:[.%]|杀|次|场|局|分|名|把|个?人头|点|助攻(?!王)|救援(?!王)|伤害(?!第一)|击倒|击杀|淘汰)/u;
 const namedAfterTitle = /^[\s*]*(?:是|当然是|归|属于|给|当属|还得是|:)?[\s*]*([a-z0-9_-]+)/iu;
 
 // Mask only references supported by this card, then check the remaining text for invented figures.
@@ -56,7 +55,7 @@ function referencesMatch(text: string, report: TeamReport): boolean {
     }
     const player = report.players.get(token.toLowerCase());
     if (!player) return token;
-    if (/^\d+$/u.test(token) && (beforeAmount.test(text.slice(0, index)) || afterAmount.test(text.slice(index + token.length)))) return token;
+    if (isAmount(text, token, index)) return token;
     subject = player;
     return '';
   });
@@ -64,10 +63,11 @@ function referencesMatch(text: string, report: TeamReport): boolean {
 }
 
 // Never compose a substitute. A rejected reaction leaves the verified card intact.
-export function teamParagraph(draft: string, report: TeamReport): string {
+export function teamParagraph(draft: string, report: TeamReport, names?: GroupNames): string {
   const text = draft.trim();
   if (!text || text.length > 240 || !/\p{L}/u.test(text)) return '';
   const checked = text.normalize('NFKC');
   if (unsafeText.test(checked) || score.test(checked) || /(.)\1{5}/u.test(checked)) return '';
-  return referencesMatch(checked, report) ? text : '';
+  if (!referencesMatch(names?.forVerification(checked) ?? checked, report)) return '';
+  return names?.forChat(text) ?? text;
 }

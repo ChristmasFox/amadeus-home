@@ -143,3 +143,46 @@ test('Lab AI roster maps @LID and phone E.164 for Kurisu, Okabe, and Mayuri with
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('PUBG commentary sees only the requested accounts and accepted names from the current group', async t => {
+  const { registerDeliveryBoundary, DELIVERY_BOUNDARY_GLOBAL } = await import('../src/delivery-boundary.js');
+  const registry = globalThis as Record<string, unknown>;
+  const previous = registry[DELIVERY_BOUNDARY_GLOBAL];
+  const dir = await mkdtemp(join(tmpdir(), 'chat-addresses-'));
+  t.after(async () => {
+    registry[DELIVERY_BOUNDARY_GLOBAL] = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const first = '123-456@g.us';
+  const second = '456-789@g.us';
+  const presets = join(dir, 'presets.json');
+  await writeFile(presets, JSON.stringify({ persons: [
+    {
+      personId: 'p1', displayName: 'Push name', aliases: ['Other alias'],
+      externalAccounts: [{ provider: 'pubg', externalId: 'Game_Name' }, { provider: 'steam', externalId: 'Steam_Name' }],
+      addressing: [
+        { scope: 'group', scopeId: first, addressAs: '阿蓝', note: 'Only for the prompt' },
+        { scope: 'group', scopeId: second, addressAs: 'Blue' },
+      ],
+    },
+    {
+      personId: 'p2', displayName: 'Another person', externalAccounts: [{ provider: 'pubg', externalId: 'Other' }],
+      addressing: [{ scope: 'group', scopeId: first, addressAs: 'Declined', avoid: ['declined'] }],
+    },
+    {
+      personId: 'p3', displayName: 'Inactive', externalAccounts: [{ provider: 'pubg', externalId: 'Idle' }],
+      addressing: [{ scope: 'group', scopeId: first, addressAs: '小雨' }],
+    },
+  ] }));
+  const api = {
+    config: {}, pluginConfig: { identityDatabasePath: join(dir, 'identity.sqlite'), identityPresetsFile: presets },
+    logger: { info() {}, warn() {} }, on() {},
+  } as unknown as OpenClawPluginApi;
+  const { pubgGroupNames } = registerDeliveryBoundary(api);
+  const accounts = ['game_name', 'steam_name', 'Other'];
+  assert.deepEqual(pubgGroupNames(first, accounts), [{ scopeId: first, account: 'Game_Name', addressAs: '阿蓝' }]);
+  assert.deepEqual(pubgGroupNames(second, accounts), [{ scopeId: second, account: 'Game_Name', addressAs: 'Blue' }]);
+  assert.deepEqual(pubgGroupNames('999@g.us', accounts), []);
+  assert.deepEqual(pubgGroupNames('whatsapp:direct:1', accounts), []);
+  assert.deepEqual(pubgGroupNames(first, []), []);
+});

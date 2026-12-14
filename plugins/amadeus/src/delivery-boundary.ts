@@ -1,5 +1,5 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
+import { groupAddressing, groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
 import { configFor } from './config.js';
 import { bindImageDelivery, resolveRegisteredImageAsset, resolveRegisteredImageModelInput, importGeneratedCompletionAssets, type CompletionImageInput, type GeneratedCompletionAttachment } from './image-assets.js';
 import { createImageCaptionEnricher, type ImageCaptionEnricher } from './image-caption.js';
@@ -455,6 +455,17 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         // not a missing reply: the host must not answer it with its canned "didn't catch that" fallback.
         finalize: (result: { observedReplyDelivery?: boolean }) => visible || result.observedReplyDelivery === true || deliveryRuns.explicitSilenceFor(deliveryRuns.has(runId) ? runId : (deliveryRuns.runIdFor(port.sessionKey) ?? runId)),
       };
+    },
+    // Use the same reviewed roster as the prompt. Only expose names for accounts on this card.
+    pubgGroupNames(groupId: string, handles: readonly string[]) {
+      if (!/^\d+(?:-\d+)?@g\.us$/u.test(groupId) || !handles.length) return [];
+      const visible = new Set(handles.map(handle => handle.toLowerCase()));
+      return groupAddressing(configFor(api), groupId).flatMap(({ scopeId, addressAs, avoid, externalAccounts }) => {
+        if (scopeId !== groupId || avoid.some(name => name.trim().toLowerCase() === addressAs.trim().toLowerCase())) return [];
+        return externalAccounts.flatMap(({ provider, externalId }) =>
+          provider.toLowerCase() === 'pubg' && visible.has(externalId.toLowerCase())
+            ? [{ scopeId, account: externalId, addressAs }] : []);
+      });
     },
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
       try {

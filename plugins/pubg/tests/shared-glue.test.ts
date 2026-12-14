@@ -117,9 +117,9 @@ test('team damage chat output groups short direction rows under descending actor
   const actorA = lines.indexOf('🥇 **成员甲** · 已确认5次 / 已知90伤害');
   const actorB = lines.indexOf('🥈 **成员乙** · 已确认2次 / 已知20伤害');
   assert.ok(actorA >= 0 && actorB > actorA, 'actors are ordered by their known hit totals');
-  assert.ok(lines.includes('  └ 👉 成员乙：已确认4次 · 💥已知80伤害'));
-  assert.ok(lines.includes('  └ 👉 成员丙：已确认1次 · 💥已知10伤害'));
-  assert.ok(lines.includes('  └ 👉 成员甲：已确认2次 · 💥已知20伤害'));
+  assert.ok(lines.includes('  └ 成员乙：已确认4次 · 已知80伤害'));
+  assert.ok(lines.includes('  └ 成员丙：已确认1次 · 已知10伤害'));
+  assert.ok(lines.includes('  └ 成员甲：已确认2次 · 已知20伤害'));
   assert.ok(output.displayText.endsWith('🔗 https://share.example/s/AAAAAAAAAAAAAAAAAAAAAA'));
   assert.match(output.replyGuide, /把 displayText 原样发出/u);
   assert.match(output.replyGuide, /不要压缩掉分层/u);
@@ -169,9 +169,14 @@ test('complete team damage rows retain every direction damage required by reply-
   } as never);
   const output = result.details as { displayText: string; presentation: unknown };
   assert.match(output.displayText, /🥇 \*\*成员甲\*\* · 5次 \/ 90伤害/u);
-  assert.match(output.displayText, /└ 👉 成员乙：🦵踢3脚、👊打1拳 · 💥80伤害/u);
-  assert.match(output.displayText, /└ 👉 成员丙：🚗撞1次 · 💥10伤害/u);
-  assert.match(output.displayText, /└ 👉 成员甲：🔫枪击2次 · 💥20伤害/u);
+  const victims = output.displayText.split('\n').filter(line => line.includes('└'));
+  assert.deepEqual(victims, [
+    '  └ 成员乙：踢3脚、打1拳 · 80伤害',
+    '  └ 成员丙：撞1次 · 10伤害',
+    '  └ 成员甲：枪击2次 · 20伤害',
+  ]);
+  assert.match(output.displayText, /📊 \*\*总计：\*\*/u);
+  assert.match(output.displayText, /🎯 \*\*误伤明细\*\*/u);
   const { missingReplyFacts } = await import('@rine-kit/presentation');
   assert.deepEqual(missingReplyFacts(output.presentation as never, output.displayText), []);
 });

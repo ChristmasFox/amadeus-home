@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { SAFE_REPLY } from '@rine-kit/pubg-reply';
+import type { ReadGroupRoster } from '../src/group-addressing.js';
 import { registerEmptyReplyGuard } from '../src/empty-reply-guard.js';
 import { assessPubgEvidence, droppedReplyFacts, forceTeamScope, isBareRecordRequest, registerPubgEvidenceGuard } from '../src/evidence-guard.js';
 
@@ -481,12 +482,12 @@ test('a conflicting or malformed WhatsApp sender cannot authorize a team report'
 });
 
 const memberId = '999000000000002@lid';
-function textProjection(t: TestContext) {
+function textProjection(t: TestContext, pubgGroupNames?: ReadGroupRoster) {
   const registry = globalThis as Record<string, unknown>;
   const key = '__amadeusDeliveryBoundaryV2_20260930';
   const old = registry[key];
   t.after(() => { registry[key] = old; });
-  registry[key] = { projectTextDraft: (raw: string, runId: string) => {
+  registry[key] = { pubgGroupNames, projectTextDraft: (raw: string, runId: string) => {
     assert.ok(runId);
     const part = JSON.parse(raw).parts[0];
     return part.kind === 'text' ? part.text : undefined;
@@ -1090,4 +1091,82 @@ test('a group reply guide belongs to one live stats call in the originating sess
   bind('expired');
   t.mock.timers.tick(120_001);
   assert.equal(takeTeamReportCall('expired', origin), false);
+});
+
+test('reviewed group names are applied to the model paragraph only, never the verified PUBG card', async t => {
+  textProjection(t, reviewedRoster);
+  const { FIXTURES } = await import('./shared-glue-fixtures.js');
+  const { jsonToolResult } = await import('../src/index.js');
+  const body = '昨日战绩';
+  const { tool, envelope } = FIXTURES.stats_ok;
+  const block = jsonToolResult(tool, structuredClone(envelope) as never, undefined, undefined, true).content[0]!;
+  assert.equal(block.type, 'text');
+  const raw = JSON.parse(block.text);
+  assert.match(raw.replyGuide, /本群名册.*称呼/u);
+  const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
+  const msg = { ...statsResult, content: block.text };
+  const messages = [user(body), statsCall('stats'), msg];
+  for (const [i, intro, expected] of [
+    [1, '004 这个助攻王，得给 SG_LabmemNo007 留一口吧。', '阿蓝 这个助攻王，得给 小雨 留一口吧。'],
+    [2, '小雨是伤害第一，布丁给他。', ''],
+    [3, '你刚才还笑他呢，结果救援王是小雨。', '你刚才还笑他呢，结果救援王是小雨。'],
+  ] as const) {
+    const runId = 'address-stats-' + i;
+    const { hint } = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
+    assert.match(hint.appendSystemContext, /本群名册/u);
+    const text = wire(intro + '\n全队战绩');
+    const { before_agent_finalize: finalize, reply_payload_sending: send } = guardHooks();
+    assert.equal(finalize!({ runId, messages, lastAssistantMessage: text }, ctx), undefined);
+    const outgoing = send!({ payload: { text }, runId, sessionKey: group }, { channelId: 'whatsapp' });
+    assert.equal(outgoing.payload.text, (expected && expected + '\n\n') + raw.displayText);
+  }
+});
+
+const reviewedRoster: ReadGroupRoster = scopeId => {
+  assert.equal(scopeId, '123-456@g.us');
+  return [['阿蓝', 'SG_LabmemNo004'], ['小雨', 'SG_LabmemNo007']].map(([addressAs, externalId]) => ({
+    scopeId, addressAs, account: externalId,
+  }));
+};
+
+test('group damage commentary keeps the exact card, account IDs and reaction, and ignores unrelated messages', async t => {
+  textProjection(t, reviewedRoster);
+  const { FIXTURES } = await import('./shared-glue-fixtures.js');
+  const { jsonToolResult } = await import('../src/index.js');
+  const body = '昨日队内误伤';
+  const { tool, envelope } = FIXTURES.team_damage;
+  const block = jsonToolResult(tool, structuredClone(envelope) as never).content[0]!;
+  assert.equal(block.type, 'text');
+  const raw = JSON.parse(block.text);
+  assert.match(raw.replyGuide, /本群名册/u);
+  const msg = { ...statsResult, toolName: tool, toolCallId: 'damage', content: block.text };
+  const call = { role: 'assistant', content: [{ type: 'toolCall', name: tool, id: 'damage', arguments: { selector: yesterday } }] };
+  const messages = [user(body), call, msg];
+  const intro = 'SG_LabmemNo007，刚才还好意思笑 004！';
+  const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
+  for (const [i, [current, card, who]] of [
+    [messages, raw.displayText, memberId],
+    [[...messages, user('别的事')], raw.displayText, memberId],
+    [messages, raw.displayText, 'other'],
+    [messages, raw.displayText.replace('SG_LabmemNo004', 'X'), memberId],
+    [[user(body), call, { ...msg, isError: true }], raw.displayText, memberId],
+    [[user(body), call, { ...msg, toolCallId: 'unrelated' }], raw.displayText, memberId],
+    [[...messages, msg], raw.displayText, memberId],
+  ].entries()) {
+    const runId = 'address-damage-' + i;
+    const { hint } = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
+    assert.match(hint.appendSystemContext, /本群名册/u);
+    const text = wire(intro + '\n\n' + card + '\n\n007 你看呢？[react:🙃]');
+    const { before_agent_finalize: finalize, reply_payload_sending: send } = guardHooks();
+    assert.equal(finalize!({ runId, messages: current, lastAssistantMessage: text }, { ...ctx, senderId: who }), undefined);
+    const evt = { payload: { text }, runId, sessionKey: group };
+    if (i === 0) {
+      assert.equal(send!(evt, { channelId: 'whatsapp', conversationId: 'other@g.us' }).cancel, true);
+      const output = send!(evt, { channelId: 'whatsapp' });
+      assert.equal(output.payload.text, wire('小雨，刚才还好意思笑 阿蓝！\n\n' + card + '\n\n小雨 你看呢？[react:🙃]'));
+      assert.equal(send!(evt, { channelId: 'whatsapp' }).cancel, true);
+    } else {
+      assert.equal(send!(evt, { channelId: 'whatsapp' }), undefined);
+    }
+  }
 });

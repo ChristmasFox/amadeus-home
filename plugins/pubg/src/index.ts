@@ -4,6 +4,7 @@ import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Static, Type, type TSchema as TypeSchema } from 'typebox';
 import { openClawConversationAdapter } from './adapters/openclaw.js';
+import { commentaryAddressRule } from './group-addressing.js';
 import { completeTeamReport, teamReplyGuide } from './team-commentary.js';
 import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
 import { registerPubgEvidenceGuard, takeTeamReportCall } from './evidence-guard.js';
@@ -754,7 +755,7 @@ function runtimeError(error: unknown): ToolEnvelope {
   };
 }
 
-const compactTeamDamageReplyGuide = '把 displayText 原样发出，不要压缩掉分层或改动其中数字；可在卡片上方或下方附 1～2 句简短的 Kurisu 风格吐槽或点评（严禁编造未出现的次数、伤害或原因）。数据不完整时说明总量未知，未知不是 0。若有 🔗 分享链接，原样保留在最后一行。';
+const compactTeamDamageReplyGuide = '把 displayText 原样发出，不要压缩掉分层或改动其中数字；可在卡片上方或下方附 1～2 句简短的 Kurisu 风格吐槽或点评（严禁编造未出现的次数、伤害或原因）。' + commentaryAddressRule + '数据不完整时说明总量未知，未知不是 0。若有 🔗 分享链接，原样保留在最后一行。';
 
 type UnknownRecord = Record<string, unknown>;
 type DamageDirectionLine = {
@@ -785,16 +786,16 @@ const TEAM_DAMAGE_RANK_BADGE = ['🥇', '🥈', '🥉'] as const;
 
 type ActionBucket = { label: string; count: number };
 
-function teamDamageActionText(source: unknown, meleeKind: unknown): { key: string; verb: string; unit: string; emoji: string } {
+function teamDamageActionText(source: unknown, meleeKind: unknown): { key: string; verb: string; unit: string } {
   if (source === 'MELEE') {
-    if (meleeKind === 'KICK') return { key: 'MELEE:KICK', verb: '踢', unit: '脚', emoji: '🦵' };
-    if (meleeKind === 'PUNCH') return { key: 'MELEE:PUNCH', verb: '打', unit: '拳', emoji: '👊' };
-    return { key: 'MELEE:OTHER', verb: '近战', unit: '次', emoji: '🔪' };
+    if (meleeKind === 'KICK') return { key: 'MELEE:KICK', verb: '踢', unit: '脚' };
+    if (meleeKind === 'PUNCH') return { key: 'MELEE:PUNCH', verb: '打', unit: '拳' };
+    return { key: 'MELEE:OTHER', verb: '近战', unit: '次' };
   }
-  if (source === 'GUN') return { key: 'GUN', verb: '枪击', unit: '次', emoji: '🔫' };
-  if (source === 'EXPLOSIVE') return { key: 'EXPLOSIVE', verb: '炸', unit: '次', emoji: '💣' };
-  if (source === 'VEHICLE') return { key: 'VEHICLE', verb: '撞', unit: '次', emoji: '🚗' };
-  return { key: 'OTHER', verb: '误伤', unit: '次', emoji: '💥' };
+  if (source === 'GUN') return { key: 'GUN', verb: '枪击', unit: '次' };
+  if (source === 'EXPLOSIVE') return { key: 'EXPLOSIVE', verb: '炸', unit: '次' };
+  if (source === 'VEHICLE') return { key: 'VEHICLE', verb: '撞', unit: '次' };
+  return { key: 'OTHER', verb: '误伤', unit: '次' };
 }
 
 function directionActionsByPair(rawData: UnknownRecord, rawDirections: UnknownRecord[]): Map<string, ActionBucket[]> {
@@ -805,7 +806,7 @@ function directionActionsByPair(rawData: UnknownRecord, rawDirections: UnknownRe
     if (typeof actor?.playerId === 'string' && typeof actor.name === 'string') idToName.set(actor.playerId, actor.name);
     if (typeof victim?.playerId === 'string' && typeof victim.name === 'string') idToName.set(victim.playerId, victim.name);
   }
-  const byPair = new Map<string, Map<string, { verb: string; unit: string; emoji: string; count: number }>>();
+  const byPair = new Map<string, Map<string, { verb: string; unit: string; count: number }>>();
   const matches = Array.isArray(rawData.matches) ? rawData.matches : [];
   for (const match of matches) {
     const matchRow = record(match);
@@ -822,7 +823,7 @@ function directionActionsByPair(rawData: UnknownRecord, rawDirections: UnknownRe
       const pairKey = `${actorName}\u0000${victimName}`;
       const pairMap = byPair.get(pairKey) ?? new Map();
       const action = teamDamageActionText(fact.source, fact.meleeKind);
-      const bucket = pairMap.get(action.key) ?? { verb: action.verb, unit: action.unit, emoji: action.emoji, count: 0 };
+      const bucket = pairMap.get(action.key) ?? { verb: action.verb, unit: action.unit, count: 0 };
       bucket.count += Math.round(hits);
       pairMap.set(action.key, bucket);
       byPair.set(pairKey, pairMap);
@@ -832,7 +833,7 @@ function directionActionsByPair(rawData: UnknownRecord, rawDirections: UnknownRe
   for (const [pairKey, pairMap] of byPair) {
     const sorted = [...pairMap.values()]
       .sort((left, right) => right.count - left.count || left.verb.localeCompare(right.verb))
-      .map((item) => ({ label: `${item.emoji}${item.verb}${item.count}${item.unit}`, count: item.count }));
+      .map((item) => ({ label: `${item.verb}${item.count}${item.unit}`, count: item.count }));
     result.set(pairKey, sorted);
   }
   return result;
@@ -955,7 +956,7 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
         const hitSummary = actions?.length
           ? `${directionComplete ? '' : '已确认'}${actions.map((item) => item.label).join('、')}`
           : countText(direction.count, direction.knownCount, directionComplete);
-        lines.push(`  └ 👉 ${direction.victim}：${hitSummary} · 💥${damageText(direction.damage, direction.knownDamage, directionComplete)}`);
+        lines.push(`  └ ${direction.victim}：${hitSummary} · ${damageText(direction.damage, direction.knownDamage, directionComplete)}`);
       }
     });
   } else {
