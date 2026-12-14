@@ -6,12 +6,12 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import daily, day, editions, ingest, jobs, watch
+from . import daily, day, editions, ingest, jobs, source, watch
 from .home import Home
 
 
 def _date(raw: str) -> str:
-    day._window(raw)
+    day.window(raw)
     return raw
 
 
@@ -31,9 +31,11 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--outbox", type=Path, required=action == "flush",
                              help="Enable explicit owner queue delivery")
         command.add_argument("--machine", help="OrbStack machine for the selected outbox")
-    for action in ("run-day", "draft", "latest", "cues", "narrate", "rollback", "resume"):
+    for action in ("run-day", "plan", "draft", "latest", "cues", "narrate", "rollback", "resume"):
         command = sub.add_parser(action)
         command.add_argument("--day", type=_date, default=_yesterday())
+        if action == "plan":
+            command.add_argument("--manual", action="store_true", help="Export editable source intervals")
         if action == "draft":
             command.add_argument("--edl", type=Path, required=True)
         if action in ("cues", "narrate"):
@@ -59,8 +61,9 @@ def execute(args):
             return watch.receive(home)
         case "catalog":
             home.check_storage()
-            fields = ("sha256", "requested_at", "duration", "tracks", "timing_trusted")
-            return [{k: m[k] for k in fields} for m in ingest.catalog(home.state, home.library)]
+            fields = ("sha256", "requested_at", "tracks", "timing_trusted")
+            return [{**{k: m[k] for k in fields}, **source.picture(Path(m["path"]))}
+                    for m in ingest.catalog(home.state, home.library)]
         case "watch":
             if args.machine and not args.outbox:
                 raise ValueError("outbox_required")
@@ -70,6 +73,8 @@ def execute(args):
             return watch.flush(home, args.outbox, args.machine)
         case "run-day":
             return daily.reconcile(home, args.day)
+        case "plan":
+            return daily.preview(home, args.day, manual=args.manual)
         case "draft":
             return editions.draft(home, args.day, json.loads(args.edl.read_bytes()))
         case "latest":

@@ -25,7 +25,7 @@ class Check:
     coverage_end: str | None = None
 
 
-def _clock(now: datetime | None) -> datetime:
+def now_utc(now: datetime | None) -> datetime:
     if now is None:
         return datetime.now(UTC)
     if now.tzinfo is None:
@@ -33,7 +33,7 @@ def _clock(now: datetime | None) -> datetime:
     return now.astimezone(UTC)
 
 
-def _window(day: str) -> tuple[datetime, datetime]:
+def window(day: str) -> tuple[datetime, datetime]:
     start = date.fromisoformat(day)
     if start.isoformat() != day:
         raise ValueError("invalid_day")
@@ -73,7 +73,7 @@ def _coverage(data, key, checked, player_id, matches, roster, begin, end) -> Che
 
 
 def _snapshot(path: Path, day: str, player_id: str, now: datetime) -> Check:
-    begin, end = _window(day)
+    begin, end = window(day)
     roster = {}
     checked_at = None
     try:
@@ -104,7 +104,7 @@ def _snapshot(path: Path, day: str, player_id: str, now: datetime) -> Check:
 
 @contextmanager
 def _ledger(state: Path, day: str, player_id: str):
-    _window(day)
+    window(day)
     if not player_id.strip():
         raise ValueError("player_required")
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -138,7 +138,7 @@ def _merge(checks: list[Check], incoming: Check) -> list[Check]:
 
 
 def collect(state: Path, snapshot: Path, day: str, player_id: str, *, now: datetime | None = None) -> dict:
-    incoming = _snapshot(snapshot, day, player_id, _clock(now))
+    incoming = _snapshot(snapshot, day, player_id, now_utc(now))
     with _ledger(state, day, player_id) as (db, checks, _):
         merged = _merge(checks, incoming)
         if merged != checks:
@@ -180,7 +180,7 @@ def verify(state: Path, archive: Path, day: str, player_id: str, *, now: datetim
                 matches.append(match)
             except TelemetryError as error:
                 gaps[mid] = str(error)
-        reason = _waiting(checks, _clock(now)) or next(iter(gaps.values()), None)
+        reason = _waiting(checks, now_utc(now)) or next(iter(gaps.values()), None)
         if not reason and any(instant(m["end"]) > instant(checks[0].coverage_end) for m in matches):
             reason = "match_ongoing"
         status = "waiting" if reason else ("ready" if roster else "empty")
@@ -203,7 +203,7 @@ def observe(state: Path, snapshot: Path, archive: Path, day: str, player_id: str
 
 def stored(state: Path, day: str, player_id: str, *, now: datetime | None = None) -> dict | None:
     with _ledger(state, day, player_id) as (_, checks, result):
-        reason = _waiting(checks, _clock(now))
+        reason = _waiting(checks, now_utc(now))
         if result and reason:
             return {**result, "status": "waiting", "reason": reason}
         return result

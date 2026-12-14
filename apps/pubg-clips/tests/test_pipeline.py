@@ -93,6 +93,11 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(self.run_day()["reason"], "pending_upload")
         self.assertEqual(self.notices(), ["对局数据已核齐"])
         source_file = self.accept(pending)
+        preview = daily.preview(self.home, DAY, now=NOW)
+        self.assertEqual(preview["edit"]["template"], "single")
+        manual = daily.preview(self.home, DAY, now=NOW, manual=True)
+        self.assertEqual(manual["shots"][0]["sha256"], source_file["sha256"])
+        self.assertIsNone(jobs.latest(self.home.exports, DAY))
         original = self.run_day()
         self.assertEqual(original["status"], "published", original)
         movie = Path(original["path"])
@@ -132,6 +137,10 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(fingerprint, source.digest(movie))
         self.assertEqual(source.digest(Path(source_file["path"])), source_file["sha256"])
         self.assertIn("日语解说版已就绪", self.notices())
+        daily.select_version(self.home, DAY, parent)
+        self.assertEqual(self.run_day()["status"], "pinned")
+        daily.select_version(self.home, DAY, None)
+        self.assertEqual(self.run_day()["status"], "reused")
 
     def test_draft_then_skip_exclusions_and_late_game(self):
         src = self.accept(self.record())
