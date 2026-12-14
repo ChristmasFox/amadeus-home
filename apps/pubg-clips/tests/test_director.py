@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from clips.director import plan, validate
+from clips.director import cues, plan, validate, validate_cues
 
 
 A, B, C = [digit * 64 for digit in 'abc']
@@ -187,3 +187,51 @@ class AutomaticTests(unittest.TestCase):
         self.assertEqual(edit["shots"][-1]["evidence"], [])
         self.assertEqual(edit["shots"][-1]["in_frame"], 490)
         self.assertEqual(edit["shots"][-1]["out_frame"], 620)
+
+
+class CueTests(unittest.TestCase):
+    def test_fits_only_after_evidence_and_within_a_quiet_window(self):
+        data = ready(event("rescue", 30, "revive", "squad", target="self"))
+        sources = [material(speech=[[1800, 1940]])]
+        edit = plan(sources, data)
+        cue, = cues(edit, data, sources)
+        shot, = edit["shots"]
+        self.assertEqual(cue["evidence"], ["rescue"])
+        self.assertGreater(cue["start"] * 60 + shot["in_frame"], 1940)
+        self.assertLess(cue["end"] * 60, edit["frames"])
+        self.assertIn("队友", cue["zh"])
+        self.assertNotIn("rescue", cue["ja"])
+        self.assertNotIn("rescue", cue["zh"])
+        validate_cues(edit, data, sources, [dict(cue, start=cue["start"] + 0.1, zh="队友救回了你。")])
+
+    def test_stale_or_untrusted_evidence_never_yields_a_line(self):
+        data = ready(event("one", 25))
+        sources = [material()]
+        edit = plan(sources, data)
+        self.assertTrue(cues(edit, data, sources))
+        for report in (dict(data, status="waiting"), ready(), ready(event("one", 35)),
+                       ready(event("one", 25, actor="squad"))):
+            self.assertEqual(cues(edit, report, sources), [])
+        for changes in ({"speech": None}, {"speech": [[1480, 2200]]}, {"tracks": {"mix": 0}},
+                        {"timing_trusted": False}, {"spectator": True}):
+            self.assertEqual(cues(edit, data, [material(**changes)]), [])
+        manual = plan(sources, overrides={"shots": [pick(end=3200)]})
+        self.assertEqual(cues(manual, data, sources), [])
+
+    def test_rescuer_and_rescued_are_distinct_and_unknown_targets_do_not_get_a_line(self):
+        sources = [material()]
+        data = ready(event("1", 25, "revive", "self", target="squad"))
+        own, = cues(plan(sources, data), data, sources)
+        self.assertEqual(own["zh"], "队友重新站了起来。")
+        for target in ("self", "other", None):
+            data = ready(event("1", 25, "revive", "self", target=target))
+            self.assertEqual(cues(plan(sources, data), data, sources), [])
+
+    def test_caption_rewrites_must_keep_the_gap_and_evidence(self):
+        sources, data = [material()], ready(event("one", 25))
+        edit = plan(sources, data)
+        cue, = cues(edit, data, sources)
+        for bad in ([dict(cue, start=0)], [dict(cue, end=300)], [dict(cue, evidence=["fake"])],
+                    [dict(cue, evidence=[])], [cue, cue], [dict(cue, audio_path="fake")]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                validate_cues(edit, data, sources, bad)

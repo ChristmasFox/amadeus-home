@@ -84,10 +84,10 @@ def _grid(bpm: float, offset: float) -> None:
 
 
 def validate(edit: dict, materials: list[dict]) -> None:
-    if (not isinstance(edit, dict) or edit.keys() != {
-        "version", "fps", "bpm", "beat_offset", "shots", "frames", "rejected", "revision", "template"
-    } or edit["version"] != 1 or edit["fps"] != FPS or not isinstance(edit["shots"], list)
-            or type(edit["frames"]) is not int or edit["revision"] != _revision(edit)):
+    keys = {"version", "fps", "bpm", "beat_offset", "shots", "frames", "rejected", "revision", "template"}
+    if (not isinstance(edit, dict) or edit.keys() != keys or edit["version"] != 1 or edit["fps"] != FPS
+            or not isinstance(edit["shots"], list) or type(edit["frames"]) is not int
+            or edit["revision"] != _revision(edit)):
         raise ValueError("invalid_timeline")
     _grid(edit["bpm"], edit["beat_offset"])
     index = {tuple(source[k] for k in REF): source for source in materials}
@@ -204,9 +204,10 @@ def _speech(source: dict) -> list[tuple[int, int]]:
 
 
 def _action(event: dict) -> str | None:
-    if event["kind"] == "revive" and event["actor"] == "squad" and event.get("target") == "self":
-        return "rescued"
-    if event["actor"] == "self" and event["kind"] in {"knock", "kill", "revive", "down", "death"}:
+    if event["kind"] == "revive":
+        return {("squad", "self"): "rescued", ("self", "squad"): "revive"}.get(
+            (event["actor"], event.get("target")))
+    if event["actor"] == "self" and event["kind"] in {"knock", "kill", "down", "death"}:
         return event["kind"]
     return None
 
@@ -340,22 +341,32 @@ def _sequence(chosen: list[Candidate], bpm: float, offset: float) -> tuple[list[
     return cuts, template
 
 
+def _matches(report: dict | None) -> list[dict]:
+    if (not report or report["status"] != "ready" or report.get("expected") != report.get("verified")
+            or report.get("gaps") or report.get("expected", len(report["matches"])) != len(report["matches"])):
+        return []
+    zone = ZoneInfo("Asia/Shanghai")
+    if any(datetime.fromisoformat(m["start"]).astimezone(zone).date().isoformat() != report["day"]
+           for m in report["matches"]):
+        return []
+    return report["matches"]
+
+
 def _story(catalog: dict, report: dict | None, options: dict, bpm: float, offset: float,
            player: str | None) -> tuple[list[Cut], str, list[dict]]:
     exclude, anchors = options.get("exclude", []), options.get("anchors", {})
     if (options.keys() - {"exclude", "anchors", "outro"} or not isinstance(exclude, list)
             or not isinstance(anchors, dict) or not all(isinstance(k, str) and k in catalog for k in exclude)
-            or not all(k in catalog and isinstance(v, list) and v for k, v in anchors.items())):
+            or not all(k in catalog and isinstance(v, list) and v for k, v in anchors.items())
+            or any(key in anchors for key in exclude)):
         raise ValueError("invalid_directives")
-    if not report or report["status"] != "ready":
+    matches = _matches(report)
+    if not matches:
         return [], "empty", [{"sha256": key, "reason": "awaiting_telemetry"} for key in catalog]
-    zone = ZoneInfo("Asia/Shanghai")
-    matches = [m for m in report["matches"]
-               if datetime.fromisoformat(m["start"]).astimezone(zone).date().isoformat() == report["day"]]
     outro = None
     if "outro" in options:
         outro = replace(_manual(catalog, options["outro"]), role="outro")
-        if outro.source["sha256"] in exclude:
+        if outro.source["sha256"] in exclude or outro.source["sha256"] in anchors:
             raise ValueError("conflicting_edits")
     pool, rejected = [], []
     for key, source in catalog.items():
@@ -386,3 +397,77 @@ def _story(catalog: dict, report: dict | None, options: dict, bpm: float, offset
         if len(cuts) == 1:
             template = "outro"
     return cuts, template, rejected
+
+
+_LINES = {
+    "knock": ("ひとり、ダウン。", "击倒一人。"),
+    "kill": ("ひとり、仕留めたね。", "淘汰了一人。"),
+    "revive": ("仲間が立ち上がった。", "队友重新站了起来。"),
+    "rescued": ("仲間が助けてくれたね。", "队友把你扶起来了。"),
+    "down": ("ここでダウン。", "这里倒地了。"),
+    "death": ("ここで脱落だね。", "这次出局了。"),
+    "win": ("一位、取ったね。", "拿下第一。"),
+}
+
+
+def _gap(source: dict, first: int, stop: int) -> tuple[int, int] | None:
+    spans = _speech(source) + [(stop, stop)]
+    cursor = first
+    for left, right in spans:
+        if cursor + 90 <= min(left, stop):
+            return cursor, min(cursor + 4 * FPS, left, stop)
+        cursor = max(right, cursor)
+    return None
+
+
+def cues(edit: dict, report: dict | None, materials: list[dict]) -> list[dict]:
+    """Reserve an optional line after an event, outside recorded dialogue."""
+    validate(edit, materials)
+    index = {tuple(source[k] for k in REF): source for source in materials}
+    events = {e["id"]: e for match in _matches(report) for e in match["events"]}
+    result = []
+    for shot in edit["shots"]:
+        if not shot["evidence"] or shot["confidence"] == "manual":
+            continue
+        source = index[tuple(shot[k] for k in REF)]
+        origin = _origin(source)
+        tracks = source.get("tracks", {})
+        if (origin is None or source.get("spectator") or not isinstance(source.get("speech"), list)
+                or not {"mic", "chat"} <= tracks.keys() or tracks["mic"] == tracks["chat"]):
+            continue
+        uid = shot["evidence"][-1]
+        event = events.get(uid)
+        if event is None:
+            continue
+        kind = "win" if event["kind"] == "win" and event["actor"] == "squad" else _action(event)
+        shift = shot["at_frame"] - shot["in_frame"]
+        point = shot["event_frames"][-1] - shift
+        if kind not in _LINES or point != _time(event["at"]) - origin + (shot["source_offset_frames"] or 0):
+            continue
+        delay = 18 if shot["confidence"] == "anchored" else FPS
+        window = _gap(source, point + delay, shot["out_frame"] - 12)
+        if window:
+            start, end = ((f + shift) / FPS for f in window)
+            ja, zh = _LINES[kind]
+            result.append({"start": start, "end": end, "ja": ja, "zh": zh, "evidence": [uid]})
+    return result
+
+
+def validate_cues(edit: dict, report: dict | None, materials: list[dict], requests: list[dict]) -> None:
+    """Text may change locally. The recording, reserved gap and event association stay locked."""
+    allowed = {c["evidence"][0]: c for c in cues(edit, report, materials)}
+    if not isinstance(requests, list):
+        raise ValueError("invalid_cues")
+    previous = 0
+    for cue in requests:
+        if not isinstance(cue, dict) or cue.keys() != {"start", "end", "ja", "zh", "evidence"}:
+            raise ValueError("invalid_cue")
+        refs = cue["evidence"]
+        if not isinstance(refs, list) or len(refs) != 1 or not isinstance(refs[0], str):
+            raise ValueError("invalid_evidence")
+        window = allowed.pop(refs[0], None)
+        start, end = cue["start"], cue["end"]
+        if (not window or type(start) not in (int, float) or type(end) not in (int, float)
+                or not max(previous, window["start"]) <= start < end <= window["end"]):
+            raise ValueError("invalid_voice_window")
+        previous = end
