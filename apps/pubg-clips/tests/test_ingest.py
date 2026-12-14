@@ -368,3 +368,17 @@ class IngestTests(unittest.TestCase):
             self.assertEqual(calls, [0, 16])
             self.assertFalse(self.ready.exists())
             self.assertNotEqual(self.queue.status(), "safe")
+
+    def test_waiting_for_clock_does_not_send_the_same_media_again(self):
+        key = self.queue.press()
+        self.assertTrue(self.queue.save(key, lambda: shutil.copy(self.fixture, self.source)))
+        self.assertEqual(self.send(), "upload")
+        part = self.drop / f"{key}.0.part"
+        before = part.stat().st_ino
+        self.assertEqual(self.send(), "upload")
+        self.assertEqual(part.stat().st_ino, before)
+        self.receive()
+        self.assertEqual(self.send(), "checking")
+        self.assertEqual(part.stat().st_ino, before)
+        self.receive()
+        self.assertEqual(self.send(), "accepted")
