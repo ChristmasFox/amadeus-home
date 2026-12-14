@@ -225,7 +225,7 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
             raise ValueError("bad_nonce")
         if issue:
             _emit(db, key, "upload_failed", reason=issue)
-        if request["cancelled"] and not ready.exists():
+        if request["cancelled"]:
             with db:
                 db.execute("DELETE FROM incoming WHERE id=?", (key,))
             return
