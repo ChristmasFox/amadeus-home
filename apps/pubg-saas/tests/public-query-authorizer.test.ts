@@ -6,7 +6,7 @@ import test from 'node:test';
 import { Pool } from 'pg';
 import { emptyContext, type ResultSetRecord } from '@rine-kit/pubg-domain';
 import {
-  KookIngressQueue, PublicQueryAuthorizer, PostgresPubgRepository, TeamAdminService, migratePublicDatabase,
+  GateMemoryStore, KookIngressQueue, KookPermissionClient, PublicQueryAuthorizer, PostgresPubgRepository, TeamAdminService, migratePublicDatabase,
   buildGateWorkingContext, estimateGateTokens, refreshKookConversationCheckpoint,
   parseTrustedKookGroupMessage, type AuthorizedPublicQuery, type KookIngressJob, type PublicQueryPermissionChecker,
 } from '../src/index.js';
@@ -48,6 +48,53 @@ async function fixture() {
   }
   return { pool, bot, user, other, guild, guildB, channel, channelB, permissions, teams, event, a, b, queue, auth, admit, authorized, cleanup };
 }
+
+test('concurrent history and memory searches share only the in-flight channel check for this lease', { skip: !databaseUrl }, async (t) => {
+  const f = await fixture();
+  t.after(f.cleanup);
+  const calls: string[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let allow = true;
+  const permissions = new KookPermissionClient({
+    token: 'fixture',
+    fetcher: async (input) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname);
+      if (url.pathname.endsWith('/channel/view')) {
+        return Response.json({ code: 0, data: { id: f.channel, guild_id: f.guild, type: 1, is_category: false } });
+      }
+      assert.ok(url.pathname.endsWith('/guild/user-list'));
+      assert.equal(url.searchParams.get('filter_user_id'), f.user);
+      assert.equal(url.searchParams.get('channel_id'), f.channel);
+      await pending;
+      return Response.json({ code: 0, data: { items: allow ? [{ id: f.user }] : [] } });
+    },
+  });
+  const auth = new PublicQueryAuthorizer(f.pool, permissions, { botAccountId: f.bot });
+  const memory = new GateMemoryStore(f.pool, auth);
+  await f.queue.complete(await f.admit(group(f.bot, f.guild, f.channel, f.user)), null);
+  const job = await f.admit(group(f.bot, f.guild, f.channel, f.user));
+  const context = Promise.all([
+    auth.loadAgentConversation(job),
+    memory.withAuthorizedSearch(job, (search) => search.exact('fixture')),
+  ]);
+  try {
+    await t.waitFor(() => {
+      assert.ok(calls.some(path => path.endsWith('/guild/user-list')));
+      assert.equal(f.pool.idleCount, f.pool.totalCount);
+    });
+  } finally { release(); }
+  const [history] = await context;
+  assert.equal(history.turns.length, 1);
+  assert.deepEqual(calls, ['/api/v3/channel/view', '/api/v3/guild/user-list']);
+  allow = false;
+  await assert.rejects(auth.authorize(job), /public_query_access_denied/u);
+  assert.equal(await auth.resolveMemoryScope(job), null);
+  assert.deepEqual((await auth.loadAgentConversation(job)).turns, []);
+  await assert.rejects(memory.withAuthorizedSearch(job, search => search.exact('fixture')), /gate_memory_scope_unavailable/u);
+  assert.equal(calls.length, 10);
+});
 
 test('agent conversation history is fenced to the current binding generation and fresh channel membership', { skip: !databaseUrl }, async () => {
   const f = await fixture(); try {

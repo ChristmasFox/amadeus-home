@@ -30,7 +30,7 @@ export type GateMemoryScope =
   | { kind: 'channel'; botAccountId: string; channelId: string; tenantId: string; teamId: string; bindingRevision: string };
 
 export interface GateMemoryScopeResolver {
-  resolveMemoryScope(job: KookIngressJob): Promise<GateMemoryScope | null>;
+  resolveMemoryScope(job: KookIngressJob, purpose?: 'search'): Promise<GateMemoryScope | null>;
 }
 export type GateMemoryEntry = MemoryEntry;
 export type GateMemoryDraft = MemoryDraft;
@@ -207,8 +207,8 @@ export class GateMemoryStore {
     return result;
   }
 
-  private async trustedScope(job: KookIngressJob): Promise<(string | number)[]> {
-    const trusted = await this.authority.resolveMemoryScope(job);
+  private async trustedScope(job: KookIngressJob, purpose?: 'search'): Promise<(string | number)[]> {
+    const trusted = await this.authority.resolveMemoryScope(job, purpose);
     if (!trusted) throw new Error('gate_memory_scope_unavailable');
     return scopedArgs(trusted);
   }
@@ -219,7 +219,7 @@ export class GateMemoryStore {
     job: KookIngressJob,
     work: (search: GateMemoryAuthorizedSearch) => Promise<T>,
   ): Promise<T> {
-    const scope = await this.trustedScope(job);
+    const scope = await this.trustedScope(job, 'search');
     return work({
       exact: (query, limit = 8) => this.searchExactScoped(job, query, limit, scope),
       lexical: (query, limit = 8) => this.searchLexicalScoped(job, query, limit, scope),

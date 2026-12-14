@@ -15,7 +15,8 @@ import type { KookTextPayload } from './kook-message-queue.js';
 import { normalizeQueryPlanForMessage, QueryPlanSchema, type QueryPlan } from './nl-query-planner.js';
 import { QueryPlanExecutor } from './query-plan-executor.js';
 import { runPublicKookAgent } from './kook-conversation-agent.js';
-import { buildGateWorkingContext } from './gate-context-builder.js';
+import { buildGateWorkingContext, DEFAULT_GATE_CONTEXT_BUDGET_POLICY } from './gate-context-builder.js';
+import { selectGateMemoryForPrompt } from './gate-memory-retriever.js';
 import type { KookNaturalWriteIntent, KookNaturalWriteResult } from './kook-group-binding-handler.js';
 import type {
   AuthorizedPublicQuery,
@@ -290,6 +291,27 @@ async function observeDirectMessage(services: KookPublicQueryServices, job: Kook
   if (observation) await services.memoryPlugin?.observe(job, observation).catch(() => undefined);
 }
 
+function shareRead<Input, Result>(
+  lifetime: 'pending' | 'turn',
+  read: (input: Input) => Promise<Result>,
+  onRepeat?: () => void,
+) {
+  const requests = new Map<string, Promise<Result>>();
+  return (input: Input) => {
+    const key = JSON.stringify(input);
+    const existing = requests.get(key);
+    if (existing) {
+      onRepeat?.();
+      return existing;
+    }
+    const request = read(input);
+    requests.set(key, request);
+    const forget = () => requests.delete(key);
+    void request.then(lifetime === 'pending' ? forget : undefined, forget);
+    return request;
+  };
+}
+
 async function naturalLanguageReply(
   services: KookPublicQueryServices,
   job: KookIngressJob,
@@ -324,9 +346,6 @@ async function naturalLanguageReply(
   let authorizationDenied = false;
   let authorizationFailureCode: string | null = null;
   let writeAttempted = false;
-  const executedPubgQueries = new Set<string>();
-  const completedPubgQueries = new Map<string, unknown>();
-  const completedIntelligenceQueries = new Map<string, unknown>();
   const reportToolFailure = (reason: string) => {
     toolDegraded = true;
     services.onAgentDiagnostic?.({ event: 'kook_agent_error', stage: 'tool', reason, requestKey, ...(channelId ? { channelId } : {}), count: 1 });
@@ -368,6 +387,111 @@ async function naturalLanguageReply(
     }
   };
 
+  const queryByPlan = shareRead('turn', async (normalizedPlan: QueryPlan) => {
+    try {
+      const authorized = await executeAuthorized();
+      if (authorized.kind === 'unbound') return { status: 'no_team', message: '当前服务器还没有绑定 PUBG 小队。只有需要 PUBG 数据时才需要创建/绑定队伍；可以在服务器先发送 /pubg create。' };
+      if (authorized.kind === 'selection_required') return { status: 'selection_required', message: '当前用户有多支已授权队伍，需要在目标队伍频道查询。' };
+      if (authorized.kind === 'denied') return { status: 'access_denied', message: '当前发言者没有这支队伍的查询权限，或频道绑定已变化。不要尝试其他队伍。' };
+      if (authorized.kind === 'authorization_unavailable') return { status: 'authorization_unavailable', message: 'KOOK 权限校验当前不可用；不要查询 PUBG 数据或推断用户权限。请稍后重试。' };
+      const query = authorized.query;
+      const now = services.now?.() ?? new Date();
+      const context = await query.repository.getContext(query.conversation.sessionId, now);
+      const previousPlan = previousPlanFromContext(context?.references);
+      let selfPlayerId: string | undefined;
+      let selfWarning = '';
+      if (normalizedPlan.intent === 'my_stats' || normalizedPlan.subject === 'self') {
+        const claim = await services.claims.getClaimForActor(query.conversation.botAccountId, query.conversation.userId);
+        if (!claim) return { status: 'clarification', message: '这位成员尚未绑定 PUBG 账号。可在群里说“我的 PUBG 账号是 游戏名”进行验证绑定。' };
+        if (claim.pubgShard !== query.teamContext.team.platform) return { status: 'clarification', message: '已声明的平台与当前队伍平台不一致，无法查询本人战绩。' };
+        if (!query.teamContext.team.players.some(player => player.id === claim.pubgAccountId)) return { status: 'clarification', message: '本人账号不在当前队伍 roster 中。' };
+        selfPlayerId = claim.pubgAccountId;
+        if (claim.claimStatus !== 'verified') selfWarning = '本人账号为自我声明，所有权未经验证。\n';
+      }
+      const effectivePlan = normalizedPlan.intent === 'leaderboard' && normalizedPlan.metric === null
+        ? { ...normalizedPlan, metric: await query.repository.getLeaderboardMetricPreference() ?? 'damage' }
+        : normalizedPlan;
+      const execution = await (services.executor ?? new QueryPlanExecutor()).execute({
+        authorizedQuery: query,
+        plan: effectivePlan,
+        ...(previousPlan ? { previousPlan } : {}),
+        sourceMessage: currentMessage,
+        ...(selfPlayerId ? { selfPlayerId } : {}),
+        signal,
+      });
+      if (execution.kind !== 'executed') {
+        if (execution.kind === 'unavailable') reportToolFailure('pubg_domain_data_unavailable');
+        return { status: execution.kind, reason: execution.code,
+          message: queryResultMessages[execution.code] ?? '当前无法安全执行这条查询，请补充条件后再试。' };
+      }
+      await persistQueryPlan(query, execution.plan, now);
+      const toolName: PubgToolName = execution.plan.intent === 'team_damage' ? 'pubg_query_team_damage'
+        : execution.plan.intent === 'match_review' ? 'pubg_get_period_review'
+          : execution.plan.intent === 'comparison' ? 'pubg_compare_stats' : 'pubg_query_stats';
+      const actorPlayerId = execution.plan.intent === 'team_damage'
+        ? rosterPlayerId(query, execution.plan.actorName ?? execution.plan.playerName) : null;
+      const victimPlayerId = execution.plan.intent === 'team_damage'
+        ? rosterPlayerId(query, execution.plan.victimName) : null;
+      const teamDamage = execution.plan.intent === 'team_damage'
+        ? {
+          aggregateByActor: !actorPlayerId && !victimPlayerId,
+          ...(actorPlayerId ? { actorPlayerId } : {}),
+          ...(victimPlayerId ? { victimPlayerId } : {}),
+        }
+        : undefined;
+      const presented = buildPubgToolPresentation(toolName, presentationInput(execution.envelope, toolName, teamDamage), {
+        timezone: DEFAULT_TIMEZONE, now, includeCoverage: true, localizedMetrics: true, chatEmphasis: true,
+      });
+      const replyGuide = pubgReplyGuide(presented.presentation);
+      const queryResolved = execution.envelope.queryResolved;
+      const facts = buildPublicAgentFacts({
+        status: execution.envelope.status,
+        data: execution.envelope.data,
+        coverage: execution.envelope.coverage,
+        asOf: execution.envelope.asOf,
+        ...(execution.envelope.metricVersion ? { metricVersion: execution.envelope.metricVersion } : {}),
+        queryResolved,
+        evidenceRefs: execution.envelope.evidenceRefs,
+        ...(execution.envelope.error ? { error: execution.envelope.error } : {}),
+        presentation: presented.presentation,
+        displayText: presented.displayText,
+        roster: query.teamContext.team.players,
+        now,
+      });
+      const factsRange = object(facts.sourceRangeLocal);
+      const teamDamageFilters = execution.plan.intent === 'team_damage' ? {
+        sourceRange: factsRange,
+        direction: execution.plan.actorName && execution.plan.victimName
+          ? `${safeLabel(execution.plan.actorName)} → ${safeLabel(execution.plan.victimName)}` : 'all directions',
+        source: ['MELEE', 'GUN', 'VEHICLE', 'EXPLOSIVE'].includes(String(queryResolved.source)) ? queryResolved.source : 'ALL',
+        meleeKind: ['KICK', 'PUNCH', 'OTHER'].includes(String(queryResolved.meleeKind)) ? queryResolved.meleeKind : 'ALL',
+      } : undefined;
+      const toolResult = {
+        ...facts,
+        status: execution.envelope.status,
+        ...(selfWarning ? { identityWarning: selfWarning.trim() } : {}),
+        ...(teamDamageFilters ? { filtersApplied: teamDamageFilters } : {}),
+        ...(replyGuide ? { replyGuide } : {}),
+      };
+      const resultStatus = ['ok', 'partial', 'no_matches', 'error'].includes(toolResult.status)
+        ? toolResult.status : 'other';
+      reportToolTrace(`pubg_query_result_${resultStatus}`);
+      if (execution.plan.intent === 'team_damage') {
+        const resolvedDirection = queryResolved.direction ? 'pair' : 'all';
+        const resolvedSource = ['MELEE', 'GUN', 'VEHICLE', 'EXPLOSIVE'].includes(String(queryResolved.source))
+          ? String(queryResolved.source).toLocaleLowerCase('en-US') : 'all';
+        const resolvedMeleeKind = ['KICK', 'PUNCH', 'OTHER'].includes(String(queryResolved.meleeKind))
+          ? String(queryResolved.meleeKind).toLocaleLowerCase('en-US') : 'all';
+        reportToolTrace(`pubg_team_damage_filters_period_${execution.plan.period ?? 'unspecified'}_direction_${resolvedDirection}_source_${resolvedSource}_melee_${resolvedMeleeKind}`);
+      }
+      return toolResult;
+    } catch (error) {
+      reportToolFailure('pubg_query_tool_failed');
+      const safe = error instanceof Error ? safeErrors[error.message] : undefined;
+      return { status: 'unavailable', message: safe ?? 'PUBG 数据工具暂时不可用；不要猜测统计结果。' };
+    }
+  }, () => reportToolTrace('pubg_query_repeated_arguments'));
+
   const queryTool = tool({
     description: '按当前可信 KOOK 频道和发言者查询已授权小队的真实 PUBG Domain 数据。用于战绩、玩家统计、友伤、拳击/踢击、排名、历史比赛、比较和复盘。一般友伤查询不要传 meleeKind；只有当前原文明确提到踢/脚才传 KICK，明确提到拳才传 PUNCH；OTHER 只用于明确要求踢和拳以外的近战，绝不表示默认的其他伤害。不确定时传 null。姓名槽里的 none/self 等占位词视为未指定。参数仅是查询槽位。结果保留完整 Domain envelope data、共享 presentation、displayText、覆盖、新鲜度、规范时间范围和实际过滤条件；只移除内部标识、调试字段和私人数据。相同参数不得重复查询，应直接使用已有结果回答。',
     inputSchema: QueryPlanSchema,
@@ -376,129 +500,14 @@ async function naturalLanguageReply(
       if (!parsedPlan.success || parsedPlan.data.intent === 'unsupported') {
         return { status: 'clarification', message: '我还没弄清要查的内容，请补充队员、指标或时间范围。' };
       }
-      const normalizedPlan = normalizeQueryPlanForMessage(parsedPlan.data, currentMessage);
-      const queryKey = JSON.stringify(normalizedPlan);
-      if (executedPubgQueries.has(queryKey)) {
-        reportToolTrace('pubg_query_repeated_arguments');
-        return completedPubgQueries.get(queryKey)
-          ?? { status: 'duplicate_suppressed', message: '相同参数的查询已在本轮执行；请直接使用之前的工具结果回答，不要重复查询。' };
-      }
-      executedPubgQueries.add(queryKey);
-      try {
-        const authorized = await executeAuthorized();
-        if (authorized.kind === 'unbound') return { status: 'no_team', message: '当前服务器还没有绑定 PUBG 小队。只有需要 PUBG 数据时才需要创建/绑定队伍；可以在服务器先发送 /pubg create。' };
-        if (authorized.kind === 'selection_required') return { status: 'selection_required', message: '当前用户有多支已授权队伍，需要在目标队伍频道查询。' };
-        if (authorized.kind === 'denied') return { status: 'access_denied', message: '当前发言者没有这支队伍的查询权限，或频道绑定已变化。不要尝试其他队伍。' };
-        if (authorized.kind === 'authorization_unavailable') return { status: 'authorization_unavailable', message: 'KOOK 权限校验当前不可用；不要查询 PUBG 数据或推断用户权限。请稍后重试。' };
-        const query = authorized.query;
-        const now = services.now?.() ?? new Date();
-        const context = await query.repository.getContext(query.conversation.sessionId, now);
-        const previousPlan = previousPlanFromContext(context?.references);
-        let selfPlayerId: string | undefined;
-        let selfWarning = '';
-        if (normalizedPlan.intent === 'my_stats' || normalizedPlan.subject === 'self') {
-          const claim = await services.claims.getClaimForActor(query.conversation.botAccountId, query.conversation.userId);
-          if (!claim) return { status: 'clarification', message: '这位成员尚未绑定 PUBG 账号。可在群里说“我的 PUBG 账号是 游戏名”进行验证绑定。' };
-          if (claim.pubgShard !== query.teamContext.team.platform) return { status: 'clarification', message: '已声明的平台与当前队伍平台不一致，无法查询本人战绩。' };
-          if (!query.teamContext.team.players.some(player => player.id === claim.pubgAccountId)) return { status: 'clarification', message: '本人账号不在当前队伍 roster 中。' };
-          selfPlayerId = claim.pubgAccountId;
-          if (claim.claimStatus !== 'verified') selfWarning = '本人账号为自我声明，所有权未经验证。\n';
-        }
-        const effectivePlan = normalizedPlan.intent === 'leaderboard' && normalizedPlan.metric === null
-          ? { ...normalizedPlan, metric: await query.repository.getLeaderboardMetricPreference() ?? 'damage' }
-          : normalizedPlan;
-        const execution = await (services.executor ?? new QueryPlanExecutor()).execute({
-          authorizedQuery: query,
-          plan: effectivePlan,
-          ...(previousPlan ? { previousPlan } : {}),
-          sourceMessage: currentMessage,
-          ...(selfPlayerId ? { selfPlayerId } : {}),
-          signal,
-        });
-        if (execution.kind !== 'executed') {
-          if (execution.kind === 'unavailable') reportToolFailure('pubg_domain_data_unavailable');
-          const unavailable = { status: execution.kind, reason: execution.code,
-            message: queryResultMessages[execution.code] ?? '当前无法安全执行这条查询，请补充条件后再试。' };
-          completedPubgQueries.set(queryKey, unavailable);
-          return unavailable;
-        }
-        await persistQueryPlan(query, execution.plan, now);
-        const toolName: PubgToolName = execution.plan.intent === 'team_damage' ? 'pubg_query_team_damage'
-          : execution.plan.intent === 'match_review' ? 'pubg_get_period_review'
-            : execution.plan.intent === 'comparison' ? 'pubg_compare_stats' : 'pubg_query_stats';
-        const actorPlayerId = execution.plan.intent === 'team_damage'
-          ? rosterPlayerId(query, execution.plan.actorName ?? execution.plan.playerName) : null;
-        const victimPlayerId = execution.plan.intent === 'team_damage'
-          ? rosterPlayerId(query, execution.plan.victimName) : null;
-        const teamDamage = execution.plan.intent === 'team_damage'
-          ? {
-            aggregateByActor: !actorPlayerId && !victimPlayerId,
-            ...(actorPlayerId ? { actorPlayerId } : {}),
-            ...(victimPlayerId ? { victimPlayerId } : {}),
-          }
-          : undefined;
-        // The agent retells this block, so it gets the chat layout (cards, 误伤账本) and the shared reply guide.
-        const presented = buildPubgToolPresentation(toolName, presentationInput(execution.envelope, toolName, teamDamage), {
-          timezone: DEFAULT_TIMEZONE, now, includeCoverage: true, localizedMetrics: true, chatEmphasis: true,
-        });
-        const replyGuide = pubgReplyGuide(presented.presentation);
-        const queryResolved = execution.envelope.queryResolved;
-        const facts = buildPublicAgentFacts({
-          status: execution.envelope.status,
-          data: execution.envelope.data,
-          coverage: execution.envelope.coverage,
-          asOf: execution.envelope.asOf,
-          ...(execution.envelope.metricVersion ? { metricVersion: execution.envelope.metricVersion } : {}),
-          queryResolved,
-          evidenceRefs: execution.envelope.evidenceRefs,
-          ...(execution.envelope.error ? { error: execution.envelope.error } : {}),
-          presentation: presented.presentation,
-          displayText: presented.displayText,
-          roster: query.teamContext.team.players,
-          now,
-        });
-        const factsRange = object(facts.sourceRangeLocal);
-        const teamDamageFilters = execution.plan.intent === 'team_damage' ? {
-          sourceRange: factsRange,
-          direction: execution.plan.actorName && execution.plan.victimName
-            ? `${safeLabel(execution.plan.actorName)} → ${safeLabel(execution.plan.victimName)}` : 'all directions',
-          source: ['MELEE', 'GUN', 'VEHICLE', 'EXPLOSIVE'].includes(String(queryResolved.source)) ? queryResolved.source : 'ALL',
-          meleeKind: ['KICK', 'PUNCH', 'OTHER'].includes(String(queryResolved.meleeKind)) ? queryResolved.meleeKind : 'ALL',
-        } : undefined;
-        const toolResult = {
-          ...facts,
-          status: execution.envelope.status,
-          ...(selfWarning ? { identityWarning: selfWarning.trim() } : {}),
-          ...(teamDamageFilters ? { filtersApplied: teamDamageFilters } : {}),
-          ...(replyGuide ? { replyGuide } : {}),
-        };
-        const resultStatus = ['ok', 'partial', 'no_matches', 'error'].includes(toolResult.status)
-          ? toolResult.status : 'other';
-        reportToolTrace(`pubg_query_result_${resultStatus}`);
-        if (execution.plan.intent === 'team_damage') {
-          const resolvedDirection = queryResolved.direction ? 'pair' : 'all';
-          const resolvedSource = ['MELEE', 'GUN', 'VEHICLE', 'EXPLOSIVE'].includes(String(queryResolved.source))
-            ? String(queryResolved.source).toLocaleLowerCase('en-US') : 'all';
-          const resolvedMeleeKind = ['KICK', 'PUNCH', 'OTHER'].includes(String(queryResolved.meleeKind))
-            ? String(queryResolved.meleeKind).toLocaleLowerCase('en-US') : 'all';
-          reportToolTrace(`pubg_team_damage_filters_period_${execution.plan.period ?? 'unspecified'}_direction_${resolvedDirection}_source_${resolvedSource}_melee_${resolvedMeleeKind}`);
-        }
-        completedPubgQueries.set(queryKey, toolResult);
-        return toolResult;
-      } catch (error) {
-        reportToolFailure('pubg_query_tool_failed');
-        const safe = error instanceof Error ? safeErrors[error.message] : undefined;
-        const unavailable = { status: 'unavailable', message: safe ?? 'PUBG 数据工具暂时不可用；不要猜测统计结果。' };
-        completedPubgQueries.set(queryKey, unavailable);
-        return unavailable;
-      }
+      return queryByPlan(normalizeQueryPlanForMessage(parsedPlan.data, currentMessage));
     },
   });
 
   const teamInfoTool = tool({
     description: '查询当前发言者有权访问的当前 KOOK 频道小队信息和 roster。',
     inputSchema: z.object({ includeRoster: z.boolean() }).strict(),
-    execute: async ({ includeRoster }) => {
+    execute: shareRead('pending', async ({ includeRoster }) => {
       try {
         const authorized = await executeAuthorized();
         if (authorized.kind === 'unbound') return { status: 'no_team', message: '当前服务器还没有 PUBG 小队，可以继续普通聊天；需要数据时再创建或绑定。' };
@@ -514,7 +523,7 @@ async function naturalLanguageReply(
         reportToolFailure('team_info_tool_failed');
         return { status: 'unavailable', message: '当前无法读取队伍信息。' };
       }
-    },
+    }),
   });
 
   const tools = {
@@ -524,9 +533,7 @@ async function naturalLanguageReply(
       pubg_intelligence_summary: tool({
         description: '可选的 Gate Intelligence canary 只读摘要。仅对服务端当前授权且位于本地 canary allowlist 的小队可用；使用 Gate PostgreSQL 当前版本的压缩遥测特征，绝不读取 Lab SQLite 或调用 PUBG API。仅在用户询问团战结果/队友定向伤害时调用。返回覆盖、完整性、未知状态和证据别名；缺失不等于 0。',
         inputSchema: z.object({ windowDays: z.enum(['7', '30']).default('7') }).strict(),
-        execute: async ({ windowDays }) => {
-          const key = windowDays;
-          if (completedIntelligenceQueries.has(key)) return completedIntelligenceQueries.get(key);
+        execute: shareRead('turn', async ({ windowDays }) => {
           const authorized = await executeAuthorized();
           if (authorized.kind === 'unbound') return { status: 'no_team', message: '当前频道没有已绑定且授权的小队。' };
           if (authorized.kind === 'selection_required') return { status: 'selection_required', message: '请在绑定目标小队的频道查询。' };
@@ -542,16 +549,13 @@ async function naturalLanguageReply(
             const startedAt = performance.now();
             const summary = await readGatePubgIntelligence({ authorizedQuery: query, windowDays: window, now: services.now?.() ?? new Date() });
             const result = { status: 'ok', summary, kookRendering: renderGatePubgIntelligenceKook(summary, window) };
-            completedIntelligenceQueries.set(key, result);
             reportToolTrace(`pubg_intelligence_summary_${summary.coverage.freshness}_${summary.fightOutcomes.status}_matches_${summary.coverage.requestedMatches}_cached_${summary.coverage.currentFeatureMatches}_ms_${Math.round(performance.now() - startedAt)}`);
             return result;
           } catch {
             reportToolFailure('pubg_intelligence_summary_unavailable');
-            const result = { status: 'unavailable', message: '当前无法读取本队的 Gate 遥测特征；不要用其它来源替代。' };
-            completedIntelligenceQueries.set(key, result);
-            return result;
+            return { status: 'unavailable', message: '当前无法读取本队的 Gate 遥测特征；不要用其它来源替代。' };
           }
-        },
+        }),
       }),
     } : {}),
     ...(job.request.kind === 'group' && services.executeNaturalWrite ? {
@@ -599,7 +603,9 @@ async function naturalLanguageReply(
         ? services.memoryPlugin.recall(job, { query: currentMessage }).catch(() => null)
         : Promise.resolve(null),
     ]);
-    const context = buildGateWorkingContext(window, currentMessage, undefined, memoryResult?.context ?? null);
+    const policy = DEFAULT_GATE_CONTEXT_BUDGET_POLICY;
+    const memory = selectGateMemoryForPrompt(memoryResult, policy.longTermRecallTokens);
+    const context = buildGateWorkingContext(window, currentMessage, policy, memory.context);
     const currentContext = context.currentQuoteContext ? `${context.currentQuoteContext}\n` : '';
     const messages: ModelMessage[] = [
       ...(context.longTermMemoryContext
@@ -610,12 +616,8 @@ async function naturalLanguageReply(
       { role: 'user', content: `${window.currentSpeakerLabel}说：${currentContext}${context.currentMessage}` },
     ];
     const result = await runPublicKookAgent({ model: configured.model, tools, messages, signal, currentMessage });
-    if (!result.recoveryCode && context.longTermMemoryContext
-      && memoryResult?.candidates.length && services.memoryPlugin) {
-      const presented = memoryResult.candidates.filter(candidate =>
-        context.longTermMemoryContext?.includes(JSON.stringify(candidate.key))
-        && context.longTermMemoryContext?.includes(JSON.stringify(candidate.content)));
-      await services.memoryPlugin.recordUsed(job, currentMessage, presented).catch(() => undefined);
+    if (!result.recoveryCode && memory.candidates.length && services.memoryPlugin) {
+      await services.memoryPlugin.recordUsed(job, currentMessage, memory.candidates).catch(() => undefined);
     }
     const outcome = toolDegraded ? 'tool_degraded' : authorizationDenied ? 'authorization_denied' : 'replied';
     if (result.recoveryCode) {

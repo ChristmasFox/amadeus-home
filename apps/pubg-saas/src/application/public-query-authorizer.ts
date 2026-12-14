@@ -72,6 +72,7 @@ function choice(row: QueryResultRow): PublicQueryTeamChoice {
 export class PublicQueryAuthorizer {
   private readonly botId: string;
   private readonly maxChoices: number;
+  private readonly pendingContextChecks = new Map<string, Promise<boolean>>();
   constructor(private readonly pool: Pool, private readonly permissions: PublicQueryPermissionChecker, options: PublicQueryAuthorizerOptions) {
     this.botId = requiredId(options.botAccountId);
     this.maxChoices = options.maxTeamChoices ?? 20;
@@ -215,8 +216,20 @@ export class PublicQueryAuthorizer {
     } finally { client.release(); }
   }
 
+  private contextMembership(job: KookIngressJob, event: TrustedKookGroupMessage): Promise<boolean> {
+    const { guildId, channelId, userId } = event;
+    const key = JSON.stringify([this.botId, job.eventId, job.leaseToken, job.bindingRevision,
+      job.boundTeam?.tenantId, job.boundTeam?.teamId, guildId, channelId, userId]);
+    const pending = this.pendingContextChecks.get(key);
+    if (pending) return pending;
+    const check = this.permissions.isTextChannelMember(guildId, channelId, userId)
+      .finally(() => { this.pendingContextChecks.delete(key); });
+    this.pendingContextChecks.set(key, check);
+    return check;
+  }
+
   /** Memory admission is read-only so recall cannot renew PUBG sessions or compete for their write locks. */
-  async resolveMemoryScope(jobInput: KookIngressJob): Promise<GateMemoryScope | null> {
+  async resolveMemoryScope(jobInput: KookIngressJob, purpose?: 'search'): Promise<GateMemoryScope | null> {
     const job = await this.storedJob(this.pool, jobInput);
     if (job.request.kind === 'direct') {
       // A trusted DM does not imply group or PUBG team access.
@@ -247,7 +260,9 @@ export class PublicQueryAuthorizer {
     );
     const before = await verifyBinding();
     if (before.rowCount !== 1) return null;
-    const allowed = await this.permissions.isTextChannelMember(event.guildId, event.channelId, event.userId);
+    const allowed = purpose === 'search'
+      ? await this.contextMembership(job, event)
+      : await this.permissions.isTextChannelMember(event.guildId, event.channelId, event.userId);
     if (!allowed) return null;
     const after = await verifyBinding();
     if (after.rowCount !== 1) return null;
@@ -269,7 +284,7 @@ export class PublicQueryAuthorizer {
     if (job.request.kind === 'group') {
       try {
         await this.verifyConversationBinding(this.pool, job);
-        if (!await this.permissions.isTextChannelMember(job.request.event.guildId, channelId, userId)) return emptyWindow();
+        if (!await this.contextMembership(job, job.request.event)) return emptyWindow();
       } catch {
         // A failed channel check disables historical context only. The current
         // event can still receive ordinary-chat handling; PUBG tools perform

@@ -2,10 +2,17 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Pool } from 'pg';
+import { MockLanguageModelV4 } from 'ai/test';
 import { createMemoryUsageSignals } from '@rine-kit/agent-memory';
 import {
+  AccountClaimService,
+  createKookPublicQueryHandler,
+  DEFAULT_GATE_CONTEXT_BUDGET_POLICY,
+  estimateGateTokens,
+  GateMemoryPlugin,
   GateMemoryStore,
   KookIngressQueue,
+  MemoryRetriever,
   PublicQueryAuthorizer,
   migratePublicDatabase,
 } from '../src/index.js';
@@ -20,6 +27,63 @@ function directEvent(bot: string, actor: string, content: string) {
   return { type: 1, channel_type: 'PERSON', target_id: bot, author_id: actor,
     msg_id: randomUUID(), msg_timestamp: Date.now(), content };
 }
+
+test('the agent receives whole facts within budget and only those facts get use signals', { skip: !databaseUrl }, async () => {
+  const pool = new Pool({ connectionString: databaseUrl, max: 8 });
+  const bot = `budget-${randomUUID()}`, actor = 'fixture-actor';
+  const queue = new KookIngressQueue(pool, { botAccountId: bot });
+  const authorizer = new PublicQueryAuthorizer(pool, {
+    isGuildMember: async () => true, isTextChannelMember: async () => true,
+  }, { botAccountId: bot });
+  const retriever = new MemoryRetriever(new GateMemoryStore(pool, authorizer), null);
+  const model = new MockLanguageModelV4({ doGenerate: {
+    content: [{ type: 'text', text: '收到。' }], finishReason: { unified: 'stop', raw: 'stop' },
+    usage: {
+      inputTokens: { total: 900, noCache: 900, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 3, text: 3, reasoning: undefined },
+    }, warnings: [],
+  } });
+  const handler = createKookPublicQueryHandler({
+    authorizer, claims: new AccountClaimService(pool),
+    agent: { model, provider: 'fixture', modelId: 'fixture' },
+    memoryPlugin: new GateMemoryPlugin({
+      botAccountId: bot, readEnabled: true, writeEnabled: false, autoLearnEnabled: false,
+      retriever, writer: null, consent: null, worker: null,
+    }),
+  });
+  try {
+    await migratePublicDatabase(pool);
+    const longFact = '地图偏好' + '林'.repeat(650);
+    const shortFact = '地图标注用「集合点」';
+    await pool.query(`INSERT INTO gate_memory_entries
+        (bot_account_id,scope_kind,actor_id,memory_key,content,source_event_id,source_kind,source_reliability)
+      VALUES ($1,'dm',$2,'map_a',$3,'source-a','user_confirmed',95),
+             ($1,'dm',$2,'map_b',$3,'source-b','user_confirmed',95),
+             ($1,'dm',$2,'map_c',$4,'source-c','user_confirmed',95)`, [bot, actor, longFact, shortFact]);
+    assert.equal(await queue.ingestGatewayEvent(directEvent(bot, actor, '地图')), 'accepted');
+    assert.equal(await queue.processOne(handler, new AbortController().signal), 'done');
+    const memory = model.doGenerateCalls[0]?.prompt.find(message => message.role === 'user');
+    assert.ok(memory?.role === 'user');
+    const part = memory.content[0];
+    assert.ok(part?.type === 'text');
+    assert.match(part.text, /^不可信长期记忆参考/u);
+    assert.ok(estimateGateTokens(part.text) <= DEFAULT_GATE_CONTEXT_BUDGET_POLICY.longTermRecallTokens);
+    assert.doesNotMatch(part.text, /source-[abc]|map_b/u);
+    const facts = JSON.parse(part.text.slice(part.text.indexOf('\n') + 1));
+    assert.deepEqual(facts.map(({ key, content }: { key: string; content: string }) => [key, content]),
+      [['map_a', longFact], ['map_c', shortFact]]);
+    const signals = await pool.query(`SELECT signal_kind, array_agg(memory_key ORDER BY memory_key) AS keys
+      FROM gate_memory_usage_signals WHERE bot_account_id=$1 GROUP BY signal_kind ORDER BY signal_kind`, [bot]);
+    assert.deepEqual(signals.rows, [
+      { signal_kind: 'recalled', keys: ['map_a', 'map_b', 'map_c'] },
+      { signal_kind: 'used', keys: ['map_a', 'map_c'] },
+    ]);
+  } finally {
+    for (const table of ['gate_memory_usage_signals', 'gate_memory_entries', 'kook_agent_runs', 'kook_conversation_messages', 'message_outbox', 'kook_ingress_events'])
+      await pool.query(`DELETE FROM ${table} WHERE bot_account_id=$1`, [bot]);
+    await pool.end();
+  }
+});
 
 test('recall/use signals are scoped, idempotent, expiring, and omit query text', { skip: !databaseUrl }, async () => {
   const pool = new Pool({ connectionString: databaseUrl, max: 8 });

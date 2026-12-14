@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Pool } from 'pg';
-import { KookApplicationRuntime, migratePublicDatabase, type KookGatewaySocket, type KookGatewaySocketEvent } from '../src/index.js';
+import { KookApplicationRuntime, KookIngressQueue, KookMessageQueue, migratePublicDatabase, type KookGatewaySocket, type KookGatewaySocketEvent } from '../src/index.js';
 const databaseUrl = process.env.PUBG_SAAS_TEST_DATABASE_URL;
 class FixtureSocket implements KookGatewaySocket {
   private listeners = new Map<string, Array<(event: KookGatewaySocketEvent) => void>>();
@@ -28,6 +28,65 @@ async function waitFor(check: () => Promise<boolean> | boolean, label: string) {
   }
   assert.fail(`timed out: ${label}`);
 }
+
+test('commits wake idle consumers even when their empty reads are still returning', { skip: !databaseUrl }, async t => {
+  const pool = new Pool({ connectionString: databaseUrl, max: 8 });
+  const bot = `idle-${randomUUID()}`;
+  const socket = new FixtureSocket();
+  const abort = new AbortController();
+  let connected = false;
+  const sends: string[] = [];
+  const errors: string[] = [];
+  const runtime = new KookApplicationRuntime({
+    pool, botAccountId: bot, token: 'fixture-only', pollMs: 60_000,
+    onError: code => errors.push(code),
+    socketFactory: () => { connected = true; return socket; },
+    fetcher: async (input, init) => {
+      if (new URL(String(input)).pathname === '/api/v3/gateway/index')
+        return Response.json({ code: 0, data: { url: 'wss://gateway.kookapp.cn/gateway?token=fixture' } });
+      sends.push(String((init?.body as URLSearchParams).get('content')));
+      return Response.json({ code: 0, data: { msg_id: 'fixture-reply' } });
+    },
+    handler: async job => ({ type: 'text', content: `received ${job.eventId}` }),
+  });
+  let releaseIngress!: () => void, releaseOutbox!: () => void;
+  const ingressRead = new Promise<void>(resolve => { releaseIngress = resolve; });
+  const outboxRead = new Promise<void>(resolve => { releaseOutbox = resolve; });
+  const ingress = t.mock.method(KookIngressQueue.prototype, 'claimNext', async () => {
+    await ingressRead;
+    return null;
+  }, { times: 1 });
+  const outbox = t.mock.method(KookMessageQueue.prototype, 'claimNextOutbox', async () => {
+    await outboxRead;
+    return null;
+  }, { times: 1 });
+  let run: Promise<void> | undefined;
+  try {
+    await migratePublicDatabase(pool);
+    run = runtime.run(abort.signal);
+    await waitFor(() => connected && ingress.mock.callCount() > 0 && outbox.mock.callCount() > 0, 'both queues polling');
+    socket.open();
+    socket.frame({ s: 1, d: { code: 0, session_id: bot } });
+    socket.frame({ s: 0, sn: 1, d: { type: 1, channel_type: 'PERSON', target_id: bot, author_id: 'fixture-user',
+      content: 'hello', msg_id: 'hello', msg_timestamp: Date.now() } });
+    await waitFor(async () => (await pool.query('SELECT 1 FROM kook_gateway_state WHERE bot_account_id=$1 AND last_sn=1', [bot])).rowCount === 1, 'ingress commit');
+    releaseIngress();
+    await waitFor(async () => (await pool.query("SELECT 1 FROM kook_ingress_events WHERE bot_account_id=$1 AND status='done'", [bot])).rowCount === 1, 'reply commit without polling delay');
+    releaseOutbox();
+    await waitFor(() => sends.length > 0, 'delivery without polling delay');
+    assert.deepEqual(sends, ['received hello']);
+    assert.deepEqual(errors, []);
+  } finally {
+    releaseIngress();
+    releaseOutbox();
+    abort.abort();
+    await run;
+    for (const table of ['kook_conversation_checkpoints', 'kook_conversation_messages', 'message_outbox', 'kook_ingress_events', 'kook_gateway_state'])
+      await pool.query(`DELETE FROM ${table} WHERE bot_account_id=$1`, [bot]);
+    await pool.end();
+  }
+});
+
 test('runtime commits gateway ingress ahead of slow work, routes group/DM/button replies, and drains on shutdown', { skip: !databaseUrl }, async () => {
   const pool = new Pool({ connectionString: databaseUrl, max: 8 });
   const suffix = randomUUID(), bot = `runtime-${suffix}`, tenant = `tenant-${suffix}`, team = `team-${suffix}`, guild = `guild-${suffix}`, channel = `channel-${suffix}`, user = `actor-${suffix}`;

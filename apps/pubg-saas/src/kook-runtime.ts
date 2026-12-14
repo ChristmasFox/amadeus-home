@@ -32,6 +32,24 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
       finish();
   });
 }
+
+class IdleWakeup {
+  private controller = new AbortController();
+  private signal?: AbortSignal;
+
+  arm(stop: AbortSignal): AbortSignal {
+    if (!this.signal || this.signal.aborted) {
+      if (this.controller.signal.aborted) this.controller = new AbortController();
+      this.signal = AbortSignal.any([stop, this.controller.signal]);
+    }
+    return this.signal;
+  }
+
+  wake(): void {
+    this.controller.abort();
+  }
+}
+
 /** One outbound gateway plus serial ingress and outbox processors. Gateway
  * sequence advances only after durable ingress commit. The embedding process
  * owns schema migration, its Pool, signal handling and the authorized handler. */
@@ -42,6 +60,8 @@ export class KookApplicationRuntime {
   private readonly gateway: KookGatewayClient;
   private readonly welcome:KookGuildWelcomeApiClient;
   private readonly pollMs: number;
+  private readonly ingressIdle = new IdleWakeup();
+  private readonly outboxIdle = new IdleWakeup();
   private running = false;
   constructor(private readonly options: KookApplicationRuntimeOptions) {
     if (typeof options.handler !== 'function')
@@ -65,7 +85,10 @@ export class KookApplicationRuntime {
       gatewayUrlProvider: new KookGatewayApiClient({ token: options.token, ...(options.fetcher ? { fetcher: options.fetcher } : {}) }),
       stateStore: new PostgresKookGatewayStateStore(options.pool),
       socketFactory: options.socketFactory ?? createNodeWebSocketFactory(),
-      handleEvent: async (data) => { await this.ingress.ingestGatewayEvent(data); },
+      handleEvent: async data => {
+        if (await this.ingress.ingestGatewayEvent(data) === 'accepted')
+          this.ingressIdle.wake();
+      },
       ...(options.onError ? { onError: options.onError } : {}),
       ...(options.onGatewayConnectionStatus ? { onConnectionStatus: options.onGatewayConnectionStatus } : {}),
     });
@@ -105,11 +128,16 @@ export class KookApplicationRuntime {
             this.options.onError?.('kook_runtime_data_retention_failed');
           }
         }
+        const idle = this.ingressIdle.arm(signal);
         const result = await this.ingress.processOne(
           this.options.handler, signal, this.welcome,
           this.options.groupChannelProvisioner, this.options.guildJoinProvisioner,
         );
-        if (result === 'empty' || result === 'retry')
+        if (result === 'done')
+          this.outboxIdle.wake();
+        else if (result === 'empty')
+          await delay(this.pollMs, idle);
+        else if (result === 'retry')
           await delay(this.pollMs, signal);
       }
       catch {
@@ -126,7 +154,16 @@ export class KookApplicationRuntime {
           await this.outbox.pruneRetainedRecords(new Date(Date.now() - 7 * 24 * 60 * 60000));
           lastPrune = Date.now();
         }
-        await this.outbox.deliverOne({send:(...args)=>this.sender.send(...args),sendDirect:(...args)=>this.sender.sendDirect(...args),verifyWelcomeTarget:(guild,channel)=>this.welcome.verifyTarget(guild,channel)});
+        const idle = this.outboxIdle.arm(signal);
+        const result = await this.outbox.deliverOne({
+          send: (...args) => this.sender.send(...args),
+          sendDirect: (...args) => this.sender.sendDirect(...args),
+          verifyWelcomeTarget: (guild, channel) => this.welcome.verifyTarget(guild, channel),
+        });
+        if (result === 'empty') {
+          await delay(this.pollMs, idle);
+          continue;
+        }
       }
       catch {
         this.options.onError?.('kook_runtime_outbox_failed');
