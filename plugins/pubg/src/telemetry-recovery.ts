@@ -3,7 +3,9 @@ import {
   PubgApiTelemetryDownloader,
   SqlitePubgRepositoryAdapter,
   type NormalizedMatch,
+  type SqlitePubgRepository,
   type SyncState,
+  type TeamContext,
   type TelemetryFeatureKey,
   type TelemetryPrefetchAttempt,
 } from '@rine-kit/pubg-domain';
@@ -12,6 +14,10 @@ import { withPlayerChecks } from './player-checks.js';
 const BACKFILL_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
 export class LabTelemetryRepository extends SqlitePubgRepositoryAdapter {
+  constructor(sqlite: SqlitePubgRepository, scope: TeamContext, private readonly clipsPlayerId: string | null) {
+    super(sqlite, scope);
+  }
+
   override async setSyncState(state: SyncState) {
     return super.setSyncState(withPlayerChecks(state));
   }
@@ -31,9 +37,10 @@ export class LabTelemetryRepository extends SqlitePubgRepositoryAdapter {
     // into the same queue so the domain still owns deduplication, limits and backoff.
     const gaps = this.sqlite.db.prepare(`
       SELECT m.match_id FROM matches m
-      WHERE m.timestamp_ms BETWEEN ? AND ? AND m.is_competitive = 1
+      WHERE m.timestamp_ms BETWEEN ? AND ?
         AND EXISTS (SELECT 1 FROM match_players p WHERE p.match_id = m.match_id
-          AND p.account_id IN (SELECT value FROM json_each(?)))
+          AND p.account_id IN (SELECT value FROM json_each(?))
+          AND (m.is_competitive = 1 OR p.account_id = ?))
         AND NOT EXISTS (SELECT 1 FROM telemetry_features f WHERE f.match_id = m.match_id
           AND f.parser_version = ? AND f.feature_version = ?)
         AND NOT EXISTS (SELECT 1 FROM telemetry_prefetch_attempts a WHERE a.match_id = m.match_id
@@ -41,7 +48,7 @@ export class LabTelemetryRepository extends SqlitePubgRepositoryAdapter {
       ORDER BY m.timestamp_ms DESC, m.match_id
       LIMIT ?
     `).all(now.getTime() - BACKFILL_WINDOW_MS, now.getTime(), JSON.stringify(this.scope.team.players.map(p => p.id)),
-      parserVersion, featureVersion, parserVersion, featureVersion, remaining);
+      this.clipsPlayerId, parserVersion, featureVersion, parserVersion, featureVersion, remaining);
     const timestamp = now.toISOString();
     return due.concat(gaps.map((row): TelemetryPrefetchAttempt => ({
       matchId: String(row.match_id), parserVersion, featureVersion, status: 'PENDING',

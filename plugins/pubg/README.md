@@ -34,6 +34,22 @@ the protected team config and pairs it with a scope-pinned SQLite repository
 adapter. The async Domain service does not use the public SaaS database or
 infer a team from model-supplied arguments.
 
+## Personal highlights
+
+The hourly prefetch stores each player's match list in the private SQLite
+`sync_state.state_json` row. The collector checks two separate refreshes and
+the raw files before declaring a day ready. The scheduled batch report only
+summarizes prefetch runs.
+
+By default, prefetch fills gaps for ranked matches. To include ordinary matches
+that a stats query already found, set the top-level `clipsPlayerId` field in
+the existing private team JSON file. The plugin loads it from `teamConfigFile`
+or `PUBG_TEAM_CONFIG_FILE` at startup. Restart the Lab gateway after editing it.
+
+Use one roster member's exact PUBG account ID, matching `PUBG_CLIPS_PLAYER_ID`
+on the host. A missing field or an ID outside the roster leaves this option off.
+The extra matches share the existing retry queue and `maxFetches` budget.
+
 ## Daily review to a WhatsApp group
 
 `pubg-daily-review` sends **one** review a day, at **09:30 Asia/Shanghai**

@@ -20,7 +20,7 @@ function entry(id: string, ...matchIds: string[]) {
   };
 }
 
-async function fixture(t: TestContext, responses: number[] = []) {
+async function fixture(t: TestContext, responses: number[] = [], clipsPlayerId?: unknown) {
   const root = await mkdtemp(join(tmpdir(), 'lab-pubg-recovery-'));
   const config = {
     databasePath: join(root, 'matches.db'), telemetryArchiveDir: join(root, 'telemetry'),
@@ -32,7 +32,7 @@ async function fixture(t: TestContext, responses: number[] = []) {
     db.close();
     await rm(root, { recursive: true, force: true });
   });
-  await writeFile(config.teamConfigFile, JSON.stringify({ id: 'demo', label: 'Demo', platform: 'steam', players }));
+  await writeFile(config.teamConfigFile, JSON.stringify({ id: 'demo', label: 'Demo', platform: 'steam', players, clipsPlayerId }));
   await writeFile(config.apiKeyFile, 'local-fixture');
   const now = Date.now();
   const at = (hoursAgo: number) => new Date(now - hoursAgo * hour).toISOString();
@@ -63,8 +63,9 @@ async function fixture(t: TestContext, responses: number[] = []) {
         requested.resolve();
         await heldMatch.promise;
       }
+      const matchType = url.pathname.endsWith('/ordinary') ? 'normal' : 'competitive';
       return Response.json({
-        data: { id: url.pathname.split('/').at(-1), attributes: { createdAt: at(2), matchType: 'competitive', gameMode: 'squad' } },
+        data: { id: url.pathname.split('/').at(-1), attributes: { createdAt: at(2), matchType, gameMode: 'squad' } },
         included: [
           ...players.map(p => ({ type: 'participant', attributes: { stats: { playerId: p.id, name: p.name } } })),
           { id: 'current', type: 'asset', attributes: { URL: replacement } },
@@ -95,7 +96,7 @@ async function fixture(t: TestContext, responses: number[] = []) {
     },
     stats: (refresh = true) => invoke('pubg_query_stats', { selector, operation: 'report', groupBy: 'player', team: true, refresh }),
     prefetch: (maxFetches = 5, maxMatches = 500) => invoke('pubg_prefetch_telemetry', { team: true, maxFetches, maxMatches }),
-    report: () => invoke('pubg_telemetry_sync_report', { team: true }),
+    report: (reportDate?: string) => invoke('pubg_telemetry_sync_report', { team: true, reportDate }),
     query: (signal?: AbortSignal) => invoke('pubg_query_team_damage', { selector, refresh: false }, signal),
   };
 }
@@ -199,6 +200,11 @@ test('the old report describes scheduled batches without claiming complete match
   const message = (await f.report()).data.notification;
   assert.equal(message.severity, 'warning');
   assert.equal(message.summary, '当天没有定时同步批次记录。');
+  const run = (await f.prefetch()).data.run;
+  const report = (await f.report(run.reportDate)).data.notification;
+  assert.equal(report.severity, 'success');
+  assert.match(report.summary, /批次/u);
+  assert.doesNotMatch(report.summary, /同步完成/u);
 });
 
 test('the same cached damage report gets a roast only in the WhatsApp group tool context', async t => {
@@ -230,6 +236,54 @@ test('hourly prefetch includes a match discovered earlier by the stats tool and 
   assert.equal(result.data.totalDamage, 16.5);
   assert.equal(result.data.telemetry.statusCounts.HIT, 1);
   assert.deepEqual(f.assetAuth, [false]);
+});
+
+test('only the chosen roster member gets ordinary match backfill within the hourly budget', async t => {
+  const f = await fixture(t, [], 'account.a');
+  const casual = (matchId: string, accountId: string, age: number) => ({
+    ...f.match(matchId, age), isCompetitive: false, matchType: 'normal',
+    players: [{ accountId, playerName: 'Guest' }],
+  });
+  f.db.upsertMatches([
+    casual('first', 'account.a', 2), casual('second', 'account.a', 1), casual('teammate', 'account.b', 1),
+    casual('outside', 'account.outside', 1), casual('expired', 'account.a', 24 * 15),
+  ]);
+  const result = await f.prefetch(1);
+  assert.doesNotMatch(JSON.stringify(result), /clipsPlayerId/u);
+  const run = result.data.run;
+  assert.equal(run.candidateMatchCount, 2);
+  assert.equal(run.fetchedCount, 1);
+  assert.equal(run.pendingCount, 1);
+  assert.ok(await f.archive.read('second'));
+  assert.equal(await f.archive.read('first'), null);
+  assert.equal((await f.prefetch(1)).data.run.fetchedCount, 1);
+  assert.ok(await f.archive.read('first'));
+  assert.equal((await f.prefetch(1)).data.run.candidateMatchCount, 0);
+  for (const id of ['teammate', 'outside', 'expired']) assert.equal(await f.archive.read(id), null);
+  assert.deepEqual(f.assetAuth, [false, false]);
+  assert.equal(f.calls.filter(path => path.endsWith('/players')).length, 3);
+});
+
+test('an absent or invalid personal selection leaves non-ranked gaps alone', async t => {
+  for (const selected of [undefined, 'account.outside', ['account.a']]) {
+    const f = await fixture(t, [], selected);
+    f.db.upsertMatches([{ ...f.match('ordinary'), isCompetitive: false, matchType: 'normal' }]);
+    assert.equal((await f.prefetch()).data.run.candidateMatchCount, 0);
+    assert.deepEqual(f.calls, ['/shards/steam/players']);
+  }
+});
+
+test('backfilling a stats-first ordinary match reuses its stored match details', async t => {
+  const f = await fixture(t, [], 'account.a');
+  f.discover('ordinary');
+  await f.stats();
+  assert.equal(f.db.getMatch('ordinary')?.isCompetitive, false);
+  assert.equal(await f.archive.read('ordinary'), null);
+  const run = (await f.prefetch()).data.run;
+  assert.equal(run.newMatchCount, 0);
+  assert.equal(run.fetchedCount, 1);
+  assert.ok(await f.archive.read('ordinary'));
+  assert.deepEqual(f.calls, ['/shards/steam/players', '/shards/steam/matches/ordinary', '/shards/steam/players', '/replacement']);
 });
 
 test('a foreground miss fills the archive and the parsed cache before answering, including concurrent requests', async t => {

@@ -19,6 +19,7 @@ import { KURISU_REPLY_EXAMPLES, jsonToolResult as sharedJsonToolResult, querySha
 import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@agent/identity';
 import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
 import {
+  assertTeamConfig,
   businessDayWindow,
   PubgApiError,
   PubgDomainService,
@@ -419,11 +420,25 @@ function configString(config: PluginConfig, key: keyof PluginConfig, envKey: str
   return typeof configured === 'string' && configured.trim() ? configured.trim() : process.env[envKey]?.trim() || undefined;
 }
 
+function readLabTeam(path: string | undefined) {
+  if (!path) throw new Error('team_config_file_required');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    throw new Error('team_config_unreadable');
+  }
+  const team = assertTeamConfig(raw);
+  const selected = record(raw)?.clipsPlayerId;
+  const clipsPlayerId = team.players.find(player => player.id === selected)?.id ?? null;
+  return { team, clipsPlayerId };
+}
+
 function makeService(config: PluginConfig): PubgDomainService {
   const databasePath = configString(config, 'databasePath', 'PUBG_DATABASE_PATH') ?? '/data/pubg.sqlite';
   const archiveDirectory = configString(config, 'telemetryArchiveDir', 'PUBG_TELEMETRY_ARCHIVE_DIR') ?? '/var/lib/amadeus/pubg-telemetry-archive';
   const teamConfigFile = configString(config, 'teamConfigFile', 'PUBG_TEAM_CONFIG_FILE');
-  const team = loadTeamConfig({ path: teamConfigFile, required: true });
+  const { team, clipsPlayerId } = readLabTeam(teamConfigFile);
   const apiKeyFile = configString(config, 'apiKeyFile', 'PUBG_API_KEY_FILE');
   const apiKey = apiKeyFile ? readFileSync(apiKeyFile, 'utf8').trim() : process.env.PUBG_API_KEY?.trim();
   const apiBaseUrl = configString(config, 'apiBaseUrl', 'PUBG_API_BASE_URL');
@@ -431,8 +446,10 @@ function makeService(config: PluginConfig): PubgDomainService {
     ? new LabPubgApiClient({ apiKey, ...(apiBaseUrl ? { baseUrl: apiBaseUrl } : {}) })
     : undefined;
   const teamContext = createTeamContext('private', team);
-  const Repository = apiClient ? LabTelemetryRepository : SqlitePubgRepositoryAdapter;
-  const repository = new Repository(new SqlitePubgRepository(databasePath), teamContext);
+  const sqlite = new SqlitePubgRepository(databasePath);
+  const repository = apiClient
+    ? new LabTelemetryRepository(sqlite, teamContext, clipsPlayerId)
+    : new SqlitePubgRepositoryAdapter(sqlite, teamContext);
   return new PubgDomainService({
     teamContext,
     repository,
