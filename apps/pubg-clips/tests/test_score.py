@@ -1,0 +1,39 @@
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+import numpy as np
+
+from clips import score
+
+
+class OriginalMusic(unittest.TestCase):
+    def test_reproducible_with_room_for_the_break(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            track = Path(tmp) / "cue.wav"
+            score.compose(track, 1800)
+            first = track.read_bytes()
+            score.compose(track, 1800)
+            self.assertEqual(track.read_bytes(), first)
+            with wave.open(str(track)) as source:
+                self.assertEqual((source.getnchannels(), source.getframerate()), (2, score.RATE))
+                self.assertEqual(source.getnframes(), 30 * score.RATE)
+                samples = np.frombuffer(source.readframes(source.getnframes()), "<i2").astype("float32")
+            bars = samples.reshape(18, -1)
+            rms = np.sqrt(np.mean(bars**2, axis=1))
+            self.assertLess(rms[9], rms[10] / 2)
+            self.assertLess(rms[-1], rms[10] / 2)
+            self.assertLess(np.abs(samples).max(), 24000)
+            self.assertEqual(samples[-1], 0)
+
+    def test_one_frame_and_incomplete_bars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            track = Path(tmp) / "short.wav"
+            for n in (1, 77, 552, 795, 1391):
+                score.compose(track, n)
+                with wave.open(str(track)) as source:
+                    self.assertEqual(source.getnframes(), n * score.RATE // 60)
+            for n in (-1, 0, 14401, True):
+                with self.assertRaises(ValueError):
+                    score.compose(track, n)
