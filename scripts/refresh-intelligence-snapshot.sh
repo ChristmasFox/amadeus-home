@@ -107,6 +107,15 @@ print(json.dumps(summary))
 PY
 }
 new_summary="$(summary "$LOCAL_TMP")"
+if [[ -n "${PUBG_CLIPS_STATE_DIR:-}" && -n "${PUBG_CLIPS_PLAYER_ID:-}" ]]; then
+  if ! (
+    cd "$ROOT/apps/pubg-clips" &&
+      PUBG_CLIPS_PLAYER_ID="$PUBG_CLIPS_PLAYER_ID" "${PUBG_CLIPS_PYTHON:-python3.11}" -m clips.day collect \
+        --state "$PUBG_CLIPS_STATE_DIR" --snapshot "$LOCAL_TMP"
+  ) >/dev/null 2>&1; then
+    echo "PUBG_CLIPS_CALENDAR=failed" >&2
+  fi
+fi
 old_summary='{}'
 [[ -f "$SNAPSHOT" ]] && old_summary="$(summary "$SNAPSHOT" 2>/dev/null || echo '{}')"
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

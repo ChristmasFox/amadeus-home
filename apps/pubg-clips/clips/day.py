@@ -207,3 +207,48 @@ def stored(state: Path, day: str, player_id: str, *, now: datetime | None = None
         if result and reason:
             return {**result, "status": "waiting", "reason": reason}
         return result
+
+
+def main() -> int:
+    import argparse
+    import os
+
+    parser = argparse.ArgumentParser(description="Check private player coverage without printing IDs.")
+    parser.add_argument("action", choices=["collect", "verify", "observe", "stored"])
+    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--snapshot", type=Path)
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--day", help="Shanghai YYYY-MM-DD. Collect defaults to the last 7 closed days.")
+    args = parser.parse_args()
+    player = os.environ.get("PUBG_CLIPS_PLAYER_ID")
+    if not player:
+        parser.error("PUBG_CLIPS_PLAYER_ID required")
+    if args.action != "collect" and not args.day:
+        parser.error("--day required")
+    if args.action in ("collect", "observe") and not args.snapshot:
+        parser.error("--snapshot required")
+    if args.action in ("observe", "verify") and not args.archive:
+        parser.error("--archive required")
+
+    try:
+        if args.action == "collect":
+            today = datetime.now(SHANGHAI).date()
+            days = [args.day] if args.day else [(today - timedelta(days=i)).isoformat() for i in range(1, 8)]
+            records = [collect(args.state, args.snapshot, day, player) for day in days]
+            print(json.dumps(records))
+            return int(any(r["reason"] == "snapshot_invalid" for r in records))
+        if args.action == "observe":
+            result = observe(args.state, args.snapshot, args.archive, args.day, player)
+        elif args.action == "verify":
+            result = verify(args.state, args.archive, args.day, player)
+        else:
+            result = stored(args.state, args.day, player)
+        fields = ("day", "status", "reason", "checked_at", "expected", "verified")
+        print(json.dumps({k: result[k] for k in fields} if result else None))
+        return 0
+    except (OSError, ValueError, sqlite3.Error):
+        parser.exit(1, "calendar_failed\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
