@@ -152,7 +152,8 @@ class IngestTests(unittest.TestCase):
             self.send()
             self.receive()
             self.assertEqual(self.send(), "accepted")
-            self.assertEqual(ingest.events(self.state)[0]["kind"], "upload_ok")
+            self.assertEqual([(ev["kind"], ev.get("reason")) for ev in ingest.events(self.state)],
+                             [("upload_failed", "upload_interrupted"), ("upload_ok", None)])
 
     def test_corrupt_equal_size_chunk_retries_and_preserves_original(self):
         self.save()
@@ -261,3 +262,61 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(self.queue.status(), "scanning")
         self.queue.scan()
         self.assertEqual(self.queue.status(), "idle")
+
+    def test_offline_then_cancel_replays_only_fixed_failure(self):
+        key = self.queue.press()
+        with self.assertRaisesRegex(TimeoutError, "fake"):
+            self.queue.save(key, lambda: (_ for _ in ()).throw(TimeoutError("fake local details")))
+        self.queue.resolve(key)
+        self.queue.close()
+        self.connect()
+        self.assertEqual(self.send(), "cancelled")
+        event, = self.receive()
+        self.assertEqual(event["kind"], "upload_failed")
+        self.assertEqual(event["reason"], "obs_failed")
+        self.assertEqual(set(event), {"kind", "reason", "key"})
+        self.assertEqual(self.receive(), [])
+        self.assertEqual(ingest.events(self.state), [event])
+        self.assertFalse(ingest.pending(self.state))
+        self.assertFalse(list(self.replies.glob("*.receipt.json")))
+
+    def test_untrusted_issue_rejected(self):
+        key = self.queue.press()
+        self.send()
+        path = self.drop / f"{key}.pending.json"
+        wire.publish(path, {**wire.read_json(path), "issue": "arbitrary notice"})
+        failure, = self.receive()
+        self.assertEqual(failure["reason"], "upload_invalid")
+        self.assertFalse((self.replies / f"{key}.ack.json").exists())
+
+    def test_second_save_announced_while_first_file_transfers(self):
+        now = [0.]
+        with patch("time.monotonic", side_effect=lambda: now[0]), patch.object(wire, "BLOCK", 64 << 10):
+            self.save()
+            real = wire.publish
+            seen = []
+
+            def upload(path, data, **kwargs):
+                real(path, data, **kwargs)
+                if path == self.part:
+                    self.queue.press()
+                    now[0] += 1
+                if path == self.ready:
+                    seen.extend(self.drop.glob("*.pending.json"))
+
+            with patch.object(wire, "publish", upload):
+                self.send()
+            self.assertEqual(len(seen), 2)
+
+    def test_slow_first_clock_handshake_repeats_before_commit(self):
+        now = [0.]
+        with patch("time.monotonic", side_effect=lambda: now[0]):
+            self.save()
+            now[0] += 5
+            self.send()
+            self.receive()
+            self.send()
+            self.receive()
+            actual, = ingest.catalog(self.state, self.library)
+            self.assertTrue(actual["timing_trusted"])
+            self.assertLessEqual(actual["clock_uncertainty_ms"], 1000)
