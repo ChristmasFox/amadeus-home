@@ -1,0 +1,126 @@
+"""Files shared by the Windows sender and the Avalon receiver."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+BLOCK = 8 << 20
+LIMIT = 8 << 30
+JSON_LIMIT = 256 << 10
+KEY = re.compile(r"([a-z][a-z0-9-]{0,31})_([a-f0-9]{32})")
+NONCE = re.compile("[a-f0-9]{32}")
+DIGEST = re.compile("[a-f0-9]{64}")
+ROLES = {"mix", "game", "chat", "mic"}
+
+
+def utc() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def timestamp(value: str) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("bad_time")
+    parsed = datetime.fromisoformat(value)
+    if parsed.utcoffset() != timedelta():
+        raise ValueError("bad_time")
+    return parsed
+
+
+def validate_tracks(tracks: dict) -> None:
+    if not isinstance(tracks, dict) or tracks.keys() - ROLES:
+        raise ValueError("bad_tracks")
+    if any(type(i) is not int or not 0 <= i < 6 for i in tracks.values()):
+        raise ValueError("bad_tracks")
+    if len(set(tracks.values())) != len(tracks):
+        raise ValueError("bad_tracks")
+
+
+def identity(key: str, data: dict) -> dict:
+    device, cid = KEY.fullmatch(key).groups()
+    if (device, cid) != (data.get("device_id"), data.get("capture_id")):
+        raise ValueError("bad_id")
+    requested = data["requested_at"]
+    if requested is not None:
+        timestamp(requested)
+    return dict(device_id=device, capture_id=cid, requested_at=requested)
+
+
+def plan(key: str, data: dict) -> dict:
+    item = identity(key, data)
+    hashes, size = data["blocks"], data["bytes"]
+    if type(size) is not int or not 0 < size <= LIMIT:
+        raise ValueError("bad_size")
+    if not isinstance(hashes, list) or len(hashes) != (size + BLOCK - 1) // BLOCK:
+        raise ValueError("bad_blocks")
+    if any(not isinstance(h, str) or not DIGEST.fullmatch(h) for h in [data["sha256"], *hashes]):
+        raise ValueError("bad_hash")
+    validate_tracks(data["tracks"])
+    item.update(bytes=size, sha256=data["sha256"], blocks=hashes, tracks=data["tracks"])
+    if data.keys() != item.keys():
+        raise ValueError("bad_fields")
+    return item
+
+
+def timing(key: str, item: dict, done: dict) -> dict:
+    if identity(key, done) != identity(key, item) or done["sha256"] != item["sha256"]:
+        raise ValueError("bad_commit")
+    if done.keys() != {"device_id", "capture_id", "requested_at", "sha256",
+                       "clock_offset_ms", "clock_uncertainty_ms"}:
+        raise ValueError("bad_fields")
+    offset, uncertainty = done["clock_offset_ms"], done["clock_uncertainty_ms"]
+    if offset is None and uncertainty is None:
+        trusted = False
+    elif type(offset) is int and type(uncertainty) is int and uncertainty >= 0:
+        trusted = abs(offset) + uncertainty <= 3000 and item["requested_at"] is not None
+    else:
+        raise ValueError("bad_clock")
+    return dict(timing_trusted=trusted, clock_offset_ms=offset, clock_uncertainty_ms=uncertainty)
+
+
+def read_regular(path: Path, limit: int) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+            raise ValueError("bad_file")
+        raw = file.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("too_large")
+        return raw
+
+
+def read_json(path: Path) -> dict:
+    data = json.loads(read_regular(path, JSON_LIMIT))
+    if not isinstance(data, dict):
+        raise ValueError("bad_json")
+    return data
+
+
+def publish(path: Path, payload: dict | bytes, *, shared: bool = False) -> None:
+    data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".writing-")
+    try:
+        with os.fdopen(fd, "wb") as file:
+            if shared:
+                os.fchmod(fd, 0o640)
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def receipt(item: dict) -> dict:
+    return {field: item[field] for field in ("device_id", "capture_id", "bytes", "sha256", "stored_at")}
+
+
+def block_digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()

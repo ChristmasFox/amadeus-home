@@ -1,0 +1,263 @@
+import hashlib
+import plistlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from clips import ingest, ingest_wire as wire
+from clips.capture_queue import Queue, Sender
+
+TRACKS = dict(mix=0, game=1, chat=2, mic=3)
+
+
+class IngestTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.fixture = Path(temp.name) / "four.mkv"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x64:duration=3",
+            "-f", "lavfi", "-i", "sine=duration=3", "-map", "0:v", "-map", "1:a",
+            "-map", "1:a", "-map", "1:a", "-map", "1:a", "-c:v", "mpeg4", "-c:a", "aac",
+            str(cls.fixture)
+        ], check=True)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.state, self.inbox, self.library = [self.root / d for d in ("state", "inbox", "library")]
+        self.drop, self.replies = self.inbox / "drop", self.inbox / "replies"
+        self.obs = self.root / "obs"
+        self.obs.mkdir()
+        self.source = self.obs / "save.mkv"
+        self.receive()
+        self.connect()
+
+    def connect(self):
+        self.queue = Queue(self.root / "client", self.obs, "pc", TRACKS)
+        self.addCleanup(self.queue.close)
+        self.sender = Sender(self.queue, self.drop, self.replies)
+
+    def receive(self):
+        return ingest.receive(self.state, self.inbox, self.library)
+
+    def send(self):
+        row, = self.queue.outstanding()
+        return self.sender.send(row)
+
+    def save(self, source=None):
+        self.key = self.queue.press()
+        self.assertEqual(self.send(), "saving")
+        self.receive()
+        entry, = ingest.pending(self.state)
+        self.assertIsNotNone(entry["requested_at"])
+        self.assertTrue(self.queue.save(self.key, lambda: shutil.copy(source or self.fixture, self.source)))
+        self.queue.scan()
+        self.receipt = self.replies / f"{self.key}.receipt.json"
+        self.part = self.drop / f"{self.key}.0.part"
+        self.plan = self.drop / f"{self.key}.plan.json"
+        self.ready = self.drop / f"{self.key}.ready.json"
+
+    def test_end_to_end_and_cold_recovery_from_private_manifest(self):
+        self.save()
+        self.assertEqual(self.send(), "checking")
+        self.assertNotEqual(self.queue.status(), "safe")
+        event, = self.receive()
+        self.assertEqual(event["kind"], "upload_ok")
+        self.assertFalse(ingest.pending(self.state))
+        original, = ingest.catalog(self.state, self.library)
+        self.assertTrue(original["timing_trusted"])
+        self.assertEqual(original["tracks"], TRACKS)
+        self.assertGreater(original["duration"], 2.9)
+        self.assertEqual(Path(original["path"]).read_bytes(), self.source.read_bytes())
+        receipt = wire.read_json(self.receipt)
+        self.assertEqual(receipt["sha256"], hashlib.sha256(self.source.read_bytes()).hexdigest())
+        self.assertEqual(self.receive(), [])
+        self.assertEqual(ingest.events(self.state), [event])
+        self.receipt.unlink()
+        self.queue.close()
+        self.connect()
+        self.queue.scan()
+        self.assertNotEqual(self.queue.status(), "safe")
+        self.assertEqual(self.send(), "checking")
+        self.receive()
+        self.assertEqual(wire.read_json(self.receipt), receipt)
+        self.assertEqual(self.send(), "accepted")
+        self.queue.scan()
+        self.assertEqual(self.queue.status(), "safe")
+        self.queue.press()
+        self.assertNotEqual(self.queue.status(), "safe")
+        self.inbox.rename(self.root / "old-inbox")
+        self.state = self.root / "new-state"
+        self.assertEqual(self.receive(), [event])
+        self.assertEqual(wire.read_json(self.receipt), receipt)
+        self.assertEqual(ingest.catalog(self.state, self.library), [original])
+
+    def test_crash_after_publication_recovers_receipt(self):
+        self.save()
+        self.send()
+        with patch.object(ingest, "_index", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.receive()
+        self.assertFalse(self.receipt.exists())
+        source = self.library / self.key / "original.mkv"
+        self.assertEqual(source.read_bytes(), self.fixture.read_bytes())
+        self.assertEqual(ingest.catalog(self.state, self.library), [])
+        success, = self.receive()
+        self.assertEqual(success["kind"], "upload_ok")
+        self.assertEqual(self.send(), "accepted")
+        self.assertEqual(self.receive(), [])
+
+    def test_never_reissue_receipt_for_damaged_archive(self):
+        self.save()
+        self.send()
+        self.receive()
+        self.receipt.unlink()
+        archived = self.library / self.key / "original.mkv"
+        archived.write_bytes(bytes(archived.stat().st_size))
+        self.assertEqual(self.receive()[0]["kind"], "upload_failed")
+        self.assertFalse(self.receipt.exists())
+
+    def test_disappearing_local_source_requires_review_not_silent_success(self):
+        self.save()
+        self.source.unlink()
+        self.assertEqual(self.send(), "review")
+        self.assertEqual(self.queue.status(), "review")
+        self.assertFalse(self.receipt.exists())
+
+    def test_restart_resumes_only_verified_blocks(self):
+        with patch.object(wire, "BLOCK", 64 << 10):
+            self.save()
+            real = wire.publish
+
+            def interrupted(path, data, **kwargs):
+                if path.name.endswith(".1.part"):
+                    raise OSError("offline")
+                real(path, data, **kwargs)
+
+            with patch.object(wire, "publish", interrupted), self.assertRaises(OSError):
+                self.send()
+            before = self.part.stat().st_ino
+            self.receive()
+            self.assertFalse(self.receipt.exists())
+            self.queue.close()
+            self.connect()
+            self.send()
+            self.assertEqual(self.part.stat().st_ino, before)
+            self.receive()
+            self.send()
+            self.receive()
+            self.assertEqual(self.send(), "accepted")
+            self.assertEqual(ingest.events(self.state)[0]["kind"], "upload_ok")
+
+    def test_corrupt_equal_size_chunk_retries_and_preserves_original(self):
+        self.save()
+        self.send()
+        self.part.write_bytes(bytes(self.part.stat().st_size))
+        failure, = self.receive()
+        self.assertEqual(failure["kind"], "upload_failed")
+        self.assertEqual(self.receive(), [])
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse(ingest.catalog(self.state, self.library))
+        self.send()
+        success, = self.receive()
+        self.assertEqual(success["kind"], "upload_ok")
+        self.assertEqual(self.send(), "accepted")
+        original, = ingest.catalog(self.state, self.library)
+        bad = wire.read_json(self.plan) | {"sha256": "0"*64}
+        wire.publish(self.plan, bad)
+        conflict, = self.receive()
+        self.assertEqual(conflict["reason"], "id_conflict")
+        self.assertEqual(wire.read_json(self.receipt)["sha256"], original["sha256"])
+        self.assertEqual(Path(original["path"]).read_bytes(), self.fixture.read_bytes())
+
+    def test_unmatched_or_delayed_receipts_never_unlock(self):
+        self.save()
+        self.send()
+        self.receive()
+        real = wire.read_json(self.receipt)
+        for corrupt in (dict(sha256="0"*64), dict(bytes=0), dict(device_id="other"), dict(capture_id="0"*32)):
+            wire.publish(self.receipt, real | corrupt)
+            with self.assertRaises(ValueError):
+                self.send()
+            self.assertNotEqual(self.queue.status(), "safe")
+        self.receive()
+        self.assertEqual(self.send(), "accepted")
+        self.queue.scan()
+        self.assertEqual(self.queue.status(), "safe")
+
+    def test_bad_media_about_eof_and_hash(self):
+        damaged = self.root / "bad.mkv"
+        data = self.fixture.read_bytes()
+        damaged.write_bytes(data[:len(data)//3])
+        self.save(damaged)
+        self.send()
+        self.assertEqual(self.receive()[0]["kind"], "upload_failed")
+        self.assertFalse(self.receipt.exists())
+
+    def test_wrong_volume_has_no_side_effects(self):
+        root = self.root / "missing"
+        with self.assertRaises(ValueError):
+            ingest.receive(root / "state", root / "inbox", root / "library", volume_id="wrong")
+        self.assertFalse(root.exists())
+        with self.assertRaises(ValueError):
+            ingest.receive(self.state, self.inbox, self.inbox / "library")
+        self.assertFalse((self.inbox / "library").exists())
+
+    def test_existing_wrong_mount_uuid_never_creates_state(self):
+        root = self.root.resolve()
+        info = plistlib.dumps({"MountPoint": str(root), "VolumeUUID": "other"})
+        fresh_state = self.root / "unused"
+        with patch.object(Path, "is_mount", lambda p: p == root), \
+                patch.object(subprocess, "check_output", return_value=info), \
+                self.assertRaisesRegex(ValueError, "wrong_volume"):
+            ingest.receive(fresh_state, self.inbox, self.library, volume_id="expected")
+        self.assertFalse(fresh_state.exists())
+        self.assertFalse(list(self.library.iterdir()))
+
+    def test_untrusted_manifest_symlink_and_quota(self):
+        self.save()
+        self.send()
+        original = wire.read_json(self.plan)
+        for fields in (dict(path="/etc"), dict(path="../../escape"), dict(bytes=wire.LIMIT+1),
+                       dict(tracks={"chat": 0, "game": 0}), dict(blocks=[]), dict(bytes=True)):
+            wire.publish(self.plan, original | fields)
+            self.receive()
+            self.assertFalse(self.receipt.exists())
+        wire.publish(self.plan, original)
+        self.part.unlink()
+        self.part.symlink_to(self.fixture)
+        self.receive()
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse(ingest.catalog(self.state, self.library))
+
+    def test_capacity_guard_and_excessive_clock_drift(self):
+        self.save()
+        self.send()
+        wire.publish(self.ready, wire.read_json(self.ready) | {"clock_offset_ms": 4000})
+        with patch.object(shutil, "disk_usage", return_value=shutil.disk_usage(self.root)._replace(free=0)):
+            self.assertEqual(self.receive()[0]["reason"], "low_space")
+            self.assertFalse(self.receipt.exists())
+        self.receive()
+        original, = ingest.catalog(self.state, self.library)
+        self.assertFalse(original["timing_trusted"])
+        self.assertEqual(self.send(), "accepted")
+
+    def test_review_requires_explicit_resolution(self):
+        key = self.queue.press()
+        self.send()
+        self.receive()
+        with self.assertRaises(TimeoutError):
+            self.queue.save(key, lambda: (_ for _ in ()).throw(TimeoutError()))
+        self.assertEqual(self.queue.status(), "review")
+        self.queue.resolve(key)
+        self.send()
+        self.receive()
+        self.assertFalse(ingest.pending(self.state))
+        self.assertEqual(self.queue.status(), "scanning")
+        self.queue.scan()
+        self.assertEqual(self.queue.status(), "idle")
