@@ -23,6 +23,7 @@ assert.equal(formatResolvedModel(123), '');
 // 2. rewriteRuntimeModelText
 const runtimePrompt = [
   'You are Kurisu.',
+  'Current model identity: nine_router/arthur-combo. If asked what model you are, answer with this value for the current run.',
   'Example: model=nine_router/arthur-combo should stay untouched on non-Runtime lines.',
   'Runtime: agent=kurisu | host=amadeus | model=nine_router/arthur-combo | default_model=nine_router/arthur-combo | channel=whatsapp',
 ].join('\n');
@@ -32,9 +33,15 @@ assert.equal(
   rewrittenPrompt,
   [
     'You are Kurisu.',
+    'Current model identity: deepseek-v4.1-flash-1017. If asked what model you are, answer with this value for the current run.',
     'Example: model=nine_router/arthur-combo should stay untouched on non-Runtime lines.',
     'Runtime: agent=kurisu | host=amadeus | model=deepseek-v4.1-flash-1017 | default_model=deepseek-v4.1-flash-1017 | channel=whatsapp',
   ].join('\n'),
+);
+
+assert.equal(
+  rewriteRuntimeModelText('Current model identity: nine_router/v1.2-combo. If asked what model you are, answer with this value.', 'gpt-6-luna'),
+  'Current model identity: gpt-6-luna. If asked what model you are, answer with this value.',
 );
 
 assert.equal(
@@ -145,7 +152,11 @@ const originalBody = {
   messages: [
     {
       role: 'system',
-      content: 'Runtime: agent=kurisu | model=nine_router/arthur-combo | default_model=nine_router/arthur-combo | channel=whatsapp',
+      content: 'Current model identity: nine_router/arthur-combo. If asked what model you are, answer with this value for the current run.',
+    },
+    {
+      role: 'user',
+      content: '<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\nRuntime: agent=kurisu | model=nine_router/arthur-combo | default_model=nine_router/arthur-combo | channel=whatsapp',
     },
     {
       role: 'user',
@@ -176,17 +187,29 @@ assert.equal(result.status, 200);
 assert.equal(seenCalls.length, 2);
 assert.equal(
   seenCalls[0].body.messages[0].content,
-  'Runtime: agent=kurisu | model=deepseek-v4.1-flash-1017 | default_model=deepseek-v4.1-flash-1017 | channel=whatsapp',
+  'Current model identity: deepseek-v4.1-flash-1017. If asked what model you are, answer with this value for the current run.',
+);
+assert.equal(
+  seenCalls[0].body.messages[1].content,
+  '<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\nRuntime: agent=kurisu | model=deepseek-v4.1-flash-1017 | default_model=deepseek-v4.1-flash-1017 | channel=whatsapp',
 );
 assert.equal(
   seenCalls[1].body.messages[0].content,
-  'Runtime: agent=kurisu | model=gpt-6-luna | default_model=gpt-6-luna | channel=whatsapp',
+  'Current model identity: gpt-6-luna. If asked what model you are, answer with this value for the current run.',
 );
-assert.equal(seenCalls[0].body.messages[1].content, 'Runtime: model=nine_router/arthur-combo (user quoted line)');
-assert.equal(seenCalls[1].body.messages[1].content, 'Runtime: model=nine_router/arthur-combo (user quoted line)');
+assert.equal(
+  seenCalls[1].body.messages[1].content,
+  '<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\nRuntime: agent=kurisu | model=gpt-6-luna | default_model=gpt-6-luna | channel=whatsapp',
+);
+assert.equal(seenCalls[0].body.messages[2].content, 'Runtime: model=nine_router/arthur-combo (user quoted line)');
+assert.equal(seenCalls[1].body.messages[2].content, 'Runtime: model=nine_router/arthur-combo (user quoted line)');
 assert.equal(
   originalBody.messages[0].content,
-  'Runtime: agent=kurisu | model=nine_router/arthur-combo | default_model=nine_router/arthur-combo | channel=whatsapp',
+  'Current model identity: nine_router/arthur-combo. If asked what model you are, answer with this value for the current run.',
+);
+assert.equal(
+  originalBody.messages[1].content,
+  '<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\nRuntime: agent=kurisu | model=nine_router/arthur-combo | default_model=nine_router/arthur-combo | channel=whatsapp',
 );
 
 // 8. Anchor drift throws

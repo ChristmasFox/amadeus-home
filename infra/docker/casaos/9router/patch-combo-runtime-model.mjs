@@ -20,16 +20,29 @@ export function formatResolvedModel(modelStr) {
 }
 
 export function rewriteRuntimeModelText(text, resolvedModel) {
-  if (typeof text !== 'string' || !resolvedModel || !text.includes('Runtime:')) return text;
-  return text.replace(/^Runtime:.*$/gmu, line =>
-    line.replace(/\b(model|default_model)=(?:nine_router|9router)\/[^\s|]+/gu, (_, key) => `${key}=${resolvedModel}`),
-  );
+  if (typeof text !== 'string' || !resolvedModel) return text;
+  let next = text;
+  if (next.includes('Current model identity:')) {
+    next = next.replace(
+      /^Current model identity:\s*(?:nine_router|9router)\/[^\s]+?(?=\.(?:\s|$)|$)/gmu,
+      `Current model identity: ${resolvedModel}`,
+    );
+  }
+  if (next.includes('Runtime:')) {
+    next = next.replace(/^Runtime:.*$/gmu, line =>
+      line.replace(/\b(model|default_model)=(?:nine_router|9router)\/[^\s|]+/gu, (_, key) => `${key}=${resolvedModel}`),
+    );
+  }
+  return next;
 }
 
-function rewriteParts(parts, resolvedModel) {
+const INTERNAL_CONTEXT_MARKER = '<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>';
+
+function rewriteParts(parts, resolvedModel, requireInternalMarker = false) {
   let changed = false;
   const next = parts.map(part => {
     if (!part || typeof part !== 'object' || typeof part.text !== 'string') return part;
+    if (requireInternalMarker && !part.text.includes(INTERNAL_CONTEXT_MARKER)) return part;
     const text = rewriteRuntimeModelText(part.text, resolvedModel);
     if (text === part.text) return part;
     changed = true;
@@ -41,15 +54,19 @@ function rewriteParts(parts, resolvedModel) {
 function rewriteRoleList(items, resolvedModel) {
   let changed = false;
   const next = items.map(item => {
-    if (!item || typeof item !== 'object' || (item.role !== 'system' && item.role !== 'developer')) return item;
+    if (!item || typeof item !== 'object') return item;
+    const isSystem = item.role === 'system' || item.role === 'developer';
+    const isUser = item.role === 'user';
+    if (!isSystem && !isUser) return item;
     if (typeof item.content === 'string') {
+      if (isUser && !item.content.includes(INTERNAL_CONTEXT_MARKER)) return item;
       const content = rewriteRuntimeModelText(item.content, resolvedModel);
       if (content === item.content) return item;
       changed = true;
       return { ...item, content };
     }
     if (Array.isArray(item.content)) {
-      const content = rewriteParts(item.content, resolvedModel);
+      const content = rewriteParts(item.content, resolvedModel, isUser);
       if (content === item.content) return item;
       changed = true;
       return { ...item, content };
@@ -112,9 +129,10 @@ const INLINE_REPLACEMENT =
   'const trimmed=model.trim();if(!trimmed)return body;' +
   'const slash=trimmed.indexOf("/");' +
   'const resolved=slash>0&&slash+1<trimmed.length?trimmed.slice(slash+1):trimmed;' +
-  'const rwText=text=>{if(typeof text!=="string"||!text.includes("Runtime:"))return text;return text.replace(/^Runtime:.*$/gmu,line=>line.replace(/\\b(model|default_model)=(?:nine_router|9router)\\/[^\\s|]+/gu,(_,key)=>key+"="+resolved))};' +
-  'const rwParts=parts=>{let changed=!1;const next=parts.map(part=>{if(!part||typeof part!=="object"||typeof part.text!=="string")return part;const t=rwText(part.text);if(t===part.text)return part;changed=!0;return{...part,text:t}});return changed?next:parts};' +
-  'const rwList=items=>{let changed=!1;const next=items.map(item=>{if(!item||typeof item!=="object"||(item.role!=="system"&&item.role!=="developer"))return item;if(typeof item.content==="string"){const c=rwText(item.content);if(c===item.content)return item;changed=!0;return{...item,content:c}}if(Array.isArray(item.content)){const c=rwParts(item.content);if(c===item.content)return item;changed=!0;return{...item,content:c}}return item});return changed?next:items};' +
+  'const rwText=text=>{if(typeof text!=="string")return text;let out=text;if(out.includes("Current model identity:"))out=out.replace(/^Current model identity:\\s*(?:nine_router|9router)\\/[^\\s]+?(?=\\.(?:\\s|$)|$)/gmu,"Current model identity: "+resolved);if(out.includes("Runtime:"))out=out.replace(/^Runtime:.*$/gmu,line=>line.replace(/\\b(model|default_model)=(?:nine_router|9router)\\/[^\\s|]+/gu,(_,key)=>key+"="+resolved));return out};' +
+  'const icm="<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>";' +
+  'const rwParts=(parts,req)=>{let changed=!1;const next=parts.map(part=>{if(!part||typeof part!=="object"||typeof part.text!=="string")return part;if(req&&!part.text.includes(icm))return part;const t=rwText(part.text);if(t===part.text)return part;changed=!0;return{...part,text:t}});return changed?next:parts};' +
+  'const rwList=items=>{let changed=!1;const next=items.map(item=>{if(!item||typeof item!=="object")return item;const isSys=item.role==="system"||item.role==="developer",isUsr=item.role==="user";if(!isSys&&!isUsr)return item;if(typeof item.content==="string"){if(isUsr&&!item.content.includes(icm))return item;const c=rwText(item.content);if(c===item.content)return item;changed=!0;return{...item,content:c}}if(Array.isArray(item.content)){const c=rwParts(item.content,isUsr);if(c===item.content)return item;changed=!0;return{...item,content:c}}return item});return changed?next:items};' +
   'let changed=!1;const patch={};' +
   'if(Array.isArray(body.messages)){const m=rwList(body.messages);if(m!==body.messages){patch.messages=m;changed=!0}}' +
   'if(typeof body.instructions==="string"){const ins=rwText(body.instructions);if(ins!==body.instructions){patch.instructions=ins;changed=!0}}' +
