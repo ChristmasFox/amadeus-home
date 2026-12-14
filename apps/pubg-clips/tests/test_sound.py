@@ -9,7 +9,6 @@ import numpy as np
 
 from clips import sound
 
-
 RATE = 48000
 
 
@@ -34,10 +33,10 @@ def timeline(*cuts):
     at = 0
     shots = []
     for start, stop in cuts:
-        shots.append(dict(device_id="dev", capture_id="one", sha256="abc", at_frame=at,
-                          in_frame=start, out_frame=stop))
+        shots.append({"device_id": "dev", "capture_id": "one", "sha256": "abc", "at_frame": at,
+                          "in_frame": start, "out_frame": stop})
         at += stop - start
-    return dict(frames=at, shots=shots, fps=60)
+    return {"frames": at, "shots": shots, "fps": 60}
 
 
 class SoundTest(unittest.TestCase):
@@ -46,9 +45,9 @@ class SoundTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.output = self.root / "output.wav"
-        self.material = dict(device_id="dev", capture_id="one", sha256="abc",
-                             path=str(self.root / "record.mkv"),
-                             tracks={"mix": 0, "game": 1, "chat": 2, "mic": 3}, duration=4)
+        self.material = {"device_id": "dev", "capture_id": "one", "sha256": "abc",
+                             "path": str(self.root / "record.mkv"),
+                             "tracks": {"mix": 0, "game": 1, "chat": 2, "mic": 3}, "duration": 4}
 
     def capture(self, game=None, *, delay=0, chat=None, mic=None):
         if game is None:
@@ -127,7 +126,7 @@ class SoundTest(unittest.TestCase):
     def test_narration_is_audible_only_in_confirmed_gaps(self):
         self.capture()
         path = write(self.root / "voice.wav", tone(1170, .5))
-        cue = dict(start=3, end=3.5, audio_path=str(path))
+        cue = {"start": 3, "end": 3.5, "audio_path": str(path)}
         audio = self.export(timeline((0, 240)), voice=[cue])
         self.assertGreater(level(audio, 1170, 3.1), .08)
         self.assertLess(level(audio, 1170, .3), .001)
@@ -140,8 +139,8 @@ class SoundTest(unittest.TestCase):
     def test_narration_samples_do_not_round_up_to_whole_frames(self):
         self.capture()
         samples = tone(1190, .45271)
-        cue = dict(start=3, end=3 + len(samples) / RATE,
-                   audio_path=str(write(self.root / "voice.wav", samples)))
+        cue = {"start": 3, "end": 3 + len(samples) / RATE,
+                   "audio_path": str(write(self.root / "voice.wav", samples))}
         audio = self.export(timeline((0, 240)), voice=[cue])
         self.assertGreater(level(audio, 1190, 3.1), .06)
         self.assertLess(level(audio, 1190, 3.5), .001)

@@ -8,7 +8,7 @@ import os
 import re
 import stat
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 BLOCK = 8 << 20
@@ -21,12 +21,12 @@ ROLES = {"mix", "game", "chat", "mic"}
 
 
 def utc() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def timestamp(value: str) -> datetime:
     if not isinstance(value, str):
-        raise ValueError("bad_time")
+        raise TypeError("bad_time")
     parsed = datetime.fromisoformat(value)
     if parsed.utcoffset() != timedelta():
         raise ValueError("bad_time")
@@ -49,7 +49,7 @@ def identity(key: str, data: dict) -> dict:
     requested = data["requested_at"]
     if requested is not None:
         timestamp(requested)
-    return dict(device_id=device, capture_id=cid, requested_at=requested)
+    return {"device_id": device, "capture_id": cid, "requested_at": requested}
 
 
 def plan(key: str, data: dict) -> dict:
@@ -81,7 +81,7 @@ def timing(key: str, item: dict, done: dict) -> dict:
         trusted = abs(offset) + uncertainty <= 3000 and item["requested_at"] is not None
     else:
         raise ValueError("bad_clock")
-    return dict(timing_trusted=trusted, clock_offset_ms=offset, clock_uncertainty_ms=uncertainty)
+    return {"timing_trusted": trusted, "clock_offset_ms": offset, "clock_uncertainty_ms": uncertainty}
 
 
 def read_regular(path: Path, limit: int) -> bytes:
@@ -99,7 +99,7 @@ def read_regular(path: Path, limit: int) -> bytes:
 def read_json(path: Path) -> dict:
     data = json.loads(read_regular(path, JSON_LIMIT))
     if not isinstance(data, dict):
-        raise ValueError("bad_json")
+        raise TypeError("bad_json")
     return data
 
 

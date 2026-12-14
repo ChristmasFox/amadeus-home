@@ -8,7 +8,6 @@ import numpy as np
 
 from clips import beats, score
 
-
 RATE = 24000
 
 

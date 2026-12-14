@@ -11,11 +11,12 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from test_day import AT, DAY, FIRST, MIDNIGHT, NOW, SECOND, snapshot
+from test_telemetry import ALLY, ME, archive_match, logs
+
 from clips import daily, day, editions, ingest, jobs, source, watch
 from clips.capture_queue import Queue, Sender
 from clips.home import Home
-from test_day import AT, DAY, FIRST, MIDNIGHT, NOW, SECOND, snapshot
-from test_telemetry import ALLY, ME, archive_match, logs
 
 
 class PipelineTest(unittest.TestCase):

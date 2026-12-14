@@ -4,6 +4,7 @@ import math
 import wave
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -13,13 +14,21 @@ VERSION = "rejoin-1"
 BEAT = RATE * 60 // BPM
 TAU = 2 * math.pi
 
+
+class Chord(NamedTuple):
+    root: int
+    fifth: int
+    third: int
+    colour: int
+
+
 HARMONY = (
-    (37, 44, 52, 63), (33, 40, 49, 56), (35, 42, 51, 61), (32, 39, 48, 59),
-    (33, 40, 49, 56), (35, 42, 51, 61), (32, 39, 47, 54), (37, 44, 52, 59),
+    Chord(37, 44, 52, 63), Chord(33, 40, 49, 56), Chord(35, 42, 51, 61), Chord(32, 39, 48, 59),
+    Chord(33, 40, 49, 56), Chord(35, 42, 51, 61), Chord(32, 39, 47, 54), Chord(37, 44, 52, 59),
 )
 REFRAIN = (
-    (33, 40, 49, 56), (35, 42, 51, 61), (32, 39, 47, 54), (37, 44, 52, 59),
-    (33, 40, 49, 59), (35, 42, 51, 57), (40, 47, 56, 66), (37, 44, 52, 59),
+    Chord(33, 40, 49, 56), Chord(35, 42, 51, 61), Chord(32, 39, 47, 54), Chord(37, 44, 52, 59),
+    Chord(33, 40, 49, 59), Chord(35, 42, 51, 57), Chord(40, 47, 56, 66), Chord(37, 44, 52, 59),
 )
 MELODY = (
     ((0, 76, 1.45), (1.5, 75, .45), (2, 76, .95), (3, 80, .95)),
@@ -131,7 +140,7 @@ def compose(path: Path, frames: int) -> None:
         running = chorus or bar >= max(2, opening // 2)
         line = (bar - drop) % len(REFRAIN)
         chord = REFRAIN[line] if chorus else HARMONY[bar]
-        root = chord[0]
+        root = chord.root
         for i, pitch in enumerate(chord):
             pan = (.31, -.45, .62, -.7)[i]
             for detune in (-7, 6):

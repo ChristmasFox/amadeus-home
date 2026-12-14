@@ -123,13 +123,13 @@ class CaptureTests(unittest.TestCase):
 
     def test_unc_and_route_rejections(self):
         host = str(ipaddress.IPv4Address(bytes([10, 1, 2, 3])))
-        config = dict(host=host, port=4455, drop="upload", replies="read", tracks={})
+        config = {"host": host, "port": 4455, "drop": "upload", "replies": "read", "tracks": {}}
         capture.validate(config)
         path = capture.share(host, "upload")
         self.assertTrue(path.is_absolute())
         self.assertEqual(path.drive.split(chr(92))[-2:], [host, "upload"])
-        for bad in [dict(host="untrusted"), dict(drop=".."), dict(drop="READ"),
-                    dict(host=str(ipaddress.IPv4Address(socket.INADDR_LOOPBACK))),
-                    dict(tracks={"mix": 0, "game": 0})]:
+        for bad in [{"host": "untrusted"}, {"drop": ".."}, {"drop": "READ"},
+                    {"host": str(ipaddress.IPv4Address(socket.INADDR_LOOPBACK))},
+                    {"tracks": {"mix": 0, "game": 0}}]:
             with self.assertRaises(ValueError):
                 capture.validate(config | bad)

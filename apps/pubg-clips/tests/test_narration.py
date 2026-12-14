@@ -10,7 +10,6 @@ from unittest.mock import Mock, patch
 
 from clips.narration import prepare
 
-
 CUE = {"ja": "間に合ったね。", "zh": "赶上了。", "evidence": ["event-1"],
        "start": 1.25, "end": 2.5}
 CONFIG = {"CLIPS_TTS_BASE_URL": "http://localhost:22222/v1",
@@ -92,7 +91,7 @@ class NarrationTests(unittest.TestCase):
                 client, server = socket.socketpair()
                 with client, server, patch.dict("os.environ", CONFIG):
                     server.settimeout(2)
-                    connect.side_effect = lambda conn: setattr(conn, "sock", client)
+                    connect.side_effect = lambda conn, sock=client: setattr(conn, "sock", sock)
                     server.sendall((f"HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\n"
                                     f"Content-Length: {len(self.opus) + extra}\r\n\r\n").encode() + self.opus)
                     server.shutdown(socket.SHUT_WR)

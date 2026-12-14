@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from clips import jobs, notify
 
-
 DAY = "2026-04-09"
 EDIT = {
     "revision": "e" * 64, "frames": 60, "fps": 60, "version": 1, "bpm": 144, "beat_offset": 0,
@@ -245,7 +244,7 @@ jobs.publish(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], json.loads(sys.a
 """
         process = subprocess.run([sys.executable, "-c", code, str(self.state), str(self.exports), DAY,
                                   json.dumps(EDIT), json.dumps(MIX)], cwd=Path(__file__).resolve().parents[1],
-                                 timeout=10)
+                                 timeout=10, check=False)
         self.assertEqual(process.returncode, 21)
         self.assertEqual(self.active()["id"], before["id"])
         self.assertEqual(self.submit(render=None)["status"], "published")
@@ -272,7 +271,7 @@ jobs.publish(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], json.loads(sys.a
 """
         process = subprocess.run([sys.executable, "-c", code, str(self.state), str(self.exports), DAY,
                                   json.dumps(EDIT), json.dumps(MIX)], cwd=Path(__file__).resolve().parents[1],
-                                 timeout=10)
+                                 timeout=10, check=False)
         self.assertEqual(process.returncode, 19)
         self.assertEqual(self.active()["id"], original["id"])
         self.assertEqual(self.submit()["status"], "published")

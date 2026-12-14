@@ -7,10 +7,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from clips import ingest, ingest_wire as wire
+from clips import ingest
+from clips import ingest_wire as wire
 from clips.capture_queue import Queue, Sender
 
-TRACKS = dict(mix=0, game=1, chat=2, mic=3)
+TRACKS = {"mix": 0, "game": 1, "chat": 2, "mic": 3}
 
 
 class IngestTests(unittest.TestCase):
@@ -181,7 +182,7 @@ class IngestTests(unittest.TestCase):
         self.send()
         self.receive()
         real = wire.read_json(self.receipt)
-        for corrupt in (dict(sha256="0"*64), dict(bytes=0), dict(device_id="other"), dict(capture_id="0"*32)):
+        for corrupt in ({"sha256": "0"*64}, {"bytes": 0}, {"device_id": "other"}, {"capture_id": "0"*32}):
             wire.publish(self.receipt, real | corrupt)
             with self.assertRaises(ValueError):
                 self.send()
@@ -224,8 +225,8 @@ class IngestTests(unittest.TestCase):
         self.save()
         self.send()
         original = wire.read_json(self.plan)
-        for fields in (dict(path="/etc"), dict(path="../../escape"), dict(bytes=wire.LIMIT+1),
-                       dict(tracks={"chat": 0, "game": 0}), dict(blocks=[]), dict(bytes=True)):
+        for fields in ({"path": "/etc"}, {"path": "../../escape"}, {"bytes": wire.LIMIT+1},
+                       {"tracks": {"chat": 0, "game": 0}}, {"blocks": []}, {"bytes": True}):
             wire.publish(self.plan, original | fields)
             self.receive()
             self.assertFalse(self.receipt.exists())

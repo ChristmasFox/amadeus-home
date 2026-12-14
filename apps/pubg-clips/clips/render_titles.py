@@ -1,5 +1,6 @@
 """Sparse 60 fps overlay track and editable subtitle files."""
 
+import itertools
 import math
 from pathlib import Path
 
@@ -78,7 +79,7 @@ def build(folder: Path, edit: dict, voice: tuple, stem: str) -> Path | None:
     cue = None
     images = {}
     times = sorted(changes)
-    for first, stop in zip(times, times[1:]):
+    for first, stop in itertools.pairwise(times):
         cue = subtitles.get(first, cue)
         step = accents.get(first)
         key = (cue["start"] if cue else None, step)

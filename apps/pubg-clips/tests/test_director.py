@@ -3,7 +3,6 @@ import unittest
 
 from clips.director import cues, plan, validate, validate_cues
 
-
 A, B, C = [digit * 64 for digit in 'abc']
 
 

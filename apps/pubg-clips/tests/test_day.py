@@ -5,8 +5,9 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from clips import day
 from test_telemetry import archive_match, logs
+
+from clips import day
 
 DAY = "2026-01-01"
 MIDNIGHT = datetime(2026, 1, 1, 16, tzinfo=UTC)

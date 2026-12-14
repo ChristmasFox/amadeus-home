@@ -78,9 +78,9 @@ def _presentation(event: dict) -> tuple[str, str]:
     if kind == "day_empty" and expected != 0:
         raise ValueError("nonempty_day")
     duration = event.get("duration")
-    if "duration" in event or kind == "upload_ok":
-        if type(duration) not in (int, float) or not 0 < duration <= 86400:
-            raise ValueError("invalid_duration")
+    if ("duration" in event or kind == "upload_ok") and (
+            type(duration) not in (int, float) or not 0 < duration <= 86400):
+        raise ValueError("invalid_duration")
 
     headline, summary = _MESSAGES[kind]
     if kind.endswith(("_failed", "_waiting", "_skipped")):
@@ -125,7 +125,7 @@ def _enqueue(outbox: Path, machine: str | None, key: str, args: str) -> bool:
         try:
             if machine:
                 result = subprocess.run(["orb", "-m", machine, "-u", "root", "cat", str(marker)],
-                                        timeout=10, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                        timeout=10, check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 if result.returncode:
                     continue
                 raw = result.stdout

@@ -10,12 +10,12 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO
 
 from . import ingest_wire as wire
 
@@ -208,7 +208,7 @@ class Queue:
 
 def _identity(row: dict) -> dict:
     device, cid = row["key"].split("_")
-    return dict(device_id=device, capture_id=cid, requested_at=row["requested"])
+    return {"device_id": device, "capture_id": cid, "requested_at": row["requested"]}
 
 
 @dataclass
@@ -332,7 +332,7 @@ class Sender:
         if not clock and time.monotonic() - self.sent[key].tick < 5:
             return "upload"
         if not clock:
-            clock = dict(clock_offset_ms=None, clock_uncertainty_ms=None)
+            clock = {"clock_offset_ms": None, "clock_uncertainty_ms": None}
         wire.publish(commit, dict(_identity(row), sha256=self.staged[key], **clock))
         del self.staged[key]
         return "rejected" if failure.exists() else "checking"

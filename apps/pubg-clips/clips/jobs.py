@@ -8,6 +8,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import subprocess
 from collections.abc import Callable
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -310,7 +311,8 @@ def publish(state: Path, exports: Path, day: str, edit: dict, *, mix: dict, rend
             _want(db, day, kind, key)
         try:
             result = _run(db, state, exports, job, render, current)
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError, EOFError,
+                sqlite3.Error, subprocess.SubprocessError) as error:
             reason = str(error)
             if kind != "voice" or reason not in ("tts_failed", "tts_unconfigured", "no_voice_window"):
                 reason = "render_failed"

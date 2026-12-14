@@ -63,7 +63,7 @@ def _kurisu() -> tuple[Synth, str]:
 
 def _validate(cues: list[dict]) -> None:
     if not isinstance(cues, list):
-        raise ValueError("invalid_cues")
+        raise TypeError("invalid_cues")
     previous = 0
     for cue in cues:
         if not isinstance(cue, dict) or cue.keys() != {"start", "end", "ja", "zh", "evidence"}:

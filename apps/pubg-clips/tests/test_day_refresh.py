@@ -9,8 +9,9 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from clips import day
 from test_day import snapshot
+
+from clips import day
 
 APP = Path(__file__).resolve().parents[1]
 

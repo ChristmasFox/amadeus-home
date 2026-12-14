@@ -28,8 +28,8 @@ def recording(root):
         "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "2:a", "-vf", "setpts=PTS+0.25/TB",
         "-c:v", "libx264", "-threads", "2", "-qp", "0", "-g", "180", "-fps_mode", "passthrough",
         "-c:a", "pcm_s16le", str(path)], check=True)
-    return dict(device_id="dev", capture_id="clip", sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-                path=str(path), tracks={"game": 0, "chat": 1, "mic": 2}, video_offset=.25, duration=3)
+    return {"device_id": "dev", "capture_id": "clip", "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "path": str(path), "tracks": {"game": 0, "chat": 1, "mic": 2}, "video_offset": .25, "duration": 3}
 
 
 def pixels(movie):
@@ -43,8 +43,8 @@ def voice(root: Path):
     speech = root / "voice.wav"
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                     "sine=f=600:d=0.6:r=48000", str(speech)], check=True)
-    return [dict(start=.2, end=.8, ja="仲間が助けてくれたね。", zh="队友把你扶起来了。",
-                 audio_path=str(speech), evidence=["event"])]
+    return [{"start": .2, "end": .8, "ja": "仲間が助けてくれたね。", "zh": "队友把你扶起来了。",
+                 "audio_path": str(speech), "evidence": ["event"]}]
 
 
 class RenderTest(unittest.TestCase):
@@ -54,8 +54,8 @@ class RenderTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.source = recording(self.root)
         self.movie = self.root / "daily.mp4"
-        first = dict(sha256=self.source["sha256"], in_frame=75, out_frame=132, accent_frame=90)
-        second = dict(sha256=self.source["sha256"], in_frame=8, out_frame=58)
+        first = {"sha256": self.source["sha256"], "in_frame": 75, "out_frame": 132, "accent_frame": 90}
+        second = {"sha256": self.source["sha256"], "in_frame": 8, "out_frame": 58}
         self.edit = director.plan([self.source], overrides={"shots": [first, second]})
 
     def test_subframe_seek_preserves_reordered_frames_and_audio_markers(self):
@@ -95,7 +95,7 @@ class RenderTest(unittest.TestCase):
     def test_rejects_incomplete_footage_and_stale_edits(self):
         self.source["duration"] = 4
         edl = director.plan([self.source], overrides={"shots": [
-            dict(sha256=self.source["sha256"], in_frame=120, out_frame=230)]})
+            {"sha256": self.source["sha256"], "in_frame": 120, "out_frame": 230}]})
         with self.assertRaises(ValueError):
             render.render(edl, [self.source], self.movie)
         self.edit["shots"][0]["in_frame"] = 70
@@ -111,7 +111,7 @@ class RenderTest(unittest.TestCase):
         self.source["path"] = str(path)
         self.source["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
         edit = director.plan([self.source], overrides={"shots": [
-            dict(sha256=self.source["sha256"], in_frame=0, out_frame=80)]})
+            {"sha256": self.source["sha256"], "in_frame": 0, "out_frame": 80}]})
         with self.assertRaises(ValueError):
             render.render(edit, [self.source], self.movie)
         self.assertFalse(self.movie.exists())

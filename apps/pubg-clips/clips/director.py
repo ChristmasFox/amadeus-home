@@ -139,7 +139,7 @@ def plan(materials: list[dict], report: dict | None = None, *, overrides: dict |
         catalog.setdefault(source["sha256"], source)
     options = {} if overrides is None else overrides
     if not isinstance(options, dict):
-        raise ValueError("invalid_edits")
+        raise TypeError("invalid_edits")
     if "shots" in options:
         rows = options["shots"]
         if options.keys() != {"shots"} or not isinstance(rows, list) or not rows:
@@ -457,7 +457,7 @@ def validate_cues(edit: dict, report: dict | None, materials: list[dict], reques
     """Text may change locally. The recording, reserved gap and event association stay locked."""
     allowed = {c["evidence"][0]: c for c in cues(edit, report, materials)}
     if not isinstance(requests, list):
-        raise ValueError("invalid_cues")
+        raise TypeError("invalid_cues")
     previous = 0
     for cue in requests:
         if not isinstance(cue, dict) or cue.keys() != {"start", "end", "ja", "zh", "evidence"}:

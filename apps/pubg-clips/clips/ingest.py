@@ -113,7 +113,7 @@ def _probe(path: Path, roles: dict) -> dict:
             raise ValueError("no_video")
     count = sum(s["codec_type"] == "audio" for s in info["streams"])
     tracks = {name: i for name, i in roles.items() if i < count}
-    return dict(duration=duration, tracks=tracks, audio_check=set(tracks) != wire.ROLES)
+    return {"duration": duration, "tracks": tracks, "audio_check": set(tracks) != wire.ROLES}
 
 
 def _index(db: sqlite3.Connection, key: str, item: dict) -> None:
@@ -256,7 +256,7 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
     expected = wire.receipt(item)
     try:
         matches = wire.read_json(answer) == expected
-    except (FileNotFoundError, ValueError):
+    except (FileNotFoundError, ValueError, TypeError):
         matches = False
     if not matches:
         if row and _recover(library, key) != item:
@@ -288,6 +288,6 @@ def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = 
                 event = _emit(db, key, "upload_failed", reason=reason)
                 failure = replies / f"{key}.error.json"
                 if event or not failure.exists():
-                    wire.publish(failure, dict(reason=reason), shared=True)
+                    wire.publish(failure, {"reason": reason}, shared=True)
         rows = db.execute("SELECT item FROM events WHERE rowid>? ORDER BY rowid", (last,))
         return [json.loads(row[0]) for row in rows]

@@ -98,7 +98,7 @@ class NotificationTests(unittest.TestCase):
         self.assertTrue(any("尚未收到录像" in e["summary"] for e in events))
 
     def test_reject_forgery_before_recording(self):
-        day = dict(kind="day_ready", key="x", day="2026-01-30", expected=3, verified=3)
+        day = {"kind": "day_ready", "key": "x", "day": "2026-01-30", "expected": 3, "verified": 3}
         for event in (dict(self.event, source="codex"), dict(self.event, kind="unknown"),
                       dict(self.event, duration=-1), dict(self.event, duration=float("nan")),
                       dict(day, day="2026-02-29"), dict(day, verified=2), dict(day, verified=True),

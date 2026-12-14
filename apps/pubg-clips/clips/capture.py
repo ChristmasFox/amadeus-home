@@ -52,20 +52,21 @@ def share(host: str, name: str) -> PureWindowsPath:
 
 
 def check_route(host: str) -> None:
-    script = """
+    script = f"""
     $ErrorActionPreference = 'Stop'
-    $route = Find-NetRoute -RemoteIPAddress '%s' | Where-Object { $_.NextHop }
+    $route = Find-NetRoute -RemoteIPAddress '{ipaddress.IPv4Address(host)}' | Where-Object {{ $_.NextHop }}
     $cards = (Get-NetAdapter -Physical | Where-Object Status -eq 'Up').ifIndex
-    if ($route.NextHop -ne [IPAddress]::Any.ToString() -or $route.InterfaceIndex -notin $cards) { exit 1 }
-    """ % ipaddress.IPv4Address(host)
+    if ($route.NextHop -ne [IPAddress]::Any.ToString() -or $route.InterfaceIndex -notin $cards) {{ exit 1 }}
+    """
     subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=10, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def setup(state: Path) -> None:
-    import win32crypt
     from tkinter import Tk, filedialog
+
+    import win32crypt
 
     root = Tk()
     root.withdraw()
@@ -93,12 +94,13 @@ def setup(state: Path) -> None:
 
 
 def tray(state: Path, config: dict) -> None:
+    from ctypes import wintypes
+
     import pystray
+    import websocket
+    import win32api
     import win32crypt
     import win32event
-    import win32api
-    import websocket
-    from ctypes import wintypes
     from PIL import Image, ImageDraw
 
     mutex = win32event.CreateMutex(None, False, r"Local\AmadeusClipsTray")

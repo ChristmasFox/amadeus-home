@@ -56,7 +56,7 @@ def check(path: Path, frames: int) -> dict:
     lufs, peak = map(float, values)
     if abs(lufs + 16) > 2 or peak > -1:
         raise ValueError("aac_out_of_range")
-    return dict(frames=frames, duration=duration, lufs=lufs, true_peak_db=peak)
+    return {"frames": frames, "duration": duration, "lufs": lufs, "true_peak_db": peak}
 
 
 def _feed(shot: dict, source: dict, pipe) -> None:
