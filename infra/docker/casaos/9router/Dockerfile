@@ -37,6 +37,8 @@ COPY infra/docker/casaos/9router/patch-image-upstream-diagnostics.mjs /opt/amade
 RUN node /opt/amadeus/patch-image-upstream-diagnostics.mjs --root /usr/local/lib/node_modules/9router --apply
 COPY infra/docker/casaos/9router/patch-image-combo-safety.mjs /opt/amadeus/patch-image-combo-safety.mjs
 RUN node /opt/amadeus/patch-image-combo-safety.mjs --root /usr/local/lib/node_modules/9router --apply
+COPY infra/docker/casaos/9router/patch-combo-runtime-model.mjs /opt/amadeus/patch-combo-runtime-model.mjs
+RUN node /opt/amadeus/patch-combo-runtime-model.mjs --root /usr/local/lib/node_modules/9router --apply
 COPY infra/docker/casaos/9router/patch-combo-location-fallback.mjs /opt/amadeus/patch-combo-location-fallback.mjs
 RUN node /opt/amadeus/patch-combo-location-fallback.mjs --root /usr/local/lib/node_modules/9router --apply
 # 0.6.2's own fetch wrapper may not recognise the global FormData, so build multipart bytes directly.
@@ -47,6 +49,7 @@ RUN node /opt/amadeus/patch-grok-strip-external-web-access.mjs --root /usr/local
 # The pinned upstream image also keeps a standalone bundle at /app. Keep its
 # Combo safety behavior identical and require the same exact 0.6.2 version.
 RUN node /opt/amadeus/patch-image-combo-safety.mjs --root /app --apply
+RUN node /opt/amadeus/patch-combo-runtime-model.mjs --root /app --apply
 
 # The upstream Docker image runs the packaged server directly. The npm CLI is
 # desktop-oriented and can exit after launching its tray/server child in a
