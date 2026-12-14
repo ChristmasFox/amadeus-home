@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 spec = importlib.util.spec_from_file_location('vps_reality_probe', Path(__file__).with_name('vps-reality-probe.py'))
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
@@ -55,6 +56,53 @@ class ProbeRetryTests(unittest.TestCase):
         self.assertIn('m204_vps_probe_failed_attempts{job="vps-reality",probe="subscription"} 3', checks[0])
         self.assertNotIn('timestamp_seconds', '\n'.join(checks[0]))
         self.assertIn('timestamp_seconds', '\n'.join(checks[1]))
+
+
+class FailoverIntegrationTests(unittest.TestCase):
+    def test_backup_success_does_not_hide_primary_alert_and_metrics_publish_first(self):
+        import vps_reality_failover as routes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flag = root / 'enabled'
+            flag.touch()
+            sequence = []
+
+            def publish(lines):
+                sequence.append('\n'.join(lines))
+
+            def switch(path, controller, primary, now, *, published):
+                self.assertTrue(published)
+                self.assertEqual(primary, (False, 3))
+                self.assertEqual(path, root / 'failover.json')
+                self.assertTrue(any('probe="reality"} 3' in batch for batch in sequence))
+                return ['route-result']
+
+            with patch.object(probe, 'STATE', root), patch.object(probe, 'FAILOVER', flag), \
+                 patch.object(sys, 'argv', ['probe', '--push', '--apply']), \
+                 patch.object(probe, 'load_node', return_value={}), \
+                 patch.object(probe, 'probe', return_value=False) as primary, \
+                 patch.object(probe, 'probe_subscription', return_value=True), \
+                 patch.object(probe, 'push', side_effect=publish), \
+                 patch.object(routes, 'run', side_effect=switch):
+                self.assertEqual(probe.main(), 1)
+            self.assertEqual(primary.call_count, 3)
+            self.assertEqual(sequence[-1], 'route-result')
+
+    def test_read_only_check_never_switches_or_notifies(self):
+        import vps_reality_failover as routes
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(probe, 'STATE', Path(tmp)), \
+             patch.object(probe, 'FAILOVER', Path(__file__)), \
+             patch.object(sys, 'argv', ['probe']), \
+             patch.object(probe, 'load_node', return_value={}), \
+             patch.object(probe, 'probe', return_value=False), \
+             patch.object(probe, 'probe_subscription', return_value=True), \
+             patch.object(routes, 'run') as switch, patch.object(probe, 'push') as publish:
+            self.assertEqual(probe.main(), 1)
+            switch.assert_not_called()
+            publish.assert_not_called()
 
 
 class SubscriptionProbeTests(unittest.TestCase):

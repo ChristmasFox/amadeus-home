@@ -19,6 +19,7 @@ PROFILES = CONFIG.with_name('profiles.yaml')
 CLIENT = '/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo'
 NODE = 'Amadeus-M204-Net-Core-Reality'
 STATE = Path.home() / '.local/state/amadeus/vps-reality-probe'
+FAILOVER = Path(__file__).with_name('reality-failover.enabled')
 MAX_PROBE_ATTEMPTS = 3
 REMOTE_PUSH = r'''
 import socket, subprocess, sys, urllib.request
@@ -155,6 +156,7 @@ def main():
             return 1
         all_checks_ok = True
         export_failed = False
+        primary_published = False
         with ThreadPoolExecutor(max_workers=2) as workers:
             pending = {
                 workers.submit(run_probe, lambda: probe(load_node())): 'reality',
@@ -163,6 +165,8 @@ def main():
             for completed, future in enumerate(as_completed(pending), start=1):
                 name = pending[future]
                 success, failures = future.result()
+                if name == 'reality':
+                    primary = (success, failures)
                 all_checks_ok = all_checks_ok and success
                 print(f'{name.upper()}_PROBE=' + ('passed' if success else 'failed'), flush=True)
                 if args.push:
@@ -171,9 +175,21 @@ def main():
                         lines.append(f'm204_vps_reality_probe_timestamp_seconds{{job="vps-reality"}} {int(time.time())}')
                     try:
                         push(lines)
+                        if name == 'reality':
+                            primary_published = True
                     except (OSError, subprocess.SubprocessError):
                         print('REALITY_PROBE_METRIC=unavailable', flush=True)
                         export_failed = True
+        if args.apply and args.push and FAILOVER.is_file():
+            # Publish the independent primary result first, even when a backup works.
+            from vps_reality_failover import Controller, run
+            lines = run(STATE / 'failover.json', lambda: Controller(CONFIG, NODE), primary,
+                        int(time.time()), published=primary_published)
+            try:
+                push(lines)
+            except (OSError, subprocess.SubprocessError):
+                print('REALITY_ROUTE_METRIC=unavailable', flush=True)
+                export_failed = True
         return 0 if all_checks_ok and not export_failed else 1
 
 
