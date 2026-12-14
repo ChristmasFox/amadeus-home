@@ -3,13 +3,19 @@ import {
   PubgApiTelemetryDownloader,
   SqlitePubgRepositoryAdapter,
   type NormalizedMatch,
+  type SyncState,
   type TelemetryFeatureKey,
   type TelemetryPrefetchAttempt,
 } from '@rine-kit/pubg-domain';
+import { withPlayerChecks } from './player-checks.js';
 
 const BACKFILL_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
 export class LabTelemetryRepository extends SqlitePubgRepositoryAdapter {
+  override async setSyncState(state: SyncState) {
+    return super.setSyncState(withPlayerChecks(state));
+  }
+
   override async get(key: TelemetryFeatureKey) {
     const cached = await super.get(key);
     // An empty array is a verified zero. A missing field still needs extraction.

@@ -8,6 +8,7 @@ import { commentaryAddressRule } from './group-addressing.js';
 import { completeTeamReport, teamReplyGuide, teamRoastStyle } from './team-commentary.js';
 import { isWhatsAppGroup } from './turn-keys.js';
 import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
+import { LabPubgApiClient } from './player-checks.js';
 import { registerPubgEvidenceGuard, takeTeamReportCall } from './evidence-guard.js';
 import { registerPubgRepeatGuard } from './repeat-guard.js';
 import { registerEmptyReplyGuard } from './empty-reply-guard.js';
@@ -19,7 +20,6 @@ import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@ag
 import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
 import {
   businessDayWindow,
-  PubgApiClient,
   PubgApiError,
   PubgDomainService,
   SqlitePubgRepository,
@@ -378,7 +378,8 @@ async function telemetrySyncReportWithNotification(service: PubgDomainService, i
   const unavailableCount = Number(summary.unavailableCount ?? 0);
   const pendingCount = Number(summary.pendingCount ?? 0);
   const failedMatchIds = Array.isArray(summary.failedMatchIds) ? summary.failedMatchIds : [];
-  const partial = unavailableCount > 0 || pendingCount > 0 || failedMatchIds.length > 0 || envelope.status === 'partial';
+  const noRuns = !Number(summary.runCount);
+  const incomplete = noRuns || unavailableCount > 0 || pendingCount > 0 || failedMatchIds.length > 0 || envelope.status === 'partial';
   const asOf = envelope.asOf;
   return {
     ...envelope,
@@ -388,11 +389,11 @@ async function telemetrySyncReportWithNotification(service: PubgDomainService, i
         type: 'worldline_notification_intent',
         eventType: 'pubg_telemetry_sync',
         kind: 'telemetry_sync',
-        severity: partial ? 'warning' : 'success',
-        significance: partial ? 'major' : 'notable',
+        severity: incomplete ? 'warning' : 'success',
+        significance: incomplete ? 'major' : 'notable',
         eventKey: `pubg-sync:${String(summary.reportDate ?? 'unknown')}`,
         source: 'pubg-sync',
-        headline: 'PUBG Telemetry 同步',
+        headline: 'PUBG Telemetry 批次汇总',
         facts: [
           { label: '日期', value: typeof summary.reportDate === 'string' ? summary.reportDate : null, evidenceRefs: [] },
           { label: '定时检查', value: Number.isFinite(Number(summary.runCount)) ? Number(summary.runCount) : null, evidenceRefs: [] },
@@ -403,7 +404,8 @@ async function telemetrySyncReportWithNotification(service: PubgDomainService, i
           { label: '等待后续重试', value: Number.isFinite(pendingCount) ? pendingCount : null, evidenceRefs: [] },
           { label: '异常对局', value: failedMatchIds.length, evidenceRefs: [] },
         ],
-        summary: partial ? 'PUBG Telemetry 同步部分完成，未完成项将继续重试。' : 'PUBG Telemetry 同步完成。',
+        summary: noRuns ? '当天没有定时同步批次记录。'
+          : incomplete ? '部分批次仍有未同步的对局。' : '已汇总当天的定时同步批次。',
         dataUpdatedAt: asOf,
         occurredAt: asOf,
         worldLineClosing: true,
@@ -426,7 +428,7 @@ function makeService(config: PluginConfig): PubgDomainService {
   const apiKey = apiKeyFile ? readFileSync(apiKeyFile, 'utf8').trim() : process.env.PUBG_API_KEY?.trim();
   const apiBaseUrl = configString(config, 'apiBaseUrl', 'PUBG_API_BASE_URL');
   const apiClient = apiKey
-    ? new PubgApiClient({ apiKey, ...(apiBaseUrl ? { baseUrl: apiBaseUrl } : {}) })
+    ? new LabPubgApiClient({ apiKey, ...(apiBaseUrl ? { baseUrl: apiBaseUrl } : {}) })
     : undefined;
   const teamContext = createTeamContext('private', team);
   const Repository = apiClient ? LabTelemetryRepository : SqlitePubgRepositoryAdapter;

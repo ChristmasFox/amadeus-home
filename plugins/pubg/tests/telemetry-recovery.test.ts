@@ -13,6 +13,13 @@ const hour = 3_600_000;
 const asset = 'https://cdn.example/stored';
 const replacement = 'https://cdn.example/replacement';
 
+function entry(id: string, ...matchIds: string[]) {
+  return {
+    id, type: 'player', attributes: { name: players.find(player => player.id === id)?.name },
+    relationships: { matches: { data: matchIds.map(id => ({ type: 'match', id })) } },
+  };
+}
+
 async function fixture(t: TestContext, responses: number[] = []) {
   const root = await mkdtemp(join(tmpdir(), 'lab-pubg-recovery-'));
   const config = {
@@ -32,7 +39,9 @@ async function fixture(t: TestContext, responses: number[] = []) {
   const selector = { type: 'time_range', from: at(24), to: at(0) };
   const calls: string[] = [];
   const assetAuth: boolean[] = [];
-  let discovery: string[] = [];
+  let discovery: unknown = { data: players.map(p => entry(p.id)) };
+  const heldMatch = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
   const match = (matchId: string, age = 2) => ({
     matchId, createdAt: at(age), isCompetitive: true, shard: 'steam', telemetryUrl: asset,
     players: players.map(p => ({ accountId: p.id, playerName: p.name })),
@@ -46,11 +55,14 @@ async function fixture(t: TestContext, responses: number[] = []) {
     const url = new URL(resource);
     calls.push(url.pathname);
     if (url.origin === config.apiBaseUrl && url.pathname === '/shards/steam/players') {
-      return Response.json({ data: players.map(p => ({
-        id: p.id, attributes: { name: p.name }, relationships: { matches: { data: discovery.map(id => ({ id })) } },
-      })) });
+      return Response.json(discovery);
     }
     if (url.origin === config.apiBaseUrl && url.pathname.startsWith('/shards/steam/matches/')) {
+      if (url.pathname.endsWith('/unavailable')) return new Response(null, { status: 404 });
+      if (url.pathname.endsWith('/slow')) {
+        requested.resolve();
+        await heldMatch.promise;
+      }
       return Response.json({
         data: { id: url.pathname.split('/').at(-1), attributes: { createdAt: at(2), matchType: 'competitive', gameMode: 'squad' } },
         included: [
@@ -71,12 +83,123 @@ async function fixture(t: TestContext, responses: number[] = []) {
   }
   return {
     db, match, calls, assetAuth, config, selector, archive: new RawTelemetryArchive(config.telemetryArchiveDir),
-    discover(...ids: string[]) { discovery = ids; },
-    stats: () => invoke('pubg_query_stats', { selector, operation: 'report', groupBy: 'player', team: true, refresh: true }),
-    prefetch: (maxFetches = 5) => invoke('pubg_prefetch_telemetry', { team: true, maxFetches }),
+    discover(...ids: string[]) { discovery = { data: players.map(p => entry(p.id, ...ids)) }; },
+    response(body: unknown) { discovery = body; },
+    requested: requested.promise, release: heldMatch.resolve,
+    snapshot() {
+      const row = db.db.prepare('SELECT checked_at, state_json FROM sync_state').get();
+      assert.ok(row);
+      const state = JSON.parse(String(row.state_json));
+      assert.equal(state.checkedAt, row.checked_at);
+      return state;
+    },
+    stats: (refresh = true) => invoke('pubg_query_stats', { selector, operation: 'report', groupBy: 'player', team: true, refresh }),
+    prefetch: (maxFetches = 5, maxMatches = 500) => invoke('pubg_prefetch_telemetry', { team: true, maxFetches, maxMatches }),
+    report: () => invoke('pubg_telemetry_sync_report', { team: true }),
     query: (signal?: AbortSignal) => invoke('pubg_query_team_damage', { selector, refresh: false }, signal),
   };
 }
+
+test('player checks stay in the SQLite sync row and a cache hit does not count as a new check', async t => {
+  const f = await fixture(t);
+  const before = Date.now();
+  f.response({ data: [entry('account.a', 'm1', 'm2'), entry('account.b')] });
+  const stats = await f.stats();
+  const state = f.snapshot();
+  const start = state.playerChecks[0].coverageStart;
+  assert.ok(Date.parse(start) >= before - 14 * 24 * hour);
+  assert.ok(Date.parse(start) <= Date.now() - 14 * 24 * hour);
+  assert.deepEqual(state.playerChecks, [
+    { accountId: 'account.a', found: true, truncated: false, coverageStart: start, coverageEnd: state.checkedAt, matchIds: ['m1', 'm2'] },
+    { accountId: 'account.b', found: true, truncated: false, coverageStart: start, coverageEnd: state.checkedAt, matchIds: [] },
+  ]);
+  assert.equal(state.coverage.checkedAt, state.checkedAt);
+  assert.equal(state.coverage.status, 'OK');
+  assert.equal(state.source.playerApiCalls, 1);
+  assert.deepEqual(state.discoveredMatchIds, ['m1', 'm2']);
+  const cached = await f.stats(false);
+  assert.deepEqual(f.snapshot(), state);
+  assert.deepEqual(f.calls, ['/shards/steam/players', '/shards/steam/matches/m1', '/shards/steam/matches/m2']);
+  assert.doesNotMatch(JSON.stringify([stats, cached, state.source, state.coverage]), /playerChecks/u);
+});
+
+test('missing, invalid or duplicate player rows cannot establish a zero-match day', async t => {
+  const f = await fixture(t);
+  for (const rows of [
+    [],
+    [{ id: 'account.a' }],
+    [{ id: 'account.a', relationships: { matches: { data: null } } }],
+    [{ id: 'account.a', relationships: { matches: { data: [{ id: ' ' }] } } }],
+    [{ id: 'account.a', relationships: { matches: { data: [{ type: 'asset', id: 'invalid' }] } } }],
+    [{ id: 'account.a', relationships: { matches: { data: [], links: { next: 'page-two' } } } }],
+    [entry('account.a', 'unreliable'), entry('account.a')],
+    [entry('account.a'), { id: ['account.a'] }],
+  ]) {
+    f.response({ data: [...rows, entry('account.b')] });
+    await f.stats();
+    const [first, second] = f.snapshot().playerChecks;
+    assert.equal(first.found, rows.length > 0);
+    assert.equal(first.truncated, true);
+    assert.equal(second.truncated, false);
+  }
+  f.response({ errors: [{ title: 'unavailable' }] });
+  await f.stats();
+  const state = f.snapshot();
+  assert.equal(state.coverage.sourceUnavailable, true);
+  assert.equal(state.playerChecks, undefined);
+});
+
+test('unresolved matches remain a partial sync even with a complete player list', async t => {
+  const f = await fixture(t);
+  f.discover('unavailable');
+  await f.stats();
+  const state = f.snapshot();
+  assert.equal(state.coverage.status, 'PARTIAL');
+  assert.equal(state.coverage.complete, false);
+  assert.deepEqual(state.failedMatchIds, ['unavailable']);
+  assert.deepEqual(state.playerChecks[0].matchIds, ['unavailable']);
+});
+
+test('the team ceiling marks players whose matches exceed it and preserves their original list', async t => {
+  const f = await fixture(t);
+  f.response({ data: [entry('account.a', 'm1', 'm2'), entry('account.b', 'm1')] });
+  const result = await f.prefetch(5, 1);
+  const state = f.snapshot();
+  assert.deepEqual(state.discoveredMatchIds, ['m1']);
+  assert.deepEqual(state.playerChecks[0].matchIds, ['m1', 'm2']);
+  assert.equal(state.playerChecks[0].truncated, true);
+  assert.equal(state.playerChecks[1].truncated, false);
+  assert.doesNotMatch(JSON.stringify(result), /m2|playerChecks/u);
+  assert.deepEqual(f.calls, ['/shards/steam/players', '/shards/steam/matches/m1', '/replacement']);
+});
+
+test('overlapping refreshes keep each upstream player list attached to its own sync row', async t => {
+  const f = await fixture(t);
+  f.response({ data: [entry('account.a', 'slow'), { id: 'account.b' }] });
+  const slow = f.stats();
+  await f.requested;
+  try {
+    f.response({ data: [{ id: 'account.a' }, entry('account.b')] });
+    await f.stats();
+    const [first, second] = f.snapshot().playerChecks;
+    assert.equal(first.truncated, true);
+    assert.equal(second.truncated, false);
+  } finally {
+    f.release();
+  }
+  await slow;
+  const [first, second] = f.snapshot().playerChecks;
+  assert.deepEqual(first.matchIds, ['slow']);
+  assert.equal(first.truncated, false);
+  assert.equal(second.truncated, true);
+});
+
+test('the old report describes scheduled batches without claiming complete match coverage', async t => {
+  const f = await fixture(t);
+  const message = (await f.report()).data.notification;
+  assert.equal(message.severity, 'warning');
+  assert.equal(message.summary, '当天没有定时同步批次记录。');
+});
 
 test('the same cached damage report gets a roast only in the WhatsApp group tool context', async t => {
   const f = await fixture(t);
