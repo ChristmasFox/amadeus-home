@@ -1,0 +1,144 @@
+"""Compile a cut once, then render its original or request a separate narration."""
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+from . import director, ingest, jobs, narration, render, score, source
+from .home import Home
+
+
+def _hash(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _music(home: Home) -> str | None:
+    if not isinstance(home.music, Path):
+        return score.VERSION if home.music else None
+    path = home.music
+    if not path.is_file() or path.is_symlink() or path.resolve().is_relative_to(home.inbox.resolve()):
+        raise ValueError("private_music_required")
+    if not 0 < path.stat().st_size <= 256 << 20:
+        raise ValueError("invalid_music_size")
+    digest = source.digest(path)
+    cache = home.state / "scores"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    copy = cache / digest
+    if not copy.exists():
+        with tempfile.TemporaryDirectory(dir=cache) as directory:
+            incoming = Path(directory) / "score"
+            shutil.copyfile(path, incoming)
+            if source.digest(incoming) != digest:
+                raise ValueError("score_changed")
+            incoming.replace(copy)
+    return digest
+
+
+def _music_path(home: Home, music: str | None, frames: int, scratch: Path) -> Path | None:
+    if music is None:
+        return None
+    if music == score.VERSION:
+        track = scratch / "rejoin.wav"
+        score.compose(track, frames)
+        return track
+    if len(music) != 64 or not all(c in "0123456789abcdef" for c in music):
+        raise ValueError("unknown_music_version")
+    path = home.state / "scores" / music
+    if source.digest(path) != music:
+        raise ValueError("score_changed")
+    return path
+
+
+def _render(home, edit, materials, path, settings, voice=()):
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        track = _music_path(home, settings["music"], edit["frames"], Path(folder))
+        return render.render(edit, materials, path, voice=voice, score=track,
+                             music_db=settings["music_db"], encoder=settings["encoder"])
+
+
+def _tracks(edit: dict, materials: list[dict]) -> list[dict]:
+    index = {tuple(m[k] for k in director.REF): m for m in materials}
+    return [index[tuple(shot[k] for k in director.REF)]["tracks"] for shot in edit["shots"]]
+
+
+def original(home: Home, date: str, edit: dict, materials: list[dict], *,
+             report: dict | None, current) -> dict:
+    director.validate(edit, materials)
+    music = _music(home)
+    settings = {"version": 1, "music": music, "music_db": home.music_db if music else 0,
+                "encoder": home.encoder, "tracks": _tracks(edit, materials)}
+
+    def create(path: Path) -> dict:
+        if report:
+            ids = {i for shot in edit["shots"] for i in shot["evidence"]}
+            evidence = [{"start": match["start"], "events": [
+                event for event in match["events"] if event["id"] in ids
+            ]} for match in report["matches"]]
+            facts = {"status": "ready", "day": date, "matches": evidence}
+            (path.parent / "evidence.json").write_text(json.dumps(facts))
+        return _render(home, edit, materials, path, settings)
+
+    return jobs.publish(home.state, home.exports, date, edit, mix=settings, render=create,
+                        current=current, kind="original" if report else "draft")
+
+
+def draft(home: Home, date: str, overrides: dict) -> dict:
+    home.check_storage()
+    if not isinstance(overrides, dict) or "shots" not in overrides:
+        raise ValueError("manual_shots_required")
+    catalog = ingest.catalog(home.state, home.library)
+    requested = {row["sha256"] for row in overrides["shots"]}
+    materials = [source.analyse(home.state, m) for m in catalog if m["sha256"] in requested]
+    edit = director.plan(materials, overrides=overrides, bpm=home.bpm, beat_offset=home.beat_offset)
+    return original(home, date, edit, materials, report=None, current=lambda: _mounted(home))
+
+
+def _mounted(home: Home) -> bool:
+    home.check_storage()
+    return True
+
+
+def _approved(home: Home, day: str, parent: str):
+    home.check_storage()
+    version = jobs.latest(home.exports, day)
+    if not version or version["id"] != parent:
+        raise ValueError("stale_approval")
+    edit = version["edit"]
+    ids = {row["sha256"] for row in edit["shots"]}
+    materials = [source.analyse(home.state, m) for m in ingest.catalog(home.state, home.library)
+                 if m["sha256"] in ids]
+    director.validate(edit, materials)
+    if _tracks(edit, materials) != version["mix"]["tracks"]:
+        raise ValueError("changed_tracks")
+    evidence = Path(version["path"]).parent / "evidence.json"
+    if "evidence.json" not in version["files"]:
+        raise ValueError("missing_evidence")
+    return version, materials, json.loads(evidence.read_bytes())
+
+
+def script(home: Home, day: str, parent: str) -> list[dict]:
+    version, materials, report = _approved(home, day, parent)
+    return director.cues(version["edit"], report, materials)
+
+
+def voice(home: Home, day: str, parent: str, requests: list[dict] | None = None,
+          *, synth=None, voice_id: str | None = None) -> dict:
+    version, materials, report = _approved(home, day, parent)
+    edit, settings = version["edit"], version["mix"]
+    if requests is None:
+        requests = director.cues(edit, report, materials)
+    director.validate_cues(edit, report, materials, requests)
+    identity = [voice_id, os.getenv("CLIPS_TTS_BASE_URL"), os.getenv("CLIPS_TTS_REVISION")]
+    mix = {**settings, "narration": _hash([identity, requests])}
+
+    def generate(path: Path):
+        cues = narration.prepare(home.state, requests, synth=synth, voice_id=voice_id)
+        text = [{k: v for k, v in cue.items() if k != "audio_path"} for cue in cues]
+        (path.parent / "script.json").write_text(json.dumps(text, ensure_ascii=False))
+        return _render(home, edit, materials, path, settings, cues)
+
+    return jobs.publish(home.state, home.exports, day, edit, kind="voice", mix=mix,
+                        parent=parent, render=generate, current=lambda: _mounted(home))

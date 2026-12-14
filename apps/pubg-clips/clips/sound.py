@@ -24,7 +24,7 @@ def _read(path: Path, track: int, start: float, samples: int) -> np.ndarray:
     if not path.is_absolute() or not path.is_file() or type(track) is not int or track < 0:
         raise ValueError("invalid_audio_source")
     args = [*_FFMPEG, "-v", "error", "-protocol_whitelist", "file",
-            "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,wav,mp3,flac,ogg",
+            "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,wav,mp3,flac,ogg,aac",
             "-ss", f"{start:.9f}", "-i", str(path), "-map", f"0:a:{track}",
             "-t", f"{samples / _RATE:.9f}", "-af", f"aresample={_RATE}:async=1:first_pts=0",
             "-ac", "2", "-f", "f32le", "pipe:1"]

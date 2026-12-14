@@ -17,6 +17,7 @@ _MESSAGES = {
     "upload_ok": ("录像已入库", "这一段原片已存入 Avalon。"),
     "upload_failed": ("录像入库失败", "尚未确认这一段原片可用。"),
     "day_waiting": ("对局数据待核验", "自动剪辑仍在等待。"),
+    "uploads_waiting": ("还有录像在上传", "对局数据已齐，等待录像回执后再剪。"),
     "day_ready": ("对局数据已核齐", "当日比赛和事件记录已通过核验。"),
     "day_corrected": ("对局数据已更正", "已重新核齐当日比赛和事件记录。"),
     "day_empty": ("当日没有对局", "已核实当日没有比赛。"),
@@ -34,6 +35,11 @@ _REASONS = {
     "checksum_mismatch": "文件校验失败。",
     "volume_unavailable": "存储卷不可用。",
     "insufficient_space": "存储空间不足。",
+    "upload_invalid": "分块或媒体文件未通过校验。",
+    "low_space": "存储空间不足。",
+    "id_conflict": "同一采集编号对应了不同文件。",
+    "storage_error": "请检查存储卷和文件访问权限。",
+    "coverage_unknown": "上游还无法确认全天的个人对局。",
     "snapshot_stale": "快照过期。",
     "missing_telemetry": "缺少对局事件记录。",
     "pending_upload": "还有录像待上传。",
@@ -99,9 +105,13 @@ def _connect(state: Path) -> sqlite3.Connection:
 
 
 def record(state: Path, event: dict) -> bool:
-    row = _presentation(event)
+    return record_many(state, [event]) == 1
+
+
+def record_many(state: Path, events: list[dict]) -> int:
+    rows = [_presentation(event) for event in events]
     with closing(_connect(state)) as db, db:
-        return db.execute("INSERT OR IGNORE INTO events(key,args) VALUES (?,?)", row).rowcount == 1
+        return db.executemany("INSERT OR IGNORE INTO events(key,args) VALUES (?,?)", rows).rowcount
 
 
 def _enqueue(outbox: Path, machine: str | None, key: str, args: str) -> bool:
