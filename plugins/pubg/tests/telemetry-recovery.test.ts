@@ -102,7 +102,7 @@ async function fixture(t: TestContext, responses: number[] = [], clipsPlayerId?:
 }
 
 test('player checks stay in the SQLite sync row and a cache hit does not count as a new check', async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], 'account.a');
   const before = Date.now();
   f.response({ data: [entry('account.a', 'm1', 'm2'), entry('account.b')] });
   const stats = await f.stats();
@@ -112,7 +112,6 @@ test('player checks stay in the SQLite sync row and a cache hit does not count a
   assert.ok(Date.parse(start) <= Date.now() - 14 * 24 * hour);
   assert.deepEqual(state.playerChecks, [
     { accountId: 'account.a', found: true, truncated: false, coverageStart: start, coverageEnd: state.checkedAt, matchIds: ['m1', 'm2'] },
-    { accountId: 'account.b', found: true, truncated: false, coverageStart: start, coverageEnd: state.checkedAt, matchIds: [] },
   ]);
   assert.equal(state.coverage.checkedAt, state.checkedAt);
   assert.equal(state.coverage.status, 'OK');
@@ -125,7 +124,7 @@ test('player checks stay in the SQLite sync row and a cache hit does not count a
 });
 
 test('missing, invalid or duplicate player rows cannot establish a zero-match day', async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], 'account.a');
   for (const rows of [
     [],
     [{ id: 'account.a' }],
@@ -138,10 +137,10 @@ test('missing, invalid or duplicate player rows cannot establish a zero-match da
   ]) {
     f.response({ data: [...rows, entry('account.b')] });
     await f.stats();
-    const [first, second] = f.snapshot().playerChecks;
+    const [first] = f.snapshot().playerChecks;
     assert.equal(first.found, rows.length > 0);
     assert.equal(first.truncated, true);
-    assert.equal(second.truncated, false);
+    assert.equal(f.snapshot().playerChecks.length, 1);
   }
   f.response({ errors: [{ title: 'unavailable' }] });
   await f.stats();
@@ -151,7 +150,7 @@ test('missing, invalid or duplicate player rows cannot establish a zero-match da
 });
 
 test('unresolved matches remain a partial sync even with a complete player list', async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], 'account.a');
   f.discover('unavailable');
   await f.stats();
   const state = f.snapshot();
@@ -162,37 +161,48 @@ test('unresolved matches remain a partial sync even with a complete player list'
 });
 
 test('the team ceiling marks players whose matches exceed it and preserves their original list', async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], 'account.a');
   f.response({ data: [entry('account.a', 'm1', 'm2'), entry('account.b', 'm1')] });
   const result = await f.prefetch(5, 1);
   const state = f.snapshot();
   assert.deepEqual(state.discoveredMatchIds, ['m1']);
   assert.deepEqual(state.playerChecks[0].matchIds, ['m1', 'm2']);
   assert.equal(state.playerChecks[0].truncated, true);
-  assert.equal(state.playerChecks[1].truncated, false);
+  assert.equal(state.playerChecks.length, 1);
   assert.doesNotMatch(JSON.stringify(result), /m2|playerChecks/u);
   assert.deepEqual(f.calls, ['/shards/steam/players', '/shards/steam/matches/m1', '/replacement']);
 });
 
 test('overlapping refreshes keep each upstream player list attached to its own sync row', async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], 'account.a');
   f.response({ data: [entry('account.a', 'slow'), { id: 'account.b' }] });
   const slow = f.stats();
   await f.requested;
   try {
     f.response({ data: [{ id: 'account.a' }, entry('account.b')] });
     await f.stats();
-    const [first, second] = f.snapshot().playerChecks;
+    const [first] = f.snapshot().playerChecks;
     assert.equal(first.truncated, true);
-    assert.equal(second.truncated, false);
+    assert.equal(f.snapshot().playerChecks.length, 1);
   } finally {
     f.release();
   }
   await slow;
-  const [first, second] = f.snapshot().playerChecks;
+  const [first] = f.snapshot().playerChecks;
   assert.deepEqual(first.matchIds, ['slow']);
   assert.equal(first.truncated, false);
-  assert.equal(second.truncated, true);
+  assert.equal(first.accountId, 'account.a');
+});
+
+test('personal coverage follows the chosen roster member even at a team ceiling', async t => {
+  const f = await fixture(t, [], 'account.b');
+  f.response({ data: [entry('account.a', 'm1', 'm2'), entry('account.b', 'm1')] });
+  await f.prefetch(5, 1);
+  const checks = f.snapshot().playerChecks;
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].accountId, 'account.b');
+  assert.equal(checks[0].truncated, false);
+  assert.deepEqual(checks[0].matchIds, ['m1']);
 });
 
 test('the old report describes scheduled batches without claiming complete match coverage', async t => {
@@ -269,6 +279,7 @@ test('an absent or invalid personal selection leaves non-ranked gaps alone', asy
     const f = await fixture(t, [], selected);
     f.db.upsertMatches([{ ...f.match('ordinary'), isCompetitive: false, matchType: 'normal' }]);
     assert.equal((await f.prefetch()).data.run.candidateMatchCount, 0);
+    assert.equal(f.snapshot().playerChecks, undefined);
     assert.deepEqual(f.calls, ['/shards/steam/players']);
   }
 });

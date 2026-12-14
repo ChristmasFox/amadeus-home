@@ -19,7 +19,7 @@ export class LabTelemetryRepository extends SqlitePubgRepositoryAdapter {
   }
 
   override async setSyncState(state: SyncState) {
-    return super.setSyncState(withPlayerChecks(state));
+    return super.setSyncState(this.clipsPlayerId ? withPlayerChecks(state, this.clipsPlayerId) : state);
   }
 
   override async get(key: TelemetryFeatureKey) {

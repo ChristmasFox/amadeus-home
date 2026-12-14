@@ -36,10 +36,12 @@ infer a team from model-supplied arguments.
 
 ## Personal highlights
 
-The hourly prefetch stores each player's match list in the private SQLite
-`sync_state.state_json` row. The collector checks two separate refreshes and
-the raw files before declaring a day ready. The scheduled batch report only
-summarizes prefetch runs.
+When `clipsPlayerId` identifies one roster member, the hourly prefetch stores
+that player's match list in the private SQLite `sync_state.state_json` row.
+Other players retain their usual stats. Without this opt-in, no additional
+personal list is recorded. The [clips collector](../../apps/pubg-clips/README.md)
+checks two separate refreshes and the raw files before declaring a day ready.
+The scheduled batch report only summarizes prefetch runs.
 
 By default, prefetch fills gaps for ranked matches. To include ordinary matches
 that a stats query already found, set the top-level `clipsPlayerId` field in

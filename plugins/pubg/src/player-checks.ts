@@ -48,13 +48,14 @@ export class LabPubgApiClient extends PubgApiClient {
   }
 }
 
-export function withPlayerChecks(state: SyncState) {
+export function withPlayerChecks(state: SyncState, playerId: string) {
   const observation = pending.get(state.discoveredMatchIds);
   if (!observation) return state;
   pending.delete(state.discoveredMatchIds);
   const selected = new Set(state.discoveredMatchIds);
   const coverageStart = new Date(Date.now() - PLAYER_HISTORY_MS).toISOString();
-  const playerChecks = observation.snapshots.map(({ configured, found, matchIds }) => ({
+  const personal = observation.snapshots.filter(snapshot => snapshot.configured.id === playerId);
+  const playerChecks = personal.map(({ configured, found, matchIds }) => ({
     accountId: configured.id,
     found,
     truncated: !observation.valid.has(configured.id) || matchIds.some(id => !selected.has(id)),

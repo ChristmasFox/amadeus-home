@@ -21,6 +21,7 @@ import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePres
 import {
   assertTeamConfig,
   businessDayWindow,
+  PubgApiClient,
   PubgApiError,
   PubgDomainService,
   SqlitePubgRepository,
@@ -442,8 +443,9 @@ function makeService(config: PluginConfig): PubgDomainService {
   const apiKeyFile = configString(config, 'apiKeyFile', 'PUBG_API_KEY_FILE');
   const apiKey = apiKeyFile ? readFileSync(apiKeyFile, 'utf8').trim() : process.env.PUBG_API_KEY?.trim();
   const apiBaseUrl = configString(config, 'apiBaseUrl', 'PUBG_API_BASE_URL');
+  const Client = clipsPlayerId ? LabPubgApiClient : PubgApiClient;
   const apiClient = apiKey
-    ? new LabPubgApiClient({ apiKey, ...(apiBaseUrl ? { baseUrl: apiBaseUrl } : {}) })
+    ? new Client({ apiKey, ...(apiBaseUrl ? { baseUrl: apiBaseUrl } : {}) })
     : undefined;
   const teamContext = createTeamContext('private', team);
   const sqlite = new SqlitePubgRepository(databasePath);
