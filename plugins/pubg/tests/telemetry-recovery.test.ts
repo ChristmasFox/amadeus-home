@@ -70,13 +70,28 @@ async function fixture(t: TestContext, responses: number[] = []) {
     return result.details as Record<string, any>;
   }
   return {
-    db, match, calls, assetAuth, archive: new RawTelemetryArchive(config.telemetryArchiveDir),
+    db, match, calls, assetAuth, config, selector, archive: new RawTelemetryArchive(config.telemetryArchiveDir),
     discover(...ids: string[]) { discovery = ids; },
     stats: () => invoke('pubg_query_stats', { selector, operation: 'report', groupBy: 'player', team: true, refresh: true }),
     prefetch: (maxFetches = 5) => invoke('pubg_prefetch_telemetry', { team: true, maxFetches }),
     query: (signal?: AbortSignal) => invoke('pubg_query_team_damage', { selector, refresh: false }, signal),
   };
 }
+
+test('the same cached damage report gets a roast only in the WhatsApp group tool context', async t => {
+  const f = await fixture(t);
+  f.db.upsertMatches([f.match('group-report')]);
+  const direct = await f.query();
+  const tools = createRegisteredTools(f.config, { sessionKey: 'agent:main:whatsapp:group:123-456@g.us' });
+  const reply = await tools.get('pubg_query_team_damage')!.execute('group', { selector: f.selector, refresh: false });
+  const block = reply.content[0];
+  assert.ok(block?.type === 'text');
+  const group = JSON.parse(block.text);
+  assert.match(group.replyGuide, /锐评吐槽/u);
+  assert.doesNotMatch(direct.replyGuide, /锐评吐槽/u);
+  assert.equal(group.data.totalDamage, direct.data.totalDamage);
+  assert.deepEqual(f.assetAuth, [false]);
+});
 
 test('hourly prefetch includes a match discovered earlier by the stats tool and does not re-download it', async t => {
   const f = await fixture(t);

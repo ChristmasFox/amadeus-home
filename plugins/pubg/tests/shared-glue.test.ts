@@ -109,7 +109,7 @@ test('team damage chat output groups short direction rows under descending actor
       resolvedSelector: { type: 'absolute_range', from: '2026-11-24T22:00:00.000Z', to: '2026-11-25T22:00:00.000Z', timezone: 'Asia/Shanghai' },
     },
     evidenceRefs: { matchIds: ['match.placeholder'], playerIds: ['subject.a', 'subject.b', 'subject.c'], fields: [], calculation: 'fixture' },
-  } as never, 'Asia/Shanghai', share as never);
+  } as never, 'Asia/Shanghai', share as never, true);
   const output = result.details as { displayText: string; replyGuide: string; presentation: { directions: Array<{ damage: number | null }> } };
   const lines = output.displayText.split('\n');
   assert.match(lines[0]!, /^🥊 \*\*/u);
@@ -124,12 +124,37 @@ test('team damage chat output groups short direction rows under descending actor
   assert.match(output.replyGuide, /把 displayText 原样发出/u);
   assert.match(output.replyGuide, /不要压缩掉分层/u);
   assert.match(output.replyGuide, /未知不是 0/u);
+  assert.doesNotMatch(output.replyGuide, /吐槽|点评/u);
   assert.deepEqual(output.presentation.directions.map((direction) => direction.damage), [null, null, null]);
   const serialized = (result as { content?: Array<{ text?: string }> }).content?.[0]?.text ?? '';
   assert.ok(serialized.indexOf('"displayText"') >= 0 && serialized.indexOf('"displayText"') < serialized.indexOf('"data"'));
   assert.ok(serialized.indexOf('"replyGuide"') >= 0 && serialized.indexOf('"replyGuide"') < serialized.indexOf('"data"'));
   assert.equal(serialized.includes('"matches"'), false);
   assert.equal(serialized.includes('"matchIds"'), false);
+});
+
+test('only complete group damage with confirmed hits invites a roast, without changing the card', () => {
+  const { tool, envelope } = FIXTURES.team_damage;
+  function damage(input: object, group = true) {
+    const result = jsonToolResult(tool, structuredClone(input) as never, undefined, share as never, group);
+    const block = result.content[0];
+    assert.ok(block?.type === 'text');
+    const model = JSON.parse(block.text);
+    assert.equal(model.replyGuide, (result.details as { replyGuide: string }).replyGuide);
+    return model;
+  }
+  const group = damage(envelope);
+  const direct = damage(envelope, false);
+  assert.match(group.replyGuide, /人设.*一段锐评吐槽.*反差.*本群名册/u);
+  assert.doesNotMatch(group.replyGuide, /可在卡片|写法示例|1～2/u);
+  assert.deepEqual({ ...group, replyGuide: direct.replyGuide }, direct);
+  assert.doesNotMatch(direct.replyGuide, /锐评吐槽/u);
+  const input = structuredClone(envelope) as { data: { directions: { complete: boolean }[] } };
+  input.data.directions[0].complete = false;
+  assert.doesNotMatch(damage(input).replyGuide, /吐槽|点评/u);
+  const empty = damage({ ...input, data: { ...input.data, totalHitCount: 0, totalDamage: 0, directions: [], matches: [] } });
+  assert.match(empty.displayText, /没有记录到队友误伤/u);
+  assert.doesNotMatch(empty.replyGuide, /吐槽|点评/u);
 });
 
 test('complete team damage rows retain every direction damage required by reply-check', async () => {

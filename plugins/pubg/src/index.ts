@@ -5,7 +5,8 @@ import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Static, Type, type TSchema as TypeSchema } from 'typebox';
 import { openClawConversationAdapter } from './adapters/openclaw.js';
 import { commentaryAddressRule } from './group-addressing.js';
-import { completeTeamReport, teamReplyGuide } from './team-commentary.js';
+import { completeTeamReport, teamReplyGuide, teamRoastStyle } from './team-commentary.js';
+import { isWhatsAppGroup } from './turn-keys.js';
 import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
 import { registerPubgEvidenceGuard, takeTeamReportCall } from './evidence-guard.js';
 import { registerPubgRepeatGuard } from './repeat-guard.js';
@@ -755,7 +756,16 @@ function runtimeError(error: unknown): ToolEnvelope {
   };
 }
 
-const compactTeamDamageReplyGuide = '把 displayText 原样发出，不要压缩掉分层或改动其中数字；可在卡片上方或下方附 1～2 句简短的 Kurisu 风格吐槽或点评（严禁编造未出现的次数、伤害或原因）。' + commentaryAddressRule + '数据不完整时说明总量未知，未知不是 0。若有 🔗 分享链接，原样保留在最后一行。';
+function teamDamageGuide(groupReport: boolean, completeWithHits: boolean): string {
+  const card = '把 displayText 原样发出，不要压缩掉分层或改动其中数字';
+  const link = '若有 🔗 分享链接，原样保留在最后一行。';
+  const unknown = '数据不完整时说明总量未知，未知不是 0。';
+  if (!groupReport) {
+    return card + '；可在卡片上方或下方附 1～2 句简短的 Kurisu 风格吐槽或点评（严禁编造未出现的次数、伤害或原因）。'
+      + commentaryAddressRule + unknown + link;
+  }
+  return card + '。' + (completeWithHits ? teamRoastStyle + '把这段放在卡片前。' : '只发卡片。' + unknown) + link;
+}
 
 type UnknownRecord = Record<string, unknown>;
 type DamageDirectionLine = {
@@ -839,7 +849,7 @@ function directionActionsByPair(rawData: UnknownRecord, rawDirections: UnknownRe
   return result;
 }
 
-function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelope): string | undefined {
+function compactTeamDamageReply(reply: UnknownRecord, envelope: ToolEnvelope, groupReport: boolean) {
   const candidate = record(reply.presentation);
   if (candidate?.type !== 'pubg_team_damage' || (envelope.status !== 'ok' && envelope.status !== 'partial')) return undefined;
   const presentation = candidate as unknown as PubgTeamDamagePresentation;
@@ -975,7 +985,10 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
     const replyLink = record(reply.replyLink);
     if (replyLink?.kind === 'share' && typeof replyLink.url === 'string') lines.push('', `🔗 ${replyLink.url}`);
   }
-  return lines.join('\n');
+  const completeWithHits = complete && !envelope.error && envelope.coverage?.status === 'OK' && totalCount > 0 &&
+    directions.length > 0 && directions.every(row => row.complete && row.count !== undefined && row.damage !== undefined) &&
+    orderedActors.every(actor => actor.complete);
+  return { displayText: lines.join('\n'), replyGuide: teamDamageGuide(groupReport, completeWithHits) };
 }
 
 /*
@@ -1001,8 +1014,8 @@ export function jsonToolResult(
       shared.replyGuide = '指定方向须同时给出两位不同的队员。查全部方向时同时省略 actorPlayer 和 victimPlayer。不要重复错误参数。';
     }
   }
-  const displayText = compactTeamDamageDisplayText(shared, envelope);
-  if (displayText === undefined) {
+  const damageReply = compactTeamDamageReply(shared, envelope, groupReport);
+  if (!damageReply) {
     if (SLIM_PUBG_DISPLAY_TOOLS.has(name) && typeof shared.displayText === 'string' && shared.displayText.trim()) {
       const presentation = record(shared.presentation);
       let replyGuide = typeof shared.replyGuide === 'string' ? shared.replyGuide : undefined;
@@ -1033,7 +1046,7 @@ export function jsonToolResult(
     return textResult(JSON.stringify(shared), shared);
   }
   const { displayText: _display, replyGuide: _guide, ...rest } = shared as Record<string, unknown>;
-  const fullDetails = { displayText, replyGuide: compactTeamDamageReplyGuide, ...rest };
+  const fullDetails = { ...damageReply, ...rest };
   const rawData = record(rest.data);
   const slimData = rawData
     ? {
@@ -1045,8 +1058,7 @@ export function jsonToolResult(
       }
     : rest.data;
   const modelPayload = {
-    displayText,
-    replyGuide: compactTeamDamageReplyGuide,
+    ...damageReply,
     status: rest.status,
     asOf: rest.asOf,
     metricVersion: rest.metricVersion,
@@ -1098,7 +1110,9 @@ function makeTool<Schema extends TypeSchema>(
     outputSchema: ToolOutputSchema,
     async execute(toolCallId, rawParams, signal) {
       try {
-        const groupReport = name === 'pubg_query_stats' && takeTeamReportCall(toolCallId, toolContext);
+        const groupReport = name === 'pubg_query_team_damage'
+          ? isWhatsAppGroup(toolContext.sessionKey ?? '')
+          : name === 'pubg_query_stats' && takeTeamReportCall(toolCallId, toolContext);
         const input = rawParams as Static<Schema>;
         const displayTimezone = configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai';
         const service = serviceFor(config);

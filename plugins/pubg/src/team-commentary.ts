@@ -2,7 +2,12 @@ import { FACT } from '@rine-kit/pubg-reply';
 import { commentaryAddressRule, isAmount, playerNumber, type GroupNames } from './group-addressing.js';
 import type { PubgStatsPresentation } from '@rine-kit/presentation';
 
-export const teamReplyGuide = '战绩卡和链接由服务端附上。沿用当前人设，结合群里正在聊的事和这份战绩，自由写一段有内容的点评。' + commentaryAddressRule + '称号要对得上这张卡，统计数字留给卡片。末行单独写「全队战绩」。';
+export const teamRoastStyle = '沿用当前人设，像熟人互损那样写一段锐评吐槽。挑这张卡上最有槽点的表现或反差，点名损两句。群里刚聊的梗能接就接，没有就直接拿表现开涮。'
+  + '嘴可以毒一点，笑点落在游戏表现上。别端水夸人、念数据或套用上次的段子，不编造比赛经过、对话或动机。'
+  + commentaryAddressRule;
+
+export const teamReplyGuide = '战绩卡和链接由服务端附上。' + teamRoastStyle
+  + '称号要对得上这张卡，统计数字和名次留给卡片。只输出一个 text part，末行单独写「全队战绩」。';
 
 type TeamReport = { players: Map<string, ReadonlySet<string> | null> };
 

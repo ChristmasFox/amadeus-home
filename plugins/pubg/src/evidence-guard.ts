@@ -10,7 +10,7 @@ import {
   SAFE_REPLY,
 } from '@rine-kit/pubg-reply';
 import { commentaryAddressRule, groupNames, type ReadGroupRoster } from './group-addressing.js';
-import { completeTeamReport, teamParagraph } from './team-commentary.js';
+import { completeTeamReport, teamParagraph, teamReplyGuide } from './team-commentary.js';
 import { discardObtainedReply, isDegenerateReply, isFinalReply, obtainedReply } from './empty-reply-guard.js';
 import { isWhatsAppGroup, remember, turnKeys } from './turn-keys.js';
 import { dropConflictingRecentMatches, enforceRecentMatches, parseRecentMatchCount, normalizePeriodForBareReport } from './recent-matches.js';
@@ -361,9 +361,9 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     if (!turn.damagePeriod && typeof deliveryBoundary()?.projectTextDraft !== 'function') return;
     turn.boundMessageId = messageId;
     if (turn.damagePeriod) {
-      return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。${commentaryAddressRule}` };
+      return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。仅有完整非空误伤明细时在卡片前写一段锐评吐槽。${commentaryAddressRule}` };
     }
-    return { appendSystemContext: '仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，服务端会原样附上 displayText 和链接。沿用当前人设，像平时在群里接话那样写一段有内容的点评。留意谁在问、大家刚聊到哪儿，顺着当下的情绪或玩笑聊聊战绩里让你在意的细节。没有相关话题就直接聊表现。' + commentaryAddressRule + '别套用上次的说法，不必逐人点评或硬凑吐槽。数字和名次留给卡片，不编造比赛过程、对话或关系。只输出一个 text part，末行单独写「全队战绩」。其他情况按 replyGuide 回答。' };
+    return { appendSystemContext: `仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，别复述 displayText。${teamReplyGuide}其他情况按 replyGuide 回答。` };
   });
   api.on('before_tool_call', (event, context) => {
     if (event.toolName === 'pubg_query_team_damage') {

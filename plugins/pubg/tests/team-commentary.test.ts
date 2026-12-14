@@ -50,8 +50,8 @@ test('only a bound complete report replaces the model guide, leaving the underly
   const group = result('stats_ok', true);
   assert.equal(group.model.commentaryLead, undefined);
   assert.equal(original.model.commentaryLead, undefined);
-  assert.match(group.model.replyGuide, /人设.*全队战绩/u);
-  assert.doesNotMatch(group.model.replyGuide, /开场|逐人|收尾|写法示例|锐评|[0-9]+字/u);
+  assert.match(group.model.replyGuide, /人设.*一段锐评吐槽.*反差.*群里.*本群名册.*全队战绩/u);
+  assert.doesNotMatch(group.model.replyGuide, /开场|逐人|收尾|写法示例|AI 锐评|[0-9]+字/u);
   assert.doesNotMatch(original.model.replyGuide, /末行单独/u);
   assert.deepEqual({ ...group.model, replyGuide: original.model.replyGuide }, original.model);
   assert.deepEqual(group.details, original.details);

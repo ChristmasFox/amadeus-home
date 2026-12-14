@@ -1052,8 +1052,8 @@ test('the same report takes different group reactions verbatim without a prescri
   for (const [i, intro] of [...valid, '', '007 是伤害第一。', '九十九杀，真离谱。', '你们赢了99局。', '去看 https://untrusted.example/', '开头。\n另起一段。', '@小王 好厉害。', '咦'.repeat(150)].entries()) {
     const runId = 'paragraph-' + i;
     const turn = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
-    assert.match(turn.hint.appendSystemContext, /人设.*一段/u);
-    assert.doesNotMatch(turn.hint.appendSystemContext, /commentaryLead|35～70|已写好/u);
+    assert.match(turn.hint.appendSystemContext, /人设.*一段锐评吐槽/u);
+    assert.doesNotMatch(turn.hint.appendSystemContext, /commentaryLead|35～70|已写好|硬凑吐槽/u);
     const text = wire((intro && intro + '\n') + '全队战绩');
     const result = { ...statsResult, content: JSON.stringify({ ...raw, displayText: card, commentaryLead: '不可信的替换文本' }) };
     assert.equal(finalize({ runId, messages: [user(body), statsCall('stats'), result], lastAssistantMessage: text }, ctx), undefined);
@@ -1110,6 +1110,7 @@ test('reviewed group names are applied to the model paragraph only, never the ve
     [1, '004 这个助攻王，得给 SG_LabmemNo007 留一口吧。', '阿蓝 这个助攻王，得给 小雨 留一口吧。'],
     [2, '小雨是伤害第一，布丁给他。', ''],
     [3, '你刚才还笑他呢，结果救援王是小雨。', '你刚才还笑他呢，结果救援王是小雨。'],
+    [4, '007 这救援王当得，队友一倒就得去上班。说好开黑，怎么就你在值夜班？', '小雨 这救援王当得，队友一倒就得去上班。说好开黑，怎么就你在值夜班？'],
   ] as const) {
     const runId = 'address-stats-' + i;
     const { hint } = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
@@ -1135,10 +1136,10 @@ test('group damage commentary keeps the exact card, account IDs and reaction, an
   const { jsonToolResult } = await import('../src/index.js');
   const body = '昨日队内误伤';
   const { tool, envelope } = FIXTURES.team_damage;
-  const block = jsonToolResult(tool, structuredClone(envelope) as never).content[0]!;
+  const block = jsonToolResult(tool, structuredClone(envelope) as never, undefined, undefined, true).content[0]!;
   assert.equal(block.type, 'text');
   const raw = JSON.parse(block.text);
-  assert.match(raw.replyGuide, /本群名册/u);
+  assert.match(raw.replyGuide, /一段锐评吐槽.*本群名册/u);
   const msg = { ...statsResult, toolName: tool, toolCallId: 'damage', content: block.text };
   const call = { role: 'assistant', content: [{ type: 'toolCall', name: tool, id: 'damage', arguments: { selector: yesterday } }] };
   const messages = [user(body), call, msg];
@@ -1155,7 +1156,7 @@ test('group damage commentary keeps the exact card, account IDs and reaction, an
   ].entries()) {
     const runId = 'address-damage-' + i;
     const { hint } = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
-    assert.match(hint.appendSystemContext, /本群名册/u);
+    assert.match(hint.appendSystemContext, /锐评吐槽.*本群名册/u);
     const text = wire(intro + '\n\n' + card + '\n\n007 你看呢？[react:🙃]');
     const { before_agent_finalize: finalize, reply_payload_sending: send } = guardHooks();
     assert.equal(finalize!({ runId, messages: current, lastAssistantMessage: text }, { ...ctx, senderId: who }), undefined);
