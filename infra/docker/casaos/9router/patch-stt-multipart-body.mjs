@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 9Router 0.6.1 replaces the global fetch with its own proxy-aware wrapper, but its STT route still builds the
+// 9Router 0.6.2 replaces the global fetch with its own proxy-aware wrapper, but its STT route still builds the
 // upload with the global FormData class that wrapper's HTTP client does not recognise: the request goes out as the
 // text "[object FormData]" (text/plain, 17 bytes) and every self-hosted transcription is rejected. Build the
 // multipart body as plain bytes instead, so any fetch implementation sends it unchanged.
@@ -7,8 +7,8 @@ import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const MARKER = 'amadeus-stt-multipart-bytes-0.6.1';
-const VERSION = '0.6.1';
+export const MARKER = 'amadeus-stt-multipart-bytes-0.6.2';
+const VERSION = '0.6.2';
 const ROUTE = 'app/.next-cli-build/server/app/api/v1/audio/transcriptions/route.js';
 const R_START = 'async function w(a,b,c,d,e){let f=new z;for(let a of(f.append("file",b,b.name||"audio.wav"),f.append("model",c),["language","prompt","response_format","temperature"])){let b=e.get(a);null!=b&&""!==b&&f.append(a,b)}let g=await fetch(a.baseUrl,{method:"POST",headers:l(a,d),body:f});';
 const HELPER = `/* ${MARKER} */async function amadeusMultipartBody(a,b){let c="----amadeus"+globalThis.crypto.randomUUID().replace(/-/g,""),d=new TextEncoder,e=[];for(let[a,f]of b)e.push(d.encode("--"+c+"\\r\\nContent-Disposition: form-data; name=\\""+String(a).replace(/["\\r\\n]/g,"_")+"\\"\\r\\n\\r\\n"+f+"\\r\\n"));let f=String(a.name||"audio.wav").replace(/["\\r\\n]/g,"_"),g=String(a.type||"audio/wav").replace(/[\\r\\n]/g,"");e.push(d.encode("--"+c+"\\r\\nContent-Disposition: form-data; name=\\"file\\"; filename=\\""+f+"\\"\\r\\nContent-Type: "+g+"\\r\\n\\r\\n"),new Uint8Array(await a.arrayBuffer()),d.encode("\\r\\n--"+c+"--\\r\\n"));let h=new Uint8Array(e.reduce((a,b)=>a+b.length,0)),i=0;for(let a of e)h.set(a,i),i+=a.length;return{boundary:c,body:h}}`;

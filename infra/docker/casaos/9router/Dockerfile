@@ -1,17 +1,17 @@
 # Pin the matching upstream runtime and package release. The manifest digest is
 # immutable; build locally on the Gate-Local machine for its native platform.
-FROM decolua/9router:0.6.1@sha256:1490de1ceac4e4f24b2ef7b17cd6b1100f9438868f4f23e9329fadc543785b84
+FROM decolua/9router:0.6.2@sha256:375ee77213cd93806d7cd9cf85eb985868ebb45b8997a82180f0674366a86633
 
 ARG SOURCE_SHA=unknown
-LABEL org.opencontainers.image.version="0.6.1" \
+LABEL org.opencontainers.image.version="0.6.2" \
       org.opencontainers.image.revision="${SOURCE_SHA}"
 RUN if [ "$SOURCE_SHA" != unknown ]; then \
       test "$(printf '%s' "$SOURCE_SHA" | wc -c | tr -d ' ')" = 40 \
       && printf '%s' "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$'; \
     fi
 
-RUN npm install --global 9router@0.6.1 --prefer-online \
-    && test "$(node -p 'require("/usr/local/lib/node_modules/9router/package.json").version')" = "0.6.1" \
+RUN npm install --global 9router@0.6.2 --prefer-online \
+    && test "$(node -p 'require("/usr/local/lib/node_modules/9router/package.json").version')" = "0.6.2" \
     && npm cache clean --force
 
 # Qwen-Audio-3.0-ASR-Flash exposes DashScope multimodal-generation rather than
@@ -39,13 +39,13 @@ COPY infra/docker/casaos/9router/patch-image-combo-safety.mjs /opt/amadeus/patch
 RUN node /opt/amadeus/patch-image-combo-safety.mjs --root /usr/local/lib/node_modules/9router --apply
 COPY infra/docker/casaos/9router/patch-combo-location-fallback.mjs /opt/amadeus/patch-combo-location-fallback.mjs
 RUN node /opt/amadeus/patch-combo-location-fallback.mjs --root /usr/local/lib/node_modules/9router --apply
-# 0.6.1's own fetch wrapper may not recognise the global FormData, so build multipart bytes directly.
+# 0.6.2's own fetch wrapper may not recognise the global FormData, so build multipart bytes directly.
 COPY infra/docker/casaos/9router/patch-stt-multipart-body.mjs /opt/amadeus/patch-stt-multipart-body.mjs
 RUN node /opt/amadeus/patch-stt-multipart-body.mjs --root /usr/local/lib/node_modules/9router --apply
 COPY infra/docker/casaos/9router/patch-grok-strip-external-web-access.mjs /opt/amadeus/patch-grok-strip-external-web-access.mjs
 RUN node /opt/amadeus/patch-grok-strip-external-web-access.mjs --root /usr/local/lib/node_modules/9router --apply
 # The pinned upstream image also keeps a standalone bundle at /app. Keep its
-# Combo safety behavior identical and require the same exact 0.6.1 version.
+# Combo safety behavior identical and require the same exact 0.6.2 version.
 RUN node /opt/amadeus/patch-image-combo-safety.mjs --root /app --apply
 
 # The upstream Docker image runs the packaged server directly. The npm CLI is

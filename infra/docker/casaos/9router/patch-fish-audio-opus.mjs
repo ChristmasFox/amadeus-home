@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 9Router 0.6.1 hardcodes Fish Audio TTS to format:"mp3" and drops
+// 9Router 0.6.2 hardcodes Fish Audio TTS to format:"mp3" and drops
 // responseFormat before calling generic FORMAT_HANDLERS. Patch the pinned
 // bundle so Fish Audio supports opus (64 kbps) / wav / mp3 / pcm end-to-end
 // and defaults the generic TTS route to opus. Fail closed on drift.
@@ -7,7 +7,7 @@ import { chmod, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const MARKER = 'amadeus-9router-fish-audio-opus-v1';
-const VERSION = '0.6.1';
+const VERSION = '0.6.2';
 const SIGNATURE = '"fish-audio":async function(';
 
 async function filesUnder(root) {

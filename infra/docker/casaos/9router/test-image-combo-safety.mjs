@@ -8,7 +8,7 @@ assert.equal(isImageSafetyFailure(502, 'amadeus_image_safety_refusal'), true);
 assert.equal(isImageSafetyFailure(502, 'upstream unavailable'), false);
 assert.equal(isImageSafetyFailure(400, 'invalid prompt'), false);
 
-// Same anchors, argument names and statement order as the 0.6.1 Combo function (reduced to what the patch touches).
+// Same anchors, argument names and statement order as the 0.6.2 Combo function (reduced to what the patch touches).
 const source = [
   'async function H({body:a,models:b,handleSingleModel:c,log:i,comboName:j,comboStrategy:k,comboStickyLimit:l=1,autoSwitch:m=!0,sessionId:n=null,smartPolicy:o="smart",sessionSticky:p=!0,confidenceThreshold:q=.8,resolveSmartChoice:r=null}){',
   'let s=b,t=null;let v=null,z=null,A=null,B=null;for(let b=0;b<s.length;b++){let f=s[b];i.info("COMBO",`Trying model ${b+1}/${s.length}: ${f}`);try{let g=await c(a,f);if(g.ok){let a=null;try{a=await x(g,i)}catch(a){return new Response("empty")}if(!a){if(b!==s.length-1&&(g.headers?.get?.("content-type")||"").includes("application/json"))try{let a=await g.clone().json();if(function(a){return !1}(a)){',
@@ -80,7 +80,7 @@ assert.equal(success.status, 200);
 assert.equal(ordinaryFailure.requests, 2, 'non-safety fallback should keep working');
 assert.equal(success.headers.get('x-amadeus-image-model'), 'p/two');
 
-// A safety refusal also stops the chain when upstream policy would call it request-scoped (the 0.6.1 path).
+// A safety refusal also stops the chain when upstream policy would call it request-scoped (the 0.6.2 path).
 const scoped = makeCombo(() => new Response(JSON.stringify({ error: { message: 'moderation blocked' } }), { status: 400 }), () => ({ shouldFallback: false, requestScoped: true }));
 const scopedOut = await scoped.combo({ body: { prompt: 'fixture' }, models: ['p/one', 'p/two'], handleSingleModel: scoped.handle,
   log: { info() {}, warn(...args) { scoped.logs.push(args); } }, comboName: 'amadeus-image', autoSwitch: false });
@@ -93,4 +93,4 @@ const imageOut = await imageCombo({ body: { prompt: 'fixture' }, models: ['p/one
   log: { info() {}, warn() {} }, comboName: 'amadeus-image', autoSwitch: false });
 assert.equal(imageOut.status, 200);
 assert.deepEqual(peeked, []);
-console.log('IMAGE_COMBO_SAFETY_PATCH_0_6_1=passed');
+console.log('IMAGE_COMBO_SAFETY_PATCH_0_6_2=passed');

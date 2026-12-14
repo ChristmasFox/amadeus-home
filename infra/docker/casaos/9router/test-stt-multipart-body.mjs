@@ -34,4 +34,4 @@ const uploaded = parsed.get('file');
 assert.equal(uploaded.type, 'audio/wav');
 assert.equal(uploaded.name, 'voice _1_.wav', 'quotes in the file name cannot break the header');
 assert.deepEqual(new Uint8Array(await uploaded.arrayBuffer()), audio);
-console.log('STT_MULTIPART_PATCH_0_6_1=passed');
+console.log('STT_MULTIPART_PATCH_0_6_2=passed');

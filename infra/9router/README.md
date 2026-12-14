@@ -6,8 +6,10 @@
 `kind=image` `amadeus-image` Combo: `strategy=fallback` with
 `cx/gpt-image-2.6-sunburst`, then `cx/gpt-image-2.6-flare` as its ordered native 9Router
 fallback chain (sunburst first, flare as fallback). OpenClaw references only `openai/amadeus-image`. Local Qwen
-fallback stays disabled for Lab unless explicitly enabled; safety refusals and
-invalid requests are terminal. Keep Qwen out of the native 9Router Combo so
+fallback stays disabled for Lab unless explicitly enabled. The router rejects a
+missing prompt before dispatch. Provider-specific HTTP 400 responses can reach
+the second model, but safety refusals always stop the chain. Keep Qwen out of
+the native 9Router Combo so
 cloud fallback ownership stays single and explicit. Reference edits preserve the original image through the
 primary path and use the OpenClaw-owned local edit path only when eligible.
 The existing 9Router management API is used through the shared protected
@@ -16,7 +18,7 @@ does not change 9Router source, image, provider connections, credentials,
 accounts, OAuth records, or ASR/TTS aliases.
 
 The legacy Codex adapter text `Account may not be entitled (Plus/Pro required)`
-is not treated as an entitlement verdict. The pinned 0.5.95 image adapter
+is not treated as an entitlement verdict. The patched image adapter
 emits bounded terminal codes such as `image_result_missing`, `sse_incomplete`,
 and `transport_interrupted`; those request-scoped failures continue the native
 two-model fallback without writing `modelLock_*` or a transient cooldown.
@@ -57,8 +59,8 @@ a paid request. These tests do not induce a live primary fault.
 
 **Production policy migration:** the owner-specific account allowlist is now excluded from Git in the community release branch. Before merging or building another production image, copy the existing policy into the protected local file per [the migration runbook](../../docs/PRODUCTION_9ROUTER_POLICY_MIGRATION.md). Deployment refuses a missing, invalid or mismatched private policy before the container switch. The already-running instance is unchanged.
 
-The current candidate pins npm `9router@0.5.95` over the immutable upstream
-Docker base digest in `infra/docker/casaos/9router/Dockerfile`. Our 9Router
+The deployment pins npm `9router@0.6.2` and the matching upstream
+Docker image digest in `infra/docker/casaos/9router/Dockerfile`. Our 9Router
 modifications remain source-controlled: the image-account policy, terminal
 safety guard, and self-hosted TTS style patch live in the adjacent `patch-*.mjs`
 files and are applied during image build. Each patch checks the package version

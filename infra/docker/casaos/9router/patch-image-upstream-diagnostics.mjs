@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Shape/version-guarded patch for the effective 9Router 0.6.1 Codex image
+// Shape/version-guarded patch for the effective 9Router 0.6.2 Codex image
 // adapter. The upstream adapter used an entitlement-looking message whenever
 // an image result was absent. That message is not an account check. Keep
 // terminal SSE state typed and bounded, and never copy upstream payloads into
@@ -8,10 +8,10 @@ import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const MARKER = 'amadeus-image-upstream-diagnostics-0.6.1';
-export const NO_PROMPT_MARKER = 'amadeus-image-no-prompt-logs-0.6.1';
-export const DETAIL_MARKER = 'amadeus-image-upstream-diagnostic-headers-0.6.1';
-const VERSION = '0.6.1';
+export const MARKER = 'amadeus-image-upstream-diagnostics-0.6.2';
+export const NO_PROMPT_MARKER = 'amadeus-image-no-prompt-logs-0.6.2';
+export const DETAIL_MARKER = 'amadeus-image-upstream-diagnostic-headers-0.6.2';
+const VERSION = '0.6.2';
 const ROUTE = 'app/.next-cli-build/server/app/api/v1/images/generations/route.js';
 const CODEX_START = 'async function A(a,b,c={}){';
 const CODEX_END = '}let B={stream:!0,canUseCredentials:';
@@ -20,8 +20,8 @@ const PARSE_END = 'normalize:a=>a}},8128:a=>';
 const PROMPT_LOG = 'd?.debug?.("IMAGE",`${w.toUpperCase()} | ${x} | prompt="${a.prompt.slice(0,50)}..."`);';
 const PROMPT_LOG_EXECUTOR = 'd?.debug?.("IMAGE",`${w.toUpperCase()} | ${x} | prompt="${a.prompt.slice(0,50)}..." (executor)`);';
 const NON_OK = 'if(!u.ok){let{statusCode:a,message:b}=await (0,e.zL)(u),c=(0,e.lR)(Error(b),w,x,a);';
-export const MODERATION_MARKER = 'amadeus-image-moderation-low-0.6.1';
-const LEGACY_OPENAI_MODERATION_MARKER = 'amadeus-image-openai-moderation-0.6.1';
+export const MODERATION_MARKER = 'amadeus-image-moderation-low-0.6.2';
+const LEGACY_OPENAI_MODERATION_MARKER = 'amadeus-image-openai-moderation-0.6.2';
 // The non-OK branch lives in a different webpack module than RUNTIME_HELPERS
 // (which are injected next to the Codex parser), so it must not call a helper
 // by name. Inline the classification: a safety refusal keeps its typed token,

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Keep image safety refusals terminal in the pinned 9Router 0.6.1 Combo.
+// Keep image safety refusals terminal in the pinned 9Router 0.6.2 Combo.
 // This patch is shape guarded and emits bounded metadata only: no prompts,
 // response bodies, credentials, or image bytes are added to logs.
 import { chmod, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export const MARKER = 'amadeus-image-combo-safety-model-id-0.6.1';
-export const DIAGNOSTIC_MARKER = 'amadeus-image-upstream-diagnostics-0.6.1';
-const VERSION = '0.6.1';
+export const MARKER = 'amadeus-image-combo-safety-model-id-0.6.2';
+export const DIAGNOSTIC_MARKER = 'amadeus-image-upstream-diagnostics-0.6.2';
+const VERSION = '0.6.2';
 const SAFETY_PATTERN = String.raw`(?:safety|moderation|content\s+policy|policy\s+(?:violation|refusal)|prompt\s+(?:blocked|rejected)|unsafe|disallowed|prohibited|responsible\s+ai|violat\w*\s+(?:guideline|policy)|copyright\s+restriction|amadeus_image_safety_refusal)`;
 
 const SHAPES = [
