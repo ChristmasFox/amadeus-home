@@ -65,3 +65,125 @@ class ManualTests(unittest.TestCase):
         for kwargs in ({"bpm": 0}, {"bpm": float("nan")}, {"beat_offset": float("inf")}):
             with self.assertRaises(ValueError):
                 plan([material()], overrides={"shots": [pick()]}, **kwargs)
+
+
+def event(uid, second, kind="knock", actor="self", **fields):
+    return {"id": uid, "kind": kind, "actor": actor,
+            "at": f"2026-03-01T12:{second // 60:02}:{second % 60:02}Z", **fields}
+
+
+def ready(*events):
+    return {"status": "ready", "day": "2026-03-01", "expected": 1, "verified": 1,
+            "matches": [{"match_id": "m", "start": "2026-03-01T11:58:00Z",
+                         "end": "2026-03-01T12:05:00Z", "events": list(events)}]}
+
+
+class AutomaticTests(unittest.TestCase):
+    def test_chooses_one_save_with_context_and_an_uninterrupted_reaction(self):
+        data = ready(event("1", 31), event("2", 35, "kill"))
+        early = material(B, requested_at="2026-03-01T12:00:36Z")
+        full = material()
+        edit = plan([early, full], data)
+        self.assertEqual(edit["template"], "single")
+        shot, = edit["shots"]
+        self.assertEqual(shot["sha256"], A)
+        self.assertEqual(shot["evidence"], ["1", "2"])
+        self.assertLessEqual(shot["in_frame"], 25 * 60)
+        self.assertGreaterEqual(shot["out_frame"], 39 * 60)
+        self.assertEqual(shot["confidence"], "clock")
+        self.assertIsNone(shot["accent_frame"])
+        self.assertEqual(edit["revision"], plan([full], data)["revision"])
+        self.assertEqual(edit, plan([full, early], data))
+        self.assertEqual(edit["rejected"][0]["reason"], "overlap")
+
+    def test_guesses_and_mismatching_accounts_do_not_get_an_edit(self):
+        data = ready(event("1", 30))
+        for changes in ({"spectator": True}, {"timing_trusted": False}, {"requested_at": None},
+                        {"clock_uncertainty_ms": 2300}, {"match_id": "wrong"}, {"player_id": "wrong"},
+                        {"duration": 0.3}, {"requested_at": "2026-03-01T12:01:00"}):
+            with self.subTest(changes=changes):
+                edit = plan([material(**changes)], data, player_id="owner")
+                self.assertEqual(edit["shots"], [])
+                self.assertTrue(edit["rejected"])
+        for report in (None, dict(data, status="waiting"), dict(data, day="2026-03-02"),
+                       ready(event("1", 30, actor="squad")), ready(event("1", 30, "win", "squad")),
+                       ready(event("0", 1, "death"), event("1", 40, "revive", "squad", target="self"),
+                             event("2", 51, "win", "squad"))):
+            with self.subTest(report=report):
+                self.assertFalse(plan([material(duration=39)], report)["shots"])
+        self.assertFalse(plan([material()], data, overrides={"exclude": [A]})["shots"])
+
+    def test_ambiguous_match_stays_out_even_with_a_hint(self):
+        data = ready(event("1", 10))
+        data["matches"][0]["end"] = "2026-03-01T12:00:29Z"
+        data.update(expected=2, verified=2)
+        data["matches"].append({"match_id": "n", "start": "2026-03-01T12:00:36Z",
+                                "end": "2026-03-01T12:09:00Z", "events": [event("2", 45)]})
+        edit = plan([material(match_id="m")], data)
+        self.assertFalse(edit["shots"])
+        self.assertEqual(edit["rejected"][0]["reason"], "ambiguous_match")
+
+    def test_cross_midnight_belongs_to_day_of_start(self):
+        data = ready(event("1", 30))
+        data["matches"][0].update(start="2026-03-01T15:59:00Z", end="2026-03-01T16:09:00Z")
+        data["matches"][0]["events"][0]["at"] = "2026-03-01T16:00:30Z"
+        shot, = plan([material(requested_at="2026-03-02T00:01:00+08:00")], data)["shots"]
+        self.assertEqual(shot["evidence"], ["1"])
+
+    def test_speech_takes_priority_over_the_grid(self):
+        speech = [[600, 1410], [1880, 2433]]
+        edit = plan([material(speech=speech)], ready(event("1", 30)), beat_offset=0.1)
+        shot, = edit["shots"]
+        self.assertLess(shot["in_frame"], 600)
+        self.assertGreater(shot["out_frame"], 2433)
+        self.assertNotEqual((edit["frames"] - 6) % 25, 0)
+
+    def test_two_anchors_calibrate_corrected_clock_and_beat_with_phase(self):
+        data = ready(event("1", 25), event("2", 30, "kill"))
+        anchors = [{"event_id": "1", "frame": 1485}, {"event_id": "2", "frame": 1785}]
+        source = material(clock_offset_ms=500)
+        edit = plan([source], data, overrides={"anchors": {A: anchors}}, beat_offset=0.1)
+        shot, = edit["shots"]
+        self.assertEqual(shot["confidence"], "anchored")
+        self.assertEqual(shot["source_offset_frames"], 15)
+        self.assertEqual(shot["accent_frame"] + shot["in_frame"], 1785)
+        self.assertEqual((shot["accent_frame"] - 6) % 25, 0)
+        self.assertEqual((edit["frames"] - 6) % 25, 0)
+        one, = plan([source], data, overrides={"anchors": {A: anchors[:1]}})["shots"]
+        self.assertIsNone(one["accent_frame"])
+        anchors[0]["frame"] -= 40
+        self.assertFalse(plan([source], data, overrides={"anchors": {A: anchors}})["shots"])
+        with self.assertRaises(ValueError):
+            plan([source], data, overrides={"anchors": {A: [dict(anchors[0], event_id="missing")]}})
+
+    def test_callback_splits_opening_without_reusing_any_frames(self):
+        data = ready(event("a", 23, "down"), event("b", 28, "death"),
+                     event("c", 85, "down"), event("d", 92, "revive", "squad", target="self"))
+        first = data["matches"][0]
+        data["matches"] = [dict(first, events=first["events"][:2], end="2026-03-01T12:00:54Z"),
+                           dict(first, match_id="n", events=first["events"][2:], start="2026-03-01T12:01:03Z")]
+        data.update(expected=2, verified=2)
+        sources = [material(requested_at="2026-03-01T12:00:52Z"), material(B, duration=51,
+                   requested_at="2026-03-01T12:02:00Z")]
+        edit = plan(sources, data)
+        self.assertEqual(edit["template"], "callback")
+        hook, setup, payoff = edit["shots"]
+        self.assertEqual([s["role"] for s in edit["shots"]], ["hook", "setup", "payoff"])
+        self.assertEqual(hook["sha256"], payoff["sha256"])
+        self.assertEqual(hook["out_frame"], payoff["in_frame"])
+        self.assertEqual(setup["evidence"], ["a", "b"])
+        self.assertEqual(payoff["evidence"], ["c", "d"])
+        self.assertEqual([s["at_frame"] % 25 for s in edit["shots"]], [0, 0, 0])
+        validate(edit, sources)
+        shifted = plan(sources, data, beat_offset=0.1)
+        self.assertEqual([s["at_frame"] % 25 for s in shifted["shots"]], [0, 6, 6])
+        sources[-1]["speech"] = [[600, 800]]
+        self.assertEqual(plan(sources, data)["template"], "build")
+
+    def test_manual_outro_is_explicit_and_does_not_invent_dialogue(self):
+        sources = [material(), material(B, timing_trusted=False)]
+        edit = plan(sources, ready(event("1", 26)), overrides={"outro": pick(B, 490, 620)})
+        self.assertEqual(edit["shots"][-1]["role"], "outro")
+        self.assertEqual(edit["shots"][-1]["evidence"], [])
+        self.assertEqual(edit["shots"][-1]["in_frame"], 490)
+        self.assertEqual(edit["shots"][-1]["out_frame"], 620)
