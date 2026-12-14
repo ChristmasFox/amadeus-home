@@ -13,7 +13,6 @@ VERSION = "rejoin-1"
 BEAT = RATE * 60 // BPM
 TAU = 2 * math.pi
 
-# Root, fifth, third, colour tone. C-sharp minor resolves to its relative major.
 HARMONY = (
     (37, 44, 52, 63), (33, 40, 49, 56), (35, 42, 51, 61), (32, 39, 48, 59),
     (33, 40, 49, 56), (35, 42, 51, 61), (32, 39, 47, 54), (37, 44, 52, 59),
