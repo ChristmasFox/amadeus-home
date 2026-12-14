@@ -21,7 +21,10 @@ from . import ingest_wire as wire
 
 
 def signature(info: os.stat_result) -> str:
-    return f"{info.st_dev}/{info.st_ino}/{info.st_size}/{info.st_mtime_ns}/{info.st_ctime_ns}"
+    stamp = info.st_ctime_ns
+    if os.name == "nt" and hasattr(info, "st_birthtime_ns"):
+        stamp = info.st_birthtime_ns
+    return f"{info.st_dev}/{info.st_ino}/{info.st_size}/{info.st_mtime_ns}/{stamp}"
 
 
 def recordings(folder: Path) -> dict[Path, str]:
