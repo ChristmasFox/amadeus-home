@@ -1046,8 +1046,9 @@ test('the same report takes different group reactions verbatim without a prescri
     '你刚才还说没人肯扶你。你再看看救援那栏，是不是该换你请客了？',
     '布丁给谁这件事我可没答应当裁判啊，助攻那栏我倒是看得有点高兴。🍮',
     '我看你是想听人夸你。好吧，昨天这场均确实漂亮。',
+    '004 是伤害第一，布丁也该归他？等会，刚才说好要给 007 这个救援王留一份的。',
   ];
-  for (const [i, intro] of [...valid, '', '九十九杀，真离谱。', '你们赢了99局。', '去看 https://untrusted.example/', '开头。\n另起一段。', '@小王 好厉害。', '咦'.repeat(150)].entries()) {
+  for (const [i, intro] of [...valid, '', '007 是伤害第一。', '九十九杀，真离谱。', '你们赢了99局。', '去看 https://untrusted.example/', '开头。\n另起一段。', '@小王 好厉害。', '咦'.repeat(150)].entries()) {
     const runId = 'paragraph-' + i;
     const turn = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
     assert.match(turn.hint.appendSystemContext, /人设.*一段/u);

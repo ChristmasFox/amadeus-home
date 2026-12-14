@@ -412,9 +412,9 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
       ? { key, accountId: target.accountId, conversationId: target.conversationId } : undefined;
     const card = assessment === 'verified' ? currentStatsCard(event.messages) : undefined;
     const short = projected !== undefined && /(?:^|\n)全队战绩$/u.test(projected.trim());
-    const ready = short && policy?.boundMessageId && teamContext(policy, context) && policy.reportHash && card?.report &&
+    const ready = short && policy?.boundMessageId && teamContext(policy, context) && policy.reportHash && card &&
       singleStatsResult(event.messages, policy.reportHash) &&
-      !droppedReplyFacts(event.messages, card.text).length;
+      !droppedReplyFacts(event.messages, card.text).length && card.report;
     const verdict = assessment === 'unbound_self' || (short && !ready) ? 'missing_data' : assessment;
     const blockLink = turn.conflict || !current || verdict === 'missing_data' || verdict === 'wrong_scope' ||
       (verdict === 'not_applicable' && (!!policy?.reportHash || !!currentStatsCard(event.messages)));
@@ -425,7 +425,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const dropped = !ready && verdict === 'verified' ? droppedReplyFacts(event.messages, fallback ?? reply) : [];
     if (key && ready) {
       const intro = projected.trim().slice(0, -'全队战绩'.length).trim();
-      const paragraph = teamParagraph(intro, card.report?.labels);
+      const paragraph = teamParagraph(intro, ready);
       const text = paragraph ? paragraph + '\n\n' + card.text : card.text;
       remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
     } else if (key && projected !== undefined && empty && !binding) {
