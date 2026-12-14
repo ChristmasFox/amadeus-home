@@ -4,9 +4,9 @@ import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Static, Type, type TSchema as TypeSchema } from 'typebox';
 import { openClawConversationAdapter } from './adapters/openclaw.js';
-import { teamObservation } from './team-commentary.js';
+import { completeTeamReport, teamReplyGuide } from './team-commentary.js';
 import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
-import { registerPubgEvidenceGuard } from './evidence-guard.js';
+import { registerPubgEvidenceGuard, takeTeamReportCall } from './evidence-guard.js';
 import { registerPubgRepeatGuard } from './repeat-guard.js';
 import { registerEmptyReplyGuard } from './empty-reply-guard.js';
 import { IGNORED_RECENT_MATCHES, recentMatchesIgnored, statsSelector } from './recent-matches.js';
@@ -14,7 +14,7 @@ import { registerDailyReviewService } from './daily-review-service.js';
 import { dailyStatsSource } from './daily-review-stats.js';
 import { KURISU_REPLY_EXAMPLES, jsonToolResult as sharedJsonToolResult, queryShareFor as sharedQueryShareFor, type ShareAppender } from '@rine-kit/pubg-reply';
 import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@agent/identity';
-import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation, type PubgStatsPresentation } from '@rine-kit/presentation';
+import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
 import {
   businessDayWindow,
   PubgApiClient,
@@ -984,7 +984,9 @@ function compactTeamDamageDisplayText(reply: UnknownRecord, envelope: ToolEnvelo
 const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats', 'pubg_query_team_damage']);
 const STATS_EXAMPLE_SUFFIX = KURISU_REPLY_EXAMPLES.stats && `\n\n${KURISU_REPLY_EXAMPLES.stats}`;
 
-export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender): ReturnType<typeof textResult> {
+export function jsonToolResult(
+  name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender, groupReport = false,
+): ReturnType<typeof textResult> {
   const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share) as Record<string, unknown>;
   if (envelope.error?.code === 'invalid_selector') {
     shared.replyGuide = `工具参数缺少或无效（${envelope.error.reason}）：请修正参数后立即重新调用工具（例如今日/昨日传 selector: { type: "relative_period", value: "today" }），不要把参数错误说成官方数据源故障。`;
@@ -1003,7 +1005,9 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
     if (SLIM_PUBG_DISPLAY_TOOLS.has(name) && typeof shared.displayText === 'string' && shared.displayText.trim()) {
       const presentation = record(shared.presentation);
       let replyGuide = typeof shared.replyGuide === 'string' ? shared.replyGuide : undefined;
-      if (
+      if (groupReport && name === 'pubg_query_stats' && completeTeamReport(shared)) {
+        replyGuide = teamReplyGuide;
+      } else if (
         name === 'pubg_query_stats' && presentation?.type === 'pubg_stats' &&
         (shared.status === 'ok' || shared.status === 'partial') &&
         STATS_EXAMPLE_SUFFIX && replyGuide?.endsWith(STATS_EXAMPLE_SUFFIX) &&
@@ -1012,13 +1016,8 @@ export function jsonToolResult(name: string, envelope: ToolEnvelope, fallbackTim
       ) {
         replyGuide = replyGuide.slice(0, -STATS_EXAMPLE_SUFFIX.length);
       }
-      const observation = name === 'pubg_query_stats' && envelope.status === 'ok' && !envelope.error &&
-        envelope.coverage?.status === 'OK' && envelope.coverage.complete &&
-        presentation?.type === 'pubg_stats' && Array.isArray(presentation.rows)
-        ? teamObservation(presentation as unknown as PubgStatsPresentation, shared.displayText) : undefined;
       const modelPayload = {
         displayText: shared.displayText,
-        ...(observation ? { commentaryLead: observation.lead } : {}),
         replyGuide,
         status: shared.status,
         asOf: shared.asOf,
@@ -1096,8 +1095,9 @@ function makeTool<Schema extends TypeSchema>(
     ...(DIRECT_ONLY_TOOL_NAMES.has(name) ? { catalogMode: 'direct-only' as const } : {}),
     parameters,
     outputSchema: ToolOutputSchema,
-    async execute(_toolCallId, rawParams, signal) {
+    async execute(toolCallId, rawParams, signal) {
       try {
+        const groupReport = name === 'pubg_query_stats' && takeTeamReportCall(toolCallId, toolContext);
         const input = rawParams as Static<Schema>;
         const displayTimezone = configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai';
         const service = serviceFor(config);
@@ -1106,7 +1106,8 @@ function makeTool<Schema extends TypeSchema>(
           ? await prepareIdentitySubject(service, config, input as Static<Schema> & IdentitySubjectInput, toolContext, sessionId, signal)
           : stripIdentityFields(input as Static<Schema> & IdentitySubjectInput);
         if ('status' in prepared && prepared.status === 'error') return jsonToolResult(name, prepared, displayTimezone);
-        return jsonToolResult(name, await execute(service, prepared as Static<Schema>, sessionId, signal), displayTimezone, queryShareFor(name, config));
+        const result = await execute(service, prepared as Static<Schema>, sessionId, signal);
+        return jsonToolResult(name, result, displayTimezone, queryShareFor(name, config), groupReport);
       } catch (error) {
         return jsonToolResult(name, runtimeError(error), configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai');
       }

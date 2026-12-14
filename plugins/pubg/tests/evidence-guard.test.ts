@@ -520,11 +520,11 @@ test('only a bound original WhatsApp group team report with text projection gets
   assert.equal(viaAccount('not-group', { ...inbound, isGroup: false }, route), undefined);
 });
 
-test('short team drafts keep only a nonfactual reaction above the complete current card, once', t => {
+test('short team drafts keep a free-form reaction above the complete current card, once', t => {
   textProjection(t);
   const { finalize, send } = deliveryHooks();
   const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
-  const reaction = '哼，挺能折腾嘛。';
+  const reaction = '你居然还记得看助攻，我差点就感动了。🙃';
   for (const [i, intro] of ['', reaction, '全队赢了！', '十杀！', '９９杀', 'KD 3.14', '@小王', 'https://bad.example',
     '哼，自己看！\n再来', '哼'.repeat(100)].entries()) {
     const runId = 'short-card-' + i;
@@ -1030,35 +1030,63 @@ test('team damage filters are preserved on named, filtered, quoted, forwarded, e
   assert.equal(tool({ toolName: 'pubg_query_team_damage', params: filledDamageArgs }, { ...groupCtx, runId }), undefined);
 });
 
-test('one team paragraph links a fresh observation and a personal reaction to the unchanged verified card', async t => {
+test('the same report takes different group reactions verbatim without a prescribed lead or fallback', async t => {
   const { FIXTURES } = await import('./shared-glue-fixtures.js');
   const { jsonToolResult } = await import('../src/index.js');
   textProjection(t);
   const { finalize, send } = deliveryHooks();
   const body = '昨日战绩';
-  const topic = '你们这是在比谁更会挑出场时间吗？哼，想让我只看总数就颁奖，没那么容易。';
-  const tool = jsonToolResult('pubg_query_stats', structuredClone(FIXTURES.stats_ok.envelope) as never);
+  const tool = jsonToolResult('pubg_query_stats', structuredClone(FIXTURES.stats_ok.envelope) as never, undefined, undefined, true);
   assert.equal(tool.content[0].type, 'text');
   const raw = JSON.parse(tool.content[0].text);
-  assert.match(raw.commentaryLead ?? '', /2743\.0.*kim_kkl.*427\.9/u);
-  const link = '🔗 https://share.example/s/AAAAAAAAAAAAAAAAAAAAAA';
-  const card = raw.displayText + '\n\n' + link;
+  assert.equal(raw.commentaryLead, undefined);
+  const card = raw.displayText + '\n\n🔗 https://share.example/s/AAAAAAAAAAAAAAAAAAAAAA';
   const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
-  for (const [i, intro] of [topic, '', '别眨眼！', '你们俩加起来九十九杀，谁来解释这离谱的数据。', '你们这次赢了99局，真是服了你们了。', '不如先戳这里看看 https://untrusted.example/', '先说完第一段。\n再来一段更长的吐槽。', '@小王 下回在我面前这么显摆，我就先把成绩单藏起来。', '你们这是打算一直瞒着我？这局决赛圈你们可是拿了冠军！', '咦'.repeat(150)].entries()) {
+  const valid = [
+    '你刚才还说没人肯扶你。你再看看救援那栏，是不是该换你请客了？',
+    '布丁给谁这件事我可没答应当裁判啊，助攻那栏我倒是看得有点高兴。🍮',
+    '我看你是想听人夸你。好吧，昨天这场均确实漂亮。',
+  ];
+  for (const [i, intro] of [...valid, '', '九十九杀，真离谱。', '你们赢了99局。', '去看 https://untrusted.example/', '开头。\n另起一段。', '@小王 好厉害。', '咦'.repeat(150)].entries()) {
     const runId = 'paragraph-' + i;
     const turn = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
-    assert.match(turn.hint.appendSystemContext, /commentaryLead.*一段/u);
+    assert.match(turn.hint.appendSystemContext, /人设.*一段/u);
+    assert.doesNotMatch(turn.hint.appendSystemContext, /commentaryLead|35～70|已写好/u);
     const text = wire((intro && intro + '\n') + '全队战绩');
     const result = { ...statsResult, content: JSON.stringify({ ...raw, displayText: card, commentaryLead: '不可信的替换文本' }) };
     assert.equal(finalize({ runId, messages: [user(body), statsCall('stats'), result], lastAssistantMessage: text }, ctx), undefined);
-    const reply = send(runId, { text }) as string;
-    const paragraph = reply.split('\n\n')[0]!;
-    assert.equal(reply, paragraph + '\n\n' + card);
-    assert.equal(paragraph.includes('\n'), false);
-    assert.ok(paragraph.startsWith(raw.commentaryLead));
-    if (i === 0) assert.equal(paragraph, raw.commentaryLead + topic);
-    else if (intro) assert.ok(!paragraph.includes(intro), String(i));
-    assert.ok(paragraph.length > raw.commentaryLead.length);
+    assert.equal(send(runId, { text }), valid.includes(intro) ? intro + '\n\n' + card : card);
     assert.equal(send(runId, { text }), undefined);
   }
+});
+
+test('a group reply guide belongs to one live stats call in the originating session', async t => {
+  const { takeTeamReportCall } = await import('../src/evidence-guard.js');
+  textProjection(t);
+  const before = guardHooks().before_tool_call!;
+  const origin = { sessionKey: group, messageChannel: 'whatsapp', agentAccountId: 'secondary', requesterSenderId: memberId };
+  function bind(id: string, body = '昨日战绩', context = {}) {
+    const runId = 'guide-' + id;
+    const turn = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
+    before({ toolName: 'pubg_query_stats', toolCallId: id, params: { team: true } }, { ...groupCtx, runId, ...context });
+    return turn;
+  }
+  bind('unique');
+  for (const override of [{ sessionKey: 'other' }, { requesterSenderId: 'other' }, { agentAccountId: 'other' }, { messageChannel: 'telegram' }]) {
+    assert.equal(takeTeamReportCall('unique', { ...origin, ...override }), false);
+  }
+  assert.equal(takeTeamReportCall('other', origin), false);
+  assert.equal(takeTeamReportCall('unique', origin), true);
+  assert.equal(takeTeamReportCall('unique', origin), false);
+  bind('personal', '我昨日的战绩');
+  bind('conflict', '昨日战绩', { toolCallId: 'another' });
+  bind('mismatch', '昨日战绩', { requester: { senderId: 'other' } });
+  bind('invalid').prompt({ amadeusMessageId: 'changed' });
+  for (const id of ['personal', 'conflict', 'another', 'mismatch', 'invalid']) {
+    assert.equal(takeTeamReportCall(id, origin), false, id);
+  }
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  bind('expired');
+  t.mock.timers.tick(120_001);
+  assert.equal(takeTeamReportCall('expired', origin), false);
 });

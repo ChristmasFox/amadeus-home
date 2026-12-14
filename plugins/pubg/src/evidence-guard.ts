@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import {
   assessPubgEvidence,
   BARE_RECORD_TTL_MS,
@@ -9,7 +9,7 @@ import {
   isBareRecordRequest,
   SAFE_REPLY,
 } from '@rine-kit/pubg-reply';
-import { teamObservation, teamParagraph, type TeamObservation } from './team-commentary.js';
+import { completeTeamReport, teamParagraph } from './team-commentary.js';
 import { discardObtainedReply, isDegenerateReply, isFinalReply, obtainedReply } from './empty-reply-guard.js';
 import { isWhatsAppGroup, remember, turnKeys } from './turn-keys.js';
 import { dropConflictingRecentMatches, enforceRecentMatches, parseRecentMatchCount, normalizePeriodForBareReport } from './recent-matches.js';
@@ -37,15 +37,13 @@ type SelfTarget = { accountId: string; conversationId: string; platformUserId: s
 type Policy = {
   team: boolean; count: number | null; at: number; reportHash?: string; named?: boolean;
   damagePeriod?: 'today' | 'yesterday' | 'day_before_yesterday';
-  senderId?: string; selfTarget?: SelfTarget; teamTarget?: SelfTarget; boundMessageId?: string;
+  senderId?: string; selfTarget?: SelfTarget; teamTarget?: SelfTarget; boundMessageId?: string; statsCallId?: string;
 };
 const BINDING_REPLY = '你的 WhatsApp 身份还未绑定，暂时查不到个人战绩。请联系机器人主人确认身份并完成绑定。';
 type DeliveryBoundary = {
   projectTextDraft?(raw: string, runId?: string): string | undefined;
   setReplyLinkBlocked?(runId: string, blocked: boolean): void;
 };
-
-const reactions = ['哼，自己看！', '别眨眼！', '哼，挺能折腾嘛。'];
 
 function deliveryBoundary() {
   return (globalThis as Record<string, unknown>).__amadeusDeliveryBoundaryV2_20260930 as DeliveryBoundary | undefined;
@@ -232,7 +230,20 @@ function policyFor({ sessionKey, runId }: ReturnType<typeof turnKeys>): Policy |
   return policy && fresh(policy) ? policy : undefined;
 }
 
-function currentStatsCard(messages: unknown): { text: string; complete: boolean; report: boolean; observation?: TeamObservation } | undefined {
+// Tool factories do not receive the run id. Join the host's call id to the bound turn exactly once.
+export function takeTeamReportCall(id: string, context: OpenClawPluginToolContext): boolean {
+  if (!id?.trim() || !context.sessionKey || (context.messageChannel && context.messageChannel !== 'whatsapp')) return false;
+  const matches = groupTurns.filter(t => t.sessionKey === context.sessionKey && t.statsCallId === id && !t.invalid && fresh(t));
+  if (matches.length !== 1) return false;
+  const [turn] = matches;
+  if (!turn.boundMessageId || !turn.teamTarget ||
+      (context.requesterSenderId && context.requesterSenderId !== turn.senderId) ||
+      (context.agentAccountId && context.agentAccountId !== turn.teamTarget.accountId)) return false;
+  delete turn.statsCallId;
+  return true;
+}
+
+function currentStatsCard(messages: unknown): { text: string; complete: boolean; report?: ReturnType<typeof completeTeamReport> } | undefined {
   if (!Array.isArray(messages)) return undefined;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index] as { role?: string; toolName?: string; content?: unknown } | undefined;
@@ -243,14 +254,8 @@ function currentStatsCard(messages: unknown): { text: string; complete: boolean;
     try {
       const result = JSON.parse(content);
       if (!['ok', 'partial', 'no_matches'].includes(result.status) || typeof result.displayText !== 'string' || !result.displayText.trim()) return;
-      const { presentation, coverage } = result;
-      const complete = result.status === 'ok' && presentation?.status === 'ok';
-      const report = complete && !result.error && FACT.test(result.displayText) && presentation.type === 'pubg_stats' && Array.isArray(presentation.rows) &&
-        presentation.operation === 'report' && presentation.groupBy === 'player' && coverage?.complete === true && coverage.status === 'OK' &&
-        presentation.rows.length > 0 && presentation.rows.every((row: { label?: string; values?: { kd?: number; damage?: number } }) =>
-          typeof row?.label === 'string' && row.label.trim() && (Number.isFinite(row.values?.kd) || Number.isFinite(row.values?.damage)));
-      const observation = report ? teamObservation(presentation, result.displayText) : undefined;
-      return { text: result.displayText, complete, report, observation };
+      const complete = result.status === 'ok' && result.presentation?.status === 'ok';
+      return { text: result.displayText, complete, report: completeTeamReport(result) };
     } catch { return undefined; }
   }
   return undefined;
@@ -327,7 +332,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     if (turn.damagePeriod) {
       return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。` };
     }
-    return { appendSystemContext: '仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，服务端会完整展示 displayText 和链接。只输出一个 text part，末行单独写「全队战绩」。若结果有 commentaryLead，它是已写好的开头。请在末行之前用 Kurisu 的口吻接着它写一段 35～70 字的群聊点评，接住开头的亮点或反差，认真夸或俏皮吐槽一两句。只写你的感受，别复述开头，别再加名字、数字、名次、战果、比赛情节、链接或标题。不要逐人点评或抄数据。其他情况按 replyGuide 回答。' };
+    return { appendSystemContext: '仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，服务端会原样附上 displayText 和链接。沿用当前人设，像平时在群里接话那样写一段有内容的点评。留意谁在问、大家刚聊到哪儿，顺着当下的情绪或玩笑聊聊战绩里让你在意的细节。没有相关话题就直接聊表现。别套用上次的说法，不必逐人点评或硬凑吐槽。数字和名次留给卡片，不编造比赛过程、对话或关系。只输出一个 text part，末行单独写「全队战绩」。其他情况按 replyGuide 回答。' };
   });
   api.on('before_tool_call', (event, context) => {
     if (event.toolName === 'pubg_query_team_damage') {
@@ -367,6 +372,14 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
       }
     }
     if (policy?.team) {
+      const id = event.toolCallId ?? context.toolCallId;
+      const requester = context.requester;
+      if (policy.boundMessageId && id?.trim() && (!context.toolCallId || context.toolCallId === id) &&
+          (!requester?.channel || requester.channel === 'whatsapp') &&
+          (!requester?.senderId || requester.senderId === policy.senderId) &&
+          (!requester?.accountId || requester.accountId === policy.teamTarget?.accountId)) {
+        policy.statsCallId = id;
+      }
       const forced = params ? forceTeamScope(params) : null;
       if (forced) {
         api.logger.warn('pubg bare record request: forcing team=true over a model-chosen person subject');
@@ -412,7 +425,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi): void {
     const dropped = !ready && verdict === 'verified' ? droppedReplyFacts(event.messages, fallback ?? reply) : [];
     if (key && ready) {
       const intro = projected.trim().slice(0, -'全队战绩'.length).trim();
-      const paragraph = card.observation ? teamParagraph(card.observation, intro) : reactions.includes(intro) ? intro : '';
+      const paragraph = teamParagraph(intro, card.report?.labels);
       const text = paragraph ? paragraph + '\n\n' + card.text : card.text;
       remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
     } else if (key && projected !== undefined && empty && !binding) {

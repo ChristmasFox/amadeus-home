@@ -1,90 +1,56 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { PubgStatsPresentation } from '@rine-kit/presentation';
 import { jsonToolResult } from '../src/index.js';
-import { teamObservation, teamParagraph } from '../src/team-commentary.js';
+import { teamParagraph } from '../src/team-commentary.js';
 import { FIXTURES } from './shared-glue-fixtures.js';
 
-function present(rows: Array<[string, Record<string, number>]>) {
-  const { envelope, tool } = FIXTURES.stats_ok;
-  const input = structuredClone(envelope) as { data: { rows: object[] } };
-  input.data.rows = rows.map(([label, metrics], index) => ({ label, metrics, position: index + 1, evidenceRefs: [] }));
-  const detail = jsonToolResult(tool, input as never).details as { presentation: PubgStatsPresentation; displayText: string };
-  return { stats: detail.presentation, card: detail.displayText };
-}
-
-test('game commentary can highlight support, avoids invented titles, and ignores idle rows', () => {
-  const { stats, card } = present([
-    ['Alpha', { matches: 4, kills: 8, damage: 924, revives: 0 }],
-    ['Beta', { matches: 3, kills: 2, damage: 733, revives: 5 }],
-    ['Idle', { matches: 0, kills: 0, damage: 0, revives: 0 }],
-  ]);
-  const result = teamObservation(stats, card)!;
-  assert.match(result.lead, /Alpha.*8 杀.*Beta.*5 次救援/u);
-  assert.doesNotMatch(result.lead, /Idle|最高|唯一/u);
-  assert.equal(teamParagraph(result, ''), result.lead + result.fallback);
-  assert.equal(teamObservation({ ...stats, status: 'partial' }, card), undefined);
-  assert.equal(teamObservation({ ...stats, groupBy: 'map' }, card), undefined);
-  assert.equal(teamObservation({ ...stats, rows: [] }, card), undefined);
-});
-
-test('the commentary never attaches a number to the wrong row, even for a substring or a rounded comparison', () => {
-  const { stats, card } = present([
-    ['Alpha', { matches: 2, kills: 9, damage: 180.08, avg_damage: 90.04 }],
-    ['Beta', { matches: 1, kills: 2, damage: 90.049, avg_damage: 90.049, revives: 4 }],
-  ]);
-  const result = teamObservation(stats, card)!;
-  assert.doesNotMatch(result.lead, /场均伤害/u);
-  const switched = card.replace('9 杀', '19 杀').replace('4 救援', '14 救援');
-  assert.doesNotMatch(teamObservation(stats, switched)?.lead ?? '', /9 杀|4 次救援/u);
-  assert.equal(teamObservation(stats, card.replaceAll('**Alpha**', '甲').replaceAll('**Beta**', '乙')), undefined);
-});
-
-test('the total and per-game comparison shows both averages without asking the reader to calculate one', () => {
-  const { stats, card } = present([
-    ['Alpha', { matches: 4, damage: 920, avg_damage: 230 }],
-    ['Beta', { matches: 2, damage: 660, avg_damage: 330 }],
-  ]);
-  const observation = teamObservation(stats, card)!;
-  assert.match(observation.lead, /Alpha.*920.*场均伤害.*Beta.*330(?:\.0)? 对 230/u);
-  const opinion = '我可一点都没偏心，谁让你们晒战绩的时候光挑总数那栏呢？';
-  assert.equal(teamParagraph(observation, opinion), observation.lead + opinion);
-  const duplicate = { ...stats, rows: [stats.rows[0]!, ...stats.rows] };
-  assert.equal(teamObservation(duplicate, card), undefined);
-});
-
-test('incomplete reports, empty match sets and failed queries offer no observation to the model', () => {
-  for (const key of ['stats_error', 'stats_partial', 'stats_no_matches']) {
-    const { tool, envelope } = FIXTURES[key];
-    const block = jsonToolResult(tool, structuredClone(envelope) as never).content[0]!;
-    assert.ok(block.type === 'text');
-    assert.equal(JSON.parse(block.text).commentaryLead, undefined);
+test('the model owns the entire paragraph, including its tone, length, and choice of topic', () => {
+  for (const draft of [
+    '你说没人肯扶你？救援那栏看得我都想替人讨杯奶茶了。',
+    '刚才是谁说只看 K/D 的？我偏要把助攻这栏圈出来给你看。🙃',
+    '这回真有点心疼你。',
+    '第一眼还以为你们会在这栏上吵起来。',
+    '布丁给谁都行，我可一点都没偏心。一看你们这出勤，场均好像更有意思。',
+    '别光顾着笑人家，SG_LabmemNo004 一个人扛着输出呢。',
+    '「打得开心就好」这句话我倒是同意。你们能互相拉一把就挺好。',
+  ]) {
+    assert.equal(teamParagraph(draft, ['SG_LabmemNo004']), draft);
   }
 });
 
-test('one player carrying both roles still receives a single coherent observation', () => {
-  const { stats, card } = present([
-    ['Delta', { matches: 2, kills: 6, damage: 820, assists: 4 }],
-    ['Echo', { matches: 0, kills: 0, damage: 0, assists: 0 }],
-  ]);
-  const result = teamObservation(stats, card)!;
-  assert.match(result.lead, /Delta.*6 杀.*4 次助攻/u);
-  assert.doesNotMatch(result.lead, /Echo/u);
+test('unsafe or empty commentary is omitted without inserting a canned replacement', () => {
+  for (const draft of [
+    '', '   ', '……', '全队战绩', '全队赢了！', '九十九杀！', '十杀！', '９９杀', 'KD 3.14', '零助攻',
+    '打了两局。', '拿了五个人头。', '刚拿下第一。', '你们可真是冠军。', '这把决赛圈真惊险。', '先来一段。\n再来一段。',
+    '嗨\u200B，别跑。', '嗨\u2028，别跑。', '嗨\u202e，别跑。', '哼'.repeat(100),
+    '看这里 https://bad.example/', '戳 bad.example 看战绩', '＠小王听着', '@Alpha', '[[reply_to_current]]好的。',
+    'MEDIA:file:///tmp/hi', '下次找 SG_LabmemNo004 吧', 'A12345678910 也来了。',
+  ]) {
+    assert.equal(teamParagraph(draft, ['A12345678910']), '', draft);
+  }
+  assert.equal(teamParagraph('SG_LabmemNo0045 真强。', ['SG_LabmemNo004']), '');
+  assert.equal(teamParagraph('SG_LabmemNo004 这就九杀了？', ['SG_LabmemNo004']), '');
 });
 
-test('a nickname or link cannot turn the model reaction into a second scorecard', () => {
-  const item = { lead: '这场值得说说。', fallback: '再看看细节吧。' };
-  for (const text of [
-    '听好了，你们拿了九十九杀还不满意嘛，够了啦。',
-    '竟然还拿下了冠军，这局你们确实让我刮目相看。',
-    '哪有这么离谱的故事，有空点进来看看 https://other.example/',
-    '这段只是开头，听好了。\n下面我宣布一个新的排名。',
-    '这么离谱还要我说什么，赶紧看这份日报。@someone',
-    '你们不是刚赢了个大满贯，居然还来问我？',
-    '大家打得很好呀，你们难道不觉得吗？\u200B还有惊喜。',
-    '这次只打了２局，居然还偷偷来找我炫耀。',
-    '嗯'.repeat(50),
-  ]) {
-    assert.equal(teamParagraph(item, text), item.lead + item.fallback, text);
+function result(key: string, groupReport: boolean) {
+  const { tool, envelope } = FIXTURES[key];
+  const response = jsonToolResult(tool, structuredClone(envelope) as never, undefined, undefined, groupReport);
+  const block = response.content[0]!;
+  assert.ok(block.type === 'text');
+  return { details: response.details, model: JSON.parse(block.text) };
+}
+
+test('only a bound complete report replaces the model guide, leaving the underlying result intact', () => {
+  const original = result('stats_ok', false);
+  const group = result('stats_ok', true);
+  assert.equal(group.model.commentaryLead, undefined);
+  assert.equal(original.model.commentaryLead, undefined);
+  assert.match(group.model.replyGuide, /人设.*全队战绩/u);
+  assert.doesNotMatch(group.model.replyGuide, /开场|逐人|收尾|写法示例|锐评|[0-9]+字/u);
+  assert.doesNotMatch(original.model.replyGuide, /末行单独/u);
+  assert.deepEqual({ ...group.model, replyGuide: original.model.replyGuide }, original.model);
+  assert.deepEqual(group.details, original.details);
+  for (const key of ['stats_error', 'stats_partial', 'stats_no_matches']) {
+    assert.deepEqual(result(key, true), result(key, false));
   }
 });
