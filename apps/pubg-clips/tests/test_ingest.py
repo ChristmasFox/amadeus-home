@@ -382,3 +382,28 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(part.stat().st_ino, before)
         self.receive()
         self.assertEqual(self.send(), "accepted")
+
+    def test_reviewed_missing_source_releases_rejected_commit(self):
+        self.save()
+        self.send()
+        self.part.write_bytes(bytes(self.part.stat().st_size))
+        self.assertEqual(self.receive()[0]["kind"], "upload_failed")
+        self.source.unlink()
+        self.assertEqual(self.send(), "review")
+        self.assertTrue(ingest.pending(self.state))
+        self.queue.resolve(self.key)
+        self.assertEqual(self.send(), "cancelled")
+        self.receive()
+        self.assertFalse(ingest.pending(self.state))
+        self.assertFalse(self.receipt.exists())
+        self.assertTrue(self.part.exists())
+
+    def test_cancel_cannot_remove_an_accepted_recording(self):
+        self.save()
+        self.send()
+        self.receive()
+        request = self.drop / f"{self.key}.pending.json"
+        wire.publish(request, {**wire.read_json(request), "cancelled": True, "issue": "obs_failed"})
+        self.assertEqual(self.receive(), [])
+        self.assertEqual(self.send(), "accepted")
+        self.assertEqual(len(ingest.catalog(self.state, self.library)), 1)
