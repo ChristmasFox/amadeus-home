@@ -59,8 +59,12 @@ def _music_path(home: Home, music: str | None, edit: dict, folder: Path) -> Path
 
 def _render(home, edit, materials, path, settings, voice=(), locked_score=None):
     track = locked_score or _music_path(home, settings["music"], edit, path.parent)
-    return render.render(edit, materials, path, voice=voice, score=track,
-                         music_db=settings["music_db"], encoder=settings["encoder"])
+    metrics = render.render(edit, materials, path, voice=voice, score=track,
+                            music_db=settings["music_db"], encoder=settings["encoder"])
+    used = {shot["sha256"] for shot in edit["shots"]}
+    if any(source.signature(m) != m["signature"] for m in materials if m["sha256"] in used):
+        raise ValueError("original_changed")
+    return metrics
 
 
 def _tracks(edit: dict, materials: list[dict]) -> list[dict]:

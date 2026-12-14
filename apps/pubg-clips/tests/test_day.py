@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from test_telemetry import archive_match, logs
 
@@ -178,3 +179,30 @@ class DayTest(unittest.TestCase):
             snapshot(self.db, stamp, self.rows)
             archive_match(self.archive, "abc", logs("abc", start="2026-01-01T14:00:00Z"))
             self.assertEqual(self.observe(NOW + timedelta(minutes=10))["verified"], 0)
+
+    def test_new_snapshot_can_arrive_while_match_is_decoding(self):
+        archive_match(self.archive, "abc", logs("abc"))
+        for checked in (FIRST, SECOND):
+            snapshot(self.db, checked, self.rows)
+            day.collect(self.state, self.db, DAY, "pilot", now=checked)
+        read = day.read_match
+
+        def collect_before_return(*args):
+            snapshot(self.db, NOW, self.rows + [("late", AT - 20000, "normal", "pilot")])
+            day.collect(self.state, self.db, DAY, "pilot", now=NOW)
+            return read(*args)
+
+        with patch.object(day, "read_match", side_effect=collect_before_return):
+            result = day.verify(self.state, self.archive, DAY, "pilot", now=NOW)
+        self.assertEqual((result["status"], result["reason"]), ("waiting", "source_changed"))
+        self.assertIsNone(day.stored(self.state, DAY, "pilot", now=NOW))
+
+    def test_identical_rechecks_do_not_wake_the_monitor(self):
+        archive_match(self.archive, "abc", logs("abc"))
+        for checked in (FIRST, SECOND):
+            snapshot(self.db, checked, self.rows)
+            self.observe()
+        ledger = self.state / "calendar.sqlite"
+        before = ledger.stat().st_mtime_ns
+        self.assertEqual(self.observe()["status"], "ready")
+        self.assertEqual(ledger.stat().st_mtime_ns, before)

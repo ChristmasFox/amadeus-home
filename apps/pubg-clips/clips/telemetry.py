@@ -6,8 +6,10 @@ import io
 import json
 import re
 import zlib
+from collections import OrderedDict
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 
 
 class TelemetryError(ValueError):
@@ -27,7 +29,7 @@ def _bytes(path: Path, limit: int) -> bytes:
     return path.read_bytes()
 
 
-def _payload(archive: Path, match_id: str) -> tuple[bytes, str]:
+def _payload(archive: Path, match_id: str) -> tuple[bytes, dict]:
     directory = archive / hashlib.sha256(match_id.encode()).hexdigest()
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", match_id) or archive.is_symlink() or directory.is_symlink():
         raise TelemetryError("archive_invalid")
@@ -52,11 +54,30 @@ def _payload(archive: Path, match_id: str) -> tuple[bytes, str]:
         raise TelemetryError("archive_invalid")
     if latest["rawBytes"] > 96 * 1024 * 1024:
         raise TelemetryError("archive_invalid")
+    return compressed, latest
+
+
+_matches: OrderedDict[tuple, str] = OrderedDict()
+_cache_lock = Lock()
+
+
+def _checked_match(compressed: bytes, capture: dict, match_id: str, player_id: str) -> dict:
+    digest = capture["rawSha256"]
+    key = (match_id, player_id, capture["gzipSha256"], digest, capture["rawBytes"])
+    with _cache_lock:
+        if key in _matches:
+            _matches.move_to_end(key)
+            return json.loads(_matches[key])
     with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as source:
-        raw = source.read(latest["rawBytes"] + 1)
-    if len(raw) != latest["rawBytes"] or hashlib.sha256(raw).hexdigest() != digest:
+        raw = source.read(capture["rawBytes"] + 1)
+    if len(raw) != capture["rawBytes"] or hashlib.sha256(raw).hexdigest() != digest:
         raise TelemetryError("archive_invalid")
-    return raw, digest
+    result = {**_normalize(json.loads(raw), match_id, player_id), "raw_sha256": digest}
+    with _cache_lock:
+        _matches[key] = json.dumps(result)
+        if len(_matches) > 128:
+            _matches.popitem(last=False)
+    return result
 
 
 _ACTIONS = {
@@ -119,8 +140,8 @@ def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
 
 def read_match(archive: Path, match_id: str, player_id: str) -> dict:
     try:
-        raw, digest = _payload(archive, match_id)
-        return {**_normalize(json.loads(raw), match_id, player_id), "raw_sha256": digest}
+        compressed, capture = _payload(archive, match_id)
+        return _checked_match(compressed, capture, match_id, player_id)
     except TelemetryError:
         raise
     except (OSError, EOFError, zlib.error, ValueError, KeyError, AttributeError,

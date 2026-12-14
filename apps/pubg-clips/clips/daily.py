@@ -136,7 +136,7 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None) -> dict:
 
         def current() -> bool:
             home.check_storage()
-            latest = day.stored(home.state, date, home.player_id, now=now)
+            latest = day.verify(home.state, home.archive, date, home.player_id, now=now)
             return bool(latest and latest["revision"] == revision and latest["status"] == "ready"
                         and not _marker(home, date, "lock").get("pinned") and inputs == _inputs(home, report))
 

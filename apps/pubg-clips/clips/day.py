@@ -169,30 +169,34 @@ def _waiting(checks: list[Check], now: datetime) -> str | None:
 
 
 def verify(state: Path, archive: Path, day: str, player_id: str, *, now: datetime | None = None) -> dict:
-    with _ledger(state, day, player_id) as (db, checks, _):
+    with _ledger(state, day, player_id) as (_, checks, _):
         roster = checks[-1].roster if checks else {}
-        matches, gaps = [], {}
-        for mid, ms in sorted(roster.items(), key=lambda row: (row[1], row[0])):
-            try:
-                match = read_match(archive, mid, player_id)
-                if not 0 <= instant(match["start"]).timestamp() * 1000 - ms < 1000:
-                    raise TelemetryError("match_start_mismatch")
-                matches.append(match)
-            except TelemetryError as error:
-                gaps[mid] = str(error)
-        reason = _waiting(checks, now_utc(now)) or next(iter(gaps.values()), None)
-        if not reason and any(instant(m["end"]) > instant(checks[0].coverage_end) for m in matches):
-            reason = "match_ongoing"
-        status = "waiting" if reason else ("ready" if roster else "empty")
-        content = [day, player_id, roster, [(m["match_id"], m["raw_sha256"]) for m in matches]]
-        revision = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
-        result = {
-            "day": day, "status": status, "reason": reason or status, "revision": revision,
-            "expected": len(roster), "verified": len(matches), "matches": matches, "gaps": gaps,
-            "checked_at": checks[-1].checked_at if checks else None,
-        }
-        db.execute("UPDATE days SET result=? WHERE day=? AND player=?", (json.dumps(result), day, player_id))
-        return result
+    matches, gaps = [], {}
+    for mid, ms in sorted(roster.items(), key=lambda row: (row[1], row[0])):
+        try:
+            match = read_match(archive, mid, player_id)
+            if not 0 <= instant(match["start"]).timestamp() * 1000 - ms < 1000:
+                raise TelemetryError("match_start_mismatch")
+            matches.append(match)
+        except TelemetryError as error:
+            gaps[mid] = str(error)
+    reason = _waiting(checks, now_utc(now)) or next(iter(gaps.values()), None)
+    if not reason and any(instant(m["end"]) > instant(checks[0].coverage_end) for m in matches):
+        reason = "match_ongoing"
+    status = "waiting" if reason else ("ready" if roster else "empty")
+    content = [day, player_id, roster, [(m["match_id"], m["raw_sha256"]) for m in matches]]
+    revision = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+    result = {
+        "day": day, "status": status, "reason": reason or status, "revision": revision,
+        "expected": len(roster), "verified": len(matches), "matches": matches, "gaps": gaps,
+        "checked_at": checks[-1].checked_at if checks else None,
+    }
+    with _ledger(state, day, player_id) as (db, current, previous):
+        if checks != current:
+            return {**result, "status": "waiting", "reason": "source_changed"}
+        if checks and previous != result:
+            db.execute("UPDATE days SET result=? WHERE day=? AND player=?", (json.dumps(result), day, player_id))
+    return result
 
 
 def observe(state: Path, snapshot: Path, archive: Path, day: str, player_id: str,

@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from clips.telemetry import TelemetryError, read_match
 
@@ -102,3 +103,13 @@ class TelemetryTest(unittest.TestCase):
         payload.symlink_to(payload.rename(self.root / "elsewhere"))
         with self.assertRaises(TelemetryError):
             read_match(self.root, "abc", "pilot")
+
+    def test_unchanged_capture_skips_reparse_but_still_verifies_compressed_bytes(self):
+        payload, _ = archive_match(self.root, "recurring", logs("recurring"))
+        match = read_match(self.root, "recurring", "pilot")
+        match["events"].append({"id": "injected"})
+        with patch("clips.telemetry._normalize", side_effect=AssertionError):
+            self.assertEqual(read_match(self.root, "recurring", "pilot")["events"], [])
+            payload.write_bytes(b"!" + payload.read_bytes()[1:])
+            with self.assertRaises(TelemetryError):
+                read_match(self.root, "recurring", "pilot")

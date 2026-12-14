@@ -50,22 +50,29 @@ def picture(path: Path) -> dict:
     return {"duration": frames / 60, "video_offset": max(0, offset)}
 
 
-def analyse(state: Path, source: dict) -> dict:
+def signature(source: dict) -> str:
     path = Path(source["path"])
     info = path.stat()
     if path.is_symlink() or info.st_size != source["bytes"]:
         raise ValueError("original_unavailable")
     stamp = [source["sha256"], source["tracks"], info.st_dev, info.st_ino,
              info.st_size, info.st_ctime_ns, info.st_mtime_ns]
-    key = hashlib.sha256(json.dumps(stamp, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(stamp, sort_keys=True).encode()).hexdigest()
+
+
+def analyse(state: Path, source: dict) -> dict:
+    path = Path(source["path"])
+    key = signature(source)
     cache = state / "measurements"
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     entry = cache / (key + ".json")
     if entry.is_file():
-        return {**source, **ingest_wire.read_json(entry)}
+        return {**source, **ingest_wire.read_json(entry), "signature": key}
     if digest(path) != source["sha256"]:
         raise ValueError("checksum_mismatch")
     facts = picture(path)
     facts["speech"] = sound.activity({**source, **facts})
+    if signature(source) != key:
+        raise ValueError("original_changed")
     ingest_wire.publish(entry, facts)
-    return {**source, **facts}
+    return {**source, **facts, "signature": key}

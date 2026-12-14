@@ -191,3 +191,30 @@ class PipelineTest(unittest.TestCase):
             Home.load(config)
         with self.assertRaisesRegex(ValueError, "dedicated_outbox_required"):
             watch.flush(self.home, self.home.library, None)
+
+    def check_changed_input(self, fault, expected):
+        self.collect(FIRST)
+        self.collect(SECOND)
+        src = self.accept(self.record())
+        payload, _ = archive_match(self.home.archive, "overnight", self.event_log)
+
+        def change_underfoot(edit, materials, target, **args):
+            target.write_bytes(b"candidate")
+            path = payload if fault == "archive" else Path(src["path"])
+            with path.open("r+b") as handle:
+                handle.write(b"corrupted")
+            return {"duration": 1}
+
+        with patch("clips.editions.render.render", side_effect=change_underfoot):
+            result = self.run_day()
+        self.assertEqual(result["status"], expected)
+        self.assertIsNone(jobs.latest(self.home.exports, DAY))
+        self.assertNotIn("原声精选已就绪", self.notices())
+        return result
+
+    def test_archive_changed_during_render_prevents_publication(self):
+        self.check_changed_input("archive", "superseded")
+
+    def test_damaged_original_aborts_render_before_caching_output(self):
+        result = self.check_changed_input("media", "failed")
+        self.assertFalse((self.home.exports / DAY / "original" / result["id"]).exists())
