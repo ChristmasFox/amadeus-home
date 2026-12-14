@@ -226,6 +226,7 @@ class Sender:
         self.queue, self.drop, self.replies = queue, drop, replies
         self.check_route = check_route
         self.sent: dict[str, Handshake] = {}
+        self.staged: dict[str, str] = {}
         self.next_poll = self.next_route = 0.0
 
     def _clock(self, row: dict) -> dict:
@@ -270,7 +271,7 @@ class Sender:
                     self._clock(item)
             self.next_poll = time.monotonic() + 0.3
 
-    def _plan(self, row: dict, who: dict, file: BinaryIO) -> dict:
+    def _plan(self, row: dict, file: BinaryIO) -> dict:
         if row["plan"]:
             return json.loads(row["plan"])
         size = os.fstat(file.fileno()).st_size
@@ -281,7 +282,7 @@ class Sender:
             self._poll()
             blocks.append(wire.block_digest(data))
             digest.update(data)
-        item = dict(who, blocks=blocks, bytes=size, sha256=digest.hexdigest(), tracks=self.queue.tracks)
+        item = dict(_identity(row), blocks=blocks, bytes=size, sha256=digest.hexdigest(), tracks=self.queue.tracks)
         self.queue.remember(row["key"], item)
         return item
 
@@ -291,16 +292,17 @@ class Sender:
             return self._send(row)
         except (OSError, subprocess.SubprocessError):
             self.next_route = 0.0
+            self.staged.clear()
             self.queue.interrupted()
             raise
 
     def _send(self, row: dict) -> str:
         key, status = row["key"], row["status"]
-        who = _identity(row)
         clock = self._clock(row)
         if status == "cancel":
             self.queue.finish(key, None)
             self.sent.pop(key, None)
+            self.staged.pop(key, None)
             return "cancelled"
         if status != "upload":
             return status
@@ -312,6 +314,7 @@ class Sender:
                 raise ValueError("receipt_mismatch")
             self.queue.finish(key, reply)
             self.sent.pop(key, None)
+            self.staged.pop(key, None)
             return "accepted"
         commit = self.drop / f"{key}.ready.json"
         failure = self.replies / f"{key}.error.json"
@@ -321,21 +324,8 @@ class Sender:
         if not path.exists() or signature(path.stat()) != row["signature"]:
             self.queue.missing(key)
             return "review"
-        with closed_file(path, row["signature"]) as file:
-            plan = self._plan(row, who, file)
-            wire.publish(self.drop / f"{key}.plan.json", plan)
-            progress = self.replies / f"{key}.progress.json"
-            verified = wire.read_json(progress) if progress.exists() else {}
-            for i, digest in enumerate(plan["blocks"]):
-                self._poll()
-                path = self.drop / f"{key}.{i}.part"
-                if verified.get(str(i), [None])[0] == digest and path.exists():
-                    continue
-                file.seek(i * wire.BLOCK)
-                data = file.read(wire.BLOCK)
-                if wire.block_digest(data) != digest:
-                    raise ValueError("replay_changed")
-                wire.publish(path, data)
+        if key not in self.staged:
+            self.staged[key] = self._stage(row, path)
         self._poll()
         if not clock:
             clock = self._clock(row)
@@ -343,5 +333,25 @@ class Sender:
             return "upload"
         if not clock:
             clock = dict(clock_offset_ms=None, clock_uncertainty_ms=None)
-        wire.publish(commit, dict(who, sha256=plan["sha256"], **clock))
+        wire.publish(commit, dict(_identity(row), sha256=self.staged[key], **clock))
+        del self.staged[key]
         return "rejected" if failure.exists() else "checking"
+
+    def _stage(self, row: dict, path: Path) -> str:
+        key = row["key"]
+        with closed_file(path, row["signature"]) as file:
+            plan = self._plan(row, file)
+            wire.publish(self.drop / f"{key}.plan.json", plan)
+            progress = self.replies / f"{key}.progress.json"
+            verified = wire.read_json(progress) if progress.exists() else {}
+            for i, digest in enumerate(plan["blocks"]):
+                self._poll()
+                part = self.drop / f"{key}.{i}.part"
+                if verified.get(str(i), [None])[0] == digest and part.exists():
+                    continue
+                file.seek(i * wire.BLOCK)
+                data = file.read(wire.BLOCK)
+                if wire.block_digest(data) != digest:
+                    raise ValueError("replay_changed")
+                wire.publish(part, data)
+        return plan["sha256"]
