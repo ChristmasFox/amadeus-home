@@ -2,6 +2,7 @@ import ipaddress
 import json
 import socket
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -50,6 +51,19 @@ class CaptureTests(unittest.TestCase):
     def start(self):
         self.queue = Queue(self.root / "local", self.folder, "pc", {"mix": 0})
         self.addCleanup(self.queue.close)
+
+    def test_closed_recording_with_distinct_creation_and_write_times(self):
+        def save():
+            with self.path.open("wb") as recording:
+                recording.write(b"first frame")
+                recording.flush()
+                time.sleep(0.05)
+                recording.write(b"last frame")
+            return self.path
+
+        self.assertTrue(self.queue.save(self.queue.press(), save))
+        self.queue.scan()
+        self.assertEqual(self.queue.status(), "upload")
 
     def test_obs_event_and_positive_response_both_required(self):
         ws = FakeObs(self.path)
