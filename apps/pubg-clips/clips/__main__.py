@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import daily, day, editions, ingest, jobs, source, watch
+from . import daily, day, editions, ingest, jobs, mobile, source, watch
 from .home import Home
 
 
@@ -31,7 +31,7 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--outbox", type=Path, required=action == "flush",
                              help="Enable explicit owner queue delivery")
         command.add_argument("--machine", help="OrbStack machine for the selected outbox")
-    for action in ("run-day", "plan", "draft", "latest", "cues", "narrate", "rollback", "resume"):
+    for action in ("run-day", "plan", "draft", "latest", "mobile", "cues", "narrate", "rollback", "resume"):
         command = sub.add_parser(action)
         command.add_argument("--day", type=_date, default=_yesterday())
         if action == "plan":
@@ -44,6 +44,10 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--script", type=Path, help="Optional local bilingual cue edits")
         if action == "latest":
             command.add_argument("--kind", choices=["original", "voice", "draft"], default="original")
+        if action == "mobile":
+            command.add_argument("--id", required=True, help="Approved edition ID from latest")
+            command.add_argument("--kind", choices=["original", "voice"], default="original")
+            command.add_argument("--limit-mib", type=int, default=15)
         if action == "rollback":
             command.add_argument("--id", required=True, help="Previously published original to pin")
     return cli
@@ -81,6 +85,8 @@ def execute(args):
             home.check_storage()
             edition = jobs.latest(home.exports, args.day, kind=args.kind)
             return {k: edition[k] for k in ("id", "path", "metrics")} if edition else None
+        case "mobile":
+            return mobile.prepare(home, args.day, args.id, kind=args.kind, limit_mib=args.limit_mib)
         case "cues":
             return editions.script(home, args.day, args.original)
         case "narrate":

@@ -28,14 +28,14 @@ def _decoded_frames(progress: bytes) -> int:
     return int(counts[-1])
 
 
-def check(path: Path, frames: int) -> dict:
+def check(path: Path, frames: int, *, size: tuple[int, int] = (1920, 1080)) -> dict:
     """Decode both streams and verify frame count, stream clocks and AAC loudness."""
     source = ["-protocol_whitelist", "file", "-f", "mov", "-i", str(path.resolve())]
     info = subprocess.check_output(["ffprobe", "-v", "error", *source, "-show_streams", "-of", "json"],
                                    timeout=30, stderr=subprocess.DEVNULL)
     video, audio = json.loads(info)["streams"]
     if (video["codec_name"] != "h264" or audio["codec_name"] != "aac"
-            or video["width"] != 1920 or video["height"] != 1080 or video["pix_fmt"] != "yuv420p"
+            or (video["width"], video["height"]) != size or video["pix_fmt"] != "yuv420p"
             or video.get("color_space") != "bt709" or Fraction(video["avg_frame_rate"]) != director.FPS
             or audio["channels"] != 2 or audio["sample_rate"] != "48000"):
         raise ValueError("invalid_streams")
