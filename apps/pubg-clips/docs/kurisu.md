@@ -12,6 +12,7 @@
 | `upload_failed` | 无 |
 | `day_ready`、`day_corrected` | `day` 和相等且大于零的 `expected`、`verified` |
 | `day_waiting` | `day`。局数未知时省略两个计数 |
+| `uploads_waiting` | `day` 和未收齐回执的片段数 `count` |
 | `day_empty` | `day` 和均为零的 `expected`、`verified`。仅用于独立核实的空日 |
 | `edit_started`、`edit_ready`、`edit_failed`、`edit_skipped` | `day` |
 | `voice_started`、`voice_ready`、`voice_failed` | `day` |

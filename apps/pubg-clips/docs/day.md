@@ -21,7 +21,7 @@ python3.11 -m clips.day stored  --state "$STATE" --day "$DAY"
 
 ## 接入现有刷新流程
 
-默认关闭。启用前需另行批准配置变更。给运行 `scripts/refresh-intelligence-snapshot.sh` 的进程同时提供 `PUBG_CLIPS_STATE_DIR` 和 `PUBG_CLIPS_PLAYER_ID`。使用绝对路径设置状态目录。若服务的 PATH 缺少 `python3.11`，将 `PUBG_CLIPS_PYTHON` 设为解释器的绝对路径。
+默认关闭。启用前需另行批准配置变更。在受保护的团队配置中将 `clipsPlayerId` 设为现有名册中的本人账号 ID。插件只保存这个账号的额外覆盖清单。给运行 `scripts/refresh-intelligence-snapshot.sh` 的进程同时提供 `PUBG_CLIPS_STATE_DIR` 和 `PUBG_CLIPS_PLAYER_ID`。使用绝对路径设置状态目录。若服务的 PATH 缺少 `python3.11`，将 `PUBG_CLIPS_PYTHON` 设为解释器的绝对路径。
 
 刷新脚本校验传输摘要和 SQLite 完整性后、判断是否换库前，调用 `collect`。失败只记录 `PUBG_CLIPS_CALENDAR=failed`，原刷新继续。没有新轮次时旧证据会过期。取消任一启用变量即可停止收集，保留既有账本。没有新增网络请求或定时任务。
 
@@ -47,7 +47,7 @@ python3.11 -m clips.day stored  --state "$STATE" --day "$DAY"
 
 ## 代码接口
 
-`clips.day` 提供同名的 `observe(state, snapshot, archive, day, player_id)`、`collect(state, snapshot, day, player_id)`、`verify(state, archive, day, player_id)` 和 `stored(state, day, player_id)`。路径用 `pathlib.Path`，日期用 `YYYY-MM-DD`。测试可传 `now` 关键字指定带时区的时间。复核结果另有 `revision`、`matches` 和按比赛编号索引的 `gaps`。修订号由账号、日期、比赛清单和已核实的原文摘要决定。结果含内部编号，不应写入日志或发给外部服务。
+`clips.day` 提供同名的 `observe(state, snapshot, archive, day, player_id)`、`collect(state, snapshot, day, player_id)`、`verify(state, archive, day, player_id)` 和 `stored(state, day, player_id)`。路径用 `pathlib.Path`，日期用 `YYYY-MM-DD`。测试可传 `now` 关键字指定带时区的时间。解码不占用日结账本的写锁。期间若新一轮检查到达，本次返回 `source_changed` 并等待重新复核。每次复核都核对压缩包摘要。进程只缓存最近 128 份已完整校验的精简事件，再次命中时省去解压和解析。复核结果另有 `revision`、`matches` 和按比赛编号索引的 `gaps`。修订号由账号、日期、比赛清单和已核实的原文摘要决定。结果含内部编号，不应写入日志或发给外部服务。
 
 `clips.telemetry.read_match(archive, match_id, player_id)` 按 `RawTelemetryArchive` v1 格式只读最新版本，校验 gzip 和原文的长度与 SHA-256。压缩包上限 32 MiB，原文上限 96 MiB。校验比赛定义、唯一开局与结束事件，以及开局名单中的本人账号。日结另要求原始开局落在快照开局时刻后的首秒内。单场失败抛出 `TelemetryError`，日结保留其他通过的场次。
 

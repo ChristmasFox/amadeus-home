@@ -1,0 +1,4 @@
+interface:
+  display_name: "PUBG 每日精选剪辑"
+  short_description: "为 OBS 回放选镜、校准卡点、保护原声并审查中日字幕与导出质量"
+  default_prompt: "用 $pubg-highlight-editing 为已验收的录像做一版原声精选，给出关键剪点和审片结果。"
