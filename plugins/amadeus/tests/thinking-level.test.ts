@@ -9,30 +9,39 @@ const MAYURI_GROUP = 'agent:mayuri:whatsapp:group:120363000000000000@g.us:thread
 const SMOKE_GROUP = 'agent:main:whatsapp:group:lab-release-2c6b1a8ee5a7-1-chat1@g.us';
 const TEST_GROUP = 'agent:main:whatsapp:group:120363434530752817@g.us:thread:whatsapp-account-secondary';
 const DIRECT = 'agent:main:whatsapp:secondary:direct:+8613800000000';
+const OTHER_DIRECT = 'agent:main:whatsapp:secondary:direct:+8613900000000';
+const TELEGRAM_DIRECT = 'agent:main:telegram:direct:13800000000';
+const KOOK_GROUP = 'agent:main:kook:group:2';
 const MAIN = 'agent:main:main';
 const CRON = 'agent:main:cron:0e6866ef-0000-4000-8000-000000000000';
 const RELEASE = 'agent:main:lab-release-2c6b1a8ee5a7-1-chat1';
 
-test('owner WhatsApp DM pins low thinking while live WhatsApp groups pin medium across resets', async () => {
+test('all direct and group chats pin low thinking across resets while smoke and internal sessions stay untouched', async () => {
   const hooks = new Map<string, (event: unknown, context: unknown) => unknown>();
-  const levels: Record<string,string> = {};
+  const levels: Record<string, string> = {
+    [GROUP]: 'medium',
+    [OTHER_DIRECT]: 'high',
+  };
   const store: ThinkingStore = { read: key => ({ thinkingLevel: levels[key] }), patch: async (key, _agent, level) => { levels[key] = level; } };
   registerThinkingLevel({ logger: { info() {}, warn() {} }, on: (name: string, handler: (event: unknown, context: unknown) => unknown) => { hooks.set(name, handler); } } as unknown as OpenClawPluginApi, store, async () => '8613800000000');
   const route = hooks.get('before_model_resolve')!;
   assert.deepEqual(await route({}, { sessionKey: DIRECT }), { providerOverride: 'nine_router', modelOverride: 'kurisu-private-combo' });
   assert.equal(await route({}, { sessionKey: GROUP }), undefined);
-  assert.equal(await route({}, { sessionKey: 'agent:main:whatsapp:secondary:direct:+8613900000000' }), undefined);
-  assert.equal(await route({}, { sessionKey: 'agent:main:telegram:direct:13800000000' }), undefined);
-  for (const key of [DIRECT, GROUP, OKABE_GROUP, MAYURI_GROUP, SMOKE_GROUP, TEST_GROUP, MAIN, CRON, RELEASE]) {
+  assert.equal(await route({}, { sessionKey: OTHER_DIRECT }), undefined);
+  assert.equal(await route({}, { sessionKey: TELEGRAM_DIRECT }), undefined);
+  for (const key of [DIRECT, OTHER_DIRECT, TELEGRAM_DIRECT, KOOK_GROUP, GROUP, OKABE_GROUP, MAYURI_GROUP, TEST_GROUP, MAIN, SMOKE_GROUP, CRON, RELEASE]) {
     await hooks.get('agent_turn_prepare')!({}, { sessionKey: key });
   }
   assert.equal(levels[DIRECT], 'low');
-  assert.equal(levels[GROUP], 'medium');
-  assert.equal(levels[OKABE_GROUP], 'medium');
-  assert.equal(levels[MAYURI_GROUP], 'medium');
+  assert.equal(levels[OTHER_DIRECT], 'low');
+  assert.equal(levels[TELEGRAM_DIRECT], 'low');
+  assert.equal(levels[KOOK_GROUP], 'low');
+  assert.equal(levels[GROUP], 'low');
+  assert.equal(levels[OKABE_GROUP], 'low');
+  assert.equal(levels[MAYURI_GROUP], 'low');
+  assert.equal(levels[TEST_GROUP], 'low');
+  assert.equal(levels[MAIN], 'low');
   assert.equal(levels[SMOKE_GROUP], undefined);
-  assert.equal(levels[TEST_GROUP], undefined);
-  assert.equal(levels[MAIN], undefined);
   assert.equal(levels[CRON], undefined);
   assert.equal(levels[RELEASE], undefined);
 });

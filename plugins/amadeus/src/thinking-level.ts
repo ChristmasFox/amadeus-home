@@ -2,9 +2,10 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { getSessionEntry, patchSessionEntry } from 'openclaw/plugin-sdk/session-store-runtime';
 import { isOwnerDirectSession, ownerDigits } from './dm-digest.js';
 
-/** Owner WhatsApp DM stays at low; live WhatsApp groups pin medium so DeepSeek/arthur-combo keeps balanced reasoning across resets. */
-export const OWNER_DM_THINKING_LEVEL = 'low';
-export const GROUP_CHAT_THINKING_LEVEL = 'medium';
+/** All direct and group chat sessions pin low reasoning across resets; synthetic smoke groups and internal sessions stay untouched. */
+export const CHAT_THINKING_LEVEL = 'low';
+export const OWNER_DM_THINKING_LEVEL = CHAT_THINKING_LEVEL;
+export const GROUP_CHAT_THINKING_LEVEL = CHAT_THINKING_LEVEL;
 export const OWNER_DM_MODEL = 'kurisu-private-combo';
 export const TEST_GROUP_IDS = new Set([
   '120363434530752817@g.us',
@@ -24,9 +25,10 @@ export function isLiveWhatsAppGroup(key: unknown): boolean {
 }
 
 const CHAT_SESSION = /^agent:[^:]+:(?:whatsapp|telegram|kook):|^agent:[^:]+:main$/u;
+const SMOKE_GROUP_SESSION = /^agent:[^:]+:whatsapp:group:lab-release-/u;
 
 export function isChatSessionKey(sessionKey: unknown): sessionKey is string {
-  return typeof sessionKey === 'string' && CHAT_SESSION.test(sessionKey);
+  return typeof sessionKey === 'string' && CHAT_SESSION.test(sessionKey) && !SMOKE_GROUP_SESSION.test(sessionKey);
 }
 
 export type ThinkingStore = {
@@ -43,7 +45,7 @@ export const sdkStore: ThinkingStore = {
 };
 
 /** Brings one session to CHAT_THINKING_LEVEL; resolves true when it had to change it. */
-export async function ensureThinkingLevel(store: ThinkingStore, sessionKey: unknown, agentId?: string, level = OWNER_DM_THINKING_LEVEL): Promise<boolean> {
+export async function ensureThinkingLevel(store: ThinkingStore, sessionKey: unknown, agentId?: string, level = CHAT_THINKING_LEVEL): Promise<boolean> {
   if (!isChatSessionKey(sessionKey)) return false;
   if (store.read(sessionKey, agentId)?.thinkingLevel === level) return false;
   await store.patch(sessionKey, agentId, level);
@@ -53,12 +55,8 @@ export async function ensureThinkingLevel(store: ThinkingStore, sessionKey: unkn
 export function registerThinkingLevel(api: OpenClawPluginApi, store: ThinkingStore = sdkStore, resolveOwner: () => Promise<string | undefined> = () => ownerDigits(api)): void {
   const ensure = async (sessionKey: unknown, agentId?: string): Promise<void> => {
     try {
-      if (isOwnerDirectSession(sessionKey, await resolveOwner())) {
-        if (await ensureThinkingLevel(store, sessionKey, agentId, OWNER_DM_THINKING_LEVEL)) api.logger.info('amadeus owner dm thinking set to low');
-        return;
-      }
-      if (isLiveWhatsAppGroup(sessionKey)) {
-        if (await ensureThinkingLevel(store, sessionKey, agentId, GROUP_CHAT_THINKING_LEVEL)) api.logger.info('amadeus group chat thinking set to medium');
+      if (await ensureThinkingLevel(store, sessionKey, agentId, CHAT_THINKING_LEVEL)) {
+        api.logger.info(`amadeus chat thinking set to ${CHAT_THINKING_LEVEL}`);
       }
     } catch {
       // Never block a turn on this; the next turn tries again.
