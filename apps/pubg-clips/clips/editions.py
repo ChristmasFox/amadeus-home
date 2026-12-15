@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
+from contextlib import closing
 import tempfile
 from pathlib import Path
 
@@ -15,7 +17,24 @@ def _hash(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def _music(home: Home) -> str | None:
+def rotate_music(state: Path, key: str) -> str:
+    """Reserve one cue per edit so retries, restarts and narration retain the grid."""
+    with closing(sqlite3.connect(state / "music.sqlite")) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS rotation (revision TEXT PRIMARY KEY, track TEXT NOT NULL)")
+        previous = db.execute("SELECT track FROM rotation WHERE revision=?", (key,)).fetchone()
+        if previous:
+            return previous[0]
+        last = db.execute("SELECT track FROM rotation ORDER BY rowid DESC LIMIT 1").fetchone()
+        index = score.ROTATION.index(last[0]) + 1 if last else 0
+        music = score.ROTATION[index % len(score.ROTATION)]
+        db.execute("INSERT INTO rotation VALUES (?, ?)", (key, music))
+        return music
+
+
+def _music(home: Home, key: str) -> str | None:
+    if home.music == "rotate":
+        return rotate_music(home.state, key)
     if not isinstance(home.music, Path):
         return score.VERSION if home.music else None
     path = home.music
@@ -40,14 +59,14 @@ def _music(home: Home) -> str | None:
 def _music_path(home: Home, music: str | None, edit: dict, folder: Path) -> Path | None:
     if music is None:
         return None
-    if music == score.VERSION:
+    if music in score.ROTATION:
         track = folder / "rejoin.wav"
         climax = next((shot for shot in reversed(edit["shots"])
                        if shot["role"] in ("climax", "payoff")), None)
         frame = None
         if climax:
             frame = climax["accent_frame"] if climax["accent_frame"] is not None else climax["at_frame"]
-        score.compose(track, edit["frames"], climax_frame=frame or None)
+        score.compose(track, edit["frames"], climax_frame=frame or None, track=music)
         return track
     if len(music) != 64 or not all(c in "0123456789abcdef" for c in music):
         raise ValueError("unknown_music_version")
@@ -75,7 +94,7 @@ def _tracks(edit: dict, materials: list[dict]) -> list[dict]:
 def original(home: Home, date: str, edit: dict, materials: list[dict], *,
              report: dict | None, current, automatic: bool = False) -> dict:
     director.validate(edit, materials)
-    music = _music(home)
+    music = _music(home, _hash([date, edit["revision"]]))
     settings = {"version": 1, "music": music, "music_db": home.music_db if music else 0,
                 "encoder": home.encoder, "tracks": _tracks(edit, materials)}
 

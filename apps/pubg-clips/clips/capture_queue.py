@@ -65,6 +65,16 @@ def closed_file(path: Path, expected: str) -> Iterator[BinaryIO]:
             raise ValueError("replay_changed")
 
 
+@dataclass(frozen=True)
+class Transfer:
+    key: str
+    name: str
+    phase: str
+    sent: int
+    total: int
+    stored: str | None
+
+
 class Queue:
     def __init__(self, state: Path, folder: Path, device: str, tracks: dict):
         if not wire.KEY.fullmatch(f"{device}_{'0'*32}"):
@@ -86,6 +96,7 @@ class Queue:
             self.db.execute("UPDATE saves SET status='review' WHERE status='saving'")
         self.scanned = False
         self.busy = False
+        self.live: dict[str, tuple[str, int]] = {}
         self.previous: dict[Path, str] = {}
 
     def close(self) -> None:
@@ -103,6 +114,29 @@ class Queue:
             return [dict(row) for row in self.db.execute(
                 "SELECT *, key IN interrupted AS interrupted FROM saves "
                 "WHERE status NOT IN ('accepted','cancelled') ORDER BY rowid")]
+
+    def progress(self, key: str, phase: str, sent: int | None = None) -> None:
+        with self.lock:
+            if sent is None:
+                sent = self.live.get(key, ("", 0))[1]
+            self.live[key] = phase, sent
+
+    def transfers(self) -> list[Transfer]:
+        with self.lock:
+            fields = "SELECT key, path, requested, signature, status, receipt FROM saves "
+            rows = self.db.execute(fields + "WHERE status NOT IN ('accepted','cancelled') ORDER BY rowid").fetchall()
+            rows.extend(self.db.execute(fields + "WHERE status='accepted' ORDER BY rowid DESC LIMIT 50"))
+            result = []
+            for row in rows:
+                key, path, requested, sig, phase, receipt = row
+                name = Path(path).name if path else requested or "未匹配回放"
+                total = int(sig.split("/")[2]) if sig else 0
+                sent = total if phase == "accepted" else 0
+                if phase == "upload":
+                    phase, sent = self.live.get(key, ("queued", 0))
+                stored = json.loads(receipt)["stored_at"] if receipt else None
+                result.append(Transfer(key, name, phase, sent, total, stored))
+            return result
 
     def interrupted(self) -> None:
         with self.lock, self.db:
@@ -202,6 +236,7 @@ class Queue:
         with self.lock, self.db:
             self.scanned = False
             self.db.execute("DELETE FROM interrupted WHERE key=?", (key,))
+            self.live.pop(key, None)
             if answer is None:
                 self.db.execute("UPDATE saves SET status='cancelled' WHERE key=? AND status='cancel'", (key,))
             else:
@@ -292,10 +327,17 @@ class Sender:
     def send(self, row: dict) -> str:
         try:
             self._poll()
-            return self._send(row)
+            result = self._send(row)
+            if result == "rejected":
+                self.queue.progress(row["key"], result)
+            return result
+        except (ValueError, KeyError, TypeError, IndexError):
+            self.queue.progress(row["key"], "rejected")
+            raise
         except (OSError, subprocess.SubprocessError):
             self.next_route = 0.0
             self.staged.clear()
+            self.queue.progress(row["key"], "offline")
             self.queue.interrupted()
             raise
 
@@ -322,6 +364,7 @@ class Sender:
         commit = self.drop / f"{key}.ready.json"
         failure = self.replies / f"{key}.error.json"
         if commit.exists() and not failure.exists():
+            self.queue.progress(key, "checking", int(row["signature"].split("/")[2]))
             return "checking"
         path = Path(row["path"])
         if not path.exists() or signature(path.stat()) != row["signature"]:
@@ -342,6 +385,7 @@ class Sender:
 
     def _stage(self, row: dict, path: Path) -> str:
         key = row["key"]
+        self.queue.progress(key, "preparing")
         with closed_file(path, row["signature"]) as file:
             plan = self._plan(row, file)
             wire.publish(self.drop / f"{key}.plan.json", plan)
@@ -350,11 +394,12 @@ class Sender:
             for i, digest in enumerate(plan["blocks"]):
                 self._poll()
                 part = self.drop / f"{key}.{i}.part"
-                if verified.get(str(i), [None])[0] == digest and part.exists():
-                    continue
-                file.seek(i * wire.BLOCK)
-                data = file.read(wire.BLOCK)
-                if wire.block_digest(data) != digest:
-                    raise ValueError("replay_changed")
-                wire.publish(part, data)
+                if verified.get(str(i), [None])[0] != digest or not part.exists():
+                    file.seek(i * wire.BLOCK)
+                    data = file.read(wire.BLOCK)
+                    if wire.block_digest(data) != digest:
+                        raise ValueError("replay_changed")
+                    wire.publish(part, data)
+                self.queue.progress(key, "sending", min((i + 1) * wire.BLOCK, plan["bytes"]))
+            self.queue.progress(key, "checking")
         return plan["sha256"]

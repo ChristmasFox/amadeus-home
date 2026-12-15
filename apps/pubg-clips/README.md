@@ -1,6 +1,6 @@
 # PUBG 每日精选
 
-在 IBM-5100 上按一次 F10，OBS 保存最近约一分钟的回放。Windows 助手立即通过家庭 SMB 投递原片。看到托盘绿色的**全部入库，可以关机**，才表示所有已登记的素材都拿到了 M204 的回执。之后的核验、剪辑和导出均可在游戏电脑关机时完成。
+在 IBM-5100 上按一次 F10，OBS 保存配置时长内的回放（建议 150 秒）。Windows 助手立即通过家庭 SMB 投递原片。看到托盘绿色的**全部入库，可以关机**，才表示所有已登记的素材都拿到了 M204 的回执。之后的核验、剪辑和导出均可在游戏电脑关机时完成。
 
 每天北京时间零点开始核对前一个开局日。具备两次独立的本人比赛清单、每场原始 Telemetry 和已知待传录像的回执后，M204 自动剪一条原声精选。原声包括现场游戏声、队聊、麦克风和可选配乐。日语解说和中日字幕另做一版，必须点名原声版本。
 
@@ -43,7 +43,7 @@ python package_windows.py "$HOME/Downloads/Windows-OBS-助手.zip"
 ```
 
 4. 需要自动日结时，在 Lab 的受保护团队配置里设置顶层 `clipsPlayerId`。它必须是现有成员的 PUBG 账号 ID。为快照刷新和本机剪辑进程提供同一 `PUBG_CLIPS_PLAYER_ID`。给原有快照刷新进程设置 `PUBG_CLIPS_STATE_DIR`，与配置的 `state` 相同，必要时用 `PUBG_CLIPS_PYTHON` 指定 Python 的绝对路径。见[插件选项](../../plugins/pubg/README.md#personal-highlights)和[日结证据](docs/day.md)。读取原始归档无需新增请求。启用普通局补缺后，下载会占用原预取预算。
-5. 解压 Windows 包。先读 `windows/README.txt`，运行 `setup.cmd` 和只读的 `check.cmd`，再运行 `start.cmd`。OBS 回放选择 MKV 和专用本机目录，建议 1080p60、60 秒。音频依次录总混、游戏、队聊和自己。安装依赖需要联网，原片只通过家庭 SMB 传输。助手不接管关机操作。
+5. 解压 Windows 包。先读 `windows/README.txt`，运行 `setup.cmd` 和只读的 `check.cmd`，再运行 `start.cmd`。OBS 回放选择 MKV 和专用本机目录，建议 1080p60、150 秒。音频依次录总混、游戏、队聊和自己。安装依赖需要联网，原片只通过家庭 SMB 传输。助手不接管关机操作。
 
 ## 接收和日结
 
@@ -71,7 +71,7 @@ python -m clips --config "$CFG" latest --day "$DAY"
 
 - `plan` 显示事件依据、被放弃的素材和原因。它不发布成片。核验未完成时返回等待原因。只有 `plan --manual` 输出非空的 `shots` 才能直接作为草稿输入。没有 Telemetry 时可按 `catalog` 和[分镜示例](docs/director.md)手写清单。帧号以 60 fps 表示，从零起算，含入点、不含出点。
 - 手动调整后先用 `draft` 试剪。要应用到日结，在本机状态目录的 `cuts/<日期>.json` 原子放入决定文件。可以保留自动选段并给出校准点、排除项和趣事结尾。使用完整手动镜头清单时不再自动选段，手动镜头无自动解说依据。移出决定文件后重新运行即可恢复自动选段。
-- 内置《合流》每分钟 144 拍，每拍 25 帧。对使用权明确的本机歌曲，先运行 `python -m clips beats "$SONG"`，人工核实起、中、尾的拍点。在配置中将 `music` 改为该音频绝对路径，并填入 `bpm`、`beat_offset`。自选音乐需覆盖片长，最大 256 MiB。参见[拍点](docs/beats.md)、[混音](docs/sound.md)和[成片质检](docs/render.md)。
+- 设置 `"music": "rotate"` 后，新剪辑依次使用 Redline、Afterglow、Undertow 和《合流》，每分钟 144 拍，每拍 25 帧。日期和剪辑决定相同的重试沿用原曲，解说版沿用原声版配乐。选曲记录保存在私有状态目录的 `music.sqlite`。`"rejoin"` 固定使用《合流》。对使用权明确的本机歌曲，先运行 `python -m clips beats "$SONG"`，人工核实起、中、尾的拍点。在配置中将 `music` 改为该音频绝对路径，并填入 `bpm`、`beat_offset`。自选音乐需覆盖片长，最大 256 MiB。参见[拍点](docs/beats.md)、[混音](docs/sound.md)和[成片质检](docs/render.md)。
 - 需要设计新节奏时参考[剪辑技能](../../skills/pubg-highlight-editing/SKILL.md)。日常原声剪辑不调用生成模型。保留说话留白，避免把遥测的估计时刻当成逐帧画面证据。
 
 ## 选版本、做解说和取片

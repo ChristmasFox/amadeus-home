@@ -52,3 +52,26 @@ class OriginalMusic(unittest.TestCase):
                 self.assertLess(rms[drop - 2], rms[drop] / 2)
                 self.assertLess(rms[-1], rms[drop] / 2)
                 self.assertLess(rms[16], rms[12] * .7)
+
+    def test_rotation_persists_per_edit_and_changes_pcm(self):
+        from clips.editions import rotate_music
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracks = []
+            for i in range(5):
+                key = f"cut-{i}"
+                tracks.append(rotate_music(root, key))
+                self.assertEqual(rotate_music(root, key), tracks[-1])
+            self.assertEqual(len(set(tracks[:4])), 4)
+            self.assertEqual(tracks[0], tracks[4])
+            renders = set()
+            for name in tracks[:4]:
+                path = root / "track.wav"
+                score.compose(path, 1200, track=name)
+                with wave.open(str(path)) as wav:
+                    self.assertEqual(wav.getnframes(), 20 * score.RATE)
+                    samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+                self.assertGreater(np.std(samples), 500)
+                renders.add(samples.tobytes())
+            self.assertEqual(len(renders), 4)

@@ -20,7 +20,7 @@ Windows 端只适用于一台游戏电脑和一个 Windows 账户。按 F10 后�
 
 ## 设置 Windows
 
-1. 在本机固定磁盘上建一个空的专用目录。让 OBS 的回放缓冲区写入这里。选 MKV，关闭覆盖同名文件和自动分目录。建议 1080p60、60 秒。想给开场多留一段时可延长到 120 秒。启用回放缓冲区并启动它。
+1. 在本机固定磁盘上建一个空的专用目录。让 OBS 的回放缓冲区写入这里。选 MKV，关闭覆盖同名文件和自动分目录。建议 1080p60、150 秒。启用回放缓冲区并启动它。
 2. 设置录制音轨，依次为混音、游戏、队友和麦克风。若实际顺序不同，完成安装后编辑 `%LOCALAPPDATA%\AmadeusClips\settings.json` 的 `tracks`。填文件中的音频流序号，从 0 开始。没有的角色删掉。重新运行设置程序会恢复默认顺序。
 3. 在 OBS 的工具菜单开启 WebSocket v5 身份验证，限制为本机访问。取消 OBS 和其他程序里的 F10 绑定。助手用 [RegisterHotKey](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerhotkey) 接管 F10，并在本机请求 [SaveReplayBuffer](https://raw.githubusercontent.com/obsproject/obs-websocket/master/docs/generated/protocol.md)。
 4. 用 Windows 资源管理器登录两个共享，凭据留在 Windows。记录 M204 家庭网卡的固定内网 IPv4 地址。助手只接受同一物理局域网的私网地址。传输前用 [Find-NetRoute](https://learn.microsoft.com/powershell/module/nettcpip/find-netroute) 检查直连路由和物理网卡，活动期间定期复查。路由异常就等候重试。系统防火墙仍需限制 SMB 的出站网卡，防止传输中网络切换。

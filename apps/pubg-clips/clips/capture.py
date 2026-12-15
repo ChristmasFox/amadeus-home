@@ -134,7 +134,8 @@ def tray(state: Path, config: dict, password: str) -> None:
     import websocket
     import win32api
     import win32event
-    from PIL import Image, ImageDraw
+    from PIL import Image
+    from .transfer_view import Panel, badge
 
     mutex = win32event.CreateMutex(None, False, r"Local\AmadeusClipsTray")
     if win32api.GetLastError() == 183:
@@ -150,6 +151,7 @@ def tray(state: Path, config: dict, password: str) -> None:
                     check_route=lambda: check_route(host))
     finished = threading.Event()
     wake = threading.Event()
+    panel = Panel(queue, wake, finished)
     display_lock = threading.Lock()
     last = ""
     transfer = "upload"
@@ -165,9 +167,7 @@ def tray(state: Path, config: dict, password: str) -> None:
             if status == last:
                 return
             color, label = LABELS[status]
-            image = Image.new("RGBA", (64, 64))
-            ImageDraw.Draw(image).ellipse((3, 3, 61, 61), fill=color, outline="white", width=3)
-            icon.icon, icon.title = image, label
+            icon.icon, icon.title = badge(status, color), label
             if status in {"review", "offline", "rejected", "broken", "safe", "key_busy"}:
                 icon.notify(label, "Amadeus")
             last = status
@@ -267,7 +267,9 @@ def tray(state: Path, config: dict, password: str) -> None:
             raise
 
     icon = pystray.Icon("Amadeus", Image.new("RGB", (32, 32), "orange"), "正在检查回放",
-                        pystray.Menu(pystray.MenuItem("打开回放目录", lambda: os.startfile(folder)),
+                        pystray.Menu(pystray.MenuItem("传输列表", panel.open, default=True),
+                                     pystray.Menu.SEPARATOR,
+                                     pystray.MenuItem("打开回放目录", lambda: os.startfile(folder)),
                                      pystray.MenuItem("核对未确认按键", resolve),
                                      pystray.MenuItem("立即重试", wake.set),
                                      pystray.MenuItem("退出并保留队列", quit_tray)))

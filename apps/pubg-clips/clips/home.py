@@ -35,7 +35,7 @@ class Home:
         if not isinstance(data.get("volume_id"), str) or not data["volume_id"].strip():
             raise ValueError("volume_required")
         music = data.get("music", "rejoin")
-        if music not in ("rejoin", None):
+        if music not in ("rejoin", "rotate", None):
             if not Path(music).is_absolute() or "bpm" not in data:
                 raise ValueError("custom_score_needs_absolute_path_and_bpm")
             data["music"] = Path(music)
@@ -45,7 +45,7 @@ class Home:
             raise ValueError("invalid_encoder")
         if not (-24 <= home.music_db <= 6 and 40 <= home.bpm <= 300 and abs(home.beat_offset) <= 240):
             raise ValueError("invalid_mix")
-        if music == "rejoin" and (home.bpm != score.BPM or home.beat_offset != 0):
+        if music in ("rejoin", "rotate") and (home.bpm != score.BPM or home.beat_offset != 0):
             raise ValueError("rejoin_fixed_grid")
         roots = [home.state, home.inbox, home.library, home.exports, home.archive]
         if any(not p.is_absolute() or p.is_symlink() or ".." in p.parts for p in roots):

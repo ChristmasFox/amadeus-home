@@ -1,4 +1,4 @@
-"""Rejoin. An original electronic rock cue arranged in bars for the final cut."""
+"""Original cues on a common beat grid for frame-locked edits."""
 
 import math
 import wave
@@ -95,7 +95,28 @@ def _kit():
     }
 
 
-def compose(path: Path, frames: int, *, climax_frame: int | None = None) -> None:
+class Theme(NamedTuple):
+    roots: tuple
+    motif: tuple
+    rhythm: tuple
+    kicks: tuple
+    snares: tuple
+    instrument: str
+
+
+THEMES = {
+    "redline-1": Theme((38, 34, 41, 36), (74, 77, 81, 84, 81, 77),
+                       (0, .75, 1.5, 2, 2.75, 3.5), (0, .75, 2.5, 3.75), (1, 3), "drive"),
+    "afterglow-1": Theme((33, 41, 36, 31), (76, 72, 69, 71, 72),
+                         (0, 1.5, 2, 3, 3.5), (0, 1, 2, 3), (1, 3), "keys"),
+    "undertow-1": Theme((35, 31, 33, 30), (71, 78, 74, 73),
+                        (0, 1.75, 2.5, 3.25), (0, 1.5, 2.75), (2,), "lead"),
+}
+ROTATION = (*THEMES, VERSION)
+
+
+def compose(path: Path, frames: int, *, climax_frame: int | None = None, track: str = VERSION) -> None:
+    theme = None if track == VERSION else THEMES[track]
     if type(frames) is not int or not 1 <= frames <= 240 * 60:
         raise ValueError("invalid_score_length")
     length = frames * RATE // 60
@@ -123,6 +144,43 @@ def compose(path: Path, frames: int, *, climax_frame: int | None = None) -> None
 
     for bar in range(math.ceil(length / (4 * BEAT))):
         start = bar * 4
+        if theme:
+            root = theme.roots[bar % 4]
+            if bar >= end:
+                if bar == end:
+                    for pitch in (0, 7, 12, 19, 24, 31):
+                        voice(start, "keys", theme.roots[0] + pitch, 8, .18)
+                    play(start, kit["crash"], .1)
+                continue
+            if opening <= bar < drop:
+                voice(start, "pad", root + 12, 4, .14)
+                voice(start, "keys", theme.motif[-1], 4, .24)
+                play(start, kit["kick"], .4)
+                if bar == drop - 1:
+                    play(start - .8, kit["lift"], .12)
+                continue
+            loud = bar >= drop
+            for pan in (-.7, .7):
+                voice(start, "pad", root + 19, 4.3, .073, pan, int(pan * 9))
+            for j, step in enumerate(theme.rhythm):
+                note = theme.motif[(j + (bar % 2) * 2) % len(theme.motif)]
+                voice(start + step, theme.instrument, note, .7, .18, -.24)
+                voice(start + step + .5, "keys", note - 12, 2, .12, .52)
+                if loud:
+                    voice(start + step, "drive", root + 12, .48, .135, .42)
+            for j in range(8):
+                voice(start + j / 2, "bass", root + (12 if j == 7 else 0), .47, .23)
+                play(start + j / 2, kit["hat" if j != 7 else "open"], .056, -.32)
+            for step in theme.kicks:
+                play(start + step, kit["kick"], .8 if loud else .6)
+            for step in theme.snares:
+                play(start + step, kit["snare"], .56 if loud else .38)
+            if bar % 4 == 0 or bar == drop:
+                play(start, kit["crash"], .12)
+            if bar in (opening - 1, end - 1):
+                for j in range(6):
+                    play(start + 2.5 + .25 * j, kit["tom"], .14 + .055 * j, -.6 + j * .24)
+            continue
         if bar >= end:
             if bar == end:
                 play(start, kit["crash"], .065)
