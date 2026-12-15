@@ -51,6 +51,9 @@ RUN node /opt/amadeus/patch-grok-strip-external-web-access.mjs --root /usr/local
 RUN node /opt/amadeus/patch-image-combo-safety.mjs --root /app --apply
 RUN node /opt/amadeus/patch-combo-runtime-model.mjs --root /app --apply
 
+COPY infra/docker/casaos/9router/patch-codex-video.mjs /opt/amadeus/patch-codex-video.mjs
+RUN node /opt/amadeus/patch-codex-video.mjs /usr/local/lib/node_modules/9router
+
 # The upstream Docker image runs the packaged server directly. The npm CLI is
 # desktop-oriented and can exit after launching its tray/server child in a
 # headless container.
