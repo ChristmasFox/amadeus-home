@@ -63,7 +63,6 @@ async function render(input: Animation, signal: AbortSignal, sheet?: Buffer): Pr
 }
 
 export function registerAnimation(api: OpenClawPluginApi, renderClip = render): void {
-  const result = (status: string) => textResult(JSON.stringify({ status }), { status });
   api.registerTool(context => {
     const session = context.sessionKey;
     if (!session || !/^agent:main:whatsapp:(?:direct|group):/u.test(session)) return null;
@@ -71,7 +70,13 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
       name, label: '短动画', parameters, catalogMode: 'direct-only',
       description: '制作并随本条回复发送原创无声短动画或动图。Use illustrated + shots for a custom drawn story, character, scene or art style. It generates one image sheet and animates it with HyperFrames. For simple emoji gags use subject + prop and choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Always provide two short Chinese lines for setup and punchline. Default 5s. On queued, reply briefly without claiming delivery or retrying, never include media paths.',
       async execute(_id, raw) {
-        return result(valid(raw as Animation) ? 'queued' : 'invalid_animation_parameters');
+        if (!valid(raw as Animation)) {
+          return textResult('invalid_animation_parameters', { status: 'invalid_animation_parameters' });
+        }
+        return textResult(
+          '动画分镜已受理，系统会把视频附在本次回复中。现在结束工具调用，直接返回一条简短的中文配文。不要再次提交、查询进度或声称已经发送。',
+          { status: 'queued' },
+        );
       },
     };
   }, { name });
