@@ -12,6 +12,7 @@ from urllib.parse import quote, urlencode
 GROUP = 'Reality 自动切换'
 LABELS = ('主用', '备用一', '备用二', 'TLS/WebSocket')
 URL = 'https://www.gstatic.com/generate_204'
+TLS_ROUTE_ID = 3
 RECOVERY_ROUNDS = 3
 MIN_INTERVAL = 240
 MAX_INTERVAL = 540
@@ -61,10 +62,12 @@ class Connection(http.client.HTTPConnection):
 
 class Controller:
     def __init__(self, config, primary):
+        tls = primary.removesuffix('-Reality') + '-TLS'
         self.layouts = (
+            (primary, primary + '-β', tls),
             (primary, primary + '-β'),
             (primary, primary + '-Backup'),
-            (primary, primary + '-B1', primary + '-B2', primary.removesuffix('-Reality') + '-TLS'),
+            (primary, primary + '-B1', primary + '-B2', tls),
         )
         self.nodes = None
         ruby = 'v=YAML.load_file(ARGV[0]); print JSON.generate(v.fetch("secret"))'
@@ -130,9 +133,14 @@ def health_streak(state, slot, healthy, now):
     return count
 
 
+def route_id(nodes, index):
+    return TLS_ROUTE_ID if nodes[index].endswith('-TLS') else index
+
+
 def decide(state, api, primary, now):
     """Return selected slot, failure code (if any) and the notification for this round."""
     current = api.selected()
+    labels = [LABELS[route_id(api.nodes, i)] for i in range(len(api.nodes))]
     ok, retries = primary
     state['selected'] = current
     primary_wins = health_streak(state, 0, ok and not retries, now)
@@ -154,7 +162,7 @@ def decide(state, api, primary, now):
             if active_ok and count < RECOVERY_ROUNDS:
                 continue
         if not available:
-            skipped.append(LABELS[candidate])
+            skipped.append(labels[candidate])
             continue
 
         try:
@@ -168,29 +176,29 @@ def decide(state, api, primary, now):
                 api.select(candidate, current)
             if api.selected() != current:
                 raise RuntimeError('unable to restore previous choice')
-            skipped.append(LABELS[candidate])
+            skipped.append(labels[candidate])
             continue
 
         state['selected'] = candidate
         # A change between two standbys does not break consecutive primary samples.
         state['wins'] = {'0': state['wins']['0']} if candidate else {}
         code = f'switch-{current}-{candidate}'
-        cause = (f'{LABELS[candidate]}连续 {RECOVERY_ROUNDS} 轮正常。' if active_ok else
-                 f'{LABELS[current]}连续 3 次拨测失败。')
+        cause = (f'{labels[candidate]}连续 {RECOVERY_ROUNDS} 轮正常。' if active_ok else
+                 f'{labels[current]}连续 3 次拨测失败。')
         detail = f'{"、".join(skipped)}未通过验证。' if skipped else ''
         title = '已切回主用' if candidate == 0 else '切换备用成功'
-        message = (f'{cause}{detail}M204 自动组已从{LABELS[current]}切至{LABELS[candidate]}，'
+        message = (f'{cause}{detail}M204 自动组已从{labels[current]}切至{labels[candidate]}，'
                    '切换后 HTTPS 拨测通过。')
-        if candidate == 3:
+        if route_id(api.nodes, candidate) == TLS_ROUTE_ID:
             message += '当前仅支持 TCP。'
         return candidate, '', event(now, code, title, message, True)
 
     if not active_ok or skipped:
-        reason = (f'{LABELS[current]}连续 3 次拨测失败。' if not active_ok else '恢复验证未通过。')
+        reason = (f'{labels[current]}连续 3 次拨测失败。' if not active_ok else '恢复验证未通过。')
         code = f'failed-{current}'
         title = '切换备用失败' if not active_ok else '回切失败'
         return current, code, event(now, code, title,
-            f'{reason}没有其他线路通过切换验证，M204 保留{LABELS[current]}，下轮重试。', False)
+            f'{reason}没有其他线路通过切换验证，M204 保留{labels[current]}，下轮重试。', False)
     return current, '', None
 
 
@@ -216,7 +224,9 @@ def run(path, controller, primary, now, *, deliver=send, published=True):
                              'M204 经主用节点发起的 HTTPS 拨测连续 3 次失败，监控指标暂未上报。', False))
     state['primary_failed'] = not primary[0]
     try:
-        slot, issue, note = decide(state, controller(), primary, now)
+        api = controller()
+        index, issue, note = decide(state, api, primary, now)
+        slot = route_id(api.nodes, index)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, http.client.HTTPException,
             subprocess.SubprocessError):
         state['wins'] = {}

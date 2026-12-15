@@ -2,7 +2,7 @@
 
 ## 现行 Reality 主备
 
-订阅提供两个 Reality 节点和一个可手动选择的 TLS/WebSocket 节点。自有域名沿用原主用名，原主用加上 `-β` 后缀作为备用。旧 B1、B2 入口仍兼容未刷新订阅的设备。各入口复用账号和流量统计身份。
+Clash/Mihomo 自动组按 Reality → Reality-β → TLS/WebSocket 的顺序切换，TLS 仅支持 TCP。三个节点也可手动选择。自有域名沿用原主用名，原主用加上 `-β` 后缀作为备用。旧 B1、B2 入口仍兼容未刷新订阅的设备。各入口复用账号和流量统计身份。
 
 HAProxy 在公网 TCP 443 按域名转发。自有域名的 Xray 入口以本机 Caddy 为目标，避免经公网入口循环转发。其他 HTTPS 仍交给 Caddy。M204 的私有部署记录和回退步骤保存在 `~/.local/state/amadeus/vps-reality-neighbor/README.md`。本目录的 `reality_failover.py` 仅用于历史单入口转换，不能用于重新生成当前订阅。
 

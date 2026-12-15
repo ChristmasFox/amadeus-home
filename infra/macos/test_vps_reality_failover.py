@@ -41,6 +41,39 @@ class PolicyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 api.selected()
 
+    def test_three_node_group_accepts_tls_only_in_last_position(self):
+        for order, valid in [(['p-Reality', 'p-Reality-β', 'p-TLS'], True),
+                             (['p-Reality', 'p-TLS', 'p-Reality-β'], False)]:
+            with patch.object(fo.subprocess, 'check_output', return_value=b'"secret"'):
+                api = fo.Controller(Path('unused'), 'p-Reality')
+            group = {'type': 'Selector', 'all': order, 'now': 'p-TLS'}
+            with patch.object(api, 'request', return_value=group):
+                if valid:
+                    self.assertEqual(api.selected(), 2)
+                else:
+                    with self.assertRaises(ValueError):
+                        api.selected()
+
+    def test_tls_is_last_resort_and_keeps_its_metric_id(self):
+        api = Controller(good=[2])
+        api.nodes = ('p-Reality', 'p-Reality-β', 'p-TLS')
+        notes = []
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.json'
+            metrics = fo.run(path, lambda: api, (False, 3), 300, deliver=notes.extend)
+            self.assertEqual(api.health, [1, 2, None])
+            self.assertTrue(metrics[0].endswith(' 3'))
+            self.assertIn('TLS/WebSocket', notes[0]['summary'])
+            self.assertIn('仅支持 TCP', notes[0]['summary'])
+            api.good.add(1)
+            for now in (600, 900, 1200):
+                fo.run(path, lambda: api, (False, 3), now, deliver=notes.extend)
+            self.assertEqual(api.writes, [2, 1])
+            api.good.add(0)
+            for now in (1500, 1800, 2100):
+                fo.run(path, lambda: api, (True, 0), now, deliver=notes.extend)
+            self.assertEqual(api.writes, [2, 1, 0])
+
     def test_compact_group_keeps_only_previous_primary_as_backup(self):
         with patch.object(fo.subprocess, 'check_output', return_value=b'"secret"'):
             api = fo.Controller(Path('unused'), 'p-Reality')
