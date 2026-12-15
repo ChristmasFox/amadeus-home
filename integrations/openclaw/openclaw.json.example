@@ -200,9 +200,22 @@
           "capabilities": ["audio"],
           "maxBytes": 6291456,
           "timeoutSeconds": 90
+        },
+        {
+          "type": "cli",
+          "command": "/usr/local/bin/node.glibc",
+          "capabilities": ["video"],
+          "args": ["/opt/amadeus/video.mjs", "{{MediaPath}}", "standard"]
         }
       ],
-      "audio": { "enabled": true, "maxBytes": 6291456, "timeoutSeconds": 90 }
+      "audio": { "enabled": true, "maxBytes": 6291456, "timeoutSeconds": 90 },
+      "video": {
+        "enabled": true,
+        "scope": { "default": "deny", "rules": [{ "action": "allow", "match": { "channel": "whatsapp" } }] },
+        "maxBytes": 52428800,
+        "maxChars": 1400,
+        "timeoutSeconds": 110
+      }
     }
   },
   "plugins": {

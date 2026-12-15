@@ -1347,7 +1347,14 @@ prepare.ensure_group_image_policies(config.setdefault("channels", {}).setdefault
 prepare.ensure_heartbeat_disabled(config)
 prepare.ensure_arthur_combo_thinking_levels(config)
 template_path = prepare_path.parents[1] / "integrations/openclaw/openclaw.json.example"
-prepare.ensure_whatsapp_chat_defaults(config, json.loads(template_path.read_text()))
+template = json.loads(template_path.read_text())
+prepare.ensure_whatsapp_chat_defaults(config, template)
+media = config.setdefault("tools", {}).setdefault("media", {})
+video = template["tools"]["media"]
+media["video"] = video["video"]
+video_cli = next(entry for entry in video["models"] if entry.get("capabilities") == ["video"])
+media["models"] = [entry for entry in media.get("models", []) if (entry.get("args") or [None])[0] != video_cli["args"][0]]
+media["models"].append(video_cli)
 prepare.ensure_non_owner_luckin_tools(config)
 prepare.ensure_habitat_local_tools(config)
 prepare.ensure_tool_search_directory_mode(config)

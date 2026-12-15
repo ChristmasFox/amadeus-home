@@ -133,6 +133,7 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
     && for backfill_bundle in /app/dist/session-backfill-*.mjs; do [ -f "$backfill_bundle" ] || continue; node --check "$backfill_bundle"; done \
     && rm /tmp/patch-openclaw-channel-identity.mjs /tmp/patch-openclaw-whatsapp-voice-lifecycle.mjs /tmp/patch-openclaw-group-image-policy.mjs /tmp/patch-openclaw-heartbeat-silence.mjs /tmp/patch-openclaw-direct-tools.mjs /tmp/patch-openclaw-memory-core.mjs /tmp/patch-openclaw-memory-provenance.mjs /tmp/patch-openclaw-memory-corpus.mjs /tmp/patch-openclaw-session-history-projection.mjs /tmp/patch-openclaw-whatsapp-account-session.mjs /tmp/openclaw-voice-*.mjs
 
+COPY integrations/openclaw/video.mjs /opt/amadeus/video.mjs
 COPY integrations/openclaw/delivery-boundary /opt/amadeus/delivery-boundary
 RUN node /opt/amadeus/delivery-boundary/core-completion.mjs --host-root /app --apply \
     && node --check /app/dist/openclaw-tools-Bo9W_tg_.mjs \
