@@ -15,7 +15,7 @@ export type MediaCompletion = Readonly<{
 
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; animation?: 'queued' | 'failed'; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -123,6 +123,19 @@ export class DeliveryRuns {
   }
   captionSourceFor(runId: string): 'native_completion' | 'none' | undefined { return this.runs.get(runId)?.preparedCaptionSource; }
   owns(envelope: DeliveryEnvelope): boolean { return this.runs.get(envelope.runId)?.prepared === envelope; }
+  claimAnimation(runId: string, sessionKey?: string): string | undefined {
+    const run = this.runs.get(runId);
+    if (!run || run.animation || run.prepared || run.preparing || run.agentFailed) return;
+    const context = run.context;
+    if (context.channel !== 'whatsapp' || (context.origin !== 'external_user' && context.origin !== 'inbound_voice')
+      || (sessionKey && sessionKey !== context.sessionKey) || this.runIdFor(context.sessionKey) !== runId) return;
+    run.animation = 'queued';
+    return context.sessionKey;
+  }
+  failAnimation(runId: string): void {
+    const run = this.runs.get(runId);
+    if (run?.animation === 'queued') run.animation = 'failed';
+  }
   addAssets(runId: string, job: Promise<readonly AttachmentPart[]>): void {
     const run = this.runs.get(runId); if (!run) throw new Error('delivery_run_missing');
     // Install rejection handling immediately; settlement fails explicitly.
@@ -166,8 +179,11 @@ export class DeliveryRuns {
     if (run.prepared) return run.prepared;
     if (run.preparing) return run.preparing;
     run.preparing = (async () => {
-      const envelope = this.decode(runId, raw);
+      let envelope = this.decode(runId, raw);
       const assets = (await Promise.all(run.jobs)).flat();
+      if (run.animation === 'failed' && !envelope.silent) {
+        envelope = createDeliveryEnvelope({ ...envelope, source: 'tool_result', parts: [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }] });
+      }
       const unique = [...new Map(assets.map((part) => [part.assetId, part])).values()];
       if (run.context.origin === 'media_completion' && run.mediaCompletion) {
         const plainCaption = typeof run.raw === 'string' && !/^(?:\s*[\[{`])/u.test(run.raw) && !/\b(?:version|parts|deliveryId|assetId|MEDIA)\s*:/iu.test(run.raw)

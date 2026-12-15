@@ -46,54 +46,63 @@ async function render(input: Animation, signal?: AbortSignal): Promise<Buffer> {
 }
 
 export function registerAnimation(api: OpenClawPluginApi, renderClip = render): void {
-  const calls = new Map<string, string>();
-  api.on('before_tool_call', (event, context) => {
-    if (event.toolName !== name) return;
-    const id = event.toolCallId ?? context.toolCallId;
-    const runId = event.runId ?? context.runId;
-    if (!id || !runId) return { block: true, blockReason: 'Animation requires an active user request.' };
-    calls.set(id, runId);
-    if (calls.size > 256) calls.delete(calls.keys().next().value!);
-  }, { matcher: [name] });
-  const attached = new Set<string>();
-  const jobs = new Map<string, Promise<void>>();
   const result = (status: string) => textResult(JSON.stringify({ status }), { status });
   api.registerTool(context => {
     const session = context.sessionKey;
     if (!session || !/^agent:main:whatsapp:(?:direct|group):/u.test(session)) return null;
     return {
       name, label: '短动画', parameters, catalogMode: 'direct-only',
-      description: '制作并随本条回复发送原创无声短动画或动图。Choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Pick two emoji and two short Chinese lines for setup and punchline. Default 5s. On attached, reply briefly in normal text, never include media paths.',
-      async execute(id, raw, signal) {
-        const runId = calls.get(id);
-        calls.delete(id);
-        const input = raw as Animation;
-        if (!valid(input)) return result('invalid_animation_parameters');
-        if (!runId || deliveryRuns.runIdFor(session) !== runId || deliveryRuns.channelFor(runId) !== 'whatsapp' || !['external_user', 'inbound_voice'].includes(deliveryRuns.originFor(runId) ?? '')) return result('no_active_whatsapp_turn');
-        if (attached.has(runId)) return result('attached');
-        let job = jobs.get(runId);
-        if (!job) {
-          if (jobs.size >= 2) return result('animation_busy');
-          job = renderClip(input, signal).then(bytes => {
-            if (signal?.aborted || deliveryRuns.runIdFor(session) !== runId) throw Error('expired_turn');
-            const part = registerAnimationAsset(runId, bytes);
-            deliveryRuns.addAssets(runId, Promise.resolve([part]));
-            attached.add(runId);
-            if (attached.size > 1024) attached.delete(attached.values().next().value!);
-            api.logger.info('amadeus animation ready template=' + input.template + ' seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
-          });
-          jobs.set(runId, job);
-        }
-        try {
-          await job;
-          return result('attached');
-        } catch {
-          api.logger.warn('amadeus animation render or registration failed');
-          return result('animation_failed');
-        } finally {
-          jobs.delete(runId);
-        }
+      description: '制作并随本条回复发送原创无声短动画或动图。Choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Pick two emoji and two short Chinese lines for setup and punchline. Default 5s. On queued, reply briefly without claiming delivery or retrying, never include media paths.',
+      async execute(_id, raw) {
+        return result(valid(raw as Animation) ? 'queued' : 'invalid_animation_parameters');
       },
     };
   }, { name });
+
+  // Tool execution may use a separate plugin instance. Only the gateway hook
+  // owns the delivery run, and settlement must see its promise synchronously.
+  let active = 0;
+  api.on('after_tool_call', (event, context) => {
+    if (event.toolName !== name || event.error) return;
+    const runId = event.runId ?? context.runId;
+    const input = event.params as Animation;
+    const outcome = event.result as { details?: { status?: string }; status?: string } | undefined;
+    const status = outcome?.details?.status ?? outcome?.status;
+    if (status && status !== 'queued') return;
+    if (!valid(input)) {
+      api.logger.warn('amadeus animation skipped: invalid storyboard');
+      return;
+    }
+    const session = runId && deliveryRuns.claimAnimation(runId, context.sessionKey);
+    if (!runId || !session) {
+      api.logger.warn('amadeus animation skipped: ' + (runId && deliveryRuns.has(runId) ? 'inactive or duplicate turn' : 'missing run'));
+      return;
+    }
+    if (active >= 2) {
+      deliveryRuns.failAnimation(runId);
+      api.logger.warn('amadeus animation busy');
+      return;
+    }
+    active++;
+    const job = (async () => {
+      try {
+        const bytes = await renderClip(input, context.abortSignal);
+        if (context.abortSignal?.aborted || deliveryRuns.runIdFor(session) !== runId || !deliveryRuns.has(runId)) {
+          api.logger.warn('amadeus animation expired');
+          return [];
+        }
+        const part = registerAnimationAsset(runId, bytes);
+        api.logger.info('amadeus animation ready template=' + input.template + ' seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
+        return [part];
+      } catch {
+        deliveryRuns.failAnimation(runId);
+        api.logger.warn('amadeus animation render or registration failed');
+        return [];
+      } finally {
+        active--;
+      }
+    })();
+    deliveryRuns.addAssets(runId, job);
+    return job.then(() => undefined);
+  }, { matcher: [name], timeoutMs: 35000 });
 }
