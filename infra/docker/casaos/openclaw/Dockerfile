@@ -135,16 +135,17 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
     && for backfill_bundle in /app/dist/session-backfill-*.mjs; do [ -f "$backfill_bundle" ] || continue; node --check "$backfill_bundle"; done \
     && rm /tmp/patch-openclaw-channel-identity.mjs /tmp/patch-openclaw-whatsapp-voice-lifecycle.mjs /tmp/patch-openclaw-group-image-policy.mjs /tmp/patch-openclaw-heartbeat-silence.mjs /tmp/patch-openclaw-direct-tools.mjs /tmp/patch-openclaw-memory-core.mjs /tmp/patch-openclaw-memory-provenance.mjs /tmp/patch-openclaw-memory-corpus.mjs /tmp/patch-openclaw-session-history-projection.mjs /tmp/patch-openclaw-whatsapp-account-session.mjs /tmp/openclaw-voice-*.mjs
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3-pil fonts-noto-color-emoji fonts-noto-cjk \
-    && rm -rf /var/lib/apt/lists/*
-COPY integrations/openclaw/animation.py /opt/amadeus/animation.py
-
 # Keep Chromium and its child processes on Debian's libc, isolated from the
 # gateway's Longbridge loader. Render only the bundled composition offline.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends chromium-headless-shell \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    apt-get -o Acquire::Retries=3 update; \
+    for attempt in 1 2 3; do \
+        apt-get install -y --no-install-recommends python3-pil fonts-noto-color-emoji fonts-noto-cjk chromium-headless-shell && break; \
+        [ "$attempt" -lt 3 ] || exit 1; \
+        sleep 3; \
+    done; \
+    rm -rf /var/lib/apt/lists/*
+COPY integrations/openclaw/animation.py /opt/amadeus/animation.py
 COPY --from=openclaw-base /usr/local/bin/node /opt/amadeus/hyperframes/bin/node
 COPY infra/docker/casaos/openclaw/hyperframes/package*.json /opt/amadeus/hyperframes/
 RUN cd /opt/amadeus/hyperframes \
