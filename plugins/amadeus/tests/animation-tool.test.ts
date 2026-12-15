@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { registerImageAssets } from '../src/image-assets.js';
+import { generateStoryboard } from '../src/illustrated-animation.js';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerAnimation } from '../src/animation.js';
@@ -7,10 +12,15 @@ import { takeAnimationAsset } from '../src/animation-assets.js';
 
 type Tool = { execute(id: string, input: unknown): Promise<{ details: { status: string } }> };
 type Factory = (context: { sessionKey: string }) => Tool | null;
-function instance(render: () => Promise<Buffer>) {
+type GenerationRequest = Parameters<OpenClawPluginApi['runtime']['imageGeneration']['generate']>[0] & {
+  imageRouteContext: { runId: string; configuredLogicalModel: string };
+};
+function instance(render: NonNullable<Parameters<typeof registerAnimation>[1]>, generate?: (request: GenerationRequest) => Promise<unknown>) {
   let factory!: Factory;
   let after!: (event: object, context: object) => void;
   registerAnimation({
+    config: { agents: { defaults: { mediaModels: { image: { primary: 'configured/image' } } } } },
+    runtime: { imageGeneration: { generate } },
     on(event: string, fn: typeof after) { if (event === 'after_tool_call') after = fn; },
     registerTool(value: Factory) { factory = value; },
     logger: { info() {}, warn() {} },
@@ -72,10 +82,8 @@ test('expired turn cannot attach to the next conversation turn', async () => {
     return mp4;
   })(run.sessionKey)!;
   assert.equal((await tool.execute('expired', params)).details.status, 'queued');
-  for (const id of ['old', 'new']) {
-    const envelope = await deliveryRuns.prepare(id, reply);
-    assert.deepEqual(envelope.parts.map(part => part.kind), ['text']);
-  }
+  assert.equal((await deliveryRuns.prepare('old', reply)).silent, true);
+  assert.deepEqual((await deliveryRuns.prepare('new', reply)).parts.map(part => part.kind), ['text']);
 });
 
 const reply = JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '开饭！' }] });
@@ -100,4 +108,143 @@ test('gateway awaits render and replaces the caption on failure without retrying
   assert.deepEqual(envelope.parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
   after(event, { runId });
   assert.equal(calls, 1);
+});
+
+const illustrated = {
+  template: 'illustrated', shots: ['橘猫站在扭蛋机前', '抬爪投币', '转动把手', '金蛋滚出来了'],
+  start: '最后一枚硬币', end: '出金了！', seconds: 10,
+};
+const sheet = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const drawn = { images: [{ buffer: sheet }] };
+const event = { toolName: 'amadeus_animation', params: illustrated, result: { details: { status: 'queued' } } };
+
+test('illustrated animation generates one configured sheet, then sends only the MP4 and caption', async () => {
+  const runId = 'illustrated';
+  deliveryRuns.start({ ...run, runId });
+  let generated = 0;
+  let rendered = 0;
+  const { factory, after } = instance(async (input, _signal, image) => {
+    rendered++;
+    assert.deepEqual(image, sheet);
+    assert.equal(input.seconds, 10);
+    return mp4;
+  }, async request => {
+    generated++;
+    assert.equal(request.modelOverride, undefined);
+    assert.equal(request.count, 1);
+    assert.equal(request.size, '1024x1024');
+    assert.equal(request.inputImages, undefined);
+    assert.equal(request.autoProviderFallback, false);
+    assert.deepEqual(request.cfg.agents?.defaults?.mediaModels?.image, { primary: 'configured/image' });
+    assert.deepEqual(request.imageRouteContext, { configuredLogicalModel: 'configured/image', runId });
+    assert.match(request.prompt, /2 by 2/u);
+    for (const shot of illustrated.shots) assert.ok(request.prompt.includes(shot));
+    return drawn;
+  });
+  const tool = factory(run)!;
+  assert.equal((await tool.execute('call', illustrated)).details.status, 'queued');
+  after(event, { runId });
+  after(event, { runId });
+  const envelope = await deliveryRuns.prepare(runId, reply);
+  assert.equal(generated, 1);
+  assert.equal(rendered, 1);
+  assert.deepEqual(envelope.parts.map(part => part.kind), ['text', 'attachment']);
+  const video = envelope.parts[1]!;
+  assert.ok(video.kind === 'attachment');
+  assert.equal(video.mimeType, 'video/mp4');
+  assert.deepEqual(takeAnimationAsset(runId, video).bytes, mp4);
+});
+
+test('bad storyboards, missing reference and malformed image never silently become emoji or a second image request', async () => {
+  let generations = 0;
+  let renders = 0;
+  const { factory, after } = instance(async () => { renders++; return mp4; }, async () => {
+    generations++;
+    return { images: [{ buffer: Buffer.from('<html>') }] };
+  });
+  const tool = factory(run)!;
+  for (const bad of [{ shots: [] }, { shots: ['a', 'a', 'b', 'c'] }, { shots: ['a', 'b', 'c', ' '.repeat(5)] }, { seconds: 11 }]) {
+    assert.equal((await tool.execute('call', { ...illustrated, ...bad })).details.status, 'invalid_animation_parameters');
+  }
+  for (const useReference of [true, false]) {
+    const runId = 'invalid-sheet-' + useReference;
+    deliveryRuns.start({ ...run, runId });
+    after({ ...event, params: { ...illustrated, useReference } }, { runId });
+    const envelope = await deliveryRuns.prepare(runId, reply);
+    assert.deepEqual(envelope.parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
+  }
+  assert.equal(generations, 1);
+  assert.equal(renders, 0);
+});
+
+test('abort releases the reply while keeping the generation slot occupied until the late image is discarded', async () => {
+  let complete!: (value: typeof drawn) => void;
+  let generated = 0;
+  let rendered = 0;
+  const { after } = instance(async () => { rendered++; return mp4; }, async () => {
+    generated++;
+    return new Promise<typeof drawn>(resolve => { complete = resolve; });
+  });
+  const controller = new AbortController();
+  deliveryRuns.start({ ...run, runId: 'cancelled' });
+  after(event, { runId: 'cancelled', abortSignal: controller.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  assert.deepEqual((await deliveryRuns.prepare('cancelled', reply)).parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
+  deliveryRuns.start({ ...run, runId: 'busy' });
+  after(event, { runId: 'busy' });
+  assert.deepEqual((await deliveryRuns.prepare('busy', reply)).parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
+  complete(drawn);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(generated, 1);
+  assert.equal(rendered, 0);
+});
+
+test('reference images come only from the matching current WhatsApp upload and reject symlinks', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'animation-reference-')));
+  const upload = join(root, 'media/inbound/subject.png');
+  const hooks = new Map<string, (event: object, context: object) => unknown>();
+  let calls = 0;
+  const api = {
+    config: { agents: { defaults: { mediaModels: { image: 'fixture/image' } } } },
+    pluginConfig: { imageAssetServiceTokenFile: join(root, 'missing-token') },
+    runtime: {
+      state: { resolveStateDir: () => root },
+      imageGeneration: { generate: async (request: { inputImages: unknown[] }) => {
+        calls++;
+        assert.deepEqual(request.inputImages, [{ buffer: sheet, mimeType: 'image/png' }]);
+        return drawn;
+      } },
+    },
+    logger: { warn() {} },
+    on(name: string, hook: (event: object, context: object) => unknown) { hooks.set(name, hook); },
+    registerTool() {},
+  } as unknown as OpenClawPluginApi;
+  const context = { sessionKey: 'agent:main:whatsapp:direct:reference', messageId: 'm1', runId: 'r1' };
+  const request = (runId = 'r1') => generateStoryboard(api, { ...illustrated, useReference: true },
+    { session: context.sessionKey, runId }, new AbortController().signal);
+  try {
+    await mkdir(join(root, 'media/inbound'), { recursive: true });
+    await writeFile(upload, sheet);
+    deliveryRuns.start({ ...run, ...context });
+    registerImageAssets(api);
+    await hooks.get('message_received')!({ media: [{ path: upload, contentType: 'image/png' }] }, context);
+    hooks.get('before_dispatch')!({ content: '动画' }, context);
+    hooks.get('before_prompt_build')!({ prompt: '动画' }, context);
+    await assert.rejects(request(), /reference_missing/);
+    hooks.get('before_prompt_build')!({ prompt: '[media attached: media://inbound/subject.pngx (image/png)]' }, context);
+    await assert.rejects(request(), /reference_missing/);
+    hooks.get('before_prompt_build')!({ prompt: '[media attached: media://inbound/subject.png (image/png)]' }, context);
+    assert.deepEqual(await request(), sheet);
+    await assert.rejects(request('other'), /reference_missing/);
+    await rm(upload);
+    await writeFile(join(root, 'private'), sheet);
+    await symlink(join(root, 'private'), upload);
+    await assert.rejects(request(), /reference_path/);
+    hooks.get('before_dispatch')!({ content: '动画' }, { ...context, messageId: 'm2' });
+    await assert.rejects(request(), /reference_missing/);
+    assert.equal(calls, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

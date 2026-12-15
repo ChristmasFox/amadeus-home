@@ -1,4 +1,4 @@
-import { createDeliveryEnvelope, type AttachmentPart, type DeliveryContext, type DeliveryEnvelope } from './delivery-envelope.js';
+import { createDeliveryEnvelope, createSilentDelivery, type AttachmentPart, type DeliveryContext, type DeliveryEnvelope } from './delivery-envelope.js';
 import { runReactions, stripReactFromEnvelope } from './whatsapp-react.js';
 import { decodeAgentReply, truncatedReply } from './delivery-decoder.js';
 import { isDegenerateRun, isFragmentText, isIncompleteJsonText } from './truncated-output.js';
@@ -181,6 +181,10 @@ export class DeliveryRuns {
     run.preparing = (async () => {
       let envelope = this.decode(runId, raw);
       const assets = (await Promise.all(run.jobs)).flat();
+      if (run.animation && this.runIdFor(run.context.sessionKey) !== runId) {
+        run.prepared = createSilentDelivery(run.context);
+        return run.prepared;
+      }
       if (run.animation === 'failed' && !envelope.silent) {
         envelope = createDeliveryEnvelope({ ...envelope, source: 'tool_result', parts: [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }] });
       }

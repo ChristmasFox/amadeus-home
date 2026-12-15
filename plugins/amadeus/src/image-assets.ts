@@ -108,6 +108,11 @@ function currentContextFor(sessionKey: string | undefined): CurrentImageContext 
   return current;
 }
 
+export function animationReferencePaths(session: string, runId: string): readonly string[] {
+  const current = currentContextFor(session);
+  return current?.runId === runId ? current.referenceImagePaths ?? [] : [];
+}
+
 function pendingInboundImageKey(sessionKey: string, messageId: string): string {
   return `${sessionKey}\u0000${messageId}`;
 }
@@ -527,6 +532,16 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
       ...(explicitResolution !== undefined ? { explicitResolution } : {}),
       expiresAt: Date.now() + IMAGE_CONTEXT_TTL_MS,
     });
+  });
+  api.on('before_prompt_build', (event, context) => {
+    const current = currentContextFor(context.sessionKey);
+    if (!context.runId || !current?.referenceImagePaths?.length || current.runId || !event.prompt) return;
+    // OpenClaw shortens managed inbound paths in media notes. Only bind
+    // trusted files already associated with this session and message.
+    const notes = [...event.prompt.matchAll(/\[media attached(?: \d+\/\d+)?: ([^\]\n]+)/gu)].map(match => match[1]!);
+    const matches = (path: string) => notes.some(note => [path, 'media://inbound/' + basename(path)]
+      .some(ref => note === ref || note.startsWith(ref + ' ')));
+    if (current.referenceImagePaths.every(matches)) current.runId = context.runId;
   });
   api.on('before_tool_call', (event, hookContext) => {
     if (event.toolName !== 'image_generate') return;

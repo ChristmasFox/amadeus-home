@@ -6,37 +6,54 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type, type Static } from 'typebox';
 import { registerAnimationAsset } from './animation-assets.js';
+import { generateStoryboard, renderStoryboard } from './illustrated-animation.js';
 import { deliveryRuns } from './delivery-runs.js';
 
 const name = 'amadeus_animation';
-const templates = ['chicken', 'bounce', 'rain', 'celebrate', 'chase', 'launch'] as const;
+const templates = ['chicken', 'bounce', 'rain', 'celebrate', 'chase', 'launch', 'illustrated'] as const;
 const emoji = Type.String({ description: 'One simple emoji, e.g. 🐱, 🐶, 🍗, 🚀 or ⭐', maxLength: 4 });
 const line = Type.String({ description: 'Short plain subtitle, no emoji or markup', minLength: 1, maxLength: 16 });
 const parameters = Type.Object({
   template: Type.Union(templates.map(value => Type.Literal(value))),
-  subject: emoji, prop: emoji, start: line, end: line,
+  subject: Type.Optional(emoji), prop: Type.Optional(emoji),
+  shots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 300 }), {
+    description: 'Illustrated only: four distinct shots in order. Describe the subject, art style, setting and action, then show progression and payoff.',
+    minItems: 4, maxItems: 4,
+  })),
+  useReference: Type.Optional(Type.Boolean({ description: 'Illustrated only: use the reference images attached to this request.' })),
+  start: line, end: line,
   seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10, default: 5 })),
 }, { additionalProperties: false });
 type Animation = Static<typeof parameters>;
 
 function valid(input: Animation): boolean {
-  return !!input && templates.includes(input.template)
-    && [input.subject, input.prop].every(value => typeof value === 'string' && /^\p{Extended_Pictographic}\uFE0F?$/u.test(value))
-    && [input.start, input.end].every(value => typeof value === 'string' && value.trim() && Array.from(value).length <= 16 && !/[\p{C}\p{Extended_Pictographic}]/u.test(value))
-    && (input.seconds === undefined || Number.isInteger(input.seconds) && input.seconds >= 3 && input.seconds <= 10);
+  if (!input || !templates.includes(input.template)) return false;
+  if (![input.start, input.end].every(value => typeof value === 'string' && value.trim() && Array.from(value).length <= 16 && !/[\p{C}\p{Extended_Pictographic}]/u.test(value))) return false;
+  if (input.seconds !== undefined && (!Number.isInteger(input.seconds) || input.seconds < 3 || input.seconds > 10)) return false;
+  if (input.template === 'illustrated') {
+    return Array.isArray(input.shots) && input.shots.length === 4
+      && input.shots.every(shot => typeof shot === 'string' && shot.trim() && shot.length <= 300 && !/\p{C}/u.test(shot))
+      && new Set(input.shots.map(shot => shot.trim())).size === 4
+      && (input.useReference === undefined || typeof input.useReference === 'boolean');
+  }
+  return !input.shots && !input.useReference
+    && [input.subject, input.prop].every(value => typeof value === 'string' && /^\p{Extended_Pictographic}\uFE0F?$/u.test(value));
 }
 
-async function render(input: Animation, signal?: AbortSignal): Promise<Buffer> {
+async function render(input: Animation, signal: AbortSignal, sheet?: Buffer): Promise<Buffer> {
   const dir = await mkdtemp(join(tmpdir(), 'amadeus-animation-'));
   const file = join(dir, 'clip.mp4');
   try {
-    await new Promise<void>((resolve, reject) => {
+    if (sheet) {
+      await renderStoryboard(dir, sheet, { start: input.start, end: input.end, seconds: input.seconds ?? 5 }, signal);
+    } else await new Promise<void>((resolve, reject) => {
       const child = execFile('/usr/bin/python3', ['-I', '/opt/amadeus/animation.py', file], {
         timeout: 30000, killSignal: 'SIGKILL', maxBuffer: 65536, signal,
         env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
       }, error => error ? reject(new Error('animation_render_failed')) : resolve());
       child.stdin?.on('error', reject);
-      child.stdin?.end(JSON.stringify(input));
+      const { template, subject, prop, start, end, seconds } = input;
+      child.stdin?.end(JSON.stringify({ template, subject, prop, start, end, seconds }));
     });
     if ((await stat(file)).size > 8 * 1024 * 1024) throw Error('animation_size');
     return await readFile(file);
@@ -52,7 +69,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
     if (!session || !/^agent:main:whatsapp:(?:direct|group):/u.test(session)) return null;
     return {
       name, label: '短动画', parameters, catalogMode: 'direct-only',
-      description: '制作并随本条回复发送原创无声短动画或动图。Choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Pick two emoji and two short Chinese lines for setup and punchline. Default 5s. On queued, reply briefly without claiming delivery or retrying, never include media paths.',
+      description: '制作并随本条回复发送原创无声短动画或动图。Use illustrated + shots for a custom drawn story, character, scene or art style. It generates one image sheet and animates it with HyperFrames. For simple emoji gags use subject + prop and choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Always provide two short Chinese lines for setup and punchline. Default 5s. On queued, reply briefly without claiming delivery or retrying, never include media paths.',
       async execute(_id, raw) {
         return result(valid(raw as Animation) ? 'queued' : 'invalid_animation_parameters');
       },
@@ -62,6 +79,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
   // Tool execution may use a separate plugin instance. Only the gateway hook
   // owns the delivery run, and settlement must see its promise synchronously.
   let active = 0;
+  let illustrating = false;
   api.on('after_tool_call', (event, context) => {
     if (event.toolName !== name || event.error) return;
     const runId = event.runId ?? context.runId;
@@ -78,31 +96,49 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
       api.logger.warn('amadeus animation skipped: ' + (runId && deliveryRuns.has(runId) ? 'inactive or duplicate turn' : 'missing run'));
       return;
     }
-    if (active >= 2) {
+    const illustrated = input.template === 'illustrated';
+    if (active >= 2 || (illustrated && illustrating)) {
       deliveryRuns.failAnimation(runId);
       api.logger.warn('amadeus animation busy');
       return;
     }
     active++;
-    const job = (async () => {
+    if (illustrated) illustrating = true;
+    const deadline = AbortSignal.timeout(illustrated ? 240_000 : 32_000);
+    const signal = context.abortSignal ? AbortSignal.any([deadline, context.abortSignal]) : deadline;
+    const current = () => !signal.aborted && deliveryRuns.runIdFor(session) === runId
+      && deliveryRuns.has(runId) && !deliveryRuns.agentFailed(runId);
+    let stage = 'image';
+    const renderJob = (async () => {
       try {
-        const bytes = await renderClip(input, context.abortSignal);
-        if (context.abortSignal?.aborted || deliveryRuns.runIdFor(session) !== runId || !deliveryRuns.has(runId)) {
-          api.logger.warn('amadeus animation expired');
-          return [];
-        }
+        signal.throwIfAborted();
+        const sheet = illustrated && input.shots
+          ? await generateStoryboard(api, { shots: input.shots, useReference: !!input.useReference }, { session, runId }, signal)
+          : undefined;
+        if (!current()) throw Error('expired_turn');
+        stage = illustrated ? 'hyperframes' : 'emoji';
+        const bytes = await renderClip(input, signal, sheet);
+        if (!current()) throw Error('expired_turn');
+        stage = 'registration';
         const part = registerAnimationAsset(runId, bytes);
         api.logger.info('amadeus animation ready template=' + input.template + ' seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
         return [part];
-      } catch {
-        deliveryRuns.failAnimation(runId);
-        api.logger.warn('amadeus animation render or registration failed');
-        return [];
       } finally {
         active--;
+        if (illustrated) illustrating = false;
       }
     })();
+    // The provider has no AbortSignal input. Release settlement on abort but
+    // keep the generation slot occupied until the provider actually stops.
+    const abort = new Promise<never>((_, reject) => {
+      signal.onabort = () => reject(signal.reason);
+    });
+    const job = Promise.race([renderJob, abort]).catch(() => {
+      deliveryRuns.failAnimation(runId);
+      api.logger.warn('amadeus animation failed stage=' + stage + ' expired=' + !current());
+      return [];
+    }).finally(() => { signal.onabort = null; });
     deliveryRuns.addAssets(runId, job);
     return job.then(() => undefined);
-  }, { matcher: [name], timeoutMs: 35000 });
+  }, { matcher: [name], timeoutMs: 250_000 });
 }
