@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
-import { createAttachmentPart, type AttachmentPart } from './delivery-envelope.js';
+import { createAttachmentPart, type AttachmentPart, type DeliveryEnvelope } from './delivery-envelope.js';
 
 type PendingAnimation = { runId: string; asset: ResolvedDeliveryAsset; expires: number };
 const shared = globalThis as typeof globalThis & { __amadeusAnimationsV1?: Map<string, PendingAnimation> };
@@ -40,4 +40,24 @@ export function takeAnimationAsset(runId: string, part: AttachmentPart): Resolve
   }
   pending.delete(part.assetId);
   return item.asset;
+}
+
+export function animationCheckpoint(envelope: DeliveryEnvelope): string | undefined {
+  const video = envelope.parts.find((part): part is AttachmentPart => part.kind === 'attachment' && part.mimeType === 'video/mp4');
+  if (!video) return;
+  const item = pending.get(video.assetId);
+  if (item?.runId === envelope.runId) return item.asset.bytes.toString('base64');
+}
+
+export function restoreAnimation(envelope: DeliveryEnvelope, encoded?: string): DeliveryEnvelope {
+  const parts = envelope.parts.map(part => {
+    if (part.kind !== 'attachment' || part.mimeType !== 'video/mp4') return part;
+    if (!encoded || encoded.length > Math.ceil(MAX_BYTES / 3) * 4) throw Error('animation_checkpoint_missing');
+    const bytes = Buffer.from(encoded, 'base64');
+    if (bytes.length !== part.byteSize || createHash('sha256').update(bytes).digest('hex') !== part.sha256) {
+      throw Error('animation_checkpoint_invalid');
+    }
+    return registerAnimationAsset(envelope.runId, bytes);
+  });
+  return { ...envelope, parts };
 }

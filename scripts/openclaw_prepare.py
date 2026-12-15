@@ -85,7 +85,8 @@ GROUP_EXTRA_TOOL_ALLOWLIST = [
 # The one group tool set: the same for every sender (group.tools.allow); group.toolsBySender is no longer used.
 # The group tool set before the Luckin tools were added (still accepted as a legacy value).
 LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST = [*GROUP_BASE_TOOL_ALLOWLIST, *GROUP_EXTRA_TOOL_ALLOWLIST]
-GROUP_IMAGE_TOOL_ALLOWLIST = [*LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]
+LEGACY_GROUP_PRE_ANIMATION = [*LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]
+GROUP_IMAGE_TOOL_ALLOWLIST = [*LEGACY_GROUP_PRE_ANIMATION, "amadeus_animation"]
 # What the per-sender owner rule used to hold; only recognised so prepare can remove it.
 GROUP_OWNER_TOOL_ALLOWLIST = list(LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST)
 LEGACY_GROUP_IMAGE_TOOL_ALLOWLIST = [*NON_OWNER_TOOL_ALLOWLIST, "image_generate"]
@@ -444,12 +445,13 @@ def ensure_arthur_combo_thinking_levels(config: dict, existing: dict | None = No
             level_map.update(ARTHUR_COMBO_THINKING_LEVEL_MAP)
 
 
-def ensure_non_owner_luckin_tools(config: dict) -> None:
-    """Private chats: every non-owner sender gets web access plus the Luckin tools (each call runs with that sender's own authorization)."""
+def ensure_non_owner_tools(config: dict) -> None:
+    """Private chats: every non-owner sender gets web access plus animation and Luckin tools (each call runs with that sender's own authorization)."""
     senders = config.setdefault("tools", {}).setdefault("toolsBySender", {})
-    wanted = {"allow": [*NON_OWNER_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]}
+    legacy = [*NON_OWNER_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]
+    wanted = {"allow": [*legacy, "amadeus_animation"]}
     current = senders.get("*")
-    if current not in (None, {"allow": NON_OWNER_TOOL_ALLOWLIST}, wanted):
+    if current not in (None, {"allow": NON_OWNER_TOOL_ALLOWLIST}, {"allow": legacy}, wanted):
         raise SystemExit("unexpected non-owner sender tool policy; refuse to replace unrelated restrictions")
     senders["*"] = wanted
 
@@ -511,7 +513,8 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
             if not isinstance(group, dict):
                 raise SystemExit("group config must be an object")
             old_tools = group.get("tools")
-            legacy_tools = ({"allow": GROUP_BASE_TOOL_ALLOWLIST},
+            legacy_tools = ({"allow": LEGACY_GROUP_PRE_ANIMATION},
+                            {"allow": GROUP_BASE_TOOL_ALLOWLIST},
                             {"allow": LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST},
                             {"allow": LEGACY_GROUP_IMAGE_TOOL_ALLOWLIST},
                             {"allow": LEGACY_GROUP_PUBG_TOOL_ALLOWLIST},

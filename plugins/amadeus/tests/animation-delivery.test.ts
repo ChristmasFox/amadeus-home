@@ -65,3 +65,26 @@ test('WhatsApp run with an animation job settles duplicate deliveries exactly on
   assert.match(telemetry[0]!, /"provider_primitives":\["text","video"\]/);
   assert.match(telemetry[0]!, /"final_status":"sent"/);
 });
+
+test('restart restores unsent animation bytes and rejects tampering before the first text', async () => {
+  const { animationCheckpoint } = await import('../src/animation-assets.js');
+  const runId = 'restart-clip';
+  const part = registerAnimationAsset(runId, bytes);
+  const envelope = createDeliveryEnvelope({ ...context, runId, deliveryId:runId, silent:false, source:'tool_result',
+    parts:[{kind:'text',text:'看！'}, part] });
+  const encoded = animationCheckpoint(envelope);
+  takeAnimationAsset(runId, part);
+  const sent: string[] = [];
+  const unexpected = async () => { throw Error('unexpected'); };
+  const api = { config:{}, pluginConfig:{}, on(){}, logger:{info(){},warn(){}} } as unknown as OpenClawPluginApi;
+  const plan = registerDeliveryBoundary(api).createWhatsAppPlan({
+    sessionKey:context.sessionKey, accountId:'main', conversationId:'animate', messageId:'restart', inboundVoice:false,
+    start(){}, stop(){}, sendImage:unexpected, sendDocument:unexpected, sendVoice:unexpected,
+    async sendText(text) { sent.push(text); return {}; },
+    async sendVideo(asset) { assert.deepEqual(asset.bytes,bytes); sent.push('video'); return {}; },
+  });
+  await assert.rejects(plan.resumeWhatsAppDelivery(envelope, 'bad'));
+  assert.deepEqual(sent, []);
+  await plan.resumeWhatsAppDelivery(envelope, encoded);
+  assert.deepEqual(sent, ['看！','video']);
+});

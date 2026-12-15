@@ -103,14 +103,14 @@ prepare.ensure_arthur_combo_thinking_levels({})  # no provider configured: nothi
 
 # Private chats: the non-owner sender policy gains the Luckin tools once, owner rules stay untouched, unrelated policies are refused.
 senders_config = {"tools": {"toolsBySender": {"*": {"allow": list(prepare.NON_OWNER_TOOL_ALLOWLIST)}, "id:owner": {"allow": ["*"]}}}}
-prepare.ensure_non_owner_luckin_tools(senders_config)
+prepare.ensure_non_owner_tools(senders_config)
 once = json.dumps(senders_config, sort_keys=True)
-prepare.ensure_non_owner_luckin_tools(senders_config)
+prepare.ensure_non_owner_tools(senders_config)
 assert json.dumps(senders_config, sort_keys=True) == once
-assert senders_config["tools"]["toolsBySender"]["*"]["allow"] == [*prepare.NON_OWNER_TOOL_ALLOWLIST, *prepare.LUCKIN_TOOL_ALLOWLIST]
+assert senders_config["tools"]["toolsBySender"]["*"]["allow"] == [*prepare.NON_OWNER_TOOL_ALLOWLIST, *prepare.LUCKIN_TOOL_ALLOWLIST, "amadeus_animation"]
 assert senders_config["tools"]["toolsBySender"]["id:owner"] == {"allow": ["*"]}
 try:
-    prepare.ensure_non_owner_luckin_tools({"tools": {"toolsBySender": {"*": {"allow": ["exec"]}}}})
+    prepare.ensure_non_owner_tools({"tools": {"toolsBySender": {"*": {"allow": ["exec"]}}}})
     raise AssertionError("an unrelated non-owner policy must be refused")
 except SystemExit:
     pass

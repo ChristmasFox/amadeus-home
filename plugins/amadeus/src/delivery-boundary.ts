@@ -1,3 +1,4 @@
+import { animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { groupAddressing, groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
 import { configFor } from './config.js';
@@ -34,7 +35,7 @@ export type ImageGenerationLifecycleInput = Readonly<{
 export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
-  checkpoint?(envelope: DeliveryEnvelope, intent?: string): void;
+  checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string): void;
   delivered?(): void;
   sendText(text: string): Promise<DeliveryReceipt>;
   sendVoice(audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
@@ -420,9 +421,9 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       completionPorts.set(port.sessionKey, { accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
       if (completionPorts.size > 1024) completionPorts.delete(completionPorts.keys().next().value!);
       return {
-        async resumeWhatsAppDelivery(envelope: DeliveryEnvelope) {
+        async resumeWhatsAppDelivery(envelope: DeliveryEnvelope, video?: string) {
           if (!validateDeliveryEnvelope(envelope) || envelope.channel !== 'whatsapp' || envelope.sessionKey !== port.sessionKey || envelope.origin === 'media_completion') throw new Error('invalid_recovery_envelope');
-          await settleTyped(envelope);
+          await settleTyped(restoreAnimation(envelope, video));
           port.delivered?.();
         },
         dispatcherOptions: {
@@ -447,7 +448,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             const row = candidate && typeof candidate === 'object' ? candidate as Record<string, unknown> : {};
             const envelope = (row.channelData as Record<string, unknown> | undefined)?.amadeusDelivery;
             if (!validateDeliveryEnvelope(envelope) || !deliveryRuns.owns(envelope) || envelope.sessionKey !== port.sessionKey || envelope.channel !== 'whatsapp') throw new Error('delivery_typed_payload_required');
-            if (envelope.origin !== 'media_completion') port.checkpoint?.(envelope, info.amadeusIntent);
+            if (envelope.origin !== 'media_completion') port.checkpoint?.(envelope, info.amadeusIntent, animationCheckpoint(envelope));
             await settleTyped(envelope);
             if (envelope.origin !== 'media_completion') port.delivered?.();
             return { visibleReplySent: visible };

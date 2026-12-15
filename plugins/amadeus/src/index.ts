@@ -13,6 +13,7 @@ import { registerProductRadar } from './capabilities/product-radar/register.js';
 import { registerVps } from './capabilities/vps/register.js';
 import { registerVoiceReplyPrompt } from './voice-reply-prompt.js';
 import { registerImageGenerationToolPolicy } from './image-generation-policy.js';
+import { registerAnimation } from './animation.js';
 import { registerImageAssets } from './image-assets.js';
 import { registerIdentityLifecycle, registerOwnerNotificationWorker } from './shared/lifecycle.js';
 import { registerRealtimeFacts } from './realtime-facts.js';
@@ -41,6 +42,7 @@ const entry = definePluginEntry({
     registerVoiceReplyPrompt(api);
     registerImageGenerationToolPolicy(api);
     registerImageAssets(api);
+    registerAnimation(api);
     registerOwnerNotificationWorker(api, config);
     registerRealtimeFacts(api);
     registerRepairObservation(api);

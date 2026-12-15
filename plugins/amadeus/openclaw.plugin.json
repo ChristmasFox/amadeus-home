@@ -112,6 +112,7 @@
       "amadeus_macos_host_processes",
       "amadeus_image_upscale",
       "amadeus_web_image",
+      "amadeus_animation",
       "identity_resolve",
       "identity_get_person",
       "identity_bind_channel",

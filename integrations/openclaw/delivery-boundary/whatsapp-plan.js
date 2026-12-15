@@ -129,14 +129,14 @@ function createWhatsAppReplyPlan(params) {
     params = { ...params, transport: { ...transport, reply: dispatch(transport.reply), sendMedia: dispatch(transport.sendMedia) } };
   }
   const plan = boundary.createWhatsAppPlan({
-    checkpoint: (envelope, intent) => {
+    checkpoint: (envelope, intent, video) => {
       const { accountId, agentId } = params.route;
       const { conversationId, conversationKind, chatJid, senderJid, recipientJid } = params.transport;
       turn?.checkpoint({
         route: { accountId, agentId, sessionKey },
         address: { conversationId, conversationKind, chatJid, senderJid, recipientJid },
         inbound: { event: { id: messageId }, conversation: { id: conversationId } },
-        envelope,
+        envelope, video,
       }, intent);
     },
     delivered: () => turn?.delivered(),
@@ -351,6 +351,6 @@ async function recoverAmadeusReplies(options, socketSession, groupMetadata) {
     }
     const transport = { ...address, ...amadeusReplyTransport(address.chatJid, groupMetadata, socketSession.sendTrackedMessage) };
     const plan = createWhatsAppReplyPlan({ route, inbound, transport, cfg: options.loadConfig?.() ?? options.cfg, context: {}, amadeusTurn: turn });
-    await plan.resumeWhatsAppDelivery(envelope);
+    await plan.resumeWhatsAppDelivery(envelope, snapshot.video);
   });
 }

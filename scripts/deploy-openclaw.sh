@@ -1355,7 +1355,7 @@ media["video"] = video["video"]
 video_cli = next(entry for entry in video["models"] if entry.get("capabilities") == ["video"])
 media["models"] = [entry for entry in media.get("models", []) if (entry.get("args") or [None])[0] != video_cli["args"][0]]
 media["models"].append(video_cli)
-prepare.ensure_non_owner_luckin_tools(config)
+prepare.ensure_non_owner_tools(config)
 prepare.ensure_habitat_local_tools(config)
 prepare.ensure_tool_search_directory_mode(config)
 if prepare.okabe_requested(path.parent.parent, config):
@@ -1406,8 +1406,8 @@ if 'searxng' not in config.get('plugins', {}).get('allow', []):
 if (config.get('tools', {}).get('web') or {}).get('search', {}).get('provider') != 'searxng':
     raise SystemExit('tools.web.search.provider must be searxng for Lab realtime web_search')
 sender_policies = config.get('tools', {}).get('toolsBySender', {})
-if sender_policies.get('*', {}).get('allow') != ['web_search', 'web_fetch', 'luckin_auth_status', 'luckin_search_shops', 'luckin_search_products', 'luckin_product_detail', 'luckin_switch_product', 'luckin_draft_order', 'luckin_confirm_order', 'luckin_order_status', 'luckin_cancel_order']:
-    raise SystemExit('non-owner sender tool policy is not read-only web access')
+if sender_policies.get('*', {}).get('allow') != ['web_search', 'web_fetch', 'luckin_auth_status', 'luckin_search_shops', 'luckin_search_products', 'luckin_product_detail', 'luckin_switch_product', 'luckin_draft_order', 'luckin_confirm_order', 'luckin_order_status', 'luckin_cancel_order', 'amadeus_animation']:
+    raise SystemExit('unexpected non-owner sender tool policy')
 owner_targets = config.get('commands', {}).get('ownerAllowFrom', [])
 if len(owner_targets) != 1 or not str(owner_targets[0]).startswith('whatsapp:+'):
     raise SystemExit('exactly one WhatsApp owner identity is required')
@@ -1423,7 +1423,7 @@ for account_id, account in whatsapp.get('accounts', {}).items():
         raise SystemExit('WhatsApp account DM policy must stay open and include the owner phone for group command bypass')
 if config.get('agents', {}).get('defaults', {}).get('mediaModels', {}).get('image', {}).get('primary') != 'openai/amadeus-image':
     raise SystemExit('OpenClaw must use the logical amadeus-image capability')
-expected_group_tools = ['web_search', 'web_fetch', 'image_generate', 'pubg_resolve_players', 'pubg_search_matches', 'pubg_query_stats', 'pubg_compare_stats', 'pubg_get_match', 'pubg_get_review_facts', 'pubg_get_period_review', 'pubg_query_team_damage', 'pubg_prefetch_telemetry', 'pubg_telemetry_sync_report', 'amadeus_macos_host_status', 'amadeus_macos_host_processes', 'steam_link_account', 'steam_unlink', 'steam_set_broadcast', 'steam_get_profile', 'steam_get_playtime', 'steam_get_recent_games', 'steam_get_achievements', 'steam_get_owned_games', 'steam_get_account_info', 'steam_game_info', 'steam_get_game_stats', 'steam_library_overlap', 'steam_friends_status', 'steam_group_settings', 'identity_resolve', 'identity_add_alias', 'amadeus_remember', 'view_image', 'amadeus_image_upscale', 'amadeus_web_image', 'memory_search', 'memory_get', 'luckin_auth_status', 'luckin_search_shops', 'luckin_search_products', 'luckin_product_detail', 'luckin_switch_product', 'luckin_draft_order', 'luckin_confirm_order', 'luckin_order_status', 'luckin_cancel_order']
+expected_group_tools = ['web_search', 'web_fetch', 'image_generate', 'pubg_resolve_players', 'pubg_search_matches', 'pubg_query_stats', 'pubg_compare_stats', 'pubg_get_match', 'pubg_get_review_facts', 'pubg_get_period_review', 'pubg_query_team_damage', 'pubg_prefetch_telemetry', 'pubg_telemetry_sync_report', 'amadeus_macos_host_status', 'amadeus_macos_host_processes', 'steam_link_account', 'steam_unlink', 'steam_set_broadcast', 'steam_get_profile', 'steam_get_playtime', 'steam_get_recent_games', 'steam_get_achievements', 'steam_get_owned_games', 'steam_get_account_info', 'steam_game_info', 'steam_get_game_stats', 'steam_library_overlap', 'steam_friends_status', 'steam_group_settings', 'identity_resolve', 'identity_add_alias', 'amadeus_remember', 'view_image', 'amadeus_image_upscale', 'amadeus_web_image', 'memory_search', 'memory_get', 'luckin_auth_status', 'luckin_search_shops', 'luckin_search_products', 'luckin_product_detail', 'luckin_switch_product', 'luckin_draft_order', 'luckin_confirm_order', 'luckin_order_status', 'luckin_cancel_order', 'amadeus_animation']
 # One group tool set for every sender: no per-sender group rule may exist (owner-only tools are refused at run time).
 for channel in ('whatsapp', 'telegram'):
     channel_config = config.get('channels', {}).get(channel, {})
