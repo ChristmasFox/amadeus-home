@@ -30,6 +30,25 @@ export function installSource(original, template, hostRoot, statusTemplate) {
   // back to front so earlier offsets stay valid.
   let output = original;
   for (const { node: target, text } of replacements.sort((a, b) => b.node.start - a.node.start)) output = output.slice(0, target.start) + text + output.slice(target.end);
+  // Reuse the pinned sender (mentions, quoting, media and tracked receipts)
+  // on reconnect without replaying admission or invoking the model again.
+  const start = output.indexOf('const reply = async (text, optionsResult) => {');
+  const end = output.indexOf('const timestamp = inbound.messageTimestampMs;', start);
+  if (start < 0 || end < start) throw Error('whatsapp_transport_anchor');
+  const sender = output.slice(start, end);
+  output = output.slice(0, start) + 'const { reply, sendMedia } = amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage);\n' + output.slice(end);
+  output += `\nfunction amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
+    ${sender}
+    return { reply, sendMedia };
+  }\n`;
+  for (const [anchor, replacement] of [
+    ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
+    ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn,'],
+    ['groupMetadata.start();', 'groupMetadata.start();\n\tvoid recoverAmadeusReplies(options, socketSession, groupMetadata).catch(() => console.error("AMADEUS_WHATSAPP_RESTART=failed"));'],
+  ]) {
+    if (output.split(anchor).length !== 2) throw Error('whatsapp_restart_anchor:' + anchor);
+    output = output.replace(anchor, replacement);
+  }
   parser(hostRoot).parse(output, { ecmaVersion: 'latest', sourceType: 'module' });
   return output;
 }

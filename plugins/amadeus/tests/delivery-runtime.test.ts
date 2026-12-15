@@ -460,3 +460,28 @@ test('WhatsApp /reset status notice reacts with ✅ once and sends no text messa
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('WhatsApp restart settles a persisted envelope only on the original session', async () => {
+  const api = { rootDir: join(import.meta.dirname, '..'), pluginConfig: {}, logger: { info() {}, warn() {} }, on() {} };
+  registerVoiceReplyPrompt(api as unknown as OpenClawPluginApi);
+  const boundary = (globalThis as any)[DELIVERY_BOUNDARY_GLOBAL];
+  const events: string[] = [];
+  const port: WhatsAppDeliveryPort = {
+    accountId: 'test', conversationId: 'room', sessionKey: 'restart-test', messageId: 'm', inboundVoice: false,
+    start() {}, stop() {}, checkpoint(_envelope, intent) { events.push('saved-' + intent); },
+    delivered() { events.push('confirmed'); },
+    async sendText(text) { events.push(text); return { messageId: 'sent' }; },
+    async sendVoice() { throw Error(); }, async sendImage() { throw Error(); }, async sendDocument() { throw Error(); },
+  };
+  const plan = boundary.createWhatsAppPlan(port);
+  const text = JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '恢复测试' }] });
+  const payload = await plan.delivery.preparePayload({ text }, { kind: 'final' });
+  await plan.delivery.deliver(payload, { kind: 'final', amadeusIntent: 'intent' });
+  assert.deepEqual(events, ['saved-intent', '恢复测试', 'confirmed']);
+  const envelope = JSON.parse(JSON.stringify(payload.channelData.amadeusDelivery));
+  envelope.runId = 'recovered';
+  envelope.deliveryId = 'recovered:delivery';
+  await assert.rejects(plan.resumeWhatsAppDelivery({ ...envelope, sessionKey: 'other' }));
+  await plan.resumeWhatsAppDelivery(envelope);
+  assert.deepEqual(events.slice(3), ['恢复测试', 'confirmed']);
+});

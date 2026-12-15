@@ -135,6 +135,7 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
 
 COPY integrations/openclaw/video.mjs /opt/amadeus/video.mjs
 COPY integrations/openclaw/delivery-boundary /opt/amadeus/delivery-boundary
+RUN node /opt/amadeus/delivery-boundary/restart-core.mjs && node --check /app/dist/lifecycle-Cs7SsTjA.mjs
 RUN node /opt/amadeus/delivery-boundary/core-completion.mjs --host-root /app --apply \
     && node --check /app/dist/openclaw-tools-Bo9W_tg_.mjs \
     && node --check /app/dist/runtime-DlMtF4kc.mjs \

@@ -115,7 +115,31 @@ function createWhatsAppReplyPlan(params) {
     } catch { /* ignore */ }
     return false;
   })();
+  let startedSending = false;
+  const turn = params.amadeusTurn;
+  if (turn) {
+    const transport = params.transport;
+    const dispatch = (send) => (...args) => {
+      if (!startedSending && turn.active) {
+        turn.sending();
+        startedSending = true;
+      }
+      return send(...args);
+    };
+    params = { ...params, transport: { ...transport, reply: dispatch(transport.reply), sendMedia: dispatch(transport.sendMedia) } };
+  }
   const plan = boundary.createWhatsAppPlan({
+    checkpoint: (envelope, intent) => {
+      const { accountId, agentId } = params.route;
+      const { conversationId, conversationKind, chatJid, senderJid, recipientJid } = params.transport;
+      turn?.checkpoint({
+        route: { accountId, agentId, sessionKey },
+        address: { conversationId, conversationKind, chatJid, senderJid, recipientJid },
+        inbound: { event: { id: messageId }, conversation: { id: conversationId } },
+        envelope,
+      }, intent);
+    },
+    delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
     accountId: params.route.accountId,
     conversationId: params.inbound.conversation.id,
@@ -196,7 +220,7 @@ function createWhatsAppReplyPlan(params) {
     const delivered = settleNativeStatus(dispatchResult);
     const terminal = readAgentRunTerminalOutcome(dispatchResult);
     // NO_REPLY / an empty completion is not a successful ending for a user turn: answer in text instead.
-    const fallback = delivered ? null : sendText(terminal === 'completed' ? SILENT_TURN_TEXT : FAILED_TURN_TEXT).then(() => true, () => false);
+    const fallback = delivered || startedSending ? null : sendText(terminal === 'completed' ? SILENT_TURN_TEXT : FAILED_TURN_TEXT).then(() => true, () => false);
     const visible = delivered || fallback !== null;
     if (statusReactionController && (imageStatusPending || imageStatusTerminal)) {
       statusReactionController.cancelPending();
@@ -222,4 +246,110 @@ function createWhatsAppReplyPlan(params) {
     plan.finalize = () => false;
   }
   return plan;
+}
+
+// OpenClaw owns inbound adoption and interrupted inference. The journal only
+// replays typed replies that crossed direct dispatch but never entered WhatsApp.
+function amadeusTurnJournal() {
+  if (globalThis.__amadeusTurnJournal) return globalThis.__amadeusTurnJournal;
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const file = process.getBuiltinModule('node:path').join(process.env.OPENCLAW_STATE_DIR, 'state', 'wa-restart.sqlite');
+  const db = new DatabaseSync(file, { timeout: 3000 });
+  process.getBuiltinModule('node:fs').chmodSync(file, 0o600);
+  const owner = process.getBuiltinModule('node:crypto').randomUUID();
+  const horizon = 30 * 60_000;
+  db.exec(`PRAGMA secure_delete=ON;
+    CREATE TABLE IF NOT EXISTS turns (
+      id TEXT PRIMARY KEY, account TEXT NOT NULL, owner TEXT NOT NULL,
+      state TEXT NOT NULL, updated INTEGER NOT NULL, payload TEXT, intent TEXT);
+    CREATE INDEX IF NOT EXISTS turn_age ON turns(updated)`);
+  const prune = () => {
+    db.prepare("DELETE FROM turns WHERE updated < ?").run(Date.now() - 86400000);
+    db.prepare("UPDATE turns SET payload=NULL, state='expired' WHERE payload IS NOT NULL AND updated < ?").run(Date.now() - horizon);
+  };
+  prune();
+  setInterval(() => {
+    try { prune(); } catch { console.warn('AMADEUS_WHATSAPP_RESTART=cleanup_failed'); }
+  }, 60_000).unref();
+  const intentKey = (session, intent) => intent ? JSON.stringify([session, intent]) : null;
+  globalThis.__amadeusWhatsAppHandled = (session, intent) => Boolean(db.prepare(
+    "SELECT 1 FROM turns WHERE intent=? AND (state='sent' OR (state='ready' AND updated>=?))"
+  ).get(intentKey(session, intent), Date.now() - horizon));
+  function lease(id) {
+    const transition = (sql, ...values) => {
+      if (!db.prepare(sql).run(...values, Date.now(), id, owner).changes) throw Error('whatsapp_restart_ownership_lost');
+    };
+    return {
+      active: true,
+      checkpoint(snapshot, intent) {
+        transition("UPDATE turns SET state='ready', payload=?, intent=?, updated=? WHERE id=? AND owner=? AND state='running'",
+          JSON.stringify(snapshot), intentKey(snapshot.route.sessionKey, intent));
+      },
+      sending() {
+        transition("UPDATE turns SET state='sending', payload=NULL, updated=? WHERE id=? AND owner=? AND state IN ('running','ready')");
+      },
+      delivered() {
+        transition("UPDATE turns SET state='sent', payload=NULL, updated=? WHERE id=? AND owner=? AND state IN ('sending','ready')");
+      },
+      finish() {
+        this.active = false;
+        db.prepare(`UPDATE turns SET state=CASE WHEN state='sending' THEN 'unknown' ELSE 'done' END,
+          payload=NULL, updated=? WHERE id=? AND owner=? AND state IN ('running','sending','ready')`).run(Date.now(), id, owner);
+      }
+    };
+  }
+  return globalThis.__amadeusTurnJournal = {
+    begin(route, msg) {
+      const id = JSON.stringify([route.accountId, route.sessionKey, msg.platform.chatJid, msg.event.id]);
+      prune();
+      // A native redelivery can reclaim only a pre-dispatch turn from a previous boot.
+      return db.prepare(`INSERT INTO turns(id,account,owner,state,updated) VALUES(?,?,?,'running',?)
+        ON CONFLICT(id) DO UPDATE SET state='running',owner=excluded.owner,updated=excluded.updated
+        WHERE state IN ('running','interrupted') AND owner<>excluded.owner`).run(id, route.accountId, owner, Date.now()).changes ? lease(id) : null;
+    },
+    async recover(account, resume) {
+      prune();
+      db.prepare("UPDATE turns SET state='unknown' WHERE account=? AND state='sending' AND owner<>?").run(account, owner);
+      db.prepare("UPDATE turns SET state='interrupted' WHERE account=? AND state='running' AND owner<>?").run(account, owner);
+      const rows = db.prepare("SELECT id,payload FROM turns WHERE account=? AND owner<>? AND state='ready' ORDER BY updated").all(account, owner);
+      for (const row of rows) {
+        if (!db.prepare("UPDATE turns SET owner=? WHERE id=? AND owner<>? AND state='ready'").run(owner, row.id, owner).changes) continue;
+        const turn = lease(row.id);
+        try {
+          await resume(JSON.parse(row.payload), turn);
+          console.info('AMADEUS_WHATSAPP_RESTART=recovered');
+        } catch {
+          console.warn('AMADEUS_WHATSAPP_RESTART=unconfirmed');
+        } finally { turn.finish(); }
+      }
+    }
+  };
+}
+
+async function processMessage(params) {
+  if (!params.msg.event.id || requireWhatsAppInboundAdmission(params.msg).ingress.admission !== 'dispatch') return processNativeWhatsAppMessage(params);
+  const turn = amadeusTurnJournal().begin(params.route, params.msg);
+  if (!turn) return false;
+  try { return await processNativeWhatsAppMessage({ ...params, amadeusTurn: turn }); }
+  finally { turn.finish(); }
+}
+
+async function recoverAmadeusReplies(options, socketSession, groupMetadata) {
+  await amadeusTurnJournal().recover(options.accountId, async (snapshot, turn) => {
+    const { route, inbound, address, envelope } = snapshot;
+    if (route.accountId !== options.accountId || !address.chatJid || !inbound.event.id ||
+        address.recipientJid !== (socketSession.self.e164 ?? 'me')) throw Error('whatsapp_recovery_route_changed');
+    // A reconnect may install the inbox before the outbound socket is ready.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await socketSession.assertSendReady(address.chatJid);
+        if (globalThis.__amadeusDeliveryBoundaryV2_20260930?.version === 2) break;
+      } catch { /* no provider call has been made */ }
+      if (attempt >= 10) throw Error('whatsapp_recovery_not_ready');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    const transport = { ...address, ...amadeusReplyTransport(address.chatJid, groupMetadata, socketSession.sendTrackedMessage) };
+    const plan = createWhatsAppReplyPlan({ route, inbound, transport, cfg: options.loadConfig?.() ?? options.cfg, context: {}, amadeusTurn: turn });
+    await plan.resumeWhatsAppDelivery(envelope);
+  });
 }
