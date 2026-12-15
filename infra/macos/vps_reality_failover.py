@@ -62,6 +62,7 @@ class Connection(http.client.HTTPConnection):
 class Controller:
     def __init__(self, config, primary):
         self.layouts = (
+            (primary, primary + '-β'),
             (primary, primary + '-Backup'),
             (primary, primary + '-B1', primary + '-B2', primary.removesuffix('-Reality') + '-TLS'),
         )

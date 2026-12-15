@@ -31,6 +31,16 @@ class Controller:
 
 
 class PolicyTest(unittest.TestCase):
+    def test_beta_name_is_preserved_by_controller(self):
+        with patch.object(fo.subprocess, 'check_output', return_value=b'"secret"'):
+            api = fo.Controller(Path('unused'), 'p-Reality')
+        group = {'type': 'Selector', 'all': ['p-Reality', 'p-Reality-β'], 'now': 'p-Reality-β'}
+        with patch.object(api, 'request', return_value=group):
+            self.assertEqual(api.selected(), 1)
+            group['all'].append('p-TLS')
+            with self.assertRaises(ValueError):
+                api.selected()
+
     def test_compact_group_keeps_only_previous_primary_as_backup(self):
         with patch.object(fo.subprocess, 'check_output', return_value=b'"secret"'):
             api = fo.Controller(Path('unused'), 'p-Reality')

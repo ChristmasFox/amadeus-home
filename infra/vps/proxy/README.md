@@ -2,13 +2,13 @@
 
 ## 现行 Reality 主备
 
-订阅只发布两个 Reality 节点。自有域名沿用原主用名，原主用加上 `-Backup` 后缀作为备用。旧 B1、B2 和 TLS/WebSocket 入口仍兼容未刷新订阅的设备，不参与新订阅的自动切换。各入口复用账号和流量统计身份。
+订阅提供两个 Reality 节点和一个可手动选择的 TLS/WebSocket 节点。自有域名沿用原主用名，原主用加上 `-β` 后缀作为备用。旧 B1、B2 入口仍兼容未刷新订阅的设备。各入口复用账号和流量统计身份。
 
 HAProxy 在公网 TCP 443 按域名转发。自有域名的 Xray 入口以本机 Caddy 为目标，避免经公网入口循环转发。其他 HTTPS 仍交给 Caddy。M204 的私有部署记录和回退步骤保存在 `~/.local/state/amadeus/vps-reality-neighbor/README.md`。本目录的 `reality_failover.py` 仅用于历史单入口转换，不能用于重新生成当前订阅。
 
 - M204 的默认分组路径为「默认节点 → US美国 → Reality 自动切换」。专用组由[现有探针](../../network-observatory/docs/fault-reminders-business-health.md)管理，手动选择外层的其他节点不会被强制改回。
 - 其他 Clash/Mihomo 订阅刷新后使用有序 `fallback` 组。原先固定了具体节点的设备需选择自动组。客户端自行检测并选择可用节点，判断时机取决于内核。
-- Quantumult X、Shadowrocket 和节点片段均提供主用和备用两条线路。纯节点订阅不改写个人策略组，设备需要自行选用支持的故障转移策略。
+- Quantumult X、Shadowrocket 和节点片段均提供主用、备用和 TLS 三条线路。纯节点订阅不改写个人策略组，设备需要自行选用支持的故障转移策略。
 
 Grafana 监控主用、订阅和探针停报。M204 的切换异常或本机通知积压持续 6 分钟时，Grafana 会分别告警，持续期间每 4 小时提醒，解除时通知。探针仍通过 WhatsApp owner outbox 即时报告切换结果。其他客户端的自主切换不在采集范围内。详见[通知范围与指标含义](../../network-observatory/docs/fault-reminders-business-health.md#哪些情况会通知)。
 
