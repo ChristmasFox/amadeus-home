@@ -1477,21 +1477,70 @@ EOF
 }
 
 ensure_openclaw_searxng_no_proxy
+# Check the journal on the old container. Its first upgrade has no journal,
+# so allow a longer quiet period for model calls that are invisible to us.
+whatsapp_switch_state() {
+  local state window=10
+  state="$(orb -m "$MACHINE" -u root docker exec -i openclaw node --no-warnings - <<'JS'
+const { DatabaseSync } = require('node:sqlite');
+const file = require('node:path').join(process.env.OPENCLAW_STATE_DIR, 'state', 'wa-restart.sqlite');
+if (!require('node:fs').statSync(file, { throwIfNoEntry: false })) {
+  console.log('legacy');
+} else {
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 3000 });
+  const now = Date.now();
+  const busy = db.prepare(`SELECT 1 FROM turns WHERE updated >= ?
+    OR (state IN ('running','ready','sending') AND updated >= ?) LIMIT 1`)
+    .get(now - 10000, now - 1800000);
+  db.close();
+  console.log(busy ? 'busy' : 'idle');
+}
+JS
+)" || return 1
+  case "$state" in
+    busy) echo busy; return ;;
+    legacy) window=90 ;;
+    idle) ;;
+    *) return 1 ;;
+  esac
+  # Include messages still in the WhatsApp debouncer. Never print chat logs.
+  orb -m "$MACHINE" -u root docker logs --since "${window}s" openclaw 2>&1 |
+    python3 -c 'import sys
+busy = False
+for line in sys.stdin:
+    if "[whatsapp] Inbound message" in line or "amadeus delivery {" in line:
+        busy = True
+print("busy" if busy else "idle")'
+}
+
 wait_for_image_generation_tasks() {
-  local attempt running
+  local attempt running whatsapp deadline=$((SECONDS + 1800))
   for attempt in $(seq 1 360); do
+    ((SECONDS < deadline)) || break
+    whatsapp="$(whatsapp_switch_state)" || fail 'cannot verify WhatsApp activity before OpenClaw switch'
+    if [[ "$whatsapp" != idle ]]; then
+      printf 'DEPLOY_WAIT_WHATSAPP=busy attempt=%s/360\n' "$attempt"
+      sleep 5
+      continue
+    fi
     running="$(orb -m "$MACHINE" -u root docker exec openclaw node /app/dist/index.js tasks list --json --status running \
       | python3 -c 'import json,sys; tasks=json.load(sys.stdin).get("tasks", []); print(sum(1 for task in tasks if task.get("taskKind") == "image_generation"))')" \
       || fail 'cannot read active image-generation tasks safely before OpenClaw switch'
     [[ "$running" =~ ^[0-9]+$ ]] || fail 'active image-generation task count is invalid'
     if ((running == 0)); then
-      printf '%s\n' 'DEPLOY_IMAGE_GENERATION_TASKS=idle'
-      return
+      # The task CLI can take seconds. Close that gap before switching.
+      whatsapp="$(whatsapp_switch_state)" || fail 'cannot recheck WhatsApp activity before OpenClaw switch'
+      if [[ "$whatsapp" == idle ]]; then
+        printf '%s\n' 'DEPLOY_IMAGE_GENERATION_TASKS=idle' 'DEPLOY_WHATSAPP=idle'
+        return
+      fi
+      sleep 5
+      continue
     fi
     printf 'DEPLOY_WAIT_IMAGE_GENERATION_TASKS=count=%s attempt=%s/360\n' "$running" "$attempt"
     sleep 5
   done
-  fail 'image-generation tasks did not drain within 30 minutes; keep the current OpenClaw instance and retry later'
+  fail 'WhatsApp or image-generation tasks did not drain within 30 minutes; keep the current OpenClaw instance and retry later'
 }
 wait_for_image_generation_tasks
 deploy_stage switch
