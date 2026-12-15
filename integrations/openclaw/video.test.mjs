@@ -34,8 +34,50 @@ test('sample preserves order, drops identical frames and detects silent clips', 
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=yellow:s=320x240:r=12:d=2',
     '-f', 'lavfi', '-i', 'color=blue:s=320x240:r=12:d=2', '-f', 'lavfi', '-i', 'color=yellow:s=320x240:r=12:d=2', '-filter_complex',
     '[0:v][1:v][2:v]concat=n=3:v=1:a=0', '-c:v', 'libx264', file]);
-  const result = sample(file, 12);
+  const result = sample(file);
   assert.deepEqual(result.frames.map(f => f.time), ['0.00', '2.00', '4.00']);
   assert.equal(result.audio, false);
   assert.equal(result.truncated, false);
+});
+
+function synthetic(t, source) {
+  const dir = mkdtempSync(join(tmpdir(), 'vision-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, 'sample.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', source, '-c:v', 'libx264', '-preset', 'ultrafast', file]);
+  return sample(file);
+}
+
+test('short clips use one frame per second and longer clips one per two seconds', t => {
+  for (const [seconds, expected] of [[5, 5], [10, 10], [30, 15], [60, 30], [120, 60], [123, 60]]) {
+    const clip = synthetic(t, 'testsrc2=size=160x120:rate=8:duration=' + seconds);
+    assert.equal(clip.frames.length, expected, String(seconds));
+    assert.equal(clip.truncated, seconds > 120);
+    const times = clip.frames.map(f => Number(f.time));
+    assert.equal(times[0], 0);
+    assert.ok(times.every((n, i) => n < 120 && (!i || n > times[i - 1])));
+    assert.ok(times.at(-1) >= Math.min(seconds, 120) - 2);
+  }
+});
+
+test('a brief cut between regular samples and the return both survive', t => {
+  const clip = synthetic(t, "color=blue:s=160x120:r=8:d=30,drawbox=color=yellow:t=fill:enable='between(t,4.5,4.9)'");
+  assert.deepEqual(clip.frames.map(f => f.time), ['0.00', '4.50', '5.00']);
+});
+
+test('near-identical frames are suppressed and motion receives spare slots', t => {
+  const still = synthetic(t, "color=gray:s=160x120:r=8:d=20,noise=alls=2:allf=t");
+  assert.equal(still.frames.length, 1);
+  const moving = synthetic(t, "color=black:s=160x120:r=8:d=20,drawbox=color=white:t=fill:enable='between(t,6,10)',fade=in:st=6:d=4");
+  assert.ok(moving.frames.some(f => Number(f.time) % 2 !== 0));
+  assert.ok(moving.frames.length <= 10);
+});
+
+test('equally strong cuts stay distributed across the timeline', t => {
+  const clip = synthetic(t, "color=blue:s=160x120:r=8:d=30,drawbox=color=yellow:t=fill:enable='lt(mod(t,1),0.5)'");
+  const times = clip.frames.map(f => Number(f.time));
+  assert.ok(times.length <= 15);
+  assert.equal(times[0], 0);
+  assert.equal(times.at(-1), 29.5);
+  assert.ok(times.every((n, i) => !i || n - times[i - 1] <= 5), String(times));
 });

@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const root = join(homedir(), '.openclaw');
-const modes = { economy: 4, standard: 12, deep: 24 };
+const modes = { economy: 4, standard: 60, deep: 24 };
 const durationLimit = 120;
 const day = 86400000;
 
@@ -23,33 +23,92 @@ export function reserve(db, key, now = Date.now()) {
   }
 }
 
-function media(command, args) {
+function media(command, args, timeout = 12000) {
   const binary = join('/usr/libexec/amadeus', command + '.real');
   return execFileSync(existsSync(binary) ? binary : command, ['-v', 'error', ...args], {
-    maxBuffer: 5 * 1024 * 1024, timeout: 12000, stdio: ['ignore', 'pipe', 'ignore'],
+    maxBuffer: 5 * 1024 * 1024, timeout, stdio: ['ignore', 'pipe', 'ignore'],
     env: { PATH: process.env.PATH },
   });
 }
 
-export function sample(file, count) {
+// Mean RGB difference on thumbnails, in 8-bit channel levels.
+function difference(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+function selectFrames(pixels, duration, limit) {
+  const bytes = 32 * 24 * 3;
+  const previews = [];
+  for (let pos = 0; pos + bytes <= pixels.length; pos += bytes) {
+    previews.push(pixels.subarray(pos, pos + bytes));
+  }
+  if (!previews.length) throw Error('no frames');
+  const interval = duration <= 10 ? 1 : 2;
+  const budget = Math.min(60, limit, Math.ceil(duration / interval));
+  const stride = Math.max(interval * 2, Math.ceil(previews.length / budget));
+  const change = previews.map((p, i) => i ? difference(p, previews[i - 1]) : 0);
+  const selected = [0];
+  const motion = [];
+  for (let i = 1; i < previews.length; i++) {
+    const cut = change[i] >= 32;
+    if (cut || i % stride === 0) {
+      if (difference(previews[i], previews[selected.at(-1)]) >= 3) selected.push(i);
+    } else if (change[i] >= 6) motion.push(i);
+  }
+  // Keep coverage across the clip when cuts compete with regular samples.
+  while (selected.length > budget) {
+    let least = Infinity;
+    let remove = 1;
+    for (let n = 1; n < selected.length - 1; n++) {
+      const i = selected[n];
+      const gap = selected[n + 1] - selected[n - 1];
+      const score = gap * (1 + Math.min(3, change[i] / 32));
+      if (score < least) {
+        least = score;
+        remove = n;
+      }
+    }
+    selected.splice(remove, 1);
+    if (remove < selected.length && difference(previews[selected[remove - 1]], previews[selected[remove]]) < 3) {
+      selected.splice(remove === selected.length - 1 && remove > 1 ? remove - 1 : remove, 1);
+    }
+  }
+  for (const i of motion.sort((a, b) => change[b] - change[a])) {
+    if (selected.length >= budget) break;
+    const next = selected.findIndex(n => n > i);
+    const pos = next < 0 ? selected.length : next;
+    if (difference(previews[i], previews[selected[pos - 1]]) < 3) continue;
+    if (next >= 0 && difference(previews[i], previews[selected[pos]]) < 3) continue;
+    selected.splice(pos, 0, i);
+  }
+  return selected;
+}
+
+export function sample(file, limit = modes.standard) {
+  if (!Number.isInteger(limit) || limit < 1) throw Error('invalid limit');
   const input = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm,avi,mpeg,mpegts,flv', '-i', file];
   const info = JSON.parse(media('ffprobe', [...input, '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json']));
   const video = info.streams.find(s => s.codec_type === 'video');
   const duration = Math.min(Number(info.format.duration), durationLimit);
   if (!video || !(duration > 0) || video.width * video.height > 10000000) throw Error('unsupported');
-  const frames = [];
-  let previous;
-  for (let i = 0; i < count; i++) {
-    const time = duration * i / count;
-    const jpeg = media('ffmpeg', ['-ss', String(time), '-threads', '1', ...input, '-an', '-frames:v', '1',
-      '-vf', 'scale=512:512:force_original_aspect_ratio=decrease', '-threads', '1', '-f', 'mjpeg', 'pipe:1']);
-    const hash = createHash('sha256').update(jpeg).digest('hex');
-    if (!jpeg.length || previous === hash) continue;
-    previous = hash;
-    frames.push({ time: time.toFixed(2), url: 'data:image/jpeg;base64,' + jpeg.toString('base64') });
+  const dir = mkdtempSync(join(tmpdir(), 'kurisu-frames-'));
+  try {
+    const pixels = media('ffmpeg', ['-threads', '2', '-t', String(duration), ...input,
+      '-filter_complex_threads', '1', '-filter_complex',
+      '[0:v:0]fps=2:start_time=0:round=up,split[large][small];[large]scale=512:512:force_original_aspect_ratio=decrease[full];[small]scale=32:24:flags=area,format=rgb24[preview]',
+      '-map', '[full]', '-frames:v', '240',
+      '-threads', '1', '-q:v', '5', '-start_number', '0', join(dir, '%03d.jpg'),
+      '-map', '[preview]', '-frames:v', '240', '-threads', '1', '-f', 'rawvideo', 'pipe:1'], 40000);
+    const frames = selectFrames(pixels, duration, limit).map(i => ({
+      time: (i / 2).toFixed(2),
+      url: 'data:image/jpeg;base64,' + readFileSync(join(dir, String(i).padStart(3, '0') + '.jpg'), 'base64'),
+    }));
+    return { input, frames, duration, truncated: info.format.duration > duration, audio: info.streams.some(s => s.codec_type === 'audio') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  if (!frames.length) throw Error('no frames');
-  return { input, frames, duration, truncated: info.format.duration > duration, audio: info.streams.some(s => s.codec_type === 'audio') };
 }
 
 async function post(provider, path, body, timeout) {
@@ -98,7 +157,7 @@ async function analyze(file, mode) {
   const dir = join(root, 'video-cache');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dir, 'summaries.sqlite'));
-  const key = createHash('sha256').update(mode).update(readFileSync(file)).digest('hex');
+  const key = createHash('sha256').update('adaptive-2fps:').update(mode).update(readFileSync(file)).digest('hex');
   const cached = reserve(db, key);
   if (cached) {
     db.close();
