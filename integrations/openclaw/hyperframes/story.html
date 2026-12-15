@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>四格剧场</title>
+<script src="assets/gsap.min.js"></script>
+<style>
+* { margin: 0; box-sizing: border-box }
+#stage { position: relative; width: 512px; height: 512px; overflow: hidden; background: #271932 }
+#strip, img, svg { position: absolute; inset: 0; width: 100%; height: 100% }
+#move, #hit, #reveal, #rays { opacity: 0 }
+#streak { position: absolute; top: -120px; left: -104px; width: 720px; height: 760px;
+  background: #ffda50; border-right: 30px solid #241735; box-shadow: 10px 0 #fffbe9 }
+.line { position: absolute; bottom: 51px; width: 100%; text-align: center }
+strong { display: inline-block; padding: 6px 15px; max-width: 442px; border: 3px solid #241735;
+  border-radius: 14px; box-shadow: 4px 5px #241735; background: #fff9e4;
+  font: 900 29px/1.25 system-ui,sans-serif; color: #241735; text-wrap: balance; overflow-wrap: anywhere }
+#end strong { background: #ffda50 }
+</style>
+</head>
+<body>
+<div id="stage" data-composition-id="short" data-start="0" data-duration="{{seconds}}" data-width="512" data-height="512" data-fps="24">
+  <div id="strip" class="clip" data-track-index="0" data-start="0" data-duration="{{seconds}}" data-layout-allow-overflow data-layout-allow-overlap>
+    <img id="setup" src="assets/0.png" alt="">
+    <img id="move" src="assets/1.png" alt="">
+    <img id="hit" src="assets/2.png" alt="">
+    <img id="reveal" src="assets/3.png" alt="">
+    <div id="streak"></div>
+    <svg viewBox="0 0 512 512">
+      <g id="rays" fill="#fffbee">
+        <path d="M0 0L105 108 31 0M87 0L152 96 105 0M0 76L118 140 0 50M0 197L76 208 0 181M512 22L393 118 476 0M365 0L335 92 389 0M512 123L383 172 512 98M512 249L417 247 512 233M512 403L415 330 512 372M512 512L387 383 463 512M0 512L116 399 41 512M0 397L93 334 0 373M0 303L111 280 0 283"/>
+      </g>
+      <g fill="#ffda50" stroke="#271932" stroke-width="3">
+        <path class="star" d="M69 64Q72 97 99 100Q72 103 69 136Q66 103 39 100Q66 97 69 64"/>
+        <path class="star" d="M410 22Q412 48 434 50Q412 52 410 78Q408 52 386 50Q408 48 410 22"/>
+        <path class="star" d="M459 115Q461 137 480 139Q461 141 459 163Q457 141 438 139Q457 137 459 115"/>
+      </g>
+    </svg>
+    <div id="start" class="line"><strong>{{start}}</strong></div>
+    <div id="end" class="line"><strong>{{end}}</strong></div>
+  </div>
+</div>
+<script>
+const beat = {{seconds}} / 4;
+const payoff = beat * 2.72;
+const tl = gsap.timeline({paused: true, defaults: {transformOrigin: '50% 50%'}});
+tl.to('#setup', {scale: 1.1, y: 9, duration: beat, ease: 'sine.inOut'}, 0)
+  .from('#start', {y: 140, rotation: -6, ease: 'back.out(1.3)', duration: .36}, 0)
+  .to('#start', {opacity: 0, y: 24, duration: .14}, beat * 1.8)
+  .fromTo('#streak', {x: 850, rotation: 14}, {x: -850, duration: .36, ease: 'power2.inOut'}, beat - .18)
+  .set('#move', {opacity: 1}, beat)
+  .fromTo('#move', {scale: 1.16, x: 36}, {scale: 1.07, x: -16, ease: 'power2.out', duration: beat}, beat)
+  .set('#hit', {opacity: 1}, beat * 2)
+  .fromTo('#hit', {scale: 1.39, rotation: -4}, {scale: 1.04, rotation: 0, duration: beat * .45, ease: 'expo.out'}, beat * 2)
+  .fromTo('#rays', {scale: .85, opacity: 1}, {scale: 1.37, opacity: 0, immediateRender: false, ease: 'power1.out', duration: beat * .67}, beat * 2)
+  .to('#hit', {scale: 1.18, duration: beat * .27, ease: 'power2.in'}, beat * 2.45)
+  .set('#reveal', {opacity: 1}, payoff)
+  .fromTo('#reveal', {scale: 1.17}, {scale: 1, duration: beat * 1.28, ease: 'power3.out'}, payoff)
+  .from('.star', {scale: 0, rotation: -60, stagger: .08, duration: .38, ease: 'back.out(2)'}, payoff)
+  .from('#end', {scale: 0, rotation: 5, duration: .3, ease: 'back.out(1.4)'}, payoff + .05);
+window.__timelines = {short: tl};
+</script>
+</body>
+</html>
