@@ -26,7 +26,15 @@ Windows 端只适用于一台游戏电脑和一个 Windows 账户。按 F10 后�
 4. 用 Windows 资源管理器登录两个共享，凭据留在 Windows。记录 M204 家庭网卡的固定内网 IPv4 地址。助手只接受同一物理局域网的私网地址。传输前用 [Find-NetRoute](https://learn.microsoft.com/powershell/module/nettcpip/find-netroute) 检查直连路由和物理网卡，活动期间定期复查。路由异常就等候重试。系统防火墙仍需限制 SMB 的出站网卡，防止传输中网络切换。
 5. 在 Windows 安装带 `py` 启动器和 Tk 的 Python 3.11 以上。把整个 `apps/pubg-clips` 目录放在本机可写目录，保留 `windows` 与 `clips` 的相对位置。双击 `windows\setup.cmd`。它在本目录创建虚拟环境、安装 `windows\requirements.txt` 中的依赖并提示输入配置。只填写共享名。OBS 密码由 Windows DPAPI 保护，配置与队列放在 `%LOCALAPPDATA%\AmadeusClips`。不要分享这个目录。
 6. 双击 `windows\check.cmd`。程序用 [GetReplayBufferStatus](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md#getreplaybufferstatus) 读取缓冲区状态，检查本机路由、SMB 端口与两个目录的可读性。检查不触发保存，不修改任何共享、路由或防火墙。
-7. 双击 `windows\start.cmd`，确认系统托盘中有助手图标。需要登录自启时，可以将该文件的快捷方式放进 `shell:startup`。助手不会自动注册自启。要停用时，从托盘退出并移走你创建的快捷方式。
+7. 新安装运行完 `windows\setup.cmd` 会启用登录自启并启动助手。升级已有安装时，从原托盘退出，备份旧程序，把新包解压到原安装目录，保留 `.venv`。双击 `windows\startup.cmd`，沿用原设置、凭据及队列。若曾手动添加旧版启动快捷方式，先将旧快捷方式移出启动目录。
+
+## 登录启动与异常恢复
+
+当前用户的启动目录只有一个由助手管理的 `AmadeusClips.lnk`。登录桌面后，守护进程启动托盘，托盘负责 F10 和上传，OBS 及回放缓冲区仍需开启。重复启动会退出多余实例。没有新增系统服务、端口或计划任务。
+
+进程崩溃，或热键、扫盘、上传线程意外结束时，守护进程等待 5 秒再试，连续失败逐次加倍，最长 5 分钟。稳定运行 5 分钟后重置等待时间。退出码和重试间隔保存在 `%LOCALAPPDATA%\AmadeusClips\restart.log`。卡死但未退出或守护进程本身退出时，不能靠此机制恢复。
+
+选“退出并保留队列”会同时停止守护，手动运行 `windows\start.cmd` 或下次登录时恢复。在安装目录执行 `windows\startup.cmd off` 取消后续登录自启，已有进程仍需从托盘退出。回退前先停用自启、退出，再恢复旧程序。
 
 ## M204 在 Windows 网络里消失时
 

@@ -5,9 +5,9 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 FILES = (
-    "clips/__init__.py", "clips/capture.py", "clips/capture_obs.py", "clips/capture_queue.py",
+    "clips/__init__.py", "clips/capture.py", "clips/capture_obs.py", "clips/capture_queue.py", "clips/startup.py",
     "clips/ingest_wire.py", "windows/setup.cmd", "windows/check.cmd", "windows/start.cmd",
-    "windows/requirements.txt", "windows/README.txt", "docs/ingest.md",
+    "windows/startup.cmd", "windows/requirements.txt", "windows/README.txt", "docs/ingest.md",
 )
 
 

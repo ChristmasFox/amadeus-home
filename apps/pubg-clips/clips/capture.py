@@ -17,7 +17,7 @@ import threading
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
-from . import capture_obs, ingest_wire
+from . import capture_obs, ingest_wire, startup
 from .capture_queue import Queue, Sender
 
 LABELS = {
@@ -30,6 +30,7 @@ LABELS = {
     "review": ("#c32f3b", "未确认 OBS 原片，可能漏录。请核对回放目录"),
     "offline": ("#c32f3b", "无法传输，请检查局域网和共享。将自动重试"),
     "rejected": ("#c32f3b", "尚未验收，请检查原片和 M204。将自动重试"),
+    "key_busy": ("#c32f3b", "F10 被占用，仍在补传，稍后自动重试热键"),
     "broken": ("#c32f3b", "队列或回放目录异常，请勿关机"),
 }
 
@@ -74,7 +75,7 @@ def setup(state: Path) -> None:
     folder = filedialog.askdirectory(title="选择 OBS 的本机专用回放目录", mustexist=True)
     root.destroy()
     if not folder:
-        return
+        raise SystemExit(1)
     config = {
         "folder": folder,
         "host": input("M204 家庭网卡的 IPv4 地址 > ").strip(),
@@ -91,7 +92,7 @@ def setup(state: Path) -> None:
     config["obs"] = base64.b64encode(secret).decode()
     state.mkdir(exist_ok=True, parents=True)
     ingest_wire.publish(state / "settings.json", config)
-    print("已保存。核对 OBS 音轨顺序后运行 windows\\start.cmd。")
+    print("已保存。请核对 OBS 音轨顺序。")
 
 
 def diagnose(config: dict, password: str) -> bool:
@@ -137,7 +138,7 @@ def tray(state: Path, config: dict, password: str) -> None:
 
     mutex = win32event.CreateMutex(None, False, r"Local\AmadeusClipsTray")
     if win32api.GetLastError() == 183:
-        raise ValueError("助手已运行")
+        raise SystemExit(startup.STOP)
     folder = Path(config["folder"])
     if not folder.is_absolute() or folder.drive.startswith("\\"):
         raise ValueError("回放目录不可用")
@@ -153,11 +154,12 @@ def tray(state: Path, config: dict, password: str) -> None:
     last = ""
     transfer = "upload"
     fatal = False
+    key_busy = False
 
     def refresh() -> None:
         nonlocal last
         with display_lock:
-            status = "broken" if fatal else queue.status()
+            status = "broken" if fatal else "key_busy" if key_busy else queue.status()
             if status == "upload":
                 status = transfer
             if status == last:
@@ -166,7 +168,7 @@ def tray(state: Path, config: dict, password: str) -> None:
             image = Image.new("RGBA", (64, 64))
             ImageDraw.Draw(image).ellipse((3, 3, 61, 61), fill=color, outline="white", width=3)
             icon.icon, icon.title = image, label
-            if status in {"review", "offline", "rejected", "broken", "safe"}:
+            if status in {"review", "offline", "rejected", "broken", "safe", "key_busy"}:
                 icon.notify(label, "Amadeus")
             last = status
 
@@ -179,13 +181,14 @@ def tray(state: Path, config: dict, password: str) -> None:
         refresh()
 
     def hotkeys() -> None:
-        nonlocal fatal
+        nonlocal fatal, key_busy
         user = ctypes.windll.user32
-        if not user.RegisterHotKey(None, 1, 0x4000, 0x79):
-            fatal = True
+        while not user.RegisterHotKey(None, 1, 0x4000, 0x79):
+            key_busy = True
             refresh()
-            user.MessageBoxW(None, "F10 已占用。取消冲突快捷键后重启。", "Amadeus", 16)
-            return
+            if finished.wait(5):
+                return
+        key_busy = False
         msg = wintypes.MSG()
         try:
             while user.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -243,19 +246,36 @@ def tray(state: Path, config: dict, password: str) -> None:
                 wake.set()
             return
 
+    def quit_tray() -> None:
+        finished.set()
+        icon.stop()
+
+    def worker(target) -> None:
+        try:
+            target()
+        finally:
+            if not finished.is_set():
+                icon.stop()
+
     def start(icon: pystray.Icon) -> None:
-        icon.visible = True
-        for target in (hotkeys, monitor, upload):
-            threading.Thread(target=target, daemon=True).start()
+        try:
+            icon.visible = True
+            for target in (hotkeys, monitor, upload):
+                threading.Thread(target=worker, args=(target,), daemon=True).start()
+        except Exception:
+            icon.stop()
+            raise
 
     icon = pystray.Icon("Amadeus", Image.new("RGB", (32, 32), "orange"), "正在检查回放",
                         pystray.Menu(pystray.MenuItem("打开回放目录", lambda: os.startfile(folder)),
                                      pystray.MenuItem("核对未确认按键", resolve),
                                      pystray.MenuItem("立即重试", wake.set),
-                                     pystray.MenuItem("退出并保留队列", lambda: icon.stop())))
+                                     pystray.MenuItem("退出并保留队列", quit_tray)))
     icon.run(setup=start)
+    intentional = finished.is_set()
     finished.set()
     mutex.Close()
+    raise SystemExit(startup.STOP if intentional else 1)
 
 
 def main() -> None:
@@ -263,12 +283,21 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="只读检查 OBS、直连网卡和两个共享")
     mode.add_argument("--setup", action="store_true", help="配置回放目录及共享")
+    mode.add_argument("--tray", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--enable-startup", action="store_true", help="启用当前用户登录自启")
+    mode.add_argument("--disable-startup", action="store_true", help="取消当前用户登录自启")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("托盘仅在 Windows 上运行")
     state = Path(os.environ["LOCALAPPDATA"]) / "AmadeusClips"
+    if args.disable_startup:
+        startup.register(False)
+        return
     if args.setup:
         setup(state)
+        return
+    if not (args.tray or args.check or args.enable_startup):
+        startup.watch(state)
         return
     try:
         config = json.loads((state / "settings.json").read_text("utf-8"))
@@ -278,9 +307,13 @@ def main() -> None:
         password = win32crypt.CryptUnprotectData(base64.b64decode(config["obs"]), None, None, None, 0)[1].decode()
         if args.check:
             raise SystemExit(0 if diagnose(config, password) else 1)
+        if args.enable_startup:
+            startup.register(True)
+            return
         tray(state, config, password)
     except (OSError, ValueError, KeyError, ImportError, sqlite3.Error):
-        ctypes.windll.user32.MessageBoxW(None, "启动失败。检查依赖、回放目录及配置，确认未重复运行。", "Amadeus", 16)
+        if not args.tray:
+            print("启动失败。检查依赖、回放目录及配置。")
         raise
 
 

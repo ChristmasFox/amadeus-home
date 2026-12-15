@@ -20,12 +20,12 @@ class WindowsPackage(unittest.TestCase):
                 package(first)
             with ZipFile(first) as archive:
                 self.assertIsNone(archive.testzip())
-                self.assertEqual(len(archive.namelist()), 11)
+                self.assertEqual(len(archive.namelist()), 13)
                 self.assertEqual({n for n in archive.namelist() if n.endswith(".py")}, {
                     "clips/__init__.py", "clips/capture.py", "clips/capture_obs.py",
-                    "clips/capture_queue.py", "clips/ingest_wire.py",
+                    "clips/capture_queue.py", "clips/startup.py", "clips/ingest_wire.py",
                 })
-                for action in ("setup", "check", "start"):
+                for action in ("setup", "check", "start", "startup"):
                     raw = archive.read(f"windows/{action}.cmd")
                     self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
                 archive.extractall(root)

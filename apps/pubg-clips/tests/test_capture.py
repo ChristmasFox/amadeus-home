@@ -109,6 +109,20 @@ class CaptureTests(unittest.TestCase):
         self.queue.scan()
         self.assertEqual([r["status"] for r in self.queue.outstanding()], ["review", "upload", "upload"])
 
+    def test_restart_preserves_pending_and_adds_three_missed_replays_once(self):
+        key = self.queue.press()
+        self.assertTrue(self.queue.save(key, lambda: capture_obs.save_replay(FakeObs(self.path), "")))
+        self.queue.close()
+        for i in range(3):
+            (self.folder / f"missed-{i}.mkv").write_bytes(b"replay")
+        self.start()
+        for _ in range(3):
+            self.queue.scan()
+        first, *recovered = self.queue.outstanding()
+        self.assertEqual(first["key"], key)
+        self.assertEqual(len(recovered), 3)
+        self.assertTrue(all(row["status"] == "upload" and row["requested"] is None for row in recovered))
+
     def test_restart_never_assumes_orphan_intent_succeeded(self):
         key = self.queue.press()
         self.queue.close()
