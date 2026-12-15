@@ -1,4 +1,6 @@
-FROM ghcr.io/openclaw/openclaw:2026.9.4@sha256:cc596b846506a5f4cfcee111394a2725f375f01cca2ebb492a161fd1b747f101
+FROM ghcr.io/openclaw/openclaw:2026.9.4@sha256:cc596b846506a5f4cfcee111394a2725f375f01cca2ebb492a161fd1b747f101 AS openclaw-base
+
+FROM openclaw-base
 
 WORKDIR /app
 
@@ -137,6 +139,23 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-pil fonts-noto-color-emoji fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 COPY integrations/openclaw/animation.py /opt/amadeus/animation.py
+
+# Keep Chromium and its child processes on Debian's libc, isolated from the
+# gateway's Longbridge loader. Render only the bundled composition offline.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium-headless-shell \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=openclaw-base /usr/local/bin/node /opt/amadeus/hyperframes/bin/node
+COPY infra/docker/casaos/openclaw/hyperframes/package*.json /opt/amadeus/hyperframes/
+RUN cd /opt/amadeus/hyperframes \
+    && ln -s /usr/libexec/amadeus/ffmpeg.real bin/ffmpeg \
+    && ln -s /usr/libexec/amadeus/ffprobe.real bin/ffprobe \
+    && PATH="$PWD/bin:$PATH" npm ci --ignore-scripts --omit=dev --no-fund --no-audit
+COPY integrations/openclaw/hyperframes/ /opt/amadeus/hyperframes/
+USER node
+RUN --network=none /opt/amadeus/hyperframes/bin/node /opt/amadeus/hyperframes/render.test.mjs
+USER root
+
 COPY integrations/openclaw/video.mjs /opt/amadeus/video.mjs
 COPY integrations/openclaw/delivery-boundary /opt/amadeus/delivery-boundary
 RUN node /opt/amadeus/delivery-boundary/restart-core.mjs && node --check /app/dist/lifecycle-Cs7SsTjA.mjs

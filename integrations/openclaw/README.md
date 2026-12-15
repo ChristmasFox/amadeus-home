@@ -98,7 +98,7 @@ High-risk operations keep their owner/confirmation checks. The current WhatsApp 
 
 The candidate default image model is the stable `openai/amadeus-image` logical
 capability over the existing 9Router OpenAI-compatible provider and SecretRef.
-One native `image_generate` call reaches 9Router's `cx/gpt-image-2.5` primary.
+9Router selects the current backend for that logical model.
 After an eligible prompt-only primary transport failure, the source-managed
 OpenClaw OpenAI provider calls the loopback-protected local Wild Krea2 bridge.
 The image Skill is provider-neutral; reference-image editing remains fail-closed
@@ -116,6 +116,14 @@ accompanying visible text remains available when synthesis fails. The
 1200-character cap and bounded deadline remain.
 The inbound WhatsApp voice lease is a transport fact, never inferred from
 model text. Source is not live until a separately authorized apply.
+
+Kurisu uses `amadeus_animation` for WhatsApp animation requests (3–10 seconds,
+default 5). Simple emoji scenes render locally. For an illustrated story, the
+tool requests one four-panel sheet through `agents.defaults.mediaModels.image`.
+HyperFrames animates the panels with a fixed local timeline and two subtitles.
+The reply includes the silent H.264 clip, with no separate storyboard message.
+The image build renders a synthetic sheet with networking disabled and checks
+frame count, panel order and duration before the candidate can go live.
 
 `workspace-seed/*.seed.md` files are Git-managed initial seeds only. Runtime
 state under `/DATA/AppData/openclaw/workspace` is authoritative: prepare/apply
