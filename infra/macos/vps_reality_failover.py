@@ -61,7 +61,11 @@ class Connection(http.client.HTTPConnection):
 
 class Controller:
     def __init__(self, config, primary):
-        self.nodes = (primary, primary + '-B1', primary + '-B2', primary.removesuffix('-Reality') + '-TLS')
+        self.layouts = (
+            (primary, primary + '-Backup'),
+            (primary, primary + '-B1', primary + '-B2', primary.removesuffix('-Reality') + '-TLS'),
+        )
+        self.nodes = None
         ruby = 'v=YAML.load_file(ARGV[0]); print JSON.generate(v.fetch("secret"))'
         self.secret = json.loads(subprocess.check_output(
             ['/usr/bin/ruby', '-ryaml', '-rjson', '-e', ruby, str(config)],
@@ -92,7 +96,10 @@ class Controller:
 
     def selected(self):
         data = self.request(GROUP)
-        if data.get('type') != 'Selector' or tuple(data.get('all', ())) != self.nodes:
+        members = tuple(data.get('all', ()))
+        if self.nodes is None and members in self.layouts:
+            self.nodes = members
+        if data.get('type') != 'Selector' or members != self.nodes:
             raise ValueError('unexpected managed group')
         return self.nodes.index(data['now'])
 
@@ -133,7 +140,7 @@ def decide(state, api, primary, now):
         return current, '', None
 
     skipped = []
-    for candidate in range(len(LABELS)):
+    for candidate in range(len(api.nodes)):
         if candidate == current:
             if active_ok:
                 break

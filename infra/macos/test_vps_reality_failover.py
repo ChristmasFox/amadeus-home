@@ -11,6 +11,7 @@ import vps_reality_failover as fo
 
 class Controller:
     def __init__(self, selected=0, good=(1, 2, 3), reject=()):
+        self.nodes = ('p', 'a', 'b', 't')
         self.slot, self.good, self.reject = selected, set(good), reject
         self.writes, self.health = [], []
 
@@ -30,6 +31,29 @@ class Controller:
 
 
 class PolicyTest(unittest.TestCase):
+    def test_compact_group_keeps_only_previous_primary_as_backup(self):
+        with patch.object(fo.subprocess, 'check_output', return_value=b'"secret"'):
+            api = fo.Controller(Path('unused'), 'p-Reality')
+        group = {'type': 'Selector', 'all': ['p-Reality', 'p-Reality-Backup'], 'now': 'p-Reality'}
+        with patch.object(api, 'request', return_value=group):
+            self.assertEqual(api.selected(), 0)
+            self.assertEqual(api.nodes, tuple(group['all']))
+            group['all'] = ['p-Reality', 'p-Reality-B1', 'p-Reality-B2', 'p-TLS']
+            with self.assertRaises(ValueError):
+                api.selected()
+
+    def test_compact_group_does_not_probe_removed_nodes(self):
+        api = Controller(good=[2, 3])
+        api.nodes = ('p', 'p-Backup')
+        self.assertTrue(fo.decide({}, api, (False, 3), 300)[1])
+        self.assertEqual((api.health, api.writes), ([1], []))
+        api.good = {1}
+        self.assertEqual(fo.decide({}, api, (False, 3), 600)[0], 1)
+        api.good.add(0)
+        state = {}
+        for t, expected in [(900, 1), (1200, 1), (1500, 0)]:
+            self.assertEqual(fo.decide(state, api, (True, 0), t)[0], expected)
+
     def test_primary_failure_is_distinct_from_transient_attempts(self):
         api = Controller()
         for retries in [0, 2, 1]:
