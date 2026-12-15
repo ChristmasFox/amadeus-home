@@ -84,11 +84,35 @@ def timing(key: str, item: dict, done: dict) -> dict:
     return {"timing_trusted": trusted, "clock_offset_ms": offset, "clock_uncertainty_ms": uncertainty}
 
 
+def _windows_regular(fd: int, limit: int) -> bool:
+    """Some SMB servers reject Python fstat but support the legacy handle query."""
+    import msvcrt
+    import pywintypes
+    import win32file
+
+    handle = msvcrt.get_osfhandle(fd)
+    try:
+        if win32file.GetFileType(handle) != 1:  # FILE_TYPE_DISK
+            return False
+        attrs, _, _, _, _, high, low, links, *_ = win32file.GetFileInformationByHandle(handle)
+    except pywintypes.error as exc:
+        raise OSError("SMB metadata unavailable") from exc
+    return (not attrs & (stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            and links == 1 and high == 0 and 0 <= low <= limit)
+
+
 def read_regular(path: Path, limit: int) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as file:
-        info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+        try:
+            info = os.fstat(file.fileno())
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 50:  # ERROR_NOT_SUPPORTED
+                raise
+            valid = _windows_regular(file.fileno(), limit)
+        else:
+            valid = stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit
+        if not valid:
             raise ValueError("bad_file")
         raw = file.read(limit + 1)
         if len(raw) > limit:

@@ -408,3 +408,23 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(self.receive(), [])
         self.assertEqual(self.send(), "accepted")
         self.assertEqual(len(ingest.catalog(self.state, self.library)), 1)
+
+
+class WindowsReplyTests(unittest.TestCase):
+    def test_smb_fstat_unsupported_checks_same_handle(self):
+        unsupported = OSError("unsupported")
+        unsupported.winerror = 50
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "progress.json"
+            path.write_bytes(b"{}")
+            with patch.object(wire.os, "fstat", side_effect=unsupported), patch.object(
+                wire, "_windows_regular", return_value=True
+            ) as check:
+                self.assertEqual(wire.read_json(path), {})
+                check.assert_called_once()
+                check.return_value = False
+                with self.assertRaisesRegex(ValueError, "bad_file"):
+                    wire.read_json(path)
+            with patch.object(wire.os, "fstat", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    wire.read_json(path)
