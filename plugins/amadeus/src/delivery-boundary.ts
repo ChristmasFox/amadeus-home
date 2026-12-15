@@ -39,6 +39,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   sendText(text: string): Promise<DeliveryReceipt>;
   sendVoice(audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
+  sendVideo?(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   /** Reacts on the inbound message (replaces the ack 👀). */
   sendReaction?(emoji: string): Promise<unknown>;
@@ -386,14 +387,14 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       };
       const settleTyped = async (envelope: DeliveryEnvelope): Promise<void> => {
         const config = configFor(api);
-        const sendAttachment = createWhatsAppAttachmentSender((part) => resolveRegisteredImageAsset(config, part), port);
+        const sendAttachment = createWhatsAppAttachmentSender((part) => resolveRegisteredImageAsset(config, part), port, envelope.runId);
         const result = await settleDelivery(envelope, {
           sendText: async (part) => { const receipt = await port.sendText(part.text); visible = true; return receipt; },
           synthesize: (input) => speech({ ...input, speakerVoice: speakerVoiceForSessionKey(envelope.sessionKey) }),
           sendVoice: async (_part, audio) => { const receipt = await port.sendVoice(audio); visible = true; return receipt; },
           sendAttachment: async (part: AttachmentPart) => {
             const receipt = await sendAttachment(part); visible = true;
-            if (receipt.messageId) {
+            if (receipt.messageId && receipt.providerPrimitive !== 'video') {
               try { await bindImageDelivery(config, part.assetId, receipt.messageId, { channel: 'whatsapp', conversationId: port.conversationId, runId: envelope.runId }); }
               catch { api.logger.warn('amadeus asset delivery correlation failed'); }
             }

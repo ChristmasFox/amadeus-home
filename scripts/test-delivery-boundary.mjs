@@ -723,6 +723,10 @@ for(const mimeType of ['image/png','image/jpeg']){
  assert.equal(actual.document,bytes);assert.equal('image' in actual,false);assert.equal(actual.mimetype,mimeType);
 }
 await port.sendImage({bytes:Buffer.from('image'),mimeType:'image/png'},'same-bubble caption');assert.ok(provider.at(-1).image);assert.equal(provider.at(-1).caption,'same-bubble caption');assert.equal(provider.filter(item=>item.text).length,0,'no independent caption text send occurs');
+const video = Buffer.from('local animation');
+const videoReceipt = await port.sendVideo({ bytes: video, mimeType: 'video/mp4' });
+assert.equal(videoReceipt.messageId, 'a');
+assert.deepEqual({ ...provider.at(-1) }, { video, mimetype: 'video/mp4', gifPlayback: true });
 await port.sendText('typed text');assert.deepEqual(provider.at(-1),{text:'typed text'});
 await assert.rejects(port.sendText('[[control]]\nNO_REPLY'),/protocol_text_rejected/u);
 await port.sendVoice({audio:Buffer.from('audio'),mimeType:'audio/mpeg'});assert.equal(provider.at(-1).ptt,true);

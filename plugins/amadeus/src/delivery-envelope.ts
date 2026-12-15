@@ -206,6 +206,8 @@ export function validateDeliveryEnvelope(value: unknown): value is DeliveryEnvel
       if ((candidate.clipId !== undefined && (candidate.clipId !== 'tuturu-v1' || candidate.speechText !== 'トゥットゥルー。')) || !nonEmpty(candidate.speechText) || !EMOTIONS.has(candidate.emotion as DeliveryEmotion) || !isJapaneseSpeech(candidate.speechText) || containsControlToken(candidate.speechText)) return false;
     } else if (candidate.kind === 'attachment') {
       if (!validAttachment(part)) return false;
+      if (part.mimeType === 'video/mp4' && (envelope.channel !== 'whatsapp' || envelope.source !== 'tool_result'
+        || part.disposition !== 'inline' || (envelope.origin !== 'external_user' && envelope.origin !== 'inbound_voice'))) return false;
     } else return false;
   }
   const voices = envelope.parts.filter((part: Record<string, unknown>) => part.kind === 'voice');

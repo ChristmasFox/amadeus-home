@@ -2,12 +2,13 @@ import type { AttachmentPart, DeliveryEnvelope, DeliveryEmotion, DeliveryPart, V
 import type { SpeakerVoiceId } from './speech-profile.js';
 
 export type DeliveryReceipt = Readonly<{ messageId?: string }>;
+export type AttachmentPrimitive = 'image' | 'document' | 'video';
 export type DeliveryTelemetry = Readonly<{
   run_id: string; delivery_id: string; channel: string;
   part_kinds: readonly DeliveryPart['kind'][]; attachment_count: number;
   attachment_dispositions: readonly AttachmentPart['disposition'][];
   asset_ids: readonly string[]; asset_byte_sizes: readonly number[]; asset_sha256_present: readonly boolean[];
-  provider_primitives: readonly ('text' | 'voice' | 'image' | 'document')[];
+  provider_primitives: readonly ('text' | 'voice' | AttachmentPrimitive)[];
   final_status: 'silent' | 'sent' | 'duplicate' | 'text_fallback' | 'failed';
   failure_stage?: 'text' | 'tts' | 'voice' | 'attachment'; fallback_reason?: string;
 }>;
@@ -16,7 +17,7 @@ export type DeliverySettlementAdapters = Readonly<{
   sendText(part: { kind: 'text'; text: string }): Promise<DeliveryReceipt>;
   synthesize(input: { text: string; emotion: DeliveryEmotion; clipId?: VoicePart['clipId']; deadlineAt: number; speakerVoice?: SpeakerVoiceId }): Promise<{ audio: Buffer; mimeType: string; waveform?: Uint8Array }>;
   sendVoice(part: VoicePart, audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
-  sendAttachment(part: AttachmentPart): Promise<DeliveryReceipt & { providerPrimitive: 'image' | 'document' }>;
+  sendAttachment(part: AttachmentPart): Promise<DeliveryReceipt & { providerPrimitive: AttachmentPrimitive }>;
   now?: () => number; deadlineMs?: number; record?: (telemetry: DeliveryTelemetry) => void;
 }>;
 export function createDeliverySettlementContext(): DeliverySettlementContext { return { settled: new Map(), inFlight: new Map() }; }
@@ -47,7 +48,7 @@ export async function settleDelivery(envelope: DeliveryEnvelope, adapters: Deliv
 }
 async function settleOnce(envelope: DeliveryEnvelope, adapters: DeliverySettlementAdapters): Promise<DeliveryTelemetry> {
   if (envelope.silent) return telemetry(envelope, 'silent');
-  const primitives: Array<'text' | 'voice' | 'image' | 'document'> = [];
+  const primitives: Array<'text' | 'voice' | AttachmentPrimitive> = [];
   const now = adapters.now ?? Date.now;
   let ttsFailed = false;
   for (const part of envelope.parts) {
