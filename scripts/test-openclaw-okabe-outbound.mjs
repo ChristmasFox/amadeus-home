@@ -20,14 +20,15 @@ const peers = {
   okabe: { e164: '+15550100001', lid: 'okabe@lid' },
   mayuri: { e164: '+15550100003', lid: 'mayuri@lid' },
 };
-const make = (params, sender, peerMap = peers, chainMap = new Map()) => vm.runInNewContext(
-  `(params, resolveWhatsAppAccount, readWebSelfId, resolveComparableIdentity, globalThis) => { ${[listDecl, maxDecl, mapDecl, matchDecl, decl].map(d => text.slice(d.start, d.end)).join(';\n')}; return resolveCompanionMentions; }`,
+const saulDecls = fn.body.body.filter(n => n.type === 'VariableDeclaration' && ['saul', 'senderJid', 'fromSaul', 'wokeSaul'].includes(n.declarations[0]?.id?.name));
+const make = (params, sender, peerMap = peers, chainMap = new Map(), boundary = {}) => vm.runInNewContext(
+  `(params, resolveWhatsAppAccount, readWebSelfId, resolveComparableIdentity, globalThis, boundary) => { ${[...saulDecls, listDecl, maxDecl, mapDecl, matchDecl, decl].map(d => text.slice(d.start, d.end)).join(';\n')}; return resolveCompanionMentions; }`,
 )(
   params,
   ({ accountId }) => ({ authDir: accountId }),
   (authDir) => peerMap[authDir] ?? {},
   () => sender,
-  { __amadeusCompanionChainV1: chainMap },
+  { __amadeusCompanionChainV1: chainMap }, boundary,
 );
 const accounts = { secondary: { enabled: true }, okabe: { enabled: true }, mayuri: { enabled: true } };
 const base = { route: { agentId: 'main', accountId: 'secondary' }, transport: { conversationKind: 'group', chatJid: 'lab@g.us', senderJid: 'sender' }, cfg: { channels: { whatsapp: { accounts } } } };

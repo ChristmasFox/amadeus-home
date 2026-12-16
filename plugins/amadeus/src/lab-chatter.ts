@@ -1,3 +1,4 @@
+import { resolveSaul, saulForGroup, saulHint, type SaulIdentity } from './saul.js';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -193,6 +194,7 @@ export function buildLabChatterPrompt(input: {
   clock: LocalClockParts;
   otherSpeakers: readonly LabPersona[];
   memberNames: readonly string[];
+  hasSaul?: boolean;
   recentStatuses?: readonly PostedStatusRecord[];
   withPhoto?: 'pov' | 'character';
 }): string {
@@ -211,6 +213,7 @@ export function buildLabChatterPrompt(input: {
     `现在是主群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。群里安静了一会儿，你决定像真实同伴一样自己冒个泡。`,
     `群里在线的实验室伙伴：${otherAis}。`,
     `本群成员（可直接用对应 @称呼 呼唤对方）：${members}。`,
+    ...(input.hasSaul ? [saulHint] : []),
     ...(statusHint ? [statusHint] : []),
     '',
     `本次场景灵感【${input.scene.title}】：${input.scene.direction}`,
@@ -267,6 +270,7 @@ export function resolveChatterMentions(input: {
   personas?: readonly LabPersona[];
   companionE164s: Readonly<Record<string, string | undefined>>;
   members: readonly GroupMemberMention[];
+  saul?: SaulIdentity;
 }): { message: string; wokeCompanion: boolean } {
   let out = input.text;
   let wokeCompanion = false;
@@ -285,7 +289,10 @@ export function resolveChatterMentions(input: {
       out = out.replace(marker, tagWord);
     }
   }
-  return { message: resolveGroupMemberMentions(out, input.members), wokeCompanion };
+  const message = resolveGroupMemberMentions(out, input.members);
+  if (!input.saul) return { message, wokeCompanion };
+  const external = resolveSaul(message, input.saul, true);
+  return { message: external.message, wokeCompanion: wokeCompanion || external.woke };
 }
 
 export interface LabChatterStateData {
@@ -347,6 +354,7 @@ export interface LabChatterDeps {
   enabledSpeakers: () => LabPersona[];
   companionE164s: () => Promise<Record<string, string | undefined>>;
   groupMembers: (groupId: string) => GroupMemberMention[];
+  saul?: (groupId: string) => SaulIdentity | undefined;
   groupMemberNames: (groupId: string) => string[];
   recentStatuses?: () => PostedStatusRecord[];
   complete: Completer;
@@ -455,6 +463,7 @@ export class LabChatterController {
       return { action: 'skipped', reason: 'no_enabled_speaker' };
     }
     const scene = pickLabScene(this.lastSceneId, this.random);
+    const saul = this.deps.saul?.(groupId);
     const memberNames = this.deps.groupMemberNames(groupId);
     const otherSpeakers = enabled.filter((item) => item.id !== speaker.id);
     const recentStatuses = this.deps.recentStatuses?.() ?? [];
@@ -470,6 +479,7 @@ export class LabChatterController {
       clock,
       otherSpeakers,
       memberNames,
+      hasSaul: Boolean(saul),
       recentStatuses,
       ...(photoPerspective ? { withPhoto: photoPerspective } : {}),
     });
@@ -516,6 +526,7 @@ export class LabChatterController {
       speakerAccountId: speaker.accountId,
       personas: enabled,
       companionE164s,
+      ...(saul ? { saul } : {}),
       members,
     });
     if (wokeCompanion) {
@@ -583,6 +594,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
       );
       return Object.fromEntries(entries);
     },
+    saul: groupId => saulForGroup(config.labChatterGroupTargetFile, groupId),
     groupMembers: (groupId) => {
       try { return groupMemberWhatsAppMentions(config, groupId); } catch { return []; }
     },

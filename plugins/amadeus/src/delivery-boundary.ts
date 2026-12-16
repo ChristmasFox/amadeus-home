@@ -1,3 +1,4 @@
+import { resolveSaul, saulForGroup } from './saul.js';
 import type { AnimationStatus } from './animation-status.js';
 import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -516,6 +517,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           provider.toLowerCase() === 'pubg' && visible.has(externalId.toLowerCase())
             ? [{ scopeId, account: externalId, addressAs }] : []);
       });
+    },
+    resolveSaul,
+    saulForGroup(groupId: string) {
+      return saulForGroup(configFor(api).labChatterGroupTargetFile, groupId);
     },
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
       try {
