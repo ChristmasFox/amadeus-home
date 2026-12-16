@@ -982,135 +982,28 @@
         "type": "prometheus",
         "uid": "ano-vm"
       },
-      "description": "北京时间，不含今天。日期与整机曲线对齐，仅列出采集以来的记录。上下行载荷为代理上传与下载之和，双向估算按两段转发计算，合计不超过整机计量。采样不足时仅计已观测的载荷，无记录的用量显示未知。",
+      "description": "最近 30 个已结束的北京时间自然日，随采集天数扩展。每条线代表一个账号。上下行载荷为代理上传与下载之和，双向估算按两段转发计算，合计不超过整机计量。采样不足时仅计已观测流量，无记录不补零。",
       "fieldConfig": {
         "defaults": {
           "unit": "decbytes",
           "noValue": "未知",
           "decimals": 2,
+          "min": 0,
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
           "custom": {
-            "filterable": true
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 7,
+            "spanNulls": false,
+            "insertNulls": 129600000
           }
         },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "日期"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "none"
-              },
-              {
-                "id": "custom.width",
-                "value": 125
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "账号"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "none"
-              },
-              {
-                "id": "custom.width",
-                "value": 170
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "双向估算"
-            },
-            "properties": [
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient",
-                  "valueDisplayMode": "text"
-                }
-              },
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "continuous-blues"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "上下行载荷"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 130
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "采样"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "none"
-              },
-              {
-                "id": "custom.width",
-                "value": 105
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "color": "green",
-                        "index": 0,
-                        "text": "正常"
-                      },
-                      "1": {
-                        "color": "orange",
-                        "index": 1,
-                        "text": "采样不足"
-                  },
-                  "2": {
-                    "color": "text",
-                    "index": 2,
-                    "text": "无记录"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "gridPos": {
         "h": 12,
@@ -1120,18 +1013,15 @@
       },
       "id": 10,
       "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "sortBy": [
-          {
-            "displayName": "日期",
-            "desc": true
-          },
-          {
-            "displayName": "双向估算",
-            "desc": true
-          }
-        ]
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
@@ -1139,37 +1029,15 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "max by (day, account) (last_over_time(vps_account_daily_history_estimated_bytes[30d])) and on (day) max by (day) (vps_daily_history_present)",
+          "expr": "label_replace(max by (day, account) (last_over_time(vps_account_daily_history_${accountUsage}_bytes[30d])) and on (day) max by (day) (vps_daily_history_present), \"day\", \"${1}T00:00:00+08:00\", \"day\", \"(.+)\")",
           "instant": true,
           "range": false,
           "refId": "A",
           "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "ano-vm"
-          },
-          "expr": "max by (day, account) (last_over_time(vps_account_daily_history_payload_bytes[30d])) and on (day) max by (day) (vps_daily_history_present)",
-          "instant": true,
-          "range": false,
-          "refId": "B",
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "ano-vm"
-          },
-          "expr": "((max by (day, account) (last_over_time(vps_account_daily_history_partial[30d])) + 1 unless on (day, account) max by (day, account) (last_over_time(vps_account_daily_history_payload_bytes[30d]))) or max by (day, account) (last_over_time(vps_account_daily_history_partial[30d]))) and on (day) max by (day) (vps_daily_history_present)",
-          "instant": true,
-          "range": false,
-          "refId": "C",
-          "format": "table"
         }
       ],
-      "title": "每日各账号 · 最近 30 个自然日",
-      "type": "table",
+      "title": "每日各账号 · ${accountUsage:text}",
+      "type": "timeseries",
       "transformations": [
         {
           "id": "filterFieldsByName",
@@ -1178,37 +1046,46 @@
               "names": [
                 "day",
                 "account",
-                "Value #A",
-                "Value #B",
-                "Value #C"
+                "Value"
               ]
             }
           }
         },
         {
-          "id": "merge",
-          "options": {}
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
         },
         {
-          "id": "organize",
+          "id": "groupingToMatrix",
           "options": {
-            "indexByName": {
-              "day": 0,
-              "account": 1,
-              "Value #A": 2,
-              "Value #B": 3,
-              "Value #C": 4
-            },
-            "renameByName": {
-              "day": "日期",
-              "account": "账号",
-              "Value #A": "双向估算",
-              "Value #B": "上下行载荷",
-              "Value #C": "采样"
-            }
+            "columnField": "account",
+            "rowField": "day",
+            "valueField": "Value",
+            "emptyValue": "null"
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "day\\account",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DDTHH:mm:ssZ"
+              }
+            ]
           }
         }
-      ]
+      ],
+      "timeFrom": "${accountDays}d",
+      "hideTimeOverride": true
     },
     {
       "datasource": {
@@ -1376,7 +1253,50 @@
     "熔断"
   ],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "name": "accountUsage",
+        "label": "每日账号口径",
+        "type": "custom",
+        "query": "双向估算 : estimated, 上下行载荷 : payload",
+        "current": {
+          "text": "双向估算",
+          "value": "estimated"
+        },
+        "options": [
+          {
+            "text": "双向估算",
+            "value": "estimated",
+            "selected": true
+          },
+          {
+            "text": "上下行载荷",
+            "value": "payload",
+            "selected": false
+          }
+        ],
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "name": "accountDays",
+        "type": "query",
+        "hide": 2,
+        "refresh": 2,
+        "skipUrlSync": true,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "ano-vm"
+        },
+        "query": "query_result((count(count by (day) (last_over_time(vps_account_daily_history_partial[30d])) and on (day) max by (day) (vps_daily_history_present)) + 1) or vector(31))",
+        "regex": "/} (\\d+)/",
+        "current": {
+          "text": "31",
+          "value": "31"
+        },
+        "options": []
+      }
+    ]
   },
   "time": {
     "from": "now/d",
@@ -1386,5 +1306,5 @@
   "timezone": "Asia/Shanghai",
   "title": "02 VPS 流量与熔断（每日与总量）",
   "uid": "vps-traffic-fuse",
-  "version": 4
+  "version": 5
 }
