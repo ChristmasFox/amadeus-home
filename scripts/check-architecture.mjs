@@ -229,7 +229,20 @@ export function checkArchitecture(root = REPO_ROOT) {
       'ctx.amadeusSenderIsOwner !== true || !current(turn, ctx)',
       'if (!prepared || turn.state !== bound || !current(turn, ctx)) return close(turn)',
     ].every((guard) => content.includes(guard));
-    if ((/before_prompt_build/iu.test(content) || systemContext) && !scopedPromptEnrichment.has(path) && !timingOnly && !ownerAssociation) {
+    const selfContext = path === join(root, 'plugins/amadeus/src/self.ts') && !systemContext && [
+      'requiresToolAuthority: true',
+      "agentId !== 'main' || !sessionKey?.startsWith('agent:main:') || !toolAuthority || ctx.trigger !== 'user'",
+      "ctx.channel === 'whatsapp' && meta.amadeusSenderIsOwner === true",
+      "origin.kind === 'external_user' && !origin.sourceSessionKey && !origin.sourceTool",
+      'verified(sessionKey, ctx.accountId, ctx.senderId)',
+      'account !== ownerRouting(api).ownerWhatsappAccountId',
+      'isOwnerDirectSession(session, digits)',
+      'privateView ? personal : shared',
+      'if (privateView)',
+      'toolAuthority.allows(tool)',
+      "toolAuthority.allows('tool_search')",
+    ].every((guard) => content.includes(guard));
+    if ((/before_prompt_build/iu.test(content) || systemContext) && !scopedPromptEnrichment.has(path) && !timingOnly && !ownerAssociation && !selfContext) {
       errors.push(`amadeus source contains unscoped prompt enrichment: ${path.slice(root.length + 1)}`);
     }
   }
