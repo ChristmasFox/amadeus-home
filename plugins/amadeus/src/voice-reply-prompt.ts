@@ -96,7 +96,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       const account = group[1] === 'main' ? 'secondary' : group[1]!;
       return boundary.groupAis(peers, account, group[2]!).then(members => {
         const hints = members.filter(m => m.mention).map(m => m.id === 'saul'
-          ? (group[1] === 'main' ? saulHint + kurisuSaulHint : saulHint)
+          ? (group[1] === 'main' ? kurisuSaulHint : saulHint)
           : m.name + ' 是群里的 AI，可以适时用 @' + m.name + ' 邀请，不要反复互相点名。');
         const scope = account + ':' + group[2];
         if (lastPeerCounts.get(scope) !== hints.length) {

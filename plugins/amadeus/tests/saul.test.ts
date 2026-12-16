@@ -64,6 +64,12 @@ test('contextual invitations follow live native membership per group and account
     const context = await prompt('agent:' + agent + ':whatsapp:group:' + group);
     assert.match(context, /@Saul/u);
     assert.equal(context.includes('《绝命毒师》《风骚律师》'), agent === 'main');
+    if (agent === 'main') {
+      assert.match(context, /第一轮就主动带上 @Saul/u);
+      assert.match(context, /炸鸡叔去哪了.*帮我找老白/u);
+      assert.doesNotMatch(context, /可偶尔用 @Saul/u);
+      assert.match(context, /同一段讨论已经有人邀请过他/u);
+    } else assert.match(context, /可偶尔用 @Saul/u);
   }
   accounts.delete('secondary');
   assert.doesNotMatch(await prompt('agent:main:whatsapp:group:' + group), /@Saul/u);
