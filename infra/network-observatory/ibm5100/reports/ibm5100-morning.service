@@ -1,0 +1,12 @@
+[Unit]
+Description=IBM-5100 daily HomeLab owner event
+After=docker.service
+StartLimitIntervalSec=1800
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/amadeus-ibm5100/reports/morning.py --queue
+Restart=on-failure
+RestartSec=180
+TimeoutStartSec=120

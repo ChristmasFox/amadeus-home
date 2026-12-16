@@ -1,0 +1,513 @@
+{
+  "uid": "ibm-5100-history",
+  "title": "IBM-5100 · 长期趋势",
+  "schemaVersion": 39,
+  "timezone": "Asia/Shanghai",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "每个时点前 24 小时 · 采集时长",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 8
+      },
+      "description": "按 2 秒采样估算。下方均为滚动 24 小时，按小时取点，涵盖所有游戏。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "可达",
+          "expr": "sum_over_time(ibm5100_reachable{job=\"ibm5100\",instance=\"IBM-5100\"}[24h]) * 2",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "游戏前台",
+          "expr": "count_over_time(ibm5100_game_id{job=\"ibm5100\",instance=\"IBM-5100\"}[24h]) * 2",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "有效帧率",
+          "expr": "count_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[24h]) * 2",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "noValue": "无样本",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "帧率 · 24h 中位数",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "FPS",
+          "expr": "median_over_time(ibm5100_present_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "1% Low",
+          "expr": "median_over_time(ibm5100_present_low_fps{job=\"ibm5100\",instance=\"IBM-5100\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:FPS",
+          "decimals": 1,
+          "noValue": "无样本",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "最慢窗口 · 24h",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "P99 峰值",
+          "expr": "max_over_time(ibm5100_present_frame_p99_ms{job=\"ibm5100\",instance=\"IBM-5100\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "noValue": "无样本",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "温度 · 24h 峰值",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "CPU",
+          "expr": "max_over_time(ibm5100_thermal_cpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "GPU",
+          "expr": "max_over_time(ibm5100_gpu_temperature_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "热点",
+          "expr": "max_over_time(ibm5100_adlx_gpu_hotspot_celsius{job=\"ibm5100\",instance=\"IBM-5100\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "noValue": "无样本",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "显卡功耗 · 24h 峰值",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "板卡",
+          "expr": "max_over_time(ibm5100_adlx_gpu_board_watts{job=\"ibm5100\",instance=\"IBM-5100\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 1,
+          "noValue": "无样本",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "公网探测 · 非游戏服 · 24h 峰值",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "往返",
+          "expr": "max_over_time(ibm5100_probe_rtt_ms{job=\"ibm5100\",instance=\"IBM-5100\",target=\"internet\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "抖动",
+          "expr": "max_over_time(ibm5100_probe_jitter_ms{job=\"ibm5100\",instance=\"IBM-5100\",target=\"internet\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "noValue": "无样本",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "公网丢包 · 30 次探测 · 24h 峰值",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-ibm5100-vm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-ibm5100-vm"
+          },
+          "legendFormat": "丢包",
+          "expr": "max_over_time(ibm5100_probe_loss_percent{job=\"ibm5100\",instance=\"IBM-5100\",target=\"internet\"}[24h])",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "noValue": "无样本",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "links": [
+    {
+      "type": "link",
+      "title": "实时监控",
+      "url": "/d/ibm-5100-gaming",
+      "keepTime": false
+    },
+    {
+      "type": "link",
+      "title": "每日报告",
+      "url": "/d/ibm-5100-daily",
+      "keepTime": false
+    },
+    {
+      "type": "link",
+      "title": "游戏性能分析",
+      "url": "/d/ibm-5100-performance",
+      "keepTime": false
+    }
+  ],
+  "graphTooltip": 1,
+  "editable": false,
+  "refresh": ""
+}

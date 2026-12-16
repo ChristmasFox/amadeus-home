@@ -1,0 +1,10 @@
+[Unit]
+Description=IBM-5100 morning D-Mail
+
+[Timer]
+OnCalendar=*-*-* 09:30:00 Asia/Shanghai
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
