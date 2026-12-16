@@ -58,8 +58,8 @@ test('one animation per WhatsApp turn including parallel and sequential retries'
   assert.equal((await execute()).details.status, 'queued');
   assert.equal(count, 1);
   const envelope = await deliveryRuns.prepare(runId, JSON.stringify({version:2, silent:false, parts:[{kind:'text',text:'好啦！'}]}));
-  assert.deepEqual(envelope.parts.map(p => p.kind), ['text', 'attachment']);
-  const part = envelope.parts[1]!;
+  assert.deepEqual(envelope.parts.map(p => p.kind), ['attachment']);
+  const part = envelope.parts[0]!;
   assert.ok(part.kind === 'attachment');
   assert.deepEqual(takeAnimationAsset(runId, part).bytes, mp4);
 });
@@ -148,9 +148,10 @@ test('illustrated animation generates one configured sheet, then sends only the 
   const envelope = await deliveryRuns.prepare(runId, reply);
   assert.equal(generated, 1);
   assert.equal(rendered, 1);
-  assert.deepEqual(envelope.parts.map(part => part.kind), ['text', 'attachment']);
-  const video = envelope.parts[1]!;
+  assert.deepEqual(envelope.parts.map(part => part.kind), ['attachment']);
+  const video = envelope.parts[0]!;
   assert.ok(video.kind === 'attachment');
+  assert.equal(video.caption, '开饭！');
   assert.equal(video.mimeType, 'video/mp4');
   assert.deepEqual(takeAnimationAsset(runId, video).bytes, mp4);
 });
@@ -293,7 +294,40 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} queues nine pose
   after({ ...event, params: input, result }, { runId, sessionKey: group.sessionKey });
   const envelope = await deliveryRuns.prepare(runId, reply);
   assert.equal(calls, 1);
-  const video = envelope.parts[1]!;
+  const video = envelope.parts[0]!;
   assert.ok(video.kind === 'attachment');
+  assert.equal(video.caption, '开饭！');
   assert.deepEqual(takeAnimationAsset(runId, video).bytes, mp4);
+});
+
+test('a failed start notice does not block a fast video and a failed render uses the generated failure message', async () => {
+  for (const fail of [false, true]) {
+    const runId = 'notice-errors-' + fail;
+    deliveryRuns.start({ ...run, runId });
+    const stages: string[] = [];
+    let after!: (event: object, ctx: object) => void;
+    const api = {
+      on(name: string, hook: typeof after) { if (name === 'after_tool_call') after = hook; },
+      registerTool() {}, logger: { info() {}, warn() {} },
+    } as unknown as OpenClawPluginApi;
+    registerAnimation(api, async () => {
+      if (fail) throw Error('render');
+      return mp4;
+    }, async (_id, _session, kind) => {
+      await new Promise(resolve => setImmediate(resolve));
+      stages.push(kind);
+      if (kind === 'accepted') throw Error('notice timeout');
+      return '小猫没追上鱼，这段没画好。';
+    });
+    after({ toolName: 'amadeus_animation', params, result: { details: { status: 'queued' } } }, { runId });
+    const envelope = await deliveryRuns.prepare(runId, reply);
+    assert.deepEqual(stages, fail ? ['accepted', 'failed'] : ['accepted']);
+    const [part] = envelope.parts;
+    if (fail) assert.deepEqual(part, { kind: 'text', text: '小猫没追上鱼，这段没画好。' });
+    else {
+      assert.ok(part?.kind === 'attachment');
+      assert.equal(part.caption, '开饭！');
+      assert.deepEqual(takeAnimationAsset(runId, part).bytes, mp4);
+    }
+  }
 });

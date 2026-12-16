@@ -63,19 +63,21 @@ async function render(input: Animation, signal: AbortSignal, sheet?: Buffer): Pr
   }
 }
 
-export function registerAnimation(api: OpenClawPluginApi, renderClip = render): void {
+type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string) => Promise<string>;
+
+export function registerAnimation(api: OpenClawPluginApi, renderClip = render, notice?: AnimationNotice): void {
   api.registerTool(context => {
     const session = context.sessionKey;
     if (!session || !/^agent:(?:main|okabe|mayuri):whatsapp:(?:direct|group):/u.test(session)) return null;
     return {
       name, label: '短动画', parameters, catalogMode: 'direct-only',
-      description: '制作并随本条回复发送原创无声短动画或动图。Default to loop with exactly nine shots for frame-by-frame motion or animated stickers. No subtitles in loop. Use illustrated with four shots only for multi-scene storyboards. For simple emoji gags use subject + prop and choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Except for loop, start and end are required short Chinese subtitles. Default 5s. On queued, reply briefly without claiming delivery or retrying, never include media paths.',
+      description: '制作并随本条回复发送原创无声短动画或动图。Default to loop with exactly nine shots for frame-by-frame motion or animated stickers. No subtitles in loop. Use illustrated with four shots only for multi-scene storyboards. For simple emoji gags use subject + prop and choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Except for loop, start and end are required short Chinese subtitles. Default 5s. On queued, write only the finished video caption. The system handles start notices. Never retry, claim delivery or include media paths.',
       async execute(_id, raw) {
         if (!valid(raw as Animation)) {
           return textResult('invalid_animation_parameters', { status: 'invalid_animation_parameters' });
         }
         return textResult(
-          '动画分镜已受理，系统会把视频附在本次回复中。现在结束工具调用，直接返回一条简短的中文配文。不要再次提交、查询进度或声称已经发送。',
+          '开始通知由系统负责。现在结束工具调用，只返回一条符合人设的成片配文，将直接附在视频下方。不要描述进度或发语音。不要再次提交、查询进度或声称已经发送。',
           { status: 'queued' },
         );
       },
@@ -102,11 +104,20 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
       api.logger.warn('amadeus animation skipped: ' + (runId && deliveryRuns.has(runId) ? 'inactive or duplicate turn' : 'missing run'));
       return;
     }
+    const subject = input.shots?.[0] ?? [input.subject, input.prop, input.start, input.end].join(' ');
+    const notify = async (kind: 'accepted' | 'failed') => {
+      try { return await notice?.(runId, session, kind, subject); }
+      catch { api.logger.warn('amadeus animation notification failed stage=' + kind); return undefined; }
+    };
     const illustrated = input.template === 'illustrated' || input.template === 'loop';
     if (active >= 2 || (illustrated && illustrating)) {
-      deliveryRuns.failAnimation(runId);
       api.logger.warn('amadeus animation busy');
-      return;
+      const failure = notify('failed').then(message => {
+        deliveryRuns.failAnimation(runId, message);
+        return [];
+      });
+      deliveryRuns.addAssets(runId, failure);
+      return failure.then(() => undefined);
     }
     active++;
     if (illustrated) illustrating = true;
@@ -114,6 +125,9 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
     const signal = context.abortSignal ? AbortSignal.any([deadline, context.abortSignal]) : deadline;
     const current = () => !signal.aborted && deliveryRuns.runIdFor(session) === runId
       && deliveryRuns.has(runId) && !deliveryRuns.agentFailed(runId);
+    // Claim and capacity checks above reserve a single notice per turn.
+    // Generate it alongside the clip, but settle it before any final reply.
+    const accepted = notify('accepted');
     let stage = 'image';
     const renderJob = (async () => {
       try {
@@ -139,13 +153,16 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
     const abort = new Promise<never>((_, reject) => {
       signal.onabort = () => reject(signal.reason);
     });
-    const job = Promise.race([renderJob, abort]).catch((error: unknown) => {
-      deliveryRuns.failAnimation(runId);
+    const result = Promise.race([renderJob, abort]).catch((error: unknown) => {
       const reason = error instanceof Error && /^animation_reference_(missing|path|size)$/u.test(error.message)
         ? ' reason=' + error.message : '';
       api.logger.warn('amadeus animation failed stage=' + stage + ' expired=' + !current() + reason);
       return [];
     }).finally(() => { signal.onabort = null; });
+    const job = Promise.all([result, accepted]).then(async ([parts]) => {
+      if (!parts.length) deliveryRuns.failAnimation(runId, current() ? await notify('failed') : undefined);
+      return parts;
+    });
     deliveryRuns.addAssets(runId, job);
     return job.then(() => undefined);
   }, { matcher: [name], timeoutMs: 250_000 });

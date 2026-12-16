@@ -40,7 +40,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   sendText(text: string): Promise<DeliveryReceipt>;
   sendVoice(audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
-  sendVideo?(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
+  sendVideo?(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
   sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   /** Reacts on the inbound message (replaces the ack 👀). */
   sendReaction?(emoji: string): Promise<unknown>;
@@ -245,6 +245,21 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       const { envelope } = stripReactFromEnvelope(draft.envelope);
       if (envelope.silent || !envelope.parts.every(part => part.kind === 'text')) return;
       return envelope.parts.map(part => part.text).join('\n\n');
+    },
+    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string): Promise<string> {
+      const agentId = /^agent:(main|okabe|mayuri):whatsapp:(?:group|direct):/u.exec(sessionKey)?.[1];
+      const port = completionPorts.get(sessionKey);
+      const active = () => deliveryRuns.runIdFor(sessionKey) === runId && !deliveryRuns.agentFailed(runId)
+        && completionPorts.get(sessionKey) === port && port && port.expiresAt > Date.now();
+      if (!agentId || !port || !active()) return '';
+      const input: ImageGenerationLifecycleInput = {
+        taskId: 'animation-' + runId, requesterAgentId: agentId, channel: 'whatsapp', sessionKey,
+        accountId: port.accountId, conversationId: port.conversationId, requestContext: subject,
+      };
+      const message = await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation' });
+      if (!message || !active()) return '';
+      if (kind === 'accepted') await port.send(lifecycleEnvelope(input, kind, message));
+      return message;
     },
     async acceptImageGeneration(input: ImageGenerationLifecycleInput): Promise<void> {
       if (!validLifecycleInput(input)) return;

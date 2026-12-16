@@ -40,10 +40,10 @@ const entry = definePluginEntry({
   register(api) {
     const config = configFor(api);
     registerIdentityLifecycle(api);
-    registerVoiceReplyPrompt(api);
+    const animationNotice = registerVoiceReplyPrompt(api);
     registerImageGenerationToolPolicy(api);
     registerImageAssets(api);
-    registerAnimation(api);
+    registerAnimation(api, undefined, animationNotice);
     registerOwnerNotificationWorker(api, config);
     registerRealtimeFacts(api);
     registerSelf(api);

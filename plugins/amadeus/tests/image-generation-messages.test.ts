@@ -215,3 +215,20 @@ test('image-generation Skill prevents a second final-reply acknowledgement for a
   assert.ok(skill.includes('A lifecycle start/failure notification, quoted earlier status, or previous image prompt is not by itself a new image request.'));
   assert.ok(skill.includes('never include the `model` field'));
 });
+
+test('animation notices use the requesting agent and never fall back to canned image text', async () => {
+  for (const agentId of ['main', 'okabe', 'mayuri']) {
+    const f = await fixture(async () => ({ text: '我来让橘猫挥挥爪子！' }));
+    try {
+      const enrich = createImageGenerationMessageEnricher(f.api);
+      assert.equal(await enrich({ ...input, medium: 'animation', agentId }), '我来让橘猫挥挥爪子！');
+      assert.equal(f.calls[0].agentId, agentId);
+      assert.match(f.calls[0].message, /animation is starting/);
+      assert.ok(f.calls[0].extraSystemPrompt);
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  }
+  const f = await fixture(async () => { throw Error('unavailable'); });
+  try {
+    assert.equal(await createImageGenerationMessageEnricher(f.api)({ ...input, medium: 'animation' }), '');
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});

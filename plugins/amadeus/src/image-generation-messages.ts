@@ -6,6 +6,7 @@ export type ImageGenerationMessageKind = 'accepted' | 'failed';
 export type ImageGenerationFailureReason = 'safety_refusal' | 'provider_unavailable' | 'account_unavailable' | 'invalid_request' | 'unknown';
 export type ImageLifecycleMessageInput = Readonly<{
   kind: ImageGenerationMessageKind;
+  medium?: 'animation';
   taskId: string;
   agentId: string;
   sessionKey: string;
@@ -77,6 +78,7 @@ const FAILURE_FALLBACKS: Record<ImageRequestLanguage, Partial<Record<ImageGenera
 };
 
 function fallbackMessage(language: ImageRequestLanguage, input: ImageLifecycleMessageInput): string {
+  if (input.medium === 'animation') return '';
   if (input.kind === 'failed' && input.failureReason) {
     return FAILURE_FALLBACKS[language][input.failureReason] ?? FALLBACKS[language].failed;
   }
@@ -113,7 +115,11 @@ export function createImageGenerationMessageEnricher(
     try {
       const semanticResult = await withTimeout((async () => {
         const { persona } = await resolveKurisuPersona(api, input.agentId);
-        const intent = input.kind === 'accepted'
+        const intent = input.medium === 'animation'
+          ? (input.kind === 'accepted'
+            ? 'The requested animation is starting now. React in character to the specific motion or scene and naturally convey that you are animating it. Do not imply completion or delivery.'
+            : 'The animation could not be made. React in character to the requested motion and explain the failure briefly without inventing a cause or promising an automatic retry.')
+          : input.kind === 'accepted'
           ? 'The image-generation task has actually been accepted and detached. Respond naturally in character: briefly react/comment on what the user asked to draw or edit, and naturally convey that you are drawing it now; do not imply it is already complete.'
           : input.failureReason === 'safety_refusal'
             ? 'The image-generation task was refused by an image safety policy. Respond naturally in character: react to what the user asked for and naturally suggest toning down or rewording the sensitive part without sounding like a policy notice. Do not suggest bypassing or evading safeguards, and do not expose internal failure details.'
@@ -158,7 +164,7 @@ export function createImageGenerationMessageEnricher(
       fallbackReason = error && typeof error === 'object' && 'code' in error && error.code === 'timeout' ? 'timeout' : 'model_error';
       return fallbackMessage(input.requestLanguage ?? detectImageRequestLanguage(requestContext), input);
     } finally {
-      try { api.logger.info(`amadeus image lifecycle semantic ${JSON.stringify({
+      try { api.logger.info(`amadeus ${input.medium ?? 'image'} lifecycle semantic ${JSON.stringify({
         task_id: input.taskId,
         lifecycle_stage: input.kind,
         semantic_status: semanticStatus,

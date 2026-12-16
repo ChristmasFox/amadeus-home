@@ -46,10 +46,10 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} animation settle
     sessionKey: `agent:${agent}:whatsapp:group:animate`, accountId: agent === 'main' ? 'secondary' : agent, conversationId: 'animate', messageId: 'inbound', inboundVoice: false,
     start() {}, stop() {}, sendImage: unexpected, sendDocument: unexpected, sendVoice: unexpected,
     async sendText(text) { sent.push(text); return {}; },
-    async sendVideo(asset) {
+    async sendVideo(asset, caption) {
       assert.deepEqual(asset.bytes, bytes);
       assert.equal(asset.mimeType, 'video/mp4');
-      sent.push('video');
+      sent.push('video:' + caption);
       return { messageId: 'video-receipt' };
     },
   });
@@ -60,10 +60,10 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} animation settle
   const deliver = () => plan.delivery.deliver(payload, { kind: 'final' });
   await Promise.all([deliver(), deliver()]);
   await deliver();
-  assert.deepEqual(sent, ['动画做好啦。', 'video']);
+  assert.deepEqual(sent, ['video:动画做好啦。']);
   const telemetry = logs.filter(line => line.startsWith('amadeus delivery '));
   assert.equal(telemetry.length, 1);
-  assert.match(telemetry[0]!, /"provider_primitives":\["text","video"\]/);
+  assert.match(telemetry[0]!, /"provider_primitives":\["video"\]/);
   assert.match(telemetry[0]!, /"final_status":"sent"/);
 });
 
@@ -72,7 +72,7 @@ test('restart restores unsent animation bytes and rejects tampering before the f
   const runId = 'restart-clip';
   const part = registerAnimationAsset(runId, bytes);
   const envelope = createDeliveryEnvelope({ ...context, runId, deliveryId:runId, silent:false, source:'tool_result',
-    parts:[{kind:'text',text:'看！'}, part] });
+    parts:[{...part,caption:'看！'}] });
   const encoded = animationCheckpoint(envelope);
   takeAnimationAsset(runId, part);
   const sent: string[] = [];
@@ -82,10 +82,55 @@ test('restart restores unsent animation bytes and rejects tampering before the f
     sessionKey:context.sessionKey, accountId:'main', conversationId:'animate', messageId:'restart', inboundVoice:false,
     start(){}, stop(){}, sendImage:unexpected, sendDocument:unexpected, sendVoice:unexpected,
     async sendText(text) { sent.push(text); return {}; },
-    async sendVideo(asset) { assert.deepEqual(asset.bytes,bytes); sent.push('video'); return {}; },
+    async sendVideo(asset, caption) { assert.deepEqual(asset.bytes,bytes); sent.push('video:' + caption); return {}; },
   });
   await assert.rejects(plan.resumeWhatsAppDelivery(envelope, 'bad'));
   assert.deepEqual(sent, []);
   await plan.resumeWhatsAppDelivery(envelope, encoded);
-  assert.deepEqual(sent, ['看！','video']);
+  assert.deepEqual(sent, ['video:看！']);
+});
+
+for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} sends one persona notice before one captioned video even on repeated hooks`, async () => {
+  const { registerAnimation } = await import('../src/animation.js');
+  const sessionKey = `agent:${agent}:whatsapp:group:notice`;
+  const runId = 'notice-' + agent;
+  const sent: string[] = [];
+  const hooks = new Map<string, (...args: any[]) => any>();
+  const api = {
+    config: {}, pluginConfig: {}, logger: { info() {}, warn() {} }, registerTool() {},
+    on(name: string, fn: (...args: any[]) => any) { hooks.set(name, fn); },
+  } as unknown as OpenClawPluginApi;
+  const boundary = registerDeliveryBoundary(api, {
+    async lifecycleMessageEnricher(input) {
+      assert.equal(input.agentId, agent);
+      assert.equal(input.medium, 'animation');
+      assert.ok(input.requestContext?.includes('请做猫咪追鱼动画'));
+      assert.equal(input.kind, 'accepted');
+      return agent + ' 来画猫了';
+    },
+  });
+  const unexpected = async () => { throw Error('unexpected'); };
+  const plan = boundary.createWhatsAppPlan({
+    sessionKey, accountId: agent, conversationId: 'notice', messageId: runId, inboundVoice: false,
+    start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendDocument: unexpected,
+    async sendText(text) { sent.push(text); return {}; },
+    async sendVideo(_asset, caption) { sent.push('video:' + caption); return {}; },
+  });
+  hooks.get('before_dispatch')!({ body: '请做猫咪追鱼动画' }, { sessionKey, channelId: 'whatsapp' });
+  plan.replyOptions.onAgentRunStart(runId);
+  deliveryRuns.start({ ...context, runId, sessionKey });
+  let finish!: (value: Buffer) => void;
+  const render = new Promise<Buffer>(resolve => { finish = resolve; });
+  registerAnimation(api, async () => render, boundary.animationNotice);
+  const event = { runId, toolName: 'amadeus_animation', params: { template: 'chase', subject: '🐈', prop: '🐟', start: '等等我', end: '开饭！' } };
+  const after = hooks.get('after_tool_call')!;
+  const job = after(event, { runId, sessionKey });
+  after(event, { runId, sessionKey });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, [agent + ' 来画猫了']);
+  finish(bytes);
+  await job;
+  const payload = { text: JSON.stringify({ version: 2, silent: false, parts: [{kind:'text',text:'猫追上啦！'}] }) };
+  await plan.delivery.deliver(payload, { kind: 'final' });
+  assert.deepEqual(sent, [agent + ' 来画猫了', 'video:猫追上啦！']);
 });

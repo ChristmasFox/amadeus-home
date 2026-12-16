@@ -62,7 +62,7 @@ export type AttachmentPart = Readonly<{
   disposition: AttachmentDisposition;
   byteSize?: number;
   sha256?: string;
-  /** Plain user-visible caption for native inline image delivery only. */
+  /** Plain user-visible caption for native inline image or video delivery. */
   caption?: string;
 }>;
 
@@ -167,7 +167,7 @@ function validAttachment(value: unknown): value is AttachmentPart {
   if (attachment.byteSize !== undefined && !validByteSize(attachment.byteSize)) return false;
   if (attachment.sha256 !== undefined && (typeof attachment.sha256 !== 'string' || !SHA256.test(attachment.sha256))) return false;
   if (attachment.caption !== undefined) {
-    if (attachment.disposition !== 'inline' || !String(attachment.mimeType).startsWith('image/')) return false;
+    if (attachment.disposition !== 'inline' || (attachment.mimeType !== 'video/mp4' && !String(attachment.mimeType).startsWith('image/'))) return false;
     if (typeof attachment.caption !== 'string') return false;
     try { if (cleanCaption(attachment.caption) !== attachment.caption) return false; } catch { return false; }
   }

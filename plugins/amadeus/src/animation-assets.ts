@@ -57,7 +57,8 @@ export function restoreAnimation(envelope: DeliveryEnvelope, encoded?: string): 
     if (bytes.length !== part.byteSize || createHash('sha256').update(bytes).digest('hex') !== part.sha256) {
       throw Error('animation_checkpoint_invalid');
     }
-    return registerAnimationAsset(envelope.runId, bytes);
+    const restored = registerAnimationAsset(envelope.runId, bytes);
+    return part.caption ? { ...restored, caption: part.caption } : restored;
   });
   return { ...envelope, parts };
 }

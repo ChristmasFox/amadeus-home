@@ -15,7 +15,7 @@ export type MediaCompletion = Readonly<{
 
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; animation?: 'queued' | 'failed'; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; animation?: 'queued' | 'failed'; animationFailure?: string; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -132,9 +132,12 @@ export class DeliveryRuns {
     run.animation = 'queued';
     return context.sessionKey;
   }
-  failAnimation(runId: string): void {
+  failAnimation(runId: string, message?: string): void {
     const run = this.runs.get(runId);
-    if (run?.animation === 'queued') run.animation = 'failed';
+    if (run?.animation === 'queued') {
+      run.animation = 'failed';
+      if (message) run.animationFailure = message;
+    }
   }
   addAssets(runId: string, job: Promise<readonly AttachmentPart[]>): void {
     const run = this.runs.get(runId); if (!run) throw new Error('delivery_run_missing');
@@ -186,9 +189,17 @@ export class DeliveryRuns {
         return run.prepared;
       }
       if (run.animation === 'failed' && !envelope.silent) {
-        envelope = createDeliveryEnvelope({ ...envelope, source: 'tool_result', parts: [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }] });
+        envelope = createDeliveryEnvelope({ ...envelope, source: 'tool_result', parts: [{ kind: 'text', text: run.animationFailure || '这次动画没做成，稍后再试一下吧。' }] });
       }
       const unique = [...new Map(assets.map((part) => [part.assetId, part])).values()];
+      const video = unique.find(part => part.mimeType === 'video/mp4');
+      if (video && !envelope.silent) {
+        const caption = run.decodeStatus === 'structured'
+          ? normalizeImageCaption(envelope.parts.flatMap(part => part.kind === 'text' ? [part.text] : []).join(' '))
+          : undefined;
+        const parts = unique.map(part => part === video && caption ? { ...part, caption } : part);
+        return run.prepared = createDeliveryEnvelope({ ...envelope, source: 'tool_result', parts });
+      }
       if (run.context.origin === 'media_completion' && run.mediaCompletion) {
         const plainCaption = typeof run.raw === 'string' && !/^(?:\s*[\[{`])/u.test(run.raw) && !/\b(?:version|parts|deliveryId|assetId|MEDIA)\s*:/iu.test(run.raw)
           ? normalizeImageCaption(run.raw)
