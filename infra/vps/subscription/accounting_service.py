@@ -269,7 +269,8 @@ def _today_sample(fuse: Mapping, now: datetime) -> datetime | None:
     return None
 
 
-def _service_snapshot(store: AccountingStore, fuse_file: Path | None, **kwargs) -> tuple[dict, dict | None]:
+def _service_snapshot(store: AccountingStore, fuse_file: Path | None, *,
+                      metrics: bool = False, **kwargs) -> tuple[dict, dict | None]:
     fuse = _read_fuse(fuse_file)
     snapshot = AccountingStore.public_snapshot(store, **kwargs)
     daily = snapshot["dailyUsage"] = {"today": None, "yesterday": None}
@@ -283,7 +284,8 @@ def _service_snapshot(store: AccountingStore, fuse_file: Path | None, **kwargs) 
         uri = store.path.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
             db.execute("BEGIN")
-            yesterday = _history(fuse, midnight).get(previous.date().isoformat())
+            history = _history(fuse, midnight)
+            yesterday = history.get(previous.date().isoformat())
             if yesterday:
                 daily["yesterday"] = _day_usage(
                     yesterday, previous, midnight, _day_payloads(db, snapshot["generatedAt"], previous, midnight, ids),
@@ -293,6 +295,13 @@ def _service_snapshot(store: AccountingStore, fuse_file: Path | None, **kwargs) 
                 daily["today"] = _day_usage(
                     fuse, midnight, sample, _day_payloads(db, snapshot["generatedAt"], midnight, sample, ids),
                 )
+            if metrics:
+                earlier = previous - timedelta(days=1)
+                row = history.get(earlier.date().isoformat())
+                if row:
+                    daily["dayBeforeYesterday"] = _day_usage(
+                        row, earlier, previous, _day_payloads(db, snapshot["generatedAt"], earlier, previous, ids),
+                    )
     except Exception as error:
         logging.warning("daily accounting unavailable code=%s", type(error).__name__)
     return snapshot, fuse
@@ -307,7 +316,34 @@ class ServiceAccountingStore(AccountingStore):
         return _service_snapshot(self, self.fuse_file, **kwargs)[0]
 
 
+def _account_metrics(lines: list[str], managed: set[str], days: list[tuple[dict[str, str], Mapping]],
+                     prefix: str, period: str) -> None:
+    for field, suffix, description in (
+        ("estimatedBytes", "estimated_bytes", "Estimated forwarded bytes by account"),
+        ("payloadBytes", "payload_bytes", "Observed payload bytes by account"),
+        ("partial", "partial", "Account payload has incomplete coverage"),
+    ):
+        samples = []
+        for labels, usage in days:
+            accounts = usage.get("accounts")
+            if not isinstance(accounts, list):
+                continue
+            for row in accounts:
+                if not isinstance(row, Mapping):
+                    continue
+                key = row.get("accountId")
+                value = row.get(field)
+                if not isinstance(key, str) or key not in managed or key == LEGACY_ID:
+                    continue
+                if field == "partial" and isinstance(value, bool):
+                    samples.append(({**labels, "account": key}, int(value)))
+                elif field != "partial" and _bytes(value) is not None:
+                    samples.append(({**labels, "account": key}, value))
+        _append_metric_family(lines, f"{prefix}_{suffix}", f"{description} {period}.", "gauge", samples)
+
+
 def _daily_metrics(lines: list[str], snapshot: Mapping, fuse: Mapping | None) -> None:
+    managed = {item["accountId"] for item in snapshot.get("accounts", []) if isinstance(item, Mapping) and "accountId" in item}
     daily = snapshot.get("dailyUsage")
     today = daily.get("today") if isinstance(daily, Mapping) else None
     if isinstance(today, Mapping):
@@ -318,31 +354,24 @@ def _daily_metrics(lines: list[str], snapshot: Mapping, fuse: Mapping | None) ->
             value = _bytes(today.get(field))
             if value is not None:
                 _append_metric_family(lines, name, help_text, "gauge", [({}, value)])
-        managed = {item["accountId"] for item in snapshot.get("accounts", []) if isinstance(item, Mapping) and "accountId" in item}
-        accounts = today.get("accounts")
-        if isinstance(accounts, list):
-            for field, name, help_text in (
-                ("estimatedBytes", "vps_account_daily_estimated_bytes", "Estimated forwarded bytes by account today."),
-                ("payloadBytes", "vps_account_daily_payload_bytes", "Observed payload bytes by account today."),
-                ("partial", "vps_account_daily_partial", "Account payload has incomplete coverage today."),
-            ):
-                samples = []
-                for row in accounts:
-                    if not isinstance(row, Mapping):
-                        continue
-                    key = row.get("accountId")
-                    value = row.get(field)
-                    if not isinstance(key, str) or key not in managed or key == LEGACY_ID:
-                        continue
-                    if field == "partial" and isinstance(value, bool):
-                        samples.append(({"account": key}, int(value)))
-                    elif field != "partial" and _bytes(value) is not None:
-                        samples.append(({"account": key}, value))
-                _append_metric_family(lines, name, help_text, "gauge", samples)
+        _account_metrics(lines, managed, [({}, today)], "vps_account_daily", "today")
     if isinstance(fuse, Mapping):
         generated = snapshot.get("generatedAt")
         now = _parse_time(generated) if isinstance(generated, str) else None
-        history = _history(fuse, (now or datetime.now(timezone.utc)).astimezone(SHANGHAI))
+        local = (now or datetime.now(timezone.utc)).astimezone(SHANGHAI)
+        history = _history(fuse, local)
+        if isinstance(daily, Mapping):
+            days = []
+            for offset, field in enumerate(("yesterday", "dayBeforeYesterday"), start=1):
+                day = (local.date() - timedelta(days=offset)).isoformat()
+                usage = daily.get(field)
+                if day in history and isinstance(usage, Mapping) and usage.get("day") == day:
+                    days.append(({"day": day}, usage))
+            _account_metrics(lines, managed, days, "vps_account_daily_history", "per completed Shanghai day")
+        _append_metric_family(
+            lines, "vps_daily_history_present", "Shanghai calendar day in history, including days without a meter reading.", "gauge",
+            [({"day": day}, 1) for day in sorted(history)],
+        )
         _append_metric_family(
             lines, "vps_daily_history_bytes", "Completed Shanghai calendar day traffic-fuse usage in bytes.", "gauge",
             [({"day": day}, amount) for day, row in sorted(history.items())
@@ -1275,7 +1304,7 @@ class AccountingRequestHandler(BaseHTTPRequestHandler):
             return
         try:
             accounting_snapshot, fuse_snapshot = _service_snapshot(
-                self.server.accounting_store, self.server.traffic_fuse_snapshot_file,
+                self.server.accounting_store, self.server.traffic_fuse_snapshot_file, metrics=True,
                 auth_security=self.server.auth_failure_tracker.snapshot(),
             )
         except Exception:

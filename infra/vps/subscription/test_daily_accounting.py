@@ -155,6 +155,36 @@ class DailyAccountingTests(unittest.TestCase):
         self.assertIsNone(today["unattributedBytes"])
         self.assertTrue(today["partial"])
 
+    def test_account_history_exports_two_closed_days_without_filling_gaps(self):
+        self.sample(-86460, {A: (0, 0), B: (0, 0)}, baseline=True)
+        self.sample(-86340, {A: (12, 2), B: (0, 0)})
+        self.fuse["dailyHistory"] += [
+            dict(day=day, effectiveBytes=5, sourceStatus="provider_confirmed")
+            for day in ("2026-12-10", "2026-12-11")
+        ]
+        self.assertEqual(set(self.usage()), {"today", "yesterday"})
+        snapshot, fuse = service._service_snapshot(self.store, self.path, now=NOW, metrics=True)
+        body = service.format_prometheus_metrics(snapshot, fuse)
+        history = [line for line in body.splitlines() if line.startswith("vps_account_daily_history_")]
+        self.assertIn(f'vps_account_daily_history_estimated_bytes{{day="2026-12-11",account="{A}"}} 5', history)
+        self.assertIn(f'vps_account_daily_history_estimated_bytes{{day="2026-12-12",account="{A}"}} 14', history)
+        for day in ("2026-12-11", "2026-12-12"):
+            self.assertIn(f'vps_account_daily_history_payload_bytes{{day="{day}",account="{A}"}} 7', history)
+            self.assertIn(f'vps_account_daily_history_payload_bytes{{day="{day}",account="{B}"}} 0', history)
+            self.assertIn(f'vps_account_daily_history_partial{{day="{day}",account="{C}"}} 1', history)
+        self.assertFalse(any(f'account="{C}"' in line and "_bytes" in line for line in history))
+        self.assertFalse(any("2026-12-10" in line or "2026-12-13" in line or LEGACY_ID in line for line in history))
+        self.fuse["dailyHistory"][-1]["sourceStatus"] = "unknown"
+        self.path.write_text(json.dumps(self.fuse))
+        snapshot, fuse = service._service_snapshot(self.store, self.path, now=NOW, metrics=True)
+        body = service.format_prometheus_metrics(snapshot, fuse)
+        self.assertIn('vps_daily_history_present{day="2026-12-11"} 1', body)
+        self.assertNotIn('vps_daily_history_bytes{day="2026-12-11"}', body)
+        self.assertIn(f'vps_account_daily_history_payload_bytes{{day="2026-12-11",account="{A}"}} 7', body)
+        self.assertNotIn('vps_account_daily_history_estimated_bytes{day="2026-12-11"', body)
+        snapshot, fuse = service._service_snapshot(self.store, self.path, now=NOW + timedelta(days=1), metrics=True)
+        self.assertNotIn('day="2026-12-11",account=', service.format_prometheus_metrics(snapshot, fuse))
+
     def test_history_is_independent_bounded_and_safe(self):
         self.fuse["dailyHistory"] += [
             {"day": day, "effectiveBytes": value, "sourceStatus": "provider_confirmed"} for day, value in [

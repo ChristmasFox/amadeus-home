@@ -229,6 +229,14 @@ API secret、KiwiVM 凭据和生成的订阅文件已安装在 VPS 受保护路�
 40 GB 预警和 50 GB 保护线均使用十进制。熔断快照的 `dailyHistory` 提供最近 30 个已结束自然日的读数。
 Grafana 以 `vps_daily_usage_bytes` 显示今日累计，以 `vps_daily_history_bytes` 绘制逐日曲线。
 
+`/metrics` 另按 `day`（北京时间日期）和 `account` 导出昨日、前日的账号明细。
+滚动 3 天的增量仅覆盖这两个完整自然日。Grafana 用 `last_over_time` 读取已抓取的历史，
+首次上线前更早的日期无法从现存增量恢复。用 `vps_daily_history_present` 筛选最近 30 个自然日的日记录。
+有日记录但整机计量未知时，仍显示已采集的账号载荷。
+`vps_account_daily_history_estimated_bytes` 和 `vps_account_daily_history_payload_bytes`
+分别对应双向估算和上下行载荷，未知值不补零。
+`vps_account_daily_history_partial` 为 1 表示账号采样有缺口或无记录，为 0 表示采样完整。
+
 - `payloadBytes` 是账号上传和下载的合计。计费周期账号累计也使用载荷口径。
 - `estimatedBytes` 估算转发两段占用的双向流量。估算预算取已观测载荷合计的两倍和整机计量的较小值，
   按账号载荷比例分配，剩余的整数字节按余数由大到小补齐。账号缺测时只统计已观测值，无样本保留未知。
