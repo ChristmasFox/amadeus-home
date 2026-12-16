@@ -114,13 +114,18 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} sends one person
   const unexpected = async () => { throw Error('unexpected'); };
   const plan = boundary.createWhatsAppPlan({
     sessionKey, accountId: agent, conversationId: 'notice', messageId: runId, inboundVoice: false,
+    referenceImages: ['/media/inbound/' + agent + '.png'],
     start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendDocument: unexpected,
-    async sendText(text) { sent.push(text); return {}; },
+    async sendText(text, progress) { assert.equal(progress, true); sent.push(text); return {}; },
     async sendVideo(_asset, caption) { sent.push('video:' + caption); return {}; },
   });
   hooks.get('before_dispatch')!({ body: '请做猫咪追鱼动画' }, { sessionKey, channelId: 'whatsapp' });
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({ ...context, runId, sessionKey });
+  const { animationReferencePaths } = await import('../src/image-assets.js');
+  assert.deepEqual(animationReferencePaths(sessionKey, runId), ['/media/inbound/' + agent + '.png']);
+  assert.deepEqual(animationReferencePaths(sessionKey, 'another-run'), []);
+  assert.deepEqual(animationReferencePaths('another-session', runId), []);
   let finish!: (value: Buffer) => void;
   const render = new Promise<Buffer>(resolve => { finish = resolve; });
   registerAnimation(api, async () => render, boundary.animationNotice);

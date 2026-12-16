@@ -110,7 +110,7 @@ function currentContextFor(sessionKey: string | undefined): CurrentImageContext 
 
 export function animationReferencePaths(session: string, runId: string): readonly string[] {
   const current = currentContextFor(session);
-  return current?.runId === runId ? current.referenceImagePaths ?? [] : [];
+  return deliveryRuns.animationImagesFor(runId, session) ?? (current?.runId === runId ? current.referenceImagePaths ?? [] : []);
 }
 
 function pendingInboundImageKey(sessionKey: string, messageId: string): string {

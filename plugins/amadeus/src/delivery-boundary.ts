@@ -35,9 +35,10 @@ export type ImageGenerationLifecycleInput = Readonly<{
 export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
+  referenceImages?: readonly string[];
   checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string): void;
   delivered?(): void;
-  sendText(text: string): Promise<DeliveryReceipt>;
+  sendText(text: string, progress?: boolean): Promise<DeliveryReceipt>;
   sendVoice(audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
@@ -405,7 +406,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         const config = configFor(api);
         const sendAttachment = createWhatsAppAttachmentSender((part) => resolveRegisteredImageAsset(config, part), port, envelope.runId);
         const result = await settleDelivery(envelope, {
-          sendText: async (part) => { const receipt = await port.sendText(part.text); visible = true; return receipt; },
+          sendText: async (part) => { const receipt = await port.sendText(part.text, envelope.source === 'image_generation_lifecycle'); visible = true; return receipt; },
           synthesize: (input) => speech({ ...input, speakerVoice: speakerVoiceForSessionKey(envelope.sessionKey) }),
           sendVoice: async (_part, audio) => { const receipt = await port.sendVoice(audio); visible = true; return receipt; },
           sendAttachment: async (part: AttachmentPart) => {
@@ -475,6 +476,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           onAgentRunStart: (id: string) => {
             runId = id;
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
+            if (port.referenceImages?.length) deliveryRuns.bindAnimationImages(runId, port.sessionKey, port.referenceImages);
           },
         },
         // A deliberate silent reply from the model (it judged the group chatter not addressed to her) is a finished turn,

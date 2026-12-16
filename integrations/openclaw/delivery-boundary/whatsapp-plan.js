@@ -79,7 +79,10 @@ function createWhatsAppReplyPlan(params) {
     if (chatJid && wokeAny) companionChainByGroup.set(chatJid, chainDepth + 1);
     return out;
   };
-  const sendText = async (text) => {
+  // A progress notice must leave the journal's final-delivery lease in 'running'.
+  const progressTransport = params.transport;
+  const sendText = async (text, progress = false) => {
+    const transport = progress ? progressTransport : params.transport;
     if (controlToken.test(text)) throw new Error('whatsapp_protocol_text_rejected');
     text = resolveCompanionMentions(text);
     if (params.transport.conversationKind === 'group' && typeof boundary.resolveGroupMemberMentions === 'function') {
@@ -87,7 +90,7 @@ function createWhatsAppReplyPlan(params) {
     }
     const chunks = markdownToWhatsAppChunks(text, params.maxMediaTextChunkLimit ?? resolveTextChunkLimit(params.cfg, 'whatsapp'), resolveMarkdownTableMode$1({ cfg: params.cfg, channel: 'whatsapp', accountId: params.route.accountId }), resolveChunkMode(params.cfg, 'whatsapp', params.route.accountId));
     let sent;
-    for (const chunk of chunks) sent = receipt(await params.transport.reply(chunk, quote()));
+    for (const chunk of chunks) sent = receipt(await transport.reply(chunk, quote()));
     if (!sent) throw new Error('whatsapp_text_not_sent');
     return sent;
   };
@@ -141,6 +144,9 @@ function createWhatsAppReplyPlan(params) {
     },
     delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
+    referenceImages: (params.inbound.media ?? [])
+      .filter(item => item.kind === 'image' || String(item.contentType ?? '').startsWith('image/'))
+      .map(item => item.path).filter(path => typeof path === 'string' && path.startsWith('/')).slice(0, 5),
     accountId: params.route.accountId,
     conversationId: params.inbound.conversation.id,
     start: () => {

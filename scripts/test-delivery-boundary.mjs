@@ -811,5 +811,19 @@ await port.sendReaction('😂');assert.deepEqual(reactions.at(-1).slice(0,3),['c
  console.log('WHATSAPP_NO_DELIBERATE_SILENCE_FALLBACK=passed');
 }
 params.transport.sendMedia=async()=>{throw new Error('document rejected');};await assert.rejects(port.sendDocument({bytes:Buffer.from('document'),mimeType:'image/png',fileName:'file.png'}));
+{
+  const events = [];
+  const turn = { active: true, sending() { events.push('sending'); }, checkpoint() { events.push('checkpoint'); }, delivered() { events.push('delivered'); } };
+  const media = [{ path: '/media/inbound/ref.png', contentType: 'image/png' }, { path: '/ignore.pdf', kind: 'document' }];
+  scope.globalThis.createPlan({ ...params, amadeusTurn: turn, inbound: { ...params.inbound, media },
+    transport: { ...params.transport, sendMedia: async () => ({ providerAccepted: true, messageId: 'v' }) } });
+  assert.deepEqual([...port.referenceImages], ['/media/inbound/ref.png']);
+  await port.sendText('马上开画。', true);
+  assert.deepEqual(events, [], 'progress cannot consume the final delivery lease');
+  port.checkpoint({runId:'animation'});
+  await port.sendVideo({bytes:video}, '挥爪');
+  port.delivered();
+  assert.deepEqual(events, ['checkpoint','sending','delivered']);
+}
 scope.globalThis.__amadeusDeliveryBoundaryV2_20260930=undefined;assert.throws(()=>scope.globalThis.createPlan(params),/unavailable/u);
 console.log('DELIVERY_BOUNDARY_PINNED_AST_AND_PROVIDER_CONTRACT=passed');

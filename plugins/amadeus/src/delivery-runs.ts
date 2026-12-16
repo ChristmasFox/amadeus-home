@@ -15,7 +15,7 @@ export type MediaCompletion = Readonly<{
 
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; animation?: 'queued' | 'failed'; animationFailure?: string; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -123,6 +123,18 @@ export class DeliveryRuns {
   }
   captionSourceFor(runId: string): 'native_completion' | 'none' | undefined { return this.runs.get(runId)?.preparedCaptionSource; }
   owns(envelope: DeliveryEnvelope): boolean { return this.runs.get(envelope.runId)?.prepared === envelope; }
+  // Bind trusted WhatsApp media at native run admission. Inline images need not
+  // have a textual [media attached] marker in the model's prompt.
+  bindAnimationImages(runId: string, sessionKey: string, paths: readonly string[]): void {
+    const run = this.runs.get(runId);
+    if (!run || run.context.channel !== 'whatsapp' || run.context.sessionKey !== sessionKey || run.animationImages) return;
+    run.animationImages = paths.slice(0, 5);
+  }
+  animationImagesFor(runId: string, sessionKey: string): readonly string[] | undefined {
+    const run = this.runs.get(runId);
+    if (run?.context.sessionKey !== sessionKey || this.runIdFor(sessionKey) !== runId) return;
+    return run.animationImages;
+  }
   claimAnimation(runId: string, sessionKey?: string): string | undefined {
     const run = this.runs.get(runId);
     if (!run || run.animation || run.prepared || run.preparing || run.agentFailed) return;
