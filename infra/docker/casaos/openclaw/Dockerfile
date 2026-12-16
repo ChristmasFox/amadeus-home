@@ -135,26 +135,22 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
     && for backfill_bundle in /app/dist/session-backfill-*.mjs; do [ -f "$backfill_bundle" ] || continue; node --check "$backfill_bundle"; done \
     && rm /tmp/patch-openclaw-channel-identity.mjs /tmp/patch-openclaw-whatsapp-voice-lifecycle.mjs /tmp/patch-openclaw-group-image-policy.mjs /tmp/patch-openclaw-heartbeat-silence.mjs /tmp/patch-openclaw-direct-tools.mjs /tmp/patch-openclaw-memory-core.mjs /tmp/patch-openclaw-memory-provenance.mjs /tmp/patch-openclaw-memory-corpus.mjs /tmp/patch-openclaw-session-history-projection.mjs /tmp/patch-openclaw-whatsapp-account-session.mjs /tmp/openclaw-voice-*.mjs
 
-# Keep Chromium and its child processes on Debian's libc, isolated from the
-# gateway's Longbridge loader. Render only the bundled composition offline.
+# Decode the nine-frame sheet offline using stock Debian libraries.
 RUN set -eu; \
     apt-get -o Acquire::Retries=3 update; \
     for attempt in 1 2 3; do \
-        apt-get install -y --no-install-recommends python3-pil fonts-noto-color-emoji fonts-noto-cjk chromium-headless-shell && break; \
+        apt-get install -y --no-install-recommends python3-pil && break; \
         [ "$attempt" -lt 3 ] || exit 1; \
         sleep 3; \
     done; \
     rm -rf /var/lib/apt/lists/*
-COPY integrations/openclaw/animation.py /opt/amadeus/animation.py
 COPY --from=openclaw-base /usr/local/bin/node /opt/amadeus/hyperframes/bin/node
-COPY infra/docker/casaos/openclaw/hyperframes/package*.json /opt/amadeus/hyperframes/
 RUN cd /opt/amadeus/hyperframes \
     && ln -s /usr/libexec/amadeus/ffmpeg.real bin/ffmpeg \
-    && ln -s /usr/libexec/amadeus/ffprobe.real bin/ffprobe \
-    && PATH="$PWD/bin:$PATH" npm ci --ignore-scripts --omit=dev --no-fund --no-audit
-COPY integrations/openclaw/hyperframes/ /opt/amadeus/hyperframes/
+    && ln -s /usr/libexec/amadeus/ffprobe.real bin/ffprobe
+COPY integrations/openclaw/hyperframes/render.mjs integrations/openclaw/hyperframes/panels.py integrations/openclaw/hyperframes/loop.test.mjs /opt/amadeus/hyperframes/
 USER node
-RUN --network=none /opt/amadeus/hyperframes/bin/node /opt/amadeus/hyperframes/render.test.mjs
+RUN --network=none /opt/amadeus/hyperframes/bin/node /opt/amadeus/hyperframes/loop.test.mjs
 USER root
 
 COPY integrations/openclaw/video.mjs /opt/amadeus/video.mjs

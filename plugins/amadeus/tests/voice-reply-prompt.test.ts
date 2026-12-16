@@ -14,7 +14,8 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animati
  const prompt = setup().get('before_prompt_build')?.({}, {runId:'animation-prompt',sessionKey:`agent:${agent}:whatsapp:group:animation`,channel:'whatsapp'});
  const context = prompt.appendSystemContext;
  assert.match(context, /amadeus_animation/u);
- assert.match(context, /默认选 loop.*九个不同连续姿势/u);
+ assert.doesNotMatch(context, /illustrated|四格分镜/u);
+ assert.match(context, /只用 loop.*九个不同连续姿势/u);
  assert.match(context, /参考图并要求使用时设 useReference=true/u);
  assert.match(context, /。公众人物必须有用户提供的相应素材/u);
  assert.doesNotMatch(context, /受版权保护的角色|特定影视场面/u);

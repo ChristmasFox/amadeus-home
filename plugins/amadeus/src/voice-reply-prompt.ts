@@ -10,7 +10,7 @@ import { configFor } from './config.js';
 import { turnReplyLink } from './reply-links.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 
-const WHATSAPP_ANIMATION_INSTRUCTION = '用户明确要制作动画、动图、GIF 或动画表情包时，只调用一次 amadeus_animation，不再调用 image_generate。默认5秒，最长10秒。默认选 loop，shots 写同一动作的九个不同连续姿势，第一帧交代主体和画风，固定机位，末帧自然接回首帧，不填 start/end。仅多镜头剧情选 illustrated，shots 写四个不同分镜。明确要 emoji 笑梗时选对应动作和两个 emoji。后两种模式需填写 start 和 end 两句短字幕。用户本条消息附上参考图并要求使用时设 useReference=true。不能擅自替换主角。公众人物必须有用户提供的相应素材，否则请用户提供，不调用工具。禁止露骨内容或性化未成年人。开始通知由系统单独生成。queued 后只写一段符合人设的成片配文，作为视频说明，不发语音、不重复开始通知、不重试或声称已发送。';
+const WHATSAPP_ANIMATION_INSTRUCTION = '用户明确要制作动画、动图、GIF 或动画表情包时，只调用一次 amadeus_animation，不再调用 image_generate。默认5秒，最长10秒。只用 loop，shots 写同一动作的九个不同连续姿势，第一帧交代主体和画风，固定机位，末帧自然接回首帧。复杂剧情选最能表达主题的一个动作，不切镜头。用户本条消息附上参考图并要求使用时设 useReference=true。不能擅自替换主角。公众人物必须有用户提供的相应素材，否则请用户提供，不调用工具。禁止露骨内容或性化未成年人。开始通知由系统单独生成。queued 后只写一段符合人设的成片配文，作为视频说明，不发语音、不重复开始通知、不重试或声称已发送。';
 
 export const WHATSAPP_VOICE_RUNS_GLOBAL = '__amadeusWhatsAppVoiceRuns20260925';
 /** The typed envelope for the Amadeus boundary, plus its plain text so a native sender that ignores channelData still has something to send. */

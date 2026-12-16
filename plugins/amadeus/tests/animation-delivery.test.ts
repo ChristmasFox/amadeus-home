@@ -97,7 +97,9 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} sends one person
   const sent: string[] = [];
   const hooks = new Map<string, (...args: any[]) => any>();
   const api = {
-    config: {}, pluginConfig: {}, logger: { info() {}, warn() {} }, registerTool() {},
+    config: { agents: { defaults: { mediaModels: { image: 'fixture/image' } } } },
+    runtime: { imageGeneration: { generate: async () => ({ images: [{buffer: Buffer.from('89504e470d0a1a0a', 'hex')}] }) } },
+    pluginConfig: {}, logger: { info() {}, warn() {} }, registerTool() {},
     on(name: string, fn: (...args: any[]) => any) { hooks.set(name, fn); },
   } as unknown as OpenClawPluginApi;
   const boundary = registerDeliveryBoundary(api, {
@@ -122,7 +124,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} sends one person
   let finish!: (value: Buffer) => void;
   const render = new Promise<Buffer>(resolve => { finish = resolve; });
   registerAnimation(api, async () => render, boundary.animationNotice);
-  const event = { runId, toolName: 'amadeus_animation', params: { template: 'chase', subject: '🐈', prop: '🐟', start: '等等我', end: '开饭！' } };
+  const event = { runId, toolName: 'amadeus_animation', params: { template: 'loop', shots: Array.from({ length: 9 }, (_, i) => '橘猫追鱼姿势' + i) } };
   const after = hooks.get('after_tool_call')!;
   const job = after(event, { runId, sessionKey });
   after(event, { runId, sessionKey });

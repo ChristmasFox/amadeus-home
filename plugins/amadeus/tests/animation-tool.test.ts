@@ -20,7 +20,7 @@ function instance(render: NonNullable<Parameters<typeof registerAnimation>[1]>, 
   let after!: (event: object, context: object) => void;
   registerAnimation({
     config: { agents: { defaults: { mediaModels: { image: { primary: 'configured/image' } } } } },
-    runtime: { imageGeneration: { generate } },
+    runtime: { imageGeneration: { generate: generate ?? (async () => drawn) } },
     on(event: string, fn: typeof after) { if (event === 'after_tool_call') after = fn; },
     registerTool(value: Factory) { factory = value; },
     logger: { info() {}, warn() {} },
@@ -40,7 +40,7 @@ function toolFor(render: () => Promise<Buffer>) {
     } };
   };
 }
-const params = { template: 'chase', subject: '🐈', prop: '🐟', start: '等等我', end: '开饭！' };
+const params = { template: 'loop', shots: Array.from({ length: 9 }, (_, i) => '橘猫追鱼姿势' + i) };
 const mp4 = Buffer.from('0000ftypisom0000');
 const run = { sessionKey: 'agent:main:whatsapp:group:demo', channel: 'whatsapp', origin: 'external_user' } as const;
 
@@ -67,7 +67,7 @@ test('one animation per WhatsApp turn including parallel and sequential retries'
 test('rejects bad inputs and internal turns before rendering', async () => {
   let count = 0;
   const tool = toolFor(async () => { count++; return mp4; })('agent:main:whatsapp:direct:fixture')!;
-  for (const bad of [{seconds:11},{seconds:1},{seconds:3.4},{subject:'file'},{template:'exec'},{end:'\n'}]) {
+  for (const bad of [{seconds:11},{seconds:1},{seconds:3.4},{template:'illustrated', shots:params.shots.slice(0,4)},{template:'chase'},{template:'exec'},{shots:params.shots.slice(1)}]) {
     assert.equal((await tool.execute('bad', { ...params, ...bad })).details.status, 'invalid_animation_parameters');
   }
   deliveryRuns.start({ ...run, sessionKey:'agent:main:whatsapp:direct:fixture', runId:'internal', origin:'cron' });
@@ -110,16 +110,13 @@ test('gateway awaits render and replaces the caption on failure without retrying
   assert.equal(calls, 1);
 });
 
-const illustrated = {
-  template: 'illustrated', shots: ['橘猫站在扭蛋机前', '抬爪投币', '转动把手', '金蛋滚出来了'],
-  start: '最后一枚硬币', end: '出金了！', seconds: 10,
-};
+const longLoop = { ...params, seconds: 10 };
 const sheet = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const drawn = { images: [{ buffer: sheet }] };
-const event = { toolName: 'amadeus_animation', params: illustrated, result: { details: { status: 'queued' } } };
+const event = { toolName: 'amadeus_animation', params: longLoop, result: { details: { status: 'queued' } } };
 
-test('illustrated animation generates one configured sheet, then sends only the MP4 and caption', async () => {
-  const runId = 'illustrated';
+test('nine-pose animation generates one configured sheet, then sends only the MP4 and caption', async () => {
+  const runId = 'long-loop';
   deliveryRuns.start({ ...run, runId });
   let generated = 0;
   let rendered = 0;
@@ -137,13 +134,13 @@ test('illustrated animation generates one configured sheet, then sends only the 
     assert.equal(request.autoProviderFallback, false);
     assert.deepEqual(request.cfg.agents?.defaults?.mediaModels?.image, { primary: 'configured/image' });
     assert.deepEqual(request.imageRouteContext, { configuredLogicalModel: 'configured/image', runId });
-    assert.match(request.prompt, /2 by 2/u);
+    assert.match(request.prompt, /3 by 3/u);
     assert.doesNotMatch(request.prompt, /original character designs|supplied subjects/iu);
-    for (const shot of illustrated.shots) assert.ok(request.prompt.includes(shot));
+    for (const shot of longLoop.shots) assert.ok(request.prompt.includes(shot));
     return drawn;
   });
   const tool = factory(run)!;
-  assert.equal((await tool.execute('call', illustrated)).details.status, 'queued');
+  assert.equal((await tool.execute('call', longLoop)).details.status, 'queued');
   after(event, { runId });
   after(event, { runId });
   const envelope = await deliveryRuns.prepare(runId, reply);
@@ -166,12 +163,12 @@ test('bad storyboards, missing reference and malformed image never silently beco
   });
   const tool = factory(run)!;
   for (const bad of [{ shots: [] }, { shots: ['a', 'a', 'b', 'c'] }, { shots: ['a', 'b', 'c', ' '.repeat(5)] }, { seconds: 11 }]) {
-    assert.equal((await tool.execute('call', { ...illustrated, ...bad })).details.status, 'invalid_animation_parameters');
+    assert.equal((await tool.execute('call', { ...longLoop, ...bad })).details.status, 'invalid_animation_parameters');
   }
   for (const useReference of [true, false]) {
     const runId = 'invalid-sheet-' + useReference;
     deliveryRuns.start({ ...run, runId });
-    after({ ...event, params: { ...illustrated, useReference } }, { runId });
+    after({ ...event, params: { ...longLoop, useReference } }, { runId });
     const envelope = await deliveryRuns.prepare(runId, reply);
     assert.deepEqual(envelope.parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
   }
@@ -227,7 +224,7 @@ for (const [agent, directory] of [
     registerTool() {},
   } as unknown as OpenClawPluginApi;
   const context = { sessionKey: `agent:${agent}:whatsapp:direct:reference`, messageId: 'm1', runId: 'r1' };
-  const request = (runId = 'r1') => generateStoryboard(api, { ...illustrated, useReference: true },
+  const request = (runId = 'r1') => generateStoryboard(api, { ...longLoop, useReference: true },
     { session: context.sessionKey, runId }, new AbortController().signal);
   try {
     await mkdir(join(root, directory), { recursive: true });
@@ -311,6 +308,8 @@ test('a failed start notice does not block a fast video and a failed render uses
     let after!: (event: object, ctx: object) => void;
     const api = {
       on(name: string, hook: typeof after) { if (name === 'after_tool_call') after = hook; },
+      config: { agents: { defaults: { mediaModels: { image: 'fixture/image' } } } },
+      runtime: { imageGeneration: { generate: async () => drawn } },
       registerTool() {}, logger: { info() {}, warn() {} },
     } as unknown as OpenClawPluginApi;
     registerAnimation(api, async () => {
