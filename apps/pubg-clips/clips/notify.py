@@ -27,6 +27,7 @@ _MESSAGES = {
     "edit_skipped": ("本次跳过剪辑", "没有可用于自动剪辑的片段。"),
     "voice_started": ("日语解说开始制作", "正在制作旁白和中日字幕。"),
     "voice_ready": ("日语解说版已就绪", "已保留原声版。"),
+    "delivery_failed": ("每日精选投递失败", "尚未确认视频送达，请核对私聊回执。"),
     "voice_failed": ("日语解说版制作失败", "原声版仍可查看。"),
 }
 _REASONS = {
@@ -139,7 +140,7 @@ def _enqueue(outbox: Path, machine: str | None, key: str, args: str) -> bool:
     return False
 
 
-def flush(state: Path, *, outbox: Path, machine: str | None = None) -> dict:
+def flush(state: Path, *, outbox: Path, machine: str | None = None, failures_only: bool = False) -> dict:
     if not outbox.is_absolute() or ".." in outbox.parts or len(outbox.parts) < 3:
         raise ValueError("unsafe_outbox")
     if machine is not None:
@@ -153,6 +154,13 @@ def flush(state: Path, *, outbox: Path, machine: str | None = None) -> dict:
         fcntl.flock(lock, fcntl.LOCK_EX)
         pending = db.execute("SELECT key,args FROM events WHERE queued=0 ORDER BY rowid").fetchall()
         for key, args in pending:
+            if failures_only:
+                # Older queue entries store Amadeus arguments. Only *_failed uses warning.
+                fields = json.loads(args)
+                if fields[fields.index("--severity") + 1] != "warning":
+                    with db:
+                        db.execute("UPDATE events SET queued=-1 WHERE key=?", (key,))
+                    continue
             try:
                 ok = _enqueue(outbox, machine, key, args)
             except (OSError, subprocess.SubprocessError):

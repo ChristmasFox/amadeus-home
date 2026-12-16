@@ -33,7 +33,7 @@ def flush(home: Home, outbox: Path, machine: str | None) -> dict:
                for root in (home.inbox, home.state, home.library, home.exports, home.archive)):
             raise ValueError("dedicated_outbox_required")
     jobs.replay(home.state)
-    return notify.flush(home.state, outbox=outbox, machine=machine)
+    return notify.flush(home.state, outbox=outbox, machine=machine, failures_only=home.notifications == "failures")
 
 
 def _signature(paths):

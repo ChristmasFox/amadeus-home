@@ -22,13 +22,14 @@ class Home:
     bpm: float = score.BPM
     beat_offset: float = 0
     encoder: str = "auto"
+    notifications: str = "all"
 
     @classmethod
     def load(cls, path: Path) -> "Home":
         data = json.loads(path.read_bytes())
         keys = ("state", "inbox", "library", "exports", "archive")
         if not isinstance(data, dict) or data.keys() - {
-                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder"}:
+                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications"}:
             raise ValueError("invalid_settings")
         for key in keys:
             data[key] = Path(data[key])
@@ -41,6 +42,8 @@ class Home:
             data["music"] = Path(music)
         player = os.environ.get("PUBG_CLIPS_PLAYER_ID", "").strip()
         home = cls(**data, player_id=player)
+        if home.notifications not in ("all", "failures"):
+            raise ValueError("invalid_notifications")
         if home.encoder not in ("auto", "h264_videotoolbox", "libx264"):
             raise ValueError("invalid_encoder")
         if not (-24 <= home.music_db <= 6 and 40 <= home.bpm <= 300 and abs(home.beat_offset) <= 240):
