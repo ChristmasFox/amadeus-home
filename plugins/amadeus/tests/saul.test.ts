@@ -24,6 +24,8 @@ test('only the pinned main group can wake the external AI in chatter', async t =
   assert.ok(testGroup);
   assert.equal(saulForGroup(path, testGroup), undefined);
   assert.deepEqual(saulForGroup(path, testGroup, 'voice-pair'), saul);
+  assert.deepEqual(saulForGroup(path, testGroup, 'reply'), saul);
+  assert.equal(saulForGroup(path, '2222@g.us', 'reply'), undefined);
   assert.equal(saulForGroup(path, '2222@g.us', 'voice-pair'), undefined);
   assert.equal(saulForGroup(path, '2222@g.us'), undefined);
   await writeFile(path, '2222@g.us');
@@ -37,7 +39,7 @@ test('only the pinned main group can wake the external AI in chatter', async t =
   assert.equal(resolveSaul('古德曼 a@saul.com @Saulish', saul, true).woke, false);
 });
 
-test('only Kurisu gets contextual Saul invitations in the pinned WhatsApp group', async t => {
+test('only Kurisu gets contextual Saul invitations in main and test groups', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'invite-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'group');
@@ -55,7 +57,8 @@ test('only Kurisu gets contextual Saul invitations in the pinned WhatsApp group'
     assert.match(context, /@Saul/u);
     assert.equal(context.includes('《绝命毒师》《风骚律师》'), agent === 'main');
   }
-  assert.doesNotMatch(prompt('agent:main:whatsapp:group:' + [...TEST_GROUP_IDS][0]), /@Saul/u);
+  assert.match(prompt('agent:main:whatsapp:group:' + [...TEST_GROUP_IDS][0]), /@Saul/u);
+  assert.doesNotMatch(prompt('agent:main:whatsapp:group:2222@g.us'), /@Saul/u);
   assert.doesNotMatch(prompt('agent:main:whatsapp:direct:fixture'), /@Saul/u);
 });
 
@@ -88,8 +91,8 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
     } },
   });
   start('human@lid');
-  await send('@Saul @古德曼');
-  assert.equal(text, '@5550100004 古德曼');
+  await send('律师——@saul goodman，@古德曼');
+  assert.equal(text, '律师——@5550100004，古德曼');
   assert.ok(quoted);
   assert.equal(chain.get(group), 1);
   await send('@律师');

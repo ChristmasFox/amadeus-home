@@ -7,11 +7,11 @@ export const saulHint = '索尔·古德曼（Saul Goodman）是群里另一位 A
 
 // The operator pins both forms of the same linked WhatsApp identity outside the repo.
 // Never learn an AI identity from a display name or a chat instruction.
-export function saulForGroup(targetFile: string, group: string, purpose?: 'voice-pair'): SaulIdentity | undefined {
+export function saulForGroup(targetFile: string, group: string, purpose?: 'voice-pair' | 'reply'): SaulIdentity | undefined {
   if (!/^\d+(?:-\d+)?@g\.us$/u.test(group)) return;
   try {
     const mainGroup = readFileSync(targetFile, 'utf8').trim();
-    if (group !== mainGroup && !(purpose === 'voice-pair' && TEST_GROUP_IDS.has(group))) return;
+    if (group !== mainGroup && !((purpose === 'voice-pair' || purpose === 'reply') && TEST_GROUP_IDS.has(group))) return;
     const record = JSON.parse(readFileSync(targetFile + '.saul.json', 'utf8'));
     if (record.group === mainGroup && typeof record.e164 === 'string' && /^\+[1-9]\d{6,14}$/u.test(record.e164)
       && typeof record.lid === 'string' && /^\d{6,20}@lid$/u.test(record.lid)) {
