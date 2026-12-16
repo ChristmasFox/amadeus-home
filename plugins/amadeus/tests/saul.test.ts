@@ -86,6 +86,7 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
   const template = await readFile(new URL('../../../integrations/openclaw/delivery-boundary/whatsapp-plan.js', import.meta.url), 'utf8');
   const chain = new Map<string, number>();
   let send!: (text: string) => Promise<unknown>;
+  let inboundVoice = false;
   let quoted = false;
   let text = '';
   const peer = { e164: '+15550100001', lid: '5550100001@lid' };
@@ -94,7 +95,7 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
     globalThis: { __amadeusCompanionChainV1: chain, __amadeusDeliveryBoundaryV2_20260930: {
       version: 2, externalAis: () => [saul], matchesAi, resolveAiMentions, groupAis: async () => [available ? present : saul],
       resolveGroupMemberMentions: (_group: string, value: string) => value.replace('@律师', '@' + saul.e164),
-      createWhatsAppPlan(input: { sendText: typeof send }) { send = input.sendText; return { delivery: { observeMessageSent: true } }; },
+      createWhatsAppPlan(input: { sendText: typeof send; inboundVoice: boolean }) { inboundVoice = input.inboundVoice; send = input.sendText; return { delivery: { observeMessageSent: true } }; },
     } },
     resolveWhatsAppAccount: () => ({}), readWebSelfId: () => peer,
     resolveComparableIdentity: ({ jid }: { jid: string }) => ({ lid: jid }),
@@ -104,13 +105,22 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
     resolveMarkdownTableMode$1: () => 'code', resolveChunkMode: () => 'length',
   };
   const plan = vm.runInNewContext(template + '\ncreateWhatsAppReplyPlan', scope);
-  const start = (senderJid: string, mentions: string[] = []) => plan({
-    route: { accountId: 'secondary' }, inbound: { identityMentions: mentions.map(platformUserId => ({ platformUserId })), event: { id: 'request' }, conversation: { id: group } },
+  const start = (senderJid: string, mentions: string[] = [], audio = false) => plan({
+    route: { accountId: 'secondary' }, inbound: { media: audio ? [{ kind: 'audio' }] : [], identityMentions: mentions.map(platformUserId => ({ platformUserId })), event: { id: 'request' }, conversation: { id: group } },
     cfg: { channels: { whatsapp: { accounts: { okabe: { enabled: true } } } } },
     transport: { conversationKind: 'group', chatJid: group, senderJid, reply: async (value: string, options: { quote?: boolean }) => {
       text = value; quoted = Boolean(options.quote); return { providerAccepted: true };
     } },
   });
+  start('human@lid', [], true);
+  assert.equal(inboundVoice, true);
+  for (const jid of [saul.lid, saul.e164.slice(1) + ':7@s.whatsapp.net']) {
+    start(jid, [], true);
+    assert.equal(inboundVoice, false, 'transcribed external voice permits a text reply');
+    await send('接到了，@Saul');
+    assert.equal(text, '接到了，古德曼');
+    assert.equal(quoted, false);
+  }
   start('human@lid');
   available = false;
   await send('@律师');

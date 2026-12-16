@@ -14,6 +14,13 @@ const fixture = `
 async function upsert(options, msg, skipStaleAppend = false) {
   finishPreparation(await normalizeInboundMessage(msg), true);
 }
+async function dispatch(admission, conversationId, msg, preflightAudioTranscript) {
+  const conversationKind = 'group', hasAudioBody = true;
+  const clearPreDispatchReaction = async () => {};
+  const configuredRoute = { bindingResolution: true };
+		const hasBroadcastTargets = !configuredRoute.bindingResolution && Array.isArray(cfg.broadcast?.[peerId]) && cfg.broadcast[peerId].length > 0;
+  return true;
+}
 async function applyGroupGating(params) {
   const { admission, sender, self, conversationId } = params;
   const owner = false;
@@ -24,14 +31,7 @@ async function applyGroupGating(params) {
 const result = patch(fixture);
 assert.ok(result.includes(MARKER));
 assert.equal(patch(result), result);
-const v2 = result.replace('amadeus-group-voice-pair-v3', 'amadeus-group-voice-pair-v2').replace(`  const peers = globalThis.__amadeusDeliveryBoundaryV2_20260930?.externalAis?.() ?? [];
-  for (const peer of peers) if (identitiesOverlap(sender, peer)) return "external:" + peer.id;
-`, `  const saul = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group, "voice-pair");
-  if (saul && identitiesOverlap(sender, saul)) return "saul";
-`);
-assert.equal(patch(v2), result);
-const v1 = v2.replace('amadeus-group-voice-pair-v2', 'amadeus-group-voice-pair-v1').replace('(group, "voice-pair")', '(group)');
-assert.equal(patch(v1), result);
+assert.throws(() => patch(result.replace('amadeus-group-voice-pair-v4', 'amadeus-group-voice-pair-v3')), /unexpected group voice pairing patch/);
 assert.throws(() => patch(fixture.replace('shouldBypassMention', 'unknown')), /anchor mismatch/u);
 console.log('OKABE_NATIVE_MENTION_TEST=passed');
 
@@ -41,7 +41,7 @@ const visitor = { lid: 'human@lid' };
 const accounts = Object.fromEntries(Object.keys(locals).map(id => [id, { enabled: true }]));
 let now = 10000;
 const timers = new Set();
-const pairs = vm.runInNewContext(result + '\n({ upsert, applyGroupGating })', {
+const pairs = vm.runInNewContext(result + '\n({ upsert, applyGroupGating, dispatch })', {
   __amadeusDeliveryBoundaryV2_20260930: {
     externalAis: () => [{ ...peer, id: 'saul' }],
   },
@@ -59,9 +59,9 @@ const pairs = vm.runInNewContext(result + '\n({ upsert, applyGroupGating })', {
   clearTimeout: resolve => timers.delete(resolve),
 });
 const cfg = { channels: { whatsapp: { accounts } } };
-const receive = async (id, sender, { accountId = 'secondary', group = 'main', text, quote, timestamp = now, stale } = {}) => {
+const receive = async (id, sender, { accountId = 'secondary', group = 'main', text, quote, seconds, timestamp = now, stale } = {}) => {
   const contextInfo = { stanzaId: quote };
-  const message = text ? { extendedTextMessage: { text, contextInfo } } : { audioMessage: { contextInfo } };
+  const message = text ? { extendedTextMessage: { text, contextInfo } } : { audioMessage: { contextInfo, seconds } };
   await pairs.upsert({ accountId, cfg }, {
     key: {}, message: { ephemeralMessage: { message } },
     inbound: { id, group: group !== 'dm', remoteJid: group, participantJid: sender.lid, messageTimestampMs: timestamp },
@@ -112,4 +112,47 @@ assert.equal(timers.size, 1);
 now += 5000;
 for (const finish of timers) finish();
 assert.equal(await solo, true, 'standalone voice still reaches normal preflight');
+const commit = (group, id, transcript) => pairs.dispatch({ accountId: 'secondary' }, group, { event: { id } }, transcript);
+const spoken = 'This is a long enough statement with a few words to compare.';
+const subtitles = '*English:*\n' + spoken + '\n*中文：*\n这是一句话。';
+for (const gap of [6000, 9000, 14000]) {
+  const group = 'delay' + gap;
+  const text = await receive('t', peer, { group, text: subtitles });
+  assert.equal(await text(), true, 'text goes through immediately');
+  now += gap;
+  assert.equal(await (await receive('v', peer, { group, seconds: 5 }))(), false, 'late speech skipped before ASR');
+}
+const release = async (group, transcript, extra = {}) => {
+  const gate = await receive('v', peer, { group, ...extra });
+  now += 4001;
+  assert.equal(await gate(), true);
+  return commit(group, 'v', transcript);
+};
+assert.equal(await release('voice', spoken), true);
+now += 6000;
+assert.equal(await (await receive('t', peer, { group: 'voice', text: subtitles }))(), false);
+assert.equal(await release('other-voice', 'I am a separate message.'), true);
+assert.equal(await (await receive('t', peer, { group: 'other-voice', text: subtitles }))(), true);
+assert.equal(await release('linked', spoken, { quote: 'request' }), true);
+now += 45000;
+assert.equal(await (await receive('t', peer, { group: 'linked', text: '只有中文翻译', quote: 'v' }))(), false);
+assert.equal(await (await receive('t', peer, { group: 'link2', text: '翻译', quote: 'request' }))(), true);
+now += 50000;
+assert.equal(await (await receive('v', peer, { group: 'link2', quote: 't' }))(), false);
+assert.equal(await (await receive('t', peer, { group: 'plain', text: spoken }))(), true);
+assert.equal(await release('plain', spoken.replace('few', 'new')), undefined, 'ASR duplicate does not reach model');
+assert.equal(await (await receive('t', peer, { group: 'solo', text: subtitles }))(), true);
+now += 8000;
+assert.equal(await release('solo', 'Okay', { seconds: 1 }), true);
+assert.equal(await (await receive('t', peer, { group: 'expired', text: subtitles }))(), true);
+now += 31000;
+assert.equal(await release('expired', spoken), true);
+assert.equal(await (await receive('t', peer, { group: 'different', text: subtitles, quote: 'q1' }))(), true);
+assert.equal(await release('different', spoken, { quote: 'q2' }), true);
+const inFlight = await receive('v', peer, { group: 'in-flight' });
+now += 5000;
+assert.equal(await inFlight(), true);
+const duringAsr = await receive('t', peer, { group: 'in-flight', text: subtitles });
+assert.equal(await commit('in-flight', 'v', spoken), undefined);
+assert.equal(await duringAsr(), true);
 console.log('WHATSAPP_COMPANION_VOICE_PAIR=passed');

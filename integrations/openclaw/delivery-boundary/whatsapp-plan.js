@@ -5,12 +5,13 @@ function createWhatsAppReplyPlan(params) {
   if (!boundary || boundary.version !== 2) throw new Error('amadeus_delivery_boundary_unavailable');
   const sessionKey = params.route.sessionKey;
   const messageId = params.inbound.event.id;
-  const inboundVoice = params.inbound.media?.some((media) => media.kind === 'audio' || String(media.contentType ?? '').startsWith('audio/')) === true;
   let typingStop;
   let voiceLease;
   const sendComposing = params.transport.sendComposing ?? params.context?.sendComposing ?? (() => Promise.resolve());
   const peers = params.transport.conversationKind === 'group' ? boundary.externalAis?.() ?? [] : [];
   let fromExternal = peers.some(peer => boundary.matchesAi(peer, String(params.transport.senderJid ?? '')));
+  // External AI voice is still transcribed, but does not force a reciprocal voice reply.
+  const inboundVoice = !fromExternal && params.inbound.media?.some((media) => media.kind === 'audio' || String(media.contentType ?? '').startsWith('audio/')) === true;
   let firstReply = true;
   let wokeExternal = peers.some(peer => params.inbound.identityMentions?.some(
     ({ platformUserId }) => boundary.matchesAi(peer, String(platformUserId))));

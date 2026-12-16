@@ -14,10 +14,12 @@ function amadeusOkabeNativeMentionAllowed(accountId, self, mentions, overlap, sh
 `;
 const START = 'async function applyGroupGating(params) {';
 
-const PAIR_MARKER = 'amadeus-group-voice-pair-v3';
+const PAIR_MARKER = 'amadeus-group-voice-pair-v4';
 export const PAIR_HELPER = String.raw`// ${PAIR_MARKER}
 const amadeusGroupParts = new Map();
 const AMADEUS_PAIR_WINDOW = 4000;
+const AMADEUS_EXTERNAL_PAIR_WINDOW = 30000;
+const AMADEUS_LINK_WINDOW = 120000;
 function amadeusGroupBot(cfg, group, sender) {
   const peers = globalThis.__amadeusDeliveryBoundaryV2_20260930?.externalAis?.() ?? [];
   for (const peer of peers) if (identitiesOverlap(sender, peer)) return "external:" + peer.id;
@@ -26,6 +28,54 @@ function amadeusGroupBot(cfg, group, sender) {
     const peer = readWebSelfId(resolveWhatsAppAccount({ cfg, accountId }).authDir);
     if (identitiesOverlap(sender, peer)) return accountId;
   }
+}
+function amadeusSpokenText(value) {
+  const english = /English\s*[:：]\s*\**\s*([\s\S]*?)(?=\**中文\s*[:：]|$)/iu.exec(value);
+  return (english?.[1] ?? value).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2048);
+}
+function amadeusSameSpeech(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 24) return false;
+  const grams = new Map();
+  for (let i = 0; i <= a.length - 3; i++) {
+    const key = a.slice(i, i + 3);
+    grams.set(key, (grams.get(key) ?? 0) + 1);
+  }
+  let hits = 0;
+  for (let i = 0; i <= b.length - 3; i++) {
+    const key = b.slice(i, i + 3);
+    const count = grams.get(key);
+    if (count) { hits++; grams.set(key, count - 1); }
+  }
+  return 2 * hits >= 0.85 * (a.length + b.length - 4);
+}
+function amadeusMatchGroupPart(part) {
+  if (part.paired) return;
+  let best, rank = 0;
+  for (const other of amadeusGroupParts.values()) {
+    if (other.scope !== part.scope || other.audio === part.audio || other.paired) continue;
+    const gap = Math.max(Math.abs(part.at - other.at), Math.abs(part.timestamp - other.timestamp));
+    const linked = part.quote === other.id || other.quote === part.id;
+    if (gap > (linked ? AMADEUS_LINK_WINDOW : part.external ? AMADEUS_EXTERNAL_PAIR_WINDOW : AMADEUS_PAIR_WINDOW)) continue;
+    const shared = part.quote && other.quote && part.quote === other.quote;
+    if (!linked && part.quote && other.quote && !shared) continue;
+    const audio = part.audio ? part : other;
+    const text = part.audio ? other : part;
+    // An already-dispatched voice may be an unrelated standalone message.
+    const same = amadeusSameSpeech(audio.spoken, text.spoken);
+    const plausible = !audio.seconds || !text.words || (text.words <= audio.seconds * 5 + 5 && audio.seconds <= text.words + 4);
+    const score = linked ? 4 : same ? 3 : audio.dispatched && audio.external ? 0
+      : shared ? 2 : text.bilingual && (!audio.external || plausible) ? 1 : 0;
+    if (score && score >= rank) { best = other; rank = score; }
+  }
+  if (!best) return;
+  const audio = part.audio ? part : best;
+  const text = part.audio ? best : part;
+  part.paired = best.paired = true;
+  if (audio.dispatched) text.drop = true;
+  else audio.drop = true;
+  audio.finish?.();
 }
 // Observe admitted upserts outside the serial conversation lane: the voice
 // can be waiting in that lane while the associated text arrives.
@@ -37,40 +87,52 @@ function amadeusNoteGroupPart(options, msg, inbound) {
   if (!audio && !text?.trim()) return;
   const quote = extractContextInfo(content)?.stanzaId;
   const bilingual = !audio && /中文[：:]/u.test(text) && /(?:日本語|English)[：:]/iu.test(text);
-  if (!audio && !quote && !bilingual) return;
+
   const cfg = options.loadConfig?.() ?? options.cfg;
   const bot = amadeusGroupBot(cfg, inbound.remoteJid, { jid: inbound.participantJid, e164: inbound.senderE164 });
   if (!bot) return;
+  const external = bot.startsWith("external:");
+  if (!external && !audio && !quote && !bilingual) return;
   const scope = JSON.stringify([options.accountId, inbound.remoteJid, bot]);
   const key = JSON.stringify([options.accountId, inbound.remoteJid, inbound.id]);
   const now = Date.now();
   for (const [id, entry] of amadeusGroupParts) {
-    if (now - entry.at > 120000) amadeusGroupParts.delete(id);
+    if (now - entry.at > AMADEUS_LINK_WINDOW) amadeusGroupParts.delete(id);
   }
   if (amadeusGroupParts.has(key)) return;
-  const part = { scope, audio, quote, bilingual, at: now, timestamp: inbound.messageTimestampMs, paired: false };
-  for (const other of amadeusGroupParts.values()) {
-    if (other.scope !== scope || other.audio === audio || other.paired || now - other.at > AMADEUS_PAIR_WINDOW) continue;
-    if (Math.abs(other.timestamp - part.timestamp) > AMADEUS_PAIR_WINDOW) continue;
-    if (quote && other.quote ? quote !== other.quote : !(bilingual || other.bilingual)) continue;
-    part.paired = other.paired = true;
-    other.finish?.();
-    break;
-  }
+  const part = {
+    id: inbound.id, scope, external, audio, quote, bilingual, at: now,
+    timestamp: inbound.messageTimestampMs ?? now, paired: false, drop: false,
+    seconds: content.audioMessage?.seconds,
+    words: bilingual ? text.split(/中文[：:]/u)[0].match(/[a-z]+/giu)?.length : undefined,
+    spoken: external && !audio ? amadeusSpokenText(text) : undefined,
+  };
+  amadeusMatchGroupPart(part);
   amadeusGroupParts.set(key, part);
   if (amadeusGroupParts.size > 256) amadeusGroupParts.delete(amadeusGroupParts.keys().next().value);
 }
 function amadeusGroupVoicePaired(accountId, group, msg) {
   const part = amadeusGroupParts.get(JSON.stringify([accountId, group, msg.event.id]));
-  if (!part?.audio) return false;
-  if (part.paired) return true;
+  if (!part?.audio || part.paired) return part?.drop === true;
   const remaining = part.at + AMADEUS_PAIR_WINDOW - Date.now();
   if (remaining <= 0) return false;
   if (!part.waiting) part.waiting = new Promise(resolve => {
     const timer = setTimeout(() => resolve(false), remaining);
-    part.finish = () => { clearTimeout(timer); resolve(true); };
+    part.finish = () => { clearTimeout(timer); resolve(part.drop); };
   });
   return part.waiting;
+}
+// Only reached after normal group admission. Late captions can now be
+// compared with the transcript without delaying standalone voice messages.
+function amadeusCommitGroupVoice(accountId, group, msg, transcript) {
+  const part = amadeusGroupParts.get(JSON.stringify([accountId, group, msg.event.id]));
+  if (!part?.audio || !part.external) return false;
+  if (typeof transcript === "string" && transcript.trim()) {
+    part.spoken = amadeusSpokenText(transcript);
+    amadeusMatchGroupPart(part);
+  }
+  if (!part.drop && part.spoken) part.dispatched = true;
+  return part.drop;
 }
 `;
 const NORMALIZE = 'finishPreparation(await normalizeInboundMessage(msg), true);';
@@ -80,27 +142,33 @@ const OBSERVE = `const amadeusInbound = await normalizeInboundMessage(msg);
 					finishPreparation(amadeusInbound, true);`;
 const DROP_PAIR = '\tif (await amadeusGroupVoicePaired(admission.accountId, conversationId, params.msg)) return { shouldProcess: false };';
 
+const POST_ASR = '\t\tconst hasBroadcastTargets = !configuredRoute.bindingResolution && Array.isArray(cfg.broadcast?.[peerId]) && cfg.broadcast[peerId].length > 0;';
+const COMMIT_VOICE = `		if (conversationKind === "group" && hasAudioBody && amadeusCommitGroupVoice(admission.accountId, conversationId, msg, preflightAudioTranscript)) {
+			await clearPreDispatchReaction();
+			return;
+		}`;
+const LEGACY_PAIRS = [
+  'cffc9524a613e26c28cc683308df68392d21de5bd7461f1e886bfcdf2d77dc4c',
+  'f330cddc0c288409bd0f132da943cdf33a8506cadfed2b7fc18f79b0a1793096',
+  '126ef817549167d0cf9f737decc2b46b78bbdc7e3aa176c4ff81f02c32dfe328',
+];
 export function patch(source) {
   let base = patchOkabe(removeOldSaulQuota(source));
-  for (const version of [1, 2]) {
-    const marker = 'amadeus-group-voice-pair-v' + version;
-    if (!base.includes(marker)) continue;
-    const legacy = `  const saul = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group, "voice-pair");
-  if (saul && identitiesOverlap(sender, saul)) return "saul";
-`;
-    const previous = PAIR_HELPER.replace(PAIR_MARKER, marker).replace(`  const peers = globalThis.__amadeusDeliveryBoundaryV2_20260930?.externalAis?.() ?? [];
-  for (const peer of peers) if (identitiesOverlap(sender, peer)) return "external:" + peer.id;
-`,
-      version === 1 ? legacy.replace('(group, "voice-pair")', '(group)') : legacy);
-    if (base.split(previous).length !== 2) throw new Error('unexpected group voice pairing patch');
-    base = base.replace(previous, PAIR_HELPER);
+  for (const [index, digest] of LEGACY_PAIRS.entries()) {
+    const start = base.indexOf('// amadeus-group-voice-pair-v' + (index + 1));
+    if (start < 0) continue;
+    const end = base.indexOf(START, start);
+    if (createHash('sha256').update(base.slice(start, end)).digest('hex') !== digest ||
+        !base.includes(OBSERVE) || !base.includes(DROP_PAIR)) throw new Error('unexpected group voice pairing patch');
+    base = base.slice(0, start) + base.slice(end);
+    base = base.replace(OBSERVE, NORMALIZE).replace(DROP_PAIR + '\n', '');
   }
   if (base.includes(PAIR_MARKER)) {
-    if (![PAIR_HELPER, OBSERVE, DROP_PAIR].every(part => base.includes(part))) throw new Error('incomplete group voice pairing patch');
+    if (![PAIR_HELPER, OBSERVE, DROP_PAIR, COMMIT_VOICE].every(part => base.includes(part))) throw new Error('incomplete group voice pairing patch');
     return base;
   }
-  if ([NORMALIZE, START, ANCHOR].some(anchor => base.split(anchor).length !== 2)) throw new Error('pinned group voice pairing anchor mismatch');
-  return base.replace(NORMALIZE, OBSERVE).replace(START, PAIR_HELPER + START).replace(ANCHOR, DROP_PAIR + '\n' + ANCHOR);
+  if ([NORMALIZE, START, ANCHOR, POST_ASR].some(anchor => base.split(anchor).length !== 2)) throw new Error('pinned group voice pairing anchor mismatch');
+  return base.replace(POST_ASR, COMMIT_VOICE + '\n' + POST_ASR).replace(NORMALIZE, OBSERVE).replace(START, PAIR_HELPER + START).replace(ANCHOR, DROP_PAIR + '\n' + ANCHOR);
 }
 
 function removeOldSaulQuota(source) {
