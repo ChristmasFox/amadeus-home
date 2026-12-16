@@ -78,6 +78,22 @@ def ready(*events):
 
 
 class AutomaticTests(unittest.TestCase):
+    def test_wide_clock_requires_unique_match_and_context_without_precise_cues(self):
+        data = ready(event("1", 30, "kill"))
+        src = material(clock_uncertainty_ms=1601)
+        edit = plan([src], data)
+        shot, = edit["shots"]
+        self.assertLess(shot["in_frame"], 21 * 60)
+        self.assertGreater(shot["out_frame"], 36 * 60)
+        self.assertIsNone(shot["accent_frame"])
+        self.assertEqual(cues(edit, data, [src]), [])
+        for report in (ready(event("1", 58)), ready(event("1", 2)), ready(event("1", 30, "death"))):
+            self.assertFalse(plan([src], report)["shots"])
+        self.assertFalse(plan([dict(src, clock_offset_ms=1400)], data)["shots"])
+        other = dict(data["matches"][0], match_id="next", start="2026-03-01T12:01:01Z")
+        both = dict(data, expected=2, verified=2, matches=[*data["matches"], other])
+        self.assertFalse(plan([src], both)["shots"])
+
     def test_chooses_one_save_with_context_and_an_uninterrupted_reaction(self):
         data = ready(event("1", 31), event("2", 35, "kill"))
         early = material(B, requested_at="2026-03-01T12:00:36Z")

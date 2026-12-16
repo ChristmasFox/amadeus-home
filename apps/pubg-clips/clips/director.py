@@ -178,10 +178,10 @@ def _time(iso: str) -> int:
     return round(stamp.timestamp() * FPS)
 
 
-def _origin(source: dict) -> int | None:
+def _origin(source: dict, *, wide=False) -> int | None:
     offset, error = source.get("clock_offset_ms"), source.get("clock_uncertainty_ms")
     if (source.get("timing_trusted") is not True or type(offset) not in (int, float)
-            or type(error) not in (int, float) or not 0 <= error <= 1000 or not abs(offset) + error <= 3000):
+            or type(error) not in (int, float) or not 0 <= error <= (2000 if wide else 1000) or not abs(offset) + error <= 3000):
         return None
     try:
         return _time(source["requested_at"]) + round(offset * FPS / 1000) - _frames(source)
@@ -235,11 +235,17 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
         return "spectator"
     if player and source.get("player_id") and source["player_id"] != player:
         return "wrong_player"
-    origin = _origin(source)
+    origin = _origin(source, wide=True)
     if origin is None:
         return "untrusted_time"
     frames = _frames(source)
-    hits = [m for m in matches if origin < _time(m["end"]) and _time(m["start"]) < origin + frames]
+    # Slow SMB acknowledgements can still locate a whole sequence, never an exact beat.
+    uncertainty = source["clock_uncertainty_ms"]
+    margin = math.ceil(uncertainty * FPS / 1000) if uncertainty > 1000 else 0
+    if margin and anchors:
+        return "untrusted_time"
+    hits = [m for m in matches if origin - margin < _time(m["end"])
+            and _time(m["start"]) < origin + frames + margin]
     if len(hits) != 1:
         return "ambiguous_match" if hits else "no_match"
     match, = hits
@@ -269,11 +275,16 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
             groups.append([])
         groups[-1].append(point)
     groups = [group for group in groups if group[0].kind != "win"]
+    if margin:
+        groups = [g for g in groups if any(m.kind in ("kill", "knock", "revive", "rescued") for m in g)
+                  and g[0].frame >= margin + 2 * FPS and g[-1].frame + margin + 2 * FPS < frames
+                  and _time(match["start"]) <= origin + g[0].frame - margin
+                  and origin + g[-1].frame + margin < _time(match["end"])]
     if not groups:
         return "no_personal_event"
     group = max(groups, key=lambda g: (len(g), g[-1].frame))
-    first = max(0, _time(match["start"]) - origin, group[0].frame - 8 * FPS)
-    stop = min(frames, group[-1].frame + 5 * FPS)
+    first = max(0, _time(match["start"]) - origin, group[0].frame - 8 * FPS - margin)
+    stop = min(frames, group[-1].frame + 5 * FPS + margin)
     for left, right in _speech(source):
         if left < first < right:
             first = left
