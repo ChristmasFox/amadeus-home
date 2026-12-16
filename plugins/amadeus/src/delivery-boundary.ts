@@ -1,3 +1,4 @@
+import type { AnimationStatus } from './animation-status.js';
 import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { groupAddressing, groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
@@ -247,7 +248,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       if (envelope.silent || !envelope.parts.every(part => part.kind === 'text')) return;
       return envelope.parts.map(part => part.text).join('\n\n');
     },
-    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string): Promise<string> {
+    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string, animationStatus?: AnimationStatus): Promise<string> {
       const agentId = animationAgent(sessionKey);
       const port = completionPorts.get(sessionKey);
       const active = () => deliveryRuns.runIdFor(sessionKey) === runId && !deliveryRuns.agentFailed(runId)
@@ -259,7 +260,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       };
       if (kind === 'accepted') await port.beginAnimationStatus?.(runId);
       if (!active()) return '';
-      const message = await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation' });
+      const message = await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation', ...(animationStatus ? { animationStatus } : {}) });
       if (!message || !active()) return '';
       if (kind === 'accepted') await port.send(lifecycleEnvelope(input, kind, message));
       return message;

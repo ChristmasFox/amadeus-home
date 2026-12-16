@@ -1,3 +1,4 @@
+import { animationFailures, type AnimationStatus } from './animation-status.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { normalizeImageCaption, resolveKurisuPersona } from './image-caption.js';
 import { boundedImageRequestContext, detectImageRequestLanguage, imageRequestLanguageInstruction, imageResponseMatchesRequestLanguage, type ImageRequestLanguage } from './image-generation-context.js';
@@ -7,6 +8,7 @@ export type ImageGenerationFailureReason = 'safety_refusal' | 'provider_unavaila
 export type ImageLifecycleMessageInput = Readonly<{
   kind: ImageGenerationMessageKind;
   medium?: 'animation';
+  animationStatus?: AnimationStatus;
   taskId: string;
   agentId: string;
   sessionKey: string;
@@ -115,10 +117,14 @@ export function createImageGenerationMessageEnricher(
     try {
       const semanticResult = await withTimeout((async () => {
         const { persona } = await resolveKurisuPersona(api, input.agentId);
+        const fact = input.medium === 'animation' && input.kind === 'failed' && input.animationStatus && input.animationStatus !== 'queued'
+          ? animationFailures[input.animationStatus] : undefined;
         const intent = input.medium === 'animation'
           ? (input.kind === 'accepted'
-            ? 'The requested animation is starting now. React in character to the specific motion or scene and naturally convey that you are animating it. Do not imply completion or delivery.'
-            : 'The animation could not be made. React in character to the requested motion and explain the failure briefly without inventing a cause or promising an automatic retry.')
+            ? input.animationStatus === 'queued'
+              ? 'The animation request has joined the queue. Naturally mention the queue and the requested motion. Do not claim rendering started or estimate time.'
+              : 'The requested animation is starting now. React in character to the specific motion or scene and naturally convey that you are animating it. Do not imply completion or delivery.'
+            : 'The animation failed. Include this verified reason verbatim, with no speculation, additional causes or retry promises: ' + (fact ?? '具体原因未确认'))
           : input.kind === 'accepted'
           ? 'The image-generation task has actually been accepted and detached. Respond naturally in character: briefly react/comment on what the user asked to draw or edit, and naturally convey that you are drawing it now; do not imply it is already complete.'
           : input.failureReason === 'safety_refusal'
@@ -148,6 +154,7 @@ export function createImageGenerationMessageEnricher(
           });
           const message = normalizeLifecycleMessage(generated?.text);
           if (!message) return { languageMismatch: false };
+          if (fact && (!message.includes(fact) || /版权|防护|安全限制|审核|权限|政策|copyright|policy/iu.test(message))) return { languageMismatch: false };
           if (imageResponseMatchesRequestLanguage(requestContext, message, input.requestLanguage)) return { message, languageMismatch: false };
           languageMismatch = true;
         }

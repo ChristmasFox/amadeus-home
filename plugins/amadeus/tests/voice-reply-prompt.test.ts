@@ -148,3 +148,20 @@ test('status notices and /reset never replay the previous run envelope', async (
  assert.equal(noticeAfterReset,undefined);
  assert.equal(deliveryRuns.runIdFor(sessionKey),undefined);
 });
+
+test('animation follow-ups get only the verified reason for the current chat, for fifteen minutes', t => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const build = setup().get('before_prompt_build')!;
+  const sessionKey = 'agent:main:whatsapp:group:failed-animation';
+  const prompt = (runId: string, key = sessionKey) =>
+    build({}, { runId, sessionKey: key, channel: 'whatsapp' }).appendSystemContext;
+  prompt('first-request');
+  assert.equal(deliveryRuns.claimAnimation('first-request', sessionKey), sessionKey);
+  deliveryRuns.failAnimation('first-request', 'untrusted generated explanation', 'render');
+  const followup = prompt('same-chat');
+  assert.match(followup, /动画帧合成视频时出错/u);
+  assert.doesNotMatch(followup, /untrusted generated explanation/u);
+  assert.doesNotMatch(prompt('different-chat', sessionKey + '-other'), /动画帧合成视频时出错/u);
+  t.mock.timers.tick(15 * 60_000);
+  assert.doesNotMatch(prompt('later'), /动画帧合成视频时出错/u);
+});

@@ -109,7 +109,7 @@ test('gateway awaits render and replaces the caption on failure without retrying
   assert.equal(calls, 0);
   after(event, { runId });
   const envelope = await deliveryRuns.prepare(runId, reply);
-  assert.deepEqual(envelope.parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
+  assert.deepEqual(envelope.parts, [{ kind: 'text', text: '动画帧合成视频时出错' }]);
   after(event, { runId });
   assert.equal(calls, 1);
 });
@@ -174,7 +174,7 @@ test('bad storyboards, missing reference and malformed image never silently beco
     deliveryRuns.start({ ...run, runId });
     after({ ...event, params: { ...longLoop, useReference } }, { runId });
     const envelope = await deliveryRuns.prepare(runId, reply);
-    assert.deepEqual(envelope.parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
+    assert.deepEqual(envelope.parts, [{ kind: 'text', text: useReference ? '没有收到可用的参考图，请重新附图' : '生成的动画帧图无法使用' }]);
   }
   assert.equal(generations, 1);
   assert.equal(renders, 0);
@@ -186,6 +186,7 @@ test('abort releases the reply while keeping the generation slot occupied until 
   let rendered = 0;
   const { after } = instance(async () => { rendered++; return mp4; }, async () => {
     generated++;
+    if (generated > 1) return drawn;
     return new Promise<typeof drawn>(resolve => { complete = resolve; });
   });
   const controller = new AbortController();
@@ -193,14 +194,18 @@ test('abort releases the reply while keeping the generation slot occupied until 
   after(event, { runId: 'cancelled', abortSignal: controller.signal });
   await new Promise(resolve => setImmediate(resolve));
   controller.abort();
-  assert.deepEqual((await deliveryRuns.prepare('cancelled', reply)).parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
+  assert.deepEqual((await deliveryRuns.prepare('cancelled', reply)).parts, [{ kind: 'text', text: '动画任务已取消' }]);
   deliveryRuns.start({ ...run, runId: 'busy' });
   after(event, { runId: 'busy' });
-  assert.deepEqual((await deliveryRuns.prepare('busy', reply)).parts, [{ kind: 'text', text: '这次动画没做成，稍后再试一下吧。' }]);
-  complete(drawn);
+  const waiting = deliveryRuns.prepare('busy', reply);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(generated, 1);
-  assert.equal(rendered, 0);
+  complete(drawn);
+  const [part] = (await waiting).parts;
+  assert.ok(part?.kind === 'attachment');
+  assert.deepEqual(takeAnimationAsset('busy', part).bytes, mp4);
+  assert.equal(generated, 2);
+  assert.equal(rendered, 1);
 });
 
 for (const [agent, directory] of [
@@ -337,4 +342,77 @@ test('a failed start notice does not block a fast video and a failed render uses
       assert.deepEqual(takeAnimationAsset(runId, part).bytes, mp4);
     }
   }
+});
+
+test('FIFO spans independent chats, skips cancelled turns and advances after a provider error', async () => {
+  let rejectFirst!: (reason: Error) => void;
+  const first = new Promise<never>((_, reject) => { rejectFirst = reject; });
+  const calls: string[] = [];
+  const { after } = instance(async () => mp4, async request => {
+    const id = request.imageRouteContext.runId;
+    calls.push(id);
+    if (id === 'first') return first;
+    return drawn;
+  });
+  const cancelled = new AbortController();
+  const start = (id: string) => {
+    const sessionKey = run.sessionKey + id;
+    deliveryRuns.start({ ...run, sessionKey, runId: id });
+    after(event, { runId: id, sessionKey, abortSignal: id === 'skip' ? cancelled.signal : undefined });
+    return deliveryRuns.prepare(id, id + ' 配文');
+  };
+  const jobs = ['first', 'second', 'skip', 'third'].map(start);
+  cancelled.abort();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['first']);
+  rejectFirst(Error('private upstream data'));
+  const results = await Promise.all(jobs);
+  assert.deepEqual(calls, ['first', 'second', 'third']);
+  assert.deepEqual(results[0]?.parts, [{ kind: 'text', text: '生成动画帧时出错，具体原因未确认' }]);
+  assert.equal(deliveryRuns.lastAnimationFailure(run.sessionKey + 'first'), '生成动画帧时出错，具体原因未确认');
+  assert.equal(deliveryRuns.lastAnimationFailure(run.sessionKey + 'second'), undefined);
+  assert.deepEqual(results[2]?.parts, [{ kind: 'text', text: '动画任务已取消' }]);
+  for (const index of [1, 3]) {
+    const { runId, sessionKey, parts } = results[index]!;
+    assert.equal(sessionKey, run.sessionKey + runId);
+    const part = parts[0];
+    assert.ok(part?.kind === 'attachment');
+    assert.equal(part.caption, runId + ' 配文');
+    assert.deepEqual(takeAnimationAsset(runId, part).bytes, mp4);
+  }
+});
+
+test('queue deadline is reported separately and never starts the expired job', async () => {
+  let release!: (value: typeof drawn) => void;
+  let count = 0;
+  const { after } = instance(async () => mp4, async () => {
+    count++;
+    return new Promise<typeof drawn>(resolve => { release = resolve; });
+  });
+  const controller = new AbortController();
+  deliveryRuns.start({ ...run, runId: 'queue-head' });
+  after(event, { runId: 'queue-head' });
+  const sessionKey = run.sessionKey + '-timeout';
+  deliveryRuns.start({ ...run, sessionKey, runId: 'queue-timeout' });
+  after(event, { runId: 'queue-timeout', abortSignal: controller.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort(new DOMException('deadline', 'TimeoutError'));
+  const expired = await deliveryRuns.prepare('queue-timeout', reply);
+  assert.deepEqual(expired.parts, [{ kind: 'text', text: '排队超时，还没开始生成动画' }]);
+  release(drawn);
+  await deliveryRuns.prepare('queue-head', reply);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(count, 1);
+  deliveryRuns.start({ ...run, sessionKey, runId: 'retry-queued' });
+  deliveryRuns.claimAnimation('retry-queued', sessionKey);
+  assert.equal(deliveryRuns.lastAnimationFailure(sessionKey), undefined);
+});
+
+test('only explicit upstream error codes qualify as content refusals', async () => {
+  const { animationFailure } = await import('../src/animation-status.js');
+  const signal = new AbortController().signal;
+  assert.equal(animationFailure('image', { status: 429 }, signal), 'rate');
+  assert.equal(animationFailure('image', { status: 503 }, signal), 'unavailable');
+  assert.equal(animationFailure('image', { code: 'content_policy_violation' }, signal), 'rejected');
+  assert.equal(animationFailure('image', new Error('unverified safety guess'), signal), 'image');
 });

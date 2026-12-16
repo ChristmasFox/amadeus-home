@@ -46,7 +46,13 @@ export async function generateStoryboard(api: OpenClawPluginApi, input: Storyboa
   if (!configuredLogicalModel) throw Error('animation_image_model_unconfigured');
   const paths = input.useReference ? animationReferencePaths(turn.session, turn.runId) : [];
   if (input.useReference && !paths.length) throw Error('animation_reference_missing');
-  const inputImages = await Promise.all(paths.map(path => readReference(api.runtime.state.resolveStateDir(), path, turn.session)));
+  const inputImages = await Promise.all(paths.map(async path => {
+    try { return await readReference(api.runtime.state.resolveStateDir(), path, turn.session); }
+    catch (error) {
+      if (error instanceof Error && error.message.startsWith('animation_reference_')) throw error;
+      throw Error('animation_reference_unreadable');
+    }
+  }));
   const identity = inputImages.length ? ['Preserve the identity and appearance of the supplied subjects.'] : [];
   if (input.shots.length !== 9) throw Error('animation_pose_count');
   const prompt = [

@@ -232,3 +232,14 @@ test('animation notices use the requesting agent and never fall back to canned i
     assert.equal(await createImageGenerationMessageEnricher(f.api)({ ...input, medium: 'animation' }), '');
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
+
+test('animation queue and failure prompts use real task state and reject speculative explanations', async () => {
+  const f = await fixture(async () => ({ text: '版权防护导致动画帧合成视频时出错。' }));
+  try {
+    const enrich = createImageGenerationMessageEnricher(f.api);
+    await enrich({ ...input, medium: 'animation', animationStatus: 'queued' });
+    assert.match(f.calls[0].message, /joined the queue/);
+    assert.equal(await enrich({ ...input, kind: 'failed', medium: 'animation', animationStatus: 'render' }), '');
+    assert.match(f.calls.at(-1)!.message, /动画帧合成视频时出错/);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});

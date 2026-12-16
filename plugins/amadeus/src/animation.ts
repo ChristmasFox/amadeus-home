@@ -6,6 +6,7 @@ import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type, type Static } from 'typebox';
 import { animationAgent, registerAnimationAsset } from './animation-assets.js';
 import { generateStoryboard, renderStoryboard } from './illustrated-animation.js';
+import { animationFailure, animationFailures, type AnimationStatus } from './animation-status.js';
 import { deliveryRuns } from './delivery-runs.js';
 
 const name = 'amadeus_animation';
@@ -41,7 +42,7 @@ async function render(input: Animation, signal: AbortSignal, sheet: Buffer): Pro
   }
 }
 
-type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string) => Promise<string>;
+type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string, status?: AnimationStatus) => Promise<string>;
 
 export function registerAnimation(api: OpenClawPluginApi, renderClip = render, notice?: AnimationNotice): void {
   api.registerTool(context => {
@@ -63,7 +64,9 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
 
   // Tool execution may use a separate plugin instance. Only the gateway hook
   // owns the delivery run, and settlement must see its promise synchronously.
-  let illustrating = false;
+  // Chain the actual provider jobs, never the cancellable delivery promises.
+  // A late result from a cancelled request must still release the slot first.
+  let tail: Promise<void> | undefined;
   api.on('after_tool_call', (event, context) => {
     if (event.toolName !== name || event.error) return;
     const runId = event.runId ?? context.runId;
@@ -81,60 +84,54 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       return;
     }
     const subject = input.shots[0]!;
-    const notify = async (kind: 'accepted' | 'failed') => {
-      try { return await notice?.(runId, session, kind, subject); }
+    const notify = async (kind: 'accepted' | 'failed', status?: AnimationStatus) => {
+      try { return await notice?.(runId, session, kind, subject, status); }
       catch { api.logger.warn('amadeus animation notification failed stage=' + kind); return undefined; }
     };
-    if (illustrating) {
-      api.logger.warn('amadeus animation busy');
-      const failure = notify('failed').then(message => {
-        deliveryRuns.failAnimation(runId, message);
-        return [];
-      });
-      deliveryRuns.addAssets(runId, failure);
-      return failure.then(() => undefined);
-    }
-    illustrating = true;
     const deadline = AbortSignal.timeout(240_000);
     const signal = context.abortSignal ? AbortSignal.any([deadline, context.abortSignal]) : deadline;
-    const current = () => !signal.aborted && deliveryRuns.runIdFor(session) === runId
-      && deliveryRuns.has(runId) && !deliveryRuns.agentFailed(runId);
-    // Claim and capacity checks above reserve a single notice per turn.
-    // Generate it alongside the clip, but settle it before any final reply.
-    const accepted = notify('accepted');
-    let stage = 'image';
+    const active = () => deliveryRuns.runIdFor(session) === runId && deliveryRuns.has(runId) && !deliveryRuns.agentFailed(runId);
+    const check = () => {
+      signal.throwIfAborted();
+      if (!active()) throw Error('expired_turn');
+    };
+    const prior = tail;
+    const accepted = notify('accepted', prior ? 'queued' : undefined);
+    let stage: 'waiting' | 'image' | 'render' | 'registration' = 'waiting';
     const renderJob = (async () => {
-      try {
-        signal.throwIfAborted();
-        const sheet = await generateStoryboard(api, input, { session, runId }, signal);
-        if (!current()) throw Error('expired_turn');
-        stage = 'loop';
-        const bytes = await renderClip(input, signal, sheet);
-        if (!current()) throw Error('expired_turn');
-        stage = 'registration';
-        const part = registerAnimationAsset(runId, bytes);
-        api.logger.info('amadeus animation ready template=' + input.template + ' seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
-        return [part];
-      } finally {
-        illustrating = false;
-      }
+      if (prior) await prior;
+      check();
+      stage = 'image';
+      const sheet = await generateStoryboard(api, input, { session, runId }, signal);
+      check();
+      stage = 'render';
+      const bytes = await renderClip(input, signal, sheet);
+      check();
+      stage = 'registration';
+      const part = registerAnimationAsset(runId, bytes);
+      api.logger.info('amadeus animation ready template=' + input.template + ' seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
+      return [part];
     })();
-    // The provider has no AbortSignal input. Release settlement on abort but
-    // keep the generation slot occupied until the provider actually stops.
+    const slot = renderJob.then(() => undefined, () => undefined);
+    tail = slot;
+    void slot.then(() => { if (tail === slot) tail = undefined; });
+    if (prior) api.logger.info('amadeus animation queued');
     const abort = new Promise<never>((_, reject) => {
-      signal.onabort = () => reject(signal.reason);
+      if (signal.aborted) reject(signal.reason);
+      else signal.onabort = () => reject(signal.reason);
     });
-    const result = Promise.race([renderJob, abort]).catch((error: unknown) => {
-      const reason = error instanceof Error && /^animation_reference_(missing|path|size)$/u.test(error.message)
-        ? ' reason=' + error.message : '';
-      api.logger.warn('amadeus animation failed stage=' + stage + ' expired=' + !current() + reason);
-      return [];
-    }).finally(() => { signal.onabort = null; });
-    const job = Promise.all([result, accepted]).then(async ([parts]) => {
-      if (!parts.length) deliveryRuns.failAnimation(runId, current() ? await notify('failed') : undefined);
+    const job = Promise.race([renderJob, abort]).finally(() => { signal.onabort = null; }).then(async parts => {
+      await accepted;
       return parts;
+    }, async error => {
+      const reason = animationFailure(stage, error, signal);
+      api.logger.warn('amadeus animation failed stage=' + stage + ' reason=' + reason);
+      await accepted;
+      const message = active() && !signal.aborted ? await notify('failed', reason) : undefined;
+      deliveryRuns.failAnimation(runId, message || animationFailures[reason], reason);
+      return [];
     });
     deliveryRuns.addAssets(runId, job);
     return job.then(() => undefined);
-  }, { matcher: [name], timeoutMs: 250_000 });
+  }, { matcher: [name], timeoutMs: 280_000 });
 }

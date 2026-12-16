@@ -1,3 +1,4 @@
+import { animationFailures, type AnimationFailure } from './animation-status.js';
 import { createDeliveryEnvelope, createSilentDelivery, type AttachmentPart, type DeliveryContext, type DeliveryEnvelope } from './delivery-envelope.js';
 import { runReactions, stripReactFromEnvelope } from './whatsapp-react.js';
 import { decodeAgentReply, truncatedReply } from './delivery-decoder.js';
@@ -135,19 +136,29 @@ export class DeliveryRuns {
     if (run?.context.sessionKey !== sessionKey || this.runIdFor(sessionKey) !== runId) return;
     return run.animationImages;
   }
+  private recentFailures = new Map<string, { reason: AnimationFailure; expiresAt: number }>();
+  lastAnimationFailure(sessionKey: string): string | undefined {
+    const failure = this.recentFailures.get(sessionKey);
+    if (failure && failure.expiresAt > Date.now()) return animationFailures[failure.reason];
+  }
   claimAnimation(runId: string, sessionKey?: string): string | undefined {
     const run = this.runs.get(runId);
     if (!run || run.animation || run.prepared || run.preparing || run.agentFailed) return;
     const context = run.context;
     if (context.channel !== 'whatsapp' || (context.origin !== 'external_user' && context.origin !== 'inbound_voice')
       || (sessionKey && sessionKey !== context.sessionKey) || this.runIdFor(context.sessionKey) !== runId) return;
+    this.recentFailures.delete(context.sessionKey);
     run.animation = 'queued';
     return context.sessionKey;
   }
-  failAnimation(runId: string, message?: string): void {
+  failAnimation(runId: string, message?: string, reason?: AnimationFailure): void {
     const run = this.runs.get(runId);
     if (run?.animation === 'queued') {
       run.animation = 'failed';
+      if (reason && this.runIdFor(run.context.sessionKey) === runId && !run.agentFailed) {
+        this.recentFailures.set(run.context.sessionKey, { reason, expiresAt: Date.now() + 15 * 60_000 });
+        if (this.recentFailures.size > 512) this.recentFailures.delete(this.recentFailures.keys().next().value!);
+      }
       if (message) run.animationFailure = message;
     }
   }
