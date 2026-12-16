@@ -1403,14 +1403,17 @@ class PrometheusMetricsTests(unittest.TestCase):
         variable = next(item for item in dashboard["templating"]["list"] if item["name"] == "accountUsage")
         self.assertEqual(variable["current"]["value"], "estimated")
         self.assertEqual([item["value"] for item in variable["options"]], ["estimated", "payload"])
-        target, = details["targets"]
-        self.assertTrue(target["instant"])
-        self.assertIn("last_over_time(vps_account_daily_history_${accountUsage}_bytes[30d])", target["expr"])
-        self.assertIn("and on (day)", target["expr"])
-        self.assertIn("vps_daily_history_present", target["expr"])
-        self.assertNotIn("label_replace", target["expr"])
-        self.assertEqual(target["format"], "table")
+        queries = details["targets"]
+        self.assertEqual([q["refId"] for q in queries], ["A", "B"])
+        for target, metric in zip(queries, ("estimated", "payload")):
+            self.assertTrue(target["instant"])
+            self.assertNotIn("$", target["expr"], "public Grafana queries cannot interpolate variables")
+            self.assertIn(f"last_over_time(vps_account_daily_history_{metric}_bytes[30d])", target["expr"])
+            self.assertIn("and on (day)", target["expr"])
+            self.assertIn("vps_daily_history_present", target["expr"])
+            self.assertEqual(target["format"], "table")
         chart = details["options"]["getOption"]
+        self.assertIn("${accountUsage:raw}", chart)
         self.assertIn("type: 'category'", chart)
         self.assertIn("type: 'line'", chart)
         self.assertIn("connectNulls: false", chart)

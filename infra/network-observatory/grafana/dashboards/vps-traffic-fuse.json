@@ -993,7 +993,7 @@
       "options": {
         "editorMode": "code",
         "renderer": "canvas",
-        "getOption": "const rows = new Map();\nconst dates = new Set();\nfor (const frame of context.panel.data.series) {\n  const column = name => frame.fields.find(field => field.name === name)?.values;\n  const day = column('day'), account = column('account'), bytes = column('Value');\n  if (!day || !account || !bytes) continue;\n  for (let i = 0; i < day.length; i++) {\n    if (!Number.isFinite(bytes[i])) continue;\n    dates.add(day[i]);\n    if (!rows.has(account[i])) rows.set(account[i], new Map());\n    rows.get(account[i]).set(day[i], bytes[i]);\n  }\n}\nconst text = context.grafana.theme.colors.text;\nif (!dates.size) return {title: {text: '暂无账号日记录', left: 'center', top: 'middle', textStyle: {color: text.secondary, fontSize: 14}}, series: []};\nconst sorted = [...dates].sort();\nconst days = [];\nfor (let t = Date.parse(sorted[0]); t <= Date.parse(sorted.at(-1)); t += 86400000) {\n  days.push(new Date(t).toISOString().slice(0, 10));\n}\nfunction traffic(value) {\n  if (value == null) return '无记录';\n  const unit = value >= 1e9 ? 3 : value >= 1e6 ? 2 : value >= 1e3 ? 1 : 0;\n  return (value / 1000 ** unit).toFixed(unit ? 2 : 0) + ' ' + ['B', 'KB', 'MB', 'GB'][unit];\n}\nreturn {\n  backgroundColor: 'transparent',\n  color: ['#2CB5A0', '#F2A345', '#9377EA', '#EB7184', '#5096EF', '#CE77BE', '#83B44E'],\n  grid: {left: 6, right: 14, top: 18, bottom: 44, containLabel: true},\n  legend: {type: 'scroll', bottom: 0, textStyle: {color: text.primary}, pageTextStyle: {color: text.secondary}},\n  tooltip: {trigger: 'axis', confine: true, order: 'valueDesc', valueFormatter: traffic,\n    backgroundColor: context.grafana.theme.colors.background.secondary, borderColor: context.grafana.theme.colors.border.medium,\n    textStyle: {color: text.primary, fontSize: 13}},\n  xAxis: {type: 'category', data: days, axisTick: {alignWithLabel: true},\n    axisLabel: {formatter: day => day.slice(5), color: text.secondary, hideOverlap: true}},\n  yAxis: {type: 'value', min: 0, splitNumber: 5, axisLabel: {formatter: v => traffic(v).replace('.00 ', ' '), color: text.secondary},\n    splitLine: {lineStyle: {color: context.grafana.theme.colors.border.weak}}},\n  series: [...rows.keys()].sort().map(name => ({\n    name, type: 'line', symbol: 'circle', symbolSize: 7, showAllSymbol: true,\n    connectNulls: false, emphasis: {focus: 'series'},\n    data: days.map(day => rows.get(name).get(day) ?? null)\n  }))\n};"
+        "getOption": "const selected = context.grafana.replaceVariables('${accountUsage:raw}') === 'payload' ? 'B' : 'A';\nconst rows = new Map();\nconst dates = new Set();\nfor (const frame of context.panel.data.series) {\n  if (frame.refId !== selected) continue;\n  const column = name => frame.fields.find(field => field.name === name)?.values;\n  const day = column('day'), account = column('account'), bytes = column('Value') ?? column('Value #' + selected);\n  if (!day || !account || !bytes) continue;\n  for (let i = 0; i < day.length; i++) {\n    if (!Number.isFinite(bytes[i])) continue;\n    dates.add(day[i]);\n    if (!rows.has(account[i])) rows.set(account[i], new Map());\n    rows.get(account[i]).set(day[i], bytes[i]);\n  }\n}\nconst text = context.grafana.theme.colors.text;\nif (!dates.size) return {title: {text: '暂无账号日记录', left: 'center', top: 'middle', textStyle: {color: text.secondary, fontSize: 14}}, series: []};\nconst sorted = [...dates].sort();\nconst days = [];\nfor (let t = Date.parse(sorted[0]); t <= Date.parse(sorted.at(-1)); t += 86400000) {\n  days.push(new Date(t).toISOString().slice(0, 10));\n}\nfunction traffic(value) {\n  if (value == null) return '无记录';\n  const unit = value >= 1e9 ? 3 : value >= 1e6 ? 2 : value >= 1e3 ? 1 : 0;\n  return (value / 1000 ** unit).toFixed(unit ? 2 : 0) + ' ' + ['B', 'KB', 'MB', 'GB'][unit];\n}\nreturn {\n  backgroundColor: 'transparent',\n  color: ['#2CB5A0', '#F2A345', '#9377EA', '#EB7184', '#5096EF', '#CE77BE', '#83B44E'],\n  grid: {left: 6, right: 14, top: 18, bottom: 44, containLabel: true},\n  legend: {type: 'scroll', bottom: 0, textStyle: {color: text.primary}, pageTextStyle: {color: text.secondary}},\n  tooltip: {trigger: 'axis', confine: true, order: 'valueDesc', valueFormatter: traffic,\n    backgroundColor: context.grafana.theme.colors.background.secondary, borderColor: context.grafana.theme.colors.border.medium,\n    textStyle: {color: text.primary, fontSize: 13}},\n  xAxis: {type: 'category', data: days, axisTick: {alignWithLabel: true},\n    axisLabel: {formatter: day => day.slice(5), color: text.secondary, hideOverlap: true}},\n  yAxis: {type: 'value', min: 0, splitNumber: 5, axisLabel: {formatter: v => traffic(v).replace('.00 ', ' '), color: text.secondary},\n    splitLine: {lineStyle: {color: context.grafana.theme.colors.border.weak}}},\n  series: [...rows.keys()].sort().map(name => ({\n    name, type: 'line', symbol: 'circle', symbolSize: 7, showAllSymbol: true,\n    connectNulls: false, emphasis: {focus: 'series'},\n    data: days.map(day => rows.get(name).get(day) ?? null)\n  }))\n};"
       },
       "targets": [
         {
@@ -1001,10 +1001,21 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "max by (day, account) (last_over_time(vps_account_daily_history_${accountUsage}_bytes[30d])) and on (day) max by (day) (vps_daily_history_present)",
+          "expr": "max by (day, account) (last_over_time(vps_account_daily_history_estimated_bytes[30d])) and on (day) max by (day) (vps_daily_history_present)",
           "instant": true,
           "range": false,
           "refId": "A",
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "max by (day, account) (last_over_time(vps_account_daily_history_payload_bytes[30d])) and on (day) max by (day) (vps_daily_history_present)",
+          "instant": true,
+          "range": false,
+          "refId": "B",
           "format": "table"
         }
       ],
@@ -1213,5 +1224,5 @@
   "timezone": "Asia/Shanghai",
   "title": "02 VPS 流量与熔断（每日与总量）",
   "uid": "vps-traffic-fuse",
-  "version": 6
+  "version": 7
 }
