@@ -118,6 +118,8 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
     sessionKey, accountId, conversationId: 'notice', messageId: runId, inboundVoice: false,
     referenceImages: ['/media/inbound/' + agent + '.png'],
     start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendDocument: unexpected,
+    async beginImageStatus() { sent.push('🎨'); },
+    async endImageStatus(emoji) { sent.push(emoji); },
     async sendText(text, progress) { assert.equal(progress, true); sent.push(text); return {}; },
     async sendVideo(_asset, caption) { sent.push('video:' + caption); return {}; },
   });
@@ -136,10 +138,46 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   const job = after(event, { runId, sessionKey });
   after(event, { runId, sessionKey });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent, [agent + ' 来画猫了']);
+  assert.deepEqual(sent, ['🎨', agent + ' 来画猫了']);
   finish(bytes);
   await job;
-  const payload = { text: JSON.stringify({ version: 2, silent: false, parts: [{kind:'text',text:'猫追上啦！'}] }) };
+  const payload = { text: (chat === 'direct' ? '猫追上啦！' : '') + JSON.stringify({ version: 2, silent: false, parts: [{kind:'text',text:'猫追上啦！'}] }) };
   await plan.delivery.deliver(payload, { kind: 'final' });
-  assert.deepEqual(sent, [agent + ' 来画猫了', 'video:猫追上啦！']);
+  assert.deepEqual(sent, ['🎨', agent + ' 来画猫了', 'video:猫追上啦！', '✅']);
+});
+
+test('a different prefix cannot smuggle a caption into a malformed animation reply', async () => {
+  const runId = 'different-prefix';
+  deliveryRuns.start({ ...context, runId });
+  deliveryRuns.claimAnimation(runId, context.sessionKey);
+  deliveryRuns.addAssets(runId, Promise.resolve([registerAnimationAsset(runId, bytes)]));
+  const reply = JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '猫追上啦！' }] });
+  const envelope = await deliveryRuns.prepare(runId, '不同的文字' + reply);
+  const video = envelope.parts[0];
+  assert.ok(video?.kind === 'attachment');
+  assert.equal(video.caption, undefined);
+});
+
+test('animation failure ends painting even when the start notice has no text', async () => {
+  const runId = 'failed-animation';
+  const sessionKey = 'agent:main:whatsapp:secondary:direct:fixture';
+  const api = { config: {}, pluginConfig: {}, on() {}, logger: { info() {}, warn() {} } } as unknown as OpenClawPluginApi;
+  const boundary = registerDeliveryBoundary(api, { lifecycleMessageEnricher: async () => '' });
+  const sent: string[] = [];
+  const unexpected = async () => { throw Error('unexpected'); };
+  const plan = boundary.createWhatsAppPlan({
+    sessionKey, accountId: 'secondary', conversationId: 'fixture', messageId: runId, inboundVoice: false,
+    start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendDocument: unexpected, sendVideo: unexpected,
+    async beginImageStatus() { sent.push('🎨'); },
+    async endImageStatus(emoji) { sent.push(emoji); },
+    async sendText(text) { sent.push(text); return {}; },
+  });
+  plan.replyOptions.onAgentRunStart(runId);
+  deliveryRuns.start({ ...context, runId, sessionKey });
+  deliveryRuns.claimAnimation(runId, sessionKey);
+  await boundary.animationNotice(runId, sessionKey, 'accepted', '小猫');
+  deliveryRuns.failAnimation(runId, '动画失败');
+  await plan.delivery.deliver({ text: '猫追上啦！' }, { kind: 'final' });
+  plan.finalize({});
+  assert.deepEqual(sent, ['🎨', '动画失败', '❌']);
 });

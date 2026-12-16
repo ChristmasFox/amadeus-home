@@ -54,7 +54,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
           return textResult('invalid_animation_parameters', { status: 'invalid_animation_parameters' });
         }
         return textResult(
-          '开始通知由系统负责。现在结束工具调用，只返回一条符合人设的成片配文，将直接附在视频下方。不要描述进度或发语音。不要再次提交、查询进度或声称已经发送。',
+          '开始通知由系统负责。现在结束工具调用，只在结构化回复的唯一 text 部分写一条符合人设的成片配文，将直接附在视频下方。JSON 外不要重复文字。不要描述进度或发语音。不要再次提交、查询进度或声称已经发送。',
           { status: 'queued' },
         );
       },

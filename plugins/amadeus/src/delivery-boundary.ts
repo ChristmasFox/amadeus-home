@@ -104,7 +104,7 @@ function readRequestContext(contexts: Map<string, TimedRequestContext>, key: str
 }
 
 export const COMPLETION_PORTS_GLOBAL = '__amadeusCompletionPorts20261021';
-type CompletionPort = { accountId: string; conversationId: string; send: (envelope: DeliveryEnvelope) => Promise<void>; expiresAt: number; beginImageStatus?: (() => Promise<unknown>) | undefined; endImageStatus?: ((emoji: string) => Promise<unknown>) | undefined };
+type CompletionPort = { beginAnimationStatus?: (runId: string) => Promise<void>; accountId: string; conversationId: string; send: (envelope: DeliveryEnvelope) => Promise<void>; expiresAt: number; beginImageStatus?: (() => Promise<unknown>) | undefined; endImageStatus?: ((emoji: string) => Promise<unknown>) | undefined };
 const IMAGE_STATUS_PORTS_GLOBAL = '__amadeusImageStatusPorts20261120';
 const imageStatusRegistry = globalThis as Record<string, unknown>;
 const imageStatusPorts: Map<string, CompletionPort> = imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] instanceof Map
@@ -257,6 +257,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         taskId: 'animation-' + runId, requesterAgentId: agentId, channel: 'whatsapp', sessionKey,
         accountId: port.accountId, conversationId: port.conversationId, requestContext: subject,
       };
+      if (kind === 'accepted') await port.beginAnimationStatus?.(runId);
+      if (!active()) return '';
       const message = await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation' });
       if (!message || !active()) return '';
       if (kind === 'accepted') await port.send(lifecycleEnvelope(input, kind, message));
@@ -371,6 +373,17 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     version: 2 as const,
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
+      let animationRun: string | undefined;
+      const beginAnimationStatus = async (id: string) => {
+        if (animationRun || !port.beginImageStatus) return;
+        animationRun = id;
+        try { await port.beginImageStatus(); } catch { /* progress is best effort */ }
+      };
+      const finishAnimation = async (success: boolean) => {
+        if (!animationRun) return;
+        animationRun = undefined;
+        try { await port.endImageStatus?.(success ? '✅' : '❌'); } catch { /* keep delivery outcome */ }
+      };
       let resetReacted = false;
       const ackResetByReaction = (): void => {
         visible = true;
@@ -411,7 +424,9 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           sendVoice: async (_part, audio) => { const receipt = await port.sendVoice(audio); visible = true; return receipt; },
           sendAttachment: async (part: AttachmentPart) => {
             const receipt = await sendAttachment(part); visible = true;
-            if (receipt.messageId && receipt.providerPrimitive !== 'video') {
+            if (receipt.providerPrimitive === 'video') {
+              api.logger.info('amadeus animation sent caption_present=' + Boolean(part.caption));
+            } else if (receipt.messageId) {
               try { await bindImageDelivery(config, part.assetId, receipt.messageId, { channel: 'whatsapp', conversationId: port.conversationId, runId: envelope.runId }); }
               catch { api.logger.warn('amadeus asset delivery correlation failed'); }
             }
@@ -421,10 +436,13 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         }, settlement);
         if (result.final_status === 'failed') {
           const taskId = /^image_generate:([a-f0-9-]{36}):/iu.exec(envelope.runId)?.[1];
+          if (animationRun === envelope.runId) await finishAnimation(false);
           if (taskId && envelope.origin === 'media_completion') await endImageStatus(taskId, '❌');
           throw new Error(`delivery_failed:${result.failure_stage}`);
         }
-        if (result.final_status !== 'duplicate' && envelope.origin !== 'media_completion') void reactAfterDelivery(envelope.runId, port.sendReaction, api.logger);
+        if (animationRun === envelope.runId) {
+          if (result.final_status !== 'duplicate') await finishAnimation(result.provider_primitives.includes('video'));
+        } else if (result.final_status !== 'duplicate' && envelope.origin !== 'media_completion') void reactAfterDelivery(envelope.runId, port.sendReaction, api.logger);
         if (envelope.origin === 'media_completion' && envelope.runId.startsWith('image_generate:')) {
           const captionSource = deliveryRuns.captionSourceFor(envelope.runId) ?? 'none';
           const taskId = /^image_generate:([a-f0-9-]{36}):/iu.exec(envelope.runId)?.[1];
@@ -434,7 +452,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel: envelope.channel, caption_source: captionSource })}`);
         }
       };
-      completionPorts.set(port.sessionKey, { accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
+      completionPorts.set(port.sessionKey, { beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
       if (completionPorts.size > 1024) completionPorts.delete(completionPorts.keys().next().value!);
       return {
         async resumeWhatsAppDelivery(envelope: DeliveryEnvelope, video?: string) {
@@ -481,7 +499,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         },
         // A deliberate silent reply from the model (it judged the group chatter not addressed to her) is a finished turn,
         // not a missing reply: the host must not answer it with its canned "didn't catch that" fallback.
-        finalize: (result: { observedReplyDelivery?: boolean }) => visible || result.observedReplyDelivery === true || deliveryRuns.explicitSilenceFor(deliveryRuns.has(runId) ? runId : (deliveryRuns.runIdFor(port.sessionKey) ?? runId)),
+        finalize: (result: { observedReplyDelivery?: boolean }) => {
+          if (animationRun) void finishAnimation(false);
+          return visible || result.observedReplyDelivery === true || deliveryRuns.explicitSilenceFor(deliveryRuns.has(runId) ? runId : (deliveryRuns.runIdFor(port.sessionKey) ?? runId));
+        },
       };
     },
     // Use the same reviewed roster as the prompt. Only expose names for accounts on this card.

@@ -167,7 +167,18 @@ export class DeliveryRuns {
     const candidate = raw ?? run.raw;
     const persistedTruncation = run.context.origin === 'external_user' && isDegenerateRun(runId)
       && (isFragmentText(candidate) || isIncompleteJsonText(candidate));
-    const decoded = persistedTruncation ? truncatedReply(run.context) : decodeAgentReply(run.context, candidate);
+    let decoded = persistedTruncation ? truncatedReply(run.context) : decodeAgentReply(run.context, candidate);
+    // A caption may be echoed immediately before the wire object. Only accept
+    // the validated text part when the entire prefix is an exact duplicate.
+    if (run.animation && decoded.status === 'malformed' && typeof candidate === 'string' && !persistedTruncation) {
+      const split = candidate.indexOf('{');
+      if (split > 0 && split <= 1200) {
+        const retry = decodeAgentReply(run.context, candidate.slice(split));
+        const [part] = retry.envelope.parts;
+        if (retry.status === 'structured' && retry.envelope.parts.length === 1 &&
+            part?.kind === 'text' && part.text === candidate.slice(0, split).trim()) decoded = retry;
+      }
+    }
     run.raw = candidate;
     run.decodeStatus = decoded.status;
     // Strip Kurisu's trailing [react:<emoji>] before any sender sees text.
