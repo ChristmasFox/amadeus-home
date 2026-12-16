@@ -31,8 +31,9 @@ test('only the pinned main group can wake the external AI in chatter', async t =
   assert.equal(saulForGroup(path, group), undefined);
   for (const name of ['Saul', 'Goodman', 'Saul Goodman', '索尔', '律师', '古德曼', '索尔·古德曼']) {
     const result = resolveChatterMentions({ text: '@' + name + ' 来听听', speakerAccountId: 'okabe', companionE164s: {}, members: [], saul });
-    assert.deepEqual(result, { message: '@' + saul.e164 + ' 来听听', wokeCompanion: true });
+    assert.deepEqual(result, { message: '@5550100004 来听听', wokeCompanion: true });
   }
+  assert.equal(resolveSaul('@' + saul.e164, saul, true).message, '@5550100004');
   assert.equal(resolveSaul('古德曼 a@saul.com @Saulish', saul, true).woke, false);
 });
 
@@ -88,7 +89,7 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
   });
   start('human@lid');
   await send('@Saul @古德曼');
-  assert.equal(text, '@' + saul.e164 + ' 古德曼');
+  assert.equal(text, '@5550100004 古德曼');
   assert.ok(quoted);
   assert.equal(chain.get(group), 1);
   await send('@律师');
@@ -110,7 +111,7 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
   }
   start('human@lid');
   await send('@Saul');
-  assert.equal(text, '@' + saul.e164);
+  assert.equal(text, '@5550100004');
   assert.equal(chain.get(group), 1);
   for (const mentioned of [saul.lid, saul.e164.slice(1) + ':1@s.whatsapp.net']) {
     start('human@lid', [mentioned]);

@@ -27,7 +27,8 @@ export function resolveSaul(text: string, peer: SaulIdentity, allow: boolean) {
     if (/^\d/u.test(digits) && '+' + digits !== peer.e164 && digits + '@lid' !== peer.lid) return marker;
     if (!allow || woke) return '古德曼';
     woke = true;
-    return '@' + peer.e164;
+    // WhatsApp's group roster may expose only the LID for a participant.
+    return '@' + peer.lid.slice(0, -4);
   });
   return { message, woke };
 }
