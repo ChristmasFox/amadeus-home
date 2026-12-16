@@ -51,11 +51,19 @@ class QuietTests(unittest.TestCase):
     @patch("clips.caption.subprocess.run")
     def test_generated_or_video_only(self, run):
         def get():
-            return generate({"近期短评": ["之前的评语"]}, Path(__file__), "fixture")
-        for text in ["之前的评语", "NO_REPLY", "看看这个 https://example.org", "", "长"*101]:
+            return generate({"近期短评": ["之前的评语"*36]}, Path(__file__), "fixture")
+        for text in ["之前的评语"*36, "NO_REPLY", "看"*150+" https://example.org", "", "短"*149, "长"*301]:
             run.return_value.stdout = json.dumps(dict(text=text))
             self.assertEqual(get(), "")
-        run.return_value.stdout = json.dumps(dict(text="新的短评内容"))
-        self.assertEqual(get(), "新的短评内容")
+        for text in ["新"*150, "长"*300, "前"*90+"\n\n"+"后"*110]:
+            run.return_value.stdout = json.dumps(dict(text=text))
+            self.assertEqual(get(), text)
+            self.assertIn("150～300", run.call_args.kwargs["input"].decode())
+        turn = dict(version=2, silent=False, parts=[dict(kind="text", text="中"*170)])
+        run.return_value.stdout = json.dumps(dict(text=json.dumps(turn)))
+        self.assertEqual(get(), "中"*170)
+        for changed in [dict(turn, silent=True), dict(turn, parts=[dict(kind="voice", text="中"*170)])]:
+            run.return_value.stdout = json.dumps(dict(text=json.dumps(changed)))
+            self.assertEqual(get(), "")
         run.side_effect = subprocess.TimeoutExpired("mock", 1)
         self.assertEqual(get(), "")
