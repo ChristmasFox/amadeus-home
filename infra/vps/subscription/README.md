@@ -229,6 +229,18 @@ API secret、KiwiVM 凭据和生成的订阅文件已安装在 VPS 受保护路�
 40 GB 预警和 50 GB 保护线均使用十进制。熔断快照的 `dailyHistory` 提供最近 30 个已结束自然日的读数。
 Grafana 以 `vps_daily_usage_bytes` 显示今日累计，以 `vps_daily_history_bytes` 绘制逐日曲线。
 
+正常停止或重启 Xray 前，`amadeus-xray-accounting-checkpoint.service` 调用
+`accounting_service.py --checkpoint-xray` 补采一次。先部署采集程序，再将
+`../systemd/amadeus-xray-accounting-checkpoint.service.example` 安装到
+`/etc/systemd/system/` 并去掉 `.example`，执行 `systemctl daemon-reload` 和
+`systemctl enable --now amadeus-xray-accounting-checkpoint.service`。
+正常状态是 `active (exited)`。该单元没有常驻进程或监听端口。补采最多运行 3 秒，
+失败可查该单元的 journal。周期采集与补采使用同一数据库旁的 `.xray.lock` 串行读写。
+回滚前先 `systemctl disable --now amadeus-xray-accounting-checkpoint.service`。
+
+计数器重置后，已记录的用量保留，新进程的读数继续累加。日账对纳入重置读数的账号
+标记 `counterReset: true`。异常退出、补采失败或最后一次读取到停机之间仍可能漏计。
+
 `/metrics` 另按 `day`（北京时间日期）和 `account` 导出昨日、前日的账号明细。
 滚动 3 天的增量仅覆盖这两个完整自然日。Grafana 用 `last_over_time` 读取已抓取的历史，
 首次上线前更早的日期无法从现存增量恢复。用 `vps_daily_history_present` 筛选最近 30 个自然日的日记录。

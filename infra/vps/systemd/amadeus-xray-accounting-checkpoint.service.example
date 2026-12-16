@@ -1,0 +1,27 @@
+[Unit]
+Description=Record final account counters before Xray stops
+PartOf=xray.service
+After=xray.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=amadeus-accounting
+Group=amadeus-accounting
+WorkingDirectory=/usr/local/libexec/amadeus-gateway-accounting
+EnvironmentFile=/etc/amadeus-accounting/accounting.env
+ExecStart=/usr/bin/true
+ExecStop=/usr/bin/timeout --kill-after=1s 3s /usr/bin/python3 -B /usr/local/libexec/amadeus-gateway-accounting/accounting_service.py --checkpoint-xray
+TimeoutStopSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/amadeus-accounting
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=64M
+TasksMax=24
+
+[Install]
+WantedBy=xray.service

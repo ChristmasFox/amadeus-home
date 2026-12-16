@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import argparse
+import fcntl
 import grp
 import hmac
 import ipaddress
@@ -155,11 +157,19 @@ class _Payload:
     through: datetime
     total: int | None = None
     partial: bool = False
+    counter_reset: bool = False
+
+
+@dataclass(frozen=True)
+class _AccountUsage:
+    payload: int | None
+    partial: bool
+    counter_reset: bool
 
 
 def _day_payloads(
     db: sqlite3.Connection, generated_at: str, start: datetime, end: datetime, ids: tuple[str, ...],
-) -> dict[str, tuple[int | None, bool]]:
+) -> dict[str, _AccountUsage]:
     observed: dict[str, dict[str, _Payload]] = {account: {} for account in ids}
     protocols = {"vless"}
     next_day = start + timedelta(days=1)
@@ -187,6 +197,8 @@ def _day_payloads(
             counter.partial = True
             if sample >= next_day or sample > end:
                 continue
+            if reset and protocol == "vless":
+                counter.counter_reset = True
             share = amount
         else:
             duration = (sample - begin) // MICROSECOND
@@ -204,7 +216,9 @@ def _day_payloads(
         partial = not known or counters.keys() != protocols or any(
             c.partial or end - c.through > MAX_SAMPLE_GAP for c in counters.values()
         )
-        result[account] = (sum(known) if known else None, partial)
+        result[account] = _AccountUsage(
+            sum(known) if known else None, partial, any(c.counter_reset for c in counters.values()),
+        )
     return result
 
 
@@ -215,13 +229,13 @@ def _meter_bytes(fuse: Mapping) -> int | None:
 
 
 def _day_usage(
-    fuse: Mapping, start: datetime, end: datetime, payloads: dict[str, tuple[int | None, bool]],
+    fuse: Mapping, start: datetime, end: datetime, payloads: dict[str, _AccountUsage],
 ) -> dict:
     coverage = fuse.get("coverage")
     if coverage not in ("complete", "partial_coverage"):
         coverage = "unknown"
     effective = _meter_bytes(fuse)
-    known = {key: value for key, (value, _) in payloads.items() if value is not None}
+    known = {key: row.payload for key, row in payloads.items() if row.payload is not None}
     estimates = {}
     remainder = None
     if effective is not None and known:
@@ -241,10 +255,11 @@ def _day_usage(
         "day": start.date().isoformat(), "startAt": _utc(start), "endAt": _utc(end),
         "effectiveBytes": effective, "localWanBytes": _bytes(fuse.get("localWanBytes")),
         "coverage": coverage, "unattributedBytes": remainder,
-        "partial": incomplete or coverage == "unknown" or effective is None or not known or any(partial for _, partial in payloads.values()),
+        "partial": incomplete or coverage == "unknown" or effective is None or not known or any(row.partial for row in payloads.values()),
         "accounts": [
-            {"accountId": key, "payloadBytes": value, "estimatedBytes": estimates.get(key), "partial": partial}
-            for key, (value, partial) in payloads.items()
+            {"accountId": key, "payloadBytes": row.payload, "estimatedBytes": estimates.get(key),
+             "partial": row.partial, **({"counterReset": True} if row.counter_reset else {})}
+            for key, row in payloads.items()
         ],
     }
 
@@ -1022,6 +1037,54 @@ class ServiceConfig:
         )
 
 
+def _xray_generation() -> str | None:
+    result = subprocess.run(
+        ["systemctl", "show", "--property=InvocationID", "--value", "xray.service"],
+        check=False, capture_output=True, text=True, timeout=3,
+    )
+    return result.stdout.strip()[:80] or None if result.returncode == 0 else None
+
+
+def _xray(config: ServiceConfig) -> tuple[dict[str, tuple[int, int]], str]:
+    try:
+        generation = _xray_generation()
+        if not generation:
+            raise SourceFailure("unavailable")
+        result = subprocess.run(
+            [config.xray_binary, "api", "statsquery", f"--server={config.xray_stats_server}", "-pattern", XRAY_USER_STATS_PATTERN],
+            check=False, capture_output=True, text=True, timeout=8,
+        )
+        if generation != _xray_generation():
+            raise SourceFailure("unavailable")
+    except subprocess.TimeoutExpired as error:
+        raise SourceFailure("timeout") from error
+    except OSError as error:
+        raise SourceFailure("unavailable") from error
+    if result.returncode != 0 or len(result.stdout) > MAX_STATS_BODY_BYTES:
+        raise SourceFailure("unreachable" if result.returncode else "invalid_response")
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise SourceFailure("invalid_response") from error
+    return parse_xray_stats(payload), generation
+
+
+def sample_xray(config: ServiceConfig, store: AccountingStore, *, first_sample: bool = False,
+                checkpoint: bool = False) -> None:
+    lock_path = store.path.with_name(store.path.name + ".xray.lock")
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        baseline = first_sample or AccountingStore.public_snapshot(store).get("monitoringStartedAt") is None
+        if checkpoint and baseline:
+            raise SourceFailure("unavailable")
+        counters, generation = _xray(config)
+        store.record_counter_sample(
+            source="xray", protocol="vless", counters=counters, generation=generation,
+            sampled_at=utc_now(), baseline=baseline,
+        )
+        logging.info("accounting source=xray status=ok account_counters=%d checkpoint=%s", len(counters), checkpoint)
+
+
 class AccountingCollector:
     def __init__(self, config: ServiceConfig, store: AccountingStore, auth_tracker: AuthFailureTracker | None = None) -> None:
         self.config = config
@@ -1040,13 +1103,6 @@ class AccountingCollector:
             timeout=4,
         )
 
-    def _xray_generation(self) -> str | None:
-        result = subprocess.run(
-            ["systemctl", "show", "--property=InvocationID", "--value", "xray.service"],
-            check=False, capture_output=True, text=True, timeout=3,
-        )
-        return result.stdout.strip()[:80] or None if result.returncode == 0 else None
-
     def _hysteria_generation(self) -> str | None:
         result = subprocess.run(
             ["systemctl", "show", "--property=InvocationID", "--value", "hysteria-server.service"],
@@ -1054,28 +1110,9 @@ class AccountingCollector:
         )
         return result.stdout.strip()[:80] or None if result.returncode == 0 else None
 
-    def _xray(self) -> tuple[dict[str, tuple[int, int]], str | None]:
-        try:
-            generation = self._xray_generation()
-            result = subprocess.run(
-                [self.config.xray_binary, "api", "statsquery", f"--server={self.config.xray_stats_server}", "-pattern", XRAY_USER_STATS_PATTERN],
-                check=False, capture_output=True, text=True, timeout=8,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise SourceFailure("timeout") from error
-        except OSError as error:
-            raise SourceFailure("unavailable") from error
-        if result.returncode != 0 or len(result.stdout) > MAX_STATS_BODY_BYTES:
-            raise SourceFailure("unreachable" if result.returncode else "invalid_response")
-        try:
-            payload = json.loads(result.stdout)
-        except json.JSONDecodeError as error:
-            raise SourceFailure("invalid_response") from error
-        return parse_xray_stats(payload), generation
-
     def _xray_fallback(self) -> tuple[tuple[int, int], str | None]:
         try:
-            generation = self._xray_generation()
+            generation = _xray_generation()
             result = subprocess.run(
                 [self.config.xray_binary, "api", "statsquery", f"--server={self.config.xray_stats_server}", "-pattern", XRAY_FALLBACK_STATS_PATTERN],
                 check=False, capture_output=True, text=True, timeout=8,
@@ -1175,13 +1212,7 @@ class AccountingCollector:
             logging.warning("accounting source=hysteria_online status=error code=%s", code)
 
         try:
-            counters, generation = self._xray()
-            self.store.record_counter_sample(
-                source="xray", protocol="vless", counters=counters,
-                generation=generation, sampled_at=sampled_at,
-                baseline=first_sample or AccountingStore.public_snapshot(self.store).get("monitoringStartedAt") is None,
-            )
-            logging.info("accounting source=xray status=ok account_counters=%d", len(counters))
+            sample_xray(self.config, self.store, first_sample=first_sample)
         except Exception as error:
             code = error.code if isinstance(error, SourceFailure) else "unavailable"
             self.store.mark_source_error("xray", sampled_at, code)
@@ -1438,5 +1469,18 @@ def run_service() -> None:
             shutdown_thread.join(timeout=5)
 
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint-xray", action="store_true", help="Record final Xray counters before stopping")
+    if not parser.parse_args().checkpoint_xray:
+        run_service()
+        return
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    config = ServiceConfig.from_env()
+    if not config.collector_enabled or not Path(config.db_path).is_file():
+        raise SystemExit("Xray checkpoint requires an enabled collector and an existing accounting database")
+    sample_xray(config, AccountingStore(config.db_path), checkpoint=True)
+
+
 if __name__ == "__main__":
-    run_service()
+    main()

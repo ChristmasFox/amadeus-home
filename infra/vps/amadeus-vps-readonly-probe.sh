@@ -121,6 +121,7 @@ def daily_usage(value, ids):
             'payloadBytes': count(item.get('payloadBytes')),
             'estimatedBytes': count(item.get('estimatedBytes')),
             'partial': item.get('partial') is not False,
+            **({'counterReset': True} if item.get('counterReset') is True else {}),
         }
     return {
         'day': value['day'],

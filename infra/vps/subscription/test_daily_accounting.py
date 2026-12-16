@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import fcntl
 import json
+import os
+import subprocess
 import sqlite3
 import sys
 import tempfile
@@ -64,7 +67,7 @@ class DailyAccountingTests(unittest.TestCase):
         self.assertNotIn(LEGACY_ID, json.dumps(usage))
         self.assertEqual(today["accounts"][:4], [
             dict(accountId=A, payloadBytes=6, estimatedBytes=12, partial=False),
-            dict(accountId=B, payloadBytes=5, estimatedBytes=10, partial=True),
+            dict(accountId=B, payloadBytes=5, estimatedBytes=10, partial=True, counterReset=True),
             dict(accountId=C, payloadBytes=0, estimatedBytes=0, partial=False),
             dict(accountId=D, payloadBytes=None, estimatedBytes=None, partial=True),
         ])
@@ -72,7 +75,65 @@ class DailyAccountingTests(unittest.TestCase):
         self.assertTrue(today["partial"])
         self.assertEqual(yesterday["accounts"][0]["payloadBytes"], 5)
         self.assertIsNone(yesterday["accounts"][1]["payloadBytes"])
+        self.assertNotIn("counterReset", yesterday["accounts"][1])
         self.assertEqual(yesterday["unattributedBytes"], 23)
+
+    def test_xray_checkpoint_and_repeat_before_new_generation(self):
+        self.store.record_provider_sample(counter_bytes=0, total_bytes=1000, reset_at=None, sampled_at=at(0))
+        self.sample(0, {A: (10, 20)}, baseline=True)
+        payload = {"stat": [
+            {"name": f"user>>>{service.VLESS_EMAILS[A]}>>>traffic>>>{direction}", "value": value}
+            for direction, value in (("uplink", 14), ("downlink", 23))
+        ]}
+
+        def stats(*args, **kwargs):
+            lock_path = self.store.path.with_name(self.store.path.name + ".xray.lock")
+            with lock_path.open("a") as lock, self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload))
+
+        with patch.dict(os.environ, {"ACCOUNTING_DB_PATH": str(self.store.path), "ACCOUNTING_COLLECTOR_ENABLED": "true"}), \
+             patch.object(sys, "argv", ["accounting_service.py", "--checkpoint-xray"]), \
+             patch.object(service, "run_service", side_effect=AssertionError), \
+             patch.object(service, "_xray_generation", return_value="one"), \
+             patch.object(service.subprocess, "run", side_effect=stats), \
+             patch.object(service, "utc_now", side_effect=[at(20), at(21)]):
+            service.main()
+            service.main()
+        self.assertEqual(self.usage()["today"]["accounts"][0]["payloadBytes"], 7)
+        self.sample(60, {A: (2, 3)}, generation="two")
+        account = self.usage()["today"]["accounts"][0]
+        self.assertEqual(account["payloadBytes"], 12)
+        self.assertTrue(account["counterReset"])
+        self.assertTrue(account["partial"])
+
+    def test_uninitialized_checkpoint_and_unstable_generation_do_not_write(self):
+        config = service.ServiceConfig.from_env()
+        with patch.object(service, "_xray", side_effect=AssertionError), self.assertRaises(service.SourceFailure):
+            service.sample_xray(config, self.store, checkpoint=True)
+        self.store.record_provider_sample(counter_bytes=0, total_bytes=1000, reset_at=None, sampled_at=at(0))
+        self.sample(0, {A: (0, 0)}, baseline=True)
+        for generations in ([None], ["one", None], ["one", "two"]):
+            with self.subTest(generations=generations), \
+                 patch.object(service, "_xray_generation", side_effect=generations), \
+                 patch.object(service.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="{}")), \
+                 self.assertRaises(service.SourceFailure):
+                service.sample_xray(config, self.store, checkpoint=True)
+        with sqlite3.connect(self.store.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM traffic_deltas").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT generation FROM counter_state").fetchone()[0], "one")
+
+    def test_only_included_vless_resets_are_identified(self):
+        for protocol in ("hy2", "vless"):
+            self.sample(0, {A: (0, 0)}, protocol, baseline=True)
+        self.sample(20, {A: (2, 2)}, "hy2", generation="two")
+        self.sample(40, {A: (3, 0)}, generation="two")
+        self.fuse["lastSampleAt"] = at(30)
+        account = self.usage()["today"]["accounts"][0]
+        self.assertTrue(account["partial"])
+        self.assertNotIn("counterReset", account)
+        self.fuse["lastSampleAt"] = at(60)
+        self.assertTrue(self.usage()["today"]["accounts"][0]["counterReset"])
 
     def test_cap_largest_remainders_and_active_protocols(self):
         self.fuse["effectiveBytes"] = 5
