@@ -132,7 +132,7 @@ def validate(edit: dict, materials: list[dict]) -> None:
 
 
 def plan(materials: list[dict], report: dict | None = None, *, overrides: dict | None = None,
-         bpm: float = 144, beat_offset: float = 0.0, player_id: str | None = None) -> dict:
+         bpm: float = 144, beat_offset: float = 0.0, player_id: str | None = None, hype: bool = False) -> dict:
     _grid(bpm, beat_offset)
     catalog = {}
     for source in sorted(materials, key=lambda s: (not s.get("timing_trusted"), s["device_id"], s["capture_id"])):
@@ -147,7 +147,7 @@ def plan(materials: list[dict], report: dict | None = None, *, overrides: dict |
         cuts = [_manual(catalog, row) for row in rows]
         template, rejected = "manual", []
     else:
-        cuts, template, rejected = _story(catalog, report, options, bpm, beat_offset, player_id)
+        cuts, template, rejected = _story(catalog, report, options, bpm, beat_offset, player_id, hype)
     shots, at = [], 0
     for cut in cuts:
         shots.append(cut.shot(at))
@@ -328,6 +328,43 @@ def _order(chosen: list[Candidate], hook_frames: int) -> tuple[list[Cut], str]:
     return cuts, "build"
 
 
+def _hype(chosen: list[Candidate], bpm: float, offset: float) -> list[Cut]:
+    """Keep each encounter intact. Move the strongest match to the closing act."""
+    def weight(c):
+        return sum({"win": 6, "kill": 3, "knock": 2, "revive": 2}.get(m.kind, 0) for m in c.cut.marks)
+
+    final = max(chosen, key=lambda c: (weight(c), c.origin)).match_id
+    order = sorted(chosen, key=lambda c: c.match_id == final)
+    cuts, at = [], 0
+    beat = FPS * 60 / bpm
+    for i, item in enumerate(order):
+        cut = item.cut
+        last = i == len(order) - 1
+        role = "climax" if last else "hook" if not i else "rise"
+        margin = math.ceil((cut.source.get("clock_uncertainty_ms") or 0) * FPS / 1000)
+        lead = (3 if not last else 4) * FPS + margin
+        tail = (1 if not last else 1.5) * FPS + margin
+        start = max(cut.first, cut.marks[0].frame - lead)
+        stop = min(cut.stop, cut.marks[-1].frame + round(tail))
+        # Spend up to two additional beats on context to land the cut on a beat.
+        length = stop - start
+        phase = offset * FPS
+        next_beat = math.ceil((at + length - phase) / beat)
+        options = []
+        speech = _speech(cut.source)
+        for n in (next_beat, next_beat + 1):
+            extra = round(phase + n * beat) - at - length
+            for left in range(max(0, stop + extra - cut.stop), min(extra, start - cut.first) + 1):
+                a, b = start - left, stop + extra - left
+                clipped = sum(x < a < y or x < b < y for x, y in speech)
+                options.append((clipped, extra, abs(left - extra * .7), a, b))
+        if options:
+            start, stop = min(options)[-2:]
+        cuts.append(replace(cut, first=start, stop=stop, role=role))
+        at += stop - start
+    return cuts
+
+
 def _sequence(chosen: list[Candidate], bpm: float, offset: float) -> tuple[list[Cut], str]:
     step = FPS * 60 / bpm
     phase = offset * FPS
@@ -364,7 +401,7 @@ def _matches(report: dict | None) -> list[dict]:
 
 
 def _story(catalog: dict, report: dict | None, options: dict, bpm: float, offset: float,
-           player: str | None) -> tuple[list[Cut], str, list[dict]]:
+           player: str | None, hype: bool) -> tuple[list[Cut], str, list[dict]]:
     exclude, anchors = options.get("exclude", []), options.get("anchors", {})
     if (options.keys() - {"exclude", "anchors", "outro"} or not isinstance(exclude, list)
             or not isinstance(anchors, dict) or not all(isinstance(k, str) and k in catalog for k in exclude)
@@ -402,7 +439,10 @@ def _story(catalog: dict, report: dict | None, options: dict, bpm: float, offset
             continue
         rejected.append({"sha256": candidate.cut.source["sha256"], "reason": reason})
     chosen.sort(key=lambda item: item.origin + item.cut.first)
-    cuts, template = _sequence(chosen, bpm, offset)
+    if hype and chosen and not outro:
+        cuts, template = _hype(chosen, bpm, offset), "hype-v1"
+    else:
+        cuts, template = _sequence(chosen, bpm, offset)
     if outro:
         cuts.append(outro)
         if len(cuts) == 1:

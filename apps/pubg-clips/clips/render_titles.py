@@ -50,7 +50,40 @@ def _accent(draw, step):
                          fill=(*color, opacity))
 
 
-def build(folder: Path, edit: dict, voice: tuple, stem: str) -> Path | None:
+def _slash(draw, index, delta):
+    # Diagonal shutters meet at the cut. Reverse the sweep on alternate cuts.
+    direction = 1 if index % 2 else -1
+    center = 960 + direction * delta * 169
+    def stripe(left, right, color):
+        skew = direction * 365
+        draw.polygon([(left+skew, 0), (right+skew, 0),
+                      (right-skew, 1080), (left-skew, 1080)], fill=color)
+    for offset, width, color in [(-470, 7, "#76fff5"), (-400, 780, "#081019da"),
+                                 (-345, 49, "#6efff1"), (284, 108, "#ff214b"),
+                                 (407, 11, "#fff8e9"), (465, 5, "#ff214b")]:
+        stripe(center+offset, center+offset+width, color)
+    if abs(delta) < 4:
+        _accent(draw, abs(delta))
+
+
+def _title(draw, title, fade):
+    def color(rgb):
+        return (*rgb, round(255*fade))
+    draw.rectangle((0, 0, 1920, 1080), fill=(4, 9, 18, round(136*fade)))
+    path = Path("/System/Library/Fonts/Avenir Next Condensed.ttc")
+    def font(size):
+        if path.exists():
+            return ImageFont.truetype(str(path), size, index=9)
+        return ImageFont.load_default(size=size)
+    x = 960 - round(135*(1-fade)**2)
+    draw.text((x, 488), title, font=font(204), anchor="mm", fill=color((255, 249, 237)))
+    draw.polygon([(x-529, 616), (x+535, 587), (x+502, 611), (x-535, 624)],
+                 fill=color((255, 32, 72)))
+    draw.text((960, 674), "P U B G    /    D A I L Y   C U T", font=font(40),
+              anchor="mm", fill=color((117, 255, 241)))
+
+
+def build(folder: Path, edit: dict, voice: tuple, stem: str, *, title=None) -> Path | None:
     total = edit["frames"]
     accents, subtitles = {}, {}
     changes = {0, total}
@@ -61,7 +94,22 @@ def build(folder: Path, edit: dict, voice: tuple, stem: str) -> Path | None:
             changes.update(range(first, end + 1))
             for frame in range(first, end):
                 accents[frame] = frame - first
-    if not voice and not accents:
+    effects = {}
+    if title:
+        first = edit["shots"][0]
+        duration = min(95, first["out_frame"] - first["in_frame"] - 12,
+                       min(first["event_frames"], default=total) - 20)
+        if duration >= 40:
+            for frame in range(duration):
+                effects[frame] = ("title", min(10, frame+1, duration-frame))
+        for index, shot in enumerate(edit["shots"][1:], 1):
+            for delta in range(-10, 11):
+                frame = shot["at_frame"] + delta
+                if 0 <= frame < total:
+                    effects[frame] = ("slash", index % 2, delta)
+        for frame in effects:
+            changes.update((frame, frame+1))
+    if not voice and not accents and not effects:
         return None
     for cue in voice:
         first, stop = (round(cue[k] * FPS) for k in ("start", "end"))
@@ -82,10 +130,16 @@ def build(folder: Path, edit: dict, voice: tuple, stem: str) -> Path | None:
     for first, stop in itertools.pairwise(times):
         cue = subtitles.get(first, cue)
         step = accents.get(first)
-        key = (cue["start"] if cue else None, step)
+        effect = effects.get(first)
+        key = (cue["start"] if cue else None, step, effect)
         if key not in images:
             image = Image.new("RGBA", (1920, 1080))
             draw = ImageDraw.Draw(image)
+            if effect:
+                if effect[0] == "title":
+                    _title(draw, title, effect[1]/10)
+                else:
+                    _slash(draw, *effect[1:])
             if cue:
                 _caption(draw, cue)
             if step is not None:

@@ -78,6 +78,28 @@ def ready(*events):
 
 
 class AutomaticTests(unittest.TestCase):
+    def test_hype_finishes_on_the_strongest_match_and_preserves_action(self):
+        report = ready(event("one", 19), event("two", 23, "kill"))
+        report["matches"][0]["end"] = "2026-03-01T12:01:30Z"
+        report["matches"].append(dict(match_id="next", start="2026-03-01T12:02:00Z",
+                                      end="2026-03-01T12:04:00Z", events=[event("three", 155)]))
+        report.update(expected=2, verified=2)
+        materials = [material(), material(B, requested_at="2026-03-01T12:03:00Z")]
+        normal = plan(materials, report)
+        edit = plan(materials, report, hype=True)
+        self.assertEqual(edit["template"], "hype-v1")
+        self.assertLess(edit["frames"], normal["frames"])
+        first, last = edit["shots"]
+        self.assertEqual(first["evidence"], ["three"])
+        self.assertEqual(last["role"], "climax")
+        self.assertEqual(last["evidence"], ["one", "two"])
+        self.assertEqual(last["at_frame"] % 25, 0)
+        self.assertEqual(last["event_frames"][1] - last["event_frames"][0], 240)
+        validate(edit, materials)
+        manual = plan(materials, report, overrides={"shots": [pick()]}, hype=True)
+        self.assertEqual(manual["template"], "manual")
+
+
     def test_wide_clock_requires_unique_match_and_context_without_precise_cues(self):
         data = ready(event("1", 30, "kill"))
         src = material(clock_uncertainty_ms=1601)

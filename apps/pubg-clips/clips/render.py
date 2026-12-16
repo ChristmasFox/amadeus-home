@@ -68,6 +68,9 @@ def _feed(shot: dict, source: dict, pipe) -> None:
     filters = (f"fps={director.FPS}:start_time=0:round=near,"
                "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2:"
                "out_color_matrix=bt709:out_range=tv:flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1")
+    if shot.get("transition"):
+        filters += (f",boxblur=12:1:6:1:enable='lt(n,5)+gte(n,{count-5})'"
+                    f",boxblur=5:1:3:1:enable='lt(n,9)+gte(n,{count-9})'")
     args = [*_FFMPEG, "-v", "error", "-progress", "pipe:2", "-protocol_whitelist", "file",
             "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2",
             "-threads", "3", "-ss", f"{first:.9f}", "-noaccurate_seek", "-i", str(path),
@@ -93,6 +96,8 @@ def _encode(edit, sources, audio, overlay, movie, encoder):
     with subprocess.Popen(args, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         try:
             for shot in edit["shots"]:
+                if edit["template"] == "hype-v1":
+                    shot = dict(shot, transition=True)
                 _feed(shot, sources[_identity(shot)], process.stdin)
             process.stdin.close()
             if process.wait(timeout=120):
@@ -103,7 +108,7 @@ def _encode(edit, sources, audio, overlay, movie, encoder):
 
 
 def render(edit: dict, materials: list[dict], destination: Path, *, voice=(),
-           score: Path | None = None, music_db: float = -7.0, encoder: str = "auto") -> dict:
+           score: Path | None = None, music_db: float = -7.0, encoder: str = "auto", title: str | None = None) -> dict:
     """Write a new H.264/AAC movie and optional sibling subtitle tracks."""
     director.validate(edit, materials)
     if encoder == "auto":
@@ -120,7 +125,7 @@ def render(edit: dict, materials: list[dict], destination: Path, *, voice=(),
         tmp = Path(folder)
         audio, movie = tmp / "sound.wav", tmp / "movie.mp4"
         mix = sound.mix(edit, materials, audio, voice=voice, score=score, music_db=music_db)
-        overlay = render_titles.build(tmp, edit, voice, destination.stem)
+        overlay = render_titles.build(tmp, edit, voice, destination.stem, title=title)
         _encode(edit, sources, audio, overlay, movie, encoder)
         result = check(movie, edit["frames"])
         for path in paths:

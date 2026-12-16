@@ -66,6 +66,8 @@ def _music_path(home: Home, music: str | None, edit: dict, folder: Path) -> Path
         frame = None
         if climax:
             frame = climax["accent_frame"] if climax["accent_frame"] is not None else climax["at_frame"]
+        if edit.get("template") == "hype-v1" and climax and climax["event_frames"]:
+            frame = climax["event_frames"][0]
         score.compose(track, edit["frames"], climax_frame=frame or None, track=music)
         return track
     if len(music) != 64 or not all(c in "0123456789abcdef" for c in music):
@@ -79,7 +81,8 @@ def _music_path(home: Home, music: str | None, edit: dict, folder: Path) -> Path
 def _render(home, edit, materials, path, settings, voice=(), locked_score=None):
     track = locked_score or _music_path(home, settings["music"], edit, path.parent)
     metrics = render.render(edit, materials, path, voice=voice, score=track,
-                            music_db=settings["music_db"], encoder=settings["encoder"])
+                            music_db=settings["music_db"], encoder=settings["encoder"],
+                            title=settings["music"].split("-")[0].upper() if settings.get("style") else None)
     used = {shot["sha256"] for shot in edit["shots"]}
     if any(source.signature(m) != m["signature"] for m in materials if m["sha256"] in used):
         raise ValueError("original_changed")
@@ -97,6 +100,9 @@ def original(home: Home, date: str, edit: dict, materials: list[dict], *,
     music = _music(home, _hash([date, edit["revision"]]))
     settings = {"version": 1, "music": music, "music_db": home.music_db if music else 0,
                 "encoder": home.encoder, "tracks": _tracks(edit, materials)}
+
+    if edit["template"] == "hype-v1":
+        settings.update(style="hype-v1", music_db=-1)
 
     def create(path: Path) -> dict:
         if report:

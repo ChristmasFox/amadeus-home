@@ -72,7 +72,8 @@ def _reason(report: dict) -> str:
 def _edit(home: Home, report: dict, catalog: list[dict], choices: dict) -> tuple[list[dict], dict]:
     materials = [source.analyse(home.state, m) for m in catalog]
     edit = director.plan(materials, report, overrides=choices, bpm=home.bpm,
-                         beat_offset=home.beat_offset, player_id=home.player_id)
+                         beat_offset=home.beat_offset, player_id=home.player_id,
+                         hype=bool(home.hype_from and report["day"] >= home.hype_from))
     return materials, edit
 
 

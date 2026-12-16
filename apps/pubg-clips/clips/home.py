@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import date
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,13 +24,14 @@ class Home:
     beat_offset: float = 0
     encoder: str = "auto"
     notifications: str = "all"
+    hype_from: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Home":
         data = json.loads(path.read_bytes())
         keys = ("state", "inbox", "library", "exports", "archive")
         if not isinstance(data, dict) or data.keys() - {
-                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications"}:
+                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications", "hype_from"}:
             raise ValueError("invalid_settings")
         for key in keys:
             data[key] = Path(data[key])
@@ -42,6 +44,10 @@ class Home:
             data["music"] = Path(music)
         player = os.environ.get("PUBG_CLIPS_PLAYER_ID", "").strip()
         home = cls(**data, player_id=player)
+        if home.hype_from is not None and (
+                not isinstance(home.hype_from, str) or date.fromisoformat(home.hype_from).isoformat() != home.hype_from
+                or music not in ("rotate", "rejoin")):
+            raise ValueError("invalid_hype_settings")
         if home.notifications not in ("all", "failures"):
             raise ValueError("invalid_notifications")
         if home.encoder not in ("auto", "h264_videotoolbox", "libx264"):
