@@ -1395,6 +1395,20 @@ class PrometheusMetricsTests(unittest.TestCase):
         self.assertIn("vps_daily_history_bytes", history["targets"][0]["expr"])
         self.assertIn("+08:00", history["targets"][0]["expr"])
         self.assertTrue(history["targets"][0]["instant"])
+        details = by_id[10]
+        self.assertEqual(details["type"], "table")
+        self.assertEqual(details["options"]["sortBy"][0], {"displayName": "日期", "desc": True})
+        self.assertEqual(details["fieldConfig"]["defaults"]["noValue"], "未知")
+        self.assertEqual(len(details["targets"]), 3)
+        for target, field in zip(details["targets"], ("estimated_bytes", "payload_bytes", "partial")):
+            self.assertTrue(target["instant"])
+            self.assertIn(f"last_over_time(vps_account_daily_history_{field}[30d])", target["expr"])
+            self.assertIn("and on (day)", target["expr"])
+            self.assertIn("vps_daily_history_present", target["expr"])
+        fields, merge, organize = details["transformations"]
+        self.assertEqual(fields["options"]["include"]["names"], ["day", "account", "Value #A", "Value #B", "Value #C"])
+        self.assertEqual(merge["id"], "merge")
+        self.assertEqual(list(organize["options"]["renameByName"].values()), ["日期", "账号", "双向估算", "上下行载荷", "采样"])
         cycle = next(panel for panel in panels if panel["id"] == 6)
         self.assertEqual(cycle["targets"][0]["expr"], "sort_desc(vps_account_cycle_bytes)")
         self.assertTrue(cycle["targets"][0]["instant"])

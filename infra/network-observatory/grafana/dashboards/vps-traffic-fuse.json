@@ -982,6 +982,239 @@
         "type": "prometheus",
         "uid": "ano-vm"
       },
+      "description": "北京时间，不含今天。日期与整机曲线对齐，仅列出采集以来的记录。上下行载荷为代理上传与下载之和，双向估算按两段转发计算，合计不超过整机计量。采样不足时仅计已观测的载荷，无记录的用量显示未知。",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "noValue": "未知",
+          "decimals": 2,
+          "custom": {
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "日期"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "账号"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "双向估算"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-blues"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "上下行载荷"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "采样"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "color": "green",
+                        "index": 0,
+                        "text": "正常"
+                      },
+                      "1": {
+                        "color": "orange",
+                        "index": 1,
+                        "text": "采样不足"
+                  },
+                  "2": {
+                    "color": "text",
+                    "index": 2,
+                    "text": "无记录"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      },
+      "id": 10,
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "日期",
+            "desc": true
+          },
+          {
+            "displayName": "双向估算",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "max by (day, account) (last_over_time(vps_account_daily_history_estimated_bytes[30d])) and on (day) max by (day) (vps_daily_history_present)",
+          "instant": true,
+          "range": false,
+          "refId": "A",
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "max by (day, account) (last_over_time(vps_account_daily_history_payload_bytes[30d])) and on (day) max by (day) (vps_daily_history_present)",
+          "instant": true,
+          "range": false,
+          "refId": "B",
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "((max by (day, account) (last_over_time(vps_account_daily_history_partial[30d])) + 1 unless on (day, account) max by (day, account) (last_over_time(vps_account_daily_history_payload_bytes[30d]))) or max by (day, account) (last_over_time(vps_account_daily_history_partial[30d]))) and on (day) max by (day) (vps_daily_history_present)",
+          "instant": true,
+          "range": false,
+          "refId": "C",
+          "format": "table"
+        }
+      ],
+      "title": "每日各账号 · 最近 30 个自然日",
+      "type": "table",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "day",
+                "account",
+                "Value #A",
+                "Value #B",
+                "Value #C"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "day": 0,
+              "account": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4
+            },
+            "renameByName": {
+              "day": "日期",
+              "account": "账号",
+              "Value #A": "双向估算",
+              "Value #B": "上下行载荷",
+              "Value #C": "采样"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "short"
@@ -1076,7 +1309,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 45
       },
       "id": 3,
       "options": {
@@ -1153,5 +1386,5 @@
   "timezone": "Asia/Shanghai",
   "title": "02 VPS 流量与熔断（每日与总量）",
   "uid": "vps-traffic-fuse",
-  "version": 3
+  "version": 4
 }
