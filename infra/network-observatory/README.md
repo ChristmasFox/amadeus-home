@@ -26,6 +26,16 @@ The scripts are run on the `nyannyan` OrbStack machine. Supply its LAN address a
 
 The initial candidate resource ceilings are 768 MiB Loki, 256 MiB Alloy, 256 MiB collector and 384 MiB Grafana; CPU limits total 2.25. PCAP and snapshot quotas are 20 GiB and 2 GiB. Loki retention is 14 days. These are ceilings, not a request to allocate that memory eagerly.
 
+## VPS account chart
+
+The daily account chart uses the signed Grafana Business Charts plugin
+(`volkovlabs-echarts-panel` 7.3.0). On a new Grafana volume, extract the
+[plugin archive](https://grafana.com/api/plugins/volkovlabs-echarts-panel/versions/7.3.0/download)
+into `$ANO_DATA_DIR/grafana/plugins/` before starting Grafana. Verify SHA-256
+`b3255abba531d1c9878354dc59e393edd337019b4305c123a5ed42b4b10ce921`.
+Check the Grafana startup log for registration of version 7.3.0. The chart
+uses Shanghai calendar dates as categories and leaves missing observations blank.
+
 ## Operator queries
 
 To correlate an incident window, run this on the M204 OrbStack guest with UTC timestamps:

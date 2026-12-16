@@ -983,28 +983,6 @@
         "uid": "ano-vm"
       },
       "description": "最近 30 个已结束的北京时间自然日，随采集天数扩展。每条线代表一个账号。上下行载荷为代理上传与下载之和，双向估算按两段转发计算，合计不超过整机计量。采样不足时仅计已观测流量，无记录不补零。",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "decbytes",
-          "noValue": "未知",
-          "decimals": 2,
-          "min": 0,
-          "color": {
-            "mode": "palette-classic-by-name"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "fillOpacity": 0,
-            "lineWidth": 2,
-            "showPoints": "always",
-            "pointSize": 7,
-            "spanNulls": false,
-            "insertNulls": 129600000
-          }
-        },
-        "overrides": []
-      },
       "gridPos": {
         "h": 12,
         "w": 24,
@@ -1013,15 +991,9 @@
       },
       "id": 10,
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
+        "editorMode": "code",
+        "renderer": "canvas",
+        "getOption": "const rows = new Map();\nconst dates = new Set();\nfor (const frame of context.panel.data.series) {\n  const column = name => frame.fields.find(field => field.name === name)?.values;\n  const day = column('day'), account = column('account'), bytes = column('Value');\n  if (!day || !account || !bytes) continue;\n  for (let i = 0; i < day.length; i++) {\n    if (!Number.isFinite(bytes[i])) continue;\n    dates.add(day[i]);\n    if (!rows.has(account[i])) rows.set(account[i], new Map());\n    rows.get(account[i]).set(day[i], bytes[i]);\n  }\n}\nconst text = context.grafana.theme.colors.text;\nif (!dates.size) return {title: {text: '暂无账号日记录', left: 'center', top: 'middle', textStyle: {color: text.secondary, fontSize: 14}}, series: []};\nconst sorted = [...dates].sort();\nconst days = [];\nfor (let t = Date.parse(sorted[0]); t <= Date.parse(sorted.at(-1)); t += 86400000) {\n  days.push(new Date(t).toISOString().slice(0, 10));\n}\nfunction traffic(value) {\n  if (value == null) return '无记录';\n  const unit = value >= 1e9 ? 3 : value >= 1e6 ? 2 : value >= 1e3 ? 1 : 0;\n  return (value / 1000 ** unit).toFixed(unit ? 2 : 0) + ' ' + ['B', 'KB', 'MB', 'GB'][unit];\n}\nreturn {\n  backgroundColor: 'transparent',\n  color: ['#2CB5A0', '#F2A345', '#9377EA', '#EB7184', '#5096EF', '#CE77BE', '#83B44E'],\n  grid: {left: 6, right: 14, top: 18, bottom: 44, containLabel: true},\n  legend: {type: 'scroll', bottom: 0, textStyle: {color: text.primary}, pageTextStyle: {color: text.secondary}},\n  tooltip: {trigger: 'axis', confine: true, order: 'valueDesc', valueFormatter: traffic,\n    backgroundColor: context.grafana.theme.colors.background.secondary, borderColor: context.grafana.theme.colors.border.medium,\n    textStyle: {color: text.primary, fontSize: 13}},\n  xAxis: {type: 'category', data: days, axisTick: {alignWithLabel: true},\n    axisLabel: {formatter: day => day.slice(5), color: text.secondary, hideOverlap: true}},\n  yAxis: {type: 'value', min: 0, splitNumber: 5, axisLabel: {formatter: v => traffic(v).replace('.00 ', ' '), color: text.secondary},\n    splitLine: {lineStyle: {color: context.grafana.theme.colors.border.weak}}},\n  series: [...rows.keys()].sort().map(name => ({\n    name, type: 'line', symbol: 'circle', symbolSize: 7, showAllSymbol: true,\n    connectNulls: false, emphasis: {focus: 'series'},\n    data: days.map(day => rows.get(name).get(day) ?? null)\n  }))\n};"
       },
       "targets": [
         {
@@ -1029,7 +1001,7 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "label_replace(max by (day, account) (last_over_time(vps_account_daily_history_${accountUsage}_bytes[30d])) and on (day) max by (day) (vps_daily_history_present), \"day\", \"${1}T00:00:00+08:00\", \"day\", \"(.+)\")",
+          "expr": "max by (day, account) (last_over_time(vps_account_daily_history_${accountUsage}_bytes[30d])) and on (day) max by (day) (vps_daily_history_present)",
           "instant": true,
           "range": false,
           "refId": "A",
@@ -1037,55 +1009,8 @@
         }
       ],
       "title": "每日各账号 · ${accountUsage:text}",
-      "type": "timeseries",
-      "transformations": [
-        {
-          "id": "filterFieldsByName",
-          "options": {
-            "include": {
-              "names": [
-                "day",
-                "account",
-                "Value"
-              ]
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "field": "day",
-                "desc": false
-              }
-            ]
-          }
-        },
-        {
-          "id": "groupingToMatrix",
-          "options": {
-            "columnField": "account",
-            "rowField": "day",
-            "valueField": "Value",
-            "emptyValue": "null"
-          }
-        },
-        {
-          "id": "convertFieldType",
-          "options": {
-            "conversions": [
-              {
-                "targetField": "day\\account",
-                "destinationType": "time",
-                "dateFormat": "YYYY-MM-DDTHH:mm:ssZ"
-              }
-            ]
-          }
-        }
-      ],
-      "timeFrom": "${accountDays}d",
-      "hideTimeOverride": true
+      "type": "volkovlabs-echarts-panel",
+      "pluginVersion": "7.3.0"
     },
     {
       "datasource": {
@@ -1277,24 +1202,6 @@
         ],
         "multi": false,
         "includeAll": false
-      },
-      {
-        "name": "accountDays",
-        "type": "query",
-        "hide": 2,
-        "refresh": 2,
-        "skipUrlSync": true,
-        "datasource": {
-          "type": "prometheus",
-          "uid": "ano-vm"
-        },
-        "query": "query_result((count(count by (day) (last_over_time(vps_account_daily_history_partial[30d])) and on (day) max by (day) (vps_daily_history_present)) + 1) or vector(31))",
-        "regex": "/} (\\d+)/",
-        "current": {
-          "text": "31",
-          "value": "31"
-        },
-        "options": []
       }
     ]
   },
@@ -1306,5 +1213,5 @@
   "timezone": "Asia/Shanghai",
   "title": "02 VPS 流量与熔断（每日与总量）",
   "uid": "vps-traffic-fuse",
-  "version": 5
+  "version": 6
 }
