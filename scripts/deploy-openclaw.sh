@@ -1483,7 +1483,7 @@ ensure_openclaw_searxng_no_proxy
 # Check the journal on the old container. Its first upgrade has no journal,
 # so allow a longer quiet period for model calls that are invisible to us.
 whatsapp_switch_state() {
-  local state window=10
+  local state window=30
   state="$(orb -m "$MACHINE" -u root docker exec -i openclaw node --no-warnings - <<'JS'
 const { DatabaseSync } = require('node:sqlite');
 const file = require('node:path').join(process.env.OPENCLAW_STATE_DIR, 'state', 'wa-restart.sqlite');
@@ -1494,7 +1494,7 @@ if (!require('node:fs').statSync(file, { throwIfNoEntry: false })) {
   const now = Date.now();
   const busy = db.prepare(`SELECT 1 FROM turns WHERE updated >= ?
     OR (state IN ('running','ready','sending') AND updated >= ?) LIMIT 1`)
-    .get(now - 10000, now - 1800000);
+    .get(now - 30000, now - 1800000);
   db.close();
   console.log(busy ? 'busy' : 'idle');
 }

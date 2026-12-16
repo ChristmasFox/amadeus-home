@@ -29,14 +29,12 @@ const name = 'amadeus_self';
 const sections = ['overview', 'environment', 'version', 'changelog', 'capabilities', 'health'] as const;
 const parameters = Type.Object({ section: Type.Union(sections.map(section => Type.Literal(section))) }, { additionalProperties: false });
 
-const shared = {
+const personal: Record<string, string> = {
   web_search: '联网搜索', web_fetch: '读取网页', image_generate: '生成图片', amadeus_web_image: '搜图',
   amadeus_image_upscale: '放大图片', amadeus_animation: '制作无声短动画',
   pubg_search_matches: '搜索 PUBG 对局', pubg_query_stats: '查询 PUBG 战绩', pubg_get_review_facts: '复盘 PUBG',
   steam_game_info: '查询 Steam 游戏', steam_get_profile: '查询 Steam 资料', steam_get_playtime: '查询 Steam 时长',
-};
-const personal: Record<string, string> = {
-  ...shared,
+
   memory_search: '搜索记忆', amadeus_remember: '管理记忆', amadeus_market_quote: '查询行情',
   amadeus_habitat_status: '查询家居状态（客厅空调无法回读）', amadeus_habitat_command: '家居控制（仅限本轮明确指令）',
   amadeus_macos_host_status: '查询 Mac 状态', amadeus_homelab_status: '查询家庭服务', amadeus_vps_report: '查询 VPS 报告',
@@ -62,36 +60,38 @@ export function registerSelf(api: OpenClawPluginApi, deps: OwnerDependencies & {
       && /^(?:whatsapp:)?\+?([1-9]\d{6,14})(?:@s\.whatsapp\.net)?$/u.exec(sender ?? '')?.[1] === digits;
   };
 
-  api.on('before_prompt_build', (_event, ctx) => {
-    const { agentId, sessionKey, runId, toolAuthority } = ctx;
-    if (sessionKey && runId) turns.delete(turnId(sessionKey, runId));
-    if (agentId !== 'main' || !sessionKey?.startsWith('agent:main:') || !toolAuthority || ctx.trigger !== 'user') return;
-    const meta = ctx as { amadeusSenderIsOwner?: boolean; amadeusCatalogToolNames?: string[]; amadeusDirectToolNames?: string[] };
+  function ownerTurn(ctx: {
+    agentId?: string; sessionKey?: string; trigger?: string; channel?: string; accountId?: string; senderId?: string;
+    inputProvenance?: { kind: string; sourceSessionKey?: string; sourceTool?: string };
+  }) {
+    const meta = ctx as { amadeusSenderIsOwner?: boolean };
     const origin = ctx.inputProvenance;
-    const privateView = ctx.channel === 'whatsapp' && meta.amadeusSenderIsOwner === true
+    return ctx.agentId === 'main' && ctx.trigger === 'user'
+      && ctx.channel === 'whatsapp' && meta.amadeusSenderIsOwner === true
       && (!origin || (origin.kind === 'external_user' && !origin.sourceSessionKey && !origin.sourceTool))
-      && verified(sessionKey, ctx.accountId, ctx.senderId);
-    const labels: Record<string, string> = privateView ? personal : shared;
-    const tools = Object.keys(labels).filter(tool => toolAuthority.allows(tool));
+      && !!ctx.sessionKey && verified(ctx.sessionKey, ctx.accountId, ctx.senderId);
+  }
+
+  api.on('before_prompt_build', (_event, ctx) => {
+    if (!ownerTurn(ctx)) return;
+    const facts = ['以下是内部运行信息。仅在被问及自身时使用，能力以本轮授权工具为准，详情可查 amadeus_self。'];
+    if (current) facts.push(`Amadeus Lab ${current.version} @ ${current.revision.slice(0, 12)}，Lab 配置为 ${topology}。`);
+    if (ctx.modelId) facts.push(`本轮 WhatsApp 模型为 ${ctx.modelId}。`);
+    if (recent?.length) facts.push(`近期变化（不代表当前授权）有${recent.slice(0, 2).join('、')}。`);
+    return { appendSystemContext: facts.join('\n') };
+  });
+
+  api.on('before_prompt_build', (_event, ctx) => {
+    const { sessionKey, runId, toolAuthority } = ctx;
+    if (!sessionKey || !runId) return;
+    const id = turnId(sessionKey, runId);
+    turns.delete(id);
+    if (!ownerTurn(ctx) || !toolAuthority?.allows(name)) return;
+    const meta = ctx as { amadeusCatalogToolNames?: string[]; amadeusDirectToolNames?: string[] };
+    const tools = (meta.amadeusDirectToolNames ?? Object.keys(personal)).filter(tool => toolAuthority.allows(tool));
     const catalog = toolAuthority.allows('tool_search') ? meta.amadeusCatalogToolNames ?? [] : [];
-    const discovered = catalog.filter(tool => Object.hasOwn(labels, tool) && !tools.includes(tool));
-    const summary = ['Kurisu 本轮能力摘要。仅在相关时自然提及，操作权限和服务状态以实际回执为准。'];
-    if (tools.length) summary.push(`本轮直接提供的部分工具支持${tools.map(tool => labels[tool]).join('、')}。`);
-    if (discovered.length) summary.push(`通过 tool_search 可查找${discovered.map(tool => labels[tool]).join('、')}。`);
-    if (privateView) {
-      if (current) summary.push(`Amadeus Lab ${current.version} @ ${current.revision.slice(0, 12)}，Lab 配置为 ${topology}。`);
-      if (ctx.modelId) summary.push(`本轮 WhatsApp 模型为 ${ctx.modelId}。`);
-      if (recent?.length) summary.push(`近期变化（不代表当前授权）有${recent.slice(0, 2).join('、')}`);
-      if (toolAuthority.allows(name)) {
-        summary.push('自身详情查 amadeus_self。');
-        if (runId) {
-          const direct = (meta.amadeusDirectToolNames ?? tools).filter(tool => toolAuthority.allows(tool));
-          turns.set(turnId(sessionKey, runId), { tools: direct, model: ctx.modelId, catalog });
-          if (turns.size > 128) turns.delete(turns.keys().next().value!);
-        }
-      }
-    } else summary.push('不透露私人能力和内部部署信息。');
-    return { prependContext: summary.join('\n') };
+    turns.set(id, { tools, model: ctx.modelId, catalog });
+    if (turns.size > 128) turns.delete(turns.keys().next().value!);
   }, { requiresToolAuthority: true });
 
   api.on('agent_end', (event, ctx) => {

@@ -44,6 +44,8 @@ export function installSource(original, template, hostRoot, statusTemplate) {
   for (const [anchor, replacement] of [
     ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
     ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn,'],
+    ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
+      'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['groupMetadata.start();', 'groupMetadata.start();\n\tvoid recoverAmadeusReplies(options, socketSession, groupMetadata).catch(() => console.error("AMADEUS_WHATSAPP_RESTART=failed"));'],
   ]) {
     if (output.split(anchor).length !== 2) throw Error('whatsapp_restart_anchor:' + anchor);

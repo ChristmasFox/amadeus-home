@@ -229,16 +229,16 @@ export function checkArchitecture(root = REPO_ROOT) {
       'ctx.amadeusSenderIsOwner !== true || !current(turn, ctx)',
       'if (!prepared || turn.state !== bound || !current(turn, ctx)) return close(turn)',
     ].every((guard) => content.includes(guard));
-    const selfContext = path === join(root, 'plugins/amadeus/src/self.ts') && !systemContext && [
+    const selfContext = path === join(root, 'plugins/amadeus/src/self.ts') && !/\b(?:prependContext|appendContext|prependSystemContext)\b/u.test(content) && [
       'requiresToolAuthority: true',
-      "agentId !== 'main' || !sessionKey?.startsWith('agent:main:') || !toolAuthority || ctx.trigger !== 'user'",
+      "ctx.agentId === 'main' && ctx.trigger === 'user'",
       "ctx.channel === 'whatsapp' && meta.amadeusSenderIsOwner === true",
       "origin.kind === 'external_user' && !origin.sourceSessionKey && !origin.sourceTool",
-      'verified(sessionKey, ctx.accountId, ctx.senderId)',
+      'verified(ctx.sessionKey, ctx.accountId, ctx.senderId)',
       'account !== ownerRouting(api).ownerWhatsappAccountId',
       'isOwnerDirectSession(session, digits)',
-      'privateView ? personal : shared',
-      'if (privateView)',
+      'if (!ownerTurn(ctx)) return;',
+      'if (!ownerTurn(ctx) || !toolAuthority?.allows(name)) return;',
       'toolAuthority.allows(tool)',
       "toolAuthority.allows('tool_search')",
     ].every((guard) => content.includes(guard));

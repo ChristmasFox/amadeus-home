@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as directory:
     db.execute("create table turns(state text, updated integer)")
     for status, age, idle in [("ready", 60, False), ("running", 45, False),
                               ("sending", 15, False), ("sent", 1, False),
-                              ("sent", 60, True), ("running", 1900, True)]:
+                              ("sent", 13, False), ("sent", 31, True), ("running", 1900, True)]:
         db.execute("delete from turns")
         db.execute("insert into turns values(?,?)", (status, int((time.time() - age) * 1000)))
         db.commit()

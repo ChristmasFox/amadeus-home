@@ -18,7 +18,7 @@ function fixture(t: TestContext, data: unknown = build) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const manifestPath = join(dir, 'self.json');
   writeFileSync(manifestPath, JSON.stringify(data));
-  type Hook = (...args: unknown[]) => { prependContext?: string } | undefined;
+  type Hook = (...args: unknown[]) => { appendSystemContext?: string } | undefined;
   const hooks = new Map<string, Hook>();
   type Tool = { execute(id: string, params: unknown): Promise<{ details: unknown }> };
   let factory!: (context: unknown) => Tool | null;
@@ -26,8 +26,7 @@ function fixture(t: TestContext, data: unknown = build) {
     runtime: { version: 'runtime-version' },
     pluginConfig: { ownerWhatsappAccountId: 'secondary' },
     on(name: string, handler: Hook, opts?: { requiresToolAuthority: boolean }) {
-      if (name === 'before_prompt_build') assert.equal(opts?.requiresToolAuthority, true);
-      hooks.set(name, handler);
+      hooks.set(opts?.requiresToolAuthority ? 'authorized' : name, handler);
     },
     registerTool(fn: typeof factory) { factory = fn; },
   } as unknown as OpenClawPluginApi;
@@ -35,13 +34,19 @@ function fixture(t: TestContext, data: unknown = build) {
   const runId = t.name;
   const route = { agentId: 'main', sessionKey };
   return {
-    prompt: (extra = {}) => hooks.get('before_prompt_build')!({}, {
-      ...route, runId, trigger: 'user', channel: 'whatsapp', accountId: 'secondary', senderId: owner,
-      amadeusSenderIsOwner: true, modelId: 'active-model', amadeusCatalogToolNames: ['pubg_query_stats'],
-      amadeusDirectToolNames: ['new_tool', 'removed_tool', 'amadeus_self', 'amadeus_animation', 'amadeus_habitat_status', 'tool_search'],
-      toolAuthority: { allows: (name: string) => ['new_tool', 'tool_search', 'amadeus_self', 'amadeus_animation', 'amadeus_habitat_status'].includes(name) },
-      ...extra,
-    })?.prependContext,
+    prompt: (extra = {}) => {
+      const ctx = {
+        ...route, runId, trigger: 'user', channel: 'whatsapp', accountId: 'secondary', senderId: owner,
+        amadeusSenderIsOwner: true, modelId: 'active-model', amadeusCatalogToolNames: ['pubg_query_stats'],
+        amadeusDirectToolNames: ['new_tool', 'removed_tool', 'amadeus_self', 'amadeus_animation', 'amadeus_habitat_status', 'tool_search'],
+        toolAuthority: { allows: (name: string) => ['new_tool', 'tool_search', 'amadeus_self', 'amadeus_animation', 'amadeus_habitat_status'].includes(name) },
+        ...extra,
+      };
+      const result = hooks.get('before_prompt_build')!({ prompt: '？' }, { ...ctx, toolAuthority: undefined });
+      assert.deepEqual(Object.keys(result ?? {}).filter(k => k !== 'appendSystemContext'), []);
+      assert.equal(hooks.get('authorized')!({}, ctx), undefined);
+      return result?.appendSystemContext;
+    },
     tool: (extra = {}) => factory({
       ...route, amadeusHabitatRunId: runId, messageChannel: 'whatsapp', agentAccountId: 'secondary',
       requesterSenderId: owner, senderIsOwner: true, ...extra,
@@ -56,7 +61,7 @@ test('owner sees the running build, not a release inferred from its version', as
   const section = async (section: string) => (await instance.execute('id', { section })).details;
   assert.deepEqual(await section('version'), { status: 'unavailable' });
   const context = prompt()!;
-  for (const word of ['新增测试功能', 'active-model', '1.2.3', 'M204', '家居', 'PUBG', '动画']) assert.ok(context.includes(word));
+  for (const word of ['新增测试功能', 'active-model', '1.2.3', 'M204', 'amadeus_self']) assert.ok(context.includes(word));
   assert.doesNotMatch(context, /搜图|Steam|正式功能/u);
   assert.deepEqual(await section('version'), { version: build.version, revision: build.revision, builtAt: build.builtAt });
   assert.deepEqual(await section('changelog'), { changesSinceRelease: build.changes, releases: build.releases });
@@ -80,14 +85,12 @@ test('group, guest, unverified or delegated input never gains private context', 
   const group = { sessionKey: 'agent:main:whatsapp:group:123@g.us' };
   for (const change of [group, { senderId: '12025550124' }, { accountId: 'other' }, { amadeusSenderIsOwner: false },
     { amadeusSenderIsOwner: undefined }, { inputProvenance: { kind: 'inter_session' } }]) {
-    const text = prompt(change)!;
-    assert.match(text, /动画/u);
-    assert.doesNotMatch(text, /1\.2\.3|M204|active-model|新增测试功能|家居|amadeus_self/u);
+    assert.equal(prompt(change), undefined);
   }
   for (const change of [group, { requesterSenderId: '12025550124' }, { agentAccountId: 'other' }, { senderIsOwner: false },
     { agentId: 'okabe' }, { messageChannel: 'telegram' }]) assert.equal(tool(change), null);
   assert.equal(prompt({ agentId: 'okabe' }), undefined);
-  assert.equal(prompt({ toolAuthority: undefined }), undefined);
+  assert.equal(prompt({ trigger: 'heartbeat' }), undefined);
 });
 
 test('corrupt build data is unknown, with no guessed version or topology', async t => {
