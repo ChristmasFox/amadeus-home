@@ -17,6 +17,14 @@ config['tools']['toolsBySender'] = {'*': {'allow': [*prepare.NON_OWNER_TOOL_ALLO
 config['channels']['whatsapp']['allowFrom'] = ['+15550100000', '*']
 config['channels']['whatsapp']['accounts']['secondary'].update({'dmPolicy': 'open', 'allowFrom': ['+15550100000', '*']})
 config = prepare.configure_okabe(config)
+accounts = config['channels']['whatsapp']['accounts']
+accounts['mayuri'] = json.loads(json.dumps(accounts['okabe']))
+for name in ('okabe', 'mayuri'):
+    accounts.setdefault(name, {})['groups'] = {'*': {'requireMention': True, 'tools': {'allow': list(prepare.LEGACY_COMPANION_TOOLS)}}}
+for _ in range(2):
+    prepare.ensure_companion_animation(config['channels']['whatsapp'])
+    for name in ('okabe', 'mayuri'):
+        assert accounts[name]['groups']['*']['tools']['allow'] == [*prepare.LEGACY_COMPANION_TOOLS, 'amadeus_animation']
 source = Path('scripts/deploy-openclaw.sh').read_text()
 anchor = 'orb -m "$MACHINE" -u root python3 - "$OPENCLAW_DATA_DIR/config/openclaw.json" <<\'PY\'\n'
 assert source.count(anchor) >= 1

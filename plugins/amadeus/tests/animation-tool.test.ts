@@ -48,7 +48,7 @@ test('one animation per WhatsApp turn including parallel and sequential retries'
   let count = 0;
   const factory = toolFor(async () => { count++; return mp4; });
   assert.equal(factory('agent:main:telegram:group:test'), null);
-  assert.equal(factory('agent:okabe:whatsapp:group:test'), null);
+  assert.equal(factory('agent:other:whatsapp:group:test'), null);
   const tool = factory(run.sessionKey)!;
   const runId = 'animation-tool';
   deliveryRuns.start({ ...run, runId });
@@ -200,7 +200,10 @@ test('abort releases the reply while keeping the generation slot occupied until 
   assert.equal(rendered, 0);
 });
 
-for (const directory of ['media/inbound', 'workspace/main/media/inbound/turn']) test(`reference images in ${directory} require the matching WhatsApp upload and reject symlinks`, async () => {
+for (const [agent, directory] of [
+  ['main', 'media/inbound'], ['main', 'workspace/main/media/inbound/turn'],
+  ['okabe', 'workspace-okabe/media/inbound'], ['mayuri', 'workspace-mayuri/media/inbound'],
+] as const) test(`reference images in ${directory} require the matching WhatsApp upload and reject symlinks`, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'animation-reference-')));
   const upload = join(root, directory, 'subject.png');
   const hooks = new Map<string, (event: object, context: object) => unknown>();
@@ -220,7 +223,7 @@ for (const directory of ['media/inbound', 'workspace/main/media/inbound/turn']) 
     on(name: string, hook: (event: object, context: object) => unknown) { hooks.set(name, hook); },
     registerTool() {},
   } as unknown as OpenClawPluginApi;
-  const context = { sessionKey: 'agent:main:whatsapp:direct:reference', messageId: 'm1', runId: 'r1' };
+  const context = { sessionKey: `agent:${agent}:whatsapp:direct:reference`, messageId: 'm1', runId: 'r1' };
   const request = (runId = 'r1') => generateStoryboard(api, { ...illustrated, useReference: true },
     { session: context.sessionKey, runId }, new AbortController().signal);
   try {
@@ -237,6 +240,20 @@ for (const directory of ['media/inbound', 'workspace/main/media/inbound/turn']) 
     hooks.get('before_prompt_build')!({ prompt: '[media attached: media://inbound/subject.png (image/png)]' }, context);
     assert.deepEqual(await request(), sheet);
     await assert.rejects(request('other'), /reference_missing/);
+    if (agent !== 'main') {
+      const other = agent === 'okabe' ? 'mayuri' : 'okabe';
+      const foreign = join(root, 'workspace-' + other, 'media/inbound/subject.png');
+      await mkdir(join(root, 'workspace-' + other, 'media/inbound'), { recursive: true });
+      await writeFile(foreign, sheet);
+      const next = { ...context, messageId: 'foreign' };
+      await hooks.get('message_received')!({ media: [{ path: foreign, contentType: 'image/png' }] }, next);
+      hooks.get('before_dispatch')!({ content: '动画' }, next);
+      hooks.get('before_prompt_build')!({ prompt: '[media attached: ' + foreign + ' (image/png)]' }, next);
+      await assert.rejects(request(), /reference_path/);
+      await hooks.get('message_received')!({ media: [{ path: upload, contentType: 'image/png' }] }, context);
+      hooks.get('before_dispatch')!({ content: '动画' }, context);
+      hooks.get('before_prompt_build')!({ prompt: '[media attached: ' + upload + ' (image/png)]' }, context);
+    }
     await rm(upload);
     await writeFile(join(root, 'private'), sheet);
     await symlink(join(root, 'private'), upload);
@@ -249,8 +266,9 @@ for (const directory of ['media/inbound', 'workspace/main/media/inbound/turn']) 
   }
 });
 
-test('loop queues nine poses without subtitles and delivers one video', async () => {
-  const runId = 'nine-frame';
+for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} queues nine poses and delivers one video`, async () => {
+  const runId = 'nine-frame-' + agent;
+  const group = { ...run, sessionKey: `agent:${agent}:whatsapp:group:demo` };
   const shots = Array.from({ length: 9 }, (_, i) => '橘猫挥手姿势' + i);
   const input = { template: 'loop', shots };
   let calls = 0;
@@ -265,14 +283,14 @@ test('loop queues nine poses without subtitles and delivers one video', async ()
     assert.ok(request.prompt.endsWith('Row 3, column 3: ' + shots[8]));
     return drawn;
   });
-  const tool = factory(run)!;
+  const tool = factory(group)!;
   for (const bad of [shots.slice(1), [...shots, 'extra'], [...shots.slice(1), shots[1]]]) {
     assert.equal((await tool.execute('bad', { ...input, shots: bad })).details.status, 'invalid_animation_parameters');
   }
-  deliveryRuns.start({ ...run, runId });
+  deliveryRuns.start({ ...group, runId });
   const result = await tool.execute('loop', input);
   assert.equal(result.details.status, 'queued');
-  after({ ...event, params: input, result }, { runId });
+  after({ ...event, params: input, result }, { runId, sessionKey: group.sessionKey });
   const envelope = await deliveryRuns.prepare(runId, reply);
   assert.equal(calls, 1);
   const video = envelope.parts[1]!;

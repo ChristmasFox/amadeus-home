@@ -10,8 +10,8 @@ test('voice lease stays lifecycle-only and typed prompts request v2',()=>{
  assert.equal(hasActiveWhatsAppVoiceLease('whatsapp','voice-s'),true);assert.equal(hasActiveWhatsAppVoiceLease('telegram','voice-s'),false);
  const prompt=hooks.get('before_prompt_build')?.({}, {runId:'prompt-r',sessionKey:'voice-s',channel:'whatsapp'});assert.match(prompt.appendSystemContext,/Japanese voice part/u);assert.match(prompt.appendSystemContext,/"version":2/u);delete(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL];
 });
-test('WhatsApp animation prompt limits the mandatory reference rule to public figures', () => {
- const prompt = setup().get('before_prompt_build')?.({}, {runId:'animation-prompt',sessionKey:'animation-session',channel:'whatsapp'});
+for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animation prompt uses loop by default`, () => {
+ const prompt = setup().get('before_prompt_build')?.({}, {runId:'animation-prompt',sessionKey:`agent:${agent}:whatsapp:group:animation`,channel:'whatsapp'});
  const context = prompt.appendSystemContext;
  assert.match(context, /amadeus_animation/u);
  assert.match(context, /默认选 loop.*九个不同连续姿势/u);

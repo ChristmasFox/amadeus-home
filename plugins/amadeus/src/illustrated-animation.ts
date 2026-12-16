@@ -20,9 +20,12 @@ function imageType(bytes: Buffer) {
   throw Error('animation_image_format');
 }
 
-async function readReference(state: string, path: string) {
+async function readReference(state: string, path: string, session: string) {
   const canonical = await realpath(path);
-  const roots = [state, join(state, 'workspace'), join(state, 'workspace', 'main')];
+  const companion = /^agent:(okabe|mayuri):whatsapp:/u.exec(session)?.[1];
+  const roots = companion
+    ? [state, join(state, 'workspace-' + companion)]
+    : [state, join(state, 'workspace'), join(state, 'workspace', 'main')];
   if (canonical !== path || !roots.some(dir => path.startsWith(join(dir, 'media/inbound') + '/'))) {
     throw Error('animation_reference_path');
   }
@@ -43,7 +46,7 @@ export async function generateStoryboard(api: OpenClawPluginApi, input: Storyboa
   if (!configuredLogicalModel) throw Error('animation_image_model_unconfigured');
   const paths = input.useReference ? animationReferencePaths(turn.session, turn.runId) : [];
   if (input.useReference && !paths.length) throw Error('animation_reference_missing');
-  const inputImages = await Promise.all(paths.map(path => readReference(api.runtime.state.resolveStateDir(), path)));
+  const inputImages = await Promise.all(paths.map(path => readReference(api.runtime.state.resolveStateDir(), path, turn.session)));
   const identity = inputImages.length ? 'Preserve the identity and appearance of the supplied subjects.' : 'Use original character designs.';
   const prompt = input.shots.length === 9 ? [
     'Draw a square sprite sheet, exactly 3 by 3 equal square cells. Nine consecutive frames of ONE seamless action cycle, in reading order. No text, numbers, grid lines, shadows, borders or gutters.',

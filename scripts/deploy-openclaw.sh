@@ -1343,6 +1343,7 @@ whatsapp = config.setdefault("channels", {}).setdefault("whatsapp", {})
 before = json.dumps(config, sort_keys=True)
 prepare.ensure_whatsapp_owner_allow_from(whatsapp, phone)
 prepare.ensure_group_image_policies(whatsapp, keys)
+prepare.ensure_companion_animation(whatsapp)
 prepare.ensure_group_image_policies(config.setdefault("channels", {}).setdefault("telegram", {}))
 prepare.ensure_heartbeat_disabled(config)
 prepare.ensure_arthur_combo_thinking_levels(config)
@@ -1433,7 +1434,7 @@ for channel in ('whatsapp', 'telegram'):
         for companion_id in ('okabe', 'mayuri'):
             if companion_id in channel_config.get('accounts', {}):
                 companion_group = channel_config['accounts'][companion_id].get('groups')
-                if companion_group != {'*': {'requireMention': True, 'tools': {'allow': ['memory_search', 'memory_get', 'amadeus_remember', 'image_generate']}}}:
+                if companion_group != {'*': {'requireMention': True, 'tools': {'allow': ['memory_search', 'memory_get', 'amadeus_remember', 'image_generate', 'amadeus_animation']}}}:
                     raise SystemExit(f'{companion_id} group policy must require a mention and keep the narrow tool set')
     for groups in scopes:
         if not isinstance(groups, dict):

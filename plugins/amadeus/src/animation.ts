@@ -66,7 +66,7 @@ async function render(input: Animation, signal: AbortSignal, sheet?: Buffer): Pr
 export function registerAnimation(api: OpenClawPluginApi, renderClip = render): void {
   api.registerTool(context => {
     const session = context.sessionKey;
-    if (!session || !/^agent:main:whatsapp:(?:direct|group):/u.test(session)) return null;
+    if (!session || !/^agent:(?:main|okabe|mayuri):whatsapp:(?:direct|group):/u.test(session)) return null;
     return {
       name, label: '短动画', parameters, catalogMode: 'direct-only',
       description: '制作并随本条回复发送原创无声短动画或动图。Default to loop with exactly nine shots for frame-by-frame motion or animated stickers. No subtitles in loop. Use illustrated with four shots only for multi-scene storyboards. For simple emoji gags use subject + prop and choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Except for loop, start and end are required short Chinese subtitles. Default 5s. On queued, reply briefly without claiming delivery or retrying, never include media paths.',

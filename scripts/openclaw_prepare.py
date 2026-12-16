@@ -535,7 +535,20 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
 
 OKABE_WORKSPACE = '/home/node/.openclaw/workspace-okabe'
 OKABE_AGENT_DIR = '/home/node/.openclaw/agents/okabe/agent'
-OKABE_TOOLS = ['memory_search', 'memory_get', 'amadeus_remember', 'image_generate']
+LEGACY_COMPANION_TOOLS = ['memory_search', 'memory_get', 'amadeus_remember', 'image_generate']
+COMPANION_TOOLS = [*LEGACY_COMPANION_TOOLS, 'amadeus_animation']
+
+
+def ensure_companion_animation(whatsapp: dict) -> None:
+    for name in ('okabe', 'mayuri'):
+        account = whatsapp.get('accounts', {}).get(name)
+        if account is None:
+            continue
+        groups = account.get('groups')
+        if groups == {'*': {'requireMention': True, 'tools': {'allow': LEGACY_COMPANION_TOOLS}}}:
+            groups['*']['tools']['allow'] = list(COMPANION_TOOLS)
+        elif groups != {'*': {'requireMention': True, 'tools': {'allow': COMPANION_TOOLS}}}:
+            raise ValueError(f'unexpected {name} group policy; refusing to overwrite')
 
 
 def okabe_requested(data_dir: Path, config: dict) -> bool:
@@ -631,7 +644,8 @@ def configure_okabe(original: dict) -> dict:
     owner_whatsapp = [str(v).split(':', 1)[1] for v in owners if isinstance(v, str) and v.startswith('whatsapp:+')]
     allow_from = [owner_whatsapp[0], '*'] if len(owner_whatsapp) == 1 else ['*']
     account = {'enabled': True, 'dmPolicy': 'open', 'allowFrom': allow_from, 'groupPolicy': 'open',
-               'groups': {'*': {'requireMention': True, 'tools': {'allow': OKABE_TOOLS}}}, 'pluginHooks': {'messageReceived': True}, 'configWrites': False}
+               'groups': {'*': {'requireMention': True, 'tools': {'allow': list(COMPANION_TOOLS)}}}, 'pluginHooks': {'messageReceived': True}, 'configWrites': False}
+    ensure_companion_animation(whatsapp)
     legacy_account = {**account, 'allowFrom': ['*']}
     if 'okabe' in accounts and accounts['okabe'] not in (account, legacy_account):
         raise ValueError('existing Okabe account differs; refusing to overwrite')
@@ -781,6 +795,7 @@ def main() -> None:
     phone = owner_phone(owner_target_value)
     ensure_whatsapp_owner_allow_from(whatsapp, phone)
     ensure_group_image_policies(whatsapp, owner_tool_policy_keys(phone))
+    ensure_companion_animation(whatsapp)
     ensure_heartbeat_disabled(config)
     ensure_group_image_policies(config.setdefault("channels", {}).setdefault("telegram", {}))
     if okabe_requested(data_dir, config):

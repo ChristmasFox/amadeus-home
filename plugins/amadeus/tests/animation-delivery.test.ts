@@ -33,7 +33,8 @@ test('abandoned animations expire before a delayed settlement', t => {
   assert.throws(() => takeAnimationAsset('expired', part), /animation_asset_unavailable/);
 });
 
-test('WhatsApp run with an animation job settles duplicate deliveries exactly once', async () => {
+for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} animation settles duplicate deliveries once on its own WhatsApp port`, async () => {
+  const runId = 'animated-' + agent;
   const logs: string[] = [];
   const api = {
     config: {}, pluginConfig: {}, on() {}, logger: { info(msg: string) { logs.push(msg); }, warn() {} },
@@ -42,7 +43,7 @@ test('WhatsApp run with an animation job settles duplicate deliveries exactly on
   const sent: string[] = [];
   const unexpected = async () => { throw new Error('unexpected sender'); };
   const plan = boundary.createWhatsAppPlan({
-    sessionKey: context.sessionKey, accountId: 'main', conversationId: 'animate', messageId: 'inbound', inboundVoice: false,
+    sessionKey: `agent:${agent}:whatsapp:group:animate`, accountId: agent === 'main' ? 'secondary' : agent, conversationId: 'animate', messageId: 'inbound', inboundVoice: false,
     start() {}, stop() {}, sendImage: unexpected, sendDocument: unexpected, sendVoice: unexpected,
     async sendText(text) { sent.push(text); return {}; },
     async sendVideo(asset) {
@@ -52,9 +53,9 @@ test('WhatsApp run with an animation job settles duplicate deliveries exactly on
       return { messageId: 'video-receipt' };
     },
   });
-  plan.replyOptions.onAgentRunStart(context.runId);
-  const part = registerAnimationAsset(context.runId, bytes);
-  deliveryRuns.addAssets(context.runId, Promise.resolve([part, part]));
+  plan.replyOptions.onAgentRunStart(runId);
+  const part = registerAnimationAsset(runId, bytes);
+  deliveryRuns.addAssets(runId, Promise.resolve([part, part]));
   const payload = { text: JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '动画做好啦。' }] }) };
   const deliver = () => plan.delivery.deliver(payload, { kind: 'final' });
   await Promise.all([deliver(), deliver()]);
