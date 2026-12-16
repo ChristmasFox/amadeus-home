@@ -95,6 +95,7 @@ class AutomaticTests(unittest.TestCase):
         self.assertEqual(last["evidence"], ["one", "two"])
         self.assertEqual(last["at_frame"] % 25, 0)
         self.assertEqual(last["event_frames"][1] - last["event_frames"][0], 240)
+        self.assertEqual(edit["frames"] - last["event_frames"][-1], 90)
         validate(edit, materials)
         manual = plan(materials, report, overrides={"shots": [pick()]}, hype=True)
         self.assertEqual(manual["template"], "manual")

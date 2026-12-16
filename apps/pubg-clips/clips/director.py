@@ -343,7 +343,7 @@ def _hype(chosen: list[Candidate], bpm: float, offset: float) -> list[Cut]:
         role = "climax" if last else "hook" if not i else "rise"
         margin = math.ceil((cut.source.get("clock_uncertainty_ms") or 0) * FPS / 1000)
         lead = (3 if not last else 4) * FPS + margin
-        tail = (1 if not last else 1.5) * FPS + margin
+        tail = max(round(1.5 * FPS), margin + 3) if last else FPS + margin
         start = max(cut.first, cut.marks[0].frame - lead)
         stop = min(cut.stop, cut.marks[-1].frame + round(tail))
         # Spend up to two additional beats on context to land the cut on a beat.
@@ -354,7 +354,8 @@ def _hype(chosen: list[Candidate], bpm: float, offset: float) -> list[Cut]:
         speech = _speech(cut.source)
         for n in (next_beat, next_beat + 1):
             extra = round(phase + n * beat) - at - length
-            for left in range(max(0, stop + extra - cut.stop), min(extra, start - cut.first) + 1):
+            minimum = extra if last else max(0, stop + extra - cut.stop)
+            for left in range(minimum, min(extra, start - cut.first) + 1):
                 a, b = start - left, stop + extra - left
                 clipped = sum(x < a < y or x < b < y for x, y in speech)
                 options.append((clipped, extra, abs(left - extra * .7), a, b))

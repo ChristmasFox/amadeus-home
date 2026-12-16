@@ -71,6 +71,8 @@ def _feed(shot: dict, source: dict, pipe) -> None:
     if shot.get("transition"):
         filters += (f",boxblur=12:1:6:1:enable='lt(n,5)+gte(n,{count-5})'"
                     f",boxblur=5:1:3:1:enable='lt(n,9)+gte(n,{count-9})'")
+        if shot.get("closing"):
+            filters += f",fade=t=out:s={max(0, count-15)}:n=14"
     args = [*_FFMPEG, "-v", "error", "-progress", "pipe:2", "-protocol_whitelist", "file",
             "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2",
             "-threads", "3", "-ss", f"{first:.9f}", "-noaccurate_seek", "-i", str(path),
@@ -97,7 +99,7 @@ def _encode(edit, sources, audio, overlay, movie, encoder):
         try:
             for shot in edit["shots"]:
                 if edit["template"] == "hype-v1":
-                    shot = dict(shot, transition=True)
+                    shot = dict(shot, transition=True, closing=shot is edit["shots"][-1])
                 _feed(shot, sources[_identity(shot)], process.stdin)
             process.stdin.close()
             if process.wait(timeout=120):
