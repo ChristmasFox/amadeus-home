@@ -333,6 +333,20 @@ try {
   }
   assert.equal(fs.readFileSync(path.join(coreRoot, builtin), 'utf8'), attempt, 'full patch order keeps the same hook context');
   testAgentEndEvent(attempt);
+  const reader = attempt.match(/readAmadeusCatalog: (\(\) => \{[\s\S]*?\n\t\t\}),/u)?.[1];
+  assert.ok(reader);
+  const liveAllowedToolNames = new Set(['direct', 'allowed', 'revoked']);
+  const toolCatalog = { deferredDirectoryToolsCallable: true, toolSearchRunPlan: { liveAllowedToolNames } };
+  const entries = [{ name: 'allowed' }, { name: 'revoked' }, { name: 'denied' }];
+  const toolBase = { toolSearchCatalogRef: { current: { entries } } };
+  const readCatalog = new Function('prepared', 'return ' + reader)({ toolBase, toolCatalog });
+  liveAllowedToolNames.delete('revoked');
+  assert.deepEqual(readCatalog(), ['allowed']);
+  toolCatalog.deferredDirectoryToolsCallable = false;
+  assert.deepEqual(readCatalog(), []);
+  const applyPolicy = attempt.indexOf('input.applyPromptBuildToolsAllow(hookResult?.toolsAllow)');
+  const provideCatalog = attempt.indexOf('runAuthorizedPromptBuild(promptEvent, { ...hookCtx, amadeusCatalogToolNames: input.readAmadeusCatalog()');
+  assert.ok(applyPolicy >= 0 && provideCatalog > applyPolicy);
   const previous = beforeHabitat.replace('inputProvenance: attempt.inputProvenance,\n\t\t...buildAgentHookContextChannelFields(attempt),',
     `inputProvenance: attempt.inputProvenance,
 		amadeusMessageId: attempt.currentMessageId,

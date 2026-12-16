@@ -5,6 +5,19 @@ import { pathToFileURL } from 'node:url';
 
 const patches = {
   'builtin-openclaw-B-H-7lKk.mjs': [[
+    'hookRunner.runAuthorizedPromptBuild(promptEvent, hookCtx, {',
+    'hookRunner.runAuthorizedPromptBuild(promptEvent, { ...hookCtx, amadeusCatalogToolNames: input.readAmadeusCatalog() }, {',
+  ], [
+    '\t\tsetActiveSessionSystemPrompt,\n\t\tapplyPromptBuildToolsAllow: (toolsAllow) => {',
+    `\t\tsetActiveSessionSystemPrompt,
+		readAmadeusCatalog: () => {
+			if (!prepared.toolCatalog.deferredDirectoryToolsCallable) return [];
+			const { liveAllowedToolNames } = prepared.toolCatalog.toolSearchRunPlan;
+			const entries = prepared.toolBase.toolSearchCatalogRef?.current?.entries ?? [];
+			return entries.map((entry) => entry.name).filter((name) => liveAllowedToolNames.has(name));
+		},
+		applyPromptBuildToolsAllow: (toolsAllow) => {`,
+  ], [
     '\t\ttrigger: attempt.trigger,\n\t\tinputProvenance: attempt.inputProvenance,\n\t\t...buildAgentHookContextChannelFields(attempt),',
     `\t\ttrigger: attempt.trigger,
 		inputProvenance: attempt.inputProvenance,
