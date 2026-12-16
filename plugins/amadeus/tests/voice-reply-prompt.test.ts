@@ -10,6 +10,14 @@ test('voice lease stays lifecycle-only and typed prompts request v2',()=>{
  assert.equal(hasActiveWhatsAppVoiceLease('whatsapp','voice-s'),true);assert.equal(hasActiveWhatsAppVoiceLease('telegram','voice-s'),false);
  const prompt=hooks.get('before_prompt_build')?.({}, {runId:'prompt-r',sessionKey:'voice-s',channel:'whatsapp'});assert.match(prompt.appendSystemContext,/Japanese voice part/u);assert.match(prompt.appendSystemContext,/"version":2/u);delete(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL];
 });
+test('WhatsApp animation prompt limits the mandatory reference rule to public figures', () => {
+ const prompt = setup().get('before_prompt_build')?.({}, {runId:'animation-prompt',sessionKey:'animation-session',channel:'whatsapp'});
+ const context = prompt.appendSystemContext;
+ assert.match(context, /amadeus_animation/u);
+ assert.match(context, /参考图并要求使用时设 useReference=true/u);
+ assert.match(context, /。公众人物必须有用户提供的相应素材/u);
+ assert.doesNotMatch(context, /受版权保护的角色|特定影视场面/u);
+});
 test('final reply wire is decoded into only a typed envelope',async()=>{
  const hooks=setup();hooks.get('before_prompt_build')?.({}, {runId:'hook-r',sessionKey:'hook-s',channel:'whatsapp'});
  hooks.get('before_agent_finalize')?.({runId:'hook-r',lastAssistantMessage:wire},{});
