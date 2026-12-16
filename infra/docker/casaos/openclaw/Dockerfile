@@ -176,7 +176,6 @@ RUN node /tmp/patch-openclaw-habitat-context.mjs --core-root /app/dist --apply \
     && node --check /app/dist/get-reply-DlAuUdnm.mjs \
     && rm /tmp/patch-openclaw-habitat-context.mjs
 
-# Keep per-build inputs after all reusable layers.
 ARG AMADEUS_SELF
 RUN test -n "$AMADEUS_SELF" && printf '%s\n' "$AMADEUS_SELF" > /opt/amadeus/self.json && chmod 0644 /opt/amadeus/self.json
 ARG OCI_SOURCE_REVISION=unknown

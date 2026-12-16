@@ -1,5 +1,3 @@
-"""Build the Lab history from the image revision, never from untrusted commit text."""
-
 import json
 from pathlib import Path
 import re
