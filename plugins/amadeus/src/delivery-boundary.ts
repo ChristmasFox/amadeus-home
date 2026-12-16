@@ -519,8 +519,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       });
     },
     resolveSaul,
-    saulForGroup(groupId: string) {
-      return saulForGroup(configFor(api).labChatterGroupTargetFile, groupId);
+    saulForGroup(groupId: string, purpose?: 'voice-pair') {
+      return saulForGroup(configFor(api).labChatterGroupTargetFile, groupId, purpose);
     },
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
       try {

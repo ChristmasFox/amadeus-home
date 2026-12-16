@@ -67,12 +67,12 @@ const CLAIM = '\tif (claimSaulReply && !claimSaulReply()) return { shouldProcess
 const START = 'async function applyGroupGating(params) {';
 const END = '\treturn { shouldProcess: true };\n}';
 
-const PAIR_MARKER = 'amadeus-group-voice-pair-v1';
+const PAIR_MARKER = 'amadeus-group-voice-pair-v2';
 export const PAIR_HELPER = String.raw`// ${PAIR_MARKER}
 const amadeusGroupParts = new Map();
 const AMADEUS_PAIR_WINDOW = 4000;
 function amadeusGroupBot(cfg, group, sender) {
-  const saul = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group);
+  const saul = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group, "voice-pair");
   if (saul && identitiesOverlap(sender, saul)) return "saul";
   for (const accountId of ["secondary", "okabe", "mayuri"]) {
     if (cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled !== true) continue;
@@ -134,7 +134,12 @@ const OBSERVE = `const amadeusInbound = await normalizeInboundMessage(msg);
 const DROP_PAIR = '\tif (await amadeusGroupVoicePaired(admission.accountId, conversationId, params.msg)) return { shouldProcess: false };';
 
 export function patch(source) {
-  const base = patchSaul(source);
+  let base = patchSaul(source);
+  if (base.includes('amadeus-group-voice-pair-v1')) {
+    const previous = PAIR_HELPER.replace(PAIR_MARKER, 'amadeus-group-voice-pair-v1').replace('(group, "voice-pair")', '(group)');
+    if (base.split(previous).length !== 2) throw new Error('unexpected group voice pairing v1 patch');
+    base = base.replace(previous, PAIR_HELPER);
+  }
   if (base.includes(PAIR_MARKER)) {
     if (![PAIR_HELPER, OBSERVE, DROP_PAIR].every(part => base.includes(part))) throw new Error('incomplete group voice pairing patch');
     return base;

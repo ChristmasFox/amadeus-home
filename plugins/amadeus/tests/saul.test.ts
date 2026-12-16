@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 import { resolveSaul, saulForGroup } from '../src/saul.js';
 import { resolveChatterMentions } from '../src/lab-chatter.js';
 
@@ -18,8 +19,14 @@ test('only the pinned main group can wake the external AI in chatter', async t =
   assert.equal(saulForGroup(path, group), undefined);
   await writeFile(path + '.saul.json', JSON.stringify({ group, ...saul }));
   assert.deepEqual(saulForGroup(path, group), saul);
+  const [testGroup] = TEST_GROUP_IDS;
+  assert.ok(testGroup);
+  assert.equal(saulForGroup(path, testGroup), undefined);
+  assert.deepEqual(saulForGroup(path, testGroup, 'voice-pair'), saul);
+  assert.equal(saulForGroup(path, '2222@g.us', 'voice-pair'), undefined);
   assert.equal(saulForGroup(path, '2222@g.us'), undefined);
   await writeFile(path, '2222@g.us');
+  assert.equal(saulForGroup(path, testGroup, 'voice-pair'), undefined);
   assert.equal(saulForGroup(path, group), undefined);
   for (const name of ['Saul', 'Goodman', 'Saul Goodman', '索尔', '律师', '古德曼', '索尔·古德曼']) {
     const result = resolveChatterMentions({ text: '@' + name + ' 来听听', speakerAccountId: 'okabe', companionE164s: {}, members: [], saul });
