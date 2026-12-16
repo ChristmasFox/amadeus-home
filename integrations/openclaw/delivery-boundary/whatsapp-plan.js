@@ -116,20 +116,6 @@ function createWhatsAppReplyPlan(params) {
   let statusFinal;
   let settleContextual;
   const contextualSettled = new Promise((resolve) => { settleContextual = resolve; });
-  const isCompanionGroupVoice = (() => {
-    if (!inboundVoice || params.route.agentId !== 'main' || params.transport.conversationKind !== 'group') return false;
-    try {
-      const sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
-      for (const accountId of ['okabe', 'mayuri']) {
-        if (params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled !== true) continue;
-        const peer = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir);
-        const comparable = (sender?.e164 && peer?.e164) ? [sender.e164, peer.e164]
-          : (sender?.lid && peer?.lid) ? [sender.lid, peer.lid] : undefined;
-        if (comparable && comparable[0] === comparable[1]) return true;
-      }
-    } catch { /* ignore */ }
-    return false;
-  })();
   let startedSending = false;
   const turn = params.amadeusTurn;
   if (turn) {
@@ -259,11 +245,7 @@ function createWhatsAppReplyPlan(params) {
     if (params.shouldClearGroupHistory) params.groupHistories.set(params.groupHistoryKey, []);
     return visible;
   };
-  plan.replyResolver = isCompanionGroupVoice ? (async () => undefined) : params.replyResolver;
-  if (isCompanionGroupVoice) {
-    plan.afterRecord = () => {};
-    plan.finalize = () => false;
-  }
+  plan.replyResolver = params.replyResolver;
   return plan;
 }
 

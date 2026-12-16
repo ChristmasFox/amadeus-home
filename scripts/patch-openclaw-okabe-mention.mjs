@@ -67,7 +67,83 @@ const CLAIM = '\tif (claimSaulReply && !claimSaulReply()) return { shouldProcess
 const START = 'async function applyGroupGating(params) {';
 const END = '\treturn { shouldProcess: true };\n}';
 
+const PAIR_MARKER = 'amadeus-group-voice-pair-v1';
+export const PAIR_HELPER = String.raw`// ${PAIR_MARKER}
+const amadeusGroupParts = new Map();
+const AMADEUS_PAIR_WINDOW = 4000;
+function amadeusGroupBot(cfg, group, sender) {
+  const saul = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group);
+  if (saul && identitiesOverlap(sender, saul)) return "saul";
+  for (const accountId of ["secondary", "okabe", "mayuri"]) {
+    if (cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled !== true) continue;
+    const peer = readWebSelfId(resolveWhatsAppAccount({ cfg, accountId }).authDir);
+    if (identitiesOverlap(sender, peer)) return accountId;
+  }
+}
+// Observe admitted upserts outside the serial conversation lane: the voice
+// can be waiting in that lane while the associated text arrives.
+function amadeusNoteGroupPart(options, msg, inbound) {
+  if (!inbound?.group || !inbound.id || msg.key?.fromMe || !inbound.participantJid) return;
+  const content = unwrapMessage(msg.message);
+  const audio = Boolean(content?.audioMessage);
+  const text = content?.extendedTextMessage?.text ?? content?.conversation;
+  if (!audio && !text?.trim()) return;
+  const quote = extractContextInfo(content)?.stanzaId;
+  const bilingual = !audio && /中文[：:]/u.test(text) && /(?:日本語|English)[：:]/iu.test(text);
+  if (!audio && !quote && !bilingual) return;
+  const cfg = options.loadConfig?.() ?? options.cfg;
+  const bot = amadeusGroupBot(cfg, inbound.remoteJid, { jid: inbound.participantJid, e164: inbound.senderE164 });
+  if (!bot) return;
+  const scope = JSON.stringify([options.accountId, inbound.remoteJid, bot]);
+  const key = JSON.stringify([options.accountId, inbound.remoteJid, inbound.id]);
+  const now = Date.now();
+  for (const [id, entry] of amadeusGroupParts) {
+    if (now - entry.at > 120000) amadeusGroupParts.delete(id);
+  }
+  if (amadeusGroupParts.has(key)) return;
+  const part = { scope, audio, quote, bilingual, at: now, timestamp: inbound.messageTimestampMs, paired: false };
+  for (const other of amadeusGroupParts.values()) {
+    if (other.scope !== scope || other.audio === audio || other.paired || now - other.at > AMADEUS_PAIR_WINDOW) continue;
+    if (Math.abs(other.timestamp - part.timestamp) > AMADEUS_PAIR_WINDOW) continue;
+    if (quote && other.quote ? quote !== other.quote : !(bilingual || other.bilingual)) continue;
+    part.paired = other.paired = true;
+    other.finish?.();
+    break;
+  }
+  amadeusGroupParts.set(key, part);
+  if (amadeusGroupParts.size > 256) amadeusGroupParts.delete(amadeusGroupParts.keys().next().value);
+}
+function amadeusGroupVoicePaired(accountId, group, msg) {
+  const part = amadeusGroupParts.get(JSON.stringify([accountId, group, msg.event.id]));
+  if (!part?.audio) return false;
+  if (part.paired) return true;
+  const remaining = part.at + AMADEUS_PAIR_WINDOW - Date.now();
+  if (remaining <= 0) return false;
+  if (!part.waiting) part.waiting = new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), remaining);
+    part.finish = () => { clearTimeout(timer); resolve(true); };
+  });
+  return part.waiting;
+}
+`;
+const NORMALIZE = 'finishPreparation(await normalizeInboundMessage(msg), true);';
+const OBSERVE = `const amadeusInbound = await normalizeInboundMessage(msg);
+					try { if (!skipStaleAppend) amadeusNoteGroupPart(options, msg, amadeusInbound); }
+					catch { logWhatsAppVerbose$1(options.verbose, "WhatsApp group voice pairing unavailable"); }
+					finishPreparation(amadeusInbound, true);`;
+const DROP_PAIR = '\tif (await amadeusGroupVoicePaired(admission.accountId, conversationId, params.msg)) return { shouldProcess: false };';
+
 export function patch(source) {
+  const base = patchSaul(source);
+  if (base.includes(PAIR_MARKER)) {
+    if (![PAIR_HELPER, OBSERVE, DROP_PAIR].every(part => base.includes(part))) throw new Error('incomplete group voice pairing patch');
+    return base;
+  }
+  if ([NORMALIZE, START, ENTER].some(anchor => base.split(anchor).length !== 2)) throw new Error('pinned group voice pairing anchor mismatch');
+  return base.replace(NORMALIZE, OBSERVE).replace(START, PAIR_HELPER + START).replace(ENTER, DROP_PAIR + '\n' + ENTER);
+}
+
+function patchSaul(source) {
   if (source.includes(SAUL_MARKER)) {
     if (![SAUL_HELPER, ENTER, CLAIM, MARKER].every(part => source.includes(part))) throw new Error('incomplete Saul admission patch');
     return source;
