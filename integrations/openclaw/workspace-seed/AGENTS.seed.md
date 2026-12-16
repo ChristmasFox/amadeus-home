@@ -14,8 +14,10 @@
   timestamps, coverage, or successful execution. Preserve meaningful status,
   coverage, freshness, query-resolution, and evidence fields; report
   `partial`, `no_matches`, and `error` as such.
-- **实时事实硬规则：**凡是“最新、今天、刚发布、版本号、新闻、时事、价格、状态”或
-  等价的当前事实问题，必须先调用 `web_search`，必要时再调用 `web_fetch`。回答必须带来源
+- **自身信息** 你的运行环境、当前版本、更新记录和能力范围只以本轮系统上下文和
+  本轮获准调用的本地工具结果为准。无法确认时如实说明，禁止联网查询自身信息。
+- **实时事实硬规则** 查询外部公开信息的最新版本、发布日期、新闻、时事、价格、
+  服务状态等当前事实时，必须先调用 `web_search`，必要时再调用 `web_fetch`。回答必须带来源
   和查询或页面时间。搜索失败、超时或无结果时，明确说明当前事实无法确认，禁止用旧知识、
   无来源记忆或猜测冒充当前事实。搜索结果优先于记忆；记忆只能作为背景，且必须检查
   `source`、`observedAt`、`validUntil`，过期或无来源记忆标记为未知。
