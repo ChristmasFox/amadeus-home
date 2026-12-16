@@ -101,7 +101,7 @@ const FUSE_STATE: Record<string, string> = {
 };
 const FUSE_BAD = new Set(['WARNED', 'PROTECTING', 'CAPPED', 'DEGRADED', 'APPLY_FAILED', 'RELEASING', 'RELEASE_FAILED']);
 const FUSE_SOURCE: Record<string, string> = { provider_confirmed: 'VPS 服务商计量', local_wan_estimate: '本机流量估算', unknown: '来源未知' };
-const FUSE_COVERAGE: Record<string, string> = { complete: '当天统计完整', partial_coverage: '当天统计不完整', unknown: '完整性未知' };
+const FUSE_COVERAGE: Record<string, string> = { complete: '当天统计完整', partial_coverage: '整机用量为近似值', unknown: '完整性未知' };
 
 function unavailable(result: Row): boolean {
   return result.status === 'error' || result.status === 'stale' || result.status === undefined;
@@ -133,8 +133,8 @@ export function renderVpsReport(
     sections.push([`🕛 **${label}流量** · 自然日统计不可用或已过期`]);
   } else {
     const lines = [
-      `🕛 **${label}流量** （北京时间 ${stamp(day.startAt)} 至 ${stamp(day.endAt)}）`,
-      `• 整机计量 **${traffic(day.effectiveBytes)}** · 网卡收发 ${traffic(day.localWanBytes)}`,
+      `🕛 **${label}流量** ${expectedDay.slice(5)} · 北京时间${morning ? '' : ' ' + stamp(day.endAt, false)}`,
+      `• 整机计量 **${traffic(day.effectiveBytes)}**\n• 网卡收发 ${traffic(day.localWanBytes)}`,
     ];
     const used = finite(day.effectiveBytes);
     if (used === null) attention.push(`${label}整机计量未知`);
@@ -142,19 +142,31 @@ export function renderVpsReport(
       if (cap !== null && cap > 0 && used >= cap) attention.push(`昨日用量已达 ${threshold(cap)} 保护线`);
       else if (warning !== null && warning > 0 && used >= warning) attention.push(`昨日用量已达 ${threshold(warning)} 预警线`);
     }
-    if (day.coverage !== 'complete') lines.push(`• ${FUSE_COVERAGE[String(day.coverage)] ?? '完整性未知'}，跨零点采样按时长分摊`);
+    if (day.coverage !== 'complete') lines.push(`• ${FUSE_COVERAGE[String(day.coverage)] ?? '完整性未知'}`);
+    if (day.coverage === 'partial_coverage') lines.push('  跨零点的流量按时长分摊');
     sections.push(lines);
     const rows = Array.isArray(day.accounts) ? day.accounts.map(row) : [];
-    const accounts = [`👥 **${label}账号** · 双向估算 / 上下行载荷`];
+    const accounts = [`👥 **${label}账号**`, '双向估算 / 上下行载荷'];
+    let partial = false;
     for (const entry of rows.sort((a, b) => (finite(b.estimatedBytes) ?? -1) - (finite(a.estimatedBytes) ?? -1))) {
-      accounts.push(`• ${String(entry.accountId)} ${traffic(entry.estimatedBytes)} / ${traffic(entry.payloadBytes)}${entry.partial ? '（缺测）' : ''}`);
+      const name = String(entry.accountId);
+      if (finite(entry.payloadBytes) === null) {
+        accounts.push(`• ${name} · 无记录`);
+        continue;
+      }
+      if (entry.partial) partial = true;
+      accounts.push(`• ${name}${entry.partial ? ' ※' : ''}`, `  **${traffic(entry.estimatedBytes)}** / ${traffic(entry.payloadBytes)}`);
     }
-    const note = day.unattributedBytes === 0 && used !== null && used > 0
-      ? '按载荷占比分摊整机用量，无法单独确认其他服务用量'
-      : '按转发两段估算，合计以整机计量为限';
-    accounts.push(`• 未归因 ${traffic(day.unattributedBytes)} · ${note}`);
-    if (day.partial) accounts.push('• 采样不完整，估算仅含已观测流量');
-    if (!rows.some((entry) => finite(entry.payloadBytes) !== null)) attention.push(`${label}账号均缺测`);
+    if (partial) accounts.push('※ 计数重置或采样间断\n  仅计已记录的流量');
+    if (!rows.some((entry) => finite(entry.payloadBytes) !== null)) attention.push(`${label}账号均无记录`);
+    if (finite(day.unattributedBytes) !== null) {
+      accounts.push(`• 整机与账号估算差额 ${traffic(day.unattributedBytes)}`);
+      if (day.unattributedBytes === 0 && used !== null && used > 0) {
+        accounts.push('  按载荷占比分摊整机用量', '  无法单独计量其他服务');
+      } else {
+        accounts.push('  双向估算按载荷的两倍计算', '  差额可能含其他服务或采样遗漏');
+      }
+    }
     sections.push(accounts);
   }
 
@@ -163,25 +175,16 @@ export function renderVpsReport(
   const usedPercent = finite(usage.usedPercent);
   if (unavailable(usageResult) || usedPercent === null) {
     attention.push('流量套餐数据不可用');
-    sections.push(['📊 **流量套餐**', '• ⚠️ 套餐用量暂时读取失败，沿用的是最近一次成功读数或无数据']);
+    sections.push(['📊 **流量套餐**', '• ⚠️ 套餐用量暂时读取失败']);
   } else {
     if (usedPercent >= 80) attention.push(`套餐已用 ${usedPercent.toFixed(1)}%`);
     const reset = stamp(usage.resetAt);
     const delta = finite(usage.deltaSincePreviousSampleBytes);
     sections.push([
       '📊 **流量套餐**',
-      `${progressBar(usedPercent)} **${usedPercent.toFixed(1)}%** · 已用 **${traffic(usage.usedBytes)}** / ${traffic(usage.totalBytes)}`,
-      `• 剩余 ${traffic(usage.remainingBytes)} · 重置日 **${reset ? reset.slice(0, 5) : '未知'}**${reset ? ` ${reset.slice(6)}` : ''}`,
+      `${progressBar(usedPercent)} **${usedPercent.toFixed(1)}%**\n• 已用 **${traffic(usage.usedBytes)}** / ${traffic(usage.totalBytes)}`,
+      `• 剩余 ${traffic(usage.remainingBytes)}\n• 重置日 **${reset ? reset.slice(0, 5) : '未知'}**${reset ? ` ${reset.slice(6)}` : ''}`,
       `• 较上次采样 ${usage.counterReset === true ? '计数器已重置' : delta === null ? '未知' : `+${traffic(delta)}`}`,
-    ]);
-  }
-
-  const accounts = Array.isArray(overview.accounts) ? overview.accounts.map(row) : [];
-  if (accounts.length) {
-    const cycleStart = stamp(overview.billingCycleStartedAt);
-    sections.push([
-      `👥 **账号本计费周期载荷** （${cycleStart ? `自 ${cycleStart} 起采集` : '等待周期采样'}）`,
-      ...accounts.map((account) => `• ${String(account.accountId)} ${cycleStart ? traffic(account.billingCycleBytes) : '暂无数据'}`),
     ]);
   }
 
@@ -199,14 +202,16 @@ export function renderVpsReport(
     attention.push('主机状态不可用');
     hostLines.push('• ⚠️ 系统状态读取失败（SSH 探针无数据）');
   } else {
-    hostLines.push(`• 运行 ${duration(system.uptimeSeconds)} · 负载 ${fixed(load.oneMinute, 2)} / ${fixed(load.fiveMinutes, 2)} / ${fixed(load.fifteenMinutes, 2)}`);
-    hostLines.push(`• 内存 已用 ${bytes(memory.usedBytes)} / ${bytes(memory.totalBytes)}（${sharePercent(memory.usedBytes, memory.totalBytes)}）`);
+    hostLines.push(`• 运行 ${duration(system.uptimeSeconds)}\n• 负载 ${fixed(load.oneMinute, 2)} / ${fixed(load.fiveMinutes, 2)} / ${fixed(load.fifteenMinutes, 2)}`);
+    hostLines.push(`• 内存 ${bytes(memory.usedBytes)} / ${bytes(memory.totalBytes)}（${sharePercent(memory.usedBytes, memory.totalBytes)}）`);
     const rootPercent = finite(root.usedPercent);
     if (rootPercent !== null && rootPercent >= 85) attention.push(`根分区已用 ${rootPercent}%`);
-    hostLines.push(`• 根分区 已用 ${bytes(root.usedBytes)} / ${bytes(root.sizeBytes)}（${rootPercent === null ? '未知' : `${Math.round(rootPercent)}%`}）`);
+    hostLines.push(`• 根分区 ${bytes(root.usedBytes)} / ${bytes(root.sizeBytes)}（${rootPercent === null ? '未知' : `${Math.round(rootPercent)}%`}）`);
   }
   if (liveInfo.state !== undefined && liveInfo.state !== 'running') attention.push(`VPS 状态：${String(liveInfo.state)}`);
-  hostLines.push(`• KiwiVM：${liveInfo.state === 'running' ? '✅ 运行中' : liveInfo.state === undefined ? '⚠️ 状态未知' : `⚠️ ${String(liveInfo.state)}`}${liveInfo.cpuThrottled === null || liveInfo.cpuThrottled === undefined ? '（CPU 限速状态未知）' : liveInfo.cpuThrottled === true ? '（⚠️ CPU 被限速）' : ''}`);
+  hostLines.push(`• KiwiVM：${liveInfo.state === 'running' ? '✅ 运行中' : liveInfo.state === undefined ? '⚠️ 状态未知' : `⚠️ ${String(liveInfo.state)}`}`);
+  if (liveInfo.cpuThrottled == null) hostLines.push('• CPU 限速状态未知');
+  else if (liveInfo.cpuThrottled === true) hostLines.push('• ⚠️ CPU 被限速');
   if (unavailable(servicesResult) && !serviceList.length) {
     attention.push('服务状态不可用');
     hostLines.push('• ⚠️ 核心服务状态读取失败');
@@ -214,7 +219,8 @@ export function renderVpsReport(
     const good = serviceList.filter((service) => service.healthy === true).map((service) => String(service.name));
     const bad = serviceList.filter((service) => service.healthy !== true).map((service) => String(service.name));
     if (bad.length) attention.push(`${bad.join('、')} 未运行`);
-    hostLines.push(`• 服务 ${good.length && !bad.length ? `✅ ${good.join('、')} 全部运行` : `${good.length ? `✅ ${good.join('、')} ` : ''}⚠️ **${bad.join('、')}** 异常`}`);
+    if (good.length) hostLines.push(`• ✅ ${good.join('、')}`);
+    if (bad.length) hostLines.push(`• ⚠️ **${bad.join('、')}** 异常`);
   }
   sections.push(hostLines);
 
@@ -228,19 +234,25 @@ export function renderVpsReport(
       ? finite(fuse.effectiveBytes) : null;
     const remaining = watched === null || cap === null ? '距保护线 未知'
       : watched >= cap ? '已达到保护线' : `距保护线 ${traffic(cap - watched)}`;
-    safety.push(`• 今日已用 **${traffic(watched)}** · ${remaining} （截至 ${stamp(fuse.lastSampleAt, false)}）`);
-    safety.push(`• 预警 ${threshold(warning)} · 保护线 ${threshold(cap)} · 北京时间 00:00 重置`);
-    const next = stamp(fuse.nextRecoveryAt);
-    safety.push(`• 保护状态 ${FUSE_BAD.has(state) ? '⚠️ ' : ''}**${FUSE_STATE[state] ?? state}** · ${FUSE_SOURCE[String(fuse.sourceStatus)] ?? '来源未知'}，${FUSE_COVERAGE[String(fuse.coverage)] ?? '完整性未知'}${finite(fuse.rateBitsPerSecond) !== null && state === 'CAPPED' ? ` · 出口限速 ${fixed((finite(fuse.rateBitsPerSecond) ?? 0) / 1_000_000, 1)} Mbps` : ''}${next && state === 'CAPPED' ? ` · 恢复于 ${next}` : ''}`);
-    safety.push('• 达到保护线后会限制 VPS 对外发送速度，但无法抵消已计费的入站流量');
+    safety.push(`• 今日已用 **${traffic(watched)}** 截至 ${stamp(fuse.lastSampleAt, false)}\n• ${remaining}`);
+    safety.push(`• 预警 ${threshold(warning)} · 保护线 ${threshold(cap)}\n• 北京时间 00:00 重置`);
+    safety.push(`• 保护状态 ${FUSE_BAD.has(state) ? '⚠️ ' : ''}**${FUSE_STATE[state] ?? state}**`);
+    safety.push(`• ${FUSE_SOURCE[String(fuse.sourceStatus)] ?? '来源未知'}，${FUSE_COVERAGE[String(fuse.coverage)] ?? '完整性未知'}`);
+    if (state === 'CAPPED') {
+      const rate = finite(fuse.rateBitsPerSecond);
+      const next = stamp(fuse.nextRecoveryAt);
+      if (rate !== null) safety.push(`• 出口限速 ${fixed(rate / 1_000_000, 1)} Mbps`);
+      if (next) safety.push(`• 恢复于 ${next}`);
+    }
+    if (FUSE_BAD.has(state)) safety.push('• 保护仅限出口，入站仍计费');
   } else {
     attention.push('流量保护状态未知');
-    safety.push('• ⚠️ 流量保护状态读取失败，无法确认是否正在限速');
+    safety.push('• ⚠️ 无法确认是否正在限速');
   }
   const signals = Array.isArray(security.signals) ? security.signals.map(row) : [];
   for (const signal of signals) {
     if (signal.code === 'hy2_auth_failures' || signal.code === 'hy2_auth_rate_limited') continue;
-    if (signal.code === 'reality_fallback_traffic') safety.push(`• ⚠️ 观察到可疑信号：Reality 回落流量 ${bytes(signal.value)}，超过阈值 ${bytes(signal.threshold)}（仅为信号，不代表入侵）`);
+    if (signal.code === 'reality_fallback_traffic') safety.push(`• ⚠️ Reality 回落流量 ${bytes(signal.value)}\n  超过阈值 ${bytes(signal.threshold)}，尚不能判定入侵`);
     else safety.push(`• ⚠️ 观察到可疑信号：${String(signal.code ?? '未知')}`);
   }
   sections.push(safety);
@@ -256,15 +268,16 @@ export function renderVpsReport(
     .map(([name]) => sourceNames[name] ?? '其他监控来源');
   const quality: string[] = ['🔎 **数据状态**'];
   if (bad.length) attention.push(`${bad.join('、')}异常或过期`);
-  quality.push(!Object.keys(sources).length ? '• 监控来源状态未知' : bad.length ? `• ⚠️ 监控来源异常或过期：${bad.join('、')}` : '• 当前使用的监控来源均为最新');
+  quality.push(!Object.keys(sources).length ? '• 监控来源状态未知' : bad.length ? `• ⚠️ 异常或过期\n  ${bad.join('\n  ')}` : '• 当前监控数据已更新');
   sections.push(quality);
 
   const failed = unavailable(usageResult) && unavailable(systemResult);
   const conclusion = failed
     ? '❌ 多项数据读取失败'
     : attention.length ? `⚠️ 需要关注：${attention.join('；')}`
-      : day.partial ? '部分流量数据缺测，以下为已观测用量' : '✅ 运行正常';
-  const text = [`**结论：** ${conclusion}`, ...sections.flatMap((section) => ['', ...section])].join('\n');
+      : day.partial ? '仅统计已记录的流量' : '✅ 运行正常';
+  const headline = attention.length && !failed ? `⚠️ **需要关注**\n• ${attention.join('\n• ')}` : `**结论：** ${conclusion}`;
+  const text = [headline, ...sections.flatMap((section) => ['', ...section])].join('\n');
   return { text, conclusion, attention, failed };
 }
 

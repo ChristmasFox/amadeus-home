@@ -60,11 +60,13 @@ test('the progress bar fills in tenths and never shows a non-zero share as empty
 test('morning uses the closed Shanghai day, with today’s protection separate', () => {
   const { text, conclusion } = renderVpsReport(input, 'morning', at);
   assert.match(conclusion, /昨日用量已达 50 GB 保护线/u);
-  assert.match(text, /昨日流量.*10-20 00:00 至 10-21 00:00/u);
-  assert.match(text, /整机计量 .*50\.30 GB.*网卡收发 50\.35 GB/u);
-  assert.match(text, /Labmem001 .*50\.10 GB.*30\.00 GB/u);
-  assert.match(text, /未归因 0 B.*按载荷占比.*其他服务/u);
-  assert.match(text, /今日已用 .*3\.50 GB.*距保护线 .*46\.50 GB/u);
+  assert.match(text, /整机用量为近似值\n  跨零点的流量按时长分摊/u);
+  assert.doesNotMatch(text, /账号本计费周期载荷/u);
+  assert.match(text, /昨日流量.*10-20 · 北京时间/u);
+  assert.match(text, /整机计量 .*50\.30 GB.*\n• 网卡收发 50\.35 GB/u);
+  assert.match(text, /Labmem001\n .*50\.10 GB.*30\.00 GB/u);
+  assert.match(text, /差额 0 B\n  按载荷占比.*\n.*其他服务/u);
+  assert.match(text, /今日已用 .*3\.50 GB.*\n• 距保护线 .*46\.50 GB/u);
   assert.doesNotMatch(text, /近 .*小时|近 24|昨日每人流量|增长最多|已限速/u);
 });
 
@@ -92,8 +94,8 @@ test('inactive counters stay out of data quality while stale metering is visible
   }, 'evening', at);
   const active = report('ok');
   assert.doesNotMatch(active.text, /其他监控来源|监控来源异常或过期/u);
-  assert.match(active.conclusion, /部分流量数据缺测/u);
-  assert.match(active.text, /观察到可疑信号.*回落流量/u);
+  assert.match(active.conclusion, /仅统计已记录的流量/u);
+  assert.match(active.text, /Reality 回落流量/u);
   assert.match(report('stale').conclusion, /账号流量统计/u);
 });
 
@@ -101,25 +103,25 @@ test('evening and manual cards lead with today, using decimal traffic units and 
   const card = renderVpsReport(input, 'evening', at);
   const text = card.text;
   assert.equal(text, renderVpsReport(input, undefined, at).text);
-  assert.match(text, /今日流量.*10-21 00:00 至 10-21 10:16/u);
-  assert.match(text, /整机计量 .*3\.50 GB.*网卡收发 3\.54 GB/u);
-  assert.match(text, /账号.*双向估算.*上下行载荷/u);
-  assert.match(text, /Labmem001 .*3\.00 GB.*1\.50 GB/u);
-  assert.match(text, /Labmem003 .*0 B.*0 B/u);
-  assert.match(text, /Labmem004 .*未知/u);
-  assert.match(text, /未归因 .*300\.00 MB/u);
+  assert.match(text, /今日流量.*10-21 · 北京时间 10:16/u);
+  assert.match(text, /整机计量 .*3\.50 GB.*\n• 网卡收发 3\.54 GB/u);
+  assert.match(text, /账号.*\n双向估算.*上下行载荷/u);
+  assert.match(text, /Labmem001\n .*3\.00 GB.*1\.50 GB/u);
+  assert.match(text, /Labmem003\n .*0 B.*0 B/u);
+  assert.match(text, /Labmem004 · 无记录/u);
+  assert.match(text, /差额 .*300\.00 MB/u);
   assert.match(text, /预警 40 GB.*保护线 50 GB/u);
   assert.doesNotMatch(text, /昨日流量|近 .*小时|50\.30 GB|46\.57 GiB/u);
-  assert.ok(text.includes('▓░░░░░░░░░ **8.3%** · 已用 **88.69 GB** / 1.07 TB'));
-  assert.ok(text.includes('• 剩余 985.05 GB · 重置日 **11-17** 17:39'));
+  assert.ok(text.includes('▓░░░░░░░░░ **8.3%**\n• 已用 **88.69 GB** / 1.07 TB'));
+  assert.ok(text.includes('• 剩余 985.05 GB\n• 重置日 **11-17** 17:39'));
   assert.ok(text.includes('• 较上次采样 +92.21 MB'));
-  assert.ok(text.includes('• Labmem001 2.57 GB'));
-  assert.ok(text.includes('• 运行 3 天 16 小时 · 负载 0.24 / 0.05 / 0.02'));
-  assert.ok(text.includes('• 内存 已用 329 MiB / 1024 MiB（32%）'));
-  assert.ok(text.includes('• 服务 ✅ Caddy、Xray、frps 全部运行'));
-  assert.ok(text.includes('（CPU 限速状态未知）'));
-  assert.ok(text.includes('• 保护状态 **正常** · VPS 服务商计量，当天统计完整'));
-  assert.ok(text.includes('观察到可疑信号：Reality 回落流量 44 KiB，超过阈值 1 KiB'));
+  assert.doesNotMatch(text, /账号本计费周期载荷|2\.57 GB/u);
+  assert.ok(text.includes('• 运行 3 天 16 小时\n• 负载 0.24 / 0.05 / 0.02'));
+  assert.ok(text.includes('• 内存 329 MiB / 1024 MiB（32%）'));
+  assert.ok(text.includes('• ✅ Caddy、Xray、frps'));
+  assert.ok(text.includes('CPU 限速状态未知'));
+  assert.ok(text.includes('• 保护状态 **正常**\n• VPS 服务商计量，当天统计完整'));
+  assert.ok(text.includes('Reality 回落流量 44 KiB\n  超过阈值 1 KiB'));
   assert.doesNotMatch(text, /Hysteria2|\bHY2\b/u);
   assert.doesNotMatch(text, /整机与代理归因的对账/u);
   assert.doesNotMatch(text, /\bB\)|UTC|CST|uncalibrated|partial|liveStatus|providerBytes|null|undefined/u);
@@ -149,7 +151,7 @@ test('warnings are actionable and degraded metering never implies known headroom
   assert.match(warned.conclusion, /需要关注.*已预警/u);
   assert.match(warned.text, /距保护线 9\.00 GB/u);
   const stale = report('DEGRADED', 'unknown');
-  assert.match(stale.text, /今日已用 .*未知.*距保护线 未知/u);
+  assert.match(stale.text, /今日已用 .*未知.*\n• 距保护线 未知/u);
   assert.doesNotMatch(stale.text, /41\.00 GB|9\.00 GB/u);
 });
 
@@ -162,8 +164,8 @@ test('failures and incomplete data stay visible and change the conclusion', () =
     live: { status: 'error' },
   }, 'evening', at);
   assert.match(degraded.conclusion, /^⚠️ 需要关注：.*套餐已用 83\.4%.*Xray 未运行/u);
-  assert.ok(degraded.text.includes('• ⚠️ 流量保护状态读取失败，无法确认是否正在限速'));
-  assert.ok(degraded.text.includes('✅ Caddy ⚠️ **Xray** 异常'));
+  assert.ok(degraded.text.includes('• ⚠️ 无法确认是否正在限速'));
+  assert.ok(degraded.text.includes('✅ Caddy\n• ⚠️ **Xray** 异常'));
   assert.ok(degraded.text.includes('KiwiVM：⚠️ 状态未知'));
   const notInstalled = renderVpsReport({ ...input, fuse: { status: 'stale', error: { code: 'TRAFFIC_FUSE_UNAVAILABLE' }, data: null } });
   assert.match(notInstalled.text, /无法确认是否正在限速/u);
@@ -173,4 +175,16 @@ test('failures and incomplete data stay visible and change the conclusion', () =
   assert.match(down.text, /^\*\*结论：\*\* ❌ 多项数据读取失败/u);
   assert.ok(down.text.includes('• ⚠️ 套餐用量暂时读取失败'));
   assert.doesNotMatch(down.text, /0\.0%|\b0 B\b/u);
+});
+
+test('partial accounts share one note, distinct from absent records and measured zero', () => {
+  const accounts = dailyAccounts.map(entry => ({ ...entry, partial: true }));
+  const { text } = renderVpsReport({
+    ...input, overview: { status: 'ok', data: { dailyUsage: { today: { ...today, accounts } } } },
+  }, 'evening', at);
+  assert.match(text, /Labmem001 ※\n  [*]{2}3\.00 GB[*]{2} \/ 1\.50 GB/u);
+  assert.match(text, /Labmem003 ※\n .*0 B.*0 B/u);
+  assert.match(text, /Labmem004 · 无记录/u);
+  assert.equal(text.match(/计数重置或采样间断/gu)?.length, 1);
+  assert.match(text, /差额可能含其他服务或采样遗漏/u);
 });
