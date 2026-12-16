@@ -1,34 +1,53 @@
-"""One short owner-facing caption, based only on events in the final cut."""
+"""Prepare a text-only edit brief for Kurisu. No canned replies."""
 
-from datetime import date
+import json
+import re
+import subprocess
+from difflib import SequenceMatcher
+from pathlib import Path
 
+from .score import ROTATION
 from .telemetry import instant
 
 
-def caption(day: str, edit: dict, matches: list[dict]) -> str:
-    when = date.fromisoformat(day)
-    events = {e["id"]: e for match in matches for e in match["events"]}
-    pairs = []
-    kinds = set()
+def brief(day, edit, matches, music, captures, recent):
+    index = {e["id"]: (n, e) for n, match in enumerate(matches, 1) for e in match["events"]}
+    cuts = []
     for shot in edit["shots"]:
-        personal = [events[key] for key in dict.fromkeys(shot["evidence"])
-                    if key in events and events[key]["actor"] == "self"]
-        kinds.update(e["kind"] for e in personal)
-        times = sorted(instant(e["at"]) for e in personal if e["kind"] == "kill")
-        pairs.extend((b - a).total_seconds() for a, b in zip(times, times[1:]))
-    if pairs and 0.1 <= min(pairs) <= 8:
-        gap = min(pairs)
-        lines = (
-            f"等等，两次淘汰才隔了 {gap:.1f} 秒？我又核了一遍时间。……好吧，这段确实漂亮。",
-            f"两次淘汰间隔 {gap:.1f} 秒。先声明，我倒回去看第二遍是为了核对数据。第三遍……算了。",
-        )
-    elif "revive" in kinds:
-        lines = ("你把队友扶起来那段，我留了。谁规定高光只能看淘汰数的？",
-                 "这次我投救队友那段一票。少一个人，后面的实验条件可就全变了。")
-    elif "kill" in kinds or "knock" in kinds:
-        lines = ("好吧，这次 F10 按得挺准的。趁我还没改口，自己看。",
-                 "我有个假说，你按 F10 的时候嘴角肯定翘起来了。要反驳的话，先把这段看完。")
-    else:
-        lines = ("喏，回放给你留好了。要是你和队友各执一词，就拿这个当证据吧。",
-                 "先把声音打开。画面是一份证据，队里的反应嘛……也值得研究。")
-    return f"{when.month} 月 {when.day} 日 · PUBG 每日精选\n\n{lines[when.toordinal() % len(lines)]}"
+        selected = []
+        previous = {}
+        for key, frame in zip(shot["evidence"], shot["event_frames"], strict=True):
+            n, event = index[key]
+            row = {"片中约第几秒": round(frame/60, 1), "对局序号": n, "事件": event["kind"], "当事人": event["actor"]}
+            if "target" in event:
+                row["对象"] = event["target"]
+            if event["kind"] == "kill" and event["actor"] == "self":
+                t = instant(event["at"])
+                if n in previous:
+                    row["距上次个人淘汰秒数"] = round((t - previous[n]).total_seconds(), 1)
+                previous[n] = t
+            selected.append(row)
+        cuts.append({"段落": shot["role"], "片中起点秒": round(shot["at_frame"]/60, 1),
+                     "时长秒": round((shot["out_frame"]-shot["in_frame"])/60, 1), "入选事件": selected})
+    return {"日期": day, "成片秒数": round(edit["frames"]/60, 1), "当日对局数": len(matches),
+            "候选录像数": captures, "配乐": music if music in ROTATION else ("自选" if music else None),
+            "剪辑顺序": cuts, "近期短评": recent[:5]}
+
+
+def generate(data: dict, runner: Path, machine: str) -> str:
+    """Return an empty caption on timeout, malformed output or repetition."""
+    try:
+        result = subprocess.run(
+            ["orb", "-m", machine, "-u", "root", "docker", "exec", "-i", "-w", "/app", "openclaw",
+             "node", "--input-type=module", "-e", runner.read_text()],
+            input=json.dumps(data, ensure_ascii=False).encode(), capture_output=True, timeout=65, check=True)
+        reply = json.loads(result.stdout)["text"].strip()
+        if not 4 <= len(reply) <= 100 or not re.search(r"[一-鿿]", reply):
+            return ""
+        if re.search(r"https?://|MEDIA:|NO_REPLY|\[\[|[<>\n]|\d{7,}|系统提示|调用失败", reply, re.I):
+            return ""
+        if any(SequenceMatcher(None, reply, old).ratio() > .8 for old in data["近期短评"]):
+            return ""
+        return reply
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return ""

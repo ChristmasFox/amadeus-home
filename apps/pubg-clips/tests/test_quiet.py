@@ -4,7 +4,10 @@ import unittest
 from pathlib import Path
 
 from clips import notify
-from clips.caption import caption
+from unittest.mock import patch
+import subprocess
+
+from clips.caption import brief, generate
 
 
 class QuietTests(unittest.TestCase):
@@ -27,12 +30,32 @@ class QuietTests(unittest.TestCase):
             self.assertTrue(all(n["severity"] == "warning" for n in notices))
             self.assertEqual(notify.flush(state, outbox=out)["queued"], 0)
 
-    def test_caption_only_counts_own_events_in_same_shot(self):
-        events = [dict(id=str(i), actor="self" if i != 1 else "squad", kind="kill",
+    def test_only_selected_events_and_no_account_ids(self):
+        events = [dict(id=f"secret{i}", actor="self" if i != 1 else "squad", kind="kill",
                        at=f"2026-12-15T10:00:0{i}Z") for i in range(4)]
-        def text(*shots):
-            return caption("2026-12-15", dict(shots=[dict(evidence=s) for s in shots]), [dict(events=events)])
-        self.assertIn("3.0 秒", text("013"))
-        self.assertNotIn("秒", text("01", "3"))
-        self.assertNotIn("秒", text("00"))
-        self.assertIn("12 月 15 日", text(""))
+        def cut(*shots):
+            rows = [dict(evidence=[f"secret{i}" for i in s], event_frames=[60*int(i) for i in s],
+                         role="rise", at_frame=0, in_frame=0, out_frame=240) for s in shots]
+            return brief("2026-12-15", dict(frames=240, shots=rows), [dict(events=events)],
+                         "private-file", 5, ["recent"]*6)
+        data = cut("013")
+        selected = data["剪辑顺序"][0]["入选事件"]
+        self.assertEqual(len(selected), 3)
+        self.assertEqual(selected[-1]["距上次个人淘汰秒数"], 3)
+        self.assertEqual(selected[1]["当事人"], "squad")
+        self.assertNotIn("距上次个人淘汰秒数", str(cut("01", "3")))
+        self.assertNotIn("secret", str(data))
+        self.assertNotIn("private-file", str(data))
+        self.assertEqual(len(data["近期短评"]), 5)
+
+    @patch("clips.caption.subprocess.run")
+    def test_generated_or_video_only(self, run):
+        def get():
+            return generate({"近期短评": ["之前的评语"]}, Path(__file__), "fixture")
+        for text in ["之前的评语", "NO_REPLY", "看看这个 https://example.org", "", "长"*101]:
+            run.return_value.stdout = json.dumps(dict(text=text))
+            self.assertEqual(get(), "")
+        run.return_value.stdout = json.dumps(dict(text="新的短评内容"))
+        self.assertEqual(get(), "新的短评内容")
+        run.side_effect = subprocess.TimeoutExpired("mock", 1)
+        self.assertEqual(get(), "")

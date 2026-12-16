@@ -98,7 +98,7 @@ python -m clips --config "$CFG" flush --machine "$ORBSTACK_MACHINE" --outbox "$O
 python -m clips --config "$CFG" watch --machine "$ORBSTACK_MACHINE" --outbox "$OPENCLAW_DATA_DIR/notifications"
 ```
 
-在本机配置里设置 `"notifications": "failures"` 后，只有入库、剪辑、解说和成片投递失败会进入 Amadeus 通知队列。其余状态只在本地记录，切换设置也不会补发已静默的事件。默认 `"all"` 保留全流程通知。成片由独立的私聊投递任务将短评作为视频说明一并发送。通知交给队列不等于对方已读。收件回执和剪辑不会等待通知成功。
+在本机配置里设置 `"notifications": "failures"` 后，只有入库、剪辑、解说和成片投递失败会进入 Amadeus 通知队列。其余状态只在本地记录，切换设置也不会补发已静默的事件。默认 `"all"` 保留全流程通知。成片由独立的私聊投递任务调用 Kurisu 的私聊模型，将生成的短评作为视频说明一并发送。只向模型提供入选事件、时间线、对局与素材数量、配乐标识和最近五条已发送短评。模型超时、返回无效或近似重复内容时只发视频。通知交给队列不等于对方已读。收件回执和剪辑不会等待通知成功。
 
 停止 `watch` 即停止本机持续接收和剪辑。移除快照收集变量可停用日结。按现有 Lab 配置变更流程移除 `clipsPlayerId` 可停用个人清单和普通局补缺。Windows 退出托盘仍保留未完成队列。
 
