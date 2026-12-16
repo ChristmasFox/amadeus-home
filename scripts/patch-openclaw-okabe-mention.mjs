@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Pin to the 2026.9.4 WhatsApp group-gating boundary. Keep external AI admission separate from normal group activation.
+import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile, rename, stat, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,61 +12,7 @@ function amadeusOkabeNativeMentionAllowed(accountId, self, mentions, overlap, sh
   return accountId !== "okabe" || shouldBypassMention || (Array.isArray(mentions) && mentions.some((mention) => overlap(self, mention)));
 }
 `;
-const SAUL_MARKER = 'amadeus-saul-single-reply-v1';
-// One shared allowance per group, independent of the local companion mention chain.
-// Check before audio preflight, then claim synchronously after normal group gating.
-export const SAUL_HELPER = `// ${SAUL_MARKER}
-function amadeusSaulAdmission(params, group, sender, self, accountId) {
-  const peer = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group);
-  if (!peer) return;
-  const states = globalThis.__amadeusSaulAdmissionV1 ??= new Map();
-  let state = states.get(group);
-  if (!state) {
-    state = { used: false, last: 0, seen: new Set() };
-    states.set(group, state);
-  }
-  const event = params.msg.event;
-  const timestamp = Number(event.timestamp) || 0;
-  if (identitiesOverlap(sender, peer) || identitiesOverlap({ jid: params.msg.platform.senderJid }, peer)) {
-    if (state.used || !event.id || state.seen.has(event.id) || (timestamp && timestamp < state.last)) return false;
-    // Companion accounts should not transcribe an unaddressed copy of Saul's voice.
-    if (accountId !== "secondary" && !getMentionIdentities(params.msg, params.authDir).some(m => identitiesOverlap(self, m))) return false;
-    return () => {
-      if (state.used || state.seen.has(event.id) || (timestamp && timestamp < state.last)) return false;
-      state.used = true;
-      amadeusNoteSaulEvent(state, event.id, timestamp);
-      return true;
-    };
-  }
-  if (!event.id || state.seen.has(event.id) || (timestamp && timestamp < state.last)) return;
-  if (!state.used) {
-    // A second account may see this message after Saul consumes the slot.
-    amadeusNoteSaulEvent(state, event.id, timestamp);
-    return;
-  }
-  // Only verified non-bot senders can rearm. A missing linked identity must
-  // never silence local chat or turn a bot into a human reset.
-  if (!sender?.lid && !sender?.e164 && !sender?.jid) return;
-  for (const id of ["secondary", "okabe", "mayuri"]) {
-    if (params.cfg.channels?.whatsapp?.accounts?.[id]?.enabled !== true) continue;
-    try {
-      const local = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId: id }).authDir);
-      if (!(sender.lid && local.lid || sender.e164 && local.e164 || sender.jid && local.jid) || identitiesOverlap(sender, local)) return;
-    } catch { return; }
-  }
-  state.used = false;
-  amadeusNoteSaulEvent(state, event.id, timestamp);
-}
-function amadeusNoteSaulEvent(state, id, timestamp) {
-  state.last = Math.max(state.last, timestamp);
-  state.seen.add(id);
-  if (state.seen.size > 128) state.seen.delete(state.seen.values().next().value);
-}
-`;
-const ENTER = '\tconst claimSaulReply = amadeusSaulAdmission(params, conversationId, sender, self, admission.accountId);\n\tif (claimSaulReply === false) return { shouldProcess: false };';
-const CLAIM = '\tif (claimSaulReply && !claimSaulReply()) return { shouldProcess: false };';
 const START = 'async function applyGroupGating(params) {';
-const END = '\treturn { shouldProcess: true };\n}';
 
 const PAIR_MARKER = 'amadeus-group-voice-pair-v2';
 export const PAIR_HELPER = String.raw`// ${PAIR_MARKER}
@@ -134,7 +81,7 @@ const OBSERVE = `const amadeusInbound = await normalizeInboundMessage(msg);
 const DROP_PAIR = '\tif (await amadeusGroupVoicePaired(admission.accountId, conversationId, params.msg)) return { shouldProcess: false };';
 
 export function patch(source) {
-  let base = patchSaul(source);
+  let base = patchOkabe(removeOldSaulQuota(source));
   if (base.includes('amadeus-group-voice-pair-v1')) {
     const previous = PAIR_HELPER.replace(PAIR_MARKER, 'amadeus-group-voice-pair-v1').replace('(group, "voice-pair")', '(group)');
     if (base.split(previous).length !== 2) throw new Error('unexpected group voice pairing v1 patch');
@@ -144,19 +91,22 @@ export function patch(source) {
     if (![PAIR_HELPER, OBSERVE, DROP_PAIR].every(part => base.includes(part))) throw new Error('incomplete group voice pairing patch');
     return base;
   }
-  if ([NORMALIZE, START, ENTER].some(anchor => base.split(anchor).length !== 2)) throw new Error('pinned group voice pairing anchor mismatch');
-  return base.replace(NORMALIZE, OBSERVE).replace(START, PAIR_HELPER + START).replace(ENTER, DROP_PAIR + '\n' + ENTER);
+  if ([NORMALIZE, START, ANCHOR].some(anchor => base.split(anchor).length !== 2)) throw new Error('pinned group voice pairing anchor mismatch');
+  return base.replace(NORMALIZE, OBSERVE).replace(START, PAIR_HELPER + START).replace(ANCHOR, DROP_PAIR + '\n' + ANCHOR);
 }
 
-function patchSaul(source) {
-  if (source.includes(SAUL_MARKER)) {
-    if (![SAUL_HELPER, ENTER, CLAIM, MARKER].every(part => source.includes(part))) throw new Error('incomplete Saul admission patch');
-    return source;
-  }
-  const base = patchOkabe(source);
-  if (base.split(ANCHOR).length !== 2 || base.split(START).length !== 2 || base.split(END).length !== 2
-    || base.indexOf(END) < base.indexOf(ANCHOR)) throw new Error('pinned Saul group admission anchor mismatch');
-  return base.replace(START, SAUL_HELPER + START).replace(ANCHOR, ENTER + '\n' + ANCHOR).replace(END, CLAIM + '\n' + END);
+function removeOldSaulQuota(source) {
+  const start = source.indexOf('// amadeus-saul-single-reply-v1');
+  if (start < 0) return source;
+  const end = source.includes('// amadeus-group-voice-pair-')
+    ? source.indexOf('// amadeus-group-voice-pair-', start) : source.indexOf(START, start);
+  const digest = createHash('sha256').update(source.slice(start, end)).digest('hex');
+  if (digest !== '327ba8ebc165457025ae9f168bc48eb4c8f091d54f67524197cb29a7168939e5') throw new Error('unexpected legacy Saul quota');
+  const clean = (source.slice(0, start) + source.slice(end))
+    .replace('\tconst claimSaulReply = amadeusSaulAdmission(params, conversationId, sender, self, admission.accountId);\n\tif (claimSaulReply === false) return { shouldProcess: false };\n', '')
+    .replace('\tif (claimSaulReply && !claimSaulReply()) return { shouldProcess: false };\n', '');
+  if (clean.includes('claimSaulReply') || clean.includes('amadeusSaulAdmission')) throw new Error('incomplete Saul quota removal');
+  return clean;
 }
 
 function patchOkabe(source) {

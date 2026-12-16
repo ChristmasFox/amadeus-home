@@ -12,7 +12,11 @@ function createWhatsAppReplyPlan(params) {
   const saul = params.transport.conversationKind === 'group' ? boundary.saulForGroup?.(String(params.transport.chatJid ?? '')) : undefined;
   const senderJid = String(params.transport.senderJid ?? '').replace(/:\d+@/u, '@');
   let fromSaul = Boolean(saul && (senderJid === saul.lid || senderJid.split('@')[0].replace(/^\+/u, '') === saul.e164.slice(1)));
-  let wokeSaul = false;
+  let firstReply = true;
+  let wokeSaul = Boolean(saul && params.inbound.identityMentions?.some(({ platformUserId }) => {
+    const jid = String(platformUserId).replace(/:\d+@/u, '@');
+    return jid === saul.lid || jid.split('@')[0].replace(/^\+/u, '') === saul.e164.slice(1);
+  }));
   // Replies can themselves count as mentions on another WhatsApp deployment.
   const quote = () => fromSaul ? {} : buildQuotedMessageOptions({
     messageId, remoteJid: params.transport.chatJid, fromMe: false,
@@ -63,7 +67,8 @@ function createWhatsAppReplyPlan(params) {
       }
     }
     const human = !senderIsCompanion && Boolean(sender?.e164 || sender?.lid);
-    if (chatJid && human) companionChainByGroup.set(chatJid, 0);
+    if (chatJid && human && firstReply) companionChainByGroup.set(chatJid, 0);
+    firstReply = false;
     let chainDepth = chatJid ? (companionChainByGroup.get(chatJid) ?? 0) : 0;
     let wokeAny = false;
     let out = text;
@@ -72,7 +77,7 @@ function createWhatsAppReplyPlan(params) {
       marker.lastIndex = 0;
       let target;
       try {
-        if (!externalSender && chainDepth < MAX_COMPANION_BOT_CHAIN && params.route.accountId !== accountId && params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled === true) {
+        if (chainDepth < MAX_COMPANION_BOT_CHAIN && params.route.accountId !== accountId && params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled === true) {
           const peer = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir);
           const comparable = (sender?.e164 && peer?.e164) ? [sender.e164, peer.e164]
             : (sender?.lid && peer?.lid) ? [sender.lid, peer.lid] : undefined;

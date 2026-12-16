@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { HELPER, MARKER, SAUL_HELPER, patch } from './patch-openclaw-okabe-mention.mjs';
+import { HELPER, MARKER, patch } from './patch-openclaw-okabe-mention.mjs';
 const scope = {};
 vm.runInNewContext(`${HELPER}\nglobalThis.allow = amadeusOkabeNativeMentionAllowed`, scope);
 const overlap = (a, b) => a?.id != null && a.id === b?.id;
@@ -33,40 +33,6 @@ const peer = { lid: 'saul@lid', e164: '+15550100004' };
 const locals = { secondary: { lid: 'kurisu@lid' }, mayuri: { lid: 'mayuri@lid' }, okabe: { lid: 'okabe@lid' } };
 const visitor = { lid: 'human@lid' };
 const accounts = Object.fromEntries(Object.keys(locals).map(id => [id, { enabled: true }]));
-const gate = vm.runInNewContext(SAUL_HELPER + '\namadeusSaulAdmission', {
-  __amadeusDeliveryBoundaryV2_20260930: { saulForGroup: id => id === 'main' ? peer : undefined },
-  identitiesOverlap: (a, b) => ['lid','e164'].some(k => a[k] && a[k] === b[k]),
-  getMentionIdentities: msg => msg.mentions,
-  resolveWhatsAppAccount: ({ accountId }) => ({ authDir: accountId }),
-  readWebSelfId: id => locals[id],
-});
-const admit = (id, sender, account = 'secondary', mentions = [], timestamp = 100, group = 'main') =>
-  gate({ cfg: { channels: { whatsapp: { accounts } } }, msg: { event: { id, timestamp }, platform: {}, mentions } },
-    group, sender, locals[account], account);
-assert.equal(admit('a', peer, 'secondary', [], 100, 'other'), undefined);
-assert.equal(admit('human', visitor), undefined);
-assert.equal(admit('audio', peer, 'mayuri'), false);
-const first = admit('audio', peer);
-const simultaneous = admit('audio', { e164: peer.e164 }, 'okabe', [locals.okabe]);
-assert.equal(first(), true);
-assert.equal(simultaneous(), false);
-assert.equal(admit('text', peer), false);
-for (const [id, local] of Object.entries(locals)) {
-  assert.equal(admit(id, local), undefined);
-  assert.equal(admit('followup', peer, id, [local]), false);
-}
-assert.equal(admit('human', visitor, 'mayuri'), undefined);
-assert.equal(admit('old', visitor, 'secondary', [], 99), undefined);
-assert.equal(admit('unknown', {}), undefined);
-assert.equal(admit('blocked', peer), false);
-assert.equal(admit('new', visitor), undefined);
-assert.equal(admit('audio', peer), false);
-assert.equal(admit('again', peer, 'mayuri', [locals.mayuri])(), true);
-assert.equal(admit('last', peer), false);
-assert.ok(result.indexOf('claimSaulReply === false') < result.indexOf('const shouldBypassMention'));
-assert.ok(result.indexOf('!claimSaulReply()') < result.indexOf('return { shouldProcess: true }'));
-console.log('SAUL_SINGLE_REPLY_TEST=passed');
-
 let now = 10000;
 const timers = new Set();
 const pairs = vm.runInNewContext(result + '\n({ upsert, applyGroupGating })', {
@@ -119,8 +85,8 @@ const saulAudio = await receive('saul-audio', peer);
 const waiting = saulAudio();
 const saulText = await receive('saul-text', peer, { text: '*English:* hi\n*中文：*你好' });
 assert.equal(await waiting, false);
-assert.equal(await saulText(), true, 'paired voice cannot spend the only reply');
-assert.equal(await (await receive('saul-more', peer, { text: 'more' }))(), false);
+assert.equal(await saulText(), true, 'keep the paired text for normal processing');
+assert.equal(await (await receive('saul-more', peer, { text: 'more' }))(), true, 'subsequent Saul text follows normal group gating');
 assert.equal(await (await receive('person', visitor))(), true);
 assert.equal(await (await receive('private', locals.mayuri, { group: 'dm' }))(), true);
 assert.equal(timers.size, 0);

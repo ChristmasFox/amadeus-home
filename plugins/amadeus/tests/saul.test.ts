@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 import { resolveSaul, saulForGroup } from '../src/saul.js';
 import { resolveChatterMentions } from '../src/lab-chatter.js';
@@ -35,6 +36,28 @@ test('only the pinned main group can wake the external AI in chatter', async t =
   assert.equal(resolveSaul('古德曼 a@saul.com @Saulish', saul, true).woke, false);
 });
 
+test('only Kurisu gets contextual Saul invitations in the pinned WhatsApp group', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'invite-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'group');
+  await writeFile(path, group);
+  await writeFile(path + '.saul.json', JSON.stringify({ group, ...saul }));
+  let build!: (event: object, context: object) => { appendSystemContext: string };
+  registerVoiceReplyPrompt({
+    config: {}, pluginConfig: { labChatterGroupTargetFile: path },
+    rootDir: new URL('../', import.meta.url).pathname, logger: { info() {}, warn() {} },
+    on(name: string, fn: typeof build) { if (name === 'before_prompt_build') build = fn; },
+  } as never);
+  const prompt = (sessionKey: string) => build({}, { channel: 'whatsapp', sessionKey }).appendSystemContext;
+  for (const agent of ['main', 'okabe', 'mayuri']) {
+    const context = prompt('agent:' + agent + ':whatsapp:group:' + group);
+    assert.match(context, /@Saul/u);
+    assert.equal(context.includes('《绝命毒师》《风骚律师》'), agent === 'main');
+  }
+  assert.doesNotMatch(prompt('agent:main:whatsapp:group:' + [...TEST_GROUP_IDS][0]), /@Saul/u);
+  assert.doesNotMatch(prompt('agent:main:whatsapp:direct:fixture'), /@Saul/u);
+});
+
 test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs and repeat pings', async () => {
   const template = await readFile(new URL('../../../integrations/openclaw/delivery-boundary/whatsapp-plan.js', import.meta.url), 'utf8');
   const chain = new Map<string, number>();
@@ -56,8 +79,8 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
     resolveMarkdownTableMode$1: () => 'code', resolveChunkMode: () => 'length',
   };
   const plan = vm.runInNewContext(template + '\ncreateWhatsAppReplyPlan', scope);
-  const start = (senderJid: string) => plan({
-    route: { accountId: 'secondary' }, inbound: { event: { id: 'request' }, conversation: { id: group } },
+  const start = (senderJid: string, mentions: string[] = []) => plan({
+    route: { accountId: 'secondary' }, inbound: { identityMentions: mentions.map(platformUserId => ({ platformUserId })), event: { id: 'request' }, conversation: { id: group } },
     cfg: { channels: { whatsapp: { accounts: { okabe: { enabled: true } } } } },
     transport: { conversationKind: 'group', chatJid: group, senderJid, reply: async (value: string, options: { quote?: boolean }) => {
       text = value; quoted = Boolean(options.quote); return { providerAccepted: true };
@@ -70,7 +93,14 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
   assert.equal(chain.get(group), 1);
   await send('@律师');
   assert.equal(text, '古德曼');
-  chain.set(group, 3);
+  assert.equal(chain.get(group), 1);
+  for (const depth of [2, 3]) {
+    start(saul.lid);
+    await send('@Saul @Okabe');
+    assert.equal(text, '古德曼 @' + peer.e164);
+    assert.equal(quoted, false);
+    assert.equal(chain.get(group), depth);
+  }
   for (const sender of [saul.lid, saul.e164.slice(1) + '@s.whatsapp.net', peer.lid]) {
     start(sender);
     await send('@Saul @律师 @' + saul.e164 + ' @' + saul.lid.split('@')[0] + ' @Okabe');
@@ -81,4 +111,11 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
   start('human@lid');
   await send('@Saul');
   assert.equal(text, '@' + saul.e164);
+  assert.equal(chain.get(group), 1);
+  for (const mentioned of [saul.lid, saul.e164.slice(1) + ':1@s.whatsapp.net']) {
+    start('human@lid', [mentioned]);
+    await send('@Saul');
+    assert.equal(text, '古德曼');
+    assert.equal(chain.get(group), 0);
+  }
 });

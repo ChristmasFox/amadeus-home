@@ -1,4 +1,4 @@
-import { saulHint } from './saul.js';
+import { kurisuSaulHint, saulHint } from './saul.js';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,7 +89,10 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
     if (origin !== 'external_user' && origin !== 'inbound_voice') return;
     const group = channel === 'whatsapp' && context.sessionKey?.match(/^agent:(?:main|okabe|mayuri):whatsapp:group:([0-9-]+@g\.us)(?::|$)/u)?.[1];
     const mentionHints = [WHATSAPP_GROUP_MEMBER_MENTION_HINT];
-    if (group && boundary.saulForGroup(group)) mentionHints.push(saulHint);
+    if (group && boundary.saulForGroup(group)) {
+      mentionHints.push(saulHint);
+      if (context.sessionKey?.startsWith('agent:main:')) mentionHints.push(kurisuSaulHint);
+    }
     const failure = channel === 'whatsapp' && context.sessionKey && deliveryRuns.lastAnimationFailure(context.sessionKey);
     const animationInstruction = WHATSAPP_ANIMATION_INSTRUCTION + ' 工具返回 queued 或历史中的成片配文不代表生成成功。被问及失败时只依据实际回执，不猜测版权、防护或权限原因。'
       + (failure ? ' 本会话最近一次动画任务实际失败原因为「' + failure + '」。仅在相关追问时使用。' : '');
