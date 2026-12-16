@@ -94,10 +94,20 @@ class BlackboxAlloyTests(unittest.TestCase):
         self.assertIn('module  = "dns_udp"', exporter)
         self.assertIn('sys.env("ANO_BLACKBOX_TARGETS_JSON")', exporter)
 
+    def test_only_emby_moves_across_minute_boundaries(self):
+        relabel = extract_alloy_block(self.config, 'discovery.relabel "blackbox_schedule"')
+        self.assertIn("targets = prometheus.exporter.blackbox.probes.targets", relabel)
+        self.assertEqual(relabel.count("rule {"), 1)
+        rule = extract_alloy_block(relabel, "rule {")
+        self.assertIn('source_labels = ["job"]', rule)
+        self.assertIn('regex         = "integrations/blackbox/emby_public"', rule)
+        self.assertIn('target_label  = "__scrape_interval__"', rule)
+        self.assertIn('replacement   = "59s"', rule)
+
     def test_blackbox_scrape_block(self):
         scrape = extract_alloy_block(self.config, 'prometheus.scrape "blackbox"')
         self.assertIn(
-            "targets         = prometheus.exporter.blackbox.probes.targets",
+            "targets         = discovery.relabel.blackbox_schedule.output",
             scrape,
         )
         self.assertIn('scrape_interval = "60s"', scrape)

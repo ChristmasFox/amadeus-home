@@ -341,8 +341,20 @@ prometheus.exporter.blackbox "probes" {
   )
 }
 
+// Rotate Emby's probe through the minute so a recurring TLS stall cannot mask every sample.
+discovery.relabel "blackbox_schedule" {
+  targets = prometheus.exporter.blackbox.probes.targets
+
+  rule {
+    source_labels = ["job"]
+    regex         = "integrations/blackbox/emby_public"
+    target_label  = "__scrape_interval__"
+    replacement   = "59s"
+  }
+}
+
 prometheus.scrape "blackbox" {
-  targets         = prometheus.exporter.blackbox.probes.targets
+  targets         = discovery.relabel.blackbox_schedule.output
   scrape_interval = "60s"
   forward_to      = [prometheus.remote_write.local.receiver]
 }
