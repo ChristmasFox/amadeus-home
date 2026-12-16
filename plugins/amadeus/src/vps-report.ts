@@ -147,6 +147,7 @@ export function renderVpsReport(
     sections.push(lines);
     const rows = Array.isArray(day.accounts) ? day.accounts.map(row) : [];
     const accounts = [`👥 **${label}账号**`, '双向估算 / 上下行载荷'];
+    let resetCount = 0;
     let partial = false;
     for (const entry of rows.sort((a, b) => (finite(b.estimatedBytes) ?? -1) - (finite(a.estimatedBytes) ?? -1))) {
       const name = String(entry.accountId);
@@ -154,10 +155,13 @@ export function renderVpsReport(
         accounts.push(`• ${name} · 无记录`);
         continue;
       }
-      if (entry.partial) partial = true;
-      accounts.push(`• ${name}${entry.partial ? ' ※' : ''}`, `  **${traffic(entry.estimatedBytes)}** / ${traffic(entry.payloadBytes)}`);
+      const interrupted = entry.partial && entry.counterReset !== true;
+      if (entry.counterReset === true) resetCount++;
+      if (interrupted) partial = true;
+      accounts.push(`• ${name}${interrupted ? ' ※' : ''}`, `  **${traffic(entry.estimatedBytes)}** / ${traffic(entry.payloadBytes)}`);
     }
-    if (partial) accounts.push('※ 计数重置或采样间断\n  仅计已记录的流量');
+    if (resetCount) accounts.push(`• ${resetCount} 个账号的计数器重置`, '  重置前后已累计，交界处可能少计');
+    if (partial) accounts.push('※ 采样不完整，仅计已记录流量');
     if (!rows.some((entry) => finite(entry.payloadBytes) !== null)) attention.push(`${label}账号均无记录`);
     if (finite(day.unattributedBytes) !== null) {
       accounts.push(`• 整机与账号估算差额 ${traffic(day.unattributedBytes)}`);

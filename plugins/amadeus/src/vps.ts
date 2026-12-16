@@ -102,7 +102,7 @@ interface VpsDailyUsage {
   effectiveBytes: number | null;
   localWanBytes: number | null;
   coverage: 'complete' | 'partial_coverage' | 'unknown';
-  accounts: Array<{ accountId: string; payloadBytes: number | null; estimatedBytes: number | null; partial: boolean }>;
+  accounts: Array<{ accountId: string; payloadBytes: number | null; estimatedBytes: number | null; partial: boolean; counterReset?: true }>;
   unattributedBytes: number | null;
   partial: boolean;
 }
@@ -981,7 +981,10 @@ function sanitizeDailyUsage(value: unknown, managedIds: string[], yesterday: boo
     seen.add(accountId);
     const payloadBytes = nonnegativeInteger(entry.payloadBytes);
     const estimatedBytes = payloadBytes === null ? null : nonnegativeInteger(entry.estimatedBytes);
-    accounts.push({ accountId, payloadBytes, estimatedBytes, partial: entry.partial !== false || payloadBytes === null });
+    accounts.push({
+      accountId, payloadBytes, estimatedBytes, partial: entry.partial !== false || payloadBytes === null,
+      ...(entry.counterReset === true ? { counterReset: true } : {}),
+    });
   }
   const effectiveBytes = nonnegativeInteger(item.effectiveBytes);
   const unattributedBytes = nonnegativeInteger(item.unattributedBytes);

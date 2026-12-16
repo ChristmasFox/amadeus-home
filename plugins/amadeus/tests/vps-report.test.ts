@@ -185,6 +185,23 @@ test('partial accounts share one note, distinct from absent records and measured
   assert.match(text, /Labmem001 ※\n  [*]{2}3\.00 GB[*]{2} \/ 1\.50 GB/u);
   assert.match(text, /Labmem003 ※\n .*0 B.*0 B/u);
   assert.match(text, /Labmem004 · 无记录/u);
-  assert.equal(text.match(/计数重置或采样间断/gu)?.length, 1);
+  assert.equal(text.match(/采样不完整/gu)?.length, 1);
   assert.match(text, /差额可能含其他服务或采样遗漏/u);
+});
+
+test('counter resets share one note and preserve separately incomplete accounts', () => {
+  const report = (count: number) => renderVpsReport({
+    ...input, overview: { status: 'ok', data: { dailyUsage: { today: {
+      ...today, accounts: dailyAccounts.map((entry, i) => ({ ...entry, partial: true, counterReset: i < count })),
+    } } } },
+  }, 'evening', at).text;
+  const all = report(3);
+  assert.match(all, /3 个账号的计数器重置\n  重置前后已累计，交界处可能少计/u);
+  assert.equal(all.match(/计数器重置/gu)?.length, 1);
+  assert.doesNotMatch(all, /※|采样不完整/u);
+  assert.match(all, /Labmem004 · 无记录/u);
+  const mixed = report(2);
+  assert.match(mixed, /2 个账号的计数器重置/u);
+  assert.match(mixed, /Labmem003 ※/u);
+  assert.match(mixed, /※ 采样不完整/u);
 });

@@ -211,6 +211,14 @@ test('daily probe keeps only managed rows and rejects wrong windows and unbalanc
   };
   assert.equal(parse({})?.accounts.at(-1)?.accountId, 'edge-router');
   assert.equal(parse({})?.effectiveBytes, 32);
+  const daily = parse({ accounts: [
+    { ...accounts[0], partial: true, counterReset: true },
+    { ...accounts[1], counterReset: 'true' },
+    ...accounts.slice(2),
+  ] });
+  assert.equal(daily?.partial, true);
+  assert.deepEqual(daily?.accounts[0], { accountId: ids[0], payloadBytes: 2, estimatedBytes: 4, partial: true, counterReset: true });
+  assert.ok(daily?.accounts.slice(1).every((entry) => !('counterReset' in entry)));
   for (const change of [
     { startAt: '2026-12-30T16:00:01Z' }, { endAt: '2026-12-31T00:00:00Z' },
     { day: '2027-01-01' }, { effectiveBytes: 27 }, { unattributedBytes: 5 },
