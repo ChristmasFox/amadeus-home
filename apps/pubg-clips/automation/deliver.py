@@ -1,0 +1,153 @@
+"""One launchd tick. Prepare early, then send the current edition once per day."""
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+from clips import caption, daily, day, ingest_wire, jobs, mobile, notify, render, source
+from clips.home import Home
+
+HERE = Path(__file__).resolve().parent
+SEND_TIME = time(9, 30)
+LIMIT = 16_000_000
+
+
+def due(d, now):
+    morning = date.fromisoformat(d) + timedelta(days=1)
+    return now >= datetime.combine(morning, SEND_TIME, day.SHANGHAI)
+
+
+def current(h, d):
+    h.check_storage()
+    movie = jobs.latest(h.exports, d)
+    if not movie or daily._marker(h, d, "lock").get("pinned"):
+        return None
+    report = day.verify(h.state, h.archive, d, h.player_id)
+    if report["status"] != "ready":
+        return None
+    pending, catalog, choices = daily._inputs(h, report)
+    if pending:
+        return None
+    _, edit = daily._edit(h, report, catalog, choices)
+    if edit["revision"] == movie["edit"]["revision"]:
+        return dict(movie, matches=report["matches"], captures=len(catalog))
+    return None
+
+
+def comment(work, d, movie, machine):
+    try:
+        cache = work / f"{d}.{movie['id']}.letter"
+        if cache.exists():
+            return ingest_wire.read_json(cache)["text"]
+        recent = []
+        for path in sorted(work.glob("????-??-??.sent"), reverse=True):
+            text = ingest_wire.read_json(path).get("caption")
+            if text:
+                recent.append(text)
+            if len(recent) == 5:
+                break
+        data = caption.brief(d, movie["edit"], movie["matches"], movie["mix"]["music"],
+                             movie["captures"], recent)
+        text = caption.generate(data, HERE / "letter.mjs", machine)
+        ingest_wire.publish(cache, {"text": text})
+        return text
+    except (OSError, KeyError, TypeError, ValueError):
+        return ""
+
+
+def prepare(h, movie, cache, stamp):
+    if stamp.is_file() and cache.is_file():
+        data = ingest_wire.read_json(stamp)
+        if (data["id"] == movie["id"] and data["bytes"] == cache.stat().st_size < LIMIT
+                and source.digest(cache) == data["sha256"]):
+            return True
+    frames = movie["edit"]["frames"]
+    with (h.state / "render.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        with tempfile.TemporaryDirectory(dir=cache.parent) as td:
+            path = Path(td) / "movie.mp4"
+            mobile._encode(Path(movie["path"]), path, min(3490, int(116000 * 60 / frames) - 240))
+            info = render.check(path, frames, size=(1280, 720))
+            size = path.stat().st_size
+            if not 0 < size < LIMIT:
+                raise ValueError("mobile_size")
+            meta = dict(id=movie["id"], sha256=source.digest(path), bytes=size, **info)
+            path.replace(cache)
+            ingest_wire.publish(stamp, meta)
+    return True
+
+
+def deliver(h, d, machine, now):
+    work = h.state / "automation"
+    receipt, uncertain = work / (d + ".sent"), work / (d + ".sending")
+    if receipt.exists() or uncertain.exists():
+        return
+    movie = current(h, d)
+    cache, stamp = work / (d + ".mobile"), work / (d + ".mobile.json")
+    if not movie or not prepare(h, movie, cache, stamp):
+        return
+    text = comment(work, d, movie, machine)
+    if not due(d, now) or (current(h, d) or {}).get("id") != movie["id"]:
+        return
+    raw = cache.read_bytes()
+    meta = ingest_wire.read_json(stamp)
+    if (hashlib.sha256(raw).hexdigest() != meta["sha256"] or meta["id"] != movie["id"]
+            or not 0 < len(raw) == meta["bytes"] < LIMIT):
+        raise ValueError("stale_mobile")
+    pin = (work / "recipient.sha").read_text().strip()
+    if not re.fullmatch("[0-9a-f]{64}", pin):
+        raise ValueError("invalid_owner_pin")
+    # Keep all private values off the command line. One JSON line, then the MP4.
+    header = json.dumps(dict(pin=pin, text=text, digest=meta["sha256"], size=len(raw))).encode()
+    cmd = ["orb", "-m", machine, "-u", "root", "docker", "exec", "-i", "-w", "/app",
+           "openclaw", "node", "--input-type=module", "-e", (HERE / "send.mjs").read_text()]
+    ingest_wire.publish(uncertain, meta)
+    result = subprocess.run(cmd, input=header + b"\n" + raw, capture_output=True, timeout=180)
+    reply = json.loads(result.stdout)
+    if reply.get("phase") == "preflight":
+        uncertain.unlink()
+        raise RuntimeError("preflight")
+    if (result.returncode or reply.get("verified") is not True or not reply.get("matchedDirectSession")
+            or not re.fullmatch("[0-9a-f]{12}", reply.get("receipt", ""))):
+        raise RuntimeError("delivery_unknown")
+    ingest_wire.publish(receipt, dict(**meta, receipt=reply["receipt"], caption=text))
+    uncertain.unlink()
+    cache.unlink(missing_ok=True)
+    stamp.unlink(missing_ok=True)
+    print(d, "sent", len(raw), file=sys.stderr)
+
+
+def run(h, machine):
+    work = h.state / "automation"
+    if not h.player_id or not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", machine):
+        raise ValueError("missing_route")
+    if work.is_symlink() or work.stat().st_mode & 0o077:
+        raise ValueError("private_directory_required")
+    with (work / "delivery.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        for d in daily.closed_days(h, datetime.now(day.SHANGHAI)):
+            try:
+                deliver(h, d, machine, datetime.now(day.SHANGHAI))
+            except Exception as error:
+                print(d, "failed", type(error).__name__, file=sys.stderr)
+                if (work / (d + ".sending")).exists():
+                    print("check receipt before retry", file=sys.stderr)
+                notify.record(h.state, dict(day=d, key="clips-delivery-" + d, kind="delivery_failed"))
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    run(Home.load(Path(sys.argv[1])), sys.argv[2])

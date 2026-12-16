@@ -1,6 +1,7 @@
 """Prepare a text-only edit brief for Kurisu. No canned replies."""
 
 import json
+import os
 import re
 import subprocess
 from difflib import SequenceMatcher
@@ -47,7 +48,7 @@ def generate(data: dict, runner: Path, machine: str) -> str:
     try:
         result = subprocess.run(
             ["orb", "-m", machine, "-u", "root", "docker", "exec", "-i", "-w", "/app", "openclaw",
-             "node", "--input-type=module", "-e", runner.read_text()],
+             "node", "--input-type=module", "-e", runner.read_text(), os.environ.get("PUBG_CLIPS_MODEL", "")],
             input=prompt(data).encode(), capture_output=True, timeout=65, check=True)
         reply = json.loads(result.stdout)["text"].strip()
         # Kurisu can return a structured chat turn instead of plain text.
