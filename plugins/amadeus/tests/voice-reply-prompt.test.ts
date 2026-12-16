@@ -14,6 +14,7 @@ test('WhatsApp animation prompt limits the mandatory reference rule to public fi
  const prompt = setup().get('before_prompt_build')?.({}, {runId:'animation-prompt',sessionKey:'animation-session',channel:'whatsapp'});
  const context = prompt.appendSystemContext;
  assert.match(context, /amadeus_animation/u);
+ assert.match(context, /默认选 loop.*九个不同连续姿势/u);
  assert.match(context, /参考图并要求使用时设 useReference=true/u);
  assert.match(context, /。公众人物必须有用户提供的相应素材/u);
  assert.doesNotMatch(context, /受版权保护的角色|特定影视场面/u);

@@ -10,30 +10,31 @@ import { generateStoryboard, renderStoryboard } from './illustrated-animation.js
 import { deliveryRuns } from './delivery-runs.js';
 
 const name = 'amadeus_animation';
-const templates = ['chicken', 'bounce', 'rain', 'celebrate', 'chase', 'launch', 'illustrated'] as const;
+const templates = ['chicken', 'bounce', 'rain', 'celebrate', 'chase', 'launch', 'illustrated', 'loop'] as const;
 const emoji = Type.String({ description: 'One simple emoji, e.g. 🐱, 🐶, 🍗, 🚀 or ⭐', maxLength: 4 });
 const line = Type.String({ description: 'Short plain subtitle, no emoji or markup', minLength: 1, maxLength: 16 });
 const parameters = Type.Object({
   template: Type.Union(templates.map(value => Type.Literal(value))),
   subject: Type.Optional(emoji), prop: Type.Optional(emoji),
   shots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 300 }), {
-    description: 'Illustrated only: four distinct shots in order. Describe the subject, art style, setting and action, then show progression and payoff.',
-    minItems: 4, maxItems: 4,
+    description: 'loop: nine consecutive poses of one action returning to the first pose, with subject and style in the first. illustrated: four distinct story shots.',
+    minItems: 4, maxItems: 9,
   })),
-  useReference: Type.Optional(Type.Boolean({ description: 'Illustrated only: use the reference images attached to this request.' })),
-  start: line, end: line,
+  useReference: Type.Optional(Type.Boolean({ description: 'loop or illustrated: use the reference images attached to this request.' })),
+  start: Type.Optional(line), end: Type.Optional(line),
   seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10, default: 5 })),
 }, { additionalProperties: false });
 type Animation = Static<typeof parameters>;
 
 function valid(input: Animation): boolean {
   if (!input || !templates.includes(input.template)) return false;
-  if (![input.start, input.end].every(value => typeof value === 'string' && value.trim() && Array.from(value).length <= 16 && !/[\p{C}\p{Extended_Pictographic}]/u.test(value))) return false;
+  if (![input.start, input.end].every(value => (input.template === 'loop' && value === undefined) || typeof value === 'string' && value.trim() && Array.from(value).length <= 16 && !/[\p{C}\p{Extended_Pictographic}]/u.test(value))) return false;
   if (input.seconds !== undefined && (!Number.isInteger(input.seconds) || input.seconds < 3 || input.seconds > 10)) return false;
-  if (input.template === 'illustrated') {
-    return Array.isArray(input.shots) && input.shots.length === 4
+  if (input.template === 'illustrated' || input.template === 'loop') {
+    const count = input.template === 'loop' ? 9 : 4;
+    return Array.isArray(input.shots) && input.shots.length === count
       && input.shots.every(shot => typeof shot === 'string' && shot.trim() && shot.length <= 300 && !/\p{C}/u.test(shot))
-      && new Set(input.shots.map(shot => shot.trim())).size === 4
+      && new Set(input.shots.map(shot => shot.trim())).size === count
       && (input.useReference === undefined || typeof input.useReference === 'boolean');
   }
   return !input.shots && !input.useReference
@@ -45,7 +46,7 @@ async function render(input: Animation, signal: AbortSignal, sheet?: Buffer): Pr
   const file = join(dir, 'clip.mp4');
   try {
     if (sheet) {
-      await renderStoryboard(dir, sheet, { start: input.start, end: input.end, seconds: input.seconds ?? 5 }, signal);
+      await renderStoryboard(dir, sheet, { loop: input.template === 'loop', start: input.start ?? '', end: input.end ?? '', seconds: input.seconds ?? 5 }, signal);
     } else await new Promise<void>((resolve, reject) => {
       const child = execFile('/usr/bin/python3', ['-I', '/opt/amadeus/animation.py', file], {
         timeout: 30000, killSignal: 'SIGKILL', maxBuffer: 65536, signal,
@@ -68,7 +69,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
     if (!session || !/^agent:main:whatsapp:(?:direct|group):/u.test(session)) return null;
     return {
       name, label: '短动画', parameters, catalogMode: 'direct-only',
-      description: '制作并随本条回复发送原创无声短动画或动图。Use illustrated + shots for a custom drawn story, character, scene or art style. It generates one image sheet and animates it with HyperFrames. For simple emoji gags use subject + prop and choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Always provide two short Chinese lines for setup and punchline. Default 5s. On queued, reply briefly without claiming delivery or retrying, never include media paths.',
+      description: '制作并随本条回复发送原创无声短动画或动图。Default to loop with exactly nine shots for frame-by-frame motion or animated stickers. No subtitles in loop. Use illustrated with four shots only for multi-scene storyboards. For simple emoji gags use subject + prop and choose chicken (cat paw steals chicken), bounce (subject bounces on prop), rain (prop rains on subject), celebrate (prop confetti), chase (subject pursues prop) or launch (subject flies to prop). Except for loop, start and end are required short Chinese subtitles. Default 5s. On queued, reply briefly without claiming delivery or retrying, never include media paths.',
       async execute(_id, raw) {
         if (!valid(raw as Animation)) {
           return textResult('invalid_animation_parameters', { status: 'invalid_animation_parameters' });
@@ -101,7 +102,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
       api.logger.warn('amadeus animation skipped: ' + (runId && deliveryRuns.has(runId) ? 'inactive or duplicate turn' : 'missing run'));
       return;
     }
-    const illustrated = input.template === 'illustrated';
+    const illustrated = input.template === 'illustrated' || input.template === 'loop';
     if (active >= 2 || (illustrated && illustrating)) {
       deliveryRuns.failAnimation(runId);
       api.logger.warn('amadeus animation busy');
@@ -121,7 +122,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
           ? await generateStoryboard(api, { shots: input.shots, useReference: !!input.useReference }, { session, runId }, signal)
           : undefined;
         if (!current()) throw Error('expired_turn');
-        stage = illustrated ? 'hyperframes' : 'emoji';
+        stage = input.template === 'loop' ? 'loop' : illustrated ? 'hyperframes' : 'emoji';
         const bytes = await renderClip(input, signal, sheet);
         if (!current()) throw Error('expired_turn');
         stage = 'registration';

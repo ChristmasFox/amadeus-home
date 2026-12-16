@@ -248,3 +248,34 @@ for (const directory of ['media/inbound', 'workspace/main/media/inbound/turn']) 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('loop queues nine poses without subtitles and delivers one video', async () => {
+  const runId = 'nine-frame';
+  const shots = Array.from({ length: 9 }, (_, i) => '橘猫挥手姿势' + i);
+  const input = { template: 'loop', shots };
+  let calls = 0;
+  const { factory, after } = instance(async (params, _signal, image) => {
+    assert.equal(params.template, 'loop');
+    assert.deepEqual(image, sheet);
+    return mp4;
+  }, async request => {
+    calls++;
+    assert.equal(request.count, 1);
+    assert.match(request.prompt, /3 by 3/);
+    assert.ok(request.prompt.endsWith('Row 3, column 3: ' + shots[8]));
+    return drawn;
+  });
+  const tool = factory(run)!;
+  for (const bad of [shots.slice(1), [...shots, 'extra'], [...shots.slice(1), shots[1]]]) {
+    assert.equal((await tool.execute('bad', { ...input, shots: bad })).details.status, 'invalid_animation_parameters');
+  }
+  deliveryRuns.start({ ...run, runId });
+  const result = await tool.execute('loop', input);
+  assert.equal(result.details.status, 'queued');
+  after({ ...event, params: input, result }, { runId });
+  const envelope = await deliveryRuns.prepare(runId, reply);
+  assert.equal(calls, 1);
+  const video = envelope.parts[1]!;
+  assert.ok(video.kind === 'attachment');
+  assert.deepEqual(takeAnimationAsset(runId, video).bytes, mp4);
+});
