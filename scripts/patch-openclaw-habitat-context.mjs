@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 const patches = {
   'builtin-openclaw-B-H-7lKk.mjs': [[
     'hookRunner.runAuthorizedPromptBuild(promptEvent, hookCtx, {',
-    'hookRunner.runAuthorizedPromptBuild(promptEvent, { ...hookCtx, amadeusCatalogToolNames: input.readAmadeusCatalog() }, {',
+    'hookRunner.runAuthorizedPromptBuild(promptEvent, { ...hookCtx, amadeusDirectToolNames: [...promptCacheToolNames], amadeusCatalogToolNames: input.readAmadeusCatalog() }, {',
   ], [
     '\t\tsetActiveSessionSystemPrompt,\n\t\tapplyPromptBuildToolsAllow: (toolsAllow) => {',
     `\t\tsetActiveSessionSystemPrompt,

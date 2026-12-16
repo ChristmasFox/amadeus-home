@@ -345,7 +345,7 @@ try {
   toolCatalog.deferredDirectoryToolsCallable = false;
   assert.deepEqual(readCatalog(), []);
   const applyPolicy = attempt.indexOf('input.applyPromptBuildToolsAllow(hookResult?.toolsAllow)');
-  const provideCatalog = attempt.indexOf('runAuthorizedPromptBuild(promptEvent, { ...hookCtx, amadeusCatalogToolNames: input.readAmadeusCatalog()');
+  const provideCatalog = attempt.indexOf('runAuthorizedPromptBuild(promptEvent, { ...hookCtx, amadeusDirectToolNames: [...promptCacheToolNames], amadeusCatalogToolNames: input.readAmadeusCatalog()');
   assert.ok(applyPolicy >= 0 && provideCatalog > applyPolicy);
   const previous = beforeHabitat.replace('inputProvenance: attempt.inputProvenance,\n\t\t...buildAgentHookContextChannelFields(attempt),',
     `inputProvenance: attempt.inputProvenance,
