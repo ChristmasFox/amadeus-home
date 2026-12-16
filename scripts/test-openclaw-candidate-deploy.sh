@@ -3,6 +3,7 @@ set -Eeuo pipefail
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 bash -n scripts/deploy-openclaw.sh
+python3 -B infra/docker/casaos/openclaw/test_self_manifest.py
 if docker image inspect "${OPENCLAW_PERMISSION_TEST_IMAGE:-node:22-bookworm-slim}" >/dev/null 2>&1; then
   scripts/test-vps-account-map-permissions.sh
 else

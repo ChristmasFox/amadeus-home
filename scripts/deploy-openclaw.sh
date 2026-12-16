@@ -532,10 +532,12 @@ deploy_stage verify
 build_images_and_preflight() {
 if ((BUILD_OPENCLAW)); then
   deploy_stage image-build
+  self_manifest="$(python3 "$ROOT_DIR/infra/docker/casaos/openclaw/self_manifest.py" "$SOURCE_REVISION" "$BUILD_TIMESTAMP")"
   docker buildx build --platform linux/arm64 --load --progress=plain ${DOCKER_BUILD_PROXY_ARGS[@]+"${DOCKER_BUILD_PROXY_ARGS[@]}"} \
     --build-arg "OCI_SOURCE_REVISION=$SOURCE_REVISION" \
     --build-arg "OCI_PRODUCT_VERSION=$AMADEUS_VERSION" \
     --build-arg "OCI_BUILD_TIMESTAMP=$BUILD_TIMESTAMP" \
+    --build-arg "AMADEUS_SELF=$self_manifest" \
     --file "$ROOT_DIR/infra/docker/casaos/openclaw/Dockerfile" --tag "$IMAGE" "$ROOT_DIR"
   docker image inspect --format '{{json .Config.Labels}}' "$IMAGE" | python3 "$ROOT_DIR/scripts/verify-image-provenance.py" \
     --revision "$SOURCE_REVISION" --version "$AMADEUS_VERSION" --build-time "$BUILD_TIMESTAMP"
@@ -1297,7 +1299,7 @@ amadeus = json.dumps(json.loads(Path(sys.argv[2]).read_text()), ensure_ascii=Fal
 skills = json.dumps(json.loads(Path(sys.argv[3]).read_text()), ensure_ascii=False)
 for name in ['pubg_resolve_players','pubg_search_matches','pubg_query_stats','pubg_compare_stats','pubg_get_match','pubg_get_review_facts','pubg_query_team_damage','pubg_prefetch_telemetry','pubg_telemetry_sync_report']:
     if name not in pubg: raise SystemExit('PUBG preflight missing ' + name)
-for name in ['amadeus_product_radar','amadeus_media_organize','amadeus_nas','amadeus_homelab_status','amadeus_kook_group_members','amadeus_market_overview','amadeus_market_quote','amadeus_market_intraday','amadeus_market_session','amadeus_market_movers','amadeus_market_constituents','amadeus_macos_host_status','amadeus_macos_host_processes','amadeus_image_upscale','amadeus_web_image','identity_resolve','identity_get_person','identity_bind_channel','identity_add_alias','identity_link_account','identity_list_candidates','identity_confirm_candidate','amadeus_notify_owner','amadeus_vps_service_info','amadeus_vps_live_status','amadeus_vps_usage','amadeus_vps_system_status','amadeus_vps_services','amadeus_vps_traffic_fuse','amadeus_vps_report']:
+for name in ['amadeus_self','amadeus_product_radar','amadeus_media_organize','amadeus_nas','amadeus_homelab_status','amadeus_kook_group_members','amadeus_market_overview','amadeus_market_quote','amadeus_market_intraday','amadeus_market_session','amadeus_market_movers','amadeus_market_constituents','amadeus_macos_host_status','amadeus_macos_host_processes','amadeus_image_upscale','amadeus_web_image','identity_resolve','identity_get_person','identity_bind_channel','identity_add_alias','identity_link_account','identity_list_candidates','identity_confirm_candidate','amadeus_notify_owner','amadeus_vps_service_info','amadeus_vps_live_status','amadeus_vps_usage','amadeus_vps_system_status','amadeus_vps_services','amadeus_vps_traffic_fuse','amadeus_vps_report']:
     if name not in amadeus: raise SystemExit('Amadeus preflight missing ' + name)
 for name in ['pubg','amadeus','voice-reply','market','macos-host','image-upscale','web-image','vps']:
     if '"name": "' + name + '"' not in skills: raise SystemExit('bundled Skill missing ' + name)

@@ -176,8 +176,9 @@ RUN node /tmp/patch-openclaw-habitat-context.mjs --core-root /app/dist --apply \
     && node --check /app/dist/get-reply-DlAuUdnm.mjs \
     && rm /tmp/patch-openclaw-habitat-context.mjs
 
-# Per-build provenance goes last: any RUN after these ARGs would get the
-# per-commit values in its cache key and rebuild ffmpeg/glibc/npm every time.
+# Keep per-build inputs after all reusable layers.
+ARG AMADEUS_SELF
+RUN test -n "$AMADEUS_SELF" && printf '%s\n' "$AMADEUS_SELF" > /opt/amadeus/self.json && chmod 0644 /opt/amadeus/self.json
 ARG OCI_SOURCE_REVISION=unknown
 ARG OCI_PRODUCT_VERSION=unknown
 ARG OCI_BUILD_TIMESTAMP=unknown
