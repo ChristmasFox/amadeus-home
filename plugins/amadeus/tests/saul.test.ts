@@ -62,13 +62,13 @@ test('contextual invitations follow live native membership per group and account
   const prompt = async (sessionKey: string) => (await build({}, { channel: 'whatsapp', sessionKey })).appendSystemContext;
   for (const agent of ['main', 'okabe', 'mayuri']) {
     const context = await prompt('agent:' + agent + ':whatsapp:group:' + group);
-    assert.match(context, /@Saul/u);
+    assert.match(context, /可以在可见文字里再次用 @Saul/u);
     assert.equal(context.includes('《绝命毒师》《风骚律师》'), agent === 'main');
     if (agent === 'main') {
       assert.match(context, /第一轮就主动带上 @Saul/u);
       assert.match(context, /炸鸡叔去哪了.*帮我找老白/u);
       assert.doesNotMatch(context, /可偶尔用 @Saul/u);
-      assert.match(context, /同一段讨论已经有人邀请过他/u);
+      assert.match(context, /同一条消息已有人 @ 他/u);
     } else assert.match(context, /可偶尔用 @Saul/u);
   }
   accounts.delete('secondary');
@@ -82,7 +82,7 @@ test('contextual invitations follow live native membership per group and account
   assert.doesNotMatch(await prompt('agent:main:whatsapp:direct:fixture'), /@Saul/u);
 });
 
-test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs and repeat pings', async () => {
+test('WhatsApp follow-ups share the chain limit across accounts and guard repeat mentions, aliases and raw IDs', async () => {
   const template = await readFile(new URL('../../../integrations/openclaw/delivery-boundary/whatsapp-plan.js', import.meta.url), 'utf8');
   const chain = new Map<string, number>();
   let send!: (text: string) => Promise<unknown>;
@@ -105,8 +105,9 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
     resolveMarkdownTableMode$1: () => 'code', resolveChunkMode: () => 'length',
   };
   const plan = vm.runInNewContext(template + '\ncreateWhatsAppReplyPlan', scope);
-  const start = (senderJid: string, mentions: string[] = [], audio = false) => plan({
-    route: { accountId: 'secondary' }, inbound: { media: audio ? [{ kind: 'audio' }] : [], identityMentions: mentions.map(platformUserId => ({ platformUserId })), event: { id: 'request' }, conversation: { id: group } },
+  let sequence = 0;
+  const start = (senderJid: string, mentions: string[] = [], audio = false, accountId = 'secondary', event = String(++sequence)) => plan({
+    route: { accountId }, inbound: { media: audio ? [{ kind: 'audio' }] : [], identityMentions: mentions.map(platformUserId => ({ platformUserId })), event: { id: event }, conversation: { id: group } },
     cfg: { channels: { whatsapp: { accounts: { okabe: { enabled: true } } } } },
     transport: { conversationKind: 'group', chatJid: group, senderJid, reply: async (value: string, options: { quote?: boolean }) => {
       text = value; quoted = Boolean(options.quote); return { providerAccepted: true };
@@ -118,7 +119,7 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
     start(jid, [], true);
     assert.equal(inboundVoice, false, 'transcribed external voice permits a text reply');
     await send('接到了，@Saul');
-    assert.equal(text, '接到了，古德曼');
+    assert.equal(text, '接到了，@5550100004');
     assert.equal(quoted, false);
   }
   start('human@lid');
@@ -134,13 +135,15 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
   await send('@律师');
   assert.equal(text, '古德曼');
   assert.equal(chain.get(group), 1);
-  for (const depth of [2, 3]) {
-    start(saul.lid);
-    await send('@Saul @Okabe');
-    assert.equal(text, '古德曼 @' + peer.e164);
-    assert.equal(quoted, false);
-    assert.equal(chain.get(group), depth);
-  }
+  start(saul.lid, [], false, 'okabe');
+  await send('@Saul 你的依据呢？');
+  assert.equal(text, '@5550100004 你的依据呢？');
+  assert.equal(quoted, false);
+  assert.equal(chain.get(group), 2);
+  start(peer.lid, [], false, 'mayuri');
+  await send('@律师');
+  assert.equal(text, '@5550100004');
+  assert.equal(chain.get(group), 3);
   for (const sender of [saul.lid, saul.e164.slice(1) + '@s.whatsapp.net', peer.lid]) {
     start(sender);
     await send('@Saul @律师 @' + saul.e164 + ' @' + saul.lid.split('@')[0] + ' @Okabe');
@@ -158,4 +161,16 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
     assert.equal(text, '古德曼');
     assert.equal(chain.get(group), 0);
   }
+  start('human@lid', [], false, 'secondary', 'shared');
+  await send('@Saul @Okabe');
+  assert.equal(chain.get(group), 2);
+  start('human@lid', [], false, 'mayuri', 'shared');
+  assert.equal(chain.get(group), 2);
+  await send('@Saul');
+  assert.equal(chain.get(group), 3);
+  start(saul.lid);
+  await send('收尾，@Saul');
+  assert.equal(text, '收尾，古德曼');
+  start('human@lid');
+  assert.equal(chain.get(group), 0, 'even a silent human turn resets the group');
 });

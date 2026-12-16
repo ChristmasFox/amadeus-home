@@ -12,7 +12,6 @@ function createWhatsAppReplyPlan(params) {
   let fromExternal = peers.some(peer => boundary.matchesAi(peer, String(params.transport.senderJid ?? '')));
   // External AI voice is still transcribed, but does not force a reciprocal voice reply.
   const inboundVoice = !fromExternal && params.inbound.media?.some((media) => media.kind === 'audio' || String(media.contentType ?? '').startsWith('audio/')) === true;
-  let firstReply = true;
   let wokeExternal = peers.some(peer => params.inbound.identityMentions?.some(
     ({ platformUserId }) => boundary.matchesAi(peer, String(platformUserId))));
   // Replies can themselves count as mentions on another WhatsApp deployment.
@@ -42,59 +41,72 @@ function createWhatsAppReplyPlan(params) {
   ];
   const MAX_COMPANION_BOT_CHAIN = 3;
   const companionChainByGroup = (globalThis.__amadeusCompanionChainV1 ??= new Map());
-  const identitiesMatch = (a, b) => (a?.e164 && b?.e164) ? a.e164 === b.e164 : (a?.lid && b?.lid) ? a.lid === b.lid : false;
-  const resolveCompanionMentions = (text, members = []) => {
-    if (params.transport.conversationKind !== 'group') return text;
+  const identitiesMatch = (a, b) => Boolean((a?.e164 && a.e164 === b?.e164) || (a?.lid && a.lid === b?.lid));
+  const companionTurn = (() => {
+    if (params.transport.conversationKind !== 'group') return;
     const chatJid = String(params.transport.chatJid ?? '');
+    if (!chatJid) return;
     let sender;
     try {
       sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
-    } catch { /* missing or unstable sender identity fails closed */ }
-    const externalSender = fromExternal || peers.some(peer => sender?.lid === peer.lid || sender?.e164 === peer.e164);
-    if (externalSender) fromExternal = true;
-    let senderIsCompanion = externalSender;
-    if (sender) {
-      for (const { accountId } of COMPANION_MENTIONS) {
-        if (params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled !== true) continue;
-        try {
-          if (identitiesMatch(sender, readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir))) {
-            senderIsCompanion = true;
-            break;
-          }
-        } catch { /* ignore unreadable peer */ }
+    } catch { /* unknown identities cannot reset the chain */ }
+    if (peers.some(peer => sender?.lid === peer.lid || sender?.e164 === peer.e164)) fromExternal = true;
+    const locals = [];
+    let complete = true;
+    for (const entry of COMPANION_MENTIONS) {
+      const { accountId } = entry;
+      if (params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled !== true) continue;
+      try {
+        const peer = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir);
+        if (!peer?.lid && !peer?.e164) complete = false;
+        locals.push({ ...entry, peer });
+      } catch { complete = false; }
+    }
+    const known = fromExternal || Boolean(sender?.e164 || sender?.lid);
+    const human = known && complete && !fromExternal && !locals.some(({ peer }) => identitiesMatch(sender, peer));
+    if (human) {
+      // All accounts see the same WhatsApp event. Reset once on receipt, even for a silent turn.
+      const seen = globalThis.__amadeusCompanionHumanEventsV1 ??= new Set();
+      const event = params.inbound?.event?.id;
+      const key = JSON.stringify([chatJid, event]);
+      if (!event || !seen.has(key)) {
+        companionChainByGroup.set(chatJid, 0);
+        if (event) seen.add(key);
+        if (seen.size > 512) seen.delete(seen.values().next().value);
       }
     }
-    const human = !senderIsCompanion && Boolean(sender?.e164 || sender?.lid);
-    if (chatJid && human && firstReply) companionChainByGroup.set(chatJid, 0);
-    firstReply = false;
-    let chainDepth = chatJid ? (companionChainByGroup.get(chatJid) ?? 0) : 0;
-    let wokeAny = false;
-    let out = text;
+    return { chatJid, known, locals, sender };
+  })();
+  const resolveCompanionMentions = (text, members = []) => {
+    if (!companionTurn) return text;
+    const { chatJid, known, locals, sender } = companionTurn;
+    let depth = companionChainByGroup.get(chatJid) ?? 0;
+    let out = typeof boundary.resolveGroupMemberMentions === 'function'
+      ? boundary.resolveGroupMemberMentions(chatJid, text) : text;
     for (const { marker, accountId, fallback } of COMPANION_MENTIONS) {
-      if (!marker.test(out)) continue;
-      marker.lastIndex = 0;
-      let target;
-      try {
-        if (chainDepth < MAX_COMPANION_BOT_CHAIN && params.route.accountId !== accountId && params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled === true) {
-          const peer = readWebSelfId(resolveWhatsAppAccount({ cfg: params.cfg, accountId }).authDir);
-          const comparable = (sender?.e164 && peer?.e164) ? [sender.e164, peer.e164]
-            : (sender?.lid && peer?.lid) ? [sender.lid, peer.lid] : undefined;
-          if (comparable && comparable[0] !== comparable[1] && /^\+?[1-9]\d{6,14}$/u.test(peer.e164 ?? '')) {
-            target = `@${peer.e164}`;
-            wokeAny = true;
-          }
-        }
-      } catch { /* missing or unstable identities never create a mention */ }
-      out = out.replace(marker, target ?? fallback);
+      const peer = locals.find(entry => entry.accountId === accountId)?.peer;
+      const comparable = (sender?.e164 && peer?.e164) || (sender?.lid && peer?.lid);
+      const allowed = comparable && !identitiesMatch(sender, peer) && params.route.accountId !== accountId
+        && /^\+?[1-9]\d{6,14}$/u.test(peer.e164 ?? '');
+      let used = false;
+      const replace = () => {
+        if (!allowed || used || depth >= MAX_COMPANION_BOT_CHAIN) return fallback;
+        used = true;
+        depth++;
+        return '@' + peer.e164;
+      };
+      // Count a roster alias or raw ID just like a named invitation.
+      if (peer) out = out.replace(/@\+?(\d{6,20})(?!\d)/gu, (tag, digits) =>
+        '+' + digits === peer.e164 || digits + '@lid' === peer.lid ? replace() : tag);
+      out = out.replace(marker, replace);
     }
-    if (typeof boundary.resolveGroupMemberMentions === 'function') out = boundary.resolveGroupMemberMentions(chatJid, out);
     // Apply after roster substitution so a saved alias or raw number cannot bypass the guard.
     if (peers.length) {
-      const resolved = boundary.resolveAiMentions(out, members, human && !wokeExternal && chainDepth < MAX_COMPANION_BOT_CHAIN);
+      const resolved = boundary.resolveAiMentions(out, members, known && !wokeExternal && depth < MAX_COMPANION_BOT_CHAIN);
       out = resolved.message;
-      if (resolved.woke) { wokeExternal = true; wokeAny = true; }
+      if (resolved.woke) { wokeExternal = true; depth++; }
     }
-    if (chatJid && wokeAny) companionChainByGroup.set(chatJid, chainDepth + 1);
+    companionChainByGroup.set(chatJid, depth);
     return out;
   };
   // A progress notice must leave the journal's final-delivery lease in 'running'.
