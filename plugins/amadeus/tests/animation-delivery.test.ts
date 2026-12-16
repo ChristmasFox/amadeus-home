@@ -90,10 +90,12 @@ test('restart restores unsent animation bytes and rejects tampering before the f
   assert.deepEqual(sent, ['video:看！']);
 });
 
-for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} sends one persona notice before one captioned video even on repeated hooks`, async () => {
+for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', 'group']) test(`${agent} ${chat} sends one persona notice before one captioned video even on repeated hooks`, async () => {
   const { registerAnimation } = await import('../src/animation.js');
-  const sessionKey = `agent:${agent}:whatsapp:group:notice`;
-  const runId = 'notice-' + agent;
+  const accountId = agent === 'main' ? 'secondary' : agent;
+  const route = chat === 'direct' ? `${accountId}:direct:fixture` : `group:notice:thread:whatsapp-account-${accountId}`;
+  const sessionKey = `agent:${agent}:whatsapp:${route}`;
+  const runId = 'notice-' + agent + chat;
   const sent: string[] = [];
   const hooks = new Map<string, (...args: any[]) => any>();
   const api = {
@@ -113,7 +115,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} sends one person
   });
   const unexpected = async () => { throw Error('unexpected'); };
   const plan = boundary.createWhatsAppPlan({
-    sessionKey, accountId: agent, conversationId: 'notice', messageId: runId, inboundVoice: false,
+    sessionKey, accountId, conversationId: 'notice', messageId: runId, inboundVoice: false,
     referenceImages: ['/media/inbound/' + agent + '.png'],
     start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendDocument: unexpected,
     async sendText(text, progress) { assert.equal(progress, true); sent.push(text); return {}; },

@@ -49,6 +49,10 @@ test('one animation per WhatsApp turn including parallel and sequential retries'
   const factory = toolFor(async () => { count++; return mp4; });
   assert.equal(factory('agent:main:telegram:group:test'), null);
   assert.equal(factory('agent:other:whatsapp:group:test'), null);
+  assert.equal(factory('agent:main:whatsapp:okabe:direct:fixture'), null);
+  assert.equal(factory('agent:okabe:whatsapp:mayuri:direct:fixture'), null);
+  assert.equal(factory('agent:main:whatsapp:secondary:direct:'), null);
+  assert.equal(factory('agent:main:whatsapp:secondary:channel:fixture'), null);
   const tool = factory(run.sessionKey)!;
   const runId = 'animation-tool';
   deliveryRuns.start({ ...run, runId });
@@ -266,9 +270,10 @@ for (const [agent, directory] of [
   }
 });
 
-for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} queues nine poses and delivers one video`, async () => {
+for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} account-scoped DM queues nine poses and delivers one video`, async () => {
   const runId = 'nine-frame-' + agent;
-  const group = { ...run, sessionKey: `agent:${agent}:whatsapp:group:demo` };
+  const account = agent === 'main' ? 'secondary' : agent;
+  const direct = { ...run, sessionKey: `agent:${agent}:whatsapp:${account}:direct:fixture` };
   const shots = Array.from({ length: 9 }, (_, i) => '橘猫挥手姿势' + i);
   const input = { template: 'loop', shots };
   let calls = 0;
@@ -284,14 +289,14 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} queues nine pose
     assert.ok(request.prompt.endsWith('Row 3, column 3: ' + shots[8]));
     return drawn;
   });
-  const tool = factory(group)!;
+  const tool = factory(direct)!;
   for (const bad of [shots.slice(1), [...shots, 'extra'], [...shots.slice(1), shots[1]]]) {
     assert.equal((await tool.execute('bad', { ...input, shots: bad })).details.status, 'invalid_animation_parameters');
   }
-  deliveryRuns.start({ ...group, runId });
+  deliveryRuns.start({ ...direct, runId });
   const result = await tool.execute('loop', input);
   assert.equal(result.details.status, 'queued');
-  after({ ...event, params: input, result }, { runId, sessionKey: group.sessionKey });
+  after({ ...event, params: input, result }, { runId, sessionKey: direct.sessionKey });
   const envelope = await deliveryRuns.prepare(runId, reply);
   assert.equal(calls, 1);
   const video = envelope.parts[0]!;

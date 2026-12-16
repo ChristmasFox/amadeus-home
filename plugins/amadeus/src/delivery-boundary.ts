@@ -1,4 +1,4 @@
-import { animationCheckpoint, restoreAnimation } from './animation-assets.js';
+import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { groupAddressing, groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
 import { configFor } from './config.js';
@@ -248,7 +248,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       return envelope.parts.map(part => part.text).join('\n\n');
     },
     async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string): Promise<string> {
-      const agentId = /^agent:(main|okabe|mayuri):whatsapp:(?:group|direct):/u.exec(sessionKey)?.[1];
+      const agentId = animationAgent(sessionKey);
       const port = completionPorts.get(sessionKey);
       const active = () => deliveryRuns.runIdFor(sessionKey) === runId && !deliveryRuns.agentFailed(runId)
         && completionPorts.get(sessionKey) === port && port && port.expiresAt > Date.now();

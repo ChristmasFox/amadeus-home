@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type, type Static } from 'typebox';
-import { registerAnimationAsset } from './animation-assets.js';
+import { animationAgent, registerAnimationAsset } from './animation-assets.js';
 import { generateStoryboard, renderStoryboard } from './illustrated-animation.js';
 import { deliveryRuns } from './delivery-runs.js';
 
@@ -45,8 +45,7 @@ type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'fail
 
 export function registerAnimation(api: OpenClawPluginApi, renderClip = render, notice?: AnimationNotice): void {
   api.registerTool(context => {
-    const session = context.sessionKey;
-    if (!session || !/^agent:(?:main|okabe|mayuri):whatsapp:(?:direct|group):/u.test(session)) return null;
+    if (!animationAgent(context.sessionKey)) return null;
     return {
       name, label: '短动画', parameters, catalogMode: 'direct-only',
       description: '制作并随本条回复发送无声短动画或动图。Use loop with exactly nine poses of a single continuous action in one fixed shot. No subtitles. Default 5s. On queued, write only the finished video caption. The system handles start notices. Never retry, claim delivery or include media paths.',

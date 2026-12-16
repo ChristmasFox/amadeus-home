@@ -2,6 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { createAttachmentPart, type AttachmentPart, type DeliveryEnvelope } from './delivery-envelope.js';
 
+// WhatsApp scopes DMs by account before "direct"; groups use a thread suffix.
+export function animationAgent(sessionKey: string | undefined): string | undefined {
+  const route = /^agent:(main|okabe|mayuri):whatsapp:(?:group:|(?:([\w.-]+):)?direct:)\S+$/u.exec(sessionKey ?? '');
+  if (!route) return;
+  const [, agent, account] = route;
+  if (account && account !== (agent === 'main' ? 'secondary' : agent)) return;
+  return agent;
+}
+
 type PendingAnimation = { runId: string; asset: ResolvedDeliveryAsset; expires: number };
 const shared = globalThis as typeof globalThis & { __amadeusAnimationsV1?: Map<string, PendingAnimation> };
 const pending = shared.__amadeusAnimationsV1 ??= new Map<string, PendingAnimation>();
