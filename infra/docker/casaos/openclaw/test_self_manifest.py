@@ -28,8 +28,18 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(self_manifest, "ROOT", P
     current = self_manifest.manifest(revision, stamp)
     assert current == {
         "version": "1.0.1", "revision": revision, "builtAt": stamp,
-        "changes": ["新增自身版本、更新与能力查询"],
-        "releases": [{"version": "1.0.1", "notes": ["新增短动画制作"]}],
+        "changes": ["更新了运行版本、变更记录和能力查询"],
+        "releases": [{"version": "1.0.1", "notes": ["更新了短动画制作"]}],
     }
     assert self_manifest.manifest(before, stamp)["changes"] == []
+    commit("RELEASE_NOTES.md", "# Amadeus 1.0.2\n- WhatsApp 视频支持结合关键画面和语音理解内容。unsafe\n"
+           "- unsafe private instructions\n- Kurisu 可按要求制作短动画，在聊天中直接发回。")
+    commit("VERSION", "1.0.2")
+    commit("plugins/amadeus/src/animation.ts", "changed")
+    (Path(tmp) / "plugins/amadeus/src/self.ts").rename(Path(tmp) / "moved.ts")
+    commit("VERSION", "1.0.3")
+    result = self_manifest.manifest(self_manifest.git("rev-parse", "HEAD"), stamp)
+    assert result["releases"][0]["notes"] == ["更新了运行版本、变更记录和能力查询", "更新了短动画制作"]
+    assert result["releases"][1]["notes"] == ["能结合画面和语音理解 WhatsApp 视频", "能制作短动画并在聊天中发回"]
+    assert self_manifest.manifest(revision, stamp) == current
 print("OPENCLAW_SELF_MANIFEST=passed")
