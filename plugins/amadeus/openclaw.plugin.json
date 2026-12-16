@@ -95,6 +95,7 @@
   ],
   "contracts": {
     "tools": [
+      "amadeus_self",
       "amadeus_product_radar",
       "amadeus_media_organize",
       "amadeus_nas",

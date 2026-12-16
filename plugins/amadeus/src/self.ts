@@ -1,0 +1,133 @@
+import { readFileSync } from 'node:fs';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { textResult } from 'openclaw/plugin-sdk/tool-results';
+import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
+import { ownerRouting } from './config.js';
+import { isOwnerDirectSession, ownerLookups, type OwnerDependencies } from './dm-digest.js';
+
+const version = Type.String({ pattern: '^\\d+\\.\\d+\\.\\d+$' });
+const notes = Type.Array(Type.String({ maxLength: 256, pattern: '^[^\\r\\n]+$' }), { maxItems: 8 });
+const manifest = Type.Object({
+  version,
+  revision: Type.String({ pattern: '^[0-9a-f]{40}$' }),
+  builtAt: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$' }),
+  changes: notes,
+  releases: Type.Array(Type.Object({ version, notes }, { additionalProperties: false }), { maxItems: 3 }),
+}, { additionalProperties: false });
+
+function readBuild(path: string): Static<typeof manifest> | undefined {
+  try {
+    const data: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (Value.Check(manifest, data) && Number.isFinite(Date.parse(data.builtAt))) return data;
+  } catch {
+    return undefined;
+  }
+}
+
+const name = 'amadeus_self';
+const sections = ['overview', 'environment', 'version', 'changelog', 'capabilities', 'health'] as const;
+const parameters = Type.Object({ section: Type.Union(sections.map(section => Type.Literal(section))) }, { additionalProperties: false });
+
+const shared = {
+  web_search: '联网搜索', web_fetch: '读取网页', image_generate: '生成图片', amadeus_web_image: '搜图',
+  amadeus_image_upscale: '放大图片', amadeus_animation: '制作无声短动画',
+  pubg_search_matches: '搜索 PUBG 对局', pubg_query_stats: '查询 PUBG 战绩', pubg_get_review_facts: '复盘 PUBG',
+  steam_game_info: '查询 Steam 游戏', steam_get_profile: '查询 Steam 资料', steam_get_playtime: '查询 Steam 时长',
+};
+const personal: Record<string, string> = {
+  ...shared,
+  memory_search: '搜索记忆', amadeus_remember: '管理记忆', amadeus_market_quote: '查询行情',
+  amadeus_habitat_status: '查询家居状态（客厅空调无法回读）', amadeus_habitat_command: '家居控制（仅限本轮明确指令）',
+  amadeus_macos_host_status: '查询 Mac 状态', amadeus_homelab_status: '查询家庭服务', amadeus_vps_report: '查询 VPS 报告',
+  amadeus_nas: '管理 NAS', luckin_search_shops: '搜索咖啡门店', luckin_confirm_order: '确认咖啡订单（需授权）',
+};
+
+type Turn = { tools: string[]; model: string | undefined; catalog: string[] };
+const turnKey = Symbol.for('amadeus.self.turns.v1');
+const host = globalThis as typeof globalThis & { [turnKey]?: Map<string, Turn> };
+const turns = host[turnKey] ??= new Map<string, Turn>();
+const turnId = (sessionKey: string, runId: string) => JSON.stringify([sessionKey, runId]);
+
+export function registerSelf(api: OpenClawPluginApi, deps: OwnerDependencies & { manifestPath?: string } = {}) {
+  const owner = ownerLookups(api, deps);
+  const build = readBuild(deps.manifestPath ?? '/opt/amadeus/self.json');
+  const topology = build ? 'Mac mini M204 (macOS) → OrbStack → OpenClaw 容器' : undefined;
+  const current = build && { version: build.version, revision: build.revision, builtAt: build.builtAt };
+  const recent = build && (build.changes.length ? build.changes : build.releases.find(r => r.version === build.version)?.notes);
+  const verified = (session: string, account: string | undefined, sender: string | undefined) => {
+    if (account !== ownerRouting(api).ownerWhatsappAccountId || !session.startsWith(`agent:main:whatsapp:${account}:direct:`)) return false;
+    const digits = owner.getSync();
+    return isOwnerDirectSession(session, digits)
+      && /^(?:whatsapp:)?\+?([1-9]\d{6,14})(?:@s\.whatsapp\.net)?$/u.exec(sender ?? '')?.[1] === digits;
+  };
+
+  api.on('before_prompt_build', (_event, ctx) => {
+    const { agentId, sessionKey, runId, toolAuthority } = ctx;
+    if (sessionKey && runId) turns.delete(turnId(sessionKey, runId));
+    if (agentId !== 'main' || !sessionKey?.startsWith('agent:main:') || !toolAuthority || ctx.trigger !== 'user') return;
+    const meta = ctx as { amadeusSenderIsOwner?: boolean; amadeusCatalogToolNames?: string[]; amadeusDirectToolNames?: string[] };
+    const origin = ctx.inputProvenance;
+    const privateView = ctx.channel === 'whatsapp' && meta.amadeusSenderIsOwner === true
+      && (!origin || (origin.kind === 'external_user' && !origin.sourceSessionKey && !origin.sourceTool))
+      && verified(sessionKey, ctx.accountId, ctx.senderId);
+    const labels: Record<string, string> = privateView ? personal : shared;
+    const tools = Object.keys(labels).filter(tool => toolAuthority.allows(tool));
+    const catalog = toolAuthority.allows('tool_search') ? meta.amadeusCatalogToolNames ?? [] : [];
+    const discovered = catalog.filter(tool => Object.hasOwn(labels, tool) && !tools.includes(tool));
+    const summary = ['Kurisu 本轮能力摘要。仅在相关时自然提及，操作权限和服务状态以实际回执为准。'];
+    if (tools.length) summary.push(`本轮直接提供的部分工具支持${tools.map(tool => labels[tool]).join('、')}。`);
+    if (discovered.length) summary.push(`通过 tool_search 可查找${discovered.map(tool => labels[tool]).join('、')}。`);
+    if (privateView) {
+      if (current) summary.push(`Amadeus Lab ${current.version} @ ${current.revision.slice(0, 12)}，Lab 配置为 ${topology}。`);
+      if (ctx.modelId) summary.push(`本轮 WhatsApp 模型为 ${ctx.modelId}。`);
+      if (recent?.length) summary.push(`近期变化（不代表当前授权）有${recent.slice(0, 2).join('、')}`);
+      if (toolAuthority.allows(name)) {
+        summary.push('自身详情查 amadeus_self。');
+        if (runId) {
+          const direct = (meta.amadeusDirectToolNames ?? tools).filter(tool => toolAuthority.allows(tool));
+          turns.set(turnId(sessionKey, runId), { tools: direct, model: ctx.modelId, catalog });
+          if (turns.size > 128) turns.delete(turns.keys().next().value!);
+        }
+      }
+    } else summary.push('不透露私人能力和内部部署信息。');
+    return { prependContext: summary.join('\n') };
+  }, { requiresToolAuthority: true });
+
+  api.on('agent_end', (event, ctx) => {
+    const run = event.runId ?? ctx.runId;
+    if (ctx.sessionKey && run) turns.delete(turnId(ctx.sessionKey, run));
+  });
+
+  api.registerTool(ctx => {
+    const session = ctx.sessionKey;
+    if (!session || ctx.agentId !== 'main' || ctx.messageChannel !== 'whatsapp' || ctx.senderIsOwner !== true
+      || !verified(session, ctx.agentAccountId, ctx.requesterSenderId)) return null;
+    const run = (ctx as { amadeusHabitatRunId?: string }).amadeusHabitatRunId;
+    return {
+      name, label: 'Kurisu 自身信息', catalogMode: 'direct-only', parameters,
+      description: '只读查询自身概况、运行环境、当前产品版本与构建、近期更新、能力或健康状态。构建时间不代表部署时间。',
+      async execute(_id, raw) {
+        const turn = run && turns.get(turnId(session, run));
+        if (!turn || !Value.Check(parameters, raw) || !verified(session, ctx.agentAccountId, ctx.requesterSenderId)) {
+          return textResult('unavailable', { status: 'unavailable' });
+        }
+        const model = turn.model ?? ctx.activeModel?.modelId ?? null;
+        const view = {
+          overview: { agent: 'Kurisu', product: 'Amadeus Lab', current, model, recent },
+          environment: { configuredTopology: topology, channel: ctx.messageChannel, model, platform: process.platform, arch: process.arch, openclaw: api.runtime.version },
+          version: current,
+          changelog: build && { changesSinceRelease: build.changes, releases: build.releases },
+          capabilities: {
+            direct: turn.tools.map(tool => ({ tool, description: personal[tool] })),
+            viaToolSearch: turn.catalog.map(tool => ({ tool, description: personal[tool] })),
+            coverage: '仅列本轮工具，具体操作仍需授权，外部服务状态以调用结果为准。',
+          },
+          health: { plugin: 'running', manifest: build ? 'loaded' : 'unknown', externalServices: 'unverified' },
+        };
+        const data = view[raw.section] ?? { status: 'unknown' };
+        return textResult(JSON.stringify(data), data);
+      },
+    };
+  }, { name });
+}

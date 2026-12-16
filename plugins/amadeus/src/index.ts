@@ -16,6 +16,7 @@ import { registerImageGenerationToolPolicy } from './image-generation-policy.js'
 import { registerAnimation } from './animation.js';
 import { registerImageAssets } from './image-assets.js';
 import { registerIdentityLifecycle, registerOwnerNotificationWorker } from './shared/lifecycle.js';
+import { registerSelf } from './self.js';
 import { registerRealtimeFacts } from './realtime-facts.js';
 import { registerRemember } from './remember.js';
 import { registerOwnerAssociation } from './owner-association.js';
@@ -45,6 +46,7 @@ const entry = definePluginEntry({
     registerAnimation(api);
     registerOwnerNotificationWorker(api, config);
     registerRealtimeFacts(api);
+    registerSelf(api);
     registerRepairObservation(api);
     const performanceTrace = registerPerformanceObservability(api);
     registerRemember(api);

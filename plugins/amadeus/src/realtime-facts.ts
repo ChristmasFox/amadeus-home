@@ -17,7 +17,7 @@ function isSearchTool(tool: string): tool is SearchAuditRecord['tool'] {
 // Soft guidance only: the model decides whether a turn needs the web. No keyword
 // classifier, tool block or finalize revision (those misfired on changelogs and
 // the revise hook fails with a transcript-projection error → ❌ and no reply).
-const SEARCH_HINT = '当问题依赖当前事实（最新版本、新闻、价格、服务状态等）且你无法确定时，可调用 web_search，必要时再调用 web_fetch，并在回答里给出来源和查询或页面时间。检索 X（Twitter）动态时，可调用 web_search 并传入 domain_filter: ["x.com"]（或 query 中加 site:x.com）与 freshness（如 "day"/"week"）；若 web_fetch 抓取 x.com 因登录或 JS 限制失败，直接使用搜索摘要与链接，不要重复抓取。优先使用少量有区分度的查询；如果多次搜索没有找到相关证据，不要反复微调关键词，应及时说明无法确认及已有线索。复杂问题需要交叉验证时可继续查证。搜索失败、超时或无结果时，明确说明当前事实无法确认，不要用旧知识或猜测冒充当前事实。不依赖当前事实的问题不必搜索。';
+const SEARCH_HINT = '自身环境、版本、更新和能力仅依据本轮运行时信息与可用的本地工具，不联网查询。当问题依赖外部公开事实（最新版本、新闻、价格、服务状态等）且你无法确定时，可调用 web_search，必要时再调用 web_fetch，并在回答里给出来源和查询或页面时间。检索 X（Twitter）动态时，可调用 web_search 并传入 domain_filter: ["x.com"]（或 query 中加 site:x.com）与 freshness（如 "day"/"week"）；若 web_fetch 抓取 x.com 因登录或 JS 限制失败，直接使用搜索摘要与链接，不要重复抓取。优先使用少量有区分度的查询；如果多次搜索没有找到相关证据，不要反复微调关键词，应及时说明无法确认及已有线索。复杂问题需要交叉验证时可继续查证。搜索失败、超时或无结果时，明确说明当前事实无法确认，不要用旧知识或猜测冒充当前事实。不依赖当前事实的问题不必搜索。';
 
 // Same soft-guidance rule: the model picks between finding an existing picture and creating a new one.
 const IMAGE_HINT = '用户要网上已有的真实图片（"找一张…的图/照片发我""搜图"）时调用 amadeus_web_image，不要用 image_generate 生成；只有用户明确要"画""生成""做一张"新图时才用 image_generate。';
