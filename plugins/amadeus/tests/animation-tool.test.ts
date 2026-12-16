@@ -138,6 +138,7 @@ test('illustrated animation generates one configured sheet, then sends only the 
     assert.deepEqual(request.cfg.agents?.defaults?.mediaModels?.image, { primary: 'configured/image' });
     assert.deepEqual(request.imageRouteContext, { configuredLogicalModel: 'configured/image', runId });
     assert.match(request.prompt, /2 by 2/u);
+    assert.doesNotMatch(request.prompt, /original character designs|supplied subjects/iu);
     for (const shot of illustrated.shots) assert.ok(request.prompt.includes(shot));
     return drawn;
   });
@@ -214,8 +215,9 @@ for (const [agent, directory] of [
     pluginConfig: { imageAssetServiceTokenFile: join(root, 'missing-token') },
     runtime: {
       state: { resolveStateDir: () => root },
-      imageGeneration: { generate: async (request: { inputImages: unknown[] }) => {
+      imageGeneration: { generate: async (request: { inputImages: unknown[]; prompt: string }) => {
         calls++;
+        assert.match(request.prompt, /Preserve the identity and appearance of the supplied subjects/u);
         assert.deepEqual(request.inputImages, [{ buffer: sheet, mimeType: 'image/png' }]);
         return drawn;
       } },
@@ -281,6 +283,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} queues nine pose
     calls++;
     assert.equal(request.count, 1);
     assert.match(request.prompt, /3 by 3/);
+    assert.doesNotMatch(request.prompt, /original character designs|supplied subjects/iu);
     assert.ok(request.prompt.endsWith('Row 3, column 3: ' + shots[8]));
     return drawn;
   });

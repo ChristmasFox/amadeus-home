@@ -47,16 +47,16 @@ export async function generateStoryboard(api: OpenClawPluginApi, input: Storyboa
   const paths = input.useReference ? animationReferencePaths(turn.session, turn.runId) : [];
   if (input.useReference && !paths.length) throw Error('animation_reference_missing');
   const inputImages = await Promise.all(paths.map(path => readReference(api.runtime.state.resolveStateDir(), path, turn.session)));
-  const identity = inputImages.length ? 'Preserve the identity and appearance of the supplied subjects.' : 'Use original character designs.';
+  const identity = inputImages.length ? ['Preserve the identity and appearance of the supplied subjects.'] : [];
   const prompt = input.shots.length === 9 ? [
     'Draw a square sprite sheet, exactly 3 by 3 equal square cells. Nine consecutive frames of ONE seamless action cycle, in reading order. No text, numbers, grid lines, shadows, borders or gutters.',
     'Locked camera. Keep the body anchor, proportions, scale, costume, palette and flat white background identical. Center the complete subject inside the middle 80% of each cell. Use clear, distinct in-between poses along a continuous arc. Frame 9 flows into frame 1.',
-    identity,
+    ...identity,
     ...input.shots.map((pose, i) => `Row ${1 + Math.floor(i / 3)}, column ${1 + i % 3}: ${pose}`),
   ].join('\n') : [
     'Draw one square animation contact sheet. Exactly four equal square shots in a precise 2 by 2 grid split at x=50% and y=50%. Full bleed to every edge. No borders, gutters, text, numbers, labels or speech bubbles.',
     'Use expressive hand-drawn animation art unless another style is specified. Keep the same characters, costume, setting and color palette across all four shots. Draw a distinct action pose and progression in each. Center the action in each square, leaving its outer 15% free of essential details.',
-    identity,
+    ...identity,
     ...input.shots.map((shot, i) => ['Top left', 'Top right', 'Bottom left', 'Bottom right'][i] + ': ' + shot),
   ].join('\n');
   // The pinned OpenClaw transport checks the configured logical model before it selects a backend.
