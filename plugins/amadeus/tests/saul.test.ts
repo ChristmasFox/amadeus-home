@@ -5,61 +5,75 @@ import { join } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import { registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
-import { TEST_GROUP_IDS } from '../src/thinking-level.js';
-import { resolveSaul, saulForGroup } from '../src/saul.js';
+import { groupAis, matchesAi, readExternalAis, resolveAiMentions } from '../src/external-ais.js';
 import { resolveChatterMentions } from '../src/lab-chatter.js';
 
 const group = '123456789@g.us';
-const saul = { e164: '+15550100004', lid: '5550100004@lid' };
+const saul = { id: 'saul', name: '古德曼', aliases: ['Saul', 'Goodman', 'Saul Goodman', '索尔', '律师', '索尔·古德曼', '索尔古德曼'], e164: '+15550100004', lid: '5550100004@lid' };
+const present = { ...saul, mention: '@5550100004' };
 
-test('only the pinned main group can wake the external AI in chatter', async t => {
+test('external identities do not depend on a group and reject ambiguous pins', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'peer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, 'group');
-  await writeFile(path, group);
-  assert.equal(saulForGroup(path, group), undefined);
-  await writeFile(path + '.saul.json', JSON.stringify({ group, ...saul }));
-  assert.deepEqual(saulForGroup(path, group), saul);
-  const [testGroup] = TEST_GROUP_IDS;
-  assert.ok(testGroup);
-  assert.equal(saulForGroup(path, testGroup), undefined);
-  assert.deepEqual(saulForGroup(path, testGroup, 'voice-pair'), saul);
-  assert.deepEqual(saulForGroup(path, testGroup, 'reply'), saul);
-  assert.equal(saulForGroup(path, '2222@g.us', 'reply'), undefined);
-  assert.equal(saulForGroup(path, '2222@g.us', 'voice-pair'), undefined);
-  assert.equal(saulForGroup(path, '2222@g.us'), undefined);
-  await writeFile(path, '2222@g.us');
-  assert.equal(saulForGroup(path, testGroup, 'voice-pair'), undefined);
-  assert.equal(saulForGroup(path, group), undefined);
+  const path = join(dir, 'registry');
+  assert.deepEqual(readExternalAis(path), []);
+  await writeFile(path, JSON.stringify([saul]));
+  assert.deepEqual(readExternalAis(path), [saul]);
+  await writeFile(path, JSON.stringify([saul, saul]));
+  assert.deepEqual(readExternalAis(path), []);
+  assert.deepEqual(resolveAiMentions('@律师 @' + saul.e164, [saul], true), { message: '古德曼 古德曼', woke: false });
   for (const name of ['Saul', 'Goodman', 'Saul Goodman', '索尔', '律师', '古德曼', '索尔·古德曼']) {
-    const result = resolveChatterMentions({ text: '@' + name + ' 来听听', speakerAccountId: 'okabe', companionE164s: {}, members: [], saul });
+    const result = resolveChatterMentions({ text: '@' + name + ' 来听听', speakerAccountId: 'okabe', companionE164s: {}, members: [], peers: [present] });
     assert.deepEqual(result, { message: '@5550100004 来听听', wokeCompanion: true });
   }
-  assert.equal(resolveSaul('@' + saul.e164, saul, true).message, '@5550100004');
-  assert.equal(resolveSaul('古德曼 a@saul.com @Saulish', saul, true).woke, false);
+  assert.equal(resolveAiMentions('@' + saul.e164, [present], true).message, '@5550100004');
+  assert.equal(resolveAiMentions('古德曼 a@saul.com @Saulish', [present], true).woke, false);
+  const another = { id: 'second', name: '小明', aliases: ['Ming'], e164: '+15550100009', lid: '5550100009@lid', mention: '@5550100009' };
+  assert.equal(resolveAiMentions('@Ming @Saul', [present, another], true).message, '@5550100009 古德曼');
+  assert.equal((await groupAis([present], 'missing', group))[0]?.mention, undefined);
 });
 
-test('only Kurisu gets contextual Saul invitations in main and test groups', async t => {
+test('contextual invitations follow live native membership per group and account', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'invite-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'group');
-  await writeFile(path, group);
-  await writeFile(path + '.saul.json', JSON.stringify({ group, ...saul }));
+  await writeFile(path, JSON.stringify([saul]));
+  const globals = globalThis as Record<string, unknown>;
+  const key = '__amadeusWhatsAppStatusSendersV1';
+  const old = globals[key];
+  t.after(() => { globals[key] = old; });
+  const accounts = new Set(['secondary', 'okabe', 'mayuri']);
+  globals[key] = new Map([...accounts].map(account => [account, {
+    sendGroupImage() {}, sendStatus() {},
+    async resolveGroupMentions(id: string, text: string) {
+      if (id === '3333@g.us') throw new Error('offline');
+      if (id === '4444@g.us') return { mentionedJids: ['9999999@lid'] };
+      const ok = (id === group && accounts.has(account)) || (id === '55-66@g.us' && text === '@' + saul.e164);
+      return { mentionedJids: ok ? [saul.lid] : [] };
+    },
+  }]));
+  assert.equal((await groupAis([saul], 'secondary', '55-66@g.us'))[0]?.mention, '@' + saul.e164);
   let build!: (event: object, context: object) => { appendSystemContext: string };
   registerVoiceReplyPrompt({
-    config: {}, pluginConfig: { labChatterGroupTargetFile: path },
+    config: {}, pluginConfig: { externalAisFile: path },
     rootDir: new URL('../', import.meta.url).pathname, logger: { info() {}, warn() {} },
     on(name: string, fn: typeof build) { if (name === 'before_prompt_build') build = fn; },
   } as never);
-  const prompt = (sessionKey: string) => build({}, { channel: 'whatsapp', sessionKey }).appendSystemContext;
+  const prompt = async (sessionKey: string) => (await build({}, { channel: 'whatsapp', sessionKey })).appendSystemContext;
   for (const agent of ['main', 'okabe', 'mayuri']) {
-    const context = prompt('agent:' + agent + ':whatsapp:group:' + group);
+    const context = await prompt('agent:' + agent + ':whatsapp:group:' + group);
     assert.match(context, /@Saul/u);
     assert.equal(context.includes('《绝命毒师》《风骚律师》'), agent === 'main');
   }
-  assert.match(prompt('agent:main:whatsapp:group:' + [...TEST_GROUP_IDS][0]), /@Saul/u);
-  assert.doesNotMatch(prompt('agent:main:whatsapp:group:2222@g.us'), /@Saul/u);
-  assert.doesNotMatch(prompt('agent:main:whatsapp:direct:fixture'), /@Saul/u);
+  accounts.delete('secondary');
+  assert.doesNotMatch(await prompt('agent:main:whatsapp:group:' + group), /@Saul/u);
+  assert.match(await prompt('agent:mayuri:whatsapp:group:' + group), /@Saul/u);
+  accounts.add('secondary');
+  assert.match(await prompt('agent:main:whatsapp:group:' + group), /@Saul/u);
+  for (const id of ['2222@g.us', '3333@g.us', '4444@g.us']) {
+    assert.doesNotMatch(await prompt('agent:main:whatsapp:group:' + id), /@Saul/u);
+  }
+  assert.doesNotMatch(await prompt('agent:main:whatsapp:direct:fixture'), /@Saul/u);
 });
 
 test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs and repeat pings', async () => {
@@ -69,9 +83,10 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
   let quoted = false;
   let text = '';
   const peer = { e164: '+15550100001', lid: '5550100001@lid' };
+  let available = true;
   const scope = {
     globalThis: { __amadeusCompanionChainV1: chain, __amadeusDeliveryBoundaryV2_20260930: {
-      version: 2, saulForGroup: () => saul, resolveSaul,
+      version: 2, externalAis: () => [saul], matchesAi, resolveAiMentions, groupAis: async () => [available ? present : saul],
       resolveGroupMemberMentions: (_group: string, value: string) => value.replace('@律师', '@' + saul.e164),
       createWhatsAppPlan(input: { sendText: typeof send }) { send = input.sendText; return { delivery: { observeMessageSent: true } }; },
     } },
@@ -91,6 +106,11 @@ test('real WhatsApp plan blocks return mentions, quotes, roster aliases, raw IDs
     } },
   });
   start('human@lid');
+  available = false;
+  await send('@律师');
+  assert.equal(text, '古德曼');
+  assert.equal(chain.get(group), 0);
+  available = true;
   await send('律师——@saul goodman，@古德曼');
   assert.equal(text, '律师——@5550100004，古德曼');
   assert.ok(quoted);

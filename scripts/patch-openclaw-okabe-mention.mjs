@@ -14,13 +14,13 @@ function amadeusOkabeNativeMentionAllowed(accountId, self, mentions, overlap, sh
 `;
 const START = 'async function applyGroupGating(params) {';
 
-const PAIR_MARKER = 'amadeus-group-voice-pair-v2';
+const PAIR_MARKER = 'amadeus-group-voice-pair-v3';
 export const PAIR_HELPER = String.raw`// ${PAIR_MARKER}
 const amadeusGroupParts = new Map();
 const AMADEUS_PAIR_WINDOW = 4000;
 function amadeusGroupBot(cfg, group, sender) {
-  const saul = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group, "voice-pair");
-  if (saul && identitiesOverlap(sender, saul)) return "saul";
+  const peers = globalThis.__amadeusDeliveryBoundaryV2_20260930?.externalAis?.() ?? [];
+  for (const peer of peers) if (identitiesOverlap(sender, peer)) return "external:" + peer.id;
   for (const accountId of ["secondary", "okabe", "mayuri"]) {
     if (cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled !== true) continue;
     const peer = readWebSelfId(resolveWhatsAppAccount({ cfg, accountId }).authDir);
@@ -82,9 +82,17 @@ const DROP_PAIR = '\tif (await amadeusGroupVoicePaired(admission.accountId, conv
 
 export function patch(source) {
   let base = patchOkabe(removeOldSaulQuota(source));
-  if (base.includes('amadeus-group-voice-pair-v1')) {
-    const previous = PAIR_HELPER.replace(PAIR_MARKER, 'amadeus-group-voice-pair-v1').replace('(group, "voice-pair")', '(group)');
-    if (base.split(previous).length !== 2) throw new Error('unexpected group voice pairing v1 patch');
+  for (const version of [1, 2]) {
+    const marker = 'amadeus-group-voice-pair-v' + version;
+    if (!base.includes(marker)) continue;
+    const legacy = `  const saul = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group, "voice-pair");
+  if (saul && identitiesOverlap(sender, saul)) return "saul";
+`;
+    const previous = PAIR_HELPER.replace(PAIR_MARKER, marker).replace(`  const peers = globalThis.__amadeusDeliveryBoundaryV2_20260930?.externalAis?.() ?? [];
+  for (const peer of peers) if (identitiesOverlap(sender, peer)) return "external:" + peer.id;
+`,
+      version === 1 ? legacy.replace('(group, "voice-pair")', '(group)') : legacy);
+    if (base.split(previous).length !== 2) throw new Error('unexpected group voice pairing patch');
     base = base.replace(previous, PAIR_HELPER);
   }
   if (base.includes(PAIR_MARKER)) {

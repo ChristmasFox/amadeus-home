@@ -20,9 +20,9 @@ const peers = {
   okabe: { e164: '+15550100001', lid: 'okabe@lid' },
   mayuri: { e164: '+15550100003', lid: 'mayuri@lid' },
 };
-const saulDecls = fn.body.body.filter(n => n.type === 'VariableDeclaration' && ['saul', 'senderJid', 'fromSaul', 'firstReply', 'wokeSaul'].includes(n.declarations[0]?.id?.name));
+const externalDecls = fn.body.body.filter(n => n.type === 'VariableDeclaration' && ['peers', 'fromExternal', 'firstReply', 'wokeExternal'].includes(n.declarations[0]?.id?.name));
 const make = (params, sender, peerMap = peers, chainMap = new Map(), boundary = {}) => vm.runInNewContext(
-  `(params, resolveWhatsAppAccount, readWebSelfId, resolveComparableIdentity, globalThis, boundary) => { ${[...saulDecls, listDecl, maxDecl, mapDecl, matchDecl, decl].map(d => text.slice(d.start, d.end)).join(';\n')}; return resolveCompanionMentions; }`,
+  `(params, resolveWhatsAppAccount, readWebSelfId, resolveComparableIdentity, globalThis, boundary) => { ${[...externalDecls, listDecl, maxDecl, mapDecl, matchDecl, decl].map(d => text.slice(d.start, d.end)).join(';\n')}; return resolveCompanionMentions; }`,
 )(
   params,
   ({ accountId }) => ({ authDir: accountId }),

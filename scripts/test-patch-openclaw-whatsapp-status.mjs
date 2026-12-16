@@ -84,6 +84,9 @@ create({
 const registry = sandbox.globalThis.__amadeusWhatsAppStatusSendersV1;
 const sender = registry.get('secondary');
 assert.equal(sender.selfJid(), '15550100001@s.whatsapp.net');
+assert.equal(await sender.resolveGroupMentions(groupId, phoneCaption), resolution);
+assert.equal(sent.length, 0);
+lookups.length = 0;
 const statusRes = await sender.sendStatus({ image, caption: 'hi' }, ['15550100002@s.whatsapp.net']);
 assert.equal(statusRes.key.id, 'MSG1');
 assert.equal(sent[0][0], 'status@broadcast');

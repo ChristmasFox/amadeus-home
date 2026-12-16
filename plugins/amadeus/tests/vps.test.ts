@@ -49,6 +49,7 @@ function config(directory: string): AmadeusConfig {
     steamApiBaseUrl: 'https://steam.example',
     steamDatabasePath: ':memory:',
     steamBroadcastMode: 'off',
+    externalAisFile: '/tmp/fixture-external-ais.json',
     labChatterMode: 'off',
     labChatterGroupTargetFile: '/tmp/lab-chatter-group-target',
     labChatterStateFile: '/tmp/lab-chatter-state.json',

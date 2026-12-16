@@ -24,7 +24,13 @@ async function applyGroupGating(params) {
 const result = patch(fixture);
 assert.ok(result.includes(MARKER));
 assert.equal(patch(result), result);
-const v1 = result.replace('amadeus-group-voice-pair-v2', 'amadeus-group-voice-pair-v1').replace('(group, "voice-pair")', '(group)');
+const v2 = result.replace('amadeus-group-voice-pair-v3', 'amadeus-group-voice-pair-v2').replace(`  const peers = globalThis.__amadeusDeliveryBoundaryV2_20260930?.externalAis?.() ?? [];
+  for (const peer of peers) if (identitiesOverlap(sender, peer)) return "external:" + peer.id;
+`, `  const saul = globalThis.__amadeusDeliveryBoundaryV2_20260930?.saulForGroup?.(group, "voice-pair");
+  if (saul && identitiesOverlap(sender, saul)) return "saul";
+`);
+assert.equal(patch(v2), result);
+const v1 = v2.replace('amadeus-group-voice-pair-v2', 'amadeus-group-voice-pair-v1').replace('(group, "voice-pair")', '(group)');
 assert.equal(patch(v1), result);
 assert.throws(() => patch(fixture.replace('shouldBypassMention', 'unknown')), /anchor mismatch/u);
 console.log('OKABE_NATIVE_MENTION_TEST=passed');
@@ -37,7 +43,7 @@ let now = 10000;
 const timers = new Set();
 const pairs = vm.runInNewContext(result + '\n({ upsert, applyGroupGating })', {
   __amadeusDeliveryBoundaryV2_20260930: {
-    saulForGroup: (id, purpose) => id === 'main' || (id === 'test' && purpose === 'voice-pair') ? peer : undefined,
+    externalAis: () => [{ ...peer, id: 'saul' }],
   },
   identitiesOverlap: (a, b) => a.jid === b.lid || a.lid === b.lid || Boolean(a.e164 && a.e164 === b.e164),
   resolveWhatsAppAccount: ({ accountId }) => ({ authDir: accountId }),
@@ -76,6 +82,9 @@ for (const [id, sender] of Object.entries(locals)) {
     assert.equal(await text(), true);
   }
 }
+const third = await receive('third-audio', peer, { group: 'new-group', accountId: 'okabe' });
+await receive('third-text', peer, { group: 'new-group', accountId: 'okabe', text: caption });
+assert.equal(await third(), false);
 const testAudio = await receive('test-audio', peer, { group: 'test' });
 const testText = await receive('test-text', peer, { group: 'test', text: '*English:* Hello!\n*中文：*你好' });
 assert.equal(await testAudio(), false, 'test group must not transcribe Saul’s paired voice');

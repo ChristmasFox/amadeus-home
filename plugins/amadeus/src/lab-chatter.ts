@@ -1,4 +1,5 @@
-import { resolveSaul, saulForGroup, saulHint, type SaulIdentity } from './saul.js';
+import { saulHint } from './saul.js';
+import { groupAis, readExternalAis, resolveAiMentions, type GroupAi } from './external-ais.js';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -270,7 +271,7 @@ export function resolveChatterMentions(input: {
   personas?: readonly LabPersona[];
   companionE164s: Readonly<Record<string, string | undefined>>;
   members: readonly GroupMemberMention[];
-  saul?: SaulIdentity;
+  peers?: GroupAi[];
 }): { message: string; wokeCompanion: boolean } {
   let out = input.text;
   let wokeCompanion = false;
@@ -290,8 +291,7 @@ export function resolveChatterMentions(input: {
     }
   }
   const message = resolveGroupMemberMentions(out, input.members);
-  if (!input.saul) return { message, wokeCompanion };
-  const external = resolveSaul(message, input.saul, true);
+  const external = resolveAiMentions(message, input.peers ?? [], true);
   return { message: external.message, wokeCompanion: wokeCompanion || external.woke };
 }
 
@@ -354,7 +354,7 @@ export interface LabChatterDeps {
   enabledSpeakers: () => LabPersona[];
   companionE164s: () => Promise<Record<string, string | undefined>>;
   groupMembers: (groupId: string) => GroupMemberMention[];
-  saul?: (groupId: string) => SaulIdentity | undefined;
+  peers?: (groupId: string, accountId: string) => Promise<GroupAi[]>;
   groupMemberNames: (groupId: string) => string[];
   recentStatuses?: () => PostedStatusRecord[];
   complete: Completer;
@@ -463,7 +463,7 @@ export class LabChatterController {
       return { action: 'skipped', reason: 'no_enabled_speaker' };
     }
     const scene = pickLabScene(this.lastSceneId, this.random);
-    const saul = this.deps.saul?.(groupId);
+    const peers = await this.deps.peers?.(groupId, speaker.accountId) ?? [];
     const memberNames = this.deps.groupMemberNames(groupId);
     const otherSpeakers = enabled.filter((item) => item.id !== speaker.id);
     const recentStatuses = this.deps.recentStatuses?.() ?? [];
@@ -479,7 +479,7 @@ export class LabChatterController {
       clock,
       otherSpeakers,
       memberNames,
-      hasSaul: Boolean(saul),
+      hasSaul: peers.some(peer => peer.id === 'saul' && peer.mention),
       recentStatuses,
       ...(photoPerspective ? { withPhoto: photoPerspective } : {}),
     });
@@ -526,7 +526,7 @@ export class LabChatterController {
       speakerAccountId: speaker.accountId,
       personas: enabled,
       companionE164s,
-      ...(saul ? { saul } : {}),
+      peers: await this.deps.peers?.(groupId, speaker.accountId) ?? [],
       members,
     });
     if (wokeCompanion) {
@@ -594,7 +594,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
       );
       return Object.fromEntries(entries);
     },
-    saul: groupId => saulForGroup(config.labChatterGroupTargetFile, groupId),
+    peers: (groupId, account) => groupAis(readExternalAis(config.externalAisFile), account, groupId),
     groupMembers: (groupId) => {
       try { return groupMemberWhatsAppMentions(config, groupId); } catch { return []; }
     },

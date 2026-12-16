@@ -9,16 +9,13 @@ function createWhatsAppReplyPlan(params) {
   let typingStop;
   let voiceLease;
   const sendComposing = params.transport.sendComposing ?? params.context?.sendComposing ?? (() => Promise.resolve());
-  const saul = params.transport.conversationKind === 'group' ? boundary.saulForGroup?.(String(params.transport.chatJid ?? '')) : undefined;
-  const senderJid = String(params.transport.senderJid ?? '').replace(/:\d+@/u, '@');
-  let fromSaul = Boolean(saul && (senderJid === saul.lid || senderJid.split('@')[0].replace(/^\+/u, '') === saul.e164.slice(1)));
+  const peers = params.transport.conversationKind === 'group' ? boundary.externalAis?.() ?? [] : [];
+  let fromExternal = peers.some(peer => boundary.matchesAi(peer, String(params.transport.senderJid ?? '')));
   let firstReply = true;
-  let wokeSaul = Boolean(saul && params.inbound.identityMentions?.some(({ platformUserId }) => {
-    const jid = String(platformUserId).replace(/:\d+@/u, '@');
-    return jid === saul.lid || jid.split('@')[0].replace(/^\+/u, '') === saul.e164.slice(1);
-  }));
+  let wokeExternal = peers.some(peer => params.inbound.identityMentions?.some(
+    ({ platformUserId }) => boundary.matchesAi(peer, String(platformUserId))));
   // Replies can themselves count as mentions on another WhatsApp deployment.
-  const quote = () => fromSaul ? {} : buildQuotedMessageOptions({
+  const quote = () => fromExternal ? {} : buildQuotedMessageOptions({
     messageId, remoteJid: params.transport.chatJid, fromMe: false,
     participant: params.transport.senderJid, messageText: '',
   });
@@ -45,15 +42,15 @@ function createWhatsAppReplyPlan(params) {
   const MAX_COMPANION_BOT_CHAIN = 3;
   const companionChainByGroup = (globalThis.__amadeusCompanionChainV1 ??= new Map());
   const identitiesMatch = (a, b) => (a?.e164 && b?.e164) ? a.e164 === b.e164 : (a?.lid && b?.lid) ? a.lid === b.lid : false;
-  const resolveCompanionMentions = (text) => {
+  const resolveCompanionMentions = (text, members = []) => {
     if (params.transport.conversationKind !== 'group') return text;
     const chatJid = String(params.transport.chatJid ?? '');
     let sender;
     try {
       sender = resolveComparableIdentity({ jid: params.transport.senderJid }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
     } catch { /* missing or unstable sender identity fails closed */ }
-    const externalSender = fromSaul || Boolean(saul && (sender?.lid === saul.lid || sender?.e164 === saul.e164));
-    if (externalSender) fromSaul = true;
+    const externalSender = fromExternal || peers.some(peer => sender?.lid === peer.lid || sender?.e164 === peer.e164);
+    if (externalSender) fromExternal = true;
     let senderIsCompanion = externalSender;
     if (sender) {
       for (const { accountId } of COMPANION_MENTIONS) {
@@ -91,20 +88,25 @@ function createWhatsAppReplyPlan(params) {
     }
     if (typeof boundary.resolveGroupMemberMentions === 'function') out = boundary.resolveGroupMemberMentions(chatJid, out);
     // Apply after roster substitution so a saved alias or raw number cannot bypass the guard.
-    if (saul) {
-      const resolved = boundary.resolveSaul(out, saul, human && !wokeSaul && chainDepth < MAX_COMPANION_BOT_CHAIN);
+    if (peers.length) {
+      const resolved = boundary.resolveAiMentions(out, members, human && !wokeExternal && chainDepth < MAX_COMPANION_BOT_CHAIN);
       out = resolved.message;
-      if (resolved.woke) { wokeSaul = true; wokeAny = true; }
+      if (resolved.woke) { wokeExternal = true; wokeAny = true; }
     }
     if (chatJid && wokeAny) companionChainByGroup.set(chatJid, chainDepth + 1);
     return out;
   };
   // A progress notice must leave the journal's final-delivery lease in 'running'.
   const progressTransport = params.transport;
+  const prepareMentions = async (text) => {
+    const members = peers.length && text.includes('@')
+      ? await boundary.groupAis(peers, params.route.accountId, params.transport.chatJid) : peers;
+    return resolveCompanionMentions(text, members);
+  };
   const sendText = async (text, progress = false) => {
     const transport = progress ? progressTransport : params.transport;
     if (controlToken.test(text)) throw new Error('whatsapp_protocol_text_rejected');
-    text = resolveCompanionMentions(text);
+    text = await prepareMentions(text);
     const chunks = markdownToWhatsAppChunks(text, params.maxMediaTextChunkLimit ?? resolveTextChunkLimit(params.cfg, 'whatsapp'), resolveMarkdownTableMode$1({ cfg: params.cfg, channel: 'whatsapp', accountId: params.route.accountId }), resolveChunkMode(params.cfg, 'whatsapp', params.route.accountId));
     let sent;
     for (const chunk of chunks) sent = receipt(await transport.reply(chunk, quote()));
@@ -185,8 +187,8 @@ function createWhatsAppReplyPlan(params) {
       const native = await prepareWhatsAppOutboundMedia({ buffer: audio, contentType: mimeType, fileName: mimeType.startsWith('audio/ogg') ? 'kurisu.ogg' : 'kurisu.mp3' });
       return receipt(await params.transport.sendMedia({ audio: native.buffer, ptt: true, mimetype: native.mimetype, ...(waveform ? { waveform } : {}) }, quote()));
     },
-    sendVideo: async (asset, caption) => receipt(await params.transport.sendMedia({ video: asset.bytes, mimetype: 'video/mp4', gifPlayback: true, ...(caption ? { caption } : {}) }, quote())),
-    sendImage: async (asset, caption) => receipt(await params.transport.sendMedia({ image: asset.bytes, mimetype: asset.mimeType, ...(caption ? { caption } : {}) }, quote())),
+    sendVideo: async (asset, caption) => receipt(await params.transport.sendMedia({ video: asset.bytes, mimetype: 'video/mp4', gifPlayback: true, ...(caption ? { caption: await prepareMentions(caption) } : {}) }, quote())),
+    sendImage: async (asset, caption) => receipt(await params.transport.sendMedia({ image: asset.bytes, mimetype: asset.mimeType, ...(caption ? { caption: await prepareMentions(caption) } : {}) }, quote())),
     // Image MIME cannot affect this payload: no image key/optimizer or fallback.
     sendDocument: async (asset) => receipt(await params.transport.sendMedia({ document: asset.bytes, mimetype: asset.mimeType, fileName: asset.fileName }, quote())),
     // Contextual reply reaction. With staged status reactions it becomes the

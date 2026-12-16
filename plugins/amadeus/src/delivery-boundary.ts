@@ -1,4 +1,4 @@
-import { resolveSaul, saulForGroup } from './saul.js';
+import { matchesAi, readExternalAis, groupAis, resolveAiMentions } from './external-ais.js';
 import type { AnimationStatus } from './animation-status.js';
 import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -518,10 +518,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             ? [{ scopeId, account: externalId, addressAs }] : []);
       });
     },
-    resolveSaul,
-    saulForGroup(groupId: string, purpose?: 'voice-pair') {
-      return saulForGroup(configFor(api).labChatterGroupTargetFile, groupId, purpose ?? 'reply');
-    },
+    matchesAi, groupAis, resolveAiMentions,
+    externalAis: () => readExternalAis(configFor(api).externalAisFile),
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
       try {
         return resolveGroupMemberMentions(text, groupMemberWhatsAppMentions(configFor(api), groupId), excludeE164);

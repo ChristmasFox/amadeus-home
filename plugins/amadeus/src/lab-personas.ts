@@ -113,6 +113,7 @@ export function readWhatsAppAccountIdentitySync(accountId: string, stateDir?: st
 }
 
 export interface WhatsAppDirectSender {
+  resolveGroupMentions?(groupId: string, text: string): Promise<{ text: string; mentionedJids: string[] }>;
   selfJid(): string | undefined;
   sendStatus(content: Record<string, unknown>, statusJidList: string[]): Promise<{ key?: { id?: string } } | undefined>;
   sendGroupImage(groupId: string, image: Buffer, caption?: string, nameCaption?: string): Promise<{ key?: { id?: string } } | undefined>;

@@ -6,7 +6,7 @@ import { readdir, readFile, writeFile, rename, stat, chmod } from 'node:fs/promi
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const MARKER = 'amadeus-whatsapp-status-v2';
+export const MARKER = 'amadeus-whatsapp-status-v3';
 const ANCHOR = 'function createWebSendApi(params) {';
 const AFTER_BRIDGE = '\n\tconst resolveOutboundJid = ';
 // The npm module persists across releases. Only replace the exact v1 bridge.
@@ -15,6 +15,7 @@ const INSERTION = `function createWebSendApi(params) {
 \t// ${MARKER}
 \tif (params?.defaultAccountId && params?.sock?.sendMessage) {
 \t\t(globalThis.__amadeusWhatsAppStatusSendersV1 ??= new Map()).set(params.defaultAccountId, {
+\t\t\tresolveGroupMentions: (groupId, text) => resolveMentions(groupId, text),
 \t\t\tselfJid: () => {
 \t\t\t\tconst raw = String(params.sock?.user?.id ?? '').split(/[:@]/u)[0].replace(/\\D/gu, '');
 \t\t\t\treturn raw ? \`\${raw}@s.whatsapp.net\` : undefined;
@@ -45,7 +46,8 @@ export function patch(source) {
   }
   const current = source.slice(start, end);
   if (current === INSERTION) return source;
-  if (current !== ANCHOR && createHash('sha256').update(current).digest('hex') !== V1_SHA256) {
+  const v2 = INSERTION.replace(MARKER, 'amadeus-whatsapp-status-v2').replace('\t\t\tresolveGroupMentions: (groupId, text) => resolveMentions(groupId, text),\n', '');
+  if (current !== ANCHOR && current !== v2 && createHash('sha256').update(current).digest('hex') !== V1_SHA256) {
     throw new Error('unrecognized WhatsApp status bridge');
   }
   return source.slice(0, start) + INSERTION + source.slice(end);

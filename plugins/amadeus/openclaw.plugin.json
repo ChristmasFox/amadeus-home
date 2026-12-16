@@ -54,6 +54,7 @@
       "steamDatabasePath": { "type": "string", "maxLength": 1024 },
       "steamBroadcastMode": { "type": "string", "enum": ["off", "deliver"] },
       "labChatterMode": { "type": "string", "enum": ["off", "deliver"] },
+      "externalAisFile": { "type": "string", "maxLength": 1024 },
       "labChatterGroupTargetFile": { "type": "string", "maxLength": 1024 },
       "labChatterStateFile": { "type": "string", "maxLength": 1024 },
       "labChatterMinGapMinutes": { "type": "integer", "minimum": 5, "maximum": 720 },
