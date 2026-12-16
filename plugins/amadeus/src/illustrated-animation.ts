@@ -22,7 +22,8 @@ function imageType(bytes: Buffer) {
 
 async function readReference(state: string, path: string) {
   const canonical = await realpath(path);
-  if (canonical !== path || ![state, join(state, 'workspace')].some(dir => path.startsWith(join(dir, 'media/inbound') + '/'))) {
+  const roots = [state, join(state, 'workspace'), join(state, 'workspace', 'main')];
+  if (canonical !== path || !roots.some(dir => path.startsWith(join(dir, 'media/inbound') + '/'))) {
     throw Error('animation_reference_path');
   }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);

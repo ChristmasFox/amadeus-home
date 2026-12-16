@@ -138,9 +138,11 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render): 
     const abort = new Promise<never>((_, reject) => {
       signal.onabort = () => reject(signal.reason);
     });
-    const job = Promise.race([renderJob, abort]).catch(() => {
+    const job = Promise.race([renderJob, abort]).catch((error: unknown) => {
       deliveryRuns.failAnimation(runId);
-      api.logger.warn('amadeus animation failed stage=' + stage + ' expired=' + !current());
+      const reason = error instanceof Error && /^animation_reference_(missing|path|size)$/u.test(error.message)
+        ? ' reason=' + error.message : '';
+      api.logger.warn('amadeus animation failed stage=' + stage + ' expired=' + !current() + reason);
       return [];
     }).finally(() => { signal.onabort = null; });
     deliveryRuns.addAssets(runId, job);

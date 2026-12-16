@@ -200,9 +200,9 @@ test('abort releases the reply while keeping the generation slot occupied until 
   assert.equal(rendered, 0);
 });
 
-test('reference images come only from the matching current WhatsApp upload and reject symlinks', async () => {
+for (const directory of ['media/inbound', 'workspace/main/media/inbound/turn']) test(`reference images in ${directory} require the matching WhatsApp upload and reject symlinks`, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'animation-reference-')));
-  const upload = join(root, 'media/inbound/subject.png');
+  const upload = join(root, directory, 'subject.png');
   const hooks = new Map<string, (event: object, context: object) => unknown>();
   let calls = 0;
   const api = {
@@ -224,7 +224,7 @@ test('reference images come only from the matching current WhatsApp upload and r
   const request = (runId = 'r1') => generateStoryboard(api, { ...illustrated, useReference: true },
     { session: context.sessionKey, runId }, new AbortController().signal);
   try {
-    await mkdir(join(root, 'media/inbound'), { recursive: true });
+    await mkdir(join(root, directory), { recursive: true });
     await writeFile(upload, sheet);
     deliveryRuns.start({ ...run, ...context });
     registerImageAssets(api);
