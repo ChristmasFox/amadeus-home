@@ -24,7 +24,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
+      - name: Identify formal Lab releases
+        id: route
+        env:
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          # Match release_version_from_commit. Keep failed CI on the incident path.
+          subject=$(jq -r '.workflow_run.head_commit.message // "" | split("\n")[0]' "$GITHUB_EVENT_PATH")
+          pattern='^chore\(lab\): release v[0-9]+\.[0-9]+\.[0-9]+$'
+          if [[ "$RESULT" == success && "$subject" =~ $pattern ]]; then
+            echo "formal=true" >> "$GITHUB_OUTPUT"
+            echo "LAB_FORMAL_HANDOFF sha=$SOURCE_SHA ci=$SOURCE_RUN"
+          fi
       - name: Forward the verified run to amadeus-ops
+        if: steps.route.outputs.formal != 'true'
         env:
           GH_TOKEN: ${{ secrets.AMADEUS_OPS_DISPATCH }}
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}

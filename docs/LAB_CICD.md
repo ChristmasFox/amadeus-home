@@ -22,13 +22,17 @@
 
 M204 使用用户级 launchd 管理 Runner，安装目录为 ~/.local/share/amadeus/ops-runner，使用该目录的 svc.sh status 检查服务。
 
+### 正式发布
+
+仅为正式发布保留提交标题 `chore(lab): release vX.Y.Z`，提交只包含 VERSION 和 RELEASE_NOTES.md。推送后照常运行 CI。成功时调度日志记录 `LAB_FORMAL_HANDOFF sha=<完整 SHA> ci=<运行 ID>`，跳过候选 CD。发版人核实交接记录、远端 main 仍指向该提交且无在途部署后，按 lab-tag 技能执行一次正式发布。该记录不授予发版权限。CI 失败或超时仍走原告警路径。
+
 ## 上线核验
 
 L1、L2、L3 都由发起开发的 AI 在当前任务内跟完。分级只影响本地测试范围。推送前确定本次改动的预期行为、验证方式和成功标准。
 
-1. 按完整 SHA 查 `Lab source regression` 的 main push 运行。跟踪对应 `Dispatch Lab deployment`，再按源码 SHA 和 CI 运行 ID 匹配 ChristmasFox/amadeus-ops 的 `Lab CD`。用 `gh run watch <运行ID> --exit-status` 跟进，私库加 `-R ChristmasFox/amadeus-ops`。未触发、跳过或取消须查原因。
+1. 按完整 SHA 查 `Lab source regression` 的 main push 运行。跟踪对应 `Dispatch Lab deployment`，正式发布按上节核对交接记录，其余提交再按源码 SHA 和 CI 运行 ID 匹配 ChristmasFox/amadeus-ops 的 `Lab CD`。用 `gh run watch <运行ID> --exit-status` 跟进，私库加 `-R ChristmasFox/amadeus-ops`。未触发、跳过或取消须查原因。
 2. 若被新提交替代，确认新提交包含本次改动且未撤销，跟踪新候选；仅看最新一次绿色运行不足以证明上线。任务期间按需运行 `python3 scripts/lab-auto-release.py status`。
-3. 对 Lab 变更，核对 `LAST_CANDIDATE_SHA`、实际运行镜像的 revision、容器健康、WhatsApp 连接及 `~/.local/state/amadeus/lab-auto-release/logs/deploy-<短SHA>.log` 的冒烟结果。仅 `LAST_PROCESSED_MAIN_SHA` 前进不算上线。
+3. 对 Lab 变更，按发布类型核对 `LAST_CANDIDATE_SHA` 或 `LAST_FORMAL_SHA`、实际运行镜像的 revision、容器健康、WhatsApp 连接及 `~/.local/state/amadeus/lab-auto-release/logs/deploy-<短SHA>.log` 的冒烟结果。仅 `LAST_PROCESSED_MAIN_SHA` 前进不算上线。
 4. 无 Lab 变更时在 `~/Library/Logs/Amadeus/lab-auto-release.log` 核实对应 SHA 的 `ignored_no_lab_changes`。文档验证链接和规则即可。其他服务还要分别核实实际部署和功能，不能凭 Lab 跳过记录判定完成。
 5. 线上版本确认后立即验收本次功能。优先用只读查询、隔离数据或无投递冒烟。通用聊天冒烟不能替代功能验收。报告版本、运行链接、验证结果和限制。
 
