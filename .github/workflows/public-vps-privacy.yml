@@ -65,7 +65,5 @@ jobs:
           bash scripts/test-vps-account-map-permissions.sh
       - name: Synthetic rollback fault-injection without root or VPS access
         run: bash scripts/test-vps-account-map-rollback.sh
-      - name: Local migration and synthetic dual-image lineage checks
-        run: |
-          bash scripts/test-vps-account-map-migration.sh
-          bash scripts/test-openclaw-lineage-compatibility.sh
+      - name: Local VPS account map migration
+        run: bash scripts/test-vps-account-map-migration.sh

@@ -6,6 +6,8 @@ GitHub 仓库 Webhook 仅订阅 workflow_run。网关 Caddy 将 /hooks/lab-ci �
 
 Lab CI 在构建插件时用 tsc 完成类型检查。同一轮只运行一次共享 Identity 测试。候选部署只复用当前 SHA 在 Lab CI 中通过的 PUBG 和 Amadeus 类型检查、单元测试及图片路由测试。本机仍构建插件，执行本地预检、密钥检查、镜像验证、容器健康检查和按改动选择的冒烟测试。正式发布和完整验证保留全部本地检查。投递、图片策略和双语语音测试由 test:model-capability-adapter 统一执行。
 
+Lab 自动部署只更新 OpenClaw。常规 CI 不运行 Product Radar 的类型检查、回归测试、单独部署测试或旧双镜像迁移测试。修改相关历史代码时可以单独运行这些测试。
+
 ## CI 失败通知
 
 main 的 Lab CI 失败或超时时，接收器用 `notify-owner.sh` 写入 Amadeus 发件箱，由 OpenClaw 按已有配置通过 WhatsApp 通知所有者。事件键 `lab-ci:<run_id>:<run_attempt>` 区分重跑，并对同一次尝试去重。取消、手动运行和其他分支不发告警。通知包含提交号和运行链接，不转发日志。

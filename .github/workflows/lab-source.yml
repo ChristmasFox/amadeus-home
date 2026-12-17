@@ -48,10 +48,6 @@ jobs:
           pnpm --filter @agent/pubg-plugin test
           pnpm test:amadeus
           pnpm test:openclaw-image-route-authority
-      - name: Product Radar regressions
-        run: |
-          pnpm typecheck:product-radar
-          pnpm test:product-radar
       - name: Memory Core admission and build-impact fixtures
         run: |
           node scripts/test-patch-openclaw-memory-core.mjs
@@ -66,8 +62,6 @@ jobs:
           python3 -m py_compile scripts/lab-auto-release.py scripts/lab_auto_release_contract.py scripts/test-lab-auto-release.py scripts/devctl.py
           python3 scripts/test-lab-memory-acceptance.py
           bash scripts/test-developer-workflow.sh
-          bash scripts/test-openclaw-lineage-compatibility.sh
-          python3 scripts/test-deploy-radar-only-apply.py
           python3 -m unittest scripts.tests.test_openclaw_telemetry_mount -v
       - name: Architecture and secret checks
         run: |

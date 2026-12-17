@@ -413,6 +413,7 @@ assert '"--apply", "--candidate", "--openclaw-only", "--build-openclaw"' in runn
 assert '"--apply", "--auto-release", "--build-openclaw"' in runner
 assert "prepare_candidate" in runner and "formal_release" in runner
 assert "candidate_on_main_formal_on_approval" in runner
+assert "if ((APPLY)) && ((CANDIDATE == 0 && AUTO_RELEASE == 0)); then\n  fail 'Manual OpenClaw --apply is disabled" in deploy
 assert "--candidate requires LAB_AUTOMATION_VERIFIED_MAIN_SHA" in deploy
 assert "--auto-release requires LAB_AUTOMATION_VERIFIED_MAIN_SHA" in deploy
 assert "Lab candidate deployment is retired" not in deploy
