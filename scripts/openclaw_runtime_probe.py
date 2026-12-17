@@ -25,7 +25,6 @@ def destination_snapshot() -> dict:
     ).stdout.splitlines()
     openclaw_rows = [row for row in rows if OPENCLAW_RE.search(row)]
     ingress_rows = [row for row in rows if INGRESS_RE.search(row)]
-    radar_rows = [row for row in rows if re.search(r"product-radar", row, re.IGNORECASE)]
 
     safe = False
     if len(openclaw_rows) == 1:
@@ -63,7 +62,6 @@ def destination_snapshot() -> dict:
                 and config_mount
                 and safe_config
                 and not ingress_rows
-                and not radar_rows
             )
         except (OSError, ValueError, KeyError, IndexError, subprocess.CalledProcessError, json.JSONDecodeError):
             safe = False
@@ -71,7 +69,6 @@ def destination_snapshot() -> dict:
         "destinationCandidateCount": len(openclaw_rows),
         "destinationSafeMode": safe,
         "destinationIngressCount": len(ingress_rows),
-        "destinationProductRadarCount": len(radar_rows),
     }
 
 
@@ -89,6 +86,5 @@ if __name__ == "__main__":
             "destinationCandidateCount": -1,
             "destinationSafeMode": False,
             "destinationIngressCount": -1,
-            "destinationProductRadarCount": -1,
         }, separators=(",", ":"), sort_keys=True))
         raise SystemExit(1)

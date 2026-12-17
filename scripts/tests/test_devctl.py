@@ -46,10 +46,6 @@ class DevctlContracts(unittest.TestCase):
         paths = ["plugins/amadeus/src/index.ts", "scripts/deploy-openclaw.sh"]
         self.assertEqual(devctl.scope_kind(paths)[2], "requires-separate-review")
 
-    def test_radar_only_is_not_safe_in_existing_release_path(self):
-        self.assertEqual(devctl.scope_kind(["apps/product-radar/src/main.ts"])[2],
-                         "radar-only-requires-review")
-
     def test_freeze_skips_gate_checks_but_keeps_mixed_and_repository_checks(self):
         paths = ["apps/pubg-saas/src/gateway.ts", "apps/pubg-saas/tests/message-adapter.test.ts",
                  "packages/identity/src/index.ts"]

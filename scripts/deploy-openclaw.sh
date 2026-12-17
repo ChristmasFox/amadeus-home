@@ -8,11 +8,9 @@ source "$ROOT_DIR/scripts/host-profile.sh"
 amadeus_host_profile_load "$ROOT_DIR"
 MACHINE="$ORBSTACK_MACHINE"
 IMAGE=""
-RADAR_IMAGE=""
 APPLY=0
 BUILD=0
 BUILD_OPENCLAW=0
-BUILD_RADAR=0
 AUTO_BUILD=0
 NO_BUILD=0
 FULL_VERIFY=0
@@ -27,7 +25,6 @@ QWEN_IMAGE_TOKEN_HOST_FILE="${OPENCLAW_QWEN_IMAGE_TOKEN_HOST_FILE:-$HOME/Library
 QWEN_IMAGE_TOKEN_GUEST_FILE="${OPENCLAW_QWEN_IMAGE_TOKEN_GUEST_FILE:-/DATA/AppData/openclaw/secrets/qwen-image-token}"
 VPS_ACCOUNT_MAP_HOST_FILE="${OPENCLAW_VPS_ACCOUNT_MAP_HOST_FILE:-$HOME/Library/Application Support/Amadeus/secrets/vps-account-map.json}"
 VPS_ACCOUNT_MAP_GUEST_FILE="${OPENCLAW_VPS_ACCOUNT_MAP_GUEST_FILE:-/DATA/AppData/openclaw/secrets/vps-account-map.json}"
-LINEAGE_BRIDGE=0
 
 usage() {
   cat <<'USAGE'
@@ -126,18 +123,13 @@ image_source_commit() {
   return 1
 }
 image_needs_rebuild() {
-  local image="$1" target="$2" source_commit image_target result state
+  local image="$1" target=openclaw source_commit result state
   source_commit="$(image_source_commit "$image")" || fail "$target image tag must contain a git commit and timestamp: $image"
   if ! git -C "$ROOT_DIR" cat-file -e "$source_commit^{commit}" 2>/dev/null; then
     printf 'IMAGE_LINEAGE_MISSING target=%s commit=%s rebuild=required\n' "$target" "$source_commit" >&2
     return 0
   fi
-  case "$target" in
-    openclaw) image_target=openclaw ;;
-    radar|product-radar) image_target=radar ;;
-    *) fail "No image-impact target mapping for $target." ;;
-  esac
-  result="$(python3 "$ROOT_DIR/scripts/image-impact.py" --repo "$ROOT_DIR" --base "$source_commit" --target "$image_target")" \
+  result="$(python3 "$ROOT_DIR/scripts/image-impact.py" --repo "$ROOT_DIR" --base "$source_commit" --target "$target")" \
     || fail "Could not analyze $target build inputs; refusing to reuse the image."
   state="$(sed -n 's/^IMAGE_IMPACT=//p' <<<"$result" | head -n 1)"
   case "$state" in
@@ -149,12 +141,6 @@ image_needs_rebuild() {
       ;;
     *) fail "Image impact analyzer returned no recognized state for $target." ;;
   esac
-}
-assert_image_fresh() {
-  local image="$1" target="$2"
-  if image_needs_rebuild "$image" "$target"; then
-    fail "$target image is stale for the current Git tree; use --build-auto, --build-$target, or --build."
-  fi
 }
 assert_openclaw_candidate_image() {
   local image="$1" tagged_commit labels
@@ -191,11 +177,8 @@ assert_release_version_advanced() {
   live_commit="$(image_source_commit "$live_image")" || fail "Live OpenClaw image tag has no source commit: $live_image"
   if git -C "$ROOT_DIR" cat-file -e "$live_commit^{commit}" 2>/dev/null; then
     live_version="$(git -C "$ROOT_DIR" show "$live_commit:VERSION" 2>/dev/null | tr -d '[:space:]')"
-  elif ((LINEAGE_BRIDGE)); then
-    live_version="$(orb -m "$MACHINE" -u root docker run --rm --entrypoint cat "$live_image" /opt/amadeus/VERSION | tr -d '[:space:]')"
-    printf 'LINEAGE_BRIDGE=validated\n'
   else
-    fail "Live OpenClaw source commit is not available locally: $live_commit; use --lineage-bridge with an explicit OpenClaw build."
+    fail "Live OpenClaw source commit is not available locally: $live_commit."
   fi
   [[ "$live_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Live OpenClaw source commit has no valid VERSION: $live_commit"
   version_is_greater "$AMADEUS_VERSION" "$live_version" || fail "Refusing apply: VERSION=$AMADEUS_VERSION must advance beyond live Amadeus version $live_version; run scripts/amadeus-version.sh bump patch."
@@ -208,11 +191,8 @@ assert_candidate_version_unchanged() {
   live_commit="$(image_source_commit "$live_image")" || fail 'Live OpenClaw image has no Git source tag.'
   if git -C "$ROOT_DIR" cat-file -e "$live_commit^{commit}" 2>/dev/null; then
     live_version="$(git -C "$ROOT_DIR" show "$live_commit:VERSION" 2>/dev/null | tr -d '[:space:]')"
-  elif ((LINEAGE_BRIDGE)); then
-    live_version="$(orb -m "$MACHINE" -u root docker run --rm --entrypoint cat "$live_image" /opt/amadeus/VERSION | tr -d '[:space:]')"
-    printf 'LINEAGE_BRIDGE=validated\n'
   else
-    fail "Live OpenClaw source commit is not available locally: $live_commit; use --lineage-bridge with an explicit OpenClaw build."
+    fail "Live OpenClaw source commit is not available locally: $live_commit."
   fi
   [[ "$AMADEUS_VERSION" == "$live_version" ]] || fail "Candidate apply must keep live VERSION=$live_version; found $AMADEUS_VERSION."
   printf 'LIVE_AMADEUS_VERSION=%s\n' "$live_version"
@@ -226,15 +206,12 @@ while (($#)); do
     --openclaw-only) OPENCLAW_ONLY=1 ;;
     --auto-release) AUTO_RELEASE=1 ;;
     --build-only) BUILD_ONLY=1 ;;
-    --lineage-bridge) LINEAGE_BRIDGE=1 ;;
-    --build) BUILD=1; BUILD_OPENCLAW=1; BUILD_RADAR=1 ;;
+    --build) BUILD=1; BUILD_OPENCLAW=1 ;;
     --build-auto) AUTO_BUILD=1 ;;
     --build-openclaw) BUILD_OPENCLAW=1 ;;
-    --build-radar) BUILD_RADAR=1 ;;
     --no-build) NO_BUILD=1 ;;
     --full-verify) FULL_VERIFY=1 ;;
     --image) (($# >= 2)) || fail '--image requires a value.'; IMAGE="$2"; shift ;;
-    --radar-image) (($# >= 2)) || fail '--radar-image requires a value.'; RADAR_IMAGE="$2"; shift ;;
     --machine) (($# >= 2)) || fail '--machine requires a value.'; MACHINE="$2"; ORBSTACK_MACHINE="$2"; shift ;;
     --help|-h) usage; exit 0 ;;
     *) fail "Unknown option: $1" ;;
@@ -246,14 +223,14 @@ done
 ((AUTO_RELEASE == 0)) || OPENCLAW_ONLY=1
 
 if ((CANDIDATE)); then
-  ((OPENCLAW_ONLY == 1)) || fail 'Lab candidate apply is OpenClaw-only; full Lab candidate is not used.'
+  ((OPENCLAW_ONLY == 1)) || fail '--candidate requires --openclaw-only.'
   ((AUTO_RELEASE == 0)) || fail '--candidate cannot combine with --auto-release (use formal --auto-release).'
 fi
 
 if ((OPENCLAW_ONLY)); then
   ((AUTO_RELEASE == 1 || CANDIDATE == 1 || BUILD_ONLY == 1)) || fail '--openclaw-only requires --auto-release, --candidate, or build-only.'
-  ((BUILD == 0 && BUILD_RADAR == 0 && AUTO_BUILD == 0)) \
-    || fail '--openclaw-only excludes full, Product Radar, and build-auto modes.'
+  ((BUILD == 0 && AUTO_BUILD == 0)) \
+    || fail '--openclaw-only requires --build-openclaw instead of --build or --build-auto.'
   if ((BUILD_ONLY)); then
     ((APPLY == 0 && BUILD_OPENCLAW == 1 && NO_BUILD == 0)) \
       || fail '--build-only --openclaw-only requires --build-openclaw without --apply or --no-build.'
@@ -269,13 +246,11 @@ if ((OPENCLAW_ONLY)); then
   else
     ((BUILD_OPENCLAW == 1 || NO_BUILD == 1)) || fail 'OpenClaw-only plan requires --build-openclaw or --no-build.'
   fi
-  ((LINEAGE_BRIDGE == 0)) || fail '--openclaw-only does not support lineage bridge.'
-  [[ -z "$RADAR_IMAGE" ]] || fail '--openclaw-only does not accept --radar-image.'
 fi
 if ((AUTO_RELEASE)); then
   ((CANDIDATE == 0 && OPENCLAW_ONLY == 1)) || fail '--auto-release is the formal OpenClaw-only Lab release mode.'
   if ((APPLY)); then
-    ((BUILD_OPENCLAW == 1 && NO_BUILD == 0 && BUILD == 0 && BUILD_RADAR == 0 && AUTO_BUILD == 0)) \
+    ((BUILD_OPENCLAW == 1 && NO_BUILD == 0 && BUILD == 0 && AUTO_BUILD == 0)) \
       || fail '--auto-release requires a fresh --build-openclaw image.'
   else
     ((BUILD_OPENCLAW == 1)) || fail '--auto-release dry-run requires --build-openclaw.'
@@ -291,7 +266,7 @@ fi
 if ((CANDIDATE)); then
   ((OPENCLAW_ONLY == 1 && AUTO_RELEASE == 0)) || fail '--candidate is the OpenClaw-only Lab main candidate mode.'
   if ((APPLY)); then
-    ((BUILD_OPENCLAW == 1 && NO_BUILD == 0 && BUILD == 0 && BUILD_RADAR == 0 && AUTO_BUILD == 0)) \
+    ((BUILD_OPENCLAW == 1 && NO_BUILD == 0 && BUILD == 0 && AUTO_BUILD == 0)) \
       || fail '--candidate requires a fresh --build-openclaw image.'
     [[ "${LAB_AUTOMATION_VERIFIED_MAIN_SHA:-}" == "$(git -C "$ROOT_DIR" rev-parse HEAD)" ]] \
       || fail '--candidate requires LAB_AUTOMATION_VERIFIED_MAIN_SHA to match the clean main HEAD.'
@@ -309,18 +284,16 @@ fi
 if [[ -n "$IMAGE" ]] && ! [[ "$IMAGE" =~ ^local/openclaw-amadeus:git-[0-9a-fA-F]{7,40}-([0-9]{12}|[0-9]{14})$ ]]; then
   fail "OpenClaw image tag must use canonical git-<sha>-<timestamp> format: $IMAGE"
 fi
-if ((AUTO_BUILD && (BUILD || BUILD_OPENCLAW || BUILD_RADAR || NO_BUILD))); then
+if ((AUTO_BUILD && (BUILD || BUILD_OPENCLAW || NO_BUILD))); then
   fail '--build-auto cannot be combined with an explicit build or no-build option.'
 fi
-if ((NO_BUILD && (BUILD || BUILD_OPENCLAW || BUILD_RADAR || AUTO_BUILD))); then
+if ((NO_BUILD && (BUILD || BUILD_OPENCLAW || AUTO_BUILD))); then
   fail '--no-build cannot be combined with a build option.'
 fi
 ((FULL_VERIFY == 0 || APPLY == 1)) || fail '--full-verify requires --apply.'
 ((BUILD_ONLY == 0 || APPLY == 0)) || fail '--build-only cannot be combined with --apply.'
 ((BUILD_ONLY == 0 || OPENCLAW_ONLY == 1)) || fail '--build-only is scoped to --openclaw-only candidates.'
-((LINEAGE_BRIDGE == 0 || APPLY == 1)) || fail '--lineage-bridge requires --apply.'
 [[ "$IMAGE" != *$'\n'* && "$IMAGE" != *[[:space:]]* ]] || fail 'OpenClaw image tag contains whitespace.'
-[[ "$RADAR_IMAGE" != *$'\n'* && "$RADAR_IMAGE" != *[[:space:]]* ]] || fail 'Product Radar image tag contains whitespace.'
 [[ "$QWEN_IMAGE_LOCAL_ONLY" == 0 || "$QWEN_IMAGE_LOCAL_ONLY" == 1 ]] || fail 'Qwen local-only flag must be 0 or 1.'
 [[ "$QWEN_IMAGE_FALLBACK_ENABLED" == 0 || "$QWEN_IMAGE_FALLBACK_ENABLED" == 1 ]] || fail 'Qwen fallback flag must be 0 or 1.'
 ((QWEN_IMAGE_LOCAL_ONLY == 0 || CANDIDATE == 1)) || fail 'Qwen local-only image route is candidate-only.'
@@ -356,66 +329,25 @@ RELEASE_NOTES="$(printf '%s\n' "$RELEASE_NOTES" | sed '/^[[:space:]]*El Psy Kong
 if ((BUILD_ONLY && OPENCLAW_ONLY)); then
   IMAGE="${IMAGE:-local/openclaw-amadeus:git-$COMMIT-$STAMP}"
 elif ((APPLY)); then
-  if ((AUTO_RELEASE || CANDIDATE)); then
-    IMAGE="local/openclaw-amadeus:git-$COMMIT-$STAMP"
-  elif ((OPENCLAW_ONLY)); then
-    :
-  elif ((AUTO_BUILD)); then
-    [[ -z "$IMAGE" && -z "$RADAR_IMAGE" ]] || fail '--build-auto resolves both images from the live CasaOS containers; omit --image/--radar-image.'
-    IMAGE="$(resolve_live_image openclaw)" || fail 'Could not resolve the live OpenClaw image for --build-auto.'
-    RADAR_IMAGE="$(resolve_live_image product-radar)" || fail 'Could not resolve the live Product Radar image for --build-auto.'
-    if image_needs_rebuild "$IMAGE" openclaw; then
-      BUILD_OPENCLAW=1
-      IMAGE="local/openclaw-amadeus:git-$COMMIT-$STAMP"
-    fi
-    if image_needs_rebuild "$RADAR_IMAGE" radar; then
-      BUILD_RADAR=1
-      RADAR_IMAGE="local/product-radar:git-$COMMIT-$STAMP"
-    fi
-  else
-    if [[ -z "$IMAGE" && "$BUILD_OPENCLAW" -eq 1 ]]; then IMAGE="local/openclaw-amadeus:git-$COMMIT-$STAMP"; fi
-    if [[ -z "$RADAR_IMAGE" && "$BUILD_RADAR" -eq 1 ]]; then RADAR_IMAGE="local/product-radar:git-$COMMIT-$STAMP"; fi
-    if [[ -z "$IMAGE" ]]; then IMAGE="$(resolve_live_image openclaw)" || fail 'Could not resolve the live OpenClaw image; pass --image or use --build.'; fi
-    if [[ -z "$RADAR_IMAGE" ]]; then RADAR_IMAGE="$(resolve_live_image product-radar)" || fail 'Could not resolve the live Product Radar image; pass --radar-image or use --build.'; fi
-  fi
+  IMAGE="local/openclaw-amadeus:git-$COMMIT-$STAMP"
 fi
 
-if ((LINEAGE_BRIDGE)); then
-  ((BUILD_OPENCLAW == 1 && BUILD_RADAR == 1)) || fail '--lineage-bridge requires fresh OpenClaw and Product Radar builds (--build or both --build-openclaw --build-radar).'
-fi
-
-if ((NO_BUILD)); then
-  ((BUILD_OPENCLAW == 0 && BUILD_RADAR == 0 && AUTO_BUILD == 0)) || fail '--no-build cannot be combined with any build option.'
-fi
 if ((OPENCLAW_ONLY && BUILD_ONLY)); then
   BUILD_MODE='openclaw-only-build'
 elif ((OPENCLAW_ONLY && NO_BUILD)); then
   BUILD_MODE='openclaw-only-prebuilt'
 elif ((OPENCLAW_ONLY)); then
   BUILD_MODE='openclaw-only-scoped'
-elif ((BUILD_OPENCLAW == 1 && BUILD_RADAR == 1)); then
-  BUILD_MODE='all'
 elif ((BUILD_OPENCLAW == 1)); then
   BUILD_MODE='openclaw-only'
-elif ((BUILD_RADAR == 1)); then
-  BUILD_MODE='product-radar-only'
 elif ((AUTO_BUILD)); then
   BUILD_MODE='auto/no-build'
 else
   BUILD_MODE='no-build'
 fi
 
-if ((APPLY == 1 && OPENCLAW_ONLY == 0 && BUILD_RADAR == 1 && BUILD_OPENCLAW == 0)); then
-  fail 'Refusing Product Radar-only apply: the Lab-default deployment also restarts OpenClaw. Use --dry-run or prepare a reviewed full two-image Lab deployment.'
-fi
-if ((APPLY && AUTO_RELEASE == 0 && CANDIDATE == 0)); then
-  fail 'Direct Lab runtime apply is retired; use Lab auto-release candidate (main) or formal approval.'
-fi
-
 shown_image="$IMAGE"
-shown_radar_image="$RADAR_IMAGE"
 [[ -n "$shown_image" ]] || shown_image='resolved from live CasaOS container on apply'
-[[ -n "$shown_radar_image" ]] || shown_radar_image='resolved from live CasaOS container on apply'
 if ((BUILD_ONLY)); then deployment_mode=build-only; elif ((APPLY)); then deployment_mode=apply; else deployment_mode=dry-run; fi
 printf 'MODE=%s\n' "$deployment_mode"
 printf 'BUILD_MODE=%s\n' "$BUILD_MODE"
@@ -427,23 +359,17 @@ elif ((CANDIDATE)); then
 else
   printf 'DEPLOYMENT_PHASE=%s\n' release
 fi
-printf 'DEPLOYMENT_SCOPE=%s\n' "$([[ $OPENCLAW_ONLY -eq 1 ]] && printf openclaw-only || printf lab-default)"
+printf '%s\n' 'DEPLOYMENT_SCOPE=openclaw-only'
 printf 'QWEN_IMAGE_LOCAL_ONLY=%s\n' "$QWEN_IMAGE_LOCAL_ONLY"
 printf 'QWEN_IMAGE_FALLBACK_ENABLED=%s\n' "$QWEN_IMAGE_FALLBACK_ENABLED"
-printf 'LINEAGE_BRIDGE=%s\n' "$LINEAGE_BRIDGE"
 printf 'OPENCLAW_IMAGE=%s\n' "$shown_image"
-printf 'PRODUCT_RADAR_IMAGE=%s\n' "$shown_radar_image"
 printf 'MACHINE=%s\n' "$MACHINE"
 
 if ((APPLY == 0 && BUILD_ONLY == 0)); then
-  printf '%s\n' 'PLAN=on apply, reuse live images by default; --build-auto rebuilds only affected images; --build remains the explicit full two-image migration path.'
+  printf '%s\n' 'PLAN=--build-auto reports OpenClaw image impact. Automated deployments build a fresh image.'
   live_openclaw="$(resolve_live_image openclaw 2>/dev/null || true)"
-  if ((OPENCLAW_ONLY == 0)); then live_radar="$(resolve_live_image product-radar 2>/dev/null || true)"; else live_radar=''; fi
   if [[ -n "$live_openclaw" ]]; then
-    if image_needs_rebuild "$live_openclaw" openclaw; then printf '%s\n' 'AUTO_SCOPE_OPENCLAW=build'; else printf '%s\n' 'AUTO_SCOPE_OPENCLAW=reuse'; fi
-  fi
-  if ((OPENCLAW_ONLY == 0)) && [[ -n "$live_radar" ]]; then
-    if image_needs_rebuild "$live_radar" radar; then printf '%s\n' 'AUTO_SCOPE_PRODUCT_RADAR=build'; else printf '%s\n' 'AUTO_SCOPE_PRODUCT_RADAR=reuse'; fi
+    if image_needs_rebuild "$live_openclaw"; then printf '%s\n' 'AUTO_SCOPE_OPENCLAW=build'; else printf '%s\n' 'AUTO_SCOPE_OPENCLAW=reuse'; fi
   fi
   exit 0
 fi
@@ -451,7 +377,6 @@ fi
 [[ "$MACHINE" != community ]] || fail 'Lab build/apply requires an operator-owned host profile; community defaults are dry-run only.'
 
 [[ -n "$IMAGE" ]] || fail 'Apply requires a resolvable OpenClaw image.'
-if ((OPENCLAW_ONLY == 0)); then [[ -n "$RADAR_IMAGE" ]] || fail 'Apply requires a resolvable Product Radar image.'; fi
 git -C "$ROOT_DIR" diff --check
 git -C "$ROOT_DIR" diff --quiet || fail 'Refusing apply with unstaged changes; commit reviewed source first.'
 git -C "$ROOT_DIR" diff --cached --quiet || fail 'Refusing apply with staged-but-uncommitted changes.'
@@ -462,9 +387,8 @@ if ((APPLY)); then
   python3 "$ROOT_DIR/scripts/verify-9router-image-reference.py" --machine "$MACHINE"
 fi
 if ((BUILD_OPENCLAW == 0)); then
-  if ((OPENCLAW_ONLY)); then assert_openclaw_candidate_image "$IMAGE"; else assert_image_fresh "$IMAGE" openclaw; fi
+  assert_openclaw_candidate_image "$IMAGE"
 fi
-if ((OPENCLAW_ONLY == 0 && BUILD_RADAR == 0)); then assert_image_fresh "$RADAR_IMAGE" radar; fi
 
 deploy_stage verify
 (
@@ -481,7 +405,7 @@ deploy_stage verify
     reuse_lab_ci=1
     printf 'LAB_CI_REUSED=%s\n' "$SOURCE_REVISION"
   fi
-  if ((FULL_VERIFY || (BUILD_OPENCLAW && BUILD_RADAR))); then
+  if ((FULL_VERIFY)); then
     pnpm build
     pnpm typecheck
     pnpm test
@@ -496,12 +420,7 @@ deploy_stage verify
         pnpm test:amadeus
       fi
     fi
-    if ((BUILD_RADAR)); then
-      pnpm build:product-radar
-      pnpm typecheck:product-radar
-      pnpm test:product-radar
-    fi
-    if ((BUILD_OPENCLAW == 0 && BUILD_RADAR == 0)); then
+    if ((BUILD_OPENCLAW == 0)); then
       bash -n scripts/deploy-openclaw.sh scripts/host-profile.sh scripts/amadeus-version.sh scripts/test-amadeus-version.sh integrations/openclaw/codex-notify.sh scripts/notify-owner.sh scripts/provision-vps-readonly.sh
       sh -n infra/vps/amadeus-vps-readonly-probe.sh
       python3 -m py_compile scripts/openclaw_prepare.py
@@ -576,20 +495,6 @@ else
   validate_vps_account_map_source
   run_vps_account_map_node_preflight
 fi
-deploy_stage radar-build
-if ((BUILD_RADAR)); then
-  docker buildx build --platform linux/arm64 --load --progress=plain ${DOCKER_BUILD_PROXY_ARGS[@]+"${DOCKER_BUILD_PROXY_ARGS[@]}"} \
-    --build-arg "OCI_SOURCE_REVISION=$SOURCE_REVISION" \
-    --build-arg "OCI_PRODUCT_VERSION=$AMADEUS_VERSION" \
-    --build-arg "OCI_BUILD_TIMESTAMP=$BUILD_TIMESTAMP" \
-    --file "$ROOT_DIR/apps/product-radar/Dockerfile" --tag "$RADAR_IMAGE" "$ROOT_DIR"
-  docker image inspect --format '{{json .Config.Labels}}' "$RADAR_IMAGE" | python3 "$ROOT_DIR/scripts/verify-image-provenance.py" \
-    --revision "$SOURCE_REVISION" --version "$AMADEUS_VERSION" --build-time "$BUILD_TIMESTAMP"
-  docker --context orbstack save "$RADAR_IMAGE" | orb -m "$MACHINE" -u root docker load
-elif ((OPENCLAW_ONLY == 0)); then
-  orb -m "$MACHINE" -u root docker image inspect "$RADAR_IMAGE" >/dev/null 2>&1 || fail "Product Radar image not found: $RADAR_IMAGE"
-fi
-
 }
 
 # Automated Lab deploys (candidate + formal) verify the checkpoint before compiling
@@ -612,9 +517,6 @@ else
   CHECKPOINT_DIR="$SKULD_BACKUP_ROOT/deploy/$CHECKPOINT_ID"
 fi
 OPENCLAW_COMPOSE_FILE="$OPENCLAW_APP_DIR/docker-compose.yml"
-RADAR_COMPOSE_FILE="$RADAR_APP_DIR/docker-compose.yml"
-RADAR_ENV_FILE="$RADAR_APP_DIR/.env"
-MEDIA_COMPOSE_FILE="$MEDIA_ADAPTER_APP_DIR/docker-compose.yml"
 
 if ((OPENCLAW_ONLY && AUTO_RELEASE == 0 && CANDIDATE == 0)); then
   STORAGE_PREFLIGHT_LIB_ONLY=1
@@ -635,7 +537,6 @@ VOICE_LIFECYCLE_PATCH_RUNTIME="$ROOT_DIR/scripts/patch-openclaw-whatsapp-voice-l
 LIVE_WA_VERSION_PATCH_RUNTIME="$ROOT_DIR/scripts/patch-openclaw-whatsapp-live-web-version.mjs"
 for source in \
   "$ROOT_DIR/infra/docker/casaos/openclaw/docker-compose.example.yml" \
-  "$ROOT_DIR/infra/docker/casaos/product-radar/docker-compose.example.yml" \
   "$ROOT_DIR/integrations/openclaw/openclaw.json.example" \
   "$ROOT_DIR/plugins/pubg/config/default-team.json" \
   "$VOICE_LIFECYCLE_PATCH_RUNTIME" \
@@ -669,7 +570,6 @@ PY
 fi
 
 OPENCLAW_COMPOSE_B64="$(base64_file "$ROOT_DIR/infra/docker/casaos/openclaw/docker-compose.example.yml")"
-RADAR_COMPOSE_B64="$(base64_file "$ROOT_DIR/infra/docker/casaos/product-radar/docker-compose.example.yml")"
 CONFIG_B64="$(base64_file "$ROOT_DIR/integrations/openclaw/openclaw.json.example")"
 TEAM_B64="$(base64_file "$ROOT_DIR/plugins/pubg/config/default-team.json")"
 AGENTS_B64="$(base64_file "$ROOT_DIR/integrations/openclaw/workspace-seed/AGENTS.seed.md")"
@@ -697,20 +597,7 @@ CHECKPOINT_ARGS=(
   "$OPENCLAW_DATA_DIR/workspace" openclaw-workspace.before \
   "$OPENCLAW_DATA_DIR/config/npm/projects" openclaw-whatsapp-npm-projects.before
 )
-if ((OPENCLAW_ONLY == 0)); then
-  CHECKPOINT_ARGS+=(
-    "$RADAR_COMPOSE_FILE" product-radar-compose.before.yml
-    "$RADAR_ENV_FILE" product-radar.env.before
-    "$MEDIA_COMPOSE_FILE" media-organizer-compose.before.yml
-    "$RADAR_DATA_DIR/product-radar.sqlite" product-radar.sqlite.before
-  )
-else
-  CHECKPOINT_ARGS+=(
-    "$PUBG_TELEMETRY_ARCHIVE_HOST_DIR" pubg-telemetry-archive.before
-  )
-fi
-# Automatic deploys preserve only tiny Compose rollback metadata.
-# They never copy SQLite, sessions, secrets, or complete telemetry archives.
+CHECKPOINT_ARGS+=("$PUBG_TELEMETRY_ARCHIVE_HOST_DIR" pubg-telemetry-archive.before)
 if ((AUTO_RELEASE || CANDIDATE)); then
   CHECKPOINT_ARGS=(
     "$CHECKPOINT_DIR"
@@ -779,9 +666,9 @@ print('CHECKPOINT=' + str(checkpoint))
 PY
 
 if ((AUTO_RELEASE || CANDIDATE)); then
-  # Automatic/candidate checkpoints only keep Compose rollback metadata.
   orb -m "$MACHINE" -u root test -s "$CHECKPOINT_DIR/openclaw-compose.before.yml"
   orb -m "$MACHINE" -u root test -s "$CHECKPOINT_DIR/openclaw-compose.env.before"
+  orb -m "$MACHINE" -u root test -s "$CHECKPOINT_DIR/openclaw-config.before.json"
 elif ((OPENCLAW_ONLY)); then
   orb -m "$MACHINE" -u root test -s "$CHECKPOINT_DIR/openclaw-compose.before.yml"
   orb -m "$MACHINE" -u root test -s "$CHECKPOINT_DIR/openclaw-agent.sqlite.before"
@@ -1130,46 +1017,27 @@ else
   orb -m "$MACHINE" -u root python3 - \
     "$OPENCLAW_COMPOSE_FILE" "$OPENCLAW_APP_DIR/.env" "$IMAGE" "$PUBG_TELEMETRY_ARCHIVE_HOST_DIR" \
     < "$ROOT_DIR/scripts/openclaw_telemetry_mount.py"
+  orb -m "$MACHINE" -u root python3 - "$OPENCLAW_COMPOSE_FILE" <<'PY'
+from pathlib import Path
+import re, sys
+path = Path(sys.argv[1])
+text = path.read_text()
+def direct_services(match):
+    names = [name for name in match[1].split(",") if name.strip() not in {"product-radar", "changedetection"}]
+    if "9router" in names and "searxng" not in names:
+        names.insert(names.index("9router") + 1, "searxng")
+    return "${OPENCLAW_NO_PROXY:-" + ",".join(names) + "}"
+updated = re.sub(r"\$\{OPENCLAW_NO_PROXY:-([^}\n]*)\}", direct_services, text)
+if updated != text:
+    tmp = path.with_name(path.name + ".tmp-no-proxy")
+    tmp.write_text(updated)
+    tmp.chmod(path.stat().st_mode & 0o777)
+    tmp.replace(path)
+    print("OPENCLAW_NO_PROXY=updated")
+PY
   orb -m "$MACHINE" -u root docker compose --project-directory "$OPENCLAW_APP_DIR" \
     -f "$OPENCLAW_COMPOSE_FILE" config >/dev/null \
     || fail 'OpenClaw Compose configuration is invalid after installing the archive mount.'
-fi
-
-if ((OPENCLAW_ONLY == 0)); then
-orb -m "$MACHINE" -u root python3 - \
-  "$RADAR_APP_DIR" "$RADAR_COMPOSE_FILE" "$RADAR_COMPOSE_B64" "$RADAR_IMAGE" "$RADAR_ENV_FILE" <<'PY'
-import base64, os, re, sys
-from pathlib import Path
-app_dir, compose_path, encoded, image, env_path = sys.argv[1:]
-if not re.fullmatch(r'[A-Za-z0-9._/@:-]+', image): raise SystemExit('invalid Product Radar image tag')
-content = base64.b64decode(encoded).decode()
-lines, replaced = [], False
-for line in content.splitlines(keepends=True):
-    if line.lstrip().startswith('image:') and 'PRODUCT_RADAR_IMAGE' in line:
-        indent = line[:len(line)-len(line.lstrip())]
-        lines.append(indent + 'image: ' + image + ('\n' if line.endswith('\n') else ''))
-        replaced = True
-    else: lines.append(line)
-if not replaced: raise SystemExit('Product Radar image line missing')
-Path(app_dir).mkdir(parents=True, exist_ok=True)
-temporary = Path(compose_path + '.codex-tmp')
-temporary.write_text(''.join(lines)); os.chmod(temporary, 0o644); os.replace(temporary, compose_path)
-allowed = {'PRODUCT_RADAR_API_KEY','CHANGEDETECTION_API_KEY','PRODUCT_RADAR_IMAGE_MATCHER_PROVIDER','FASHION_SIGLIP_BASE_URL','FASHION_SIGLIP_TIMEOUT_MS','PRODUCT_RADAR_MAX_BODY_BYTES','PRODUCT_RADAR_PUBLIC_PORT','PRODUCT_RADAR_PORT'}
-env = Path(env_path)
-old = env.read_text().splitlines() if env.is_file() else []
-filtered, found = [], False
-for line in old:
-    stripped = line.strip()
-    if not stripped or stripped.startswith('#'): filtered.append(line); continue
-    key = stripped.split('=', 1)[0].strip()
-    if key == 'PRODUCT_RADAR_IMAGE':
-        filtered.append('PRODUCT_RADAR_IMAGE=' + image); found = True
-    elif key in allowed: filtered.append(line)
-if not found: filtered.append('PRODUCT_RADAR_IMAGE=' + image)
-env.write_text('\n'.join(filtered) + '\n'); os.chmod(env, 0o600)
-print('PRODUCT_RADAR_COMPOSE=installed')
-print('PRODUCT_RADAR_ENV=legacy_notification_keys_removed')
-PY
 fi
 
 if ((OPENCLAW_ONLY)); then
@@ -1187,7 +1055,6 @@ if ((OPENCLAW_ONLY == 0)) && orb -m "$MACHINE" -u root docker inspect "$MEDIA_AD
 elif ((OPENCLAW_ONLY == 0)); then
   printf '%s\n' 'MEDIA_ADAPTER=absent (external service was not restored; media tool acceptance remains pending)' >&2
 fi
-if ((OPENCLAW_ONLY == 0)); then orb -m "$MACHINE" -u root docker compose --project-directory "$RADAR_APP_DIR" -f "$RADAR_COMPOSE_FILE" config >/dev/null; fi
 # Ensure Lab web_search has a working key-free provider. DuckDuckGo's HTML
 # scraper is bot-challenged in production, so Lab runs a private SearXNG
 # container (amadeus_network, no host port) and the vendored @openclaw/searxng-plugin.
@@ -1235,6 +1102,11 @@ for name in ("openai", "browser", "searxng"):
         allow.append(name)
         changed = True
 entries = plugins.setdefault("entries", {})
+amadeus = entries.get("amadeus", {}).get("config", {})
+for key in ("productRadarBaseUrl", "productRadarApiKeyFile"):
+    if key in amadeus:
+        del amadeus[key]
+        changed = True
 searx = entries.setdefault("searxng", {})
 if searx.get("enabled") is not True:
     searx["enabled"] = True
@@ -1303,7 +1175,9 @@ amadeus = json.dumps(json.loads(Path(sys.argv[2]).read_text()), ensure_ascii=Fal
 skills = json.dumps(json.loads(Path(sys.argv[3]).read_text()), ensure_ascii=False)
 for name in ['pubg_resolve_players','pubg_search_matches','pubg_query_stats','pubg_compare_stats','pubg_get_match','pubg_get_review_facts','pubg_query_team_damage','pubg_prefetch_telemetry','pubg_telemetry_sync_report']:
     if name not in pubg: raise SystemExit('PUBG preflight missing ' + name)
-for name in ['amadeus_self','amadeus_product_radar','amadeus_media_organize','amadeus_nas','amadeus_homelab_status','amadeus_kook_group_members','amadeus_market_overview','amadeus_market_quote','amadeus_market_intraday','amadeus_market_session','amadeus_market_movers','amadeus_market_constituents','amadeus_macos_host_status','amadeus_macos_host_processes','amadeus_image_upscale','amadeus_web_image','identity_resolve','identity_get_person','identity_bind_channel','identity_add_alias','identity_link_account','identity_list_candidates','identity_confirm_candidate','amadeus_notify_owner','amadeus_vps_service_info','amadeus_vps_live_status','amadeus_vps_usage','amadeus_vps_system_status','amadeus_vps_services','amadeus_vps_traffic_fuse','amadeus_vps_report']:
+if 'amadeus_product_radar' in amadeus or '"name": "product-radar"' in skills:
+    raise SystemExit('retired Product Radar capability still registered')
+for name in ['amadeus_self','amadeus_media_organize','amadeus_nas','amadeus_homelab_status','amadeus_kook_group_members','amadeus_market_overview','amadeus_market_quote','amadeus_market_intraday','amadeus_market_session','amadeus_market_movers','amadeus_market_constituents','amadeus_macos_host_status','amadeus_macos_host_processes','amadeus_image_upscale','amadeus_web_image','identity_resolve','identity_get_person','identity_bind_channel','identity_add_alias','identity_link_account','identity_list_candidates','identity_confirm_candidate','amadeus_notify_owner','amadeus_vps_service_info','amadeus_vps_live_status','amadeus_vps_usage','amadeus_vps_system_status','amadeus_vps_services','amadeus_vps_traffic_fuse','amadeus_vps_report']:
     if name not in amadeus: raise SystemExit('Amadeus preflight missing ' + name)
 for name in ['pubg','amadeus','voice-reply','market','macos-host','image-upscale','web-image','vps']:
     if '"name": "' + name + '"' not in skills: raise SystemExit('bundled Skill missing ' + name)
@@ -1461,29 +1335,6 @@ print('DM_SESSION_SCOPE=per-account-channel-peer')
 PY
 
 
-# Keep private SearXNG off the Clash HTTP proxy (hostname match; CIDR alone is not enough for undici).
-ensure_openclaw_searxng_no_proxy() {
-  orb -m "$MACHINE" -u root python3 - "$OPENCLAW_COMPOSE_FILE" <<EOF
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-text = path.read_text()
-changed = False
-if "9router,searxng,product-radar" not in text and "9router,product-radar" in text:
-    text = text.replace("9router,product-radar", "9router,searxng,product-radar")
-    changed = True
-if changed:
-    tmp = Path(str(path) + ".tmp")
-    tmp.write_text(text)
-    tmp.chmod(0o644)
-    tmp.replace(path)
-    print("OPENCLAW_NO_PROXY=searxng_added")
-else:
-    print("OPENCLAW_NO_PROXY=searxng_present")
-EOF
-}
-
-ensure_openclaw_searxng_no_proxy
 # Check the journal on the old container. Its first upgrade has no journal,
 # so allow a longer quiet period for model calls that are invisible to us.
 whatsapp_switch_state() {
@@ -1551,14 +1402,7 @@ wait_for_image_generation_tasks() {
 }
 wait_for_image_generation_tasks
 deploy_stage switch
-if ((OPENCLAW_ONLY)); then
-  orb -m "$MACHINE" -u root bash -lc "cd '$OPENCLAW_APP_DIR' && docker compose up -d --no-build --no-deps openclaw >/dev/null"
-else
-  orb -m "$MACHINE" -u root docker compose --project-directory "$RADAR_APP_DIR" -f "$RADAR_COMPOSE_FILE" up -d --no-build product-radar >/dev/null
-  orb -m "$MACHINE" -u root bash -lc "cd '$OPENCLAW_APP_DIR' && docker compose up -d --no-build >/dev/null && docker compose restart openclaw >/dev/null"
-  # The pinned WhatsApp module is volume-installed. A same-image compose up can
-  # leave the Node process running with the old media agent; restart loads it.
-fi
+orb -m "$MACHINE" -u root bash -lc "cd '$OPENCLAW_APP_DIR' && docker compose up -d --no-build --no-deps openclaw >/dev/null"
 
 deploy_stage health
 for attempt in $(seq 1 40); do
@@ -1594,7 +1438,6 @@ started_at="$(orb -m "$MACHINE" -u root docker inspect openclaw --format '{{.Sta
 registration_count="$(orb -m "$MACHINE" -u root docker logs --since "$started_at" openclaw 2>&1 | grep -F -c 'amadeus native capability plugin registered' || true)"
 [[ "$registration_count" =~ ^[0-9]+$ && "$registration_count" -ge 1 ]] || fail 'Amadeus plugin did not register in the live Gateway; restore the protected checkpoint.'
 printf 'AMADEUS_GATEWAY_REGISTRATION=passed\n'
-if ((OPENCLAW_ONLY == 0)); then orb -m "$MACHINE" -u root curl --fail --silent --show-error --max-time 5 http://127.0.0.1:5315/health >/dev/null; fi
 if ((OPENCLAW_ONLY == 0 && MEDIA_ADAPTER_PRESENT)); then
   orb -m "$MACHINE" -u root docker exec openclaw sh -lc 'node -e "fetch(\"http://media-organizer-adapter:8765/healthz\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"' >/dev/null
 elif ((OPENCLAW_ONLY == 0)); then
@@ -1816,9 +1659,7 @@ deploy_stage done
 printf 'CHECKPOINT=%s\n' "$CHECKPOINT_DIR"
 printf 'POST_DEPLOY_EVIDENCE=%s\n' "$POST_DEPLOY_EVIDENCE_DIR"
 printf 'OPENCLAW_IMAGE=%s\n' "$IMAGE"
-printf 'PRODUCT_RADAR_IMAGE=%s\n' "$RADAR_IMAGE"
 printf '%s\n' 'OPENCLAW_HEALTH=passed'
-if ((OPENCLAW_ONLY == 0)); then printf '%s\n' 'PRODUCT_RADAR_HEALTH=passed'; else printf '%s\n' 'PRODUCT_RADAR=untouched'; fi
 if ((MEDIA_ADAPTER_PRESENT)); then printf '%s\n' 'MEDIA_ADAPTER_NETWORK=passed'; fi
 if ((OPENCLAW_ONLY == 0)); then printf '%s\n' 'NAS_SSH_READONLY_SMOKE=passed'; fi
 printf '%s\n' "OWNER_NOTIFICATION=$owner_notification_status"

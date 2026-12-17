@@ -18,14 +18,6 @@ if scripts/deploy-openclaw.sh --dry-run --candidate --build-auto >/dev/null 2>&1
   echo 'retired Lab candidate deployment unexpectedly remained available' >&2
   exit 1
 fi
-if scripts/deploy-openclaw.sh --apply --build-auto >/dev/null 2>&1; then
-  echo 'direct Lab runtime apply unexpectedly remained available' >&2
-  exit 1
-fi
-if scripts/deploy-openclaw.sh --dry-run --lineage-bridge >/dev/null 2>&1; then
-  echo 'lineage bridge unexpectedly allowed without --apply' >&2
-  exit 1
-fi
 grep -Fxq 'DEPLOYMENT_PHASE=release' <<<"$release"
 grep -Fxq 'MODE=dry-run' <<<"$release"
 grep -Fxq 'DEPLOYMENT_PHASE=formal-release' <<<"$scoped"
@@ -36,8 +28,8 @@ python3 - <<'PY'
 from pathlib import Path
 s=Path('scripts/deploy-openclaw.sh').read_text()
 assert 'if ((CANDIDATE)); then assert_candidate_version_unchanged; else assert_release_version_advanced; fi' in s
-assert "Lab candidate apply is OpenClaw-only; full Lab candidate is not used." in s
-assert "Direct Lab runtime apply is retired" in s
+assert "--candidate requires --openclaw-only." in s
+assert "Manual OpenClaw --apply is disabled" in s
 assert "--auto-release is the formal OpenClaw-only Lab release mode." in s
 assert "build_images_and_preflight" in s
 assert "if ((BUILD_ONLY || (AUTO_RELEASE == 0 && CANDIDATE == 0))); then" in s
@@ -82,8 +74,6 @@ assert 'AMADEUS_GATEWAY_REGISTRATION=passed' in s
 assert 'OPENCLAW_IMAGE_AMADEUS_VERSION=%s' in s
 assert 'RUNTIME_AMADEUS_VERSION=%s' in s
 assert 'cat /opt/amadeus/VERSION' in s
-assert 'LINEAGE_BRIDGE=validated' in s
-assert '--lineage-bridge requires fresh OpenClaw and Product Radar builds' in s
 assert 'IMAGE_LINEAGE_MISSING' in s
 assert 'validate_vps_account_map_source' in s
 assert 'if ((OPENCLAW_ONLY == 0)); then' in s

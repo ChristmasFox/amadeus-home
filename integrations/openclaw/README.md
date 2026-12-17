@@ -152,9 +152,6 @@ pnpm test:pubg
 pnpm build:amadeus
 pnpm typecheck:amadeus
 pnpm test:amadeus
-pnpm build:product-radar
-pnpm typecheck:product-radar
-pnpm test:product-radar
 pnpm --filter @agent/pubg-plugin exec openclaw plugins validate --entry ./dist/index.js --json
 ```
 

@@ -110,12 +110,6 @@ try {
   const registryErrors = checkArchitecture(fixture);
   assert.ok(registryErrors.some((error) => error.includes('PUBG tool has no presentation registry entry: pubg_unmapped_tool')));
 
-  const domainPath = join(fixture, 'apps/product-radar/src/core/worldline-leak.ts');
-  mkdirSync(join(fixture, 'apps/product-radar/src/core'), { recursive: true });
-  writeFileSync(domainPath, 'export const leaked = "SERN";\n');
-  const vocabularyErrors = checkArchitecture(fixture);
-  assert.ok(vocabularyErrors.some((error) => error.includes('contains worldline presentation vocabulary')));
-
   const privateRuntimeImport = join(fixture, 'apps/pubg-saas/src/private-runtime-import.ts');
   writeFileSync(privateRuntimeImport, "import runtime from '@agent/amadeus-plugin';\n");
   const publicBoundaryErrors = checkArchitecture(fixture);

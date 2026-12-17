@@ -8,6 +8,4 @@ ingress:
     service: http://9router:20128
   - hostname: claw.example.invalid
     service: http://openclaw:18789
-  - hostname: radar.example.invalid
-    service: http://product-radar:5315
   - service: http_status:404

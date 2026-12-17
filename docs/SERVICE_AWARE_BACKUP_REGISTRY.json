@@ -49,15 +49,6 @@
       "classification": "MIGRATE"
     },
     {
-      "id": "product-radar-sqlite",
-      "service": "product-radar",
-      "source": "/DATA/AppData/product-radar/product-radar.sqlite",
-      "backupMethod": "sqlite-backup-api",
-      "restoreMethod": "replace-after-integrity-check",
-      "integrityCheck": "sqlite-integrity-check-sha256-schema-inventory",
-      "classification": "MIGRATE"
-    },
-    {
       "id": "immich-postgres",
       "service": "immich",
       "source": "immich-postgres container",
@@ -82,15 +73,6 @@
       "backupMethod": "protected-directory-archive-plus-exact-image",
       "restoreMethod": "docker-load-and-isolated-start",
       "integrityCheck": "artifact-sha256-dashboard-and-auth-boundary",
-      "classification": "MIGRATE"
-    },
-    {
-      "id": "changedetection-datastore",
-      "service": "changedetection",
-      "source": "/DATA/AppData/changedetection/datastore",
-      "backupMethod": "protected-directory-archive",
-      "restoreMethod": "restore-before-container-start",
-      "integrityCheck": "directory-presence-and-service-health",
       "classification": "MIGRATE"
     },
     {

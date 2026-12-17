@@ -6,8 +6,6 @@ export const pluginConfigSchema = {
 } as const;
 
 export interface AmadeusConfig {
-  productRadarBaseUrl: string;
-  productRadarApiKeyFile?: string;
   mediaAdapterBaseUrl: string;
   homeLabServiceBaseUrl: string;
   habitatServiceBaseUrl: string;
@@ -136,7 +134,6 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   const optionalFile = (key: string, envName: string): string | undefined => stringValue(value[key] ?? env(envName), '') || undefined;
   const habitatLocalTokenFile = optionalFile('habitatLocalTokenFile', 'AMADEUS_HABITAT_LOCAL_TOKEN_FILE');
   const habitatServiceTokenFile = optionalFile('habitatServiceTokenFile', 'AMADEUS_HABITAT_SERVICE_TOKEN_FILE');
-  const productRadarApiKeyFile = optionalFile('productRadarApiKeyFile', 'PRODUCT_RADAR_API_KEY_FILE');
   const macSshKnownHostsFile = optionalFile('macSshKnownHostsFile', 'MAC_CONTROL_KNOWN_HOSTS_FILE');
   const kookTokenFile = optionalFile('kookTokenFile', 'KOOK_BOT_TOKEN_FILE');
   const identityPresetsFile = optionalFile('identityPresetsFile', 'IDENTITY_PRESETS_FILE');
@@ -167,8 +164,6 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   else if (ownerDeliverySetting === false || ownerDeliverySetting === 'false') ownerNotificationDeliveryEnabled = false;
   else throw new Error('ownerNotificationDeliveryEnabled must be a boolean');
   return {
-    productRadarBaseUrl: file('productRadarBaseUrl', 'PRODUCT_RADAR_BASE_URL', 'http://product-radar:5315').replace(/\/$/u, ''),
-    ...(productRadarApiKeyFile ? { productRadarApiKeyFile } : {}),
     mediaAdapterBaseUrl: file('mediaAdapterBaseUrl', 'MEDIA_ADAPTER_BASE_URL', 'http://media-organizer-adapter:8765').replace(/\/$/u, ''),
     habitatServiceBaseUrl: file('habitatServiceBaseUrl', 'AMADEUS_HABITAT_SERVICE_BASE_URL', 'http://host.docker.internal:18812'),
     ...(habitatServiceTokenFile ? { habitatServiceTokenFile } : {}),

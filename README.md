@@ -41,7 +41,7 @@
 | **OpenClaw** | Agent 会话、工具调用、自然语言理解 | ✅ |
 | **9Router** | 自有模型账号及 API Key 聚合、模型组合、路由与 Fallback | ✅ |
 | Telegram | 备用聊天渠道 | 可选 |
-| **Amadeus Extensions** | HomeLab、NAS、通知、语音、生图、Product Radar 等 | 按需启用，**不包含在最小社区镜像中** |
+| **Amadeus Extensions** | HomeLab、NAS、通知、语音、生图等 | 按需启用，**不包含在最小社区镜像中** |
 
 PUBG 统计由确定性 Domain 完成；AI 负责理解你的问题与组织回复。**PUBG API 不经过 9Router**，后者负责 OpenClaw 的模型调用。
 

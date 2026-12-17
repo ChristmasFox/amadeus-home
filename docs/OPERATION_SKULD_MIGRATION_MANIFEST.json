@@ -33,13 +33,6 @@
       "integrity": "sqlite-integrity-check"
     },
     {
-      "id": "product-radar-sqlite",
-      "path": "/DATA/AppData/product-radar/product-radar.sqlite",
-      "owner": "product-radar",
-      "restoreOrder": 40,
-      "integrity": "sqlite-integrity-check"
-    },
-    {
       "id": "owner-outbox",
       "path": "/DATA/AppData/openclaw/notifications",
       "owner": "owner-notification",
@@ -80,13 +73,6 @@
       "owner": "immich",
       "restoreOrder": 26,
       "integrity": "external-identity-and-file-equivalence;not-tar-archived"
-    },
-    {
-      "id": "changedetection-datastore",
-      "path": "/DATA/AppData/changedetection/datastore",
-      "owner": "changedetection",
-      "restoreOrder": 35,
-      "integrity": "protected-datastore"
     },
     {
       "id": "media-adapter-state",
@@ -176,35 +162,9 @@
       "classification": "ACTIVE"
     },
     {
-      "id": "product-radar",
-      "container": "product-radar",
-      "health": "http://127.0.0.1:5315/health",
-      "classification": "ACTIVE"
-    },
-    {
       "id": "media-adapter",
       "container": "media-organizer-adapter",
       "health": "http://media-organizer-adapter:8765/healthz",
-      "classification": "ACTIVE"
-    },
-    {
-      "id": "changedetection",
-      "container": "changedetection",
-      "health": "http://changedetection:5000/",
-      "classification": "COMPATIBILITY"
-    },
-    {
-      "id": "fashion-siglip",
-      "launchAgent": "com.productradar.fashion-siglip",
-      "source": "apps/fashion-siglip/server.py",
-      "installer": "scripts/install-fashion-siglip-macos.sh",
-      "runtime": "macOS Python venv",
-      "modelId": "Marqo/marqo-fashionSigLIP",
-      "modelCache": "host-profile:FASHION_SIGLIP_MODEL_CACHE_DIR",
-      "healthPort": "host-profile:FASHION_SIGLIP_PORT",
-      "defaultHealthPort": 18400,
-      "connection": "host.docker.internal:<FASHION_SIGLIP_PORT>",
-      "device": "Apple Silicon MPS",
       "classification": "ACTIVE"
     },
     {
@@ -240,18 +200,8 @@
   ],
   "rebuildableState": [
     {
-      "id": "fashion-siglip-model-cache",
-      "path": "host-profile:FASHION_SIGLIP_MODEL_CACHE_DIR",
-      "policy": "redownload",
-      "source": "tracked installer and requirements"
-    },
-    {
       "id": "docker-images",
       "policy": "rebuild-from-immutable-git-tag"
-    },
-    {
-      "id": "changedetection-runtime-cache",
-      "policy": "restore AppData only when sensor migration requires it"
     }
   ],
   "hostProfile": {
@@ -262,7 +212,6 @@
       "AMADEUS_NETWORK_NAME",
       "MAC_CONTROL_HOST",
       "MAC_CONTROL_USER",
-      "FASHION_SIGLIP_PORT",
       "EXTERNAL_STORAGE_ROOT",
       "EXTERNAL_STORAGE_VOLUME_UUID",
       "IMMICH_MEDIA_ROOT",
@@ -283,10 +232,8 @@
     "trackedDocument": "docs/OPERATION_SKULD_SERVICE_INVENTORY.md",
     "required": [
       "openclaw",
-      "product-radar",
       "9router",
       "immich",
-      "changedetection",
       "media-organizer-adapter"
     ],
     "discovery": "scripts/service-inventory.sh --write",
@@ -314,21 +261,6 @@
         "restoreMethod": "restore workspace/config, SQLite snapshots, outbox, then start CasaOS compose",
         "verification": "healthz, SQLite integrity, outbox contract, cron list",
         "cutoverDependency": "required before owner channels reopen"
-      },
-      {
-        "id": "product-radar",
-        "classification": "MIGRATE",
-        "persistentData": [
-          "/DATA/AppData/product-radar/product-radar.sqlite",
-          "/var/lib/casaos/apps/product-radar/.env"
-        ],
-        "secretRefs": [
-          "product-radar-runtime-env"
-        ],
-        "backupMethod": "SQLite consistent snapshot plus encrypted runtime env",
-        "restoreMethod": "restore snapshot/env then start compose",
-        "verification": "health endpoint, SQLite integrity, owner outbox contract",
-        "cutoverDependency": "required for product monitoring"
       },
       {
         "id": "9router",
@@ -364,20 +296,6 @@
         "restoreMethod": "logical pg_restore, attach Avalon media, verify UUID/sentinel/health",
         "verification": "pg_restore --list, Immich health, media equivalence; source retained",
         "cutoverDependency": "required before media UI reopen"
-      },
-      {
-        "id": "changedetection",
-        "classification": "MIGRATE",
-        "persistentData": [
-          "/DATA/AppData/changedetection/datastore"
-        ],
-        "secretRefs": [
-          "changedetection-runtime-env"
-        ],
-        "backupMethod": "protected datastore archive",
-        "restoreMethod": "restore datastore before container start",
-        "verification": "HTTP health and datastore presence",
-        "cutoverDependency": "optional compatibility service"
       },
       {
         "id": "media-organizer-adapter",
@@ -583,18 +501,6 @@
         "restoreMethod": "recreate read-only host metrics service",
         "verification": "HTTP health",
         "cutoverDependency": "not required"
-      },
-      {
-        "id": "fashion-siglip",
-        "classification": "REBUILD",
-        "persistentData": [
-          "host-profile:FASHION_SIGLIP_MODEL_CACHE_DIR"
-        ],
-        "secretRefs": [],
-        "backupMethod": "installer/source tracked; model cache redownload policy",
-        "restoreMethod": "run macOS installer and redownload model",
-        "verification": "LaunchAgent and MPS health",
-        "cutoverDependency": "Product Radar image search prerequisite"
       }
     ],
     "classificationPolicy": {
@@ -766,26 +672,6 @@
       "coverage": "metadata-only; verify live presence before cutover"
     },
     {
-      "id": "product-radar-runtime-env",
-      "service": "product-radar",
-      "sourceType": "runtime-credential-or-protected-state",
-      "required": false,
-      "restoreTarget": "product-radar classified restore target",
-      "contentsInGit": false,
-      "encryptedBundle": true,
-      "coverage": "metadata-only; verify live presence before cutover"
-    },
-    {
-      "id": "changedetection-runtime-env",
-      "service": "changedetection",
-      "sourceType": "runtime-credential-or-protected-state",
-      "required": false,
-      "restoreTarget": "changedetection classified restore target",
-      "contentsInGit": false,
-      "encryptedBundle": true,
-      "coverage": "metadata-only; verify live presence before cutover"
-    },
-    {
       "id": "media-adapter-runtime-env",
       "service": "media-organizer-adapter",
       "sourceType": "runtime-credential-or-protected-state",
@@ -930,7 +816,6 @@
     "secret-presence-and-permissions-without-content",
     "owner-outbox-contract",
     "expected-cron-registry",
-    "fashion-siglip-worker-health",
     "backup-checksum-manifest",
     "temporary-restore-rehearsal",
     "no-active-legacy-runtime",

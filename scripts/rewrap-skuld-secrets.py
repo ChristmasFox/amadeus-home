@@ -24,10 +24,8 @@ CURRENT_LOGICAL_IDS = {
     "openclaw-runtime-env",
     "openclaw-secret-files",
     "openclaw-runtime-credentials",
-    "product-radar-runtime-env",
     "9router-runtime-env-and-provider-state",
     "immich-db-credential-and-compose",
-    "changedetection-state",
     "media-adapter-state",
 }
 

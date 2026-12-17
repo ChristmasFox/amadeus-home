@@ -56,7 +56,7 @@ check_mode() {
   [[ -f "$contract" ]] || { printf 'service inventory document is missing\n' >&2; exit 1; }
   # Full list of expected MIGRATE services from contract
   local required_services=(
-    openclaw product-radar 9router immich changedetection media-organizer-adapter
+    openclaw 9router immich media-organizer-adapter
     frpc xiaoya emby qbittorrent nginxproxymanager filebrowser aria2 jellyfin alist v2raya
   )
   local missing=()
@@ -103,7 +103,7 @@ observe_mode() {
 
   # MIGRATE services from tracked contract (canonical list)
   local contract_migrate=(
-    openclaw product-radar 9router immich changedetection media-organizer-adapter
+    openclaw 9router immich media-organizer-adapter
     frpc xiaoya emby qbittorrent nginxproxymanager filebrowser aria2 jellyfin alist v2raya
   )
 

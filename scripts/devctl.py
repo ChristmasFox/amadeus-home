@@ -50,7 +50,7 @@ SENSITIVE = (
     "apps/pubg-saas/src/infrastructure/postgres/migrations/",
 )
 SOURCE_ROOTS = ("plugins/", "packages/identity/",
-                "apps/product-radar/", "integrations/openclaw/")
+                "integrations/openclaw/")
 LEVELS = ("edit", "task", "phase", "release")
 
 
@@ -139,8 +139,6 @@ def scope_kind(paths: list[str]) -> tuple[bool, bool, str]:
         return lab, gate, "no-runtime-change"
     if any(p.startswith(SENSITIVE) or p in {"VERSION", "RELEASE_NOTES.md"} for p in paths):
         return lab, gate, "requires-separate-review"
-    if all(p.startswith("apps/product-radar/") for p in runtime):
-        return lab, gate, "radar-only-requires-review"
     if not all(p.startswith(SOURCE_ROOTS) or p.startswith(("docs/", ".agent/")) or p in {"AGENTS.md", ".gitignore"} for p in paths):
         return lab, gate, "mixed-or-unknown-scope"
     return lab, gate, "eligible"
@@ -386,7 +384,6 @@ PACKAGE_DIRS = (
     ("plugins/amadeus/", "@agent/amadeus-plugin"),
     ("plugins/pubg/", "@agent/pubg-plugin"),
     ("packages/identity/", "@agent/identity"),
-    ("apps/product-radar/", "@agent/product-radar"),
 )
 
 

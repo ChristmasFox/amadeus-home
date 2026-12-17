@@ -46,8 +46,6 @@ storage_read_sentinel "$EXTERNAL_STORAGE_ROOT" "$EXTERNAL_STORAGE_SENTINEL_ID"
 
 openclaw_state="$("$ORB_BIN" -m "$MACHINE" -u root docker inspect --format '{{.State.Status}}' openclaw 2>/dev/null || printf absent)"
 [[ "$openclaw_state" != running ]] || { printf '%s\n' 'MIGRATION_SAFE_OPENCLAW=BLOCKED an OpenClaw container is already running.'; exit 1; }
-radar_state="$("$ORB_BIN" -m "$MACHINE" -u root docker inspect --format '{{.State.Status}}' product-radar 2>/dev/null || printf absent)"
-[[ "$radar_state" != running ]] || { printf '%s\n' 'MIGRATION_SAFE_OPENCLAW=BLOCKED Product Radar must remain stopped.'; exit 1; }
 ingress="$("$ORB_BIN" -m "$MACHINE" -u root docker ps --format '{{.Names}} {{.Image}}' | awk -f "$ROOT_DIR/scripts/openclaw-ingress-count.awk")"
 [[ "$ingress" == 0 ]] || { printf '%s\n' 'MIGRATION_SAFE_OPENCLAW=BLOCKED a destination ingress container is running.'; exit 1; }
 compose_file="$APP_DIR/docker-compose.yml"

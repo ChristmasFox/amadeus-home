@@ -354,6 +354,26 @@ assert '"WorkingDirectory": str(timer_root)' in install_source
 
 runner = (ROOT / "scripts/lab-auto-release.py").read_text(encoding="utf-8")
 deploy = (ROOT / "scripts/deploy-openclaw.sh").read_text(encoding="utf-8")
+with tempfile.TemporaryDirectory(prefix="lab-retired-service-") as temporary:
+    root = Path(temporary)
+    config = root / "openclaw.json"
+    compose = root / "docker-compose.yml"
+    settings = {"productRadarBaseUrl": "unused", "productRadarApiKeyFile": "unused", "identityDatabasePath": "kept"}
+    config.write_text(json.dumps({"plugins": {"entries": {"amadeus": {"config": settings}}}}))
+    compose.write_text("NO_PROXY: ${OPENCLAW_NO_PROXY:-9router,product-radar,media,changedetection}\n"
+                       "no_proxy: ${OPENCLAW_NO_PROXY:-9router,searxng,product-radar,media,changedetection}\n")
+    for path, anchor in ((config, '"$OPENCLAW_DATA_DIR/config/openclaw.json"'), (compose, '"$OPENCLAW_COMPOSE_FILE"')):
+        marker = f"python3 - {anchor} <<'PY'\n"
+        assert deploy.index("trap rollback_openclaw_candidate EXIT") < deploy.index(marker) < deploy.index("plugins registry --refresh")
+        migration = deploy.split(marker, 1)[1].split("\nPY\n", 1)[0]
+        with patch.object(auto.sys, "argv", ["-", str(path)]), patch.object(auto.os, "chown"):
+            exec(migration, {})
+            first = path.read_bytes()
+            exec(migration, {})
+            assert path.read_bytes() == first
+    assert json.loads(config.read_text())["plugins"]["entries"]["amadeus"]["config"] == {"identityDatabasePath": "kept"}
+    assert compose.read_text().count("${OPENCLAW_NO_PROXY:-9router,searxng,media}") == 2
+
 verify = deploy.split("deploy_stage verify\n", 1)[1].split("build_images_and_preflight()", 1)[0]
 workflow = (ROOT / ".github/workflows/lab-source.yml").read_text()
 shared = {"typecheck:pubg", "test:pubg", "typecheck:amadeus", "test:amadeus", "test:openclaw-image-route-authority"}
@@ -388,7 +408,7 @@ adapter = "test:model-capability-adapter"
 adapter_checks = package_scripts[adapter].split(" && ")
 for candidate, full, verified, reuse in ((1, 0, sha, True), (1, 0, "", False), (1, 0, "b" * 40, False),
                                         (0, 0, sha, False), (1, 1, sha, False)):
-    env = dict(ROOT_DIR=str(ROOT), HOME="/nonexistent", BUILD_OPENCLAW="1", BUILD_RADAR="0", APPLY="1",
+    env = dict(ROOT_DIR=str(ROOT), HOME="/nonexistent", BUILD_OPENCLAW="1", APPLY="1",
                CANDIDATE=str(candidate), FULL_VERIFY=str(full), SOURCE_REVISION=sha, LAB_VERIFIED_CI_SHA=verified)
     stubs = 'set -eu\nbash() { :; }\nnode() { echo "node $*"; }\npnpm() { echo "$1"; }\n'
     result = subprocess.run(["bash", "-c", stubs + verify], env=env, capture_output=True, text=True, check=True)

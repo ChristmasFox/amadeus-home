@@ -12,7 +12,6 @@ import { getVpsUsage, parseVpsServicesProbe, parseVpsSubscriptionProbe, parseVps
 
 function config(directory: string): AmadeusConfig {
   return {
-    productRadarBaseUrl: 'http://product-radar',
     mediaAdapterBaseUrl: 'http://media-adapter',
     habitatServiceBaseUrl: 'http://localhost:18812',
     homeLabServiceBaseUrl: 'http://homelab',

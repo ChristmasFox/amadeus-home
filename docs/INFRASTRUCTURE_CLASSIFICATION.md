@@ -7,10 +7,8 @@ remain outside Git and are checked by `scripts/migration-readiness.sh`.
 | Asset | Classification | Current owner / reason | Exit or follow-up condition |
 | --- | --- | --- | --- |
 | OpenClaw + `plugins/amadeus` / `plugins/pubg` | ACTIVE | The single agent runtime and native business boundary | Keep source, build, and CasaOS compose in sync |
-| Product Radar | ACTIVE | Generic radar core, structured event store, and owner outbox adapter | Keep until watches and replacement capability are retired explicitly |
 | FashionSigLIP native macOS worker | ACTIVE | Semantic image matching worker on Apple MPS with Sharp fallback | Rebuild on a new Mac with the tracked installer; model cache is rebuildable |
 | Media organizer adapter | ACTIVE | External media operation boundary called by `amadeus_media_organize` | Keep while media operations are in scope |
-| changedetection.io | COMPATIBILITY | Product Radar sensor client and persisted sensor watches still depend on it | Remove only after a source/watch migration is completed and verified |
 | 9Router | ACTIVE | Current model gateway used by OpenClaw | Replace only with a reviewed model-route migration |
 | `amadeus-gateway` VPS probe / Caddy / frps assets | ACTIVE | Read-only VPS observability and gateway infrastructure | Preserve dedicated keys and re-check after host migration |
 | NAS / HomeLab / KOOK integrations | ACTIVE | Native read-only or owner-confirmed capabilities | Keep secrets external and preserve read-only boundaries |

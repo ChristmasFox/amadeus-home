@@ -5,11 +5,10 @@
 ## 当前源代码
 
 - `plugins/pubg`：PUBG 的原生 OpenClaw plugin。
-- `plugins/amadeus`：Product Radar、媒体整理、NAS、HomeLab、VPS、KOOK 群成员和 owner 通知工具。
+- `plugins/amadeus`：媒体整理、NAS、HomeLab、VPS、KOOK 群成员和 owner 通知工具。
 - `packages/pubg-domain`：独立 PUBG Domain、SQLite 和一次性数据迁移器。
-- `apps/product-radar`：独立商品监控服务；事件只写 channel-free owner outbox。
 - `integrations/openclaw`：OpenClaw 配置、workspace 和 Codex hook。
-- `infra/docker/casaos/openclaw`、`infra/docker/casaos/product-radar`：CasaOS 部署模板。
+- `infra/docker/casaos/openclaw`：CasaOS 部署模板。
 - `infra/macos`：NAS 只读/休眠命令的宿主机脚本。
 
 旧 LangBot、n8n、旧 Runtime、旧 facade、旧平台 sender、KOOK watchdog 和旧业务 plugin
@@ -19,14 +18,14 @@
 
 - OpenClaw/Kurisu 是唯一 agent runtime 和规划入口。
 - Telegram、WhatsApp 和未来渠道只做入口；主动通知只投递 WhatsApp owner DM。
-- Product Radar、媒体执行结果、Codex 完成/失败和 HomeLab 事件都使用统一的
+- 媒体执行结果、Codex 完成/失败和 HomeLab 事件都使用统一的
   channel-free outbox，由 OpenClaw owner worker 负责幂等投递。
 - 媒体整理继续由独立 `media-organizer-adapter` 执行；plugin 只做 preview/execute
   policy 和结果呈现，不直接移动媒体文件。
 
 ## 仓库外数据
 
-生产切换前，脚本会把 OpenClaw 现状、Product Radar env、PUBG SQLite、workspace、
+生产切换前，脚本会把 OpenClaw 现状、PUBG SQLite、workspace、
 LangBot/n8n app 定义及外部数据库移动到
 `/DATA/AppData/openclaw/backups/<checkpoint>`。备份不入 Git；旧服务路径在切换后不再存在，
 但可从该 checkpoint 恢复读取。

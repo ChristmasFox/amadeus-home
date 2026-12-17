@@ -101,7 +101,7 @@ print_status | tee "$report_dir/status-before.txt"
 # checkpoint-referenced images, and the last N project release tags. Unknown/non-project images are report-only.
 orb -m "$MACHINE" -u root docker ps -a --format '{{.Image}}' | sort -u >"$report_dir/running-images.txt"
 orb -m "$MACHINE" -u root docker images --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.CreatedAt}}' \
-  | grep -E '^(local/openclaw-amadeus|local/product-radar):git-' | sort -t'|' -k3,3r >"$report_dir/project-images.txt" || true
+  | grep -E '^local/openclaw-amadeus:git-' | sort -t'|' -k3,3r >"$report_dir/project-images.txt" || true
 printf '%s\n' 'PROTECTED_IMAGE_SET=running,current,previous,rollback,checkpoint,last-N-project-releases' | tee "$report_dir/protected-set.txt"
 
 maintenance_status=passed
@@ -110,7 +110,7 @@ if ((APPLY)); then
   while IFS='|' read -r repository tag image_id created; do
     [[ -n "$repository" && "$tag" == '<none>' ]] || continue
     case "$repository" in
-      local/openclaw-amadeus|local/product-radar) ;;
+      local/openclaw-amadeus) ;;
       *) printf 'REPORT_ONLY|unknown-dangling|%s|%s\n' "$repository" "$image_id" >>"$report_dir/image-actions.txt"; continue ;;
     esac
     printf 'REMOVE_CANDIDATE|%s|%s\n' "$repository:$tag" "$image_id" >>"$report_dir/image-actions.txt"

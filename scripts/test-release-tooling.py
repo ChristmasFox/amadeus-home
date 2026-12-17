@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix="release-snapshot-git-") as temporary:
     unavailable = snapshot.parse_image_inspect_output(
         missing_labels,
         fixture_image_id,
-        "local/product-radar:git-ffffffffffff-20261015070000",
+        "local/openclaw-amadeus:git-ffffffffffff-20261015070000",
         Path(temporary),
     )
     assert unavailable["gitSha"] is None and unavailable["version"] is None
@@ -475,7 +475,7 @@ with tempfile.TemporaryDirectory(prefix="release-cli-dry-run-") as temporary:
     orb_stub.write_text(
         "#!/usr/bin/env bash\nset -eu\nlast=''\nfor arg in \"$@\"; do last=\"$arg\"; done\nprintf '%s\\n' \"$*\" >> \"$ORB_LOG\"\n"
         f"case \"$last\" in openclaw) echo 'local/openclaw-amadeus:git-{commit}-20261015080000' ;;\n"
-        f"product-radar) echo 'local/product-radar:git-{commit}-20261015080000' ;;\n*) exit 2 ;;\nesac\n",
+        "*) exit 2 ;;\nesac\n",
         encoding="utf-8",
     )
     orb_stub.chmod(0o755)
@@ -486,9 +486,7 @@ with tempfile.TemporaryDirectory(prefix="release-cli-dry-run-") as temporary:
     full_commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
     changed_paths = impact.git_names(ROOT, full_commit, "HEAD")
     expected_openclaw = "build" if impact.classify(ROOT, "openclaw", changed_paths)[0] != "REUSE" else "reuse"
-    expected_radar = "build" if impact.classify(ROOT, "radar", changed_paths)[0] != "REUSE" else "reuse"
     assert f"AUTO_SCOPE_OPENCLAW={expected_openclaw}" in plan.stdout
-    assert f"AUTO_SCOPE_PRODUCT_RADAR={expected_radar}" in plan.stdout
     orb_calls = log.read_text(encoding="utf-8")
     assert "docker inspect" in orb_calls and "docker compose" not in orb_calls and "docker run" not in orb_calls
 

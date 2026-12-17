@@ -49,12 +49,16 @@ test_fixture_mode() {
   [[ -f "$manifest" ]] || fail "fixture mode: manifest file missing at $manifest"
   python3 -m json.tool "$manifest" > /dev/null || fail 'fixture mode: manifest is not valid JSON'
 
-  # Verify results.txt has entries for all 16 MIGRATE services
   results_file="$out_dir/results.txt"
   [[ -f "$results_file" ]] || fail 'fixture mode: results.txt missing'
-  local count
-  count="$(grep -c 'service=' "$results_file" || true)"
-  (( count >= 16 )) || fail "fixture mode: expected >=16 service results, got $count"
+  python3 - "$ROOT_DIR/docs/OPERATION_SKULD_MIGRATION_MANIFEST.json" "$results_file" <<'PY'
+import json, sys
+from pathlib import Path
+services = json.loads(Path(sys.argv[1]).read_text())['serviceInventory']['services']
+expected = sorted(item['id'] for item in services if item['classification'] == 'MIGRATE')
+actual = sorted(line.split()[0].split('=', 1)[1] for line in Path(sys.argv[2]).read_text().splitlines() if line.startswith('service='))
+assert actual == expected, (actual, expected)
+PY
 
   # Check all services have verify=passed
   while IFS= read -r line; do

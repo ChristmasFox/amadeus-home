@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_AGENT_INSTRUCTION_BYTES = 2048;
-const CAPABILITIES = ['identity', 'product-radar', 'media', 'nas', 'homelab', 'kook', 'market', 'macos-host', 'notification', 'vps'];
-const SKILLS = ['amadeus', 'identity', 'product-radar', 'media-organizer', 'nas', 'homelab', 'kook', 'market', 'macos-host', 'owner-notification', 'vps'];
+const CAPABILITIES = ['identity', 'media', 'nas', 'homelab', 'kook', 'market', 'macos-host', 'notification', 'vps'];
+const SKILLS = ['amadeus', 'identity', 'media-organizer', 'nas', 'homelab', 'kook', 'market', 'macos-host', 'owner-notification', 'vps'];
 
 function text(root, relative) {
   const path = join(root, relative);
@@ -193,7 +193,7 @@ export function checkArchitecture(root = REPO_ROOT) {
     const content = text(root, relative);
     for (const token of workspaceForbidden) if (content.includes(token)) errors.push(`${relative} contains capability-specific token: ${token}`);
   }
-  const personaForbidden = ['PUBG', 'HomeLab', 'NAS', 'Product Radar', 'media-organize', 'WhatsApp', 'Telegram', 'KOOK', 'Codex', 'amadeus_', 'resultSetId', 'recentN', 'businessDayStart', 'Asia/Shanghai'];
+  const personaForbidden = ['PUBG', 'HomeLab', 'NAS', 'media-organize', 'WhatsApp', 'Telegram', 'KOOK', 'Codex', 'amadeus_', 'resultSetId', 'recentN', 'businessDayStart', 'Asia/Shanghai'];
   const soul = text(root, 'integrations/openclaw/workspace-seed/SOUL.seed.md');
   for (const token of personaForbidden) if (soul.includes(token)) errors.push(`integrations/openclaw/workspace-seed/SOUL.seed.md contains capability-specific token: ${token}`);
 
@@ -293,7 +293,7 @@ export function checkArchitecture(root = REPO_ROOT) {
   for (const token of ['decodeAgentReply']) if (!plannerSource.includes(token)) errors.push(`DeliveryEnvelope v2 planner missing ${token}`);
   const deliverySource = text(root, 'plugins/amadeus/src/delivery-settlement.ts');
   for (const token of ['settleDelivery', 'deliveryId', 'final_status']) if (!deliverySource.includes(token)) errors.push(`DeliveryEnvelope v2 delivery missing ${token}`);
-  for (const name of ['registerIdentity', 'registerProductRadar', 'registerMedia', 'registerNas', 'registerHomeLab', 'registerKook', 'registerMarket', 'registerMacosHost', 'registerNotification', 'registerVps']) {
+  for (const name of ['registerIdentity', 'registerMedia', 'registerNas', 'registerHomeLab', 'registerKook', 'registerMarket', 'registerMacosHost', 'registerNotification', 'registerVps']) {
     if (!amadeusSource.includes(name)) errors.push(`amadeus bootstrap does not register ${name}`);
   }
   if (/Type\.(?:Object|Union|Array|Literal)\s*\(/u.test(amadeusSource) || /\bregisterTool\s*\(/u.test(amadeusSource)) errors.push('amadeus bootstrap owns schema or tool registration');
@@ -322,24 +322,12 @@ export function checkArchitecture(root = REPO_ROOT) {
   );
 
   const worldlineSource = readFileSync(resolveKit(root, 'presentation', 'dist/src/worldline/contracts.js'), 'utf8');
-  for (const producer of ['product-radar', 'market', 'pubg-sync', 'release', 'codex', 'vps', 'vps-traffic-fuse', 'homelab', 'nas', 'media', 'storage']) {
+  for (const producer of ['market', 'pubg-sync', 'release', 'codex', 'vps', 'vps-traffic-fuse', 'homelab', 'nas', 'media', 'storage']) {
     if (!worldlineSource.includes(`'${producer}'`)) errors.push(`worldline producer registry lacks coverage: ${producer}`);
   }
 
-  const forbiddenWorldlineVocabulary = ['SERN', 'Reading Steiner', 'Operation Skuld', '世界线收束', '世界线偏移'];
-  for (const relativeDirectory of ['apps/product-radar/src/core']) {
-    for (const path of files(join(root, relativeDirectory))) {
-      const content = readFileSync(path, 'utf8');
-      for (const token of forbiddenWorldlineVocabulary) if (content.includes(token)) errors.push(`${relativeDirectory} contains worldline presentation vocabulary: ${token}`);
-    }
-  }
-  for (const path of files(join(root, 'apps/product-radar/src/core'))) {
-    const content = readFileSync(path, 'utf8');
-    if (/owner-whatsapp|whatsapp.{0,40}recipient|telegram.{0,40}recipient/iu.test(content)) errors.push(`Product Radar core contains transport-specific owner destination: ${path.slice(root.length + 1)}`);
-  }
-
   const migrationOnly = (relative) => relative.includes('/migration/') || relative.endsWith('/migration-cli.ts') || relative.endsWith('/migrate-pubg-data.ts');
-  for (const relativeDirectory of ['scripts', 'infra', 'integrations', 'apps/product-radar', 'plugins', 'packages']) {
+  for (const relativeDirectory of ['scripts', 'infra', 'integrations', 'plugins', 'packages']) {
     for (const path of sourceFiles(join(root, relativeDirectory))) {
       const relative = path.slice(root.length + 1);
       if (relative === 'scripts/check-architecture.mjs' || relative === 'scripts/test-check-architecture.mjs' || relative === 'scripts/migration-readiness.sh') continue;

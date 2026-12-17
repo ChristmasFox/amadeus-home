@@ -33,7 +33,6 @@ check_required_sources() {
   for path in \
     "$ROOT_DIR/infra/host-profile.env.example" \
     "$ROOT_DIR/infra/docker/casaos/openclaw/docker-compose.example.yml" \
-    "$ROOT_DIR/infra/docker/casaos/product-radar/docker-compose.example.yml" \
     "$ROOT_DIR/scripts/deploy-openclaw.sh" \
     "$ROOT_DIR/docs/INFRASTRUCTURE_CLASSIFICATION.md" \
     "$ROOT_DIR/docs/PROACTIVE_NOTIFICATION_PRODUCERS.md" \
@@ -88,7 +87,7 @@ check_required_sources() {
 }
 check_active_sources() {
   ! rg -n -i 'langbot|n8n-sandbox|legacy n8n runtime' \
-    "$ROOT_DIR/scripts" "$ROOT_DIR/infra" "$ROOT_DIR/integrations" "$ROOT_DIR/apps/product-radar" "$ROOT_DIR/plugins" "$ROOT_DIR/packages" \
+    "$ROOT_DIR/scripts" "$ROOT_DIR/infra" "$ROOT_DIR/integrations" "$ROOT_DIR/plugins" "$ROOT_DIR/packages" \
     --glob '*.sh' --glob '*.py' --glob '*.mjs' --glob '*.ts' \
     --glob '*.json' --glob '*.yml' --glob '*.yaml' \
     --glob '!**/migration/**' \
@@ -114,14 +113,13 @@ check_remote_machine() {
 check_remote_containers() {
   local names
   names="$(orb -m "$MACHINE" -u root docker ps --format '{{.Names}}' 2>/dev/null)"
-  for name in openclaw product-radar media-organizer-adapter changedetection 9router immich-server immich-machine-learning immich-postgres immich-redis; do
+  for name in openclaw media-organizer-adapter 9router immich-server immich-machine-learning immich-postgres immich-redis; do
     printf '%s\n' "$names" | grep -Fx "$name" >/dev/null || return 1
   done
   ! printf '%s\n' "$names" | grep -E '^(langbot|langbot_plugin_runtime|n8n|n8n-sandbox)' >/dev/null
 }
 check_health() {
   orb -m "$MACHINE" -u root curl --fail --silent --show-error --max-time 8 http://127.0.0.1:18789/healthz >/dev/null
-  orb -m "$MACHINE" -u root curl --fail --silent --show-error --max-time 8 http://127.0.0.1:5315/health >/dev/null
   orb -m "$MACHINE" -u root docker exec "$MEDIA_ADAPTER_CONTAINER" python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8765/healthz", timeout=8).read()' >/dev/null
   orb -m "$MACHINE" -u root curl --fail --silent --show-error --max-time 8 http://127.0.0.1:2283/api/server/ping >/dev/null
   orb -m "$MACHINE" -u root curl --silent --show-error --max-time 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:20128/v1/models | grep -Fx '401' >/dev/null
@@ -136,13 +134,11 @@ check_remote_files() {
     "$OPENCLAW_DATA_DIR/data/pubg.sqlite" \
     "$OPENCLAW_DATA_DIR/data/identity.sqlite" \
     "$OPENCLAW_DATA_DIR/data/vps-usage-state.json" \
-    "$RADAR_DATA_DIR/product-radar.sqlite" \
     "$OPENCLAW_DATA_DIR/notifications" \
     "$OPENCLAW_DATA_DIR/secrets" \
     "$OPENCLAW_DATA_DIR/backups" \
     "/DATA/AppData/9router/data" \
-    "/DATA/AppData/immich/pgdata" \
-    "/DATA/AppData/changedetection/datastore"; do
+    "/DATA/AppData/immich/pgdata"; do
     orb -m "$MACHINE" -u root test -e "$path" || return 1
   done
 }
@@ -167,8 +163,7 @@ PY
 check_sqlite_integrity() {
   orb -m "$MACHINE" -u root python3 - \
     "$OPENCLAW_DATA_DIR/data/pubg.sqlite" \
-    "$OPENCLAW_DATA_DIR/data/identity.sqlite" \
-    "$RADAR_DATA_DIR/product-radar.sqlite" <<'PY'
+    "$OPENCLAW_DATA_DIR/data/identity.sqlite" <<'PY'
 import sqlite3, sys
 for raw in sys.argv[1:]:
     uri = 'file:' + raw + '?mode=ro'
@@ -197,17 +192,6 @@ jobs={item.get("name") for item in json.load(sys.stdin).get("jobs",[])}
 expected={"amadeus-vps-morning","amadeus-vps-evening","amadeus-mac-host-morning","amadeus-mac-host-evening","amadeus-pubg-telemetry-hourly","amadeus-pubg-sync-daily","amadeus-market-open","amadeus-market-close"}
 raise SystemExit(0 if expected <= jobs else 1)
 '
-}
-check_fashion_siglip() {
-  curl --fail --silent --show-error --max-time 8 "http://127.0.0.1:${FASHION_SIGLIP_PORT}/health" | python3 -c 'import json,sys; value=json.load(sys.stdin); raise SystemExit(0 if value.get("status") == "ok" and value.get("device") == "mps" else 1)' >/dev/null
-  if command -v launchctl >/dev/null 2>&1; then launchctl print "gui/$(id -u)/$FASHION_SIGLIP_LABEL" >/dev/null; fi
-}
-check_fashion_cache_inventory() {
-  if [[ -d "$FASHION_SIGLIP_MODEL_CACHE_DIR" ]]; then
-    pass "FashionSigLIP model cache present"
-  else
-    warn "FashionSigLIP model cache will be re-downloaded"
-  fi
 }
 check_backup_manifest() {
   local newest
@@ -277,7 +261,6 @@ check_restore_rehearsal() {
   orb -m "$MACHINE" -u root python3 - \
     "$OPENCLAW_DATA_DIR/data/pubg.sqlite" \
     "$OPENCLAW_DATA_DIR/data/identity.sqlite" \
-    "$RADAR_DATA_DIR/product-radar.sqlite" \
     "$OPENCLAW_DATA_DIR/data/vps-usage-state.json" <<'PY'
 import json, shutil, sqlite3, sys, tempfile
 from pathlib import Path
@@ -443,15 +426,13 @@ run_readiness() {
   check 'active source has no retired runtime or old host path' check_active_sources
   check 'OrbStack machine is running' check_remote_machine
   check 'active containers present and legacy containers absent' check_remote_containers
-  check 'OpenClaw, Product Radar, and media health' check_health
+  check 'OpenClaw and media health' check_health
   check 'Amadeus and 9Router networks exist' check_network
   check 'critical runtime data paths exist' check_remote_files
   check 'secret presence and permissions without reading values' check_secrets_metadata
   check 'SQLite integrity is valid' check_sqlite_integrity
   check 'owner outbox contract is valid' check_outbox
   check 'expected native cron jobs exist' check_crons
-  check 'FashionSigLIP worker and launch agent are healthy' check_fashion_siglip
-  check_fashion_cache_inventory
   check 'external checkpoint has backup manifest' check_backup_manifest
   check 'temporary restore rehearsal is clean' check_restore_rehearsal
   check 'external storage identity and Immich source/destination preflight' check_storage_identity

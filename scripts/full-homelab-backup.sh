@@ -64,10 +64,8 @@ if [[ "$MODE" == plan ]]; then
 
 MIGRATE services and their backup methods:
   openclaw          → SQLite backup-API snapshots + workspace metadata + encrypted bundle ref
-  product-radar     → SQLite backup-API snapshot + encrypted bundle ref
   9router           → exact docker save image artifact + protected data archive + encrypted bundle ref
   immich            → pg_dump -Fc logical dump + external-reference (Avalon media, no archive) + encrypted bundle ref
-  changedetection   → datastore directory archive + encrypted bundle ref
   media-organizer-adapter → state directory archive + encrypted bundle ref
   frpc              → sanitized config archive + encrypted bundle ref (credential)
   xiaoya            → AppData directory archive + encrypted bundle ref (credential)
@@ -278,43 +276,7 @@ for f in "$OUTPUT_DIR"/openclaw/*.manifest.json; do
 done
 record_result 'openclaw' "$OUTPUT_DIR/openclaw" 'sqlite-backup-api+workspace-metadata' 'passed' 'encrypted-bundle'
 
-# ── 2. Product Radar ─────────────────────────────────────────────────────────
-mkdir -p "$OUTPUT_DIR/product-radar"
-if ((TEST_MODE)); then
-  printf '{"id":"product-radar-sqlite","backupMethod":"sqlite-backup-api","integrity":"ok","sha256":"fixture","sizeBytes":0,"tables":[],"rowCounts":{}}\n' \
-    > "$OUTPUT_DIR/product-radar/product-radar-sqlite.manifest.json"
-else
-  orb -m "$MACHINE" -u root bash -s -- '/DATA/AppData/product-radar/product-radar.sqlite' 'product-radar-sqlite' << 'REMOTE' \
-    | tar -xzf - -C "$OUTPUT_DIR/product-radar"
-set -Eeuo pipefail
-source_path="$1"; id="$2"
-tmp="$(mktemp -d /tmp/skuld-sqlite.XXXXXX)"
-trap 'rm -rf "$tmp"' EXIT
-python3 - "$source_path" "$tmp/$id.sqlite" "$id" << 'PY'
-import hashlib, json, os, sqlite3, sys
-from pathlib import Path
-source, destination, identifier = sys.argv[1:]
-with sqlite3.connect('file:' + source + '?mode=ro', uri=True) as src, sqlite3.connect(destination) as dst:
-    src.backup(dst)
-    if dst.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': raise SystemExit('sqlite integrity failed')
-    tables = [{'name': n, 'type': t} for n, t in dst.execute("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name")]
-    row_counts = {i['name']: dst.execute(f"SELECT COUNT(*) FROM \"{i['name'].replace('\"','\"\"')}\"").fetchone()[0] for i in tables if i['type']=='table'}
-digest = hashlib.sha256(Path(destination).read_bytes()).hexdigest()
-manifest = {'id': identifier, 'backupMethod': 'sqlite-backup-api', 'integrity': 'ok', 'sha256': digest,
-            'sizeBytes': Path(destination).stat().st_size, 'tables': tables, 'rowCounts': row_counts}
-os.chmod(destination, 0o600)
-Path(destination + '.manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-os.chmod(destination + '.manifest.json', 0o600)
-PY
-tar -C "$tmp" -czf - .
-REMOTE
-fi
-for f in "$OUTPUT_DIR"/product-radar/*.manifest.json; do
-  [[ -f "$f" ]] && { hash=$(sha256_file "$f"); printf '%s  %s\n' "$hash" "$f" >> "$checksums_file"; }
-done
-record_result 'product-radar' "$OUTPUT_DIR/product-radar" 'sqlite-backup-api' 'passed' 'encrypted-bundle'
-
-# ── 3. 9Router ───────────────────────────────────────────────────────────────
+# ── 2. 9Router ───────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/9router"
 if ((TEST_MODE)); then
   # Fixture: create a stub archive
@@ -356,7 +318,7 @@ else
 fi
 record_result '9router' "$OUTPUT_DIR/9router" 'docker-save+protected-data-archive' 'passed' 'encrypted-bundle'
 
-# ── 4. Immich ────────────────────────────────────────────────────────────────
+# ── 3. Immich ────────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/immich"
 if ((TEST_MODE)); then
   printf 'fixture-pg-dump\n' > "$OUTPUT_DIR/immich/postgres-fixture.dump"
@@ -380,15 +342,7 @@ record_external_ref 'immich-media' "${IMMICH_MEDIA_ROOT:-/Volumes/Avalon/immich/
   'Immich media on Avalon external disk — not archived; physically moved with disk'
 record_result 'immich' "$OUTPUT_DIR/immich" 'pg_dump-Fc+external-media-reference' 'passed' 'encrypted-bundle'
 
-# ── 5. changedetection ───────────────────────────────────────────────────────
-mkdir -p "$OUTPUT_DIR/changedetection"
-cd_archive="$OUTPUT_DIR/changedetection/changedetection-datastore.tar.gz"
-archive_guest_dir 'changedetection' '/DATA/AppData/changedetection/datastore' "$cd_archive"
-hash=$(sha256_file "$cd_archive")
-printf '%s  %s\n' "$hash" "$cd_archive" >> "$checksums_file"
-record_result 'changedetection' "$cd_archive" 'datastore-directory-archive' 'passed' 'encrypted-bundle'
-
-# ── 6. media-organizer-adapter ───────────────────────────────────────────────
+# ── 4. media-organizer-adapter ───────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/media-organizer-adapter"
 moa_archive="$OUTPUT_DIR/media-organizer-adapter/media-organizer-adapter-state.tar.gz"
 archive_guest_dir 'media-organizer-adapter' '/DATA/AppData/media-organizer-adapter' "$moa_archive"
@@ -396,7 +350,7 @@ hash=$(sha256_file "$moa_archive")
 printf '%s  %s\n' "$hash" "$moa_archive" >> "$checksums_file"
 record_result 'media-organizer-adapter' "$moa_archive" 'state-directory-archive' 'passed' 'encrypted-bundle'
 
-# ── 7. frpc ──────────────────────────────────────────────────────────────────
+# ── 5. frpc ──────────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/frpc"
 frpc_archive="$OUTPUT_DIR/frpc/frpc-config.tar.gz"
 archive_guest_dir 'frpc' '/DATA/AppData/frpc' "$frpc_archive"
@@ -404,7 +358,7 @@ hash=$(sha256_file "$frpc_archive")
 printf '%s  %s\n' "$hash" "$frpc_archive" >> "$checksums_file"
 record_result 'frpc' "$frpc_archive" 'config-directory-archive' 'passed' 'encrypted-bundle'
 
-# ── 8. xiaoya ────────────────────────────────────────────────────────────────
+# ── 6. xiaoya ────────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/xiaoya"
 xiaoya_archive="$OUTPUT_DIR/xiaoya/xiaoya-appdata.tar.gz"
 if ((TEST_MODE)); then
@@ -462,7 +416,7 @@ printf '{"container":"xiaoya","image":"%s","bindSource":"/home/blacksidev/xiaoya
 chmod 600 "$OUTPUT_DIR/xiaoya/restore-map.json"
 record_result 'xiaoya' "$OUTPUT_DIR/xiaoya" 'bind-directory+container-volume-archive' 'passed' 'encrypted-bundle'
 
-# ── 9. emby ──────────────────────────────────────────────────────────────────
+# ── 7. emby ──────────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/emby"
 emby_archive="$OUTPUT_DIR/emby/emby-config.tar.gz"
 archive_guest_dir 'emby' '/DATA/AppData/emby/config' "$emby_archive"
@@ -472,7 +426,7 @@ record_external_ref 'emby-media' '/Volumes/Avalon' \
   'Emby media on Avalon external disk — physically moved with disk; not archived'
 record_result 'emby' "$emby_archive" 'config-archive+external-media-reference' 'passed' 'encrypted-bundle'
 
-# ── 10. qbittorrent ──────────────────────────────────────────────────────────
+# ── 8. qbittorrent ──────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/qbittorrent"
 qbt_archive="$OUTPUT_DIR/qbittorrent/qbittorrent-config.tar.gz"
 archive_guest_dir 'qbittorrent' '/DATA/AppData/qbittorrent/config' "$qbt_archive"
@@ -482,7 +436,7 @@ record_external_ref 'qbittorrent-downloads' '/Volumes/Avalon' \
   'qbittorrent downloads on Avalon external disk — physically moved; not archived'
 record_result 'qbittorrent' "$qbt_archive" 'config-archive+external-downloads-reference' 'passed' 'encrypted-bundle'
 
-# ── 11. nginxproxymanager ────────────────────────────────────────────────────
+# ── 9. nginxproxymanager ────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/nginxproxymanager"
 npm_archive="$OUTPUT_DIR/nginxproxymanager/nginxproxymanager-data.tar.gz"
 archive_guest_dir 'nginxproxymanager' '/DATA/AppData/nginxproxymanager/data' "$npm_archive"
@@ -490,7 +444,7 @@ hash=$(sha256_file "$npm_archive")
 printf '%s  %s\n' "$hash" "$npm_archive" >> "$checksums_file"
 record_result 'nginxproxymanager' "$npm_archive" 'db-certificate-state-archive' 'passed' 'encrypted-bundle'
 
-# ── 12. filebrowser ──────────────────────────────────────────────────────────
+# ── 10. filebrowser ──────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/filebrowser"
 fb_archive="$OUTPUT_DIR/filebrowser/filebrowser-appdata.tar.gz"
 archive_guest_dir 'filebrowser' '/DATA/AppData/filebrowser' "$fb_archive"
@@ -538,7 +492,7 @@ PY
 chmod 600 "$OUTPUT_DIR/filebrowser/named-volumes.json"
 record_result 'filebrowser' "$fb_archive" 'appdata-archive+named-volume-export' 'passed' 'encrypted-bundle'
 
-# ── 13. aria2 ────────────────────────────────────────────────────────────────
+# ── 11. aria2 ────────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/aria2"
 aria2_archive="$OUTPUT_DIR/aria2/aria2-config.tar.gz"
 archive_guest_dir 'aria2' '/DATA/AppData/aria2/config' "$aria2_archive"
@@ -548,7 +502,7 @@ record_external_ref 'aria2-downloads' '/Volumes/Avalon' \
   'aria2 downloads on Avalon external disk — physically moved; not archived'
 record_result 'aria2' "$aria2_archive" 'config-archive+external-downloads-reference' 'passed' 'encrypted-bundle'
 
-# ── 14. jellyfin ─────────────────────────────────────────────────────────────
+# ── 12. jellyfin ─────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/jellyfin"
 jf_archive="$OUTPUT_DIR/jellyfin/jellyfin-config.tar.gz"
 archive_guest_dir 'jellyfin' '/DATA/AppData/jellyfin' "$jf_archive"
@@ -558,7 +512,7 @@ record_external_ref 'jellyfin-media' '/Volumes/Avalon' \
   'Jellyfin media on Avalon external disk — physically moved; not archived'
 record_result 'jellyfin' "$jf_archive" 'config-archive+external-media-reference' 'passed' 'encrypted-bundle'
 
-# ── 15. alist ────────────────────────────────────────────────────────────────
+# ── 13. alist ────────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/alist"
 alist_archive="$OUTPUT_DIR/alist/alist-data.tar.gz"
 archive_guest_dir 'alist' '/DATA/AppData/alist/data' "$alist_archive"
@@ -568,7 +522,7 @@ record_external_ref 'alist-avalon' '/Volumes/Avalon' \
   'alist Avalon mount — external disk physically moved; not archived'
 record_result 'alist' "$alist_archive" 'data-archive+external-storage-reference' 'passed' 'encrypted-bundle'
 
-# ── 16. v2raya ───────────────────────────────────────────────────────────────
+# ── 14. v2raya ───────────────────────────────────────────────────────────────
 mkdir -p "$OUTPUT_DIR/v2raya"
 v2raya_archive="$OUTPUT_DIR/v2raya/v2raya-state.tar.gz"
 archive_guest_dir 'v2raya' '/DATA/AppData/v2raya' "$v2raya_archive"

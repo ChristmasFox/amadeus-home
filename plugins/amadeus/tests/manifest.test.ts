@@ -39,6 +39,8 @@ test('Amadeus manifest exposes the native Identity contract', async () => {
   assert.equal(tools.has('amadeus_web_image'), true, 'missing web image manifest tool');
   assert.equal(manifest.skills?.includes('skills/web-image'), true);
   assert.equal(tools.has('amadeus_briefing'), false, 'retired technology briefing tool is still exposed');
+  assert.equal(tools.has('amadeus_product_radar'), false);
+  assert.equal(manifest.skills?.includes('skills/product-radar'), false);
   assert.equal(manifest.skills?.includes('skills/identity'), true);
   assert.equal(manifest.skills?.includes('skills/market'), true);
   assert.equal(manifest.skills?.includes('skills/vps'), true);
@@ -49,7 +51,7 @@ test('Amadeus manifest exposes the native Identity contract', async () => {
   assert.equal(configKeys.includes('imageAssetServiceBaseUrl'), true);
   assert.equal(configKeys.includes('imageAssetServiceTokenFile'), true);
   assert.equal(configKeys.includes('imageAssetContainerRoot'), true);
-  assert.equal(configKeys.some((key) => /glances|61208|homeLabHost|homeLabBaseUrl/iu.test(key)), false);
+  assert.equal(configKeys.some((key) => /glances|61208|homeLabHost|homeLabBaseUrl|productRadar/iu.test(key)), false);
 });
 
 test('Amadeus registers typed inbound identity context hooks', () => {
@@ -84,6 +86,7 @@ test('Amadeus registers typed inbound identity context hooks', () => {
   } as unknown as OpenClawPluginApi;
 
   entry.register(api);
+  assert.equal(registered.includes('amadeus_product_radar'), false);
   // No trading, balance or portfolio tool exists; the Luckin coffee tools (confirmed, self-paid pickup orders) are the one named exception.
   assert.equal(registered.some((name) => !name.startsWith('luckin_') && /trade|order|balance|position|portfolio/iu.test(name)), false);
   assert.equal(registered.includes('luckin_confirm_order'), true);
@@ -163,7 +166,7 @@ test('host telemetry blocks guest shell and raw HTTP substitutes', () => {
   assert.equal(isMacHostShellProbe('df -h /; diskutil info /'), true);
   assert.equal(isMacHostShellProbe('git status --short'), false);
   assert.equal(isMacHostAgentHttpProbe('http://host.docker.internal:18791/v1/status'), true);
-  assert.equal(isMacHostAgentHttpProbe('http://product-radar:5315/health'), false);
+  assert.equal(isMacHostAgentHttpProbe('http://openclaw:18789/healthz'), false);
 });
 
 test('subscription overview fails closed when the private account map is absent', async () => {

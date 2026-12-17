@@ -23,8 +23,6 @@ def evaluate(source_containers: int, source_processes: int, destination: dict) -
         blockers.append("M204 candidate migration-safe isolation is not verified")
     if destination.get("destinationIngressCount") != 0:
         blockers.append("M204 public ingress container is active or unverified")
-    if destination.get("destinationProductRadarCount") != 0:
-        blockers.append("M204 Product Radar is active or unverified")
     return not blockers, active_count, blockers
 
 

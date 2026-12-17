@@ -59,7 +59,6 @@ if ((TEST_MODE)); then
   : "${FIXTURE_ROOT:?SERVICE_AWARE_BACKUP_FIXTURE_ROOT is required in test mode}"
   snapshot_local pubg-sqlite "$FIXTURE_ROOT/openclaw/data/pubg.sqlite"
   snapshot_local identity-sqlite "$FIXTURE_ROOT/openclaw/data/identity.sqlite"
-  snapshot_local product-radar-sqlite "$FIXTURE_ROOT/product-radar/product-radar.sqlite"
   if [[ -s "$FIXTURE_ROOT/immich-postgres.dump" ]]; then
     cp -p "$FIXTURE_ROOT/immich-postgres.dump" "$OUTPUT_DIR/immich/postgres-$stamp.dump"
     pg_restore --list "$OUTPUT_DIR/immich/postgres-$stamp.dump" >"$OUTPUT_DIR/immich/postgres-$stamp.list"
@@ -70,8 +69,7 @@ else
   command -v orb >/dev/null 2>&1 || { printf '%s\n' 'OrbStack CLI not found' >&2; exit 1; }
   for spec in \
     'pubg-sqlite|/DATA/AppData/openclaw/data/pubg.sqlite' \
-    'identity-sqlite|/DATA/AppData/openclaw/data/identity.sqlite' \
-    'product-radar-sqlite|/DATA/AppData/product-radar/product-radar.sqlite'; do
+    'identity-sqlite|/DATA/AppData/openclaw/data/identity.sqlite'; do
     id="${spec%%|*}"; source="${spec#*|}"
     orb -m "$MACHINE" -u root bash -s -- "$source" "$id" <<'REMOTE' | tar -xzf - -C "$OUTPUT_DIR/sqlite"
 set -Eeuo pipefail

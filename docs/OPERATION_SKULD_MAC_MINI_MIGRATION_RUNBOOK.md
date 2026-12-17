@@ -14,8 +14,8 @@ CasaOS runtime.
    credentials separately with `scripts/export-skuld-secrets.sh --apply
    --passphrase-file PATH`; the encrypted artifact, not a plaintext tar, is the
    boundary. Verify both manifests and keep the secret bundle separate from Git.
-4. Record the current OpenClaw and Product Radar image tags, CasaOS compose
-   files, FashionSigLIP health, cron list, and the owner outbox count.
+4. Record the current OpenClaw image tag, CasaOS compose
+   files, cron list, and the owner outbox count.
 
 The freeze boundary is the last successful readiness result. New owner
 outbox entries or database writes after that boundary must either be replayed
@@ -40,9 +40,6 @@ to the destination or cause the cutover to stop.
    `ORBSTACK_MACHINE=example-node`, `MAC_CONTROL_USER=example-node`, and other profile keys.
 4. Restore secret files out-of-band with mode `0600`; never copy their values
    into this repository or a terminal transcript.
-5. Run `scripts/install-fashion-siglip-macos.sh --apply` and wait for health
-   to report `status=ok` and `device=mps`. The model cache may be downloaded
-   again; it is not a migration blocker.
 
 **Clean guest creation**: see `scripts/plan-clean-orbstack-guest.sh` for the full plan.
 Do NOT import or export the source OrbStack machine (`ubuntu`) as the destination strategy.
@@ -50,20 +47,19 @@ Do NOT import or export the source OrbStack machine (`ubuntu`) as the destinatio
 ## Phase 2 — Restore and validate data
 
 Restore in manifest order: workspace/config metadata, identity SQLite, PUBG
-SQLite, Product Radar SQLite, owner outbox, and VPS usage state. For every
+SQLite, owner outbox, and VPS usage state. For every
 SQLite file run a read-only `PRAGMA integrity_check`; compare the recorded
 checksums and row/table counts with the external backup manifest. Validate
 pending and sent owner events without sending them.
 
 ## Phase 3 — Rebuild and preflight
 
-1. Build immutable OpenClaw and Product Radar images from the pushed commit.
+1. Verify the OpenClaw image built by Lab auto-release from origin/main.
 2. Create `amadeus_network`, attach only the active compatibility services,
-   and render both CasaOS compose files.
+   and render the OpenClaw CasaOS compose file.
 3. Run OpenClaw config validation, plugin/Skill preflight, architecture and
-   secret scans, then run `scripts/doctor.sh` with FashionSigLIP required.
-4. Exercise no-delivery smoke cases: a worldline policy mapping, a Product
-   Radar structured event, a PUBG structured report, and an idempotent owner
+   secret scans, then run `scripts/doctor.sh`.
+4. Exercise no-delivery smoke cases: a worldline policy mapping, a PUBG structured report, and an idempotent owner
    outbox enqueue in a temporary directory.
 
 ## Phase 4 — Shadow-free cutover window
@@ -77,8 +73,8 @@ runtimes or a shadow notification path.
 
 ## Phase 5 — Validate and reopen
 
-Verify health, plugin tools, cron definitions, Product Radar sensor access,
-FashionSigLIP MPS health, read-only NAS/VPS probes, SQLite integrity, and the
+Verify health, plugin tools, cron definitions,
+read-only NAS/VPS probes, SQLite integrity, and the
 owner outbox contract. Reopen inbound traffic only after the checks are
 recorded. A real user-facing inbound/outbound test requires an explicit,
 separately approved test message; health or a mock is not delivery evidence.
@@ -125,14 +121,12 @@ This phase is a restore rehearsal contract only. It does not execute the Mac min
 ### Critical persistent data
 - `pubg-sqlite` — restore `/DATA/AppData/openclaw/data/pubg.sqlite` using `sqlite-integrity-check` before service start; restore order `30`.
 - `identity-sqlite` — restore `/DATA/AppData/openclaw/data/identity.sqlite` using `sqlite-integrity-check` before service start; restore order `20`.
-- `product-radar-sqlite` — restore `/DATA/AppData/product-radar/product-radar.sqlite` using `sqlite-integrity-check` before service start; restore order `40`.
 - `owner-outbox` — restore `/DATA/AppData/openclaw/notifications` using `json-contract-and-idempotency-check` before service start; restore order `50`.
 - `vps-usage-state` — restore `/DATA/AppData/openclaw/data/vps-usage-state.json` using `json-parse` before service start; restore order `60`.
 - `openclaw-workspace` — restore `/DATA/AppData/openclaw/workspace` using `tracked-file-diff` before service start; restore order `10`.
 - `9router-provider-state` — restore `/DATA/AppData/9router/data` using `protected-directory-and-exact-image` before service start; restore order `15`.
 - `immich-postgres` — restore `/DATA/AppData/immich/pgdata` using `fresh-pg-dump-and-vector-extension-check` before service start; restore order `25`.
 - `immich-external-media` — restore `host-profile:IMMICH_MEDIA_ROOT` using `external-identity-and-file-equivalence;not-tar-archived` before service start; restore order `26`.
-- `changedetection-datastore` — restore `/DATA/AppData/changedetection/datastore` using `protected-datastore` before service start; restore order `35`.
 - `media-adapter-state` — restore `/DATA/AppData/media-organizer-adapter` using `registered-service-state` before service start; restore order `45`.
 
 ### Secret restore targets (metadata only)
@@ -151,10 +145,7 @@ Decrypt the bundle into a private `0700` staging directory, validate file modes 
 
 ### Runtime service restore steps
 - `openclaw` — classify as `ACTIVE` and restore/verify its declared health boundary before reopening traffic.
-- `product-radar` — classify as `ACTIVE` and restore/verify its declared health boundary before reopening traffic.
 - `media-adapter` — classify as `ACTIVE` and restore/verify its declared health boundary before reopening traffic.
-- `changedetection` — classify as `COMPATIBILITY` and restore/verify its declared health boundary before reopening traffic.
-- `fashion-siglip` — classify as `ACTIVE` and restore/verify its declared health boundary before reopening traffic.
 - `9router` — classify as `ACTIVE` and restore/verify its declared health boundary before reopening traffic.
 - `immich-server` — classify as `ACTIVE / external media` and restore/verify its declared health boundary before reopening traffic.
 - `immich-machine-learning` — classify as `ACTIVE / rebuildable cache` and restore/verify its declared health boundary before reopening traffic.
@@ -165,10 +156,8 @@ Decrypt the bundle into a private `0700` staging directory, validate file modes 
 ### HomeLab classified services
 Use the classification table in `docs/OPERATION_SKULD_SERVICE_INVENTORY.md`; no active service may remain a vague manual restore path.
 - `openclaw` — `MIGRATE`; backup `service-aware-backup plus encrypted secret bundle`; restore `restore workspace/config, SQLite snapshots, outbox, then start CasaOS compose`; verify `healthz, SQLite integrity, outbox contract, cron list`.
-- `product-radar` — `MIGRATE`; backup `SQLite consistent snapshot plus encrypted runtime env`; restore `restore snapshot/env then start compose`; verify `health endpoint, SQLite integrity, owner outbox contract`.
 - `9router` — `MIGRATE`; backup `protected data archive plus exact docker save artifact`; restore `docker load exact image, restore env/data, isolated dashboard/auth test`; verify `dashboard 200, unauthenticated models 401, fixture-auth boundary`.
 - `immich` — `MIGRATE`; backup `fresh pg_dump -Fc plus external media identity/equivalence`; restore `logical pg_restore, attach Avalon media, verify UUID/sentinel/health`; verify `pg_restore --list, Immich health, media equivalence; source retained`.
-- `changedetection` — `MIGRATE`; backup `protected datastore archive`; restore `restore datastore before container start`; verify `HTTP health and datastore presence`.
 - `media-organizer-adapter` — `MIGRATE`; backup `registered service-state archive`; restore `restore state and reconnect Avalon/download/media mounts`; verify `healthz and dry-run organize contract`.
 - `frpc` — `MIGRATE`; backup `sanitized config backup plus encrypted credential bundle`; restore `restore config/secret and start CasaOS compose`; verify `systemd/container running and tunnel status`.
 - `xiaoya` — `MIGRATE`; backup `explicit host-directory archive`; restore `restore exact host directories before container start`; verify `HTTP health and mounted data read`.
@@ -184,7 +173,6 @@ Use the classification table in `docs/OPERATION_SKULD_SERVICE_INVENTORY.md`; no 
 - `v2raya` — `MIGRATE`; backup `state directory archive`; restore `restore state before container start`; verify `HTTP health and config parse`.
 - `xiaoyakeeper` — `REBUILD`; backup `pinned compose declaration`; restore `recreate with Docker socket boundary review`; verify `container running; no persistent data`.
 - `dashdot` — `REBUILD`; backup `pinned compose declaration`; restore `recreate read-only host metrics service`; verify `HTTP health`.
-- `fashion-siglip` — `REBUILD`; backup `installer/source tracked; model cache redownload policy`; restore `run macOS installer and redownload model`; verify `LaunchAgent and MPS health`.
 
 ### 9Router isolated restore rehearsal
 Load the exact image artifact, restore env/data into an isolated project/network, start without production provider credentials, check `/dashboard` returns 200, check unauthenticated `/v1/models` returns 401, and use only fixture authentication for the authenticated boundary.

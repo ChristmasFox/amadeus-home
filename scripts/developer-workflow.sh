@@ -58,7 +58,6 @@ has_frozen_gate=0
 has_identity=0
 has_amadeus=0
 has_presentation=0
-has_product=0
 has_speech=0
 has_voice_patch=0
 has_router=0
@@ -82,7 +81,6 @@ for path in "${FILES[@]-}"; do
     plugins/pubg/*) has_pubg=1 ;;
     packages/identity/*) has_identity=1 ;;
     plugins/amadeus/*) has_amadeus=1 ;;
-    apps/product-radar/src/*|apps/product-radar/tests/*|apps/product-radar/scripts/*|apps/product-radar/tsconfig.json) has_product=1 ;;
     apps/qwen3-tts-service/*|infra/macos/*qwen3-tts*|infra/macos/*mlx*|scripts/provision-9router-speech.py|scripts/test-provision-9router-speech.py|scripts/patch-openclaw-voice-failure.mjs|scripts/test-patch-openclaw-voice-failure.mjs) has_speech=1 ;;
     scripts/prepare-mlx-tts-poc.sh) has_speech=1 ;;
     scripts/deploy-9router-speech.sh|scripts/test-9router-speech-image.sh|scripts/prepare-9router-speech-secrets.sh|scripts/prepare-qwen-audio-tts-runtime.sh|scripts/provision-9router-qwen-asr.sh|scripts/provision-qwen-audio-tts-voice.py|scripts/test-provision-qwen-audio-tts-voice.py|scripts/smoke-qwen-audio-tts.py|scripts/test-smoke-qwen-audio-tts.py) has_router=1 ;;
@@ -101,7 +99,7 @@ for path in "${FILES[@]-}"; do
       has_storage=1
       [[ "$path" == *backup* || "$path" == *secret* ]] && has_backup=1
       ;;
-    scripts/release-*.sh|scripts/release-state.py|scripts/image-impact.py|scripts/test-image-impact.py|scripts/test-release-tooling.py|scripts/test-deploy-radar-only-apply.py|scripts/lab-runtime-snapshot.py|scripts/test-lab-runtime-snapshot.py|scripts/verify-image-provenance.py|scripts/verify-pubg-saas-oci.py|scripts/validate-lab-memory-acceptance.py|scripts/test-lab-memory-acceptance.py|scripts/test-openclaw-lineage-compatibility.sh|infra/release/*|.github/workflows/*)
+    scripts/release-*.sh|scripts/release-state.py|scripts/image-impact.py|scripts/test-image-impact.py|scripts/test-release-tooling.py|scripts/lab-runtime-snapshot.py|scripts/test-lab-runtime-snapshot.py|scripts/verify-image-provenance.py|scripts/verify-pubg-saas-oci.py|scripts/validate-lab-memory-acceptance.py|scripts/test-lab-memory-acceptance.py|scripts/test-openclaw-lineage-compatibility.sh|infra/release/*|.github/workflows/*)
       has_fast=1
       ;;
     docs/OPERATION_SKULD_*|docs/SERVICE_AWARE_BACKUP_REGISTRY.json|docs/VALIDATION_MATRIX.md)
@@ -144,8 +142,6 @@ elif ((has_skuld_docs)); then
   COMPOSE_MODE='none'
 elif ((has_presentation)); then
   LEVEL=RUNTIME; WORKFLOW=PRESENTATION
-elif ((has_product)); then
-  LEVEL=RUNTIME; WORKFLOW=PRODUCT_RADAR
 elif ((has_speech)); then
   LEVEL=RUNTIME; WORKFLOW=QWEN3_TTS
 elif ((has_voice_patch)); then
@@ -158,12 +154,11 @@ printf 'CHANGE_SCOPE_WORKFLOW=%s\n' "$WORKFLOW"
 printf 'DOCKER_BUILD=%s\n' "$DOCKER_BUILD"
 printf 'COMPOSE_MODE=%s\n' "$COMPOSE_MODE"
 DOCKER_IMAGE_SET=none
-if ((has_package_meta)); then DOCKER_IMAGE_SET=both; fi
-if ((has_pubg || has_identity || has_amadeus || has_openclaw_deploy || has_voice_patch)); then DOCKER_IMAGE_SET=openclaw; fi
-if ((has_product)); then if [[ "$DOCKER_IMAGE_SET" == openclaw ]]; then DOCKER_IMAGE_SET=both; else DOCKER_IMAGE_SET=product-radar; fi; fi
-if ((has_presentation)); then DOCKER_IMAGE_SET=both; fi
+if ((has_package_meta || has_pubg || has_identity || has_amadeus || has_openclaw_deploy || has_voice_patch || has_presentation)); then
+  DOCKER_IMAGE_SET=openclaw
+fi
 if ((has_router)); then
-  if ((has_pubg || has_identity || has_amadeus || has_openclaw_deploy || has_voice_patch || has_product || has_presentation)); then
+  if ((has_pubg || has_identity || has_amadeus || has_openclaw_deploy || has_voice_patch || has_presentation)); then
     DOCKER_IMAGE_SET="${DOCKER_IMAGE_SET}+9router"
   else
     DOCKER_IMAGE_SET=9router
@@ -180,8 +175,7 @@ case "$WORKFLOW" in
   PUBG_DOMAIN_PLUGIN) printf '%s\n' 'VERIFY=pnpm typecheck:pubg, pnpm test:pubg, git diff --check; deployment remains explicit.' ;;
   AMADEUS_IDENTITY) printf '%s\n' 'VERIFY=pnpm typecheck:amadeus, pnpm test:amadeus, git diff --check; deployment remains explicit.' ;;
   PRESENTATION) printf '%s\n' 'VERIFY=presentation typecheck/tests, pnpm check:architecture, git diff --check; deployment remains explicit.' ;;
-  SHARED_PRESENTATION) printf '%s\n' 'VERIFY=shared presentation + Lab OpenClaw/Product Radar tests/typechecks; no synchronized version bump or deployment.' ;;
-  PRODUCT_RADAR) printf '%s\n' 'VERIFY=Product Radar typecheck/tests, git diff --check; deployment remains explicit.' ;;
+  SHARED_PRESENTATION) printf '%s\n' 'VERIFY=shared presentation + Lab OpenClaw tests/typechecks; no synchronized version bump or deployment.' ;;
   QWEN3_TTS) printf '%s\n' 'VERIFY=Python speech tests, host plist/shell lint, git diff --check; deployment remains explicit.' ;;
   VOICE_PATCH) printf '%s\n' 'VERIFY=pnpm verify:openclaw-patch, git diff --check; Docker/Compose/deploy remain explicit.' ;;
   ROUTER_RELEASE_CONFIG) printf '%s\n' 'VERIFY=9Router adapter tests and compose lint; deployment remains explicit.' ;;
@@ -230,10 +224,6 @@ if ((has_identity || has_amadeus)); then
 fi
 if ((has_presentation)); then
   printf '+ presentation now comes from @rine-kit/presentation on npm (no local package build)\n'
-fi
-if ((has_product)); then
-  printf '+ pnpm typecheck:product-radar\n'; pnpm typecheck:product-radar
-  printf '+ pnpm test:product-radar\n'; pnpm test:product-radar
 fi
 if ((has_router)); then
   printf '+ node infra/docker/casaos/9router/test-asr-bridge.mjs\n'

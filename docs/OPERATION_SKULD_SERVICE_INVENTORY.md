@@ -11,10 +11,8 @@ Generated/verified against the canonical CasaOS runtime on 2026-09-21. This is a
 | Service | Live image/runtime | Persistent data and external data | Secret refs (logical IDs only) | Classification | Backup method | Restore method | Verification | Cutover dependency |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | openclaw | CasaOS `openclaw` | workspace, SQLite, outbox, VPS state | openclaw-env; openclaw-gateway-token; pubg-api-key; telegram-token; kook-token; mac-ssh-key; vps-readonly-key; vps-known-hosts; kiwivm-credentials | MIGRATE | service-aware SQLite/JSON + workspace metadata + encrypted bundle | restore before compose start | healthz, SQLite integrity, outbox, cron | owner channels |
-| product-radar | CasaOS `product-radar` | product-radar.sqlite, runtime env | product-radar-runtime-env | MIGRATE | SQLite consistent snapshot + encrypted env | restore before compose start | health + SQLite + outbox | product monitoring |
 | 9router | CasaOS exact image `local/9router:0.5.81` | `/DATA/AppData/9router/data`, exact image | 9router-api-key-secret; 9router-jwt-secret; 9router-initial-password; 9router-machine-id-salt | MIGRATE | protected data archive + exact `docker save` artifact | `docker load`, restore env/data, isolated start | dashboard 200; no-auth models 401; fixture auth boundary | provider routes |
 | immich | CasaOS Immich stack | PostgreSQL logical dump; `/Volumes/Avalon/immich/data`; Redis/model rebuildable | immich-db-password | MIGRATE + EXTERNAL_DATA | `pg_dump -Fc`; UUID/sentinel/equivalence reference | logical restore; attach Avalon; health check | `pg_restore --list`, health, media equivalence | media UI |
-| changedetection | CasaOS compatibility service | `/DATA/AppData/changedetection/datastore` | changedetection-runtime-env | MIGRATE | protected datastore archive | restore before start | HTTP health + datastore | optional |
 | media-organizer-adapter | registered CasaOS service | `/DATA/AppData/media-organizer-adapter`, Avalon media/download mounts | media-adapter-runtime-env | MIGRATE | registered state archive | restore and reconnect mounts | healthz + dry-run organizer contract | media workflow |
 | frpc | CasaOS external tunnel | `/DATA/AppData/frpc/frpc.toml` | frpc-token-auth | MIGRATE | sanitized config + encrypted credential bundle | restore config/credential, start compose | tunnel status | public ingress |
 | xiaoya | CasaOS external media catalog | `/DATA/AppData/xiaoya` (legacy source: `/home/blacksidev/xiaoya` — destination uses CasaOS AppData path) | xiaoya-credential-config | MIGRATE | explicit host-directory archive | restore to `/DATA/AppData/xiaoya` | health + mounted data read | media catalog |
@@ -30,7 +28,6 @@ Generated/verified against the canonical CasaOS runtime on 2026-09-21. This is a
 | v2raya | CasaOS network service | `/DATA/AppData/v2raya` | v2raya-state | MIGRATE | state directory archive | restore before start | health + config parse | network compatibility |
 | xiaoyakeeper | CasaOS maintenance helper | no persistent state observed; Docker socket only | none observed | REBUILD | pinned compose | recreate after socket review | running + no persistent state | none |
 | dashdot | CasaOS host metrics | read-only host mount; no persistent state | none observed | REBUILD | pinned compose | recreate read-only metrics service | HTTP health | none |
-| fashion-siglip | macOS LaunchAgent | model cache is redownloadable | none observed | REBUILD | tracked installer/source + cache policy | install LaunchAgent and redownload model | MPS health + launchctl | Product Radar similarity |
 
 ## Secret coverage rules
 

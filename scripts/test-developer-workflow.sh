@@ -43,10 +43,6 @@ assert_line "$amadeus" 'CHANGE_SCOPE_WORKFLOW=AMADEUS_IDENTITY'
 presentation="$(scope plugins/amadeus/src/owner.ts)"
 assert_line "$presentation" 'CHANGE_SCOPE_LEVEL=RUNTIME'
 
-product="$(scope apps/product-radar/src/core/application.ts)"
-assert_line "$product" 'CHANGE_SCOPE_LEVEL=RUNTIME'
-assert_line "$product" 'CHANGE_SCOPE_WORKFLOW=PRODUCT_RADAR'
-
 speech="$(scope apps/qwen3-tts-service/service.py)"
 assert_line "$speech" 'CHANGE_SCOPE_LEVEL=RUNTIME'
 assert_line "$speech" 'CHANGE_SCOPE_WORKFLOW=QWEN3_TTS'
@@ -110,7 +106,6 @@ assert_line "$env_output" 'CHANGE_SCOPE_LEVEL=RELEASE'
 assert_line "$env_output" 'CHANGE_SCOPE_WORKFLOW=ENV_RECREATE_NO_BUILD'
 assert_line "$env_output" 'COMPOSE_MODE=explicit --apply: docker compose up -d --no-build'
 
-
 storage="$(scope scripts/storage-health.sh scripts/storage-maintenance.sh)"
 assert_line "$storage" 'CHANGE_SCOPE_WORKFLOW=STORAGE_RUNTIME'
 assert_line "$storage" 'DOCKER_BUILD=forbidden'
@@ -133,10 +128,6 @@ pubg_with_validation_matrix="$(scope plugins/pubg/src/index.ts docs/VALIDATION_M
 assert_line "$pubg_with_validation_matrix" 'CHANGE_SCOPE_LEVEL=RUNTIME'
 assert_line "$pubg_with_validation_matrix" 'CHANGE_SCOPE_WORKFLOW=PUBG_DOMAIN_PLUGIN'
 assert_line "$pubg_with_validation_matrix" 'DOCKER_IMAGE_SET=openclaw'
-product_only="$(scope apps/product-radar/src/core/application.ts)"
-assert_line "$product_only" 'DOCKER_IMAGE_SET=product-radar'
-shared="$(scope plugins/amadeus/src/owner.ts apps/product-radar/src/core/application.ts)"
-assert_line "$shared" 'DOCKER_IMAGE_SET=both'
 
 release_cli="$(scope scripts/release-lab.sh scripts/image-impact.py scripts/test-release-tooling.py scripts/lab-runtime-snapshot.py scripts/test-lab-runtime-snapshot.py)"
 assert_line "$release_cli" 'CHANGE_SCOPE_LEVEL=FAST'
@@ -144,7 +135,6 @@ assert_line "$release_cli" 'DOCKER_BUILD=forbidden'
 assert_line "$release_cli" 'DOCKER_IMAGE_SET=none'
 
 printf '%s\n' 'Developer workflow scope tests passed.'
-
 
 compact_success="$(./scripts/run-check.sh 'compact success' printf '%s\n' full-output-hidden)"
 grep -Fq 'CHECK_PASS|compact success' <<<"$compact_success"

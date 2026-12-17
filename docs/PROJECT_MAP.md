@@ -8,10 +8,8 @@
 | `plugins/amadeus` | Amadeus 原生工具、VPS 通知、owner outbox worker | OpenClaw 进程内 |
 | `@rine-kit/pubg-domain` | PUBG API、确定性统计/查询/Telemetry domain | 被独立 plugin/app 构建并调用 |
 | `apps/pubg-saas` | Public Postgres schema, KOOK SaaS query app and independent sync worker | [Gate 已冻结，仅供归档](GATE_FREEZE.md) |
-| `apps/product-radar` | 商品监控、匹配、watch scheduler 和事件 outbox | 独立 CasaOS app |
 | `integrations/openclaw` | 脱敏 config、workspace、Codex hook | CasaOS OpenClaw |
 | `infra/docker/casaos/openclaw` | 固定镜像和 OpenClaw Compose 模板 | OrbStack CasaOS |
-| `infra/docker/casaos/product-radar` | Product Radar Compose 模板 | OrbStack CasaOS |
 | `infra/macos` | NAS 宿主机命令 | macOS SSH target |
 | `scripts/lab-auto-release.py` | Lab 自动构建、部署和验证 | 仅跟踪 `origin/main` 中的 Lab 变更 |
 
@@ -161,7 +159,6 @@ planner 处理。两边通过结构化应用调用共享 Domain；Domain 不读�
 - PUBG 规则、指标或 API：在独立的 rine-kit 仓库修改 `@rine-kit/pubg-domain` 并补相关测试，无需安排 Gate 回归。
 - PUBG 工具 schema/SDK 接线/Skill：改 `plugins/pubg`。
 - 非 PUBG 工具、通知、VPS 和外部服务 policy：改 `plugins/amadeus`。
-- 商品监控业务：改 `apps/product-radar`，保持 channel-free outbox。
 - OpenClaw 配置/镜像/迁移：改 `integrations/openclaw`、`infra/docker/casaos/openclaw`
   或 `scripts/deploy-openclaw.sh`；不要直接改运行容器。
 - 历史 `docs/archive`、`docs/reports` 只保留审计证据，不得作为当前执行路径。

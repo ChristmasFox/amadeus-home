@@ -114,12 +114,10 @@ if ((TEST_MODE)); then
       "$staging/DATA/AppData/openclaw/secrets" \
       "$staging/DATA/AppData/openclaw" \
       "$staging/DATA/AppData/openclaw/config/credentials/whatsapp/secondary" \
-      "$staging/var/lib/casaos/apps/product-radar" \
       "$staging/DATA/AppData/9router" \
       "$staging/var/lib/casaos/apps/9router" \
       "$staging/var/lib/casaos/apps/immich" \
       "$staging/DATA/AppData/immich" \
-      "$staging/DATA/AppData/changedetection" \
       "$staging/DATA/AppData/media-organizer-adapter"
     chmod 0751 "$staging/DATA/AppData/openclaw/config/credentials"
     chmod 0710 "$staging/DATA/AppData/openclaw/config/credentials/whatsapp"
@@ -129,8 +127,6 @@ if ((TEST_MODE)); then
     chmod 600 "$staging/DATA/AppData/openclaw/secrets/telegram-bot-token"
     printf 'fixture-whatsapp-state\n' > "$staging/DATA/AppData/openclaw/config/credentials/whatsapp/secondary/creds.json"
     chmod 600 "$staging/DATA/AppData/openclaw/config/credentials/whatsapp/secondary/creds.json"
-    printf 'FIXTURE_RADAR_ENV=1\n' > "$staging/var/lib/casaos/apps/product-radar/.env"
-    chmod 600 "$staging/var/lib/casaos/apps/product-radar/.env"
     printf 'FIXTURE_9R_ENV=1\n' > "$staging/DATA/AppData/9router/9router.env"
     chmod 600 "$staging/DATA/AppData/9router/9router.env"
     printf 'FIXTURE_IMMICH=1\n' > "$staging/DATA/AppData/immich/immich.env"
@@ -229,11 +225,6 @@ RESTORE_MAP = [
      'DATA/AppData/openclaw/config/credentials',
      'DATA/AppData/openclaw/config/credentials',
      None, 'OpenClaw channel credential state (preserve source modes)'),
-    # Product Radar
-    ('product-radar-runtime-env',
-     'var/lib/casaos/apps/product-radar/.env',
-     'var/lib/casaos/apps/product-radar/.env',
-     0o600, 'Product Radar runtime environment'),
     # 9Router
     ('9router-runtime-env-and-provider-state',
      'DATA/AppData/9router/9router.env',
@@ -244,11 +235,6 @@ RESTORE_MAP = [
      'DATA/AppData/immich/immich.env',
      'DATA/AppData/immich/immich.env',
      0o600, 'Immich DB credential environment'),
-    # changedetection (full datastore via export-skuld-secrets)
-    ('changedetection-state',
-     'DATA/AppData/changedetection/datastore',
-     'DATA/AppData/changedetection/datastore',
-     0o700, 'changedetection datastore directory'),
     # media adapter state
     ('media-adapter-state',
      'DATA/AppData/media-organizer-adapter',

@@ -239,9 +239,7 @@ grep -Fq '"max-file": "5"' "$ROOT_DIR/infra/docker/daemon.json.example"
 
 for template in \
   infra/docker/casaos/openclaw/docker-compose.example.yml \
-  infra/docker/casaos/product-radar/docker-compose.example.yml \
   infra/docker/homelab/9router/docker-compose.example.yml \
-  infra/changedetection/docker-compose.example.yml \
   infra/docker/homelab/immich/docker-compose.example.yml; do
   grep -Fq 'driver:' "$ROOT_DIR/$template"
   grep -Fq 'max-size:' "$ROOT_DIR/$template"
@@ -255,5 +253,25 @@ if grep -F -- 'volume prune' "$ROOT_DIR/scripts/storage-maintenance.sh" >/dev/nu
   printf '%s\n' 'forbidden Docker cleanup found' >&2
   exit 1
 fi
+
+mkdir -p "$fixture/legacy"/{product-radar,changedetection,openclaw} "$fixture/restored/product-radar"
+printf 'archived' > "$fixture/legacy/product-radar/value"
+printf 'current' > "$fixture/restored/product-radar/value"
+touch "$fixture/legacy/openclaw/keep" "$fixture/legacy/openclaw/.hidden"
+tar -czf "$fixture/legacy.tar.gz" -C "$fixture/legacy" .
+cat > "$fake_bin/orb" <<'SH'
+#!/usr/bin/env bash
+set -eu
+[[ "$5" == docker ]] && exit 0
+[[ "$5" == bash && "$6" == -lc ]]
+command="${7//\/DATA\/AppData/\$RESTORE_FIXTURE}"
+[[ "$command" != *"/DATA/AppData"* ]]
+bash -c "$command"
+SH
+chmod 755 "$fake_bin/orb"
+RESTORE_FIXTURE="$fixture/restored" bash "$ROOT_DIR/scripts/restore.sh" --confirm "$fixture/legacy.tar.gz" > "$fixture/restore.log" 2>&1
+[[ "$(cat "$fixture/restored/product-radar/value")" == current && ! -e "$fixture/restored/changedetection" ]]
+[[ -f "$fixture/restored/openclaw/keep" && -f "$fixture/restored/openclaw/.hidden" ]]
+grep -Fq 'Skipping retired service directory: product-radar' "$fixture/restore.log"
 
 printf '%s\n' 'STORAGE_RUNTIME_TEST=passed'

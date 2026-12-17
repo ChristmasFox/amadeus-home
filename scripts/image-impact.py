@@ -17,13 +17,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILES = {
     "openclaw": "infra/docker/casaos/openclaw/Dockerfile",
-    "radar": "apps/product-radar/Dockerfile",
     "gate": "apps/pubg-saas/Dockerfile",
 }
 WORKSPACE_GLOBALS = {".dockerignore", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
 IMAGE_ROOT_PACKAGES = {
     "openclaw": ("plugins/amadeus", "plugins/pubg"),
-    "radar": ("apps/product-radar",),
     "gate": ("apps/pubg-saas",),
 }
 

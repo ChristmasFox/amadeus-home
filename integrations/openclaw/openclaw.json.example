@@ -286,7 +286,6 @@
       "amadeus": {
         "enabled": true,
         "config": {
-          "productRadarBaseUrl": "http://product-radar:5315",
           "replyLinkOrigins": ["https://pubg.nyannyan.top"],
           "mediaAdapterBaseUrl": "http://media-organizer-adapter:8765",
           "macSshHost": "host.docker.internal",

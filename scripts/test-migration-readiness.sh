@@ -21,12 +21,10 @@ export MIGRATION_READINESS_LIB_ONLY=1
 source "$ROOT_DIR/scripts/migration-readiness.sh"
 
 OPENCLAW_DATA_DIR="$fixture/openclaw"
-RADAR_DATA_DIR="$fixture/radar"
 MACHINE='fixture'
-FASHION_SIGLIP_MODEL_CACHE_DIR="$fixture/cache"
-export OPENCLAW_DATA_DIR RADAR_DATA_DIR MACHINE FASHION_SIGLIP_MODEL_CACHE_DIR
+export OPENCLAW_DATA_DIR MACHINE
 mkdir -p "$OPENCLAW_DATA_DIR/data" "$OPENCLAW_DATA_DIR/secrets" "$OPENCLAW_DATA_DIR/notifications" \
-  "$OPENCLAW_DATA_DIR/backups/checkpoint" "$RADAR_DATA_DIR"
+  "$OPENCLAW_DATA_DIR/backups/checkpoint"
 
 printf 'external-placeholder\n' > "$OPENCLAW_DATA_DIR/openclaw.env"
 chmod 600 "$OPENCLAW_DATA_DIR/openclaw.env"
@@ -39,7 +37,7 @@ done
 printf '%s\n' '{}' > "$OPENCLAW_DATA_DIR/data/vps-usage-state.json"
 printf '%s\n' '{}' > "$OPENCLAW_DATA_DIR/backups/checkpoint/backup-manifest.json"
 
-python3 - "$OPENCLAW_DATA_DIR/data/pubg.sqlite" "$OPENCLAW_DATA_DIR/data/identity.sqlite" "$RADAR_DATA_DIR/product-radar.sqlite" <<'PY'
+python3 - "$OPENCLAW_DATA_DIR/data/pubg.sqlite" "$OPENCLAW_DATA_DIR/data/identity.sqlite" <<'PY'
 import sqlite3
 import sys
 for raw in sys.argv[1:]:
@@ -91,24 +89,16 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.commit()
 PY
 
-warnings=0
-FASHION_SIGLIP_MODEL_CACHE_DIR="$fixture/missing-cache"
-cache_output="$fixture/cache-output"
-check_fashion_cache_inventory > "$cache_output"
-grep -Fqx 'WARN  FashionSigLIP model cache will be re-downloaded' "$cache_output"
-[[ "$warnings" -eq 1 ]]
-
 profile="$fixture/host-profile.env"
-printf '%s\n' 'ORBSTACK_MACHINE=skuld-test' 'MAC_CONTROL_USER=destination-user' 'FASHION_SIGLIP_PORT=18401' > "$profile"
+printf '%s\n' 'ORBSTACK_MACHINE=skuld-test' 'MAC_CONTROL_USER=destination-user' > "$profile"
 profile_output="$(AMADEUS_HOST_PROFILE="$profile" bash -c '
   set -Eeuo pipefail
   source "$1/scripts/host-profile.sh"
   amadeus_host_profile_load "$1"
-  printf "%s\\n" "$ORBSTACK_MACHINE" "$MAC_CONTROL_USER" "$FASHION_SIGLIP_PORT"
+  printf "%s\\n" "$ORBSTACK_MACHINE" "$MAC_CONTROL_USER"
 ' _ "$ROOT_DIR")"
 printf '%s\n' "$profile_output" | grep -Fqx 'skuld-test'
 printf '%s\n' "$profile_output" | grep -Fqx 'destination-user'
-printf '%s\n' "$profile_output" | grep -Fqx '18401'
 
 python3 - "$ROOT_DIR/docs/OPERATION_SKULD_MIGRATION_MANIFEST.json" <<'PY'
 import json
@@ -126,8 +116,8 @@ manifest = json.load(open(sys.argv[1], encoding='utf-8'), object_pairs_hook=reje
 assert manifest['schemaVersion'] >= 2
 assert {'storage', 'serviceInventory', 'secretInventory', 'protectedArtifacts'} <= manifest.keys()
 ids = {item['id'] for item in manifest['criticalPersistentData']}
-assert {'pubg-sqlite', 'identity-sqlite', 'product-radar-sqlite', 'owner-outbox'} <= ids
-assert manifest['rebuildableState'][0]['policy'] == 'redownload'
+assert {'pubg-sqlite', 'identity-sqlite', 'owner-outbox'} <= ids
+assert any(item['id'] == 'docker-images' and item['policy'] == 'rebuild-from-immutable-git-tag' for item in manifest['rebuildableState'])
 for item in manifest['secrets']:
     assert 'value' not in item
 duplicate = {'a': 1}

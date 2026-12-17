@@ -39,25 +39,15 @@ sed -n '/^image_source_commit()/,$p' "$SCRIPT_ROOT/scripts/deploy-openclaw.sh" |
 source "$defs"
 
 openclaw_image="local/openclaw-amadeus:git-${old_sha}-20260101000000"
-radar_image="local/product-radar:git-${old_sha}-20260101000000"
 [[ "$(image_source_commit "local/openclaw-amadeus:git-${old_sha}-202601010000")" == "$old_sha" ]]
-image_needs_rebuild "$openclaw_image" openclaw
-image_needs_rebuild "$radar_image" radar
-
-# The bridge reads the protected live OpenClaw VERSION while both images are
-# rebuilt. Stub only the read-only image resolver/orb response in this test.
-MACHINE=synthetic
-LINEAGE_BRIDGE=1
-AMADEUS_VERSION=1.10.4
+image_needs_rebuild "$openclaw_image"
 resolve_live_image() { printf '%s\n' "$openclaw_image"; }
-orb() { printf '1.9.9\n'; }
-release_output="$(assert_release_version_advanced)"
-grep -Fxq 'LINEAGE_BRIDGE=validated' <<<"$release_output"
-AMADEUS_VERSION=1.9.9
-candidate_output="$(assert_candidate_version_unchanged)"
-grep -Fxq 'LINEAGE_BRIDGE=validated' <<<"$candidate_output"
-
-source_text="$(cat "$SCRIPT_ROOT/scripts/deploy-openclaw.sh")"
-grep -Fq -- '--lineage-bridge requires fresh OpenClaw and Product Radar builds' <<<"$source_text"
-grep -Fq 'BUILD_OPENCLAW == 1 && BUILD_RADAR == 1' <<<"$source_text"
-printf '%s\n' 'OPENCLAW_DUAL_IMAGE_LINEAGE_TEST=passed'
+fail() { echo "$*" >&2; exit 2; }
+for verify in assert_release_version_advanced assert_candidate_version_unchanged; do
+  if output="$("$verify" 2>&1)"; then
+    echo "OpenClaw deployment accepted an unavailable source commit" >&2
+    exit 1
+  fi
+  grep -Fq 'Live OpenClaw source commit is not available locally' <<<"$output"
+done
+printf '%s\n' 'OPENCLAW_IMAGE_LINEAGE_TEST=passed'

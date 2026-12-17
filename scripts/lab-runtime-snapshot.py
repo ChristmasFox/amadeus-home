@@ -53,17 +53,17 @@ def run(command: list[str]) -> str:
     return result.stdout.strip()
 
 
-def host_profile() -> tuple[str, str, str, str]:
+def host_profile() -> tuple[str, str, str]:
     profile = ROOT / "scripts/host-profile.sh"
     command = [
         "bash", "-c",
-        'source "$1"; amadeus_host_profile_load "$2"; printf "%s\\t%s\\t%s\\t%s" "$ORBSTACK_MACHINE" "$OPENCLAW_APP_DIR/docker-compose.yml" "$RADAR_APP_DIR/docker-compose.yml" "$OPENCLAW_DATA_DIR/config/openclaw.json"',
+        'source "$1"; amadeus_host_profile_load "$2"; printf "%s\\t%s\\t%s" "$ORBSTACK_MACHINE" "$OPENCLAW_APP_DIR/docker-compose.yml" "$OPENCLAW_DATA_DIR/config/openclaw.json"',
         "lab-runtime-profile", str(profile), str(ROOT),
     ]
     values = run(command).split("\t")
-    if len(values) != 4:
+    if len(values) != 3:
         raise RuntimeError("configured host profile is incomplete")
-    return values[0], values[1], values[2], values[3]
+    return values[0], values[1], values[2]
 
 
 def compose_digest(machine: str, compose_file: str) -> str:
@@ -167,17 +167,12 @@ def one_container(machine: str, container: str, service: str, compose_file: str,
 def main() -> int:
     try:
         parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument("--service", choices=("openclaw", "product-radar"), action="append")
-        args = parser.parse_args()
-        machine, openclaw_compose, radar_compose, openclaw_config = host_profile()
+        parser.add_argument("--service", choices=("openclaw",))
+        parser.parse_args()
+        machine, openclaw_compose, openclaw_config = host_profile()
         if machine == "community":
             raise RuntimeError("no operator-owned Lab host profile is configured")
-        requested = set(args.service or ("openclaw", "product-radar"))
-        services = []
-        if "openclaw" in requested:
-            services.append(one_container(machine, "openclaw", "openclaw", openclaw_compose, openclaw_config))
-        if "product-radar" in requested:
-            services.append(one_container(machine, "product-radar", "product-radar", radar_compose))
+        services = [one_container(machine, "openclaw", "openclaw", openclaw_compose, openclaw_config)]
     except (OSError, RuntimeError) as error:
         print(f"LAB_RUNTIME_SNAPSHOT_ERROR={error}", file=sys.stderr)
         return 2

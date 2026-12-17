@@ -16,7 +16,7 @@ usage() {
   cat <<'EOF'
 用法: scripts/restore.sh [选项] ARCHIVE.tar.gz
 
-归档会先做路径安全校验；默认只显示预览。真正恢复必须显式使用
+归档会先做路径安全校验；默认只显示预览。恢复会跳过已退役的商品监控和传感器目录。真正恢复必须显式使用
 --confirm，并且目标服务必须已停止。
 
 选项:
@@ -85,7 +85,7 @@ command -v orb >/dev/null 2>&1 || { printf '%s\n' 'OrbStack CLI not found.' >&2;
 
 if [ "$ALLOW_RUNNING" -eq 0 ]; then
   running="$(orb -m "$MACHINE" -u root docker ps --format '{{.Names}}' 2>/dev/null || true)"
-  if printf '%s\n' "$running" | awk '$1 == "openclaw" || $1 == "product-radar" || $1 == "media-organizer-adapter" { found = 1 } END { exit found ? 0 : 1 }'; then
+  if printf '%s\n' "$running" | awk '$1 == "openclaw" || $1 == "media-organizer-adapter" { found = 1 } END { exit found ? 0 : 1 }'; then
     printf '%s\n' 'Target services are running. Stop them first or pass --allow-running explicitly.' >&2
     exit 1
   fi
@@ -97,7 +97,14 @@ staging="$(mktemp -d /tmp/agent-monorepo-restore.XXXXXX)"
 trap "rm -rf \"$staging\"" EXIT
 tar --no-same-owner --no-same-permissions -xzf - -C "$staging"
 mkdir -p /DATA/AppData
-cp -a "$staging"/. /DATA/AppData/
+shopt -s dotglob nullglob
+for entry in "$staging"/*; do
+  case "${entry##*/}" in
+    product-radar|changedetection)
+      echo "Skipping retired service directory: ${entry##*/}" >&2 ;;
+    *) cp -a "$entry" /DATA/AppData/ ;;
+  esac
+done
 '
 
 if [ "$INCLUDE_SECRETS" -eq 1 ]; then

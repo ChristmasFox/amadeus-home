@@ -87,7 +87,7 @@ export function renderSpeechMorningSummary(nowMs = Date.now(), metricsPath = SPE
   return lines.join('\n');
 }
 
-/** requestJson only resolves for an HTTP 2xx, so an HTML body (Changedetection, qBittorrent, the router login page) is a live service. */
+/** requestJson only resolves for an HTTP 2xx, so an HTML body (qBittorrent, the router login page) is a live service. */
 function healthy(value: unknown): boolean {
   if (!value || typeof value !== 'object') return true;
   const item = value as Record<string, unknown>;
@@ -96,11 +96,6 @@ function healthy(value: unknown): boolean {
 
 function hostRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : { status: 'unavailable', error: 'host telemetry unavailable' };
-}
-
-function changedetectionHealthy(radarHealth: unknown): boolean {
-  const sensor = radarHealth && typeof radarHealth === 'object' ? (radarHealth as Record<string, unknown>).sensor : undefined;
-  return !!sensor && typeof sensor === 'object' && (sensor as Record<string, unknown>).ok === true;
 }
 
 async function probe(url: string, signal?: AbortSignal): Promise<{ ok: boolean; data?: unknown }> {
@@ -137,24 +132,19 @@ export async function homelabStatus(
   const load = async (): Promise<unknown> => {
     const serviceUrls: Record<string, string> = {
       OpenClaw: 'http://openclaw:18789/healthz',
-      ProductRadar: `${config.homeLabServiceBaseUrl}:5315/health`,
       Immich: `${config.homeLabServiceBaseUrl}:2283/api/server/ping`,
       Emby: `${config.homeLabServiceBaseUrl}:8096/emby/system/info/public`,
       qBittorrent: `${config.homeLabServiceBaseUrl}:8080/`,
     };
     const services: Record<string, boolean> = {};
-    const probes: Record<string, { ok: boolean; data?: unknown }> = {};
     const [hostRaw, , openWrt] = await Promise.all([
       macHostStatus(config, context, signal),
       Promise.all(Object.entries(serviceUrls).map(async ([name, url]) => {
-        probes[name] = await probe(url, signal);
-        services[name] = probes[name]?.ok ?? false;
+        services[name] = (await probe(url, signal)).ok;
       })),
       probe(`${config.openWrtBaseUrl}/`, signal),
     ]);
     const host = hostRecord(hostRaw);
-    // Port 5000 on the Mac host is macOS AirPlay (403), not Changedetection, so Changedetection is judged by Product Radar's own sensor.
-    services.Changedetection = changedetectionHealthy(probes.ProductRadar?.data);
     services.OpenWrt = openWrt.ok;
     const unavailable = host.status !== 'ok';
     const anomalies = Array.isArray(host.anomalies) ? host.anomalies : [];

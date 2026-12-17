@@ -64,19 +64,17 @@ else
   chmod 700 "$SOURCE_DIR"
   cleanup_source() { rm -rf "$SOURCE_DIR"; }
   trap cleanup_source EXIT
-  mkdir -p "$SOURCE_DIR/openclaw/secrets" "$SOURCE_DIR/9router" "$SOURCE_DIR/immich" "$SOURCE_DIR/changedetection" "$SOURCE_DIR/media-adapter"
+  mkdir -p "$SOURCE_DIR/openclaw/secrets" "$SOURCE_DIR/9router" "$SOURCE_DIR/immich" "$SOURCE_DIR/media-adapter"
   # Stream/copy only into a temporary local staging tree. Values never enter Git or output.
   orb -m "$MACHINE" -u root bash -lc 'set -Eeuo pipefail; test -d /DATA/AppData/openclaw/config/credentials/whatsapp; test -n "$(find /DATA/AppData/openclaw/config/credentials/whatsapp -type f -print -quit)"; tar --ignore-failed-read -czf - \
     /DATA/AppData/openclaw/openclaw.env \
     /DATA/AppData/openclaw/secrets \
     /DATA/AppData/openclaw/config/credentials \
-    /var/lib/casaos/apps/product-radar/.env \
     /var/lib/casaos/apps/9router/docker-compose.yml \
     /DATA/AppData/9router/9router.env \
     /var/lib/casaos/apps/immich/docker-compose.yml \
     /DATA/AppData/immich/immich.env \
     /DATA/AppData/9router/data \
-    /DATA/AppData/changedetection/datastore \
     /DATA/AppData/media-organizer-adapter' | tar -xzf - -C "$SOURCE_DIR"
 fi
 
@@ -110,7 +108,7 @@ for path in sorted(p for p in root.rglob('*') if p.is_file()):
     files.append(item)
 source = json.loads(source_manifest.read_text())
 logical_ids = sorted({item['id'] for item in source.get('secretInventory', []) if item.get('required', True)})
-logical_ids += ['openclaw-runtime-env', 'openclaw-secret-files', 'openclaw-runtime-credentials', 'product-radar-runtime-env', '9router-runtime-env-and-provider-state', 'immich-db-credential-and-compose', 'changedetection-state', 'media-adapter-state']
+logical_ids += ['openclaw-runtime-env', 'openclaw-secret-files', 'openclaw-runtime-credentials', '9router-runtime-env-and-provider-state', 'immich-db-credential-and-compose', 'media-adapter-state']
 logical_ids = sorted(set(logical_ids))
 out.write_text(json.dumps({
     'schemaVersion': 2,

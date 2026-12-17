@@ -224,16 +224,18 @@ section 'Migration Artifact Proof'
 # Generate a fixture artifact report
 hb_manifest="$(printf '%s\n' "$hb_out" | grep 'FULL_HOMELAB_BACKUP_MANIFEST=' | cut -d= -f2-)"
 if [[ -n "$hb_manifest" && -f "$hb_manifest" ]]; then
-  proof_count="$(python3 -c "
-import json
-data = json.loads(open('$hb_manifest').read())
-services = data.get('migrateServices', [])
-print(len(services))
-" 2>/dev/null || printf '0')"
-  if (( proof_count >= 16 )); then
-    pass "migration artifact proof: $proof_count MIGRATE services in manifest"
+  if python3 - "$ROOT_DIR/docs/OPERATION_SKULD_MIGRATION_MANIFEST.json" "$hb_manifest" <<'PYTHON'
+import json, sys
+from pathlib import Path
+services = json.loads(Path(sys.argv[1]).read_text())['serviceInventory']['services']
+expected = sorted(item['id'] for item in services if item['classification'] == 'MIGRATE')
+actual = sorted(item['service'] for item in json.loads(Path(sys.argv[2]).read_text())['migrateServices'])
+assert expected and actual == expected, (actual, expected)
+PYTHON
+  then
+    pass 'migration artifact proof: manifest covers all MIGRATE services'
   else
-    fail "migration artifact proof: only $proof_count services (expected >=16)"
+    fail 'migration artifact proof: manifest differs from service inventory'
   fi
 else
   pass 'migration artifact proof: manifest path check skipped (fixture)'

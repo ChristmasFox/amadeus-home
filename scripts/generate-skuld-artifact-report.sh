@@ -97,14 +97,6 @@ SERVICES = [
                            'service-aware/sqlite/pubg-sqlite.manifest.json'],
     },
     {
-        'service': 'product-radar',
-        'classification': 'MIGRATE',
-        'restoreMethod': 'sqlite-backup-api-restore + encrypted-bundle-decrypt',
-        'sensitiveState': 'encrypted-bundle',
-        'artifactPattern': ['*/product-radar/product-radar-sqlite.manifest.json',
-                           'service-aware/sqlite/product-radar-sqlite.manifest.json'],
-    },
-    {
         'service': '9router',
         'classification': 'MIGRATE',
         'restoreMethod': 'docker-load exact image + restore data archive + encrypted-bundle-decrypt',
@@ -125,13 +117,6 @@ SERVICES = [
         'restoreMethod': 'external-reference: physical Avalon disk move + UUID/sentinel verify',
         'sensitiveState': 'none-required',
         'artifactPattern': ['*/immich/media-external-ref.json', 'external-ref-immich-media.json'],
-    },
-    {
-        'service': 'changedetection',
-        'classification': 'MIGRATE',
-        'restoreMethod': 'datastore-directory-archive-restore + encrypted-bundle-decrypt',
-        'sensitiveState': 'encrypted-bundle',
-        'artifactPattern': ['*/changedetection/changedetection-datastore.tar.gz'],
     },
     {
         'service': 'media-organizer-adapter',

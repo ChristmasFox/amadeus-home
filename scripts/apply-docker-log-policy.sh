@@ -81,7 +81,7 @@ audit_unknown() {
   printf '%s\n' 'UNKNOWN_LOG_OWNERS=report-only'
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
-    case " openclaw product-radar 9router immich-server immich-machine-learning immich-postgres immich-redis changedetection " in
+    case " openclaw 9router immich-server immich-machine-learning immich-postgres immich-redis " in
       *" $name "*) ;;
       *) printf 'UNKNOWN_LOG_OWNER|%s\n' "$name" ;;
     esac
@@ -92,7 +92,7 @@ audit_unknown() {
 
 audit() {
   audit_daemon
-  for name in openclaw product-radar 9router immich-server immich-machine-learning immich-postgres immich-redis changedetection; do
+  for name in openclaw 9router immich-server immich-machine-learning immich-postgres immich-redis; do
     audit_container "$name"
   done
   audit_unknown
@@ -157,10 +157,8 @@ PY
 compose_entries() {
   printf '%s\n' \
     "openclaw|$OPENCLAW_APP_DIR/docker-compose.yml" \
-    "product-radar|$RADAR_APP_DIR/docker-compose.yml" \
     "9router|/var/lib/casaos/apps/9router/docker-compose.yml" \
-    "immich|/var/lib/casaos/apps/immich/docker-compose.yml" \
-    "changedetection|/var/lib/casaos/apps/changedetection/docker-compose.yml"
+    "immich|/var/lib/casaos/apps/immich/docker-compose.yml"
 }
 
 apply_policy() {

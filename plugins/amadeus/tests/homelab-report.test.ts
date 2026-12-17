@@ -21,7 +21,7 @@ const host = {
     },
   },
 };
-const input = { host, unavailable: false, conclusion: '✅ 正常', services: { OpenClaw: true, Immich: true, Changedetection: true }, routerOk: true, anomalies: [] };
+const input = { host, unavailable: false, conclusion: '✅ 正常', services: { OpenClaw: true, Immich: true }, routerOk: true, anomalies: [] };
 
 /** Every bold span is followed by a space, a newline or the end, as the WhatsApp client requires. */
 function boldSpansAreSpaced(text: string): boolean {
@@ -62,7 +62,7 @@ test('the M204 card is Chinese, grouped, and uses one unit system', () => {
   assert.ok(text.includes('• Swap：8.00 GiB / 9.00 GiB，较今日 00:00 减少 515 MiB'));
   assert.ok(text.includes('• Avalon：已用 7.10 TiB / 7.28 TiB（98%） · 剩余 **179.62 GiB** ⚠️ 空间紧张'));
   assert.ok(text.includes('• Macintosh HD：已用 328.40 GiB / 460.38 GiB（71%） · 剩余 **131.98 GiB**'));
-  assert.ok(text.includes('• ✅ OpenClaw、Immich、Changedetection'));
+  assert.ok(text.includes('• ✅ OpenClaw、Immich'));
   assert.ok(text.includes('• ✅ 路由器（OpenWrt 独立入口）可达'));
   assert.doesNotMatch(text, /\bGB\b|\bTB\b|\bMB\b|Pressure|avg|p95|OpenWrt（独立 endpoint）/u);
   assert.equal(boldSpansAreSpaced(text), true);

@@ -20,7 +20,6 @@ fail() { printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 test_bootstrap_plan() {
   local out
   out="$(EXTERNAL_STORAGE_ROOT="$fixture/ext" \
-    FASHION_SIGLIP_PORT=18400 \
     bash "$ROOT_DIR/scripts/plan-destination-bootstrap.sh" --fixture 2>/dev/null)"
   printf '%s\n' "$out" | grep -Fq 'HOST_IDENTITY=Amadeus-M204' || fail 'bootstrap: HOST_IDENTITY not found'
   printf '%s\n' "$out" | grep -Fq 'DESTINATION_MACOS_USER=example-node' || fail 'bootstrap: MACOS_USER not example-node'

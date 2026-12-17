@@ -11,12 +11,6 @@
       "imageRef": "local/openclaw-amadeus:git-<full-sha>-<utc-build-timestamp>",
       "composeDigest": "sha256:<64-character-compose-config-digest>",
       "configDigest": "sha256:<64-character-redacted-runtime-config-fingerprint>"
-    },
-    {
-      "service": "product-radar",
-      "imageRef": "local/product-radar:git-<full-sha>-<utc-build-timestamp>",
-      "composeDigest": "sha256:<64-character-compose-config-digest>",
-      "configDigest": null
     }
   ],
   "imageDigests": [
@@ -27,14 +21,6 @@
       "version": "1.10.5",
       "builtAt": "<RFC3339 timestamp>",
       "provenanceSource": "org.opencontainers.image labels"
-    },
-    {
-      "service": "product-radar",
-      "digest": "sha256:<64-character-image-digest>",
-      "gitSha": "<full-40-character-commit-sha>",
-      "version": "1.10.5",
-      "builtAt": "<RFC3339 timestamp>",
-      "provenanceSource": "OCI labels or immutable image tag plus Git source"
     }
   ],
   "builtAt": "<RFC3339 timestamp>",

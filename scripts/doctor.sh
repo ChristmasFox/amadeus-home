@@ -52,7 +52,6 @@ else
   fail '9Router container is not running'
 fi
 
-check_required_container 'Product Radar' product-radar
 check_required_container 'Media adapter' media-organizer-adapter
 
 check_immich_container() {
@@ -114,7 +113,7 @@ else
   fail 'Docker storage accounting is unavailable'
 fi
 
-for managed in openclaw product-radar 9router immich-server immich-machine-learning immich-postgres immich-redis changedetection; do
+for managed in openclaw 9router immich-server immich-machine-learning immich-postgres immich-redis; do
   log_policy="$(orb -m "$MACHINE" -u root docker inspect --format '{{.HostConfig.LogConfig.Type}}|{{index .HostConfig.LogConfig.Config "max-size"}}|{{index .HostConfig.LogConfig.Config "max-file"}}' "$managed" 2>/dev/null || true)"
   if [[ "$log_policy" == "local|${DOCKER_LOG_MAX_SIZE}|${DOCKER_LOG_MAX_FILE}" ]]; then
     pass "bounded Docker log policy: $managed"
@@ -129,24 +128,8 @@ if command -v curl >/dev/null 2>&1; then
   else
     fail 'OpenClaw health endpoint :18789/healthz'
   fi
-  if curl -fsS --max-time 5 http://127.0.0.1:5315/health >/dev/null 2>&1; then
-    pass 'Product Radar health endpoint :5315/health'
-  else
-    fail 'Product Radar health endpoint :5315/health'
-  fi
 else
   warn 'curl is unavailable; HTTP health checks skipped'
-fi
-
-if command -v curl >/dev/null 2>&1; then
-  fashion_health="$(curl -fsS --max-time 5 "http://127.0.0.1:${FASHION_SIGLIP_PORT}/health" 2>/dev/null || true)"
-  if [ -n "$fashion_health" ] && printf '%s' "$fashion_health" | python3 -c 'import json,sys; value=json.load(sys.stdin); raise SystemExit(0 if value.get("status") == "ok" and value.get("device") == "mps" else 1)' >/dev/null 2>&1; then
-    pass "FashionSigLIP worker :${FASHION_SIGLIP_PORT}/health (MPS)"
-  elif [ "${DOCTOR_REQUIRE_FASHION_SIGLIP:-0}" = "1" ]; then
-    fail "FashionSigLIP worker :${FASHION_SIGLIP_PORT}/health is unavailable or not using MPS"
-  else
-    warn "FashionSigLIP worker :${FASHION_SIGLIP_PORT}/health is unavailable or not using MPS"
-  fi
 fi
 
 printf 'Doctor result: %s failure(s), %s warning(s).\n' "$failures" "$warnings"

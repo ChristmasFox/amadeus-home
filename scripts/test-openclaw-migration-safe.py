@@ -23,7 +23,6 @@ ingress_fixture = """openclaw local/openclaw-amadeus:test
 frpc snowdreamtech/frpc:latest
 nginx-proxy-manager jc21/nginx-proxy-manager:latest
 npm example/unrelated:latest
-changedetection dgtlmoon/changedetection.io:latest
 """
 ingress_count = subprocess.run(
     ["awk", "-f", str(Path(__file__).with_name("openclaw-ingress-count.awk"))],

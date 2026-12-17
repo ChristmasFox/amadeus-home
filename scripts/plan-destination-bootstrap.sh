@@ -113,36 +113,27 @@ Step 3.1  Restore the encrypted secret bundle from the Operation Skuld backup.
 Step 3.2  Verify secret file presence and permissions.
   Command: scripts/secrets-inventory.sh --check
 
-## Phase 4: FashionSigLIP (macOS LaunchAgent)
-
-Step 4.1  Install FashionSigLIP on destination Mac.
-  Command: scripts/install-fashion-siglip-macos.sh --apply
-  Wait for health: curl http://127.0.0.1:${FASHION_SIGLIP_PORT}/health (expect status=ok, device=mps)
-
-Step 4.2  Model cache will be redownloaded (not migrated).
-  Policy: FASHION_SIGLIP_MODEL_CACHE_POLICY=redownload (set in host-profile.env)
-
-## Phase 5: Data restoration
+## Phase 4: Data restoration
 
 See: scripts/plan-homelab-clean-restore.sh for service-by-service restore plan.
 
-## Phase 6: Image build
+## Phase 5: Lab image verification
 
-Step 6.1  Build immutable OpenClaw and Product Radar ARM64 images.
-  Command: scripts/deploy-openclaw.sh --apply --build
+Step 5.1  Verify the OpenClaw image produced by Lab auto-release.
+  Command: python3 scripts/lab-auto-release.py status
 
-Step 6.2  Run CasaOS preflight and architecture checks.
-  Command: scripts/deploy-openclaw.sh --dry-run
+Step 5.2  Run Lab preflight checks.
+  Command: python3 scripts/lab-auto-release.py preflight
 
-## Phase 7: Pre-cutover validation
+## Phase 6: Pre-cutover validation
 
-Step 7.1  Run doctor.
+Step 6.1  Run doctor.
   Command: scripts/doctor.sh
 
-Step 7.2  Run migration readiness.
+Step 6.2  Run migration readiness.
   Command: scripts/migration-readiness.sh
 
-Step 7.3  Verify all health endpoints and cron definitions.
+Step 6.3  Verify all health endpoints and cron definitions.
 
 ## Notes
 

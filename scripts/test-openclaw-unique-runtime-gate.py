@@ -8,7 +8,6 @@ safe_destination = {
     "destinationCandidateCount": 1,
     "destinationSafeMode": True,
     "destinationIngressCount": 0,
-    "destinationProductRadarCount": 0,
 }
 
 passed, count, blockers = evaluate(0, 0, safe_destination)

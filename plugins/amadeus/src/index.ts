@@ -9,7 +9,6 @@ import { registerMacosHost } from './capabilities/macos-host/register.js';
 import { registerMedia } from './capabilities/media/register.js';
 import { registerNas } from './capabilities/nas/register.js';
 import { registerNotification } from './capabilities/notification/register.js';
-import { registerProductRadar } from './capabilities/product-radar/register.js';
 import { registerVps } from './capabilities/vps/register.js';
 import { registerVoiceReplyPrompt } from './voice-reply-prompt.js';
 import { registerImageGenerationToolPolicy } from './image-generation-policy.js';
@@ -56,7 +55,6 @@ const entry = definePluginEntry({
     registerMemoryOwnerOnly(api);
     registerPrivateMemoryGuard(api);
     registerIdentity(api);
-    registerProductRadar(api);
     registerMedia(api, performanceTrace);
     registerNas(api);
     registerHomeLab(api);

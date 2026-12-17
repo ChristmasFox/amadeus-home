@@ -93,16 +93,6 @@ Default: /Volumes/Avalon/backups/operation-skuld
   Command: cp pubg-sqlite.sqlite /DATA/AppData/openclaw/data/pubg.sqlite
   Verify: sqlite3 PRAGMA integrity_check + sha256 match
 
-### Order 35 — changedetection-datastore (Product change monitoring)
-  Source: service-aware backup / changedetection-datastore.tar.gz
-  Command: tar -xzf changedetection-datastore.tar.gz -C /DATA/AppData/changedetection/
-  Verify: curl http://127.0.0.1:<port>/health
-
-### Order 40 — product-radar-sqlite (Product Radar monitor database)
-  Source: service-aware backup / sqlite/product-radar-sqlite.sqlite
-  Command: cp product-radar-sqlite.sqlite /DATA/AppData/product-radar/product-radar.sqlite
-  Verify: sqlite3 PRAGMA integrity_check + sha256 match
-
 ### Order 45 — media-adapter-state (Media organizer state)
   Source: service-aware backup / media-adapter-state.tar.gz
   Command: tar -xzf media-adapter-state.tar.gz -C /DATA/AppData/media-organizer-adapter/
@@ -157,7 +147,6 @@ Default: /Volumes/Avalon/backups/operation-skuld
   ariang: recreate from image.
   xiaoyakeeper: recreate after Docker socket review.
   dashdot: recreate as read-only host metrics.
-  fashion-siglip: install via scripts/install-fashion-siglip-macos.sh --apply; redownload model.
 
 ## Critical restore invariants
 

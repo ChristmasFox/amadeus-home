@@ -76,7 +76,6 @@ else
     label="${entry%%|*}"; name="${entry#*|}"
     check_file "$label" "$OPENCLAW_DATA_DIR/secrets/$name"
   done
-  check_file 'Product Radar environment' "$RADAR_APP_DIR/.env"
   check_dir '9Router protected provider/account state' '/DATA/AppData/9router/data'
   check_file '9Router external secret env' "$NINE_ROUTER_ENV_FILE"
   check_file 'Immich external secret env' "$IMMICH_ENV_FILE"
@@ -87,7 +86,6 @@ else
   check_file_metadata 'Immich CasaOS compose credential boundary' '/var/lib/casaos/apps/immich/docker-compose.yml'
   check_file_metadata '9Router CasaOS compose credential boundary' '/var/lib/casaos/apps/9router/docker-compose.yml'
   check_dir 'Immich PostgreSQL protected state' '/DATA/AppData/immich/pgdata'
-  check_dir 'changedetection compatibility state' '/DATA/AppData/changedetection/datastore'
   check_dir 'media adapter state' '/DATA/AppData/media-organizer-adapter'
   # Check only metadata/structure. Never print or compare file contents.
   if orb -m "$MACHINE" -u root python3 - '/var/lib/casaos/apps/immich/docker-compose.yml' '/var/lib/casaos/apps/9router/docker-compose.yml' <<'PY'

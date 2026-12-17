@@ -88,7 +88,7 @@ nine_router=$(docker images local/9router --format "{{.Repository}}:{{.Tag}}" 2>
   | grep -v "<none>" | head -n 1 || true)
 # Last-N project release images (most recent first)
 release_images=$(docker images --format "{{.Repository}}:{{.Tag}}|{{.CreatedAt}}" 2>/dev/null \
-  | grep -E "^(local/openclaw-amadeus|local/product-radar):git-" \
+  | grep -E "^local/openclaw-amadeus:git-" \
   | sort -t"|" -k2,2r | head -n 6 | cut -d"|" -f1 || true)
 # Checkpoint/deployment evidence image tags from AppData and /Volumes backup root
 checkpoint_refs=$(find /DATA/AppData/openclaw/backups -maxdepth 3 -name "*.json" 2>/dev/null \
@@ -142,7 +142,7 @@ printf 'GC_DANGLING_COUNT=%s\n' "$dangling_count"
 printf 'GC_PROJECT_IMAGE_RETENTION=%s\n' "${DEPLOYMENT_IMAGE_RETENTION_COUNT:-2}"
 orb -m "$MACHINE" -u root docker images \
     --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.CreatedAt}}' \
-  | grep -E '^(local/openclaw-amadeus|local/product-radar):git-' | sort -t'|' -k3,3r \
+  | grep -E '^local/openclaw-amadeus:git-' | sort -t'|' -k3,3r \
   > "$report_dir/project-images-raw.txt" 2>/dev/null || true
 
 # Use protected set to classify images

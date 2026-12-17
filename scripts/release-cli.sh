@@ -21,7 +21,6 @@ OPENCLAW_IMAGE=""
 PROMOTE_LIVE_CANDIDATE=0
 PROMOTION_CHECKPOINT_REF=""
 CANDIDATE_MANIFEST=""
-LINEAGE_BRIDGE=0
 CREATE_TAG=0
 LIVE=0
 ENVIRONMENT=""
@@ -83,7 +82,6 @@ while (($#)); do
     --promote-live-candidate) PROMOTE_LIVE_CANDIDATE=1 ;;
     --checkpoint-ref) (($# >= 2)) || fail '--checkpoint-ref requires a value'; PROMOTION_CHECKPOINT_REF="$2"; shift ;;
     --candidate-manifest) (($# >= 2)) || fail '--candidate-manifest requires a path'; CANDIDATE_MANIFEST="$2"; shift ;;
-    --lineage-bridge) LINEAGE_BRIDGE=1 ;;
     --create-tag) CREATE_TAG=1 ;;
     --live) LIVE=1 ;;
     --environment) (($# >= 2)) || fail '--environment requires a value'; ENVIRONMENT="$2"; shift ;;
@@ -135,7 +133,6 @@ if [[ "$PRODUCT" == gate ]]; then
   ENVIRONMENT="${ENVIRONMENT:-gate-local}"
   [[ "$ENVIRONMENT" =~ ^gate-(local|staging|prod)$ ]] || fail 'Gate environment must be gate-local, gate-staging, or gate-prod'
   ((BUILD_MODE_SET == 0)) || fail 'Gate is frozen. Build options are unavailable.'
-  ((LINEAGE_BRIDGE == 0)) || fail 'lineage bridge applies only to the Lab image pair'
   ((LIVE == 0)) || fail 'Gate runtime reads require an explicit sanitized --runtime-snapshot'
   [[ -z "$MEMORY_ACCEPTANCE" ]] || fail '--memory-acceptance applies only to Lab'
   case "$COMMAND" in
@@ -172,7 +169,7 @@ run_lab_deploy_plan() {
   local -a args=()
   if [[ "$COMMAND" == candidate ]]; then args+=(--candidate); fi
   if ((OPENCLAW_ONLY)); then args+=(--openclaw-only --image "$OPENCLAW_IMAGE"); fi
-  if ((LINEAGE_BRIDGE)); then args+=(--lineage-bridge --build); else args+=("--$BUILD_MODE"); fi
+  args+=("--$BUILD_MODE")
   bash "$ROOT_DIR/scripts/deploy-openclaw.sh" "${args[@]}"
 }
 
@@ -218,15 +215,9 @@ PY
       || fail '--checkpoint-ref must be an existing protected directory with mode 0700.'
     checkpoint="$PROMOTION_CHECKPOINT_REF"
   elif [[ "$phase" == release ]]; then
-    if ((LINEAGE_BRIDGE)); then
-      bash "$ROOT_DIR/scripts/deploy-openclaw.sh" --apply --build --lineage-bridge --full-verify 2>&1 | tee "$temp_output"
-    else
-      bash "$ROOT_DIR/scripts/deploy-openclaw.sh" --apply "--$BUILD_MODE" --full-verify 2>&1 | tee "$temp_output"
-    fi
+    bash "$ROOT_DIR/scripts/deploy-openclaw.sh" --apply "--$BUILD_MODE" --full-verify 2>&1 | tee "$temp_output"
   else
-    if ((LINEAGE_BRIDGE)); then
-      candidate_args=(--apply --candidate --build --lineage-bridge)
-    elif ((OPENCLAW_ONLY)); then
+    if ((OPENCLAW_ONLY)); then
       candidate_args=(--apply --candidate --openclaw-only --no-build --image "$OPENCLAW_IMAGE")
     else
       candidate_args=(--apply --candidate "--$BUILD_MODE")
@@ -360,7 +351,6 @@ case "$COMMAND" in
     if ((APPLY)); then
       require_clean_tree
       if [[ "$PRODUCT" == lab ]]; then
-        if ((LINEAGE_BRIDGE)); then BUILD_MODE=build; fi
         version_tag="lab/v$VERSION"
         if [[ "$COMMAND" == release ]]; then
           if git -C "$ROOT_DIR" rev-parse --verify --quiet "refs/tags/$version_tag" >/dev/null; then
@@ -433,7 +423,7 @@ rows = document.get('imageDigests')
 if not isinstance(rows, list) or not rows:
     raise SystemExit('release manifest has no controlled service images')
 services = [row.get('service') if isinstance(row, dict) else None for row in rows]
-if len(set(services)) != len(services) or any(service not in {'openclaw', 'product-radar'} for service in services):
+if services != ['openclaw']:
     raise SystemExit('release manifest contains invalid or duplicate Lab services')
 for service in services:
     print(service)
@@ -464,7 +454,7 @@ PY
   rollback-plan)
     ((APPLY == 0)) || fail 'rollback-plan is read-only'
     if [[ "$PRODUCT" == lab ]]; then
-      printf '%s\n' 'ROLLBACK=manual review of the protected OpenClaw/Product Radar checkpoint and saved Compose files'
+      printf '%s\n' 'ROLLBACK=manual review of the protected OpenClaw checkpoint and saved Compose file'
       printf '%s\n' 'DATA=preserve the live SQLite/WAL, Workspace, MEMORY.md and user state; do not restore an old whole-data snapshot over newer writes'
       printf '%s\n' 'APPLY=not-performed; use the guarded deploy/checkpoint procedure only after explicit approval'
     else
