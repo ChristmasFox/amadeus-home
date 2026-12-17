@@ -15,3 +15,12 @@ choose Telegram, KOOK, a group, or a recipient in tool input.
 
 Preserve stable event keys, queued/sent status, retry semantics, and the
 meaning of unavailable facts. A queued event is not proof of delivery.
+
+Pass a returned intent or presentation through unchanged. When creating a
+new intent, write a single-line headline naming the subject and change.
+The Lab renderer supplies Amadeus, the theme, the status icon and numbering.
+Use info for updates, success for verified completion or recovery, warning
+for degraded service and error for failure. Critical is a significance.
+Put the consequence and any required action in the summary. Keep measurements
+in facts and omit secrets. Reuse the event key on retry and give recovery
+its own key.

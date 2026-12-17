@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import type { OwnerNotificationPresentation } from '@rine-kit/presentation';
-import { enqueueOwnerEvent, isTrustedOwnerContext, notificationParts, OwnerNotifier, ownerEvent, ownerEventForContext } from '../src/owner.js';
+import { enqueueOwnerEvent, isTrustedOwnerContext, notificationParts, OwnerNotifier, ownerEvent, ownerEventForContext, renderOwnerMessage } from '../src/owner.js';
 
 function notification(overrides: Partial<OwnerNotificationPresentation> = {}): OwnerNotificationPresentation {
   return {
@@ -25,6 +25,35 @@ function notification(overrides: Partial<OwnerNotificationPresentation> = {}): O
     ...overrides,
   };
 }
+
+test('owner delivery standardizes titles and keeps the structured body', () => {
+  const event = ownerEvent(notification({
+    headline: 'Amadeus • D-Mail · ☁️ VPS\n晨间报告',
+    theme: 'dmail',
+    facts: [{ label: '服务', value: 3, evidenceRefs: ['probe'] }],
+    worldLineClosing: true,
+  }));
+  assert.equal(renderOwnerMessage(event), 'Amadeus · D-Mail · 🔔 VPS 晨间报告\n\nhello\n\n- 服务：3\n\nEl Psy Kongroo.');
+  assert.equal(event.headline, 'Amadeus • D-Mail · ☁️ VPS\n晨间报告');
+});
+
+test('owner delivery adapts legacy titles and preserves Grafana drill and reminder categories', () => {
+  for (const [severity, theme, headline, expected] of [
+    ['success', 'worldline_convergence', 'Amadeus v1 · 世界线收束', '世界线收束 · 🟢 v1'],
+    ['info', 'dmail', '*D-Mail · IBM-5100*　12/17 晨报', 'D-Mail · 🔔 IBM-5100 12/17 晨报'],
+    ['info', 'dmail', 'Amadeus 服务状态', 'D-Mail · 🔔 Amadeus 服务状态'],
+    ['warning', 'worldline_divergence', '世界线偏移 · 存储容量预警', '世界线偏移 · 🟠 存储容量预警'],
+    ['error', 'ibn_5100', '关键节点失联', 'IBN 5100 · 🔴 关键节点失联'],
+    ['info', 'worldline_observation', 'Amadeus • 世界线观测', '世界线观测 · 🔔 test'],
+  ] as const) {
+    const event = ownerEvent(notification({ severity, theme, headline }));
+    assert.equal(renderOwnerMessage(event), `Amadeus · ${expected}\n\nhello`);
+  }
+  for (const headline of ['Amadeus · 演练 · 🧪 告警', 'Amadeus · 世界线档案 · 🔁 备份超期（持续故障提醒）']) {
+    const event = ownerEvent(notification({ source: 'grafana-alerting', headline }));
+    assert.equal(renderOwnerMessage(event), `${headline}\n\nhello`);
+  }
+});
 
 test('owner context trusts only owner senders or OpenClaw cron sessions', () => {
   const base = {} as OpenClawPluginToolContext;
@@ -201,7 +230,7 @@ test('legacy title/message payloads are readable only from pending files, not ac
     } as unknown as OpenClawPluginApi;
     const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'secondary', notificationOutboxDir: directory } as never);
     assert.equal(await notifier.drain(), 1);
-    assert.match(String(sent[0]?.message), /old message/u);
+    assert.equal(sent[0]?.message, 'Amadeus · 世界线观测 · 🔔 Legacy\n\nold message');
     assert.equal(sent[0]?.agentId, 'main');
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -358,6 +387,9 @@ test('migration-safe owner notifier blocks direct delivery and pending-outbox re
 test('long owner notifications split without losing facts, update time, closing, or idempotency keys', () => {
   const event = ownerEvent(notification({
     eventKey: 'long:event',
+    headline: 'Amadeus v1 · 世界线收束',
+    theme: 'worldline_convergence',
+    severity: 'success',
     dataUpdatedAt: '2026-09-19T23:00:00.000Z',
     summary: Array.from({ length: 400 }, (_, index) => `summary-${index}`).join(' '),
     facts: Array.from({ length: 12 }, (_, index) => ({ label: `fact-${index}`, value: index, evidenceRefs: [`evidence-${index}`] })),
@@ -365,6 +397,11 @@ test('long owner notifications split without losing facts, update time, closing,
   }));
   const parts = notificationParts(event);
   assert.ok(parts.length > 1);
+  for (const [index, part] of parts.entries()) {
+    const message = renderOwnerMessage(part);
+    assert.equal(message.split('\n')[0], `Amadeus · 世界线收束 · 🟢 v1 (${index + 1}/${parts.length})`);
+    assert.ok(message.length <= 2_800);
+  }
   assert.deepEqual(parts.flatMap((part) => part.facts), event.facts);
   assert.ok(parts.every((part) => part.dataUpdatedAt === event.dataUpdatedAt));
   assert.equal(parts.filter((part) => part.worldLineClosing === true).length, 1);

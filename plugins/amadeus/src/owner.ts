@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import type { OwnerNotificationPresentation } from '@rine-kit/presentation';
-import { assertValid, renderOwnerNotification, validateOwnerNotificationPresentation } from '@rine-kit/presentation';
+import { assertValid, renderOwnerNotification, validateOwnerNotificationPresentation, WORLDLINE_THEME_LABELS } from '@rine-kit/presentation';
 import { readRequiredFile, type AmadeusConfig } from './config.js';
 
 export interface OwnerEvent extends OwnerNotificationPresentation {
@@ -170,6 +170,34 @@ async function markSent(event: OwnerEvent, outboxDir: string): Promise<void> {
   }
 }
 
+const severityIcons: Record<OwnerEvent['severity'], string> = {
+  info: '🔔', success: '🟢', warning: '🟠', error: '🔴',
+};
+
+function ownerHeadline(event: OwnerEvent): string {
+  const title = event.headline.replace(/\s+/gu, ' ').trim();
+  if (event.source === 'grafana-alerting' && /^Amadeus · .+ · [🔴🟠🔔🟢🧪🔁] /u.test(title)) return title;
+
+  const prefix = `Amadeus · ${WORLDLINE_THEME_LABELS[event.theme]} · ${severityIcons[event.severity]} `;
+  if (title.startsWith(prefix)) return title;
+  let subject = title
+    .replace(/^Amadeus (?:[•·] |(?=v?\d|候选世界线 · ))/u, '')
+    .replace(/^\*D-Mail · IBM-5100\* /u, 'IBM-5100 ');
+  for (const label of Object.values(WORLDLINE_THEME_LABELS)) {
+    if (subject === label) subject = '';
+    const start = `${label} · `;
+    const end = ` · ${label}`;
+    if (subject.startsWith(start)) subject = subject.slice(start.length);
+    if (subject.endsWith(end)) subject = subject.slice(0, -end.length);
+  }
+  subject = subject.replace(/^[🖥☁🔧⚠🔔🟢🟠🔴]\uFE0F? /u, '');
+  return prefix + (subject || event.source.replace(/\s+/gu, ' '));
+}
+
+export function renderOwnerMessage(event: OwnerEvent): string {
+  return renderOwnerNotification({ ...event, headline: ownerHeadline(event) }, { now: event.occurredAt });
+}
+
 function splitMessage(message: string, limit = 2_800): string[] {
   if (message.length <= limit) return [message];
   const chunks: string[] = [];
@@ -199,7 +227,7 @@ function eventFromUnits(event: OwnerEvent, units: NotificationUnit[], index: num
     theme: event.theme,
     eventKey: `${event.eventKey}:part:${index + 1}/${total}`,
     source: event.source,
-    headline: `${event.headline} (${index + 1}/${total})`,
+    headline: `${ownerHeadline(event)} (${index + 1}/${total})`,
     facts,
     ...(index === total - 1 && event.links?.length ? { links: event.links } : {}),
     ...(summary ? { summary } : {}),
@@ -211,7 +239,7 @@ function eventFromUnits(event: OwnerEvent, units: NotificationUnit[], index: num
 }
 
 export function notificationParts(event: OwnerEvent): OwnerEvent[] {
-  const rendered = renderOwnerNotification(event, { now: event.occurredAt });
+  const rendered = renderOwnerMessage(event);
   if (rendered.length <= 2_800) return [event];
   const units: NotificationUnit[] = [
     ...(event.summary ? splitMessage(event.summary, 2_000).map((value) => ({ kind: 'summary' as const, value })) : []),
@@ -224,7 +252,7 @@ export function notificationParts(event: OwnerEvent): OwnerEvent[] {
   for (const unit of units) {
     const candidate = [...current, unit];
     const renderedCandidate = eventFromUnits(event, candidate, groups.length, units.length);
-    if (current.length && renderOwnerNotification(renderedCandidate, { now: event.occurredAt }).length > 2_800) {
+    if (current.length && renderOwnerMessage(renderedCandidate).length > 2_800) {
       groups.push(current);
       current = [unit];
     } else {
@@ -301,7 +329,7 @@ export class OwnerNotifier {
       agentId: 'main',
       to: target,
       accountId: this.config.ownerWhatsappAccountId,
-      message: renderOwnerNotification(event, { now: event.occurredAt }),
+      message: renderOwnerMessage(event),
       idempotencyKey: event.eventKey,
     }, { timeoutMs: 20_000 });
   }

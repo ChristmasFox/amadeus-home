@@ -53,6 +53,16 @@ if [[ -z "$EVENT_KEY" || -z "$SOURCE" || -z "$SUMMARY" ]]; then
   exit 2
 fi
 
+case "$SIGNIFICANCE" in
+  minor|notable|major|critical) ;;
+  *) usage >&2; exit 2 ;;
+esac
+case "$SEVERITY" in
+  info|success|warning|error) ;;
+  critical) SEVERITY=error; SIGNIFICANCE=critical ;;
+  *) usage >&2; exit 2 ;;
+esac
+
 if ! command -v python3 >/dev/null 2>&1; then
   exit "$STRICT"
 fi

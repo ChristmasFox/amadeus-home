@@ -1,5 +1,7 @@
 # Proactive notification producer inventory
 
+[Lab 主人通知接入规范与本地预览](OWNER_NOTIFICATIONS.md)
+
 All producers below write a transport-neutral owner event or intent. The
 producer does not choose a WhatsApp/Telegram destination; the Amadeus owner
 outbox and delivery policy own that boundary.
@@ -19,6 +21,11 @@ outbox and delivery policy own that boundary.
 | Storage health and maintenance | `scripts/storage-health.sh` / `scripts/storage-maintenance.sh` | External-volume identity, capacity, migration and bounded Docker-maintenance facts; missing storage remains an explicit failure | observation or divergence | ACTIVE |
 | Media organizer | `plugins/amadeus/src/media.ts` | Completed operation facts from the adapter | 世界线收束 | ACTIVE |
 | NAS | `plugins/amadeus/src/nas.ts` | Interactive read-only capability; no proactive notification side effect | none | ACTIVE / no proactive event |
+| Grafana alerts | `infra/network-observatory/alert-bridge/alert_bridge.py` | Structured owner events for firing, drills, reminders and recovery | alert-specific category and status | ACTIVE |
+| IBM-5100 morning report | `infra/network-observatory/ibm5100/reports/morning.py` | Scheduled report via owner script | D-Mail | ACTIVE |
+| OpenWrt recovery | `infra/macos/utm-openwrt-probe.py` | Local retry queue forwards incident phases via owner script | 世界线观测 | ACTIVE |
+| VPS Reality switch | `infra/macos/vps_reality_failover.py` | Switch outcome as structured owner event | divergence or convergence | ACTIVE |
+| Lab automatic repair | `scripts/lab-auto-repair.py` | Repair status via owner script | script-selected | ACTIVE |
 | Owner native tool | `plugins/amadeus/src/capabilities/notification/register.ts` | Accepts either validated presentation or intent; intent is adapted deterministically | policy-selected | ACTIVE |
 | Schedulers | OpenClaw cron with `--no-deliver` | Schedules tools and passes returned structured payloads to the owner tool | producer-specific | ACTIVE |
 
