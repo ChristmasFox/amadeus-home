@@ -2,11 +2,11 @@
 
 推送 main 后，GitHub 在云端运行 Lab source regression。较新的推送可以取消旧测试。Lab CD 只接受仓库所有者触发的 main push 结果，手动运行 CI 不能替代 push。
 
-## 选择一个调度入口
+## GitHub 跨仓库调度
 
-- GitHub 直连模式使用 lab-dispatch.yml。在 amadeus-home 的 Actions Secrets 设置 AMADEUS_OPS_DISPATCH。细粒度令牌只选 amadeus-ops，只授予 Actions 读写和默认的 Metadata 读取。令牌到期前需轮换。确认私有工作流收到请求后停用旧 Webhook。
-- 无令牌时使用签名 Webhook。GitHub 将 workflow_run 交给网关，M204 的 com.amadeus.lab-ci-webhook 校验 HMAC、仓库、分支、工作流、触发人与重跑人，再用本机 gh 转交私有工作流。返回 202 表示请求已交给 GitHub，未确认时返回 503。接收器离线期间的漏投可在 Recent Deliveries 补发。没有定时轮询。
-- 只启用一个入口。令牌失效时直连会报错，不会自行恢复旧入口。恢复旧入口前先确认签名接收器可用。
+公开仓库的 lab-dispatch.yml 只向私有仓库发送源码 SHA 和 CI 运行 ID。调度任务在 GitHub 云端执行。M204 暂时离线时，已创建的 Lab CD 任务在 GitHub 排队。旧的签名 Webhook、M204 接收器和网关路由均已停用。
+
+在 amadeus-home 的 Actions Secrets 设置 AMADEUS_OPS_DISPATCH。细粒度令牌只选 amadeus-ops，授予 Actions 读写和默认的 Metadata 读取。到期前轮换。凭据缺失或失效时，修复后重跑失败的 Dispatch Lab deployment，确认私有仓库收到相同 CI 运行 ID 的任务。不要同时开启 Webhook。
 
 ## 发布与恢复
 

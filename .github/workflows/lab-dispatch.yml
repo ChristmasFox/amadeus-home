@@ -31,8 +31,8 @@ jobs:
           SOURCE_RUN: ${{ github.event.workflow_run.id }}
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::notice::AMADEUS_OPS_DISPATCH is unset. Using the signed webhook fallback."
-            exit 0
+            echo "::error::Set AMADEUS_OPS_DISPATCH in Actions secrets and rerun this dispatch."
+            exit 1
           fi
           gh api --silent -X POST repos/ChristmasFox/amadeus-ops/actions/workflows/deploy.yml/dispatches \
             -f ref=main -f "inputs[sha]=$SOURCE_SHA" -f "inputs[run_id]=$SOURCE_RUN"
