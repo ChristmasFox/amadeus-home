@@ -178,6 +178,7 @@ ARG OCI_SOURCE_REVISION=unknown
 ARG OCI_PRODUCT_VERSION=unknown
 ARG OCI_BUILD_TIMESTAMP=unknown
 LABEL org.opencontainers.image.title="OpenClaw Amadeus agent" \
+      org.opencontainers.image.description="OpenClaw runtime with the Amadeus and PUBG plugins" \
       org.opencontainers.image.source="agent-monorepo" \
       org.opencontainers.image.version="${OCI_PRODUCT_VERSION}" \
       org.opencontainers.image.revision="${OCI_SOURCE_REVISION}" \
