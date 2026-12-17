@@ -77,6 +77,15 @@ injects synthetic 429/503 and safety-refusal failures into the exact compiled
 live 9Router image Combo helper without changing providers/accounts or sending
 a paid request. These tests do not induce a live primary fault.
 
+### 语音模型热切换
+
+在 9Router 的 SYSTEM → Media Providers 中打开对应页面，选择后点「保存设置」。
+页面会重新读取别名确认保存。刷新后可核对当前选项，下一次请求生效。
+
+- Text To Speech 顶部的 Kurisu 语音合成只调整 `amadeus-tts`，保留 Kurisu 音色和情绪。默认 Fish S3 Pro Free → S3 Pro → 本地 S2 Pro。也可选付费 S3 Pro 优先再回退本地，或仅本地。
+- Speech To Text 顶部的 Amadeus 语音识别调整共享别名 `amadeus-asr`，可选 Qwen、OpenAI API 或 Codex。请求音频会发往所选渠道，需有可用账号。识别只用所选模型，不跨渠道重试。
+- 语音使用受保护的原生模型别名接口。回滚到缺少语音选择器的旧镜像前，先将合成与识别改回默认选项。
+
 ## Source-preserving upgrades
 
 **Production policy migration:** the owner-specific account allowlist is now excluded from Git in the community release branch. Before merging or building another production image, copy the existing policy into the protected local file per [the migration runbook](../../docs/PRODUCTION_9ROUTER_POLICY_MIGRATION.md). Deployment refuses a missing, invalid or mismatched private policy before the container switch. The already-running instance is unchanged.

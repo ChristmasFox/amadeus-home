@@ -46,6 +46,14 @@ class ProvisionTest(unittest.TestCase):
         self.assertEqual(routes.ensure_alias(api, "amadeus-tts", routes.TTS_MODEL), "existing")
         self.assertEqual(len(api.writes), 3)
 
+    def test_dashboard_routes_are_preserved(self):
+        api = FakeDashboard()
+        for alias, default in [("amadeus-tts", routes.TTS_MODEL), ("amadeus-asr", "selfhosted-stt/qwen-audio-3.0-asr-flash")]:
+            for selected in routes.DASHBOARD_ROUTES[alias]:
+                api.aliases[alias] = selected
+                self.assertEqual(routes.ensure_alias(api, alias, default), "existing")
+        self.assertFalse(api.writes)
+
     def test_drift_fails_closed(self):
         api = FakeDashboard()
         api.connections = [{"name": routes.TTS_CONNECTION, "provider": routes.TTS_PROVIDER, "providerSpecificData": {"baseUrl": "http://wrong"}}]

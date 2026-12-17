@@ -17,7 +17,7 @@ export const CLOUD_GAIN_DB = -3;
 
 export const LOCAL_MODEL = 'Fish-Audio-S2-Pro-8bit';
 export const LOCAL_PROVIDER = 'fish-s2-pro-mlx';
-export const MODEL_ALIASES = new Set(['amadeus-tts', 'qwen3-tts-1.7b']);
+export const MODEL_ALIASES = new Set(['amadeus-tts', 'qwen3-tts-1.7b', 'amadeus-paid', 'amadeus-local']);
 export const VOICE_ID = 'kurisu-v1';
 export const OKABE_VOICE_ID = 'Okabe-v1';
 export const MAYURI_VOICE_ID = 'Mayuri-v1';
@@ -430,7 +430,10 @@ const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 
       : data.voice === MAYURI_VOICE_ID ? mayuriCloudVoiceId
       : data.voice === MAYURI_V2_VOICE_ID ? mayuriV2CloudVoiceId
       : undefined;
-    const cloudModels = cloudVoiceIdForRequest ? CLOUD_MODELS : [];
+    const kurisu = data.voice === VOICE_ID;
+    const localOnly = kurisu && data.model === 'amadeus-local';
+    const cloudModels = !cloudVoiceIdForRequest || localOnly ? []
+      : kurisu && data.model === 'amadeus-paid' ? CLOUD_MODELS.slice(1) : CLOUD_MODELS;
     if (cloudModels.length > 0) {
       let releaseCloud;
       let primaryAttempted = false;
@@ -500,9 +503,9 @@ const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 
       if (!response.ok || !response.body) throw Object.assign(new Error('provider_unavailable'), { category: 'provider_unavailable' });
       const audio = await readBounded(typeof response.body.getReader === 'function' ? Readable.fromWeb(response.body) : response.body, MAX_AUDIO, localDeadline);
       if (!validAudio(audio, format)) throw Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' });
-      sendAudio(audio, format, LOCAL_PROVIDER, 'local');
+      sendAudio(audio, format, LOCAL_PROVIDER, localOnly ? false : 'local');
       recordTtsMetric({ ts: Date.now(), model: LOCAL_PROVIDER, voice: data.voice, ok: true, synth_ms: Date.now() - localStarted });
-      console.info(JSON.stringify({ run_id: runId, tts_provider: LOCAL_PROVIDER, provider_ms: Date.now() - localStarted, fallback_reason: lastReason, final_status: 'success' }));
+      console.info(JSON.stringify({ run_id: runId, tts_provider: LOCAL_PROVIDER, provider_ms: Date.now() - localStarted, ...(localOnly ? {} : { fallback_reason: lastReason }), final_status: 'success' }));
       return;
     } catch (error) { lastReason = error?.category === 'busy' ? 'busy' : (classifyLocalFailure(error).category || 'provider_unavailable'); }
     finally { if (releaseLocal) releaseLocal(); }

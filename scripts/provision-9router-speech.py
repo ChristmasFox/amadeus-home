@@ -24,7 +24,11 @@ ASR_URL = "http://127.0.0.1:20129/v1/audio/transcriptions"
 TTS_ADAPTER_URL = "http://127.0.0.1:20130"
 # Compatibility alias used by the existing deterministic provisioning tests.
 TTS_URL = TTS_ADAPTER_URL
-TTS_MODEL = "selfhosted-tts/qwen3-tts-1.7b/kurisu-v1"
+TTS_MODEL = "selfhosted-tts/amadeus-tts/kurisu-v1"
+DASHBOARD_ROUTES = {
+    "amadeus-tts": {TTS_MODEL, "selfhosted-tts/qwen3-tts-1.7b/kurisu-v1", "selfhosted-tts/amadeus-paid/kurisu-v1", "selfhosted-tts/amadeus-local/kurisu-v1"},
+    "amadeus-asr": {"selfhosted-stt/qwen-audio-3.0-asr-flash", "openai/gpt-4o-transcribe", "cx/transcribe"},
+}
 
 
 def ensure_connection(api: Dashboard, provider: str, name: str, key: str, url: str) -> str:
@@ -49,7 +53,7 @@ def ensure_connection(api: Dashboard, provider: str, name: str, key: str, url: s
 def ensure_alias(api: Dashboard, alias: str, model: str) -> str:
     aliases = api.request("GET", "/api/models/alias").get("aliases", {})
     current = aliases.get(alias)
-    if current == model:
+    if current == model or (model in DASHBOARD_ROUTES.get(alias, ()) and current in DASHBOARD_ROUTES[alias]):
         return "existing"
     if current is not None:
         # The old amadeus-asr Chat Combo is separate storage; an alias may not
