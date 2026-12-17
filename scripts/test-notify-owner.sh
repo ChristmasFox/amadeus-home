@@ -97,6 +97,7 @@ for event, title, severity, status in [
     assert f'状态：{status}' in item['summary']
 PY
 
+sed -n '/^deploy_stage owner-notify$/,/^done$/p' "$ROOT_DIR/scripts/deploy-openclaw.sh" | grep -Fq -- '--severity success'
 grep -Fq -- 'for owner_outbox in "$CHECKPOINT_DIR/owner-smoke" "$OPENCLAW_DATA_DIR/notifications"' "$ROOT_DIR/scripts/deploy-openclaw.sh"
 grep -Fq -- 'Owner deployment notification remained pending after 30 seconds.' "$ROOT_DIR/scripts/deploy-openclaw.sh"
 
