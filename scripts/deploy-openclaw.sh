@@ -405,8 +405,13 @@ deploy_stage verify
   # since the last install (a no-op otherwise), so a dependency bump cannot fail the release or leave stale modules.
   bash "$ROOT_DIR/scripts/sync-main-deps.sh" "$ROOT_DIR"
   reuse_lab_ci=0
+  reuse_lab_preflight=0
   if ((APPLY && CANDIDATE && !FULL_VERIFY)) && [[ "${LAB_VERIFIED_CI_SHA:-}" == "$SOURCE_REVISION" ]]; then
     reuse_lab_ci=1
+    if [[ "${LAB_VERIFIED_PREFLIGHT_SHA:-}" == "$SOURCE_REVISION" ]]; then
+      reuse_lab_preflight=1
+      printf 'LAB_PREFLIGHT_REUSED=%s\n' "$SOURCE_REVISION"
+    fi
     printf 'LAB_CI_REUSED=%s\n' "$SOURCE_REVISION"
   fi
   if ((FULL_VERIFY)); then
@@ -430,7 +435,11 @@ deploy_stage verify
       python3 -m py_compile scripts/openclaw_prepare.py
     fi
     if ((!reuse_lab_ci)); then pnpm test:openclaw-image-route-authority; fi
-    pnpm test:model-capability-adapter
+    if ((reuse_lab_preflight)); then
+      pnpm test:model-capability-runtime
+    else
+      pnpm test:model-capability-adapter
+    fi
   fi
   node --check scripts/patch-openclaw-channel-identity.mjs
   node --check scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs
@@ -442,12 +451,14 @@ deploy_stage verify
   node --check scripts/patch-openclaw-memory-provenance.mjs
   node --check scripts/patch-openclaw-memory-corpus.mjs
   node --check scripts/patch-openclaw-session-history-projection.mjs
-  node scripts/test-patch-openclaw-heartbeat-silence.mjs
-  node scripts/test-patch-openclaw-memory-core.mjs
-  node scripts/test-patch-openclaw-memory-provenance.mjs
-  node scripts/test-patch-openclaw-memory-corpus.mjs
-  node scripts/test-patch-openclaw-session-history-projection.mjs
-  node scripts/test-patch-openclaw-whatsapp-voice-lifecycle.mjs
+  if ((!reuse_lab_preflight)); then
+    node scripts/test-patch-openclaw-heartbeat-silence.mjs
+    node scripts/test-patch-openclaw-memory-core.mjs
+    node scripts/test-patch-openclaw-memory-provenance.mjs
+    node scripts/test-patch-openclaw-memory-corpus.mjs
+    node scripts/test-patch-openclaw-session-history-projection.mjs
+    node scripts/test-patch-openclaw-whatsapp-voice-lifecycle.mjs
+  fi
   node --check scripts/patch-openclaw-voice-failure.mjs
   node --check scripts/patch-openclaw-whatsapp-media-agent.mjs
   node scripts/test-patch-openclaw-whatsapp-media-agent.mjs

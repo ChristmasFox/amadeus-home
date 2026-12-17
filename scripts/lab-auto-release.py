@@ -600,8 +600,9 @@ def live_release_sha(root: Path, release_sha: str) -> str | None:
     return max(live, key=lambda sha: int(git(root, "show", "-s", "--format=%ct", sha) or 0))
 
 
-def run_preflight(tree: Path, *, managed: bool = False) -> str | None:
+def run_preflight(tree: Path, *, managed: bool = False, verified_ci_sha: str | None = None) -> str | None:
     """Return the first failing script. Only the managed checkout may install dependencies."""
+    reuse_core = managed and verified_ci_sha and verified_ci_sha == git(tree, "rev-parse", "HEAD")
     checks = []
     if managed:
         checks.append(["bash", "scripts/sync-main-deps.sh"])
@@ -609,6 +610,9 @@ def run_preflight(tree: Path, *, managed: bool = False) -> str | None:
     for patch in ("memory-corpus", "memory-core", "memory-provenance", "heartbeat-silence",
                   "session-history-projection", "whatsapp-voice-lifecycle", "whatsapp-account-session",
                   "whatsapp-status"):
+        if patch == "memory-core" and reuse_core:
+            print(f"LAB_PREFLIGHT_CI_REUSED=memory-core sha={verified_ci_sha}")
+            continue
         checks.append(["node", f"scripts/test-patch-openclaw-{patch}.mjs"])
     for test in ("memory-policy", "prompt-cache-key"):
         checks.append([sys.executable, "-B", f"scripts/test-openclaw-{test}.py"])
@@ -686,10 +690,12 @@ def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, atte
     print(f"LAB_AUTO_RELEASE=owner_failure_notify sha={short_sha} stage={stage} rc={res.returncode}")
 
 
-def deploy_pending(root: Path, pending: dict[str, Any], *, verified_ci_sha: str | None = None) -> dict[str, Any]:
+def deploy_pending(root: Path, pending: dict[str, Any], *, verified_ci_sha: str | None = None,
+                   verified_preflight_sha: str | None = None) -> dict[str, Any]:
     tree = checkout_for_sha(root, str(pending["releaseSha"]))
     env = deployment_environment(str(pending["releaseSha"]))
     env.pop("LAB_VERIFIED_CI_SHA", None)
+    env.pop("LAB_VERIFIED_PREFLIGHT_SHA", None)
     base = live_release_sha(root, str(pending["releaseSha"]))
     if base:
         env["LAB_SMOKE_BASE_SHA"] = base
@@ -701,6 +707,8 @@ def deploy_pending(root: Path, pending: dict[str, Any], *, verified_ci_sha: str 
     if kind == "candidate":
         if verified_ci_sha == pending["releaseSha"]:
             env["LAB_VERIFIED_CI_SHA"] = verified_ci_sha
+            if verified_preflight_sha == verified_ci_sha:
+                env["LAB_VERIFIED_PREFLIGHT_SHA"] = verified_preflight_sha
         deploy_args = ["bash", "scripts/deploy-openclaw.sh", "--apply", "--candidate", "--openclaw-only", "--build-openclaw"]
     elif kind == "formal":
         deploy_args = ["bash", "scripts/deploy-openclaw.sh", "--apply", "--auto-release", "--build-openclaw"]
@@ -969,6 +977,7 @@ def release_once(root: Path) -> None:
                 notify_owner_deploy_failure(source_root, kind, release_sha, attempt=int(pending.get("attempts", 0)), final=True)
                 return
             verified_ci_sha = None
+            verified_preflight_sha = None
             if kind == "candidate":
                 ci = lab_ci_status(source_root, release_sha)
                 if pending.get("ciStatus") != ci:
@@ -978,7 +987,8 @@ def release_once(root: Path) -> None:
                 if ci != "success":
                     return
                 verified_ci_sha = release_sha
-                failure = run_preflight(checkout_for_sha(source_root, release_sha), managed=True)
+                failure = run_preflight(checkout_for_sha(source_root, release_sha), managed=True,
+                                        verified_ci_sha=verified_ci_sha)
                 if failure:
                     if pending.get("preflightFailure") != failure:
                         pending["preflightFailure"] = failure
@@ -991,6 +1001,7 @@ def release_once(root: Path) -> None:
                             notify_owner_deploy_failure(source_root, kind, release_sha, preflight=failure)
                     print(f"LAB_AUTO_RELEASE=preflight_failed sha={release_sha[:12]} check={failure}")
                     return
+                verified_preflight_sha = release_sha
                 pending.pop("preflightFailure", None)
                 if fetch_main(source_root) != release_sha:
                     print(f"LAB_AUTO_RELEASE=main_advanced sha={release_sha[:12]}")
@@ -1000,7 +1011,8 @@ def release_once(root: Path) -> None:
             state["pending"] = pending
             save_state(state)
             try:
-                deployment = deploy_pending(source_root, pending, verified_ci_sha=verified_ci_sha)
+                deployment = deploy_pending(source_root, pending, verified_ci_sha=verified_ci_sha,
+                                            verified_preflight_sha=verified_preflight_sha)
             except AutomationError as exc:
                 print(
                     "LAB_AUTO_RELEASE=deployment_failed kind=" + kind

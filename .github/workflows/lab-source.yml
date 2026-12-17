@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: lab-source-${{ github.event_name }}-${{ github.workflow }}-${{ github.ref }}
@@ -20,6 +21,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Select Lab checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 scripts/lab_ci_scope.py
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -27,7 +34,7 @@ jobs:
       - name: Prepare ffmpeg and build Lab plugins
         shell: bash
         run: |
-          if ! command -v ffmpeg || ! command -v ffprobe; then
+          if [[ "$LAB_SCOPE" != docs ]] && { ! command -v ffmpeg || ! command -v ffprobe; }; then
             sources=/etc/apt/sources.list.d/ubuntu.sources
             if [[ ! -s "$sources" ]]; then sources=/etc/apt/sources.list; fi
             apt_opts=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
@@ -38,21 +45,35 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.19.0 --activate
           pnpm install --frozen-lockfile
-          pnpm build:amadeus
-          pnpm --filter @agent/pubg-plugin build
+          if [[ "$LAB_SCOPE" == docs ]]; then exit 0; fi
+          if [[ "$LAB_SCOPE" == pubg ]]; then
+            pnpm build:pubg
+          else
+            pnpm build:amadeus
+            if [[ "$LAB_SCOPE" != amadeus ]]; then pnpm --filter @agent/pubg-plugin build; fi
+          fi
           if [[ -n "${ffmpeg_pid:-}" ]]; then wait "$ffmpeg_pid"; fi
           ffmpeg -version
           ffprobe -version
       - name: Lab candidate checks
+        if: env.LAB_SCOPE != 'docs'
         run: |
-          pnpm --filter @agent/pubg-plugin test
-          pnpm test:amadeus
+          if [[ "$LAB_SCOPE" == pubg ]]; then
+            pnpm test:pubg
+          else
+            if [[ "$LAB_SCOPE" != amadeus ]]; then pnpm --filter @agent/pubg-plugin test; fi
+            pnpm test:amadeus
+          fi
           pnpm test:openclaw-image-route-authority
-      - name: Memory Core admission and build-impact fixtures
+      - name: Shared Lab checks
         run: |
+          python3 scripts/test-lab-ci-scope.py
           node scripts/test-patch-openclaw-memory-core.mjs
           python3 scripts/test-openclaw-memory-policy.py
           python3 scripts/test-openclaw-group-image-policy.py
+      - name: Build and deployment fixtures
+        if: env.LAB_SCOPE != 'docs'
+        run: |
           bash scripts/test-openclaw-session-isolation.sh
           python3 scripts/test-image-impact.py
           python3 scripts/test-lab-runtime-snapshot.py
@@ -65,6 +86,6 @@ jobs:
           python3 -m unittest scripts.tests.test_openclaw_telemetry_mount -v
       - name: Architecture and secret checks
         run: |
-          pnpm check:architecture
-          pnpm check:secrets
+          node scripts/check-architecture.mjs
+          bash scripts/check-secrets.sh
           git diff --check

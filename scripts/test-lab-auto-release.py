@@ -190,6 +190,7 @@ with (
         assert not deploy_candidate.called and auto.load_state()["pending"]["attempts"] == 1
     auto.release_once(ROOT)
     assert deploy_candidate.call_args.kwargs["verified_ci_sha"] == sha
+    assert deploy_candidate.call_args.kwargs["verified_preflight_sha"] == sha
     deployed = deploy_candidate.call_args.args[1]
     assert deployed["attempts"] == 2 and "preflightFailure" not in deployed
     assert auto.load_state()["lastCandidateSha"] == sha
@@ -211,14 +212,33 @@ with (
     patch.object(auto, "RELEASE_STATE_ROOT", Path(temporary)),
     patch.object(auto, "checkout_for_sha", return_value=Path(temporary)),
     patch.object(auto, "live_release_sha", return_value=None),
-    patch.dict(auto.os.environ, LAB_VERIFIED_CI_SHA=sha),
+    patch.dict(auto.os.environ, LAB_VERIFIED_CI_SHA=sha, LAB_VERIFIED_PREFLIGHT_SHA=sha),
     patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
         [], 0, stdout="CHECKPOINT=fixture\nOPENCLAW_IMAGE=fixture\n")) as deploy,
 ):
-    for kind, verified, expected in (("candidate", sha, sha), ("candidate", None, None),
-                                     ("candidate", "b" * 40, None), ("formal", sha, None)):
-        auto.deploy_pending(ROOT, dict(kind=kind, releaseSha=sha, ciStatus="success"), verified_ci_sha=verified)
-        assert deploy.call_args.kwargs["env"].get("LAB_VERIFIED_CI_SHA") == expected
+    for kind, verified, preflight, expected_ci, expected_preflight in (
+        ("candidate", sha, sha, sha, sha), ("candidate", None, sha, None, None),
+        ("candidate", "b" * 40, sha, None, None), ("candidate", sha, "b" * 40, sha, None),
+        ("candidate", sha, None, sha, None), ("formal", sha, sha, None, None),
+    ):
+        auto.deploy_pending(ROOT, dict(kind=kind, releaseSha=sha, ciStatus="success"),
+                            verified_ci_sha=verified, verified_preflight_sha=preflight)
+        env = deploy.call_args.kwargs["env"]
+        assert env.get("LAB_VERIFIED_CI_SHA") == expected_ci
+        assert env.get("LAB_VERIFIED_PREFLIGHT_SHA") == expected_preflight
+
+preflight_patches = ("heartbeat-silence", "memory-provenance", "memory-corpus",
+                     "session-history-projection", "whatsapp-voice-lifecycle")
+for managed, proof, run_core in ((True, sha, False), (True, None, True), (True, "b" * 40, True), (False, sha, True)):
+    with patch.object(auto, "git", return_value=sha), redirect_stdout(io.StringIO()), \
+            patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as commands:
+        assert auto.run_preflight(ROOT, managed=managed, verified_ci_sha=proof) is None
+        scripts = [Path(call.args[0][-1]).name for call in commands.call_args_list]
+        assert scripts.count("test-patch-openclaw-memory-core.mjs") == int(run_core)
+        for name in preflight_patches:
+            assert scripts.count(f"test-patch-openclaw-{name}.mjs") == 1
+        assert "test-openclaw-memory-policy.py" in scripts
+        assert "test-openclaw-prompt-cache-key.py" in scripts
 
 with tempfile.TemporaryDirectory(prefix="lab-auto-release-git-") as temporary:
     repo = Path(temporary)
@@ -432,46 +452,61 @@ shared = {"typecheck:pubg", "test:pubg", "typecheck:amadeus", "test:amadeus", "t
 package_scripts = json.loads((ROOT / "package.json").read_text())["scripts"]
 prepare = workflow.split("      - name: Prepare ffmpeg and build Lab plugins\n", 1)[1].split("      - name:", 1)[0]
 step = workflow.split("      - name: Lab candidate checks\n", 1)[1].split("      - name:", 1)[0]
-assert prepare.startswith("        shell: bash\n        run: |\n")
-assert step.startswith("        run: |\n")
 
 
-def ci_commands(block):
+def ci_commands(scope):
+    stubs = 'set -eu\ncorepack() { :; }\nffmpeg() { :; }\nffprobe() { :; }\npnpm() { echo "$*"; }\n'
+    blocks = (prepare,) if scope == "docs" else (prepare, step)
+    shell = "\n".join(block.split("        run: |\n", 1)[1] for block in blocks)
+    result = subprocess.run(["/bin/bash", "-c", stubs + shell], env={"LAB_SCOPE": scope, "PATH": "/nonexistent"},
+                            text=True, capture_output=True, check=True)
     commands = []
-    for line in block.splitlines():
-        if line.startswith("          pnpm "):
-            task = line.strip().removeprefix("pnpm ")
-            commands.extend(package_scripts.get(task, line.strip()).split(" && "))
+    for task in result.stdout.splitlines():
+        commands.extend(package_scripts.get(task, "pnpm " + task).split(" && "))
     return commands
 
 
-build_commands = ci_commands(prepare)
-test_commands = ci_commands(step)
-assert "          pnpm test:openclaw-image-route-authority" in step.splitlines()
-for directory in ("packages/identity", "plugins/amadeus", "plugins/pubg"):
-    package = json.loads((ROOT / directory / "package.json").read_text())
-    scripts = package["scripts"]
-    assert scripts["typecheck"] == "tsc -p tsconfig.json --noEmit"
-    assert "tsc -p tsconfig.json" in scripts["build"].split(" && ")
-    assert build_commands.count(f"pnpm --filter {package['name']} build") == 1
-    assert test_commands.count(f"pnpm --filter {package['name']} test") == 1
+assert ci_commands("docs") == ["pnpm install --frozen-lockfile"]
+for scope in ("full", "amadeus", "pubg"):
+    commands = ci_commands(scope)
+    assert commands.count("pnpm install --frozen-lockfile") == 1
+    assert package_scripts["test:openclaw-image-route-authority"] in commands
+    for directory in ("packages/identity", "plugins/amadeus", "plugins/pubg"):
+        package = json.loads((ROOT / directory / "package.json").read_text())
+        scripts = package["scripts"]
+        assert scripts["typecheck"] == "tsc -p tsconfig.json --noEmit"
+        assert "tsc -p tsconfig.json" in scripts["build"].split(" && ")
+        expected = int(scope == "full" or directory in ("packages/identity", f"plugins/{scope}"))
+        for task in ("build", "test"):
+            assert commands.count(f"pnpm --filter {package['name']} {task}") == expected, (scope, task, commands)
 full_checks = package_scripts["test"].split(" && ")
 adapter = "test:model-capability-adapter"
-adapter_checks = package_scripts[adapter].split(" && ")
-for candidate, full, verified, reuse in ((1, 0, sha, True), (1, 0, "", False), (1, 0, "b" * 40, False),
-                                        (0, 0, sha, False), (1, 1, sha, False)):
+runtime = "test:model-capability-runtime"
+runtime_checks = package_scripts[runtime].split(" && ")
+assert package_scripts[adapter] == f"python3 scripts/test-openclaw-prompt-cache-key.py && pnpm {runtime}"
+assert "node scripts/test-patch-openclaw-memory-core.mjs" in workflow
+for candidate, full, verified, preflight, reuse, reuse_preflight in (
+    (1, 0, sha, sha, True, True), (1, 0, sha, "", True, False), (1, 0, sha, "b" * 40, True, False),
+    (1, 0, "", sha, False, False), (1, 0, "b" * 40, sha, False, False),
+    (0, 0, sha, sha, False, False), (1, 1, sha, sha, False, False),
+):
     env = dict(ROOT_DIR=str(ROOT), HOME="/nonexistent", BUILD_OPENCLAW="1", APPLY="1",
-               CANDIDATE=str(candidate), FULL_VERIFY=str(full), SOURCE_REVISION=sha, LAB_VERIFIED_CI_SHA=verified)
+               CANDIDATE=str(candidate), FULL_VERIFY=str(full), SOURCE_REVISION=sha,
+               LAB_VERIFIED_CI_SHA=verified, LAB_VERIFIED_PREFLIGHT_SHA=preflight)
     stubs = 'set -eu\nbash() { :; }\nnode() { echo "node $*"; }\npnpm() { echo "$1"; }\n'
     result = subprocess.run(["bash", "-c", stubs + verify], env=env, capture_output=True, text=True, check=True)
     commands = result.stdout.splitlines()
     assert "check:secrets" in commands
-    for task in (adapter, "test:openclaw-image-route-authority"):
+    for task, skipped in ((adapter, reuse_preflight), ("test:openclaw-image-route-authority", reuse)):
         runs = commands.count(task) + commands.count("test") * full_checks.count("pnpm " + task)
-        assert runs == (0 if reuse and task != adapter else 1), (task, commands)
+        assert runs == int(not skipped), (task, commands)
+    assert commands.count(runtime) == int(reuse_preflight)
+    for name in (*preflight_patches, "memory-core"):
+        assert commands.count(f"node scripts/test-patch-openclaw-{name}.mjs") == int(not reuse_preflight)
     for name in ("test-patch-openclaw-group-image-policy", "test-openclaw-bilingual-voice", "test-delivery-boundary"):
         check = f"node scripts/{name}.mjs"
-        assert commands.count(check) + adapter_checks.count(check) == 1, check
+        assert commands.count(check) + runtime_checks.count(check) == 1, check
+    assert "python3 scripts/test-openclaw-group-image-policy.py" in runtime_checks
     if full:
         assert {"build", "typecheck", "test"} <= set(commands)
     else:
