@@ -2,7 +2,7 @@
 
 ## Amadeus image capability
 
-`infra/9router/model-capabilities.json` is the Git desired state for the
+`infra/9router/model-capabilities.json` defines the allowed models and initial order for the
 `kind=image` `amadeus-image` Combo: `strategy=fallback` with
 OpenAI API first (Sunburst, then Flare), followed by Codex (Sunburst, then
 Flare), all GPT Image 2.6. The packaged router sends prompt-only requests to
@@ -54,8 +54,16 @@ python3 scripts/provision-9router-image-combo.py --apply \
   --machine example-node --restore-checkpoint /protected/path/amadeus-image-preapply-...json
 ```
 
+### Kurisu 生图模型热切换
+
+在 9Router 管理面板打开 Media Providers → Image → `amadeus-image`。
+使用模型行的 ↑ 和 ↓ 调整顺序。每次点击自动保存，刷新页面确认首位模型。
+下一次文生图和参考图编辑都会优先使用第一行，失败时按列表顺序回退。
+保留四行，保持 Round Robin 关闭。无需重启 9Router 或 OpenClaw。
+`--verify-live` 显示当前首选模型，`--apply` 保留有效排序。
+
 Apply refuses an existing wrong-kind Combo or conflicting alias. It reconciles
-only model order and the per-Combo fallback strategy, then reads back the
+model membership and the per-Combo fallback strategy, then reads back the
 result. The external protected snapshot holds only the previous Combo identity,
 kind/order, and this Combo's fallback-setting presence/value—never provider
 settings or credentials. A second apply makes no API mutation. The normal OpenClaw deployment

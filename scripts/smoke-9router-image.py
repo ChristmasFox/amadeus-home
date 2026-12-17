@@ -13,6 +13,8 @@ import subprocess
 
 from pathlib import Path
 
+from nine_router_management import Dashboard, local_cli_token
+
 ROOT = Path(__file__).resolve().parents[1]
 DESIRED = ROOT / "infra/9router/model-capabilities.json"
 IMAGE_TIMEOUT_SECONDS = 600
@@ -46,6 +48,14 @@ SMOKE = r'''
 '''
 
 
+def live_primary(machine: str, desired: dict) -> str:
+    api = Dashboard("http://127.0.0.1:20128", cli_token=local_cli_token(machine))
+    matches = [c for c in api.request("GET", "/api/combos")["combos"] if c["name"] == desired["name"]]
+    if len(matches) != 1 or matches[0].get("kind") != "image" or sorted(matches[0]["models"]) != sorted(desired["models"]):
+        raise SystemExit("unexpected live image Combo")
+    return matches[0]["models"][0]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="send one real paid image request; default is plan-only")
@@ -58,6 +68,7 @@ def main() -> None:
         print("MODE=dry-run; no authenticated image request")
         print("NETWORK_CONTEXT=openclaw container -> 9router:20128; model=amadeus-image; prompt-only new image")
         return
+    primary = live_primary(args.machine, desired)
     result = subprocess.run(
         ["orb", "-m", args.machine, "-u", "root", "docker", "exec", "openclaw", "node", "-e", SMOKE],
         capture_output=True, text=True, timeout=IMAGE_TIMEOUT_SECONDS + 60,
@@ -78,7 +89,7 @@ def main() -> None:
     if backend not in desired["models"]:
         raise SystemExit("unexpected image backend")
     print("IMAGE_BACKEND=" + backend)
-    print("FIRST_BACKEND_SUCCESS=" + ("observed" if backend == desired["models"][0] else "fallback"))
+    print("FIRST_BACKEND_SUCCESS=" + ("observed" if backend == primary else "fallback"))
     print("GENERATED_MEDIA=memory_only_not_retained")
 
 

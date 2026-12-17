@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Idempotently reconcile Amadeus's image Combo via 9Router management APIs.
 
-The desired chain is Git-managed. All writes require --apply; a minimal,
+Git manages membership and the initial order. The dashboard owns live priority. All writes require --apply; a minimal,
 protected, external checkpoint precedes them. No database editing, provider
 connection changes, credential copies, or 9Router restart are performed.
 """
@@ -159,28 +159,34 @@ def set_fallback_strategy(api: Dashboard, *, present: bool, value: str | None) -
     return "reconciled"
 
 
+def valid_order(combo: dict | None, desired: dict) -> bool:
+    # Compare sorted lists so duplicates, additions and missing backends fail.
+    return combo is not None and sorted(combo["models"]) == sorted(desired["models"])
+
+
 def ensure_image(api: Dashboard, desired: dict, before: dict) -> tuple[str, str]:
     combo = before["combo"]
     if combo is None:
         api.request("POST", "/api/combos", {"name": NAME, "kind": "image", "models": desired["models"]})
         combo_action = "created"
-    elif combo["models"] == desired["models"]:
+    elif valid_order(combo, desired):
         combo_action = "existing"
     else:
         api.request("PUT", "/api/combos/" + combo["id"], {"models": desired["models"]})
         combo_action = "reconciled"
     strategy_action = set_fallback_strategy(api, present=True, value="fallback")
     after = snapshot(api)
-    if after["combo"] is None or after["combo"]["models"] != desired["models"] or not after["fallbackStrategyPresent"] or after["fallbackStrategy"] != "fallback":
+    if not valid_order(after["combo"], desired) or not after["fallbackStrategyPresent"] or after["fallbackStrategy"] != "fallback":
         raise RuntimeError("amadeus_image_post_apply_verification_failed")
     return combo_action, strategy_action
 
 
-def verify_live(api: Dashboard, desired: dict) -> None:
+def verify_live(api: Dashboard, desired: dict) -> list[str]:
     state = snapshot(api)
-    if state["combo"] is None or state["combo"]["models"] != desired["models"] or \
+    if not valid_order(state["combo"], desired) or \
             not state["fallbackStrategyPresent"] or state["fallbackStrategy"] != desired["strategy"]:
         raise RuntimeError("amadeus_image_live_combo_not_canonical; provision before OpenClaw switch")
+    return state["combo"]["models"]
 
 
 def restore_image(api: Dashboard, before: dict) -> tuple[str, str]:
@@ -235,8 +241,8 @@ def main() -> None:
     api = Dashboard("http://127.0.0.1:20128", cli_token=local_cli_token(args.machine))
     api.request("GET", "/api/health")  # fail closed on auth/availability before any write
     if args.verify_live:
-        verify_live(api, desired)
-        print("IMAGE_COMBO_LIVE=ready kind=image strategy=fallback order=canonical")
+        order = verify_live(api, desired)
+        print("IMAGE_COMBO_LIVE=ready kind=image strategy=fallback primary=" + order[0])
         return
     if before is None:
         before = snapshot(api)  # wrong kind or alias conflict stops before a checkpoint/write

@@ -6,6 +6,7 @@ import contextlib
 import copy
 import importlib.util
 import io
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -88,6 +89,30 @@ class ImageComboTest(unittest.TestCase):
         self.assertIsNone(image.snapshot(api)["combo"])
         self.assertNotIn("amadeus-image", api.settings["comboStrategies"])
         self.assertEqual(image.restore_image(api, before), ("already_absent", "existing"))
+
+    def test_dashboard_priority_survives_verify_and_apply(self):
+        api = FakeDashboard()
+        image.ensure_image(api, self.desired, image.snapshot(api))
+        api.writes.clear()
+        for order in permutations(self.desired["models"]):
+            api.combos[-1]["models"] = list(order)
+            self.assertEqual(image.verify_live(api, self.desired), list(order))
+            self.assertEqual(image.ensure_image(api, self.desired, image.snapshot(api)), ("existing", "existing"))
+            self.assertFalse(api.writes)
+        api.settings["comboStrategies"][image.NAME]["fallbackStrategy"] = "round-robin"
+        with self.assertRaisesRegex(RuntimeError, "not_canonical"):
+            image.verify_live(api, self.desired)
+        self.assertEqual(image.ensure_image(api, self.desired, image.snapshot(api)), ("existing", "reconciled"))
+        self.assertEqual(image.verify_live(api, self.desired), list(order))
+
+    def test_invalid_membership_still_rejected(self):
+        api = FakeDashboard()
+        image.ensure_image(api, self.desired, image.snapshot(api))
+        models = self.desired["models"]
+        for invalid in [models[:-1], models + [models[0]], models[:-1] + [models[0]], models[:-1] + ["other/model"]]:
+            api.combos[-1]["models"] = invalid
+            with self.assertRaisesRegex(RuntimeError, "not_canonical"):
+                image.verify_live(api, self.desired)
 
     def test_reconcile_order_and_strategy_then_restore_exact_original(self):
         old_models = ["cx/gpt-image-1"]
