@@ -357,10 +357,32 @@ deploy = (ROOT / "scripts/deploy-openclaw.sh").read_text(encoding="utf-8")
 verify = deploy.split("deploy_stage verify\n", 1)[1].split("build_images_and_preflight()", 1)[0]
 workflow = (ROOT / ".github/workflows/lab-source.yml").read_text()
 shared = {"typecheck:pubg", "test:pubg", "typecheck:amadeus", "test:amadeus", "test:openclaw-image-route-authority"}
-step = workflow.split("      - name: Lab candidate checks\n", 1)[1].split("      - name:", 1)[0]
-assert step.startswith("        run: |\n")
-assert set(step.splitlines()[1:]) == {"          pnpm " + name for name in shared}
 package_scripts = json.loads((ROOT / "package.json").read_text())["scripts"]
+prepare = workflow.split("      - name: Prepare ffmpeg and build Lab plugins\n", 1)[1].split("      - name:", 1)[0]
+step = workflow.split("      - name: Lab candidate checks\n", 1)[1].split("      - name:", 1)[0]
+assert prepare.startswith("        shell: bash\n        run: |\n")
+assert step.startswith("        run: |\n")
+
+
+def ci_commands(block):
+    commands = []
+    for line in block.splitlines():
+        if line.startswith("          pnpm "):
+            task = line.strip().removeprefix("pnpm ")
+            commands.extend(package_scripts.get(task, line.strip()).split(" && "))
+    return commands
+
+
+build_commands = ci_commands(prepare)
+test_commands = ci_commands(step)
+assert "          pnpm test:openclaw-image-route-authority" in step.splitlines()
+for directory in ("packages/identity", "plugins/amadeus", "plugins/pubg"):
+    package = json.loads((ROOT / directory / "package.json").read_text())
+    scripts = package["scripts"]
+    assert scripts["typecheck"] == "tsc -p tsconfig.json --noEmit"
+    assert "tsc -p tsconfig.json" in scripts["build"].split(" && ")
+    assert build_commands.count(f"pnpm --filter {package['name']} build") == 1
+    assert test_commands.count(f"pnpm --filter {package['name']} test") == 1
 full_checks = package_scripts["test"].split(" && ")
 adapter = "test:model-capability-adapter"
 adapter_checks = package_scripts[adapter].split(" && ")

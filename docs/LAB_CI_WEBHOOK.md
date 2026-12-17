@@ -4,7 +4,7 @@
 
 GitHub 仓库 Webhook 仅订阅 workflow_run。网关 Caddy 将 /hooks/lab-ci 转发到 M204 的 Tailscale 地址 TCP 18941。接收器只接受网关来源，验证原始请求的 HMAC-SHA256 签名、仓库、工作流 ID、分支、事件和结论。只有成功完成的 main push 才唤醒发布任务。发布器从 origin/main 拉取代码，按待部署 SHA 独立查询 GitHub API，成功并通过本地预检后再次核对 main。无运行时差异不部署。
 
-候选部署只复用当前 SHA 在 Lab CI 中通过的 PUBG 和 Amadeus 类型检查、单元测试及图片路由测试。本机仍构建插件，执行本地预检、密钥检查、镜像验证、容器健康检查和按改动选择的冒烟测试。正式发布和完整验证照常运行全部本地检查。
+Lab CI 在构建插件时用 tsc 完成类型检查。同一轮只运行一次共享 Identity 测试。候选部署只复用当前 SHA 在 Lab CI 中通过的 PUBG 和 Amadeus 类型检查、单元测试及图片路由测试。本机仍构建插件，执行本地预检、密钥检查、镜像验证、容器健康检查和按改动选择的冒烟测试。正式发布和完整验证保留全部本地检查。投递、图片策略和双语语音测试由 test:model-capability-adapter 统一执行。
 
 ## CI 失败通知
 

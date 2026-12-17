@@ -28,22 +28,24 @@ jobs:
         shell: bash
         run: |
           if ! command -v ffmpeg || ! command -v ffprobe; then
-            (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg) &
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            if [[ ! -s "$sources" ]]; then sources=/etc/apt/sources.list; fi
+            apt_opts=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
+            (sudo apt-get "${apt_opts[@]}" update &&
+             sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends ffmpeg) &
             ffmpeg_pid=$!
           fi
           corepack enable
           corepack prepare pnpm@11.19.0 --activate
           pnpm install --frozen-lockfile
-          pnpm build:pubg
           pnpm build:amadeus
+          pnpm --filter @agent/pubg-plugin build
           if [[ -n "${ffmpeg_pid:-}" ]]; then wait "$ffmpeg_pid"; fi
           ffmpeg -version
           ffprobe -version
       - name: Lab candidate checks
         run: |
-          pnpm typecheck:pubg
-          pnpm test:pubg
-          pnpm typecheck:amadeus
+          pnpm --filter @agent/pubg-plugin test
           pnpm test:amadeus
           pnpm test:openclaw-image-route-authority
       - name: Product Radar regressions
