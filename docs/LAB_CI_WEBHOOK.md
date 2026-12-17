@@ -1,21 +1,19 @@
 # Lab 自动部署
 
-每次推送 main 都触发 Lab source regression。同一分支较新的推送取消旧测试。手动运行不会代替 push 结果。正式发版仍须单独授权。
+推送 main 后，GitHub 在云端运行 Lab source regression。较新的推送可以取消旧测试。Lab CD 只接受仓库所有者触发的 main push 结果，手动运行 CI 不能替代 push。
 
-GitHub 仓库 Webhook 仅订阅 workflow_run。网关 Caddy 将 /hooks/lab-ci 转发到 M204 的 Tailscale 地址 TCP 18941。接收器只接受网关来源，验证原始请求的 HMAC-SHA256 签名、仓库、工作流 ID、分支、事件和结论。只有成功完成的 main push 才唤醒发布任务。发布器从 origin/main 拉取代码，按待部署 SHA 独立查询 GitHub API，成功并通过本地预检后再次核对 main。无运行时差异不部署。
+## 选择一个调度入口
 
-Lab CI 在构建插件时用 tsc 完成类型检查。同一轮只运行一次共享 Identity 测试。候选部署只复用当前 SHA 在 Lab CI 中通过的 PUBG 和 Amadeus 类型检查、单元测试及图片路由测试。本机仍构建插件，执行本地预检、密钥检查、镜像验证、容器健康检查和按改动选择的冒烟测试。正式发布和完整验证保留全部本地检查。投递、图片策略和双语语音测试由 test:model-capability-adapter 统一执行。
+- GitHub 直连模式使用 lab-dispatch.yml。在 amadeus-home 的 Actions Secrets 设置 AMADEUS_OPS_DISPATCH。细粒度令牌只选 amadeus-ops，只授予 Actions 读写和默认的 Metadata 读取。令牌到期前需轮换。确认私有工作流收到请求后停用旧 Webhook。
+- 无令牌时使用签名 Webhook。GitHub 将 workflow_run 交给网关，M204 的 com.amadeus.lab-ci-webhook 校验 HMAC、仓库、分支、工作流、触发人与重跑人，再用本机 gh 转交私有工作流。返回 202 表示请求已交给 GitHub，未确认时返回 503。接收器离线期间的漏投可在 Recent Deliveries 补发。没有定时轮询。
+- 只启用一个入口。令牌失效时直连会报错，不会自行恢复旧入口。恢复旧入口前先确认签名接收器可用。
 
-## CI 失败通知
+## 发布与恢复
 
-main 的 Lab CI 失败或超时时，接收器用 `notify-owner.sh` 写入 Amadeus 发件箱，由 OpenClaw 按已有配置通过 WhatsApp 通知所有者。事件键 `lab-ci:<run_id>:<run_attempt>` 区分重跑，并对同一次尝试去重。取消、手动运行和其他分支不发告警。通知包含提交号和运行链接，不转发日志。
+私有仓库 ChristmasFox/amadeus-ops 的 Lab CD 使用 M204 专用 Runner。请求包含完整源码 SHA 和 Lab CI 运行 ID。Runner 独立查询 GitHub，校验来源、发起者、重跑人、分支、结果和最新 main。过期提交跳过。CI 失败或超时只由上次候选版本的 notify-owner.sh 写入 WhatsApp 发件箱。同一次运行按 run ID 和尝试序号去重。
 
-接收器返回 202 表示已受理，WhatsApp 送达情况以发件箱记录为准。入队失败返回 503，恢复后可在 GitHub 的 Recent Deliveries 重发对应事件。没有空闲轮询。
+成功任务调用固定提交的 lab-auto-release.py once。发布器在检出前加锁，预检后再次确认 main。只复用相同 SHA 的 CI 检查。无运行时变化时记录 ignored_no_lab_changes。部署仍执行备份、镜像验证、容器健康检查、按需冒烟和失败回滚。耗尽重试时保留失败状态，后续新提交可替代它。正式发版仍须单独授权。
 
-## M204 运维
+在私有仓库 Actions 中重跑失败的 Lab CD，或手动运行 deploy.yml 并提供原始 push 的 sha 和 run_id。勾选 verify_only 只校验来源。禁止手动执行部署脚本的应用模式。
 
-- launchd 管理 com.amadeus.lab-ci-webhook。接收器使用 Python 标准库，空闲阻塞等待连接。私有目录 ~/.config/amadeus/lab-ci-webhook 存放 receiver.py、notify-owner.sh 和 secret，仅本人可读，密钥与 GitHub 配置同步轮换。更新时先备份，再将 scripts/lab-ci-webhook.py 复制为 receiver.py，同步 scripts/notify-owner.sh，确认 launchd 的 PATH 包含 orb、bash 和 python3，再重启接收器。
-- ~/Library/LaunchAgents 下的接收器配置指定 LAB_HOOK_BIND、LAB_GATEWAY_PEER 和 LAB_HOOK_KEY（密钥文件路径）。仅网关使用现有 HTTPS 端口，无额外公网端口。
-- com.amadeus.lab-auto-release 按需启动，不设 StartInterval 或 RunAtLoad。日志在 ~/Library/Logs/Amadeus 下的 lab-ci-webhook.log 和 lab-auto-release.log。用 `python3 scripts/lab-auto-release.py status` 查候选状态。
-- 漏通知可在 GitHub Webhook Recent Deliveries 重发成功完成的事件，或等下次 push。接收器已受理过的同一次运行会去重。如已受理但唤醒或查询失败，可执行 `launchctl kickstart gui/$(id -u)/com.amadeus.lab-auto-release` 重试。CI 失败请修复推送或重跑原 push 任务。
-- 回滚时停用仓库 Webhook，恢复原发布任务 plist 并重新加载，卸载接收器，移除 Caddy 中对应路由并验证后 reload。保留其他站点及发布状态。
+M204 使用用户级 launchd 管理 Runner，安装目录为 ~/.local/share/amadeus/ops-runner，使用该目录的 svc.sh status 检查服务。发布日志在 ~/Library/Logs/Amadeus/lab-auto-release.log。运行 python3 scripts/lab-auto-release.py status，核对 LAST_CANDIDATE_SHA、运行镜像和健康检查。切勿把 Runner 配置、凭据或生产日志提交到仓库。

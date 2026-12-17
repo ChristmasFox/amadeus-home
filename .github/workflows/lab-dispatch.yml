@@ -1,0 +1,38 @@
+name: Dispatch Lab deployment
+
+on:
+  workflow_run:
+    workflows: [Lab source regression]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.event.repository.id == 1357965943 &&
+      github.event.workflow_run.head_repository.id == 1357965943 &&
+      github.event.workflow_run.workflow_id == 385519791 &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.actor.id == 68337739 &&
+      github.event.workflow_run.triggering_actor.id == 68337739 &&
+      github.actor_id == '68337739' &&
+      github.triggering_actor == 'ChristmasFox' &&
+      contains(fromJSON('["success","failure","timed_out"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Forward the verified run to amadeus-ops
+        env:
+          GH_TOKEN: ${{ secrets.AMADEUS_OPS_DISPATCH }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::notice::AMADEUS_OPS_DISPATCH is unset. Using the signed webhook fallback."
+            exit 0
+          fi
+          gh api --silent -X POST repos/ChristmasFox/amadeus-ops/actions/workflows/deploy.yml/dispatches \
+            -f ref=main -f "inputs[sha]=$SOURCE_SHA" -f "inputs[run_id]=$SOURCE_RUN"

@@ -270,6 +270,10 @@ if ((CANDIDATE)); then
       || fail '--candidate requires a fresh --build-openclaw image.'
     [[ "${LAB_AUTOMATION_VERIFIED_MAIN_SHA:-}" == "$(git -C "$ROOT_DIR" rev-parse HEAD)" ]] \
       || fail '--candidate requires LAB_AUTOMATION_VERIFIED_MAIN_SHA to match the clean main HEAD.'
+    if [[ -n "${LAB_EXPECTED_SHA:-}" ]]; then
+      [[ "$LAB_EXPECTED_SHA" == "$LAB_AUTOMATION_VERIFIED_MAIN_SHA" && "$LAB_EXPECTED_SHA" == "${LAB_VERIFIED_CI_SHA:-}" ]] \
+        || fail 'Runner request, candidate and verified CI must refer to the same commit.'
+    fi
     if ! git -C "$ROOT_DIR" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
       fail '--candidate source must be reachable from origin/main.'
     fi

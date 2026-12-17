@@ -9,12 +9,13 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TextIO
 
 REPOSITORY = "ChristmasFox/amadeus-home"
 REMOTE = "origin"
@@ -181,7 +182,7 @@ def lab_source_changes(root: Path, previous_sha: str, current_sha: str) -> list[
     ]
 
 
-def managed_worktree(root: Path, *, refresh: bool) -> Path:
+def managed_worktree(root: Path, *, refresh: bool, sha: str | None = None) -> Path:
     ensure_private_dir(STATE_ROOT)
     worktree = STATE_ROOT / WORKTREE_NAME
     if worktree.is_symlink():
@@ -194,12 +195,12 @@ def managed_worktree(root: Path, *, refresh: bool) -> Path:
         if refresh:
             git(worktree, "checkout", "--detach", f"{REMOTE}/{BRANCH}")
         return worktree
-    git(root, "worktree", "add", "--detach", str(worktree), f"{REMOTE}/{BRANCH}")
+    git(root, "worktree", "add", "--detach", str(worktree), sha or f"{REMOTE}/{BRANCH}")
     return worktree
 
 
 def checkout_for_sha(root: Path, sha: str) -> Path:
-    worktree = managed_worktree(root, refresh=False)
+    worktree = managed_worktree(root, refresh=False, sha=sha)
     current = git(worktree, "rev-parse", "HEAD")
     if current != sha:
         if git(worktree, "status", "--porcelain"):
@@ -850,27 +851,18 @@ def lab_ci_status(root: Path, sha: str) -> str:
         return "unavailable"
 
 
-def release_once(root: Path) -> None:
-    # Refresh + re-exec BEFORE taking the long lock so the managed worker can lock.
-    if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
-        ensure_private_dir(STATE_ROOT)
-        fetch_main(root)
-        worktree = managed_worktree(root, refresh=True)
-        worker = worktree / "scripts/lab-auto-release.py"
-        if not worker.is_file():
-            raise AutomationError("managed release worktree is missing lab-auto-release.py")
-        env = os.environ.copy()
-        env["LAB_AUTO_RELEASE_MANAGED"] = "1"
-        output = command([sys.executable, str(worker), "once"], cwd=worktree, env=env, timeout=21600)
-        if output:
-            print(output)
-        return
-
+def release_lock() -> TextIO | None:
     ensure_private_dir(STATE_ROOT)
     lock_path = STATE_ROOT / ".lock"
     if lock_path.is_symlink():
         raise AutomationError("Lab auto-release lock path must not be a symlink")
-    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    inherited = os.environ.pop("LAB_RELEASE_LOCK_FD", None)
+    if inherited is not None:
+        descriptor = int(inherited)
+        if not os.path.samestat(os.fstat(descriptor), lock_path.stat()):
+            raise AutomationError("invalid release lock descriptor")
+    else:
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     if os.fstat(descriptor).st_mode & 0o077:
         os.close(descriptor)
         raise AutomationError("Lab auto-release lock must have mode 0600")
@@ -879,12 +871,48 @@ def release_once(root: Path) -> None:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.close()
+        if "LAB_EXPECTED_SHA" in os.environ:
+            raise AutomationError("Lab auto-release already running")
         print("LAB_AUTO_RELEASE=already_running")
         return
-    try:
+    return lock
+
+
+def launch_worker(root: Path, lock_fd: int, expected: str | None, *args: str) -> None:
+    main_sha = fetch_main(root)
+    if expected is not None and main_sha != expected:
+        print(f"LAB_AUTO_RELEASE=main_advanced sha={expected[:12]}")
+        return
+    worktree = checkout_for_sha(root, main_sha)
+    worker = worktree / "scripts/lab-auto-release.py"
+    if not worker.is_file() or git(worktree, "rev-parse", "HEAD") != main_sha:
+        raise AutomationError("invalid managed release worker checkout")
+    env = dict(os.environ, LAB_AUTO_RELEASE_MANAGED="1", LAB_RELEASE_LOCK_FD=str(lock_fd))
+    result = subprocess.run([sys.executable, str(worker), *args], cwd=worktree, env=env,
+                            pass_fds=(lock_fd,), timeout=21600)
+    if result.returncode:
+        raise AutomationError("managed release worker failed")
+
+
+def release_once(root: Path) -> None:
+    lock = release_lock()
+    if lock is None:
+        return
+    with lock:
+        expected = os.environ.get("LAB_EXPECTED_SHA")
+        if expected is not None and not re.fullmatch("[0-9a-f]{40}", expected):
+            raise AutomationError("LAB_EXPECTED_SHA must be a full commit SHA")
+        if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
+            return launch_worker(root, lock.fileno(), expected, "once")
         source_root = Path(__file__).resolve().parents[1]
-        sync_main_tree_dependencies(source_root)
         main_sha = git(source_root, "rev-parse", f"{REMOTE}/{BRANCH}")
+        if expected is not None:
+            if git(source_root, "rev-parse", "HEAD") != expected:
+                raise AutomationError("managed worker does not match LAB_EXPECTED_SHA")
+            if main_sha != expected:
+                print(f"LAB_AUTO_RELEASE=main_advanced sha={expected[:12]}")
+                return
+        sync_main_tree_dependencies(source_root)
         state = load_state()
         if state is None:
             state = {"schema": STATE_SCHEMA, "baselineSha": main_sha,
@@ -902,6 +930,8 @@ def release_once(root: Path) -> None:
         if pending is None:
             release_version = release_version_from_commit(source_root, main_sha)
             if release_version is not None and state.get("lastProcessedMainSha") != main_sha:
+                if expected is not None:
+                    raise AutomationError("candidate runner cannot initiate a formal release")
                 pending = discover_pending(source_root, main_sha)
                 state["pending"] = pending
                 save_state(state)
@@ -928,6 +958,8 @@ def release_once(root: Path) -> None:
             return
         release_sha = str(pending["releaseSha"])
         kind = str(pending.get("kind") or "formal")
+        if expected is not None and (kind != "candidate" or release_sha != expected):
+            raise AutomationError("pending release is not the expected candidate")
         if not pending.get("deployed"):
             if int(pending.get("attempts", 0)) >= MAX_DEPLOY_ATTEMPTS:
                 print(
@@ -935,11 +967,6 @@ def release_once(root: Path) -> None:
                     f"kind={kind} sha=" + release_sha[:12]
                 )
                 notify_owner_deploy_failure(source_root, kind, release_sha, attempt=int(pending.get("attempts", 0)), final=True)
-                if kind == "candidate":
-                    state["lastProcessedMainSha"] = release_sha
-                    state["pending"] = None
-                    save_state(state)
-                    print("LAB_AUTO_RELEASE=candidate_abandoned sha=" + release_sha[:12])
                 return
             verified_ci_sha = None
             if kind == "candidate":
@@ -1009,9 +1036,6 @@ def release_once(root: Path) -> None:
                 f"LAB_AUTO_RELEASE=candidate_live sha={release_sha[:12]} "
                 f"version={pending['version']} formal=deferred"
             )
-    finally:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-        lock.close()
 
 
 def preview_formal(root: Path, *, bump: str = "patch") -> None:
@@ -1036,39 +1060,14 @@ def formal_release(root: Path, *, bump: str = "patch", dry_run: bool = False) ->
     if dry_run:
         preview_formal(root, bump=bump)
         return
-    if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
-        ensure_private_dir(STATE_ROOT)
-        fetch_main(root)
-        worktree = managed_worktree(root, refresh=True)
-        worker = worktree / "scripts/lab-auto-release.py"
-        if not worker.is_file():
-            raise AutomationError("managed release worktree is missing lab-auto-release.py")
-        env = os.environ.copy()
-        env["LAB_AUTO_RELEASE_MANAGED"] = "1"
-        output = command(
-            [sys.executable, str(worker), "formal", "--bump", bump],
-            cwd=worktree, env=env, timeout=21600,
-        )
-        if output:
-            print(output)
+    if "LAB_EXPECTED_SHA" in os.environ:
+        raise AutomationError("candidate runner cannot request a formal release")
+    lock = release_lock()
+    if lock is None:
         return
-
-    ensure_private_dir(STATE_ROOT)
-    lock_path = STATE_ROOT / ".lock"
-    if lock_path.is_symlink():
-        raise AutomationError("Lab auto-release lock path must not be a symlink")
-    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    if os.fstat(descriptor).st_mode & 0o077:
-        os.close(descriptor)
-        raise AutomationError("Lab auto-release lock must have mode 0600")
-    lock = os.fdopen(descriptor, "r+")
-    try:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
-        print("LAB_AUTO_RELEASE=already_running")
-        return
-    try:
+    with lock:
+        if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
+            return launch_worker(root, lock.fileno(), None, "formal", "--bump", bump)
         source_root = Path(__file__).resolve().parents[1]
         main_sha = git(source_root, "rev-parse", f"{REMOTE}/{BRANCH}")
         state = load_state()
@@ -1114,9 +1113,6 @@ def formal_release(root: Path, *, bump: str = "patch", dry_run: bool = False) ->
         state["pending"] = None
         save_state(state)
         print(f"LAB_AUTO_RELEASE=released sha={release_sha[:12]} version={pending['version']}")
-    finally:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-        lock.close()
 
 
 

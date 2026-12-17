@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
-"""Route signed GitHub workflow_run events to the release agent or owner outbox."""
+"""Forward signed Lab CI completions to the private deployment workflow."""
 import hashlib
 import hmac
 import json
 import os
-import queue
 import re
 import subprocess
-import threading
-import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
 MAX_BODY = 1024 * 1024
-TARGET = f"gui/{os.getuid()}/com.amadeus.lab-auto-release"
-WAKE = queue.Queue(maxsize=1)
 SEEN = deque(maxlen=512)
 
 
@@ -33,7 +28,8 @@ def classify(body, signature, event, key):
         return 403, None
     try:
         data = json.loads(body)
-        if data["repository"]["full_name"] != "ChristmasFox/amadeus-home":
+        if (data["repository"]["full_name"] != "ChristmasFox/amadeus-home"
+                or data["repository"]["id"] != 1357965943):
             return 403, None
         if event == "ping":
             return 200, None
@@ -42,6 +38,7 @@ def classify(body, signature, event, key):
         run = data["workflow_run"]
         if (run["workflow_id"] != 385519791 or run["head_branch"] != "main"
                 or run["event"] != "push" or run["conclusion"] not in ("success", "failure", "timed_out")
+                or run["actor"]["id"] != 68337739 or run["triggering_actor"]["id"] != 68337739
                 or run["head_repository"]["id"] != data["repository"]["id"]):
             return 204, None
         if (not re.fullmatch("[a-f0-9]{40}", run["head_sha"])
@@ -69,36 +66,17 @@ def dispatch(delivery):
     identity = (delivery.run_id, delivery.attempt)
     if identity in SEEN:
         return 202
-    if delivery.conclusion == "success":
-        try:
-            WAKE.put_nowait(True)
-        except queue.Full:
-            pass  # A queued wakeup already fetches the newest main.
-    else:
-        try:
-            notify_owner(delivery)
-        except (OSError, subprocess.SubprocessError):
-            print(f"LAB_WEBHOOK=alert_failed run={delivery.run_id} attempt={delivery.attempt}", flush=True)
-            return 503
+    try:
+        subprocess.run([
+            "gh", "workflow", "run", "deploy.yml", "--repo", "ChristmasFox/amadeus-ops", "--ref", "main",
+            "-f", f"sha={delivery.sha}", "-f", f"run_id={delivery.run_id}",
+        ], check=True, timeout=7, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        print(f"LAB_WEBHOOK=dispatch_failed run={delivery.run_id} attempt={delivery.attempt}", flush=True)
+        return 503
     SEEN.append(identity)
     print(f"LAB_WEBHOOK=accepted run={delivery.run_id} attempt={delivery.attempt} result={delivery.conclusion}", flush=True)
     return 202
-
-
-def worker():
-    while True:
-        WAKE.get()
-        # Preserve a wakeup received during a previous build. Never interrupt it.
-        try:
-            while True:
-                info = subprocess.check_output(["launchctl", "print", TARGET], text=True, timeout=10)
-                if "state = running" not in info:
-                    break
-                time.sleep(5)
-            subprocess.run(["launchctl", "kickstart", TARGET], check=True, timeout=15)
-            print("LAB_WEBHOOK=woke_release", flush=True)
-        except (OSError, subprocess.SubprocessError):
-            print("LAB_WEBHOOK=wakeup_failed", flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -132,6 +110,5 @@ if __name__ == "__main__":
         server.key = Path(os.environ["LAB_HOOK_KEY"]).read_bytes().strip()
         if len(server.key) < 32:
             raise ValueError("missing webhook secret")
-        threading.Thread(target=worker, daemon=True).start()
         while True:
             server.handle_request()

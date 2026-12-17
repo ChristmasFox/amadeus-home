@@ -23,6 +23,8 @@ contract_spec = importlib.util.spec_from_file_location(
 assert contract_spec and contract_spec.loader
 contract = importlib.util.module_from_spec(contract_spec)
 contract_spec.loader.exec_module(contract)
+auto.os.environ.pop("LAB_EXPECTED_SHA", None)
+auto.os.environ.pop("LAB_RELEASE_LOCK_FD", None)
 
 
 # Runtime patch scripts change the deployed OpenClaw image/plugin, so they are Lab changes.
@@ -85,6 +87,51 @@ with patch.object(auto, "command") as api:
     assert auto.lab_ci_status(ROOT, sha) == "missing"
     api.side_effect = subprocess.TimeoutExpired("gh", 20)
     assert auto.lab_ci_status(ROOT, sha) == "unavailable"
+
+
+with tempfile.TemporaryDirectory(prefix="lab-pinned-") as temporary:
+    home = Path(temporary)
+    repo = home / "source"
+    script = repo / "scripts/lab-auto-release.py"
+    script.parent.mkdir(parents=True)
+    script.write_bytes((ROOT / "scripts/lab-auto-release.py").read_bytes())
+    auto.git(repo, "init", "-b", "main")
+    auto.git(repo, "remote", "add", "origin", str(repo))
+    auto.git(repo, "add", "scripts")
+    commit = ("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "--no-gpg-sign", "-m")
+    auto.git(repo, *commit, "initial")
+    current = auto.git(repo, "rev-parse", "HEAD")
+    state_dir = home / ".local/state/amadeus/lab-auto-release"
+    tree = state_dir / auto.WORKTREE_NAME
+
+    def invoke(expected, **overrides):
+        env = dict(HOME=temporary, PATH=auto.os.environ["PATH"], LAB_EXPECTED_SHA=expected, **overrides)
+        return subprocess.run([auto.sys.executable, str(script), "once"], env=env,
+                              text=True, capture_output=True, timeout=15)
+
+    assert invoke("").returncode and invoke("main").returncode
+    assert "main_advanced" in invoke("b" * 40).stdout and not tree.exists()
+    initial = invoke(current)
+    assert initial.returncode == 0 and "initialized" in initial.stdout, initial.stderr
+    assert auto.git(tree, "rev-parse", "HEAD") == current
+    auto.git(repo, *commit, "chore(lab): release v2.0.0", "--allow-empty")
+    later = auto.git(repo, "rev-parse", "HEAD")
+    with patch.object(auto, "STATE_ROOT", state_dir), auto.release_lock():
+        blocked = invoke(later)
+        assert blocked.returncode and "already running" in blocked.stderr
+        assert auto.git(tree, "rev-parse", "HEAD") == current
+    assert "main_advanced" in invoke(current).stdout
+    assert auto.git(tree, "rev-parse", "HEAD") == current
+    assert "managed worker does not match" in invoke(current, LAB_AUTO_RELEASE_MANAGED="1").stderr
+    rejected = invoke(later)
+    assert rejected.returncode and "cannot initiate a formal release" in rejected.stderr, rejected.stderr
+    with patch.object(auto, "STATE_ROOT", state_dir):
+        for kind, target in (("formal", later), ("candidate", current)):
+            pending = dict(kind=kind, releaseSha=target, sourceSha=later)
+            auto.save_state(dict(schema=auto.STATE_SCHEMA, pending=pending))
+            wrong = invoke(later)
+            assert wrong.returncode and "not the expected candidate" in wrong.stderr, wrong.stderr
+            assert auto.load_state()["pending"] == pending
 
 
 with (
@@ -152,6 +199,11 @@ with (
         auto.save_state(dict(state, pending=dict(candidate, **overrides)))
         auto.release_once(ROOT)
     assert not check.called and deploy_candidate.call_count == 2 and publish.call_count == 1
+    auto.release_once(ROOT)
+    exhausted = auto.load_state()
+    assert exhausted["lastProcessedMainSha"] == "old"
+    assert exhausted["pending"]["attempts"] == auto.MAX_DEPLOY_ATTEMPTS
+    assert auto.should_supersede_candidate(exhausted["pending"], "b" * 40)
 
 with (
     tempfile.TemporaryDirectory(prefix="lab-verified-ci-") as temporary,
