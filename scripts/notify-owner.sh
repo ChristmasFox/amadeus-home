@@ -16,18 +16,20 @@ FACT_LABEL=""
 FACT_VALUE=""
 FACTS_JSON='[]'
 WORLD_LINE_CLOSING=0
+STRICT=0
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/notify-owner.sh --event-key KEY --source SOURCE --headline HEADLINE --summary SUMMARY [--severity LEVEL] [--significance LEVEL] [--theme THEME] [--fact-label LABEL --fact-value VALUE] [--facts-json JSON] [--worldline-closing] [--outbox-dir DIR] [--remote-machine NAME]
+Usage: scripts/notify-owner.sh --event-key KEY --source SOURCE --headline HEADLINE --summary SUMMARY [--severity LEVEL] [--significance LEVEL] [--theme THEME] [--fact-label LABEL --fact-value VALUE] [--facts-json JSON] [--worldline-closing] [--outbox-dir DIR] [--remote-machine NAME] [--strict]
 
 The command only creates an idempotent local event. It has no channel,
-recipient, bot token, or network option.
+recipient, bot token, or network option. Use --strict to propagate write errors.
 USAGE
 }
 
 while (($#)); do
   case "$1" in
+    --strict) STRICT=1; shift ;;
     --event-key) (($# >= 2)) || { usage >&2; exit 2; }; EVENT_KEY="$2"; shift 2 ;;
     --source) (($# >= 2)) || { usage >&2; exit 2; }; SOURCE="$2"; shift 2 ;;
     --headline) (($# >= 2)) || { usage >&2; exit 2; }; HEADLINE="$2"; shift 2 ;;
@@ -52,12 +54,12 @@ if [[ -z "$EVENT_KEY" || -z "$SOURCE" || -z "$SUMMARY" ]]; then
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
-  exit 0
+  exit "$STRICT"
 fi
 
 if [[ -n "$REMOTE_MACHINE" ]]; then
-  if ! command -v orb >/dev/null 2>&1; then exit 0; fi
-  orb -m "$REMOTE_MACHINE" -u root python3 - "$OUTBOX_DIR" "$EVENT_KEY" "$SOURCE" "$HEADLINE" "$SUMMARY" "$SEVERITY" "$SIGNIFICANCE" "$THEME" "$FACT_LABEL" "$FACT_VALUE" "$WORLD_LINE_CLOSING" "$FACTS_JSON" <<'PY' >/dev/null 2>&1 || true
+  if ! command -v orb >/dev/null 2>&1; then exit "$STRICT"; fi
+  orb -m "$REMOTE_MACHINE" -u root python3 - "$OUTBOX_DIR" "$EVENT_KEY" "$SOURCE" "$HEADLINE" "$SUMMARY" "$SEVERITY" "$SIGNIFICANCE" "$THEME" "$FACT_LABEL" "$FACT_VALUE" "$WORLD_LINE_CLOSING" "$FACTS_JSON" <<'PY' >/dev/null 2>&1
 import hashlib
 import json
 import os
@@ -127,6 +129,8 @@ except Exception:
     if not pending.exists():
         raise
 PY
+  result=$?
+  if ((STRICT)); then exit "$result"; fi
   exit 0
 fi
 
@@ -200,4 +204,6 @@ except Exception:
     if not pending.exists():
         raise
 PY
+result=$?
+if ((STRICT)); then exit "$result"; fi
 exit 0
