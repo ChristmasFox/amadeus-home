@@ -24,7 +24,7 @@ SMOKE = r'''
   const response = await fetch('http://9router:20128/v1/images/generations', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'amadeus-image', prompt: 'A simple blue geometric circle on a clean white background, no text.', n: 1, quality: 'low', complexity: 'low', size: '1024x1024', response_format: 'b64_json' }),
+    body: JSON.stringify({ model: 'amadeus-image', prompt: 'A simple blue geometric circle on a clean white background, no text.', n: 1, quality: 'max', complexity: 'low', size: '1024x1024', response_format: 'b64_json' }),
     signal: AbortSignal.timeout(600000),
   });
   if (!response.ok) throw new Error(`HTTP_${response.status}`);

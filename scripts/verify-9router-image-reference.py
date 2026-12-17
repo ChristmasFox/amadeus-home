@@ -23,6 +23,25 @@ FIXTURE = r'''
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4wcAAAAJcAMlDyBJGAAAAAElFTkSuQmCC'
  ].map(bytes=>'data:image/png;base64,'+bytes);
  const models=['openai/gpt-image-2.6-sunburst','openai/gpt-image-2.6-flare','cx/gpt-image-2.6-sunburst','cx/gpt-image-2.6-flare'];
+ // Run the compiled request dispatcher with a capture-only transport.
+ // Verify the final wire body including the Codex Responses tool path.
+ const dispatch=(await w(72301)).l;
+ for(const model of models){
+  for(const extra of [{},{image:paths[0],quality:'low',moderation:'auto'},{images:paths.slice(0,2)}]){
+   let captured;
+   global.fetch=async(_url,init)=>{
+    captured=JSON.parse(init.body);
+    return new Response('synthetic failure',{status:400});
+   };
+   const [prefix,id]=model.split('/');
+   await dispatch({body:{prompt:'fixture',...extra},modelInfo:{provider:prefix==='cx'?'codex':'openai',model:id},credentials:{}});
+   const options=captured.tools?.[0]??captured;
+   assert.equal(options.quality,'max');
+   assert.equal(options.moderation,'low');
+   if(prefix==='openai')assert.equal(captured.images?.length??0,extra.images?.length??(extra.image?1:0));
+  }
+ }
+ global.fetch=async()=>{throw Error('network_forbidden_in_fixture')};
  const api=w(61613).A('openai');
  assert.ok(api.buildUrl(models[0],{},{prompt:'test'}).endsWith('/images/generations'));
  assert.equal(api.buildBody('gpt-image-2.6-sunburst',{prompt:'test'}).images,undefined);
@@ -59,7 +78,7 @@ FIXTURE = r'''
    if(successAt) assert.equal(response.headers.get('x-amadeus-image-model'),models[successAt-1]);
   }
  }
- console.log('REFERENCE_COMBO_BYTE_PRESERVATION=passed refs=1,2,5 prompt=exact quality=max http_requests=0');
+ console.log('REFERENCE_COMBO_BYTE_PRESERVATION=passed refs=1,2,5 prompt=exact quality=max moderation=low http_requests=0');
 })().catch(()=>{console.error('REFERENCE_COMBO_BYTE_PRESERVATION=failed');process.exitCode=1});
 '''
 
@@ -68,7 +87,7 @@ def main():
     p.add_argument('--machine',default='example-node')
     a=p.parse_args()
     r=subprocess.run(['orb','-m',a.machine,'-u','root','docker','exec','-i','9router','node','-'],input=FIXTURE,text=True,capture_output=True,timeout=45)
-    expected='REFERENCE_COMBO_BYTE_PRESERVATION=passed refs=1,2,5 prompt=exact quality=max http_requests=0'
+    expected='REFERENCE_COMBO_BYTE_PRESERVATION=passed refs=1,2,5 prompt=exact quality=max moderation=low http_requests=0'
     if r.returncode or r.stdout.strip()!=expected:raise SystemExit('REFERENCE_COMBO_BYTE_PRESERVATION=failed (no private output disclosed)')
     print(expected)
 if __name__=='__main__':main()

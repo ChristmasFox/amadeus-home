@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { patch as patchEdits } from './patch-openai-edits.mjs';
+import { applyImagePolicy, patch as patchEdits } from './patch-openai-edits.mjs';
 import {
   classifyCodexTerminal,
   DETAIL_MARKER,
@@ -146,6 +146,20 @@ assert.equal(patchCodexRouteSource(patchCodexRouteSource(legacyPassthrough)), pa
 const genericStart = patched.indexOf('let e=a=>d.B$');
 const genericSource = patched.slice(genericStart, patched.indexOf('let codexAdapter='));
 const factory = new Function('d', `${genericSource};return f;`)({ B$: { openai: { imageConfig: {} }, xai: { imageConfig: {} }, minimax: { imageConfig: { bodyFields: ['model', 'prompt', 'n', 'size', 'moderation'] } } } });
+for (const provider of ['openai', 'codex']) {
+  for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare']) {
+    for (const options of [{}, { quality: 'low', moderation: 'auto' }]) {
+      const body = { ...options, complexity: 'medium' };
+      applyImagePolicy(provider, model, body);
+      assert.deepEqual(body, { quality: 'max', moderation: 'low', complexity: 'medium' });
+    }
+  }
+}
+for (const [provider, model] of [['xai', 'gpt-image-2.6-flare'], ['openai', 'gpt-image-2']]) {
+  const body = { quality: 'medium' };
+  applyImagePolicy(provider, model, body);
+  assert.deepEqual(body, { quality: 'medium' });
+}
 const editSource = patchEdits(genericSource +
   'async function route(){if(!b.prompt)return(0,k.yj)(l.gx.BAD_REQUEST,"Missing required field: prompt");r=y.buildUrl(x,c,a),t=await y.buildBody(x,a)}');
 assert.equal(patchEdits(editSource), editSource);

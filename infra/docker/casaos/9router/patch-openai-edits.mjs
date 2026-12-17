@@ -30,6 +30,18 @@ export function editReferences(body) {
   });
 }
 
+// Apply before buildUrl and buildBody: Codex selects its transport by quality.
+// Keep the original non-enumerable trace fields on the shared request.
+export function applyImagePolicy(provider, model, body) {
+  if ((provider === 'openai' || provider === 'codex') &&
+      (model === 'gpt-image-2.6-sunburst' || model === 'gpt-image-2.6-flare')) {
+    body.quality = 'max';
+    body.moderation = 'low';
+  }
+}
+
+const dispatch = 'r=y.buildUrl(x,c,a),t=await y.buildBody(x,a)';
+const policyMarker = '/* amadeus-image-2.6-max-0.6.2 */';
 const marker = '/* amadeus-openai-edits-0.6.2 */';
 const factory = 'function f(a){let b=e(a),amadeusImageProvider=a;';
 const url = 'buildUrl:()=>e(a).baseUrl,';
@@ -37,8 +49,12 @@ const payload = 'k.complexity=c.complexity);';
 const validate = 'if(!b.prompt)return(0,k.yj)(l.gx.BAD_REQUEST,"Missing required field: prompt");';
 
 export function patch(source) {
+  if (!source.includes(policyMarker)) {
+    if (source.split(dispatch).length !== 2) throw Error('openai_edits_anchor_drift: image dispatch');
+    source = source.replace(dispatch, () => policyMarker + '(' + applyImagePolicy.toString() + ')(w,x,a);' + dispatch);
+  }
   if (source.includes(marker)) return source;
-  for (const anchor of [factory, url, payload, validate, 'r=y.buildUrl(x,c,a),t=await y.buildBody(x,a)']) {
+  for (const anchor of [factory, url, payload, validate, dispatch]) {
     if (source.split(anchor).length !== 2) throw Error('openai_edits_anchor_drift: ' + anchor);
   }
   // Validate before Combo dispatch so malformed references cannot be silently

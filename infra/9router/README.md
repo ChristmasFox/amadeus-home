@@ -21,9 +21,11 @@ loopback client in `scripts/nine_router_management.py`. Combo provisioning
 does not change 9Router source, image, provider connections, credentials,
 accounts, OAuth records, or ASR/TTS aliases.
 
-For OpenAI API generation the router forwards `prompt`, `n`, `size`, `quality`,
-`complexity`, `background`, `output_format`, and `output_compression`. The
-existing moderation policy is unchanged. GPT Image returns base64 by default,
+For GPT Image 2.6 Sunburst and Flare, OpenAI and Codex requests use
+`quality=max` and `moderation=low` for generation and edits, overriding
+client values before transport selection. Paid smoke tests also use max quality.
+For OpenAI API generation the router forwards `prompt`, `n`, `size`,
+`complexity`, `background`, `output_format`, and `output_compression`. GPT Image returns base64 by default,
 so the API adapter drops legacy `response_format` and `style`. Codex fallback
 may support fewer options. Check `x-amadeus-image-model` on the response
 for the actual backend. Deploy the reference-aware router before activating
