@@ -28,7 +28,6 @@ import { registerLabStatusService } from './lab-status.js';
 import { registerLuckinTools } from './luckin/register.js';
 import { registerMemoryOwnerOnly } from './memory-owner-only.js';
 import { registerPrivateMemoryGuard } from './private-memory.js';
-import { registerRepairObservation } from './repair-observation.js';
 import { registerPerformanceObservability } from './performance-observability.js';
 
 const entry = definePluginEntry({
@@ -46,7 +45,6 @@ const entry = definePluginEntry({
     registerOwnerNotificationWorker(api, config);
     registerRealtimeFacts(api);
     registerSelf(api);
-    registerRepairObservation(api);
     const performanceTrace = registerPerformanceObservability(api);
     registerRemember(api);
     registerOwnerAssociation(api);

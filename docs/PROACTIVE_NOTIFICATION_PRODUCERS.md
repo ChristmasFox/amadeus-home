@@ -25,7 +25,6 @@ outbox and delivery policy own that boundary.
 | IBM-5100 morning report | `infra/network-observatory/ibm5100/reports/morning.py` | Scheduled report via owner script | D-Mail | ACTIVE |
 | OpenWrt recovery | `infra/macos/utm-openwrt-probe.py` | Local retry queue forwards incident phases via owner script | 世界线观测 | ACTIVE |
 | VPS Reality switch | `infra/macos/vps_reality_failover.py` | Switch outcome as structured owner event | divergence or convergence | ACTIVE |
-| Lab automatic repair | `scripts/lab-auto-repair.py` | Repair status via owner script | script-selected | ACTIVE |
 | Owner native tool | `plugins/amadeus/src/capabilities/notification/register.ts` | Accepts either validated presentation or intent; intent is adapted deterministically | policy-selected | ACTIVE |
 | Schedulers | OpenClaw cron with `--no-deliver` | Schedules tools and passes returned structured payloads to the owner tool | producer-specific | ACTIVE |
 
