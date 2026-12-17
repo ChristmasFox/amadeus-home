@@ -4,6 +4,8 @@
     "kind": "image",
     "strategy": "fallback",
     "models": [
+      "openai/gpt-image-2.6-sunburst",
+      "openai/gpt-image-2.6-flare",
       "cx/gpt-image-2.6-sunburst",
       "cx/gpt-image-2.6-flare"
     ]

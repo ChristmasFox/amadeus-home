@@ -4,8 +4,9 @@
 
 `infra/9router/model-capabilities.json` is the Git desired state for the
 `kind=image` `amadeus-image` Combo: `strategy=fallback` with
-`cx/gpt-image-2.6-sunburst`, then `cx/gpt-image-2.6-flare` as its ordered native 9Router
-fallback chain (sunburst first, flare as fallback). OpenClaw references only `openai/amadeus-image`. Local Qwen
+OpenAI API first (Sunburst, then Flare), followed by Codex (Sunburst, then
+Flare), all GPT Image 2.6. Requests with reference images skip the two
+generation-only API entries to preserve the original images. OpenClaw references only `openai/amadeus-image`. Local Qwen
 fallback stays disabled for Lab unless explicitly enabled. The router rejects a
 missing prompt before dispatch. Provider-specific HTTP 400 responses can reach
 the second model, but safety refusals always stop the chain. Keep Qwen out of
@@ -17,11 +18,19 @@ loopback client in `scripts/nine_router_management.py`. Combo provisioning
 does not change 9Router source, image, provider connections, credentials,
 accounts, OAuth records, or ASR/TTS aliases.
 
+For OpenAI API generation the router forwards `prompt`, `n`, `size`, `quality`,
+`complexity`, `background`, `output_format`, and `output_compression`. The
+existing moderation policy is unchanged. GPT Image returns base64 by default,
+so the API adapter drops legacy `response_format` and `style`. Codex fallback
+may support fewer options. Check `x-amadeus-image-model` on the response
+for the actual backend. Deploy the reference-aware router before activating
+the four-entry Combo. Restore the two-entry Combo before reverting that image.
+
 The legacy Codex adapter text `Account may not be entitled (Plus/Pro required)`
 is not treated as an entitlement verdict. The patched image adapter
 emits bounded terminal codes such as `image_result_missing`, `sse_incomplete`,
 and `transport_interrupted`; those request-scoped failures continue the native
-two-model fallback without writing `modelLock_*` or a transient cooldown.
+ordered fallback without writing `modelLock_*` or a transient cooldown.
 Only explicit upstream authentication, quota, or permission responses keep
 the existing account-scoped lock behavior. AUTH/COMBO diagnostics contain
 allowlisted status, model, outcome, and cooldown decisions, never prompts or

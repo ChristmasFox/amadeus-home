@@ -25,18 +25,16 @@ class ImageSmokeTest(unittest.TestCase):
         self.assertIn("MODE=dry-run", out.getvalue())
 
     def test_apply_prints_only_bounded_metadata(self):
-        fake_image = CompletedProcess([], 0, stdout='{"status":"passed","model":"amadeus-image","items":1,"format":"jpeg","bytes":12345}\n', stderr="")
-        private_log = "provider-private-prompt\nTrying model 1/2: cx/gpt-image-2.6-sunburst\nModel cx/gpt-image-2.6-sunburst succeeded\n"
-        fake_logs = CompletedProcess([], 0, stdout="", stderr=private_log)
+        fake_image = CompletedProcess([], 0, stdout='{"status":"passed","model":"amadeus-image","items":1,"backend":"openai/gpt-image-2.6-sunburst","format":"jpeg","bytes":12345}\n', stderr="")
         with patch.object(sys, "argv", ["smoke-9router-image.py", "--apply"]), \
-             patch.object(smoke.subprocess, "run", side_effect=[fake_image, fake_logs]) as run, \
+             patch.object(smoke.subprocess, "run", return_value=fake_image) as run, \
              contextlib.redirect_stdout(io.StringIO()) as out:
             smoke.main()
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 1)
         self.assertIn("docker", run.call_args_list[0].args[0])
         self.assertIn("openclaw", run.call_args_list[0].args[0])
         self.assertIn("IMAGE_SMOKE=passed", out.getvalue())
-        self.assertIn("FIRST_BACKEND_ATTEMPT=observed", out.getvalue())
+        self.assertIn("IMAGE_BACKEND=openai/gpt-image-2.6-sunburst", out.getvalue())
         self.assertIn("FIRST_BACKEND_SUCCESS=observed", out.getvalue())
         self.assertNotIn("provider-private-prompt", out.getvalue())
         self.assertNotIn("base64", out.getvalue())
