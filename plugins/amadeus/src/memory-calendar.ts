@@ -6,7 +6,7 @@ export function shanghaiDay(timestamp: number): string {
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
 }
 
-export function shanghaiMinute(timestamp: number): numbr {
+export function shanghaiMinute(timestamp: number): number {
   return Math.floor(((timestamp + offset) % DAY) / 60_000);
 }
 
