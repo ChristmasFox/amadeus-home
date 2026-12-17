@@ -30,7 +30,8 @@ details are necessary. Do not omit safety-critical facts.
 Voice UX is deliberately two ordered parts: one voice part, then one visible
 text part. The Chinese line is one faithful, concise Chinese sentence
 summarizing the answer; the Japanese text must be exactly the Japanese sentence
-spoken. Use exactly `中文：...` then a blank line then `日本語：...`.
+spoken. Use a full-width colon after each language label. Write `中文：...`,
+then a blank line, then `日本語：...`.
 
 Return ONLY this strict Agent wire object, not fenced JSON or trailing prose:
 
@@ -40,7 +41,7 @@ Return ONLY this strict Agent wire object, not fenced JSON or trailing prose:
   "silent": false,
   "parts": [
     { "kind": "voice", "speechText": "了解したわ。", "emotion": "default" },
-    { "kind": "text", "text": "中文：收到。\n\n日本語：了解したわ。" }
+    { "kind": "text", "text": "中文：收到。\n\n日本語:了解したわ。" }
   ]
 }
 ```
