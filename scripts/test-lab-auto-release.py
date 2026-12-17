@@ -142,6 +142,7 @@ with (
         auto.release_once(ROOT)
         assert not deploy_candidate.called and auto.load_state()["pending"]["attempts"] == 1
     auto.release_once(ROOT)
+    assert deploy_candidate.call_args.kwargs["verified_ci_sha"] == sha
     deployed = deploy_candidate.call_args.args[1]
     assert deployed["attempts"] == 2 and "preflightFailure" not in deployed
     assert auto.load_state()["lastCandidateSha"] == sha
@@ -151,6 +152,21 @@ with (
         auto.save_state(dict(state, pending=dict(candidate, **overrides)))
         auto.release_once(ROOT)
     assert not check.called and deploy_candidate.call_count == 2 and publish.call_count == 1
+
+with (
+    tempfile.TemporaryDirectory(prefix="lab-verified-ci-") as temporary,
+    patch.object(auto, "STATE_ROOT", Path(temporary)),
+    patch.object(auto, "RELEASE_STATE_ROOT", Path(temporary)),
+    patch.object(auto, "checkout_for_sha", return_value=Path(temporary)),
+    patch.object(auto, "live_release_sha", return_value=None),
+    patch.dict(auto.os.environ, LAB_VERIFIED_CI_SHA=sha),
+    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+        [], 0, stdout="CHECKPOINT=fixture\nOPENCLAW_IMAGE=fixture\n")) as deploy,
+):
+    for kind, verified, expected in (("candidate", sha, sha), ("candidate", None, None),
+                                     ("candidate", "b" * 40, None), ("formal", sha, None)):
+        auto.deploy_pending(ROOT, dict(kind=kind, releaseSha=sha, ciStatus="success"), verified_ci_sha=verified)
+        assert deploy.call_args.kwargs["env"].get("LAB_VERIFIED_CI_SHA") == expected
 
 with tempfile.TemporaryDirectory(prefix="lab-auto-release-git-") as temporary:
     repo = Path(temporary)
@@ -338,6 +354,26 @@ assert '"WorkingDirectory": str(timer_root)' in install_source
 
 runner = (ROOT / "scripts/lab-auto-release.py").read_text(encoding="utf-8")
 deploy = (ROOT / "scripts/deploy-openclaw.sh").read_text(encoding="utf-8")
+verify = deploy.split("deploy_stage verify\n", 1)[1].split("build_images_and_preflight()", 1)[0]
+workflow = (ROOT / ".github/workflows/lab-source.yml").read_text()
+shared = {"typecheck:pubg", "test:pubg", "typecheck:amadeus", "test:amadeus", "test:openclaw-image-route-authority"}
+step = workflow.split("      - name: Lab candidate checks\n", 1)[1].split("      - name:", 1)[0]
+assert step.startswith("        run: |\n")
+assert set(step.splitlines()[1:]) == {"          pnpm " + name for name in shared}
+for candidate, full, verified, reuse in ((1, 0, sha, True), (1, 0, "", False), (1, 0, "b" * 40, False),
+                                        (0, 0, sha, False), (1, 1, sha, False)):
+    env = dict(ROOT_DIR=str(ROOT), HOME="/nonexistent", BUILD_OPENCLAW="1", BUILD_RADAR="0", APPLY="1",
+               CANDIDATE=str(candidate), FULL_VERIFY=str(full), SOURCE_REVISION=sha, LAB_VERIFIED_CI_SHA=verified)
+    stubs = 'set -eu\nbash() { :; }\nnode() { :; }\npnpm() { echo "$1"; }\n'
+    result = subprocess.run(["bash", "-c", stubs + verify], env=env, capture_output=True, text=True, check=True)
+    commands = result.stdout.splitlines()
+    assert "check:secrets" in commands
+    if full:
+        assert {"build", "typecheck", "test", "test:openclaw-image-route-authority"} <= set(commands)
+    else:
+        assert {"build:pubg", "build:amadeus"} <= set(commands)
+        assert shared.intersection(commands) == (set() if reuse else shared), commands
+
 devctl = (ROOT / "scripts/devctl.py").read_text(encoding="utf-8")
 release_cli = (ROOT / "scripts/release-cli.sh").read_text(encoding="utf-8")
 assert "RETRY_SECONDS" not in runner and "MAX_DEPLOY_ATTEMPTS = 3" in runner

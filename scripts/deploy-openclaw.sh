@@ -476,6 +476,11 @@ deploy_stage verify
   # The build and tests below run from this checkout: install first when its lockfile / package.json files changed
   # since the last install (a no-op otherwise), so a dependency bump cannot fail the release or leave stale modules.
   bash "$ROOT_DIR/scripts/sync-main-deps.sh" "$ROOT_DIR"
+  reuse_lab_ci=0
+  if ((APPLY && CANDIDATE && !FULL_VERIFY)) && [[ "${LAB_VERIFIED_CI_SHA:-}" == "$SOURCE_REVISION" ]]; then
+    reuse_lab_ci=1
+    printf 'LAB_CI_REUSED=%s\n' "$SOURCE_REVISION"
+  fi
   if ((FULL_VERIFY || (BUILD_OPENCLAW && BUILD_RADAR))); then
     pnpm build
     pnpm typecheck
@@ -484,10 +489,12 @@ deploy_stage verify
     if ((BUILD_OPENCLAW)); then
       pnpm build:pubg
       pnpm build:amadeus
-      pnpm typecheck:pubg
-      pnpm typecheck:amadeus
-      pnpm test:pubg
-      pnpm test:amadeus
+      if ((!reuse_lab_ci)); then
+        pnpm typecheck:pubg
+        pnpm typecheck:amadeus
+        pnpm test:pubg
+        pnpm test:amadeus
+      fi
     fi
     if ((BUILD_RADAR)); then
       pnpm build:product-radar
@@ -516,7 +523,7 @@ deploy_stage verify
   node scripts/test-patch-openclaw-memory-provenance.mjs
   node scripts/test-patch-openclaw-memory-corpus.mjs
   node scripts/test-patch-openclaw-session-history-projection.mjs
-  pnpm test:openclaw-image-route-authority
+  if ((!reuse_lab_ci)); then pnpm test:openclaw-image-route-authority; fi
   node scripts/test-delivery-boundary.mjs
   node scripts/test-patch-openclaw-whatsapp-voice-lifecycle.mjs
   node --check scripts/patch-openclaw-voice-failure.mjs

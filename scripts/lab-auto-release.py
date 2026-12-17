@@ -685,9 +685,10 @@ def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, atte
     print(f"LAB_AUTO_RELEASE=owner_failure_notify sha={short_sha} stage={stage} rc={res.returncode}")
 
 
-def deploy_pending(root: Path, pending: dict[str, Any]) -> dict[str, Any]:
+def deploy_pending(root: Path, pending: dict[str, Any], *, verified_ci_sha: str | None = None) -> dict[str, Any]:
     tree = checkout_for_sha(root, str(pending["releaseSha"]))
     env = deployment_environment(str(pending["releaseSha"]))
+    env.pop("LAB_VERIFIED_CI_SHA", None)
     base = live_release_sha(root, str(pending["releaseSha"]))
     if base:
         env["LAB_SMOKE_BASE_SHA"] = base
@@ -697,6 +698,8 @@ def deploy_pending(root: Path, pending: dict[str, Any]) -> dict[str, Any]:
     log_path = log_dir / f"deploy-{str(pending['releaseSha'])[:12]}.log"
     kind = str(pending.get("kind") or "formal")
     if kind == "candidate":
+        if verified_ci_sha == pending["releaseSha"]:
+            env["LAB_VERIFIED_CI_SHA"] = verified_ci_sha
         deploy_args = ["bash", "scripts/deploy-openclaw.sh", "--apply", "--candidate", "--openclaw-only", "--build-openclaw"]
     elif kind == "formal":
         deploy_args = ["bash", "scripts/deploy-openclaw.sh", "--apply", "--auto-release", "--build-openclaw"]
@@ -938,6 +941,7 @@ def release_once(root: Path) -> None:
                     save_state(state)
                     print("LAB_AUTO_RELEASE=candidate_abandoned sha=" + release_sha[:12])
                 return
+            verified_ci_sha = None
             if kind == "candidate":
                 ci = lab_ci_status(source_root, release_sha)
                 if pending.get("ciStatus") != ci:
@@ -946,6 +950,7 @@ def release_once(root: Path) -> None:
                 print(f"LAB_CI={ci} sha={release_sha[:12]}")
                 if ci != "success":
                     return
+                verified_ci_sha = release_sha
                 failure = run_preflight(checkout_for_sha(source_root, release_sha), managed=True)
                 if failure:
                     if pending.get("preflightFailure") != failure:
@@ -968,7 +973,7 @@ def release_once(root: Path) -> None:
             state["pending"] = pending
             save_state(state)
             try:
-                deployment = deploy_pending(source_root, pending)
+                deployment = deploy_pending(source_root, pending, verified_ci_sha=verified_ci_sha)
             except AutomationError as exc:
                 print(
                     "LAB_AUTO_RELEASE=deployment_failed kind=" + kind
