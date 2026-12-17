@@ -60,6 +60,9 @@ RUN node /opt/amadeus/patch-openai-stream.mjs /usr/local/lib/node_modules/9route
 COPY infra/docker/casaos/9router/patch-openai-edits.mjs /opt/amadeus/patch-openai-edits.mjs
 RUN node /opt/amadeus/patch-openai-edits.mjs /usr/local/lib/node_modules/9router
 
+COPY infra/docker/casaos/9router/patch-image-combo-menu.mjs /opt/amadeus/patch-image-combo-menu.mjs
+RUN node /opt/amadeus/patch-image-combo-menu.mjs /usr/local/lib/node_modules/9router
+
 # The upstream Docker image runs the packaged server directly. The npm CLI is
 # desktop-oriented and can exit after launching its tray/server child in a
 # headless container.

@@ -56,7 +56,7 @@ python3 scripts/provision-9router-image-combo.py --apply \
 
 ### Kurisu 生图模型热切换
 
-在 9Router 管理面板打开 Media Providers → Image → `amadeus-image`。
+在 9Router 管理面板打开 Media Providers → Text to Image → `Kurisu · amadeus-image`。
 使用模型行的 ↑ 和 ↓ 调整顺序。每次点击自动保存，刷新页面确认首位模型。
 下一次文生图和参考图编辑都会优先使用第一行，失败时按列表顺序回退。
 保留四行，保持 Round Robin 关闭。无需重启 9Router 或 OpenClaw。

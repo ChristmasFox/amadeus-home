@@ -74,6 +74,7 @@ chmod 0600 "$context/infra/9router/runtime-policy.json"
     node infra/docker/casaos/9router/test-runtime-policy.mjs
   fi
   node infra/docker/casaos/9router/test-image-upstream-diagnostics.mjs
+  node infra/docker/casaos/9router/test-image-combo-menu.mjs
   node infra/docker/casaos/9router/test-image-combo-safety.mjs
   node infra/docker/casaos/9router/test-combo-runtime-model.mjs
   node infra/docker/casaos/9router/test-stt-multipart-body.mjs
