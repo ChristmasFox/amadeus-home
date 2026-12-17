@@ -506,6 +506,8 @@ deploy_stage verify
       sh -n infra/vps/amadeus-vps-readonly-probe.sh
       python3 -m py_compile scripts/openclaw_prepare.py
     fi
+    if ((!reuse_lab_ci)); then pnpm test:openclaw-image-route-authority; fi
+    pnpm test:model-capability-adapter
   fi
   node --check scripts/patch-openclaw-channel-identity.mjs
   node --check scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs
@@ -517,22 +519,17 @@ deploy_stage verify
   node --check scripts/patch-openclaw-memory-provenance.mjs
   node --check scripts/patch-openclaw-memory-corpus.mjs
   node --check scripts/patch-openclaw-session-history-projection.mjs
-  node scripts/test-patch-openclaw-group-image-policy.mjs
   node scripts/test-patch-openclaw-heartbeat-silence.mjs
   node scripts/test-patch-openclaw-memory-core.mjs
   node scripts/test-patch-openclaw-memory-provenance.mjs
   node scripts/test-patch-openclaw-memory-corpus.mjs
   node scripts/test-patch-openclaw-session-history-projection.mjs
-  if ((!reuse_lab_ci)); then pnpm test:openclaw-image-route-authority; fi
-  node scripts/test-delivery-boundary.mjs
   node scripts/test-patch-openclaw-whatsapp-voice-lifecycle.mjs
   node --check scripts/patch-openclaw-voice-failure.mjs
   node --check scripts/patch-openclaw-whatsapp-media-agent.mjs
   node scripts/test-patch-openclaw-whatsapp-media-agent.mjs
   node --check scripts/patch-openclaw-whatsapp-image-burst.mjs
   node scripts/test-patch-openclaw-whatsapp-image-burst.mjs
-  node scripts/test-openclaw-bilingual-voice.mjs
-  pnpm test:model-capability-adapter
   pnpm check:secrets
 )
 

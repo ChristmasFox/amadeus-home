@@ -360,16 +360,26 @@ shared = {"typecheck:pubg", "test:pubg", "typecheck:amadeus", "test:amadeus", "t
 step = workflow.split("      - name: Lab candidate checks\n", 1)[1].split("      - name:", 1)[0]
 assert step.startswith("        run: |\n")
 assert set(step.splitlines()[1:]) == {"          pnpm " + name for name in shared}
+package_scripts = json.loads((ROOT / "package.json").read_text())["scripts"]
+full_checks = package_scripts["test"].split(" && ")
+adapter = "test:model-capability-adapter"
+adapter_checks = package_scripts[adapter].split(" && ")
 for candidate, full, verified, reuse in ((1, 0, sha, True), (1, 0, "", False), (1, 0, "b" * 40, False),
                                         (0, 0, sha, False), (1, 1, sha, False)):
     env = dict(ROOT_DIR=str(ROOT), HOME="/nonexistent", BUILD_OPENCLAW="1", BUILD_RADAR="0", APPLY="1",
                CANDIDATE=str(candidate), FULL_VERIFY=str(full), SOURCE_REVISION=sha, LAB_VERIFIED_CI_SHA=verified)
-    stubs = 'set -eu\nbash() { :; }\nnode() { :; }\npnpm() { echo "$1"; }\n'
+    stubs = 'set -eu\nbash() { :; }\nnode() { echo "node $*"; }\npnpm() { echo "$1"; }\n'
     result = subprocess.run(["bash", "-c", stubs + verify], env=env, capture_output=True, text=True, check=True)
     commands = result.stdout.splitlines()
     assert "check:secrets" in commands
+    for task in (adapter, "test:openclaw-image-route-authority"):
+        runs = commands.count(task) + commands.count("test") * full_checks.count("pnpm " + task)
+        assert runs == (0 if reuse and task != adapter else 1), (task, commands)
+    for name in ("test-patch-openclaw-group-image-policy", "test-openclaw-bilingual-voice", "test-delivery-boundary"):
+        check = f"node scripts/{name}.mjs"
+        assert commands.count(check) + adapter_checks.count(check) == 1, check
     if full:
-        assert {"build", "typecheck", "test", "test:openclaw-image-route-authority"} <= set(commands)
+        assert {"build", "typecheck", "test"} <= set(commands)
     else:
         assert {"build:pubg", "build:amadeus"} <= set(commands)
         assert shared.intersection(commands) == (set() if reuse else shared), commands
