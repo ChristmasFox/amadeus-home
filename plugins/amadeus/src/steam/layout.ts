@@ -1,14 +1,14 @@
+import { withNotificationBody } from '../notification-layout.js';
+
 export const BRAND = 'Amadeus';
 export const SIGN_OFF = 'El Psy Kongroo.';
 
 export interface CardFact { label: string; value: string }
 
 export function renderLayout(header: string, facts: CardFact[], spacing: 'compact' | 'spaced' = 'compact'): string {
-  const lines = [header];
-  if (facts.length && spacing === 'spaced') lines.push('');
-  lines.push(...facts.map((item) => `- ${item.label}：${item.value}`));
-  lines.push('', SIGN_OFF);
-  return lines.join('\n');
+  const body = facts.map((item) => `- ${item.label}：${item.value}`).join('\n');
+  const message = spacing === 'spaced' ? [header, body].filter(Boolean).join('\n\n') : withNotificationBody(header, body.replace(/^- /u, ''));
+  return `${message}\n\n${SIGN_OFF}`;
 }
 
 /** Names for a title: up to three listed, more become 「前两位 等N人」. */

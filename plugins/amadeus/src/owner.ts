@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import type { OwnerNotificationPresentation } from '@rine-kit/presentation';
 import { assertValid, renderOwnerNotification, validateOwnerNotificationPresentation, WORLDLINE_THEME_LABELS } from '@rine-kit/presentation';
-import { notificationHeader } from './notification-layout.js';
+import { notificationHeader, withNotificationBody } from './notification-layout.js';
 import { readRequiredFile, type AmadeusConfig } from './config.js';
 
 export interface OwnerEvent extends OwnerNotificationPresentation {
@@ -201,7 +201,8 @@ function ownerHeader(event: OwnerEvent): string {
 export function renderOwnerMessage(event: OwnerEvent): string {
   const header = ownerHeader(event);
   const rendered = renderOwnerNotification({ ...event, headline: header }, { now: event.occurredAt });
-  return header + rendered.slice(header.length).replace(/^\n\n/u, '\n');
+  const body = rendered.slice(header.length).trimStart();
+  return withNotificationBody(header, event.summary ? body : body.replace(/^- /u, ''));
 }
 
 function splitMessage(message: string, limit = 2_800): string[] {

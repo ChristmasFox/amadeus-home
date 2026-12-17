@@ -20,7 +20,8 @@ Pass a returned intent or presentation through unchanged. When creating a
 new intent, write a single-line headline naming the subject and change.
 Put the outcome in the headline for lock-screen previews. The renderer
 adds Amadeus, the status symbol and numbering, then opens the body with
-a bold theme such as *「世界线观测」*. Leave those elements out of the input.
+a bold theme and a space on the same line as the summary or first fact.
+D-Mail uses one ✉ in place of the status symbol. Leave these elements out of the input.
 Use info for updates, success for verified completion or recovery, warning
 for degraded service and error for failure. Critical is a significance.
 Put the consequence and any required action in the summary. Keep measurements

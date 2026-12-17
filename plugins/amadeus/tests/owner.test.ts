@@ -33,28 +33,42 @@ test('owner delivery standardizes titles and keeps the structured body', () => {
     facts: [{ label: '服务', value: 3, evidenceRefs: ['probe'] }],
     worldLineClosing: true,
   }));
-  assert.equal(renderOwnerMessage(event), 'Amadeus VPS 晨间报告\n\n*「D-Mail」*\nhello\n\n- 服务：3\n\nEl Psy Kongroo.');
+  assert.equal(renderOwnerMessage(event), 'Amadeus ✉ VPS 晨间报告\n\n*「D-Mail」* hello\n\n- 服务：3\n\nEl Psy Kongroo.');
   assert.equal(event.headline, 'Amadeus • D-Mail · ☁️ VPS\n晨间报告');
+});
+
+test('D-Mail uses one envelope regardless of status and preserves multiline summaries', () => {
+  for (const severity of ['success', 'warning', 'error'] as const) {
+    const event = ownerEvent(notification({
+      theme: 'dmail', severity, headline: '✉ D-Mail 样式预览', summary: '第一行。\n第二行。',
+    }));
+    assert.equal(renderOwnerMessage(event), 'Amadeus ✉ D-Mail 样式预览\n\n*「D-Mail」* 第一行。\n第二行。');
+  }
+});
+
+test('the first fact follows the theme when there is no summary', () => {
+  const event = ownerEvent(notification({ summary: '', facts: [{ label: '计数', value: 0, evidenceRefs: [] }] }));
+  assert.equal(renderOwnerMessage(event), 'Amadeus Test\n\n*「世界线观测」* 计数：0');
 });
 
 test('owner delivery adapts legacy titles and preserves Grafana drill and reminder categories', () => {
   for (const [severity, theme, headline, expected] of [
     ['success', 'worldline_convergence', 'Amadeus v1 · 世界线收束', '✓ v1\n\n*「世界线收束」*'],
     ['success', 'worldline_observation', 'Lab 候选部署成功', '✓ Lab 候选部署成功\n\n*「世界线观测」*'],
-    ['info', 'dmail', '*D-Mail · IBM-5100*　12/17 晨报', 'IBM-5100 12/17 晨报\n\n*「D-Mail」*'],
+    ['info', 'dmail', '*D-Mail · IBM-5100*　12/17 晨报', '✉ IBM-5100 12/17 晨报\n\n*「D-Mail」*'],
     ['warning', 'worldline_divergence', '世界线偏移 · 存储容量预警', '△ 存储容量预警\n\n*「世界线偏移」*'],
     ['error', 'ibn_5100', '关键节点失联', '✕ 关键节点失联\n\n*「IBN 5100」*'],
     ['info', 'worldline_observation', 'Amadeus • 世界线观测', 'test\n\n*「世界线观测」*'],
   ] as const) {
     const event = ownerEvent(notification({ severity, theme, headline }));
-    assert.equal(renderOwnerMessage(event), `Amadeus ${expected}\nhello`);
+    assert.equal(renderOwnerMessage(event), `Amadeus ${expected} hello`);
   }
   for (const [headline, expected] of [
     ['Amadeus · 演练 · 🧪 告警', '◇ 告警\n\n*「演练」*'],
     ['Amadeus · 世界线档案 · 🔁 备份超期（持续故障提醒）', '↻ 备份超期（持续故障提醒）\n\n*「世界线档案」*'],
   ] as const) {
     const event = ownerEvent(notification({ source: 'grafana-alerting', headline }));
-    assert.equal(renderOwnerMessage(event), `Amadeus ${expected}\nhello`);
+    assert.equal(renderOwnerMessage(event), `Amadeus ${expected} hello`);
   }
 });
 
@@ -233,7 +247,7 @@ test('legacy title/message payloads are readable only from pending files, not ac
     } as unknown as OpenClawPluginApi;
     const notifier = new OwnerNotifier(api, { ownerTargetFile: targetFile, ownerWhatsappAccountId: 'secondary', notificationOutboxDir: directory } as never);
     assert.equal(await notifier.drain(), 1);
-    assert.equal(sent[0]?.message, 'Amadeus Legacy\n\n*「世界线观测」*\nold message');
+    assert.equal(sent[0]?.message, 'Amadeus Legacy\n\n*「世界线观测」* old message');
     assert.equal(sent[0]?.agentId, 'main');
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -278,7 +292,7 @@ test('Grafana bridge events pass validation and drain through a temporary outbox
     assert.equal(await notifier.drain(), 1);
     assert.equal(resolved.theme, 'worldline_convergence');
     assert.equal(sent[1]?.idempotencyKey, resolved.eventKey);
-    assert.equal(sent[1]?.message, 'Amadeus ✓ Grafana 告警解除\n\n*「世界线收束」*\nEl Psy Kongroo');
+    assert.equal(sent[1]?.message, 'Amadeus ✓ Grafana 告警解除\n\n*「世界线收束」*\n\nEl Psy Kongroo');
     assert.equal(await enqueueOwnerEvent(resolved, directory), 'already-sent');
     assert.equal(sent.length, 2);
   } finally {
@@ -402,7 +416,7 @@ test('long owner notifications split without losing facts, update time, closing,
   assert.ok(parts.length > 1);
   for (const [index, part] of parts.entries()) {
     const message = renderOwnerMessage(part);
-    assert.ok(message.startsWith(`Amadeus ✓ v1 (${index + 1}/${parts.length})\n\n*「世界线收束」*\n`));
+    assert.ok(message.startsWith(`Amadeus ✓ v1 (${index + 1}/${parts.length})\n\n*「世界线收束」* `));
     assert.ok(message.length <= 2_800);
   }
   assert.deepEqual(parts.flatMap((part) => part.facts), event.facts);

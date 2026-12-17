@@ -6,6 +6,15 @@ const marks: Record<Status, string> = {
 };
 
 export function notificationHeader(subject: string, theme: string, status: Status = 'info'): string {
-  const title = ['Amadeus', marks[status], subject.trim().replace(/\s+/gu, ' ')].filter(Boolean).join(' ');
+  const mark = theme === 'D-Mail' ? '✉' : marks[status];
+  const text = subject.trim().replace(/^✉\uFE0F?\s+/u, '').replace(/\s+/gu, ' ');
+  const title = ['Amadeus', mark, text].filter(Boolean).join(' ');
   return `${title}\n\n*「${theme}」*`;
+}
+
+export function withNotificationBody(header: string, body: string): string {
+  const text = body.trimStart();
+  if (!text) return header;
+  if (/^El Psy Kongroo\.?$/u.test(text)) return `${header}\n\n${text}`;
+  return `${header} ${text}`;
 }

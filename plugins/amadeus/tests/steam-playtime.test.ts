@@ -355,10 +355,9 @@ test('the standalone morning message: Amadeus shape, sorted descending by total 
   play(store, ID1, { appId: '578080', name: 'PUBG: BATTLEGROUNDS' }, D9 - 10 * HOUR, 130);
   play(store, ID2, { appId: '271590', name: 'Grand Theft Auto V' }, D9 - 5 * HOUR, 95);
   assert.equal(steamPlaytimeSection(CAL, store, links, window, D9 + 4 * HOUR, names), [
-    'Amadeus 昨日游戏时长汇总',
+    'Amadeus ✉ 昨日游戏时长汇总',
     '',
-    '*「D-Mail」*',
-    '🕒 业务日 2026-11-08（Asia/Shanghai 06:00 → 次日 06:00）',
+    '*「D-Mail」* 业务日 2026-11-08（Asia/Shanghai 06:00 → 次日 06:00）',
     '',
     '🥇 **Member B** · 4 小时',
     '  └ PUBG：4 小时',

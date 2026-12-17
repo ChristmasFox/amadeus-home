@@ -18,16 +18,15 @@
 ```text
 Amadeus △ 备份校验延迟
 
-*「世界线偏移」*
-昨晚的备份仍在校验。完成前请保留上一份副本。
+*「世界线偏移」* 昨晚的备份仍在校验。完成前请保留上一份副本。
 
 - 已校验：8
 - 待校验：2
 ```
 
 - `headline` 只写单行的对象和结果，例如「Lab 候选部署成功」。优先写手机锁屏上需要看到的信息。不要手写品牌、状态符号、主题或分段编号。
-- 首行用空格分隔 Amadeus、状态符号和标题。普通信息 `info` 省略符号，成功或恢复 `success` 用 ✓，预警 `warning` 用 △，失败 `error` 用 ✕。Grafana 持续提醒用 ↻，演练用 ◇。
-- 标题后空一行。正文第一行用 WhatsApp 加粗的日式直角引号主题，例如 `*「世界线观测」*`。下一行直接写摘要或事实。长消息每段保留标题、编号和主题。
+- 首行用空格分隔 Amadeus、状态符号和标题。D-Mail 固定使用一个 ✉，例如 `Amadeus ✉ M204 晨报`，不叠加状态符号。其他主题的普通信息 `info` 省略符号，成功或恢复 `success` 用 ✓，预警 `warning` 用 △，失败 `error` 用 ✕。Grafana 持续提醒用 ↻，演练用 ◇。
+- 标题后空一行。正文第一行用 WhatsApp 加粗的日式直角引号主题，例如 `*「世界线观测」*`。主题后留一个空格，同行接摘要或首条事实。只有落款时另起一段。长消息每段保留标题、编号和主题。
 - `significance` 表示影响程度，取 `minor`、`notable`、`major` 或 `critical`。主题由共享策略根据 `kind` 等字段选择。常见的 `scheduled_report` 对应 D-Mail，`source_degraded` 对应世界线偏移，成功的 `source_recovered` 对应世界线收束。脚本直接传相应的 `--theme dmail`、`worldline_divergence` 或 `worldline_convergence`。
 - `summary` 先写结果，再写影响和必要操作。恢复时说清已验证的范围。不要重复标题或粘贴日志、凭据、个人信息。
 - 按重要性排列 `facts`，每项给出 `label`、标量或空值 `value` 和 `evidenceRefs` 数组。缺测请明确说明，保留真实的零值。需要时再附 `links`。

@@ -1,6 +1,6 @@
 import type { BusinessCalendar } from './business-day.js';
 import { gameLabel } from './game-aliases.js';
-import { notificationHeader } from '../notification-layout.js';
+import { notificationHeader, withNotificationBody } from '../notification-layout.js';
 import { SIGN_OFF } from './layout.js';
 import { minutesText } from './notify.js';
 import type { SteamLink, SteamStore } from './store.js';
@@ -42,8 +42,7 @@ export function steamPlaytimeSection(calendar: BusinessCalendar, store: SteamSto
 
   const partial = window.startMs < trackingSince;
   const lines = [
-    notificationHeader('昨日游戏时长汇总', 'D-Mail'),
-    `🕒 业务日 ${calendar.label(window.startMs)}（${calendar.timezone} ${calendar.start} → 次日 ${calendar.start}）`,
+    `业务日 ${calendar.label(window.startMs)}（${calendar.timezone} ${calendar.start} → 次日 ${calendar.start}）`,
   ];
   if (partial) lines.push(`⚠️ 记录起点：${calendar.format(trackingSince)}，之前的部分没有数据`);
 
@@ -55,7 +54,7 @@ export function steamPlaytimeSection(calendar: BusinessCalendar, store: SteamSto
     }
   });
   lines.push('', SIGN_OFF);
-  return lines.join('\n');
+  return withNotificationBody(notificationHeader('昨日游戏时长汇总', 'D-Mail'), lines.join('\n'));
 }
 
 export interface DailyPlaytimeDependencies {
