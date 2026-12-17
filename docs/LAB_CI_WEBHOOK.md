@@ -16,4 +16,12 @@
 
 在私有仓库 Actions 中重跑失败的 Lab CD，或手动运行 deploy.yml 并提供原始 push 的 sha 和 run_id。勾选 verify_only 只校验来源。禁止手动执行部署脚本的应用模式。
 
-M204 使用用户级 launchd 管理 Runner，安装目录为 ~/.local/share/amadeus/ops-runner，使用该目录的 svc.sh status 检查服务。发布日志在 ~/Library/Logs/Amadeus/lab-auto-release.log。运行 python3 scripts/lab-auto-release.py status，核对 LAST_CANDIDATE_SHA、运行镜像和健康检查。切勿把 Runner 配置、凭据或生产日志提交到仓库。
+M204 使用用户级 launchd 管理 Runner，安装目录为 ~/.local/share/amadeus/ops-runner，使用该目录的 svc.sh status 检查服务。
+
+## 上线核验
+
+当 AGENTS.md 要求跟进至成功时，跟踪对应 main push 的 Lab CI 和私有 CD，轮询 `python3 scripts/lab-auto-release.py status`。若出现替代候选，跟进新候选并确认它包含本次改动。
+
+- 有 Lab 运行时变更时，确认 `LAST_CANDIDATE_SHA` 包含本次改动，核对线上镜像版本、健康检查和冒烟结果。仅 `LAST_PROCESSED_MAIN_SHA` 前进不足以证明部署成功。
+- 无 Lab 运行时变更时，在 `~/Library/Logs/Amadeus/lab-auto-release.log` 核实对应提交的 `ignored_no_lab_changes`，报告无需部署。
+- 失败或回滚时先核对 Guardian 处理状态，避免并发修复。接手后查日志、修复、验证、推送并跟进至成功。遇阻报告原因和线上状态。
