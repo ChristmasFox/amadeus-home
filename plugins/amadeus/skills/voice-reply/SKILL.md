@@ -41,7 +41,7 @@ Return ONLY this strict Agent wire object, not fenced JSON or trailing prose:
   "silent": false,
   "parts": [
     { "kind": "voice", "speechText": "了解したわ。", "emotion": "default" },
-    { "kind": "text", "text": "中文：收到。\n\n日本語:了解したわ。" }
+    { "kind": "text", "text": "中文：收到。\n\n日本語：了解したわ。" }
   ]
 }
 ```
