@@ -128,6 +128,12 @@ with tempfile.TemporaryDirectory(prefix="lab-pinned-") as temporary:
     assert "main_advanced" in invoke(current).stdout
     assert auto.git(tree, "rev-parse", "HEAD") == current
     assert "managed worker does not match" in invoke(current, LAB_AUTO_RELEASE_MANAGED="1").stderr
+    unknown = tree / "unexpected.txt"
+    unknown.write_text("preserve")
+    dirty = invoke(later)
+    assert dirty.returncode and "unexpected changes" in dirty.stderr
+    assert unknown.read_text() == "preserve" and auto.git(tree, "rev-parse", "HEAD") == current
+    unknown.unlink()
     rejected = invoke(later)
     assert rejected.returncode and "cannot initiate a formal release" in rejected.stderr, rejected.stderr
     with patch.object(auto, "STATE_ROOT", state_dir):
@@ -422,13 +428,6 @@ assert not contract.valid_pubg_stats_smoke({"status": "ok", "result": {"meta": {
     "toolSummary": {"calls": 1, "failures": 1, "tools": ["pubg_query_stats"]},
 }}})
 
-install_source = (ROOT / "scripts/lab-auto-release.py").read_text(encoding="utf-8")
-assert "StartInterval" not in install_source and "RunAtLoad" not in install_source
-assert auto.DEFAULT_CANDIDATE_DEBOUNCE_SECONDS == 0
-assert 'timer_root = managed_worktree(root, refresh=True)' in install_source
-assert 'str(timer_root / "scripts/lab-auto-release.py")' in install_source
-assert '"WorkingDirectory": str(timer_root)' in install_source
-
 runner = (ROOT / "scripts/lab-auto-release.py").read_text(encoding="utf-8")
 deploy = (ROOT / "scripts/deploy-openclaw.sh").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory(prefix="lab-retired-service-") as temporary:
@@ -498,7 +497,7 @@ for candidate, full, verified, preflight, reuse, reuse_preflight in (
     env = dict(ROOT_DIR=str(ROOT), HOME="/nonexistent", BUILD_OPENCLAW="1", APPLY="1",
                CANDIDATE=str(candidate), FULL_VERIFY=str(full), SOURCE_REVISION=sha,
                LAB_VERIFIED_CI_SHA=verified, LAB_VERIFIED_PREFLIGHT_SHA=preflight)
-    stubs = 'set -eu\nbash() { :; }\nnode() { echo "node $*"; }\npnpm() { echo "$1"; }\n'
+    stubs = 'set -eu\nbash() { :; }\nnode() { echo "node $*"; }\npnpm() { echo "$*"; }\n'
     result = subprocess.run(["bash", "-c", stubs + verify], env=env, capture_output=True, text=True, check=True)
     commands = result.stdout.splitlines()
     assert "check:secrets" in commands
@@ -515,7 +514,9 @@ for candidate, full, verified, preflight, reuse, reuse_preflight in (
     if full:
         assert {"build", "typecheck", "test"} <= set(commands)
     else:
-        assert {"build:pubg", "build:amadeus"} <= set(commands)
+        builds = [line for task in commands for line in package_scripts.get(task, "pnpm " + task).split(" && ")]
+        for name in ("identity", "performance", "amadeus-plugin", "pubg-plugin"):
+            assert builds.count(f"pnpm --filter @agent/{name} build") == 1, builds
         assert shared.intersection(commands) == (set() if reuse else shared), commands
 
 devctl = (ROOT / "scripts/devctl.py").read_text(encoding="utf-8")
@@ -589,22 +590,8 @@ with tempfile.TemporaryDirectory(prefix="lab-deps-sync-") as temporary:
         auto.sync_main_tree_dependencies(release_tree)  # reported, never raised: a release is not blocked by it
 print("Lab main-tree dependency sync fixtures passed")
 
-# Candidate debounce + auto-supersede of stale failed candidates.
 assert auto.should_supersede_candidate({"kind": "candidate", "deployed": False, "sourceSha": "aaa"}, "bbb") is True
 assert auto.should_supersede_candidate({"kind": "candidate", "deployed": False, "sourceSha": "aaa"}, "aaa") is False
 assert auto.should_supersede_candidate({"kind": "candidate", "deployed": True, "sourceSha": "aaa"}, "bbb") is False
 assert auto.should_supersede_candidate({"kind": "formal", "deployed": False, "sourceSha": "aaa"}, "bbb") is False
-with tempfile.TemporaryDirectory(prefix="lab-debounce-") as temporary:
-    drepo = Path(temporary)
-    subprocess.run(["git", "init", "-q", str(drepo)], check=True)
-    subprocess.run(["git", "-C", str(drepo), "config", "user.name", "fixture"], check=True)
-    subprocess.run(["git", "-C", str(drepo), "config", "user.email", "fixture@example.invalid"], check=True)
-    (drepo / "a.txt").write_text("1\n")
-    subprocess.run(["git", "-C", str(drepo), "add", "a.txt"], check=True)
-    subprocess.run(["git", "-C", str(drepo), "commit", "-qm", "init"], check=True)
-    head_sha = subprocess.run(["git", "-C", str(drepo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    commit_ts = int(subprocess.run(["git", "-C", str(drepo), "log", "-1", "--format=%ct", head_sha], check=True, capture_output=True, text=True).stdout.strip())
-    assert auto.candidate_debounce_remaining(drepo, head_sha, now=commit_ts + 15, debounce_seconds=60) == 45
-    assert auto.candidate_debounce_remaining(drepo, head_sha, now=commit_ts + 60, debounce_seconds=60) == 0
-    assert auto.candidate_debounce_remaining(drepo, head_sha, now=commit_ts + 15, debounce_seconds=0) == 0
-print("Lab candidate debounce and supersede fixtures passed")
+print("Lab candidate supersede fixtures passed")

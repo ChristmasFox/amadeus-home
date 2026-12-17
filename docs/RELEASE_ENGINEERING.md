@@ -25,9 +25,9 @@ otherwise provenance remains unknown. The archived Gate workflows are manual. Do
 
 ## Lab command flow
 
-The M204 launchd timer checks `origin/main` every two minutes. Lab changes
-become eligible after a 60-second debounce. The runner checks out the source
-revision in its managed worktree. GitHub CI runs independently.
+A main push starts [Lab CI](LAB_CICD.md). The private CD workflow on M204
+checks the run, owner and current main SHA before deploying that exact commit.
+No timer or debounce is needed.
 
 Before pushing, run the same fast checks locally with dependencies installed.
 
@@ -43,12 +43,10 @@ script name and elapsed time. It leaves the release state and services alone.
 
 For an automatic candidate, the runner syncs the managed checkout's
 dependencies first. A failed preflight leaves the current image running and
-preserves the deployment retry budget. The owner gets one alert per failed
-check and revision. Look for `PENDING_PREFLIGHT_FAILURE` in `status`.
-The timer rechecks the pending candidate on the next cycle. A newer main
-revision can supersede it.
+preserves the deployment retry budget. Check `PENDING_PREFLIGHT_FAILURE`
+in `status`. Guardian tracks failures through retries and newer commits.
+Candidates reuse checks verified for the same SHA.
 
-After preflight the automatic candidate still runs the full Lab checks.
 The runner creates a protected checkpoint, builds and verifies the immutable
 image, then switches the OpenClaw service. It checks container health and
 WhatsApp connectivity and runs a real chat smoke without delivery. Affected
@@ -64,7 +62,6 @@ Control state and logs are under `~/.local/state/amadeus/lab-auto-release`.
 The directory is private to the owner. Deployment logs and manifests stay
 outside Git with mode `0600`. The read-only `scripts/release-lab.sh` commands
 `plan`, `verify`, `status --live` and `rollback-plan` provide more detail.
-To remove the timer, use `python3 scripts/lab-auto-release.py uninstall`.
 Protected backups and release records remain available for recovery.
 
 ## Gate release freeze

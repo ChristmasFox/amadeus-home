@@ -6,7 +6,7 @@
 
 - L1 文档、小改动，单项检查。
 - L2 功能、修复，相关回归测试。
-- L3 CI/CD、部署、Guardian、基础设施、数据迁移等高风险变更，以及用户要求上线验证、WhatsApp 实测或故障接手，完整验证并[跟进至成功](docs/LAB_CI_WEBHOOK.md#上线核验)。
+- L3 CI/CD、部署、Guardian、基础设施、数据迁移等高风险变更，以及用户要求上线验证、WhatsApp 实测或故障接手，完整验证并[跟进至成功](docs/LAB_CICD.md#上线核验)。
 
 1. 涉及 Lab 运行时先跑 `python3 scripts/lab-auto-release.py preflight`。在任务工作树审差异、过测试，仅提交本任务，保留其他会话工作。
 2. 同步、合并、推送并核实 origin/main。已在 main 直接推送，禁强推、夹带。

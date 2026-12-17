@@ -420,8 +420,8 @@ deploy_stage verify
     pnpm test
   else
     if ((BUILD_OPENCLAW)); then
-      pnpm build:pubg
       pnpm build:amadeus
+      pnpm --filter @agent/pubg-plugin build
       if ((!reuse_lab_ci)); then
         pnpm typecheck:pubg
         pnpm typecheck:amadeus
@@ -1584,19 +1584,9 @@ ${CANDIDATE_CHANGE_NOTE:+• 世界线变动：${CANDIDATE_CHANGE_NOTE}}"
   NOTIFICATION_SEVERITY='warning'
   NOTIFICATION_SIGNIFICANCE='major'
   NOTIFICATION_THEME='worldline_observation'
-  if [[ "${LAB_GUARDIAN_MANAGED_SHA:-}" == "$SOURCE_REVISION" ]]; then
-    if recovery="$(python3 -I "$HOME/.local/share/amadeus/guardian/guardian.py" recovering "$SOURCE_REVISION")"; then
-      {
-        IFS= read -r ACCEPTANCE_KEY
-        IFS= read -r NOTIFICATION_HEADLINE
-        DEPLOYMENT_SUMMARY="$(cat)"
-      } <<<"$recovery"
-      [[ "$ACCEPTANCE_KEY" =~ ^lab-guardian:(ci|cd)-[1-9][0-9]*-[1-9][0-9]*:recovered$ && -n "$NOTIFICATION_HEADLINE" && -n "$DEPLOYMENT_SUMMARY" ]] || fail 'Invalid Guardian recovery notice.'
-      defer_recovery=1
-      NOTIFICATION_SOURCE='amadeus-release'
-      NOTIFICATION_SEVERITY='success'
-      NOTIFICATION_THEME='worldline_convergence'
-    fi
+  if [[ "${LAB_GUARDIAN_MANAGED_SHA:-}" == "$SOURCE_REVISION" ]] &&
+      python3 -I "$HOME/.local/share/amadeus/guardian/guardian.py" recovering "$SOURCE_REVISION" >/dev/null; then
+    defer_recovery=1
   fi
 else
   ACCEPTANCE_KEY="amadeus-release:$AMADEUS_VERSION"

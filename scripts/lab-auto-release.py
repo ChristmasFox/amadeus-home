@@ -8,7 +8,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import subprocess
 import sys
@@ -20,13 +19,11 @@ from typing import Any, TextIO
 REPOSITORY = "ChristmasFox/amadeus-home"
 REMOTE = "origin"
 BRANCH = "main"
-LABEL = "com.amadeus.lab-auto-release"
 STATE_ROOT = Path.home() / ".local/state/amadeus/lab-auto-release"
 RELEASE_STATE_ROOT = Path.home() / ".local/state/amadeus/releases"
 BACKUP_ROOT = Path("/Volumes/Avalon/backups/operation-skuld")
 CHECKPOINT_ROOT = BACKUP_ROOT / "deploy"
 WORKTREE_NAME = "release-worktree"
-DEFAULT_CANDIDATE_DEBOUNCE_SECONDS = 0  # CI completion is the wakeup, with no periodic retry.
 MAX_DEPLOY_ATTEMPTS = 3
 STATE_SCHEMA_V1 = "lab-main-auto-release/v1"
 STATE_SCHEMA = "lab-main-auto-release/v2"
@@ -182,7 +179,7 @@ def lab_source_changes(root: Path, previous_sha: str, current_sha: str) -> list[
     ]
 
 
-def managed_worktree(root: Path, *, refresh: bool, sha: str | None = None) -> Path:
+def checkout_for_sha(root: Path, sha: str) -> Path:
     ensure_private_dir(STATE_ROOT)
     worktree = STATE_ROOT / WORKTREE_NAME
     if worktree.is_symlink():
@@ -192,20 +189,10 @@ def managed_worktree(root: Path, *, refresh: bool, sha: str | None = None) -> Pa
             raise AutomationError("managed release worktree path is not a Git worktree")
         if git(worktree, "status", "--porcelain"):
             raise AutomationError("managed release worktree has unexpected changes")
-        if refresh:
-            git(worktree, "checkout", "--detach", f"{REMOTE}/{BRANCH}")
-        return worktree
-    git(root, "worktree", "add", "--detach", str(worktree), sha or f"{REMOTE}/{BRANCH}")
-    return worktree
-
-
-def checkout_for_sha(root: Path, sha: str) -> Path:
-    worktree = managed_worktree(root, refresh=False, sha=sha)
-    current = git(worktree, "rev-parse", "HEAD")
-    if current != sha:
-        if git(worktree, "status", "--porcelain"):
-            raise AutomationError("release worktree is dirty; refusing to reset it")
-        git(worktree, "checkout", "--detach", sha)
+        if git(worktree, "rev-parse", "HEAD") != sha:
+            git(worktree, "checkout", "--detach", sha)
+    else:
+        git(root, "worktree", "add", "--detach", str(worktree), sha)
     return worktree
 
 
@@ -804,35 +791,6 @@ def publish_release(root: Path, pending: dict[str, Any], deployment: dict[str, s
     pending["releasedAt"] = datetime.now(timezone.utc).isoformat()
 
 
-def candidate_debounce_seconds() -> int:
-    raw = os.environ.get("AMADEUS_LAB_DEBOUNCE_SECONDS")
-    if raw is None or not raw.strip():
-        return DEFAULT_CANDIDATE_DEBOUNCE_SECONDS
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return DEFAULT_CANDIDATE_DEBOUNCE_SECONDS
-
-
-def candidate_debounce_remaining(
-    root: Path,
-    main_sha: str,
-    *,
-    now: float | None = None,
-    debounce_seconds: int | None = None,
-) -> int:
-    debounce = candidate_debounce_seconds() if debounce_seconds is None else max(0, debounce_seconds)
-    if debounce <= 0:
-        return 0
-    commit_ts_raw = git(root, "log", "-1", "--format=%ct", main_sha)
-    commit_ts = int(commit_ts_raw)
-    current = datetime.now(timezone.utc).timestamp() if now is None else now
-    remaining = commit_ts + debounce - current
-    if remaining <= 0:
-        return 0
-    return int(remaining) + (1 if remaining > int(remaining) else 0)
-
-
 def should_supersede_candidate(pending: dict[str, Any] | None, main_sha: str) -> bool:
     if not isinstance(pending, dict):
         return False
@@ -955,10 +913,6 @@ def release_once(root: Path) -> None:
                     state["lastProcessedMainSha"] = main_sha
                     save_state(state)
                     print("LAB_AUTO_RELEASE=ignored_no_lab_changes sha=" + main_sha[:12])
-                    return
-                remaining = candidate_debounce_remaining(source_root, main_sha)
-                if remaining > 0:
-                    print(f"LAB_AUTO_RELEASE=debouncing sha={main_sha[:12]} remaining={remaining}s")
                     return
                 pending = prepare_candidate(source_root, main_sha, state)
                 print(
@@ -1131,73 +1085,13 @@ def formal_release(root: Path, *, bump: str = "patch", dry_run: bool = False) ->
 
 
 
-def install(root: Path, baseline_sha: str | None) -> None:
-    if subprocess.run(["hostname", "-s"], text=True, capture_output=True).stdout.strip() != "Amadeus-M204":
-        raise AutomationError("Lab auto-release agent can only be installed on M204")
-    main_sha = fetch_main(root)
-    baseline_sha = baseline_sha or main_sha
-    if not is_ancestor(root, baseline_sha, main_sha):
-        raise AutomationError("Lab agent baseline must be an ancestor of current main")
-    ensure_private_dir(STATE_ROOT)
-    if load_state() is None:
-        save_state({"schema": STATE_SCHEMA, "baselineSha": baseline_sha,
-                    "lastProcessedMainSha": baseline_sha, "pending": None})
-    launch_agents = Path.home() / "Library/LaunchAgents"
-    launch_agents.mkdir(parents=True, exist_ok=True)
-    plist_path = launch_agents / f"{LABEL}.plist"
-    if plist_path.is_symlink():
-        raise AutomationError("Lab auto-release LaunchAgent path must not be a symlink")
-    timer_root = managed_worktree(root, refresh=True)
-    logs = Path.home() / "Library/Logs/Amadeus"
-    logs.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(logs, 0o700)
-    env = {
-        "HOME": str(Path.home()),
-        "PATH": "/opt/homebrew/bin:/opt/homebrew/opt/node@24/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        "ORBSTACK_MACHINE": "nyannyan",
-        "EXTERNAL_STORAGE_ROOT": "/Volumes/Avalon",
-        "SKULD_BACKUP_ROOT": str(BACKUP_ROOT),
-        "PUBG_TELEMETRY_ARCHIVE_HOST_DIR": str(Path.home() / ".local/share/amadeus/pubg-telemetry-archive"),
-        "AMAD_RELEASE_STATE_DIR": str(RELEASE_STATE_ROOT),
-    }
-    # GitHub may only be reachable through a local proxy; the agent inherits the one set at install time.
-    for name in ("https_proxy", "http_proxy", "all_proxy", "no_proxy", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
-        if os.environ.get(name):
-            env[name] = os.environ[name]
-    document = {
-        "Label": LABEL,
-        "ProgramArguments": [sys.executable, str(timer_root / "scripts/lab-auto-release.py"), "once"],
-        "WorkingDirectory": str(timer_root),
-        "EnvironmentVariables": env,
-        "StandardOutPath": str(logs / "lab-auto-release.log"),
-        "StandardErrorPath": str(logs / "lab-auto-release-error.log"),
-    }
-    with plist_path.open("wb") as stream:
-        plistlib.dump(document, stream)
-    os.chmod(plist_path, 0o600)
-    domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    command(["launchctl", "bootstrap", domain, str(plist_path)], cwd=root)
-    print("LAB_AUTO_RELEASE_TRIGGER=webhook")
-    print("LAB_AUTO_RELEASE_BASELINE=" + baseline_sha[:12])
-
-
-def uninstall() -> None:
-    plist_path = Path.home() / f"Library/LaunchAgents/{LABEL}.plist"
-    domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    plist_path.unlink(missing_ok=True)
-    print("LAB_AUTO_RELEASE_TIMER=removed state_and_backups=preserved")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "operation",
-        choices=("once", "preflight", "formal", "install", "uninstall", "status"),
+        choices=("once", "preflight", "formal", "status"),
         help="preflight=offline local checks; once=auto candidate on main Lab changes; formal=Arthur-approved SemVer tag+deploy",
     )
-    parser.add_argument("--baseline-sha")
     parser.add_argument("--bump", choices=("patch", "minor", "major"), default="patch",
                         help="SemVer bump for formal (default: patch)")
     parser.add_argument("--dry-run", action="store_true",
@@ -1206,11 +1100,7 @@ def main() -> int:
     root = Path(__file__).resolve().parents[1]
     if args.operation == "preflight":
         return int(run_preflight(root) is not None)
-    if args.operation == "install":
-        install(root, args.baseline_sha)
-    elif args.operation == "uninstall":
-        uninstall()
-    elif args.operation == "status":
+    if args.operation == "status":
         state = load_state()
         if state is None:
             print("LAB_AUTO_RELEASE_STATE=missing")
