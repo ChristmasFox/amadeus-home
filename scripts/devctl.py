@@ -533,7 +533,7 @@ def finish_phase(phase: str, dry_run: bool) -> None:
     if checksum((ROOT / data["goalPath"]).read_bytes()) != data["goalSha256"]:
         die("Goal changed: review amended acceptance requirements before phase exit")
     if lab:
-        print("LAB_DEPLOYMENT=AFTER_MAIN_UPDATE ci=not_required candidate=automatic formal=on_approval")
+        print("LAB_DEPLOYMENT=AFTER_MAIN_UPDATE ci=lab_main_push_required candidate=automatic formal=on_approval")
     if gate and not lab:
         print("GATE_DEPLOYMENT=FROZEN")
     data["completedPhases"].append(phase)

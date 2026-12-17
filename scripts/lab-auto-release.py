@@ -828,6 +828,26 @@ def should_supersede_candidate(pending: dict[str, Any] | None, main_sha: str) ->
     return bool(source_sha and source_sha != main_sha)
 
 
+def lab_ci_status(root: Path, sha: str) -> str:
+    """Require the latest Lab push run for this exact main commit."""
+    endpoint = (f"repos/{REPOSITORY}/actions/workflows/lab-source.yml/runs"
+                f"?branch={BRANCH}&event=push&head_sha={sha}&per_page=1")
+    try:
+        data = json.loads(command(["gh", "api", endpoint], cwd=root, timeout=20))
+        runs = data["workflow_runs"]
+        if not runs:
+            return "missing"
+        run = runs[0]
+        if (run["head_sha"] != sha or run["head_branch"] != BRANCH
+                or run["event"] != "push" or run["head_repository"]["full_name"] != REPOSITORY):
+            return "mismatch"
+        if run["status"] != "completed":
+            return "waiting"
+        return "success" if run["conclusion"] == "success" else "blocked"
+    except (AutomationError, OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError):
+        return "unavailable"
+
+
 def release_once(root: Path) -> None:
     # Refresh + re-exec BEFORE taking the long lock so the managed worker can lock.
     if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
@@ -906,7 +926,6 @@ def release_once(root: Path) -> None:
             return
         release_sha = str(pending["releaseSha"])
         kind = str(pending.get("kind") or "formal")
-        # GitHub checks never hold a personal Lab release.
         if not pending.get("deployed"):
             if int(pending.get("attempts", 0)) >= MAX_DEPLOY_ATTEMPTS:
                 print(
@@ -921,6 +940,13 @@ def release_once(root: Path) -> None:
                     print("LAB_AUTO_RELEASE=candidate_abandoned sha=" + release_sha[:12])
                 return
             if kind == "candidate":
+                ci = lab_ci_status(source_root, release_sha)
+                if pending.get("ciStatus") != ci:
+                    pending["ciStatus"] = ci
+                    save_state(state)
+                print(f"LAB_CI={ci} sha={release_sha[:12]}")
+                if ci != "success":
+                    return
                 failure = run_preflight(checkout_for_sha(source_root, release_sha), managed=True)
                 if failure:
                     if pending.get("preflightFailure") != failure:
@@ -935,6 +961,9 @@ def release_once(root: Path) -> None:
                     print(f"LAB_AUTO_RELEASE=preflight_failed sha={release_sha[:12]} check={failure}")
                     return
                 pending.pop("preflightFailure", None)
+                if fetch_main(source_root) != release_sha:
+                    print(f"LAB_AUTO_RELEASE=main_advanced sha={release_sha[:12]}")
+                    return
             pending["attempts"] = int(pending.get("attempts", 0)) + 1
             pending["lastAttemptAt"] = datetime.now(timezone.utc).isoformat()
             state["pending"] = pending
@@ -1186,6 +1215,8 @@ def main() -> int:
                 print("PENDING_RELEASE_SHA=" + str(pending.get("releaseSha", "unknown"))[:12])
                 print("PENDING_RELEASE_VERSION=" + str(pending.get("version", "unknown")))
                 print("PENDING_DEPLOYED=" + str(bool(pending.get("deployed"))))
+                if pending.get("ciStatus"):
+                    print("PENDING_LAB_CI=" + pending["ciStatus"])
                 if pending.get("preflightFailure"):
                     print("PENDING_PREFLIGHT_FAILURE=" + pending["preflightFailure"])
     elif args.operation == "formal":

@@ -68,11 +68,31 @@ with (
         assert "test-patch-openclaw-memory-corpus.mjs" in log.getvalue()
         assert ("pnpm install --frozen-lockfile" in log.getvalue()) == (not installed)
 
+sha = "a" * 40
+run = dict(head_sha=sha, head_branch="main", event="push", status="completed",
+           conclusion="success", head_repository={"full_name": auto.REPOSITORY})
+with patch.object(auto, "command") as api:
+    for overrides, expected in (
+        ({}, "success"), (dict(head_sha="b" * 40), "mismatch"),
+        (dict(head_branch="other"), "mismatch"), (dict(event="workflow_dispatch"), "mismatch"),
+        (dict(status="in_progress"), "waiting"), (dict(conclusion="failure"), "blocked"),
+        (dict(conclusion="cancelled"), "blocked"), (dict(conclusion="skipped"), "blocked"),
+    ):
+        api.return_value = json.dumps({"workflow_runs": [dict(run, **overrides)]})
+        assert auto.lab_ci_status(ROOT, sha) == expected
+    assert "lab-source.yml/runs?branch=main&event=push&head_sha=" + sha in api.call_args.args[0][-1]
+    api.return_value = '{"workflow_runs":[]}'
+    assert auto.lab_ci_status(ROOT, sha) == "missing"
+    api.side_effect = subprocess.TimeoutExpired("gh", 20)
+    assert auto.lab_ci_status(ROOT, sha) == "unavailable"
+
+
 with (
     tempfile.TemporaryDirectory(prefix="lab-preflight-") as temporary,
     patch.object(auto, "STATE_ROOT", Path(temporary)),
     patch.dict(auto.os.environ, LAB_AUTO_RELEASE_MANAGED="1"),
     patch.object(auto, "sync_main_tree_dependencies"),
+    patch.object(auto, "lab_ci_status") as ci,
     patch.object(auto, "git", return_value="a" * 40),
     patch.object(auto, "checkout_for_sha", return_value=Path(temporary)) as checkout,
     patch.object(auto, "notify_owner_deploy_failure") as notify,
@@ -86,6 +106,12 @@ with (
     candidate = dict(kind="candidate", sourceSha=sha, releaseSha=sha, version="1", attempts=1)
     state = dict(schema=auto.STATE_SCHEMA, lastProcessedMainSha="old", pending=candidate)
     auto.save_state(state)
+    for ci.return_value in ("blocked", "waiting", "unavailable", "missing", "mismatch"):
+        auto.release_once(ROOT)
+        stalled = auto.load_state()["pending"]
+        assert stalled["ciStatus"] == ci.return_value and stalled["attempts"] == 1
+        assert not checkout.called and not deploy_candidate.called and not notify.called
+    ci.return_value = "success"
     ok = subprocess.CompletedProcess([], 0)
     failed = subprocess.CompletedProcess([], 1, stdout="PRIVATE_OUTPUT_FIXTURE")
     check.side_effect = [ok, failed, ok, subprocess.TimeoutExpired("PRIVATE_OUTPUT_FIXTURE", 1)]
@@ -112,6 +138,9 @@ with (
     assert notify.call_count == 2 and not deploy_candidate.called
     check.side_effect = None
     check.return_value = ok
+    with patch.object(auto, "fetch_main", return_value="b" * 40):
+        auto.release_once(ROOT)
+        assert not deploy_candidate.called and auto.load_state()["pending"]["attempts"] == 1
     auto.release_once(ROOT)
     deployed = deploy_candidate.call_args.args[1]
     assert deployed["attempts"] == 2 and "preflightFailure" not in deployed
@@ -309,9 +338,6 @@ runner = (ROOT / "scripts/lab-auto-release.py").read_text(encoding="utf-8")
 deploy = (ROOT / "scripts/deploy-openclaw.sh").read_text(encoding="utf-8")
 devctl = (ROOT / "scripts/devctl.py").read_text(encoding="utf-8")
 release_cli = (ROOT / "scripts/release-cli.sh").read_text(encoding="utf-8")
-# Solo-development rule (2026-10-17): GitHub checks never hold a personal Lab release, and a pending deploy retries at once.
-assert "checks_for_commit" not in runner
-assert "GitHub checks never hold a personal Lab release." in runner
 assert "RETRY_SECONDS" not in runner and "MAX_DEPLOY_ATTEMPTS = 3" in runner
 assert '"--apply", "--candidate", "--openclaw-only", "--build-openclaw"' in runner
 assert '"--apply", "--auto-release", "--build-openclaw"' in runner
@@ -335,9 +361,9 @@ assert "[[ \"$restored_health\" == starting ]] || break" in deploy, "rollback wa
 assert "PUBG_STATS_QUERY=retry" in smoke
 assert "smoke_group_session" in smoke and "whatsapp:group:" in smoke, "chat/PUBG smokes use a throwaway group-shaped session, not the owner full-tool session"
 assert "lab-auto-enable" not in devctl and "lab-auto-disable" not in devctl
-assert "LAB_DEPLOYMENT=AFTER_MAIN_UPDATE ci=not_required candidate=automatic formal=on_approval" in devctl
+assert "LAB_DEPLOYMENT=AFTER_MAIN_UPDATE ci=lab_main_push_required candidate=automatic formal=on_approval" in devctl
 assert "Lab candidate and manual promotion commands are retired" in release_cli
-print("LAB_AUTO_RELEASE_TEST=passed ci-gate=none candidate=automatic formal=on_approval rollback=single-stage")
+print("LAB_AUTO_RELEASE_TEST=passed ci-gate=lab-main-push candidate=automatic formal=on_approval rollback=single-stage")
 
 
 # The main checkout's dependencies are kept in step with its lockfile (a stale install crash-looped the PUBG site).
