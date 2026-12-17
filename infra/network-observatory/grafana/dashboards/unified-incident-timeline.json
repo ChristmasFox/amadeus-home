@@ -1018,7 +1018,7 @@
         "x": 0,
         "y": 27,
         "w": 16,
-        "h": 6
+        "h": 10
       },
       "targets": [
         {
@@ -1067,6 +1067,9 @@
                       },
                       "integrations/blackbox/collector_tcp": {
                         "text": "日志采集入口"
+                      },
+                      "integrations/blackbox/bitwarden_public": {
+                        "text": "Bitwarden 公网入口"
                       },
                       "integrations/blackbox/immich_public": {
                         "text": "Immich 公网入口"
@@ -1169,7 +1172,7 @@
         "x": 16,
         "y": 27,
         "w": 8,
-        "h": 6
+        "h": 10
       },
       "targets": [
         {
@@ -1252,7 +1255,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 37,
         "w": 24,
         "h": 9
       },
@@ -1322,5 +1325,5 @@
   "timezone": "browser",
   "title": "01 统一排障总览",
   "uid": "unified-incident-timeline",
-  "version": 1
+  "version": 2
 }

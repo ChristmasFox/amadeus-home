@@ -155,6 +155,17 @@ class BuildOutboxEventsTests(unittest.TestCase):
         resolved, = alert_bridge.build_outbox_events(payload)
         self.assertEqual(resolved["summary"], "El Psy Kongroo")
 
+    def test_bitwarden_probe_firing_and_recovery(self):
+        labels = {"alertname": "BlackboxProbeFailed", "job": "integrations/blackbox/bitwarden_public"}
+        payload = {"status": "firing", "alerts": [{"labels": labels}]}
+        firing, = alert_bridge.build_outbox_events(payload)
+        self.assertIn("Bitwarden 公网入口 拨测失败", firing["headline"])
+        self.assertIn("公开注册", firing["summary"])
+        payload["status"] = "resolved"
+        recovered, = alert_bridge.build_outbox_events(payload)
+        self.assertIn("Bitwarden 公网入口 拨测告警解除", recovered["headline"])
+        self.assertNotIn("公开注册", recovered["summary"])
+
     def test_blackbox_impact_depends_on_probe_target(self):
         labels = {"alertname": "BlackboxProbeFailed", "job": "integrations/blackbox/emby_public"}
         payload = {"status": "firing", "alerts": [{"labels": labels}]}

@@ -127,6 +127,7 @@
                       "integrations/blackbox/openclaw_health": {"text": "OpenClaw 网关"},
                       "integrations/blackbox/ninerouter_health": {"text": "9Router 网关"},
                       "integrations/blackbox/collector_tcp": {"text": "日志采集入口"},
+                      "integrations/blackbox/bitwarden_public": {"text": "Bitwarden 公网入口"},
                       "integrations/blackbox/immich_public": {"text": "Immich 公网入口"},
                       "integrations/blackbox/emby_public": {"text": "Emby 公网入口"},
                       "integrations/blackbox/vps_derp_public": {"text": "VPS DERP 入口"}
@@ -334,5 +335,5 @@
   "timezone": "browser",
   "title": "05 观测栈自身健康",
   "uid": "ano-stack-health",
-  "version": 1
+  "version": 2
 }

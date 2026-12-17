@@ -322,6 +322,11 @@ prometheus.exporter.blackbox "probes" {
         module  = "tcp_connect",
       },
       {
+        name    = "bitwarden_public",
+        address = "https://vault.nyannyan.top/api/config",
+        module  = "bitwarden_public_config",
+      },
+      {
         name    = "immich_public",
         address = "https://immich.nyannyan.top/api/server/ping",
         module  = "immich_public_ping",

@@ -5,6 +5,19 @@ modules:
     http:
       preferred_ip_protocol: ip4
       valid_status_codes: []
+  bitwarden_public_config:
+    prober: http
+    timeout: 8s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      follow_redirects: false
+      fail_if_header_not_matches:
+        - header: Content-Type
+          regexp: '(?i)^application/json(;|$)'
+      fail_if_body_not_matches_regexp:
+        - '"version"\s*:\s*"[0-9]+\.[0-9]+\.[0-9]+[^"]*"'
+        - '"disableUserRegistration"\s*:\s*true\s*[,}]'
   immich_public_ping:
     prober: http
     timeout: 8s

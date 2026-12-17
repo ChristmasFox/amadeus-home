@@ -14,7 +14,15 @@ def free_port():
         s.bind((loopback,0)); return s.getsockname()[1]
 class BadResponse(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b'{"res":"wrong"}')
+        self.send_response(302 if self.path == '/redirect' else 200)
+        if self.path == '/redirect':
+            self.send_header('Location', '/healthy')
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        reply = {'version': '2026.11.3', 'settings': {'disableUserRegistration': self.path != '/open'}}
+        if self.path == '/missing':
+            del reply['version']
+        self.wfile.write(json.dumps(reply).encode())
     def log_message(self,*args): pass
 http=http.server.HTTPServer((loopback,0),BadResponse)
 thread=threading.Thread(target=http.serve_forever,daemon=True); thread.start()
@@ -29,10 +37,15 @@ with tempfile.TemporaryDirectory(prefix='blackbox-test-') as tmp:
     config='''prometheus.exporter.blackbox "test" {
   config_file = "/config/blackbox.yml"
   targets = [
+    { name = "bitwarden_public", address = "https://vault.nyannyan.top/api/config", module = "bitwarden_public_config" },
     { name = "immich_public", address = "https://immich.nyannyan.top/api/server/ping", module = "immich_public_ping" },
     { name = "emby_public", address = "https://emby.nyannyan.top/System/Info/Public", module = "emby_public_info" },
     { name = "vps_derp_public", address = "https://sub.nyannyan.top/generate_204", module = "vps_derp_public" },
     { name = "invalid_immich", address = "http://'''+loopback+':'+str(http.server_port)+'''/", module = "immich_public_ping" },
+    { name = "vault_open", address = "http://'''+loopback+':'+str(http.server_port)+'''/open", module = "bitwarden_public_config" },
+    { name = "vault_missing", address = "http://'''+loopback+':'+str(http.server_port)+'''/missing", module = "bitwarden_public_config" },
+    { name = "vault_redirect", address = "http://'''+loopback+':'+str(http.server_port)+'''/redirect", module = "bitwarden_public_config" },
+    { name = "vault_healthy", address = "http://'''+loopback+':'+str(http.server_port)+'''/healthy", module = "bitwarden_public_config" },
   ]
 }
 prometheus.scrape "test" {
@@ -56,7 +69,11 @@ prometheus.remote_write "test" {
         else: raise RuntimeError('test database did not start')
         subprocess.run(['docker','run','-d','--network','host','--memory','160m','--cpus','0.5','--name',name,'-v',str(root)+':/config:ro','grafana/alloy:v1.22.0','run','--server.http.listen-addr='+loopback+':'+str(alloy_port),'/config/config.alloy'],check=True,stdout=subprocess.DEVNULL)
         started=True
-        expected={'immich_public':'1','emby_public':'1','vps_derp_public':'1','invalid_immich':'0'}
+        expected={'bitwarden_public':'1','immich_public':'1','emby_public':'1','vps_derp_public':'1','invalid_immich':'0'}
+        expected['vault_healthy']='1'
+        expected['vault_redirect']='0'
+        expected['vault_missing']='0'
+        expected['vault_open']='0'
         actual={}
         for _ in range(60):
             state=subprocess.run(['docker','inspect','-f','{{.State.Running}}',name],capture_output=True,text=True)

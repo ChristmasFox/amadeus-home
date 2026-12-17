@@ -40,6 +40,7 @@
                       "integrations/blackbox/openclaw_health": {"text": "OpenClaw 网关"},
                       "integrations/blackbox/ninerouter_health": {"text": "9Router 网关"},
                       "integrations/blackbox/collector_tcp": {"text": "日志采集入口"},
+                      "integrations/blackbox/bitwarden_public": {"text": "Bitwarden 公网入口"},
                       "integrations/blackbox/immich_public": {"text": "Immich 公网入口"},
                       "integrations/blackbox/emby_public": {"text": "Emby 公网入口"},
                       "integrations/blackbox/vps_derp_public": {"text": "VPS DERP 入口"}
@@ -127,6 +128,7 @@
                       "integrations/blackbox/openclaw_health": {"text": "OpenClaw 网关"},
                       "integrations/blackbox/ninerouter_health": {"text": "9Router 网关"},
                       "integrations/blackbox/collector_tcp": {"text": "日志采集入口"},
+                      "integrations/blackbox/bitwarden_public": {"text": "Bitwarden 公网入口"},
                       "integrations/blackbox/immich_public": {"text": "Immich 公网入口"},
                       "integrations/blackbox/emby_public": {"text": "Emby 公网入口"},
                       "integrations/blackbox/vps_derp_public": {"text": "VPS DERP 入口"}
@@ -231,6 +233,12 @@
             ]
           },
           {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/bitwarden_public"},
+            "properties": [
+              {"id": "displayName", "value": "Bitwarden 公网入口"}
+            ]
+          },
+          {
             "matcher": {"id": "byName", "options": "integrations/blackbox/immich_public"},
             "properties": [
               {"id": "displayName", "value": "Immich 公网入口"}
@@ -314,6 +322,12 @@
             ]
           },
           {
+            "matcher": {"id": "byName", "options": "integrations/blackbox/bitwarden_public"},
+            "properties": [
+              {"id": "displayName", "value": "Bitwarden 公网入口"}
+            ]
+          },
+          {
             "matcher": {"id": "byName", "options": "integrations/blackbox/immich_public"},
             "properties": [
               {"id": "displayName", "value": "Immich 公网入口"}
@@ -366,5 +380,5 @@
   "timezone": "browser",
   "title": "01 服务与线路拨测（Blackbox）",
   "uid": "blackbox-probes",
-  "version": 1
+  "version": 2
 }

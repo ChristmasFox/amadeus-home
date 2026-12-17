@@ -17,7 +17,7 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 3,
+        "w": 5,
         "h": 3
       },
       "fieldConfig": {
@@ -100,9 +100,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 3,
+        "x": 5,
         "y": 0,
-        "w": 3,
+        "w": 5,
         "h": 3
       },
       "fieldConfig": {
@@ -176,6 +176,91 @@
       ]
     },
     {
+      "id": 18,
+      "title": "Bitwarden",
+      "type": "stat",
+      "description": "公网配置接口须返回版本号且关闭注册。未验证登录或同步。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 0,
+        "w": 5,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "异常",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "正常",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "无数据",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "noValue": "无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "text": {
+          "valueSize": 28
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "probe_success{job=\"integrations/blackbox/bitwarden_public\"} or absent(probe_success{job=\"integrations/blackbox/bitwarden_public\"}) * -1",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true
+        }
+      ]
+    },
+    {
       "id": 12,
       "title": "9Router",
       "type": "stat",
@@ -185,9 +270,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 6,
+        "x": 15,
         "y": 0,
-        "w": 3,
+        "w": 5,
         "h": 3
       },
       "fieldConfig": {
@@ -270,9 +355,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 9,
+        "x": 20,
         "y": 0,
-        "w": 3,
+        "w": 4,
         "h": 3
       },
       "fieldConfig": {
@@ -355,9 +440,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 3,
+        "x": 0,
+        "y": 3,
+        "w": 6,
         "h": 3
       },
       "fieldConfig": {
@@ -440,9 +525,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 15,
-        "y": 0,
-        "w": 3,
+        "x": 6,
+        "y": 3,
+        "w": 6,
         "h": 3
       },
       "fieldConfig": {
@@ -525,9 +610,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 18,
-        "y": 0,
-        "w": 3,
+        "x": 12,
+        "y": 3,
+        "w": 6,
         "h": 3
       },
       "fieldConfig": {
@@ -610,9 +695,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 21,
-        "y": 0,
-        "w": 3,
+        "x": 18,
+        "y": 3,
+        "w": 6,
         "h": 3
       },
       "fieldConfig": {
@@ -696,7 +781,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 3,
+        "y": 6,
         "w": 4,
         "h": 5
       },
@@ -781,7 +866,7 @@
       },
       "gridPos": {
         "x": 4,
-        "y": 3,
+        "y": 6,
         "w": 20,
         "h": 5
       },
@@ -828,7 +913,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 11,
         "w": 24,
         "h": 8
       },
@@ -900,7 +985,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 19,
         "w": 12,
         "h": 7
       },
@@ -972,7 +1057,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 19,
         "w": 12,
         "h": 7
       },
@@ -1044,7 +1129,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 26,
         "w": 24,
         "h": 7
       },
@@ -1074,7 +1159,7 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "probe_duration_seconds{job=~\"integrations/blackbox/(emby_public|immich_public|vps_derp_public)\"}",
+          "expr": "probe_duration_seconds{job=~\"integrations/blackbox/(emby_public|bitwarden_public|immich_public|vps_derp_public)\"}",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -1094,5 +1179,5 @@
   "timezone": "browser",
   "title": "业务与 Avalon 存储",
   "uid": "business-avalon-storage",
-  "version": 2
+  "version": 3
 }

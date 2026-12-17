@@ -57,6 +57,15 @@ class UnifiedIncidentTimelineTests(unittest.TestCase):
             msg="Missing Grafana built-in alert state annotation",
         )
 
+    def test_bitwarden_public_probe_in_overview(self):
+        panel = next(panel for panel in self.dashboard["panels"] if panel["id"] == 3)
+        self.assertEqual(panel["targets"][0]["expr"], "min by (job) (probe_success)")
+        target = next(item for item in panel["fieldConfig"]["overrides"]
+                      if item["matcher"]["options"] == "探测目标")
+        mappings = next(prop for prop in target["properties"] if prop["id"] == "mappings")
+        names = mappings["value"][0]["options"]
+        self.assertEqual(names["integrations/blackbox/bitwarden_public"]["text"], "Bitwarden 公网入口")
+
     def test_panel_datasources_and_queries(self):
         panels = self.dashboard["panels"]
         self.assertEqual({panel["id"]: panel["datasource"]["uid"] for panel in panels}, EXPECTED_PANEL_SOURCES)
