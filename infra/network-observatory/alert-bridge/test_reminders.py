@@ -155,6 +155,86 @@ class ReminderTests(unittest.TestCase):
 
 
 class WebhookReminderTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.outbox = Path(tmp.name) / 'outbox'
+        self.cfg = bridge.BridgeConfig(bind=socket.gethostbyname('localhost'), port=0,
+                                      outbox_dir=str(self.outbox), reminder_state_dir=str(Path(tmp.name) / 'state'))
+        self.server = bridge.AlertBridgeServer(self.cfg)
+        self.addCleanup(lambda: self.server.server_close())
+
+    def post(self, name, fingerprint, start, end=None):
+        status = 'resolved' if end else 'firing'
+        alert = {'labels': {'alertname': name, 'job': 'integrations/blackbox/emby_public'},
+                 'fingerprint': fingerprint, 'startsAt': start, 'endsAt': end}
+        event, = bridge.build_outbox_events({'status': status, 'alerts': [alert]})
+        return self.server.process_alert(alert, event, status)
+
+    def acknowledge(self):
+        for f in self.outbox.glob('*.pending.json'):
+            f.rename(f.with_suffix('').with_suffix('.sent.json'))
+
+    def restart(self):
+        self.server.server_close()
+        self.server = bridge.AlertBridgeServer(self.cfg)
+
+    def test_shifted_recovery_cancels_old_incident_and_rejects_late_replays(self):
+        name = 'BlackboxProbeFailed'
+        first = '2026-01-01T03:23:50Z'
+        end = '2026-01-01T03:53:50Z'
+        self.assertTrue(self.post(name, 'emby', first))
+        self.assertTrue(self.post(name, 'other-probe', first))
+        self.assertTrue(self.post(name, 'emby', '2026-01-01T03:52:50Z', end))
+        self.acknowledge()
+        self.restart()
+        self.assertFalse(self.post(name, 'emby', '2026-01-01T11:35:50+08:00'))
+        self.server.reminders.due(self.server.dispatch_event, bridge.time.time() + 15000)
+        reminder, = self.outbox.glob('*.pending.json')
+        other = bridge.compute_idempotency_key(bridge.build_event_key('other-probe', 'firing', first))
+        self.assertIn(other, json.loads(reminder.read_text())['eventKey'])
+        self.assertTrue(self.post(name, 'emby', '2026-01-01T03:56:50Z'))
+        self.assertFalse(self.post(name, 'emby', first, end))
+        self.acknowledge()
+        self.restart()
+        self.server.reminders.due(self.server.dispatch_event, bridge.time.time() + 15000)
+        self.assertEqual(len(list(self.outbox.glob('*.pending.json'))), 1)
+
+    def test_new_start_supersedes_previous_timer_for_the_same_fingerprint(self):
+        name = 'BlackboxProbeFailed'
+        for start in ('2026-01-01T02:00:00Z', '2026-01-01T03:00:00Z'):
+            self.assertTrue(self.post(name, 'emby', start))
+        self.acknowledge()
+        self.restart()
+        self.server.reminders.due(self.server.dispatch_event, bridge.time.time() + 15000)
+        reminder, = self.outbox.glob('*.pending.json')
+        newer = bridge.compute_idempotency_key(bridge.build_event_key('emby', 'firing', '2026-01-01T03:00:00Z'))
+        self.assertIn(newer, json.loads(reminder.read_text())['eventKey'])
+
+    def test_one_vps_warning_per_shanghai_day_across_restarts_and_no_timer(self):
+        name = 'VpsDailyUsageWarn'
+        start = '2026-01-01T12:27:30Z'
+        midnight = bridge.event_time('2026-01-01T16:00:00Z').timestamp()
+        with patch.object(bridge.time, 'time', return_value=midnight - 1):
+            self.assertTrue(self.post(name, 'traffic', start))
+            first, = self.outbox.glob('*.pending.json')
+            self.assertIn('达到预警线', json.loads(first.read_text())['headline'])
+            self.acknowledge()
+            self.restart()
+            self.assertFalse(self.post(name, 'traffic', '2026-01-01T14:41:30Z'))
+            self.assertFalse(self.post(name, 'traffic', 'invalid'))
+        self.server.reminders.due(self.server.dispatch_event, midnight + 15000)
+        self.assertFalse(list(self.outbox.glob('*.pending.json')))
+        with patch.object(bridge.time, 'time', return_value=midnight + 15000):
+            self.assertFalse(self.post(name, 'traffic', start))
+            self.assertTrue(self.post(name, 'traffic', '2026-01-01T14:41:30Z', '2026-01-01T16:01:30Z'))
+            self.assertTrue(self.post(name, 'traffic', '2026-01-01T17:00:00Z'))
+            self.assertTrue(self.post('VpsDailyUsageFuse', 'protection', '2026-01-01T18:00:00Z'))
+            self.acknowledge()
+            self.server.reminders.due(self.server.dispatch_event, midnight + 30000)
+            protection, = self.outbox.glob('*.pending.json')
+            self.assertIn('达到熔断线', json.loads(protection.read_text())['headline'])
+
     def test_webhook_retries_restart_recovery_and_new_incident(self):
         with tempfile.TemporaryDirectory() as tmp:
             outbox = Path(tmp) / 'outbox'

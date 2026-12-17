@@ -83,7 +83,8 @@ export function registerOwnerNotificationWorker(api: OpenClawPluginApi, config =
       const event = raw as VpsTrafficFuseEvent;
       if (!event.eventKey || !event.eventType || !event.occurredAt) continue;
       try {
-        await notifier.notify(ownerEvent(adaptWorldlineNotification(trafficFuseWorldlineIntent(event))));
+        const intent = trafficFuseWorldlineIntent(event);
+        if (intent) await notifier.notify(ownerEvent(adaptWorldlineNotification(intent)));
       } catch (error) {
         api.logger.warn(`amadeus VPS traffic fuse bridge failed: ${error instanceof Error ? error.message : String(error)}`);
       }

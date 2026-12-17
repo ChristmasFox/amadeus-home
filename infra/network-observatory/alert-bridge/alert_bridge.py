@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import hmac
@@ -32,6 +32,7 @@ MAX_DEDUPE_KEYS = 1024
 OUTBOX_HTTP_TIMEOUT_SECONDS = 5
 DEFAULT_REPEAT_SECONDS = 4 * 60 * 60
 REPEAT_SECONDS_BY_ALERT = {"M204AvalonDiskLow": 720 * 60 * 60}
+SHANGHAI = timezone(timedelta(hours=8))
 
 _BEARER_PATTERN = re.compile(
     r"(?i)\b(bearer)(\s*[:=]\s*|\s+)([A-Za-z0-9._~+/=-]+)"
@@ -75,6 +76,14 @@ def build_event_key(fingerprint: str, status: str, starts_at: str) -> str:
 def compute_idempotency_key(event_key: str) -> str:
     """Return a deterministic 40-hex-char SHA-256 ID matching notify-owner.sh."""
     return hashlib.sha256(event_key.encode("utf-8")).hexdigest()[:40]
+
+
+def event_time(value: str) -> datetime | None:
+    try:
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return instant if instant.tzinfo and instant.year > 1 else None
+    except (ValueError, AttributeError):
+        return None
 
 
 def map_severity(raw_severity: str, status: str) -> str:
@@ -580,9 +589,44 @@ class ReminderStore:
         except OSError:
             self._process_lock.close()
             raise RuntimeError("reminder state is already owned by another bridge")
+        # Grafana can coalesce several transitions into a single recovery with
+        # a different startsAt. Order transitions by source time, never arrival.
+        self.latest: dict[str, tuple[datetime, bool]] = {}
+        for path in self.directory.glob("[0-9a-f]" * 40 + ".json"):
+            try:
+                state = self._read(path.stem)
+                if state:
+                    self._remember(state)
+            except (OSError, ValueError, TypeError, KeyError):
+                logging.getLogger("alert_bridge").exception("cannot index incident %s", path.stem)
 
     def close(self) -> None:
         self._process_lock.close()
+
+    @staticmethod
+    def _transition(event: dict) -> tuple[str, datetime, bool] | None:
+        if not isinstance(event, dict):
+            return None
+        match = re.fullmatch(r"grafana-alerting:([^:]+):(firing|resolved):(.+)", event.get("eventKey", ""))
+        if not match:
+            return None
+        resolved = match[2] == "resolved"
+        at = event_time(event.get("occurredAt", "") if resolved else match[3])
+        return (match[1], at, resolved) if at else None
+
+    def _remember(self, state: dict) -> None:
+        transition = self._transition(state.get("event", {}))
+        if transition:
+            fingerprint, at, resolved = transition
+            if fingerprint not in self.latest or self.latest[fingerprint] < (at, resolved):
+                self.latest[fingerprint] = (at, resolved)
+
+    def superseded(self, event: dict) -> bool:
+        transition = self._transition(event)
+        if not transition:
+            return False
+        fingerprint, at, resolved = transition
+        return fingerprint in self.latest and self.latest[fingerprint] > (at, resolved)
 
     def _path(self, incident_id: str) -> Path:
         if not re.fullmatch(r"[0-9a-f]{40}", incident_id):
@@ -613,6 +657,7 @@ class ReminderStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(name, self._path(incident_id))
+            self._remember(state)
             directory_fd = os.open(self.directory, os.O_RDONLY)
             try:
                 os.fsync(directory_fd)
@@ -625,7 +670,9 @@ class ReminderStore:
         """Save state and return false for a delayed firing after resolution."""
         state = self._read(incident_id)
         if status == "resolved":
-            self._write(incident_id, {"version": 1, "status": "resolved"})
+            self._write(incident_id, {"version": 1, "status": "resolved", "event": {
+                "eventKey": event["eventKey"], "occurredAt": event["occurredAt"],
+            }})
             return True
         if status != "firing":
             return True
@@ -652,6 +699,9 @@ class ReminderStore:
     def _due_one(self, incident_id: str, dispatch, now: float) -> None:
         state = self._read(incident_id)
         if not state or state.get("status") != "firing":
+            return
+        if self.superseded(state["event"]):
+            self._write(incident_id, {"version": 1, "status": "resolved"})
             return
         due = state["next_due"]
         interval = state["interval"]
@@ -764,25 +814,39 @@ class AlertBridgeServer(ThreadingHTTPServer):
         return True
 
     def process_alert(self, alert: dict, event: dict, top_status: str) -> bool:
-        if not self.reminders:
-            return self.dispatch_event(event)
-        fingerprint = _clean(str(alert.get("fingerprint") or ""), 128)
-        starts_at = _clean(str(alert.get("startsAt") or ""), 64)
-        status = str(alert.get("status") or top_status).strip().lower()
-        if not fingerprint or not starts_at or status not in ("firing", "resolved"):
-            self.logger.warning("alert lacks stable identity; periodic reminders unavailable")
-            return self.dispatch_event(event)
-        incident_id = compute_idempotency_key(build_event_key(fingerprint, "firing", starts_at))
         labels = alert.get("labels") if isinstance(alert.get("labels"), dict) else {}
         alertname = _clean(redact_secrets(str(labels.get("alertname") or "unknown")), 180)
+        status = str(alert.get("status") or top_status).strip().lower()
+        daily_warning = alertname == "VpsDailyUsageWarn" and status == "firing"
+        if daily_warning:
+            # One threshold crossing per Shanghai day, even if Grafana restarts
+            # the alert after a missing sample. Never schedule a recurring fault.
+            started = event_time(alert.get("startsAt", ""))
+            today = datetime.fromtimestamp(time.time(), SHANGHAI).date()
+            if not started or started.astimezone(SHANGHAI).date() != today:
+                return False
+            key = f"grafana-alerting:VpsDailyUsageWarn:firing:{today}"
+            outgoing = dict(event, eventKey=key, idempotencyKey=compute_idempotency_key(key))
+        else:
+            outgoing = event
+        if not self.reminders:
+            return self.dispatch_event(outgoing)
+        fingerprint = _clean(str(alert.get("fingerprint") or ""), 128)
+        starts_at = _clean(str(alert.get("startsAt") or ""), 64)
+        if not fingerprint or not starts_at or status not in ("firing", "resolved"):
+            self.logger.warning("alert lacks stable identity; periodic reminders unavailable")
+            return self.dispatch_event(outgoing)
+        incident_id = compute_idempotency_key(build_event_key(fingerprint, "firing", starts_at))
         with self.reminders.lock:
             state = self.reminders._read(incident_id)
+            if self.reminders.superseded(event):
+                return False
             if status == "firing" and state and state.get("status") == "resolved":
                 return False
             if status == "resolved":
                 self.reminders.observe(incident_id, status, event, alertname, time.time())
-            accepted = self.dispatch_event(event)
-            if status == "firing":
+            accepted = self.dispatch_event(outgoing)
+            if status == "firing" and not daily_warning:
                 self.reminders.observe(incident_id, status, event, alertname, time.time())
             return accepted
 

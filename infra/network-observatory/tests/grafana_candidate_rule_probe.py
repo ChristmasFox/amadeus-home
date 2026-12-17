@@ -11,9 +11,9 @@ habitat_dashboard = alerting.parent / 'habitat-dashboards/habitat-overview.json'
 habitat_provider = alerting.parent / 'dashboards/habitat.yaml'
 ruby = 'require "yaml"; require "json"; puts JSON.generate(YAML.load_file(ARGV[0]))'
 configs = [json.loads(subprocess.run(['ruby', '-e', ruby, str(alerting / name)], check=True, capture_output=True, text=True).stdout)
-           for name in ('availability.yaml', 'vps-reality.yaml', 'blackbox-alerts.yaml', 'habitat.yaml')]
+           for name in ('availability.yaml', 'vps-reality.yaml', 'blackbox-alerts.yaml', 'habitat.yaml', 'rules.yaml')]
 failover = {'vps-reality-switch-error', 'vps-reality-notice-pending'}
-selected = failover | {'m204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-stale', 'owner-outbox-stuck',
+selected = failover | {'vps-daily-usage-warn', 'm204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-stale', 'owner-outbox-stuck',
             'vps-reality-probe-failed', 'vps-reality-probe-stale', 'vps-subscription-probe-failed', 'ano-blackbox-probe-failed', 'habitat-unavailable'}
 rules = [r for config in configs for g in config['groups'] for r in g['rules'] if r['uid'] in selected]
 assert len(rules) == len(selected)
@@ -65,7 +65,8 @@ def port():
 vmport,grafport=port(),port()
 token=secrets.token_hex(16)
 open(root+'/token','w').write(token)
-bridge=AlertBridgeServer(BridgeConfig(bind=host,port=0,token_file=root+'/token',outbox_dir=root+'/outbox'))
+bridge=AlertBridgeServer(BridgeConfig(bind=host,port=0,token_file=root+'/token',outbox_dir=root+'/outbox',
+                                     reminder_state_dir=root+'/reminders'))
 threading.Thread(target=bridge.serve_forever,daemon=True).start()
 class Receiver(BaseHTTPRequestHandler):
     events=[]
@@ -112,6 +113,7 @@ def write(ssh,probe,stale,backlog):
     timestamp=int(time.time()) - (240 if stale else 0)
     reality_timestamp=int(time.time()) - (601 if stale else 0)
     body=('m204_service_up{job="m204",service="ssh"} '+str(ssh)+'\n'+'m204_openwrt_probe_unavailable{job="m204"} '+str(probe)+'\n'+'m204_snapshot_timestamp_seconds{job="m204"} '+str(timestamp)+'\n'+'ano_owner_outbox_oldest_pending_seconds{job="alert-bridge"} '+str(backlog)+'\n'+'m204_vps_reality_probe_success{job="vps-reality"} '+str(ssh)+'\n'+'m204_vps_subscription_probe_success{job="vps-reality"} '+str(ssh)+'\n'+'m204_vps_reality_probe_timestamp_seconds{job="vps-reality"} '+str(reality_timestamp)+'\n'+'probe_success{job="integrations/blackbox/emby_public"} '+str(ssh)+'\n').encode()
+    body+=f'vps_daily_usage_bytes{{job="vps"}} {40000000000 if probe else 14500000000}\n'.encode()
     body+=(''.join(f'm204_vps_probe_failed_attempts{{job="vps-reality",probe="{name}"}} {3 if ssh==0 else 0}\n'
                   for name in ('reality','subscription'))).encode()
     body+=(f'm204_vps_reality_switch_error{{job="vps-reality"}} {probe}\n'
@@ -124,7 +126,7 @@ def write(ssh,probe,stale,backlog):
     opener.open(url(vmport)+'/internal/force_flush',timeout=5).read()
 def received(status):
     return {a.get('labels',{}).get('alertname') for event in Receiver.events for a in event.get('alerts',[]) if a.get('status')==status}
-expected={'M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck','VPSRealityProbeFailed','VPSRealityProbeStale','VPSSubscriptionProbeFailed','VPSRealitySwitchError','VPSRealityNoticePending','BlackboxProbeFailed','HabitatUnavailable'}
+expected={'VpsDailyUsageWarn','M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck','VPSRealityProbeFailed','VPSRealityProbeStale','VPSSubscriptionProbeFailed','VPSRealitySwitchError','VPSRealityNoticePending','BlackboxProbeFailed','HabitatUnavailable'}
 def await_events(status,deadline):
     while time.monotonic()<deadline:
         actual=received(status)
@@ -157,7 +159,9 @@ try:
     await_events('firing',time.monotonic()+120)
     firing=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
     assert len(firing)==len(expected) and sum(event['severity']=='error' for event in firing)==6
-    assert sum(event['severity']=='warning' for event in firing)==5
+    assert sum(event['severity']=='warning' for event in firing)==6
+    assert sum('VPS 流量达到预警线' in event['headline'] for event in firing)==1
+    assert len([f for f in os.listdir(root+'/reminders') if f.endswith('.json')])==len(expected)-1
     for title in ('VPS Reality 主备切换持续异常','VPS Reality 通知积压'):
         assert sum(title in event['headline'] for event in firing)==1, title
     print('PASS',len(expected),'candidate rules: firing webhooks reached bridge outbox',flush=True)
@@ -169,6 +173,9 @@ try:
         assert sum(title in event['headline'] for event in all_events)==1, title
     assert sum("Habitat 家居控制链路异常" in event["headline"] for event in all_events)==1
     assert sum("Habitat 家居控制链路已恢复" in event["headline"] for event in all_events)==1
+    bridge.reminders.due(bridge.dispatch_event, time.time()+15000)
+    assert all(json.load(open(root+'/reminders/'+f))['status']=='resolved'
+               for f in os.listdir(root+'/reminders') if f.endswith('.json'))
     print('PASS',len(expected),'candidate rules: recovery webhooks reached bridge outbox',flush=True)
 finally:
     for proc in (graf,vm):

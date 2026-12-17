@@ -271,10 +271,18 @@ test('traffic fuse events reuse existing worldline themes and owner facts', () =
     severity: 'warning',
     occurredAt: '2026-10-10T01:00:00.000Z',
   };
-  assert.equal(adaptWorldlineNotification(trafficFuseWorldlineIntent(base)).theme, 'worldline_divergence');
-  const released = adaptWorldlineNotification(trafficFuseWorldlineIntent({ ...base, eventKey: 'vps-daily-fuse:2026-10-10:released', eventType: 'released', severity: 'success', rateBitsPerSecond: null, normalEgressRestored: true }));
+  assert.equal(trafficFuseWorldlineIntent({ ...base, eventKey: 'vps-daily-fuse:2026-10-10:warning', eventType: 'warning', observedBytes: 40_000_000_000 }), null);
+  const notification = (event: VpsTrafficFuseEvent) => {
+    const intent = trafficFuseWorldlineIntent(event);
+    assert.ok(intent);
+    return adaptWorldlineNotification(intent);
+  };
+  assert.equal(notification(base).theme, 'worldline_divergence');
+  const released = notification({ ...base, eventKey: 'vps-daily-fuse:2026-10-10:released', eventType: 'released', severity: 'success', rateBitsPerSecond: null, normalEgressRestored: true });
   assert.equal(released.theme, 'worldline_convergence');
   assert.equal(released.worldLineClosing, true);
-  const failed = adaptWorldlineNotification(trafficFuseWorldlineIntent({ ...base, eventKey: 'vps-daily-fuse:2026-10-10:apply-failed', eventType: 'apply-failed', severity: 'error' }));
-  assert.equal(failed.theme, 'ibn_5100');
+  for (const eventType of ['apply-failed', 'release-failed'] as const) {
+    const failed = notification({ ...base, eventKey: `vps-daily-fuse:2026-10-10:${eventType}`, eventType, severity: 'error' });
+    assert.equal(failed.theme, 'ibn_5100');
+  }
 });

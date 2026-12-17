@@ -659,7 +659,9 @@ function trafficFuseLocalTime(value: string): string {
   }).format(date);
 }
 
-export function trafficFuseWorldlineIntent(event: VpsTrafficFuseEvent): WorldlineNotificationIntent {
+export function trafficFuseWorldlineIntent(event: VpsTrafficFuseEvent): WorldlineNotificationIntent | null {
+  // Keep warnings in the read-only snapshot. Grafana owns the single 40 GB notice.
+  if (event.eventType === 'warning') return null;
   const isRelease = event.eventType === 'released';
   const isFailure = event.eventType === 'apply-failed' || event.eventType === 'release-failed';
   const source = event.sourceStatus === 'provider_confirmed'
@@ -672,18 +674,16 @@ export function trafficFuseWorldlineIntent(event: VpsTrafficFuseEvent): Worldlin
     ? '新的一天开始，上一日的流量保护已确认解除。'
     : isFailure
       ? '流量保护调整未能确认生效，系统会继续重试。'
-      : event.eventType === 'engaged'
-        ? 'VPS 当日流量已达到保护线，系统已启动出口限速。'
-        : 'VPS 当日流量已接近预警线。';
+      : 'VPS 当日流量已达到保护线，系统已启动出口限速。';
   return {
     type: 'worldline_notification_intent',
     eventType: `vps_daily_fuse_${event.eventType}`,
-    kind: isRelease ? 'source_recovered' : isFailure ? 'dependency_failure' : event.eventType === 'engaged' ? 'network_degraded' : 'status_changed',
+    kind: isRelease ? 'source_recovered' : isFailure ? 'dependency_failure' : 'network_degraded',
     severity: isRelease ? 'success' : isFailure ? 'error' : 'warning',
     significance: isFailure ? 'critical' : event.eventType === 'engaged' ? 'major' : 'notable',
     eventKey: event.eventKey,
     source: 'vps-traffic-fuse',
-    headline: isRelease ? 'VPS 流量保护已解除' : event.eventType === 'engaged' ? 'VPS 流量保护已启动' : isFailure ? 'VPS 流量保护操作失败' : 'VPS 流量接近预警线',
+    headline: isRelease ? 'VPS 流量保护已解除' : isFailure ? 'VPS 流量保护操作失败' : 'VPS 流量保护已启动',
     summary: `${summary}数据来源：${source}。${coverage}。`,
     facts: [
       { label: '日期（上海时间）', value: event.day, evidenceRefs: ['vps-traffic-fuse:day'] },
