@@ -48,8 +48,8 @@ def incidents(root, now):
                 if end < now - 90 * 86400:
                     continue
                 yield sample("recovery_seconds", max(0, end - start), end, **labels)
-                yield sample("recovery_ack", int(bool(event.get("guardian_ack") or event.get("ack"))), end, **labels)
-                yield sample("recovery_submit", int(event.get("submissions", 0) > 0), end, **labels)
+                yield sample("recovery_ack", int(bool(event.get("developer_ack") or event.get("guardian_ack") or event.get("ack"))), end, **labels)
+                yield sample("recovery_repeated", int(event.get("attempts", 1) > 1), end, **labels)
             elif group == "pending":
                 active += 1
             else:

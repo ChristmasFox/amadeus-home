@@ -44,7 +44,7 @@ script name and elapsed time. It leaves the release state and services alone.
 For an automatic candidate, the runner syncs the managed checkout's
 dependencies first. A failed preflight leaves the current image running and
 preserves the deployment retry budget. Check `PENDING_PREFLIGHT_FAILURE`
-in `status`. Guardian tracks failures through retries and newer commits.
+in `status`. The originating developer follows [each release through acceptance](LAB_CICD.md#上线核验), including retries and superseding commits.
 Candidates reuse checks verified for the same SHA.
 
 The runner creates a protected checkpoint, builds and verifies the immutable

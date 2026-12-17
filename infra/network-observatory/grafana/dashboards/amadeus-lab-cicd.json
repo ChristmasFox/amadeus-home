@@ -681,8 +681,8 @@
     },
     {
       "id": 14,
-      "title": "恢复前 Guardian 接手比例",
-      "description": "已恢复故障中收到 Guardian 确认的比例，不代表自动修复成功率。",
+      "title": "恢复前接手比例",
+      "description": "已恢复故障中有接手确认的比例，含历史确认。",
       "type": "stat",
       "gridPos": {
         "x": 12,
@@ -785,8 +785,8 @@
     },
     {
       "id": 16,
-      "title": "尝试提交修复后恢复",
-      "description": "已恢复故障中 Guardian 尝试提交修复的件数，含后续人工介入。",
+      "title": "多次失败后恢复",
+      "description": "同一故障登记两次及以上失败后恢复的件数。",
       "type": "stat",
       "gridPos": {
         "x": 16,
@@ -828,7 +828,7 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "sum(last_over_time(lab_cicd_recovery_submit[$__range])) or vector(0)",
+          "expr": "sum(last_over_time(lab_cicd_recovery_repeated[$__range])) or vector(0)",
           "legendFormat": "",
           "instant": true,
           "range": false

@@ -14,7 +14,7 @@
 
 ## 发布与恢复
 
-私有仓库 ChristmasFox/amadeus-ops 的 Lab CD 使用 M204 专用 Runner。请求包含完整源码 SHA 和 Lab CI 运行 ID。Runner 独立查询 GitHub，校验来源、发起者、重跑人、分支、结果和最新 main。过期提交跳过。CI 失败或超时登记给 Guardian，跳过部署。同一次运行按 run ID 和尝试序号去重。
+私有仓库 ChristmasFox/amadeus-ops 的 Lab CD 使用 M204 专用 Runner。请求包含完整源码 SHA 和 Lab CI 运行 ID。Runner 独立查询 GitHub，校验来源、发起者、重跑人、分支、结果和最新 main。过期提交跳过。CI 失败或超时登记到 M204 故障队列，跳过部署。同一次运行按 run ID 和尝试序号去重。
 
 成功任务调用固定提交的 lab-auto-release.py once。发布器在检出前加锁，预检后再次确认 main。候选预检复用同一 SHA 的 CI 内存核心测试。部署仅在本轮同一 SHA 预检成功后复用纯脚本测试，保留本机环境校验。无运行时变化时记录 ignored_no_lab_changes。部署仍执行备份、镜像验证、容器健康检查、按需冒烟和失败回滚。耗尽重试时保留失败状态，后续新提交可替代它。正式发版仍须单独授权。
 
@@ -22,20 +22,26 @@
 
 M204 使用用户级 launchd 管理 Runner，安装目录为 ~/.local/share/amadeus/ops-runner，使用该目录的 svc.sh status 检查服务。
 
-## Guardian 接手
-
-M204 按 CI 或 CD、运行 ID 和尝试次数分别登记故障。同一尝试重复投递只登记一次。Guardian 核实来源后确认接手。自登记起，5 分钟未接手、15 分钟未恢复分别向 WhatsApp 发件箱写入一次提醒。故障未清时每 15 秒检查一次，清空后退出。成功部署或确认无需部署后，归档对应提交及其祖先的故障。
-
-只有 M204 收到记录后才能计时。跨仓库调度失败由 Orca 的 GitHub 规则另行处理。M204 离线时应查看 GitHub 上的排队情况。安装、更新和隔离演练见私有仓库 README。
-
-同一未恢复故障的后续尝试分别接手，共用首次告警、升级和恢复通知。恢复时先做隔离发件箱冒烟。最终核验通过后，Guardian 发送恢复通知，确认投递回执后归档。Guardian 自动修复只能通过受控入口修改获准的业务文件。每次失败只允许一次写操作，每组故障最多提交两次修复、重跑两次。超出范围由开发 AI 或用户接手。
-
-Grafana 的 `amadeus-lab-cicd` 面板读取私有工作流按事件写入的指标。最近观测的 main 和候选版本可能因文档更新而不同。Runner 显示距上次处理任务的时间，闲置时间长不能据此判定离线。演练和只读验证不写入指标。
-
 ## 上线核验
 
-当 AGENTS.md 要求跟进至成功时，跟踪对应 main push 的 Lab CI 和私有 CD，轮询 `python3 scripts/lab-auto-release.py status`。若出现替代候选，跟进新候选并确认它包含本次改动。
+L1、L2、L3 都由发起开发的 AI 在当前任务内跟完。分级只影响本地测试范围。推送前确定本次改动的预期行为、验证方式和成功标准。
 
-- 有 Lab 运行时变更时，确认 `LAST_CANDIDATE_SHA` 包含本次改动，核对线上镜像版本、健康检查和冒烟结果。仅 `LAST_PROCESSED_MAIN_SHA` 前进不足以证明部署成功。
-- 无 Lab 运行时变更时，在 `~/Library/Logs/Amadeus/lab-auto-release.log` 核实对应提交的 `ignored_no_lab_changes`，报告无需部署。
-- 失败或回滚时先核对 Guardian 处理状态，避免并发修复。接手后查日志、修复、验证、推送并跟进至成功。遇阻报告原因和线上状态。
+1. 按完整 SHA 查 `Lab source regression` 的 main push 运行。跟踪对应 `Dispatch Lab deployment`，再按源码 SHA 和 CI 运行 ID 匹配 ChristmasFox/amadeus-ops 的 `Lab CD`。用 `gh run watch <运行ID> --exit-status` 跟进，私库加 `-R ChristmasFox/amadeus-ops`。未触发、跳过或取消须查原因。
+2. 若被新提交替代，确认新提交包含本次改动且未撤销，跟踪新候选；仅看最新一次绿色运行不足以证明上线。任务期间按需运行 `python3 scripts/lab-auto-release.py status`。
+3. 对 Lab 变更，核对 `LAST_CANDIDATE_SHA`、实际运行镜像的 revision、容器健康、WhatsApp 连接及 `~/.local/state/amadeus/lab-auto-release/logs/deploy-<短SHA>.log` 的冒烟结果。仅 `LAST_PROCESSED_MAIN_SHA` 前进不算上线。
+4. 无 Lab 变更时在 `~/Library/Logs/Amadeus/lab-auto-release.log` 核实对应 SHA 的 `ignored_no_lab_changes`。文档验证链接和规则即可。其他服务还要分别核实实际部署和功能，不能凭 Lab 跳过记录判定完成。
+5. 线上版本确认后立即验收本次功能。优先用只读查询、隔离数据或无投递冒烟。通用聊天冒烟不能替代功能验收。报告版本、运行链接、验证结果和限制。
+
+### WhatsApp 实测
+
+需要真实投递或对话才能验证时，开发 AI 按需直接实测。群聊行为用【测试群】，主人专属、私聊或权限相关行为用主 Kurisu 与主人已有的私聊。用 Gateway `sessions.list` 核对唯一会话及发送账号。群目标须匹配 `TEST_GROUP_IDS`，私聊须同时匹配当前主代理、WhatsApp 账号和配置中的主人标识。禁止凭昵称猜测、转发私人内容或向其他对象发送。无法唯一确认时停发并说明缺口。
+
+使用最少的非敏感测试消息和唯一幂等键。检查投递回执及预期回复、工具调用或状态变化。投递成功只能证明发出。需要用户入站行为时不得冒充用户，缺少证据时明确说明未验证。不得为测试制造生产故障、改写真实业务数据或重复触发告警。
+
+### 故障处理
+
+开发 AI 直接检查失败步骤、日志、回滚和线上健康。确认与本任务相关且无人并发处理后，执行 `python3 -I ~/.local/share/amadeus/guardian/guardian.py ack <故障键>`。CI 键为 `ci-运行ID-尝试次数`，CD 键为 `cd-运行ID-尝试次数`。按 M204 的 `~/.local/state/amadeus/guardian/pending/` 核对记录和源码。调度失败或主机离线可能没有记录，直接排查，不等 Bot。
+
+确认临时异常才重跑，源码问题最小修复、回归、推送并重新跟踪。功能验收失败也需处理。不得绕过 CI、削弱测试或无限重试。遇权限、数据风险、无法恢复或任务中断，报告阻塞、线上版本和待验项。
+
+本地通知队列沿用 guardian 路径，不再派发 Orca 任务。登记后 5 分钟未接手、15 分钟未恢复分别提醒。上线核验后发送恢复通知，确认投递后归档。仅有待处理故障时检查队列。Grafana 的 `amadeus-lab-cicd` 面板按事件更新，Runner 闲置时间不代表离线。

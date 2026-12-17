@@ -69,7 +69,7 @@ class LabMetrics(unittest.TestCase):
         def add(key, **fields):
             receipt = dict(key=key, first_seen=10, **fields)
             (self.root / "pending" / key).with_suffix(".json").write_text(json.dumps(receipt))
-        add("ci-1-1", incident="ci-1-1", resolved_at=60, guardian_ack=20, submissions=1)
+        add("ci-1-1", incident="ci-1-1", resolved_at=60, developer_ack=20, attempts=2)
         add("ci-1-2", incident="ci-1-1")
         add("cd-2-1", incident="cd-2-1", drill=True)
         add("cd-3-1", incident="cd-3-1")
@@ -81,7 +81,7 @@ class LabMetrics(unittest.TestCase):
         self.assertIn('lab_cicd_open_incidents{} 1 100000', points)
         self.assertIn('lab_cicd_recovery_seconds{incident="ci-1-1"} 50 60000', points)
         self.assertIn('lab_cicd_recovery_ack{incident="ci-1-1"} 1 60000', points)
-        self.assertIn('lab_cicd_recovery_submit{incident="ci-1-1"} 1 60000', points)
+        self.assertIn('lab_cicd_recovery_repeated{incident="ci-1-1"} 1 60000', points)
         self.assertEqual(sum(p.startswith("lab_cicd_incident{") for p in points), 2)
 
     def test_rejected_input_before_gh(self):
