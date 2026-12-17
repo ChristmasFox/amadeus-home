@@ -1,15 +1,12 @@
-/**
- * The one layout every Steam message shares (notices, cards, the morning report): the first line says who and what
- * (Amadeus + name + action, then the kind emoji at the end, so a push preview says who and what), then the fact lines and the sign-off.
- */
 export const BRAND = 'Amadeus';
 export const SIGN_OFF = 'El Psy Kongroo.';
 
 export interface CardFact { label: string; value: string }
 
-export function renderLayout(emoji: string, headline: string, facts: CardFact[]): string {
-  const lines = [`${BRAND} · ${headline} ${emoji}`];
-  if (facts.length) lines.push('', ...facts.map((item) => `- ${item.label}：${item.value}`));
+export function renderLayout(header: string, facts: CardFact[], spacing: 'compact' | 'spaced' = 'compact'): string {
+  const lines = [header];
+  if (facts.length && spacing === 'spaced') lines.push('');
+  lines.push(...facts.map((item) => `- ${item.label}：${item.value}`));
   lines.push('', SIGN_OFF);
   return lines.join('\n');
 }

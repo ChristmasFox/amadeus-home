@@ -1,3 +1,4 @@
+import { notificationHeader } from '../notification-layout.js';
 import type { EventKind } from './domain.js';
 import { namesForTitle, renderLayout, titleDuration, type CardFact } from './layout.js';
 import type { AnnouncementFacts, AnnouncementPerson } from './poller.js';
@@ -21,8 +22,6 @@ export const minutesText = (minutes: number): string => {
 
 const fact = (label: string, value: string): CardFact => ({ label, value });
 const quoted = (person: AnnouncementPerson): string => (person.achievements ?? []).map((item) => `「${item.name}」`).join('、');
-
-const EMOJI: Record<EventKind, string> = { came_online: '🟢', back_from_away: '🔄', started_playing: '🎮', switched_game: '🔀', achievement_unlocked: '🏆', stopped_playing: '🏁' };
 
 /** Headline of a lone event: who + what, with the key object when it is short. */
 function singleHeadline(person: AnnouncementPerson): string {
@@ -76,8 +75,11 @@ export function renderSteamNotifications(facts: AnnouncementFacts, _now: Date = 
   for (const kind of ORDER) {
     const people = facts.people.filter((person) => person.kind === kind);
     if (!people.length) continue;
-    if (people.length === 1) { messages.push(renderLayout(EMOJI[kind], singleHeadline(people[0]!), singleFacts(people[0]!))); continue; }
-    messages.push(renderLayout(EMOJI[kind], `${namesForTitle(people.map((person) => person.name))} ${MULTI_ACTION[kind]}`, people.map(personRow)));
+    const single = people.length === 1 ? people[0] : undefined;
+    const subject = single ? singleHeadline(single) : `${namesForTitle(people.map((person) => person.name))} ${MULTI_ACTION[kind]}`;
+    const theme = kind === 'stopped_playing' ? '世界线收束' : '世界线观测';
+    const header = notificationHeader(subject, theme, kind === 'achievement_unlocked' ? 'success' : 'info');
+    messages.push(renderLayout(header, single ? singleFacts(single) : people.map(personRow)));
   }
   return messages;
 }

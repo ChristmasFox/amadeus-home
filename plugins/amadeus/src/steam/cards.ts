@@ -68,7 +68,8 @@ const STATE: Record<string, string> = { in_game: '游戏中', online: '在线', 
 
 export function renderPlayingCard(card: PlayingCard, _now: Date = new Date()): string {
   const facts = card.friends.map((friend) => fact(friend.name, friend.game ? `${gameLabel(friend.appId, friend.game) ?? friend.game}（${STATE[friend.state]}）` : STATE[friend.state] ?? friend.state));
-  return renderLayout('👥', card.friends.length ? `Steam 在线情况 · ${card.friends.length} 位` : 'Steam 当前没有观测到符合条件的人', facts);
+  const headline = card.friends.length ? `Steam 在线情况 · ${card.friends.length} 位` : 'Steam 当前没有观测到符合条件的人';
+  return renderLayout(`${BRAND} · ${headline} 👥`, facts, 'spaced');
 }
 
 export interface PlaytimeGroupCard {

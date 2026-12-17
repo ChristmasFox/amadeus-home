@@ -1571,7 +1571,7 @@ if ((CANDIDATE)); then
   if [[ -z "$CANDIDATE_CHANGE_NOTE" ]]; then
     CANDIDATE_CHANGE_NOTE="$(git -C "$ROOT_DIR" log -1 --format=%s "$COMMIT" 2>/dev/null || true)"
   fi
-  DEPLOYMENT_SUMMARY="Lab 候选部署成功，待验收。尚未正式发布。
+  DEPLOYMENT_SUMMARY="候选版本已上线，等待验收。尚未正式发布。
 
 • 观测时间：${CANDIDATE_TIME}
 • 当前版本：${AMADEUS_VERSION}
@@ -1580,7 +1580,7 @@ if ((CANDIDATE)); then
 • 回滚点：\`${CHECKPOINT_ID}\`
 ${CANDIDATE_CHANGE_NOTE:+• 世界线变动：${CANDIDATE_CHANGE_NOTE}}"
   NOTIFICATION_SOURCE='amadeus-candidate-deploy'
-  NOTIFICATION_HEADLINE="Amadeus 候选世界线 · ${COMMIT:0:8}"
+  NOTIFICATION_HEADLINE='Lab 候选部署成功'
   NOTIFICATION_THEME='worldline_observation'
   if [[ "${LAB_GUARDIAN_MANAGED_SHA:-}" == "$SOURCE_REVISION" ]] &&
       python3 -I "$HOME/.local/share/amadeus/guardian/guardian.py" recovering "$SOURCE_REVISION" >/dev/null; then
@@ -1592,7 +1592,7 @@ else
 
 已部署到 Amadeus M204 & Lab 世界线"
   NOTIFICATION_SOURCE='amadeus-release'
-  NOTIFICATION_HEADLINE="Amadeus $AMADEUS_VERSION · 世界线收束"
+  NOTIFICATION_HEADLINE="Lab $AMADEUS_VERSION 正式发布成功"
   NOTIFICATION_THEME='worldline_convergence'
 fi
 deploy_stage owner-notify

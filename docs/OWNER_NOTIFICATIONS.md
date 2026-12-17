@@ -1,6 +1,6 @@
 # 给 Lab 新功能接入主人通知
 
-先在[通知来源清单](PROACTIVE_NOTIFICATION_PRODUCERS.md)查找同类事件。主动通知只投递到已配置的 WhatsApp 主人私聊。群聊、用户主动查询的回复、媒体文件投递各自沿用原入口。
+先在[通知来源清单](PROACTIVE_NOTIFICATION_PRODUCERS.md)查找同类事件。主动通知只投递到已配置的 WhatsApp 主人私聊。Steam 群动态和日报共用[标题与主题样式](../plugins/amadeus/src/notification-layout.ts)，仍走原群聊入口。主动查询的回复和媒体文件投递沿用各自的入口。
 
 ## 选择入口
 
@@ -16,16 +16,18 @@
 ## 写标题和正文
 
 ```text
-Amadeus · 世界线偏移 · 🟠 备份校验延迟
+Amadeus △ 备份校验延迟
 
+*「世界线偏移」*
 昨晚的备份仍在校验。完成前请保留上一份副本。
 
 - 已校验：8
 - 待校验：2
 ```
 
-- `headline` 只写单行的对象和变化，例如「备份校验延迟」。把品牌、主题、图标、分隔符和分段编号留给 [Lab 渲染器](../plugins/amadeus/src/owner.ts)。
-- `severity` 决定图标。普通信息用 `info` 🔔，确认成功或恢复用 `success` 🟢，需关注用 `warning` 🟠，失败用 `error` 🔴。Grafana 演练保留 🧪，持续提醒保留 🔁。
+- `headline` 只写单行的对象和结果，例如「Lab 候选部署成功」。优先写手机锁屏上需要看到的信息。不要手写品牌、状态符号、主题或分段编号。
+- 首行用空格分隔 Amadeus、状态符号和标题。普通信息 `info` 省略符号，成功或恢复 `success` 用 ✓，预警 `warning` 用 △，失败 `error` 用 ✕。Grafana 持续提醒用 ↻，演练用 ◇。
+- 标题后空一行。正文第一行用 WhatsApp 加粗的日式直角引号主题，例如 `*「世界线观测」*`。下一行直接写摘要或事实。长消息每段保留标题、编号和主题。
 - `significance` 表示影响程度，取 `minor`、`notable`、`major` 或 `critical`。主题由共享策略根据 `kind` 等字段选择。常见的 `scheduled_report` 对应 D-Mail，`source_degraded` 对应世界线偏移，成功的 `source_recovered` 对应世界线收束。脚本直接传相应的 `--theme dmail`、`worldline_divergence` 或 `worldline_convergence`。
 - `summary` 先写结果，再写影响和必要操作。恢复时说清已验证的范围。不要重复标题或粘贴日志、凭据、个人信息。
 - 按重要性排列 `facts`，每项给出 `label`、标量或空值 `value` 和 `evidenceRefs` 数组。缺测请明确说明，保留真实的零值。需要时再附 `links`。

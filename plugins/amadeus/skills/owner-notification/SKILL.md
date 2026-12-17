@@ -18,7 +18,9 @@ meaning of unavailable facts. A queued event is not proof of delivery.
 
 Pass a returned intent or presentation through unchanged. When creating a
 new intent, write a single-line headline naming the subject and change.
-The Lab renderer supplies Amadeus, the theme, the status icon and numbering.
+Put the outcome in the headline for lock-screen previews. The renderer
+adds Amadeus, the status symbol and numbering, then opens the body with
+a bold theme such as *「世界线观测」*. Leave those elements out of the input.
 Use info for updates, success for verified completion or recovery, warning
 for degraded service and error for failure. Critical is a significance.
 Put the consequence and any required action in the summary. Keep measurements

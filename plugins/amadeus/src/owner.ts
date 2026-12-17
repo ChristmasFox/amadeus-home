@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import type { OwnerNotificationPresentation } from '@rine-kit/presentation';
 import { assertValid, renderOwnerNotification, validateOwnerNotificationPresentation, WORLDLINE_THEME_LABELS } from '@rine-kit/presentation';
+import { notificationHeader } from './notification-layout.js';
 import { readRequiredFile, type AmadeusConfig } from './config.js';
 
 export interface OwnerEvent extends OwnerNotificationPresentation {
@@ -170,17 +171,20 @@ async function markSent(event: OwnerEvent, outboxDir: string): Promise<void> {
   }
 }
 
-const severityIcons: Record<OwnerEvent['severity'], string> = {
-  info: '🔔', success: '🟢', warning: '🟠', error: '🔴',
-};
-
-function ownerHeadline(event: OwnerEvent): string {
+function ownerHeader(event: OwnerEvent): string {
   const title = event.headline.replace(/\s+/gu, ' ').trim();
-  if (event.source === 'grafana-alerting' && /^Amadeus · .+ · [🔴🟠🔔🟢🧪🔁] /u.test(title)) return title;
-
-  const prefix = `Amadeus · ${WORLDLINE_THEME_LABELS[event.theme]} · ${severityIcons[event.severity]} `;
-  if (title.startsWith(prefix)) return title;
-  let subject = title
+  const part = event.eventKey.match(/:part:(\d+\/\d+)$/u);
+  const suffix = part ? ` (${part[1]})` : '';
+  const base = suffix && title.endsWith(suffix) ? title.slice(0, -suffix.length) : title;
+  if (event.source === 'grafana-alerting') {
+    const alert = base.match(/^Amadeus · (.+?) · ([🔴🟠🔔🟢🧪🔁]) (.+)$/u);
+    if (alert) {
+      const [, category, icon, subject] = alert;
+      const status = icon === '🧪' ? 'drill' : icon === '🔁' ? 'reminder' : event.severity;
+      return notificationHeader(subject + suffix, category!, status);
+    }
+  }
+  let subject = base
     .replace(/^Amadeus (?:[•·] |(?=v?\d|候选世界线 · ))/u, '')
     .replace(/^\*D-Mail · IBM-5100\* /u, 'IBM-5100 ');
   for (const label of Object.values(WORLDLINE_THEME_LABELS)) {
@@ -191,11 +195,13 @@ function ownerHeadline(event: OwnerEvent): string {
     if (subject.endsWith(end)) subject = subject.slice(0, -end.length);
   }
   subject = subject.replace(/^[🖥☁🔧⚠🔔🟢🟠🔴]\uFE0F? /u, '');
-  return prefix + (subject || event.source.replace(/\s+/gu, ' '));
+  return notificationHeader((subject || event.source) + suffix, WORLDLINE_THEME_LABELS[event.theme], event.severity);
 }
 
 export function renderOwnerMessage(event: OwnerEvent): string {
-  return renderOwnerNotification({ ...event, headline: ownerHeadline(event) }, { now: event.occurredAt });
+  const header = ownerHeader(event);
+  const rendered = renderOwnerNotification({ ...event, headline: header }, { now: event.occurredAt });
+  return header + rendered.slice(header.length).replace(/^\n\n/u, '\n');
 }
 
 function splitMessage(message: string, limit = 2_800): string[] {
@@ -227,7 +233,7 @@ function eventFromUnits(event: OwnerEvent, units: NotificationUnit[], index: num
     theme: event.theme,
     eventKey: `${event.eventKey}:part:${index + 1}/${total}`,
     source: event.source,
-    headline: `${ownerHeadline(event)} (${index + 1}/${total})`,
+    headline: `${event.headline} (${index + 1}/${total})`,
     facts,
     ...(index === total - 1 && event.links?.length ? { links: event.links } : {}),
     ...(summary ? { summary } : {}),
