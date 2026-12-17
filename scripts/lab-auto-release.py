@@ -25,8 +25,7 @@ RELEASE_STATE_ROOT = Path.home() / ".local/state/amadeus/releases"
 BACKUP_ROOT = Path("/Volumes/Avalon/backups/operation-skuld")
 CHECKPOINT_ROOT = BACKUP_ROOT / "deploy"
 WORKTREE_NAME = "release-worktree"
-CHECK_INTERVAL_SECONDS = 120
-DEFAULT_CANDIDATE_DEBOUNCE_SECONDS = 60
+DEFAULT_CANDIDATE_DEBOUNCE_SECONDS = 0  # CI completion is the wakeup, with no periodic retry.
 MAX_DEPLOY_ATTEMPTS = 3
 STATE_SCHEMA_V1 = "lab-main-auto-release/v1"
 STATE_SCHEMA = "lab-main-auto-release/v2"
@@ -1118,11 +1117,11 @@ def formal_release(root: Path, *, bump: str = "patch", dry_run: bool = False) ->
 
 def install(root: Path, baseline_sha: str | None) -> None:
     if subprocess.run(["hostname", "-s"], text=True, capture_output=True).stdout.strip() != "Amadeus-M204":
-        raise AutomationError("Lab auto-release timer can only be installed on M204")
+        raise AutomationError("Lab auto-release agent can only be installed on M204")
     main_sha = fetch_main(root)
     baseline_sha = baseline_sha or main_sha
     if not is_ancestor(root, baseline_sha, main_sha):
-        raise AutomationError("Lab timer baseline must be an ancestor of current main")
+        raise AutomationError("Lab agent baseline must be an ancestor of current main")
     ensure_private_dir(STATE_ROOT)
     if load_state() is None:
         save_state({"schema": STATE_SCHEMA, "baselineSha": baseline_sha,
@@ -1145,7 +1144,7 @@ def install(root: Path, baseline_sha: str | None) -> None:
         "PUBG_TELEMETRY_ARCHIVE_HOST_DIR": str(Path.home() / ".local/share/amadeus/pubg-telemetry-archive"),
         "AMAD_RELEASE_STATE_DIR": str(RELEASE_STATE_ROOT),
     }
-    # GitHub may only be reachable through a local proxy; the timer inherits the one set at install time.
+    # GitHub may only be reachable through a local proxy; the agent inherits the one set at install time.
     for name in ("https_proxy", "http_proxy", "all_proxy", "no_proxy", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
         if os.environ.get(name):
             env[name] = os.environ[name]
@@ -1154,8 +1153,6 @@ def install(root: Path, baseline_sha: str | None) -> None:
         "ProgramArguments": [sys.executable, str(timer_root / "scripts/lab-auto-release.py"), "once"],
         "WorkingDirectory": str(timer_root),
         "EnvironmentVariables": env,
-        "StartInterval": CHECK_INTERVAL_SECONDS,
-        "RunAtLoad": True,
         "StandardOutPath": str(logs / "lab-auto-release.log"),
         "StandardErrorPath": str(logs / "lab-auto-release-error.log"),
     }
@@ -1165,7 +1162,7 @@ def install(root: Path, baseline_sha: str | None) -> None:
     domain = f"gui/{os.getuid()}"
     subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     command(["launchctl", "bootstrap", domain, str(plist_path)], cwd=root)
-    print("LAB_AUTO_RELEASE_TIMER=installed interval_seconds=" + str(CHECK_INTERVAL_SECONDS))
+    print("LAB_AUTO_RELEASE_TRIGGER=webhook")
     print("LAB_AUTO_RELEASE_BASELINE=" + baseline_sha[:12])
 
 

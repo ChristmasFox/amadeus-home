@@ -330,6 +330,8 @@ assert not contract.valid_pubg_stats_smoke({"status": "ok", "result": {"meta": {
 }}})
 
 install_source = (ROOT / "scripts/lab-auto-release.py").read_text(encoding="utf-8")
+assert "StartInterval" not in install_source and "RunAtLoad" not in install_source
+assert auto.DEFAULT_CANDIDATE_DEBOUNCE_SECONDS == 0
 assert 'timer_root = managed_worktree(root, refresh=True)' in install_source
 assert 'str(timer_root / "scripts/lab-auto-release.py")' in install_source
 assert '"WorkingDirectory": str(timer_root)' in install_source

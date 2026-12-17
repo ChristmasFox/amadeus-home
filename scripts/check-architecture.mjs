@@ -218,6 +218,13 @@ export function checkArchitecture(root = REPO_ROOT) {
   for (const path of amadeusSourceFiles) {
     const content = readFileSync(path, 'utf8');
     const systemContext = /appendSystemContext|prependSystemContext/iu.test(content);
+    // This observer binds existing session media to a run without returning prompt content.
+    const imageBinding = path === join(root, 'plugins/amadeus/src/image-assets.ts') && !systemContext &&
+      (content.match(/before_prompt_build/giu) ?? []).length === 1 &&
+      !/prependContext|appendContext/iu.test(content) &&
+      content.includes('const current = currentContextFor(context.sessionKey);') &&
+      content.includes('if (current.referenceImagePaths.every(matches)) current.runId = context.runId;') &&
+      !/\breturn\s+[^;\s]/u.test(content.split("api.on('before_prompt_build',")[1]?.split('\n  });')[0] ?? 'return unknown');
     const timingOnly = path === join(root, 'plugins/amadeus/src/performance-observability.ts') && !systemContext;
     // Owner DM cues may prepend ordinary context only after verifying the inbound turn and rechecking it after preparation.
     const ownerAssociation = path === join(root, 'plugins/amadeus/src/owner-association.ts') && !systemContext && [
@@ -242,7 +249,7 @@ export function checkArchitecture(root = REPO_ROOT) {
       'toolAuthority.allows(tool)',
       "toolAuthority.allows('tool_search')",
     ].every((guard) => content.includes(guard));
-    if ((/before_prompt_build/iu.test(content) || systemContext) && !scopedPromptEnrichment.has(path) && !timingOnly && !ownerAssociation && !selfContext) {
+    if ((/before_prompt_build/iu.test(content) || systemContext) && !scopedPromptEnrichment.has(path) && !imageBinding && !timingOnly && !ownerAssociation && !selfContext) {
       errors.push(`amadeus source contains unscoped prompt enrichment: ${path.slice(root.length + 1)}`);
     }
   }

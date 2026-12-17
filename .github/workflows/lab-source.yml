@@ -56,6 +56,7 @@ jobs:
           python3 scripts/test-lab-runtime-snapshot.py
           python3 scripts/test-release-tooling.py
           python3 scripts/test-lab-auto-release.py
+          python3 scripts/test-lab-ci-webhook.py
           python3 -m py_compile scripts/lab-auto-release.py scripts/lab_auto_release_contract.py scripts/test-lab-auto-release.py scripts/devctl.py
           python3 scripts/test-lab-memory-acceptance.py
           bash scripts/test-developer-workflow.sh
