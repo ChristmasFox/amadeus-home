@@ -19,7 +19,7 @@ outbox and delivery policy own that boundary.
 | Mac Host anomaly bridge | `plugins/amadeus/src/shared/lifecycle.ts` | Deterministic MacHostAgent anomaly events become normalized owner events with cooldown and existing outbox idempotency | 世界线偏移 | ACTIVE |
 | HomeLab status | `plugins/amadeus/src/homelab.ts` | MacHostAgent host facts plus bounded service/OpenWrt probes; unavailable metrics remain explicit | observation or divergence | ACTIVE |
 | Storage health and maintenance | `scripts/storage-health.sh` / `scripts/storage-maintenance.sh` | External-volume identity, capacity, migration and bounded Docker-maintenance facts; missing storage remains an explicit failure | observation or divergence | ACTIVE |
-| Media organizer | `plugins/amadeus/src/media.ts` | Completed operation facts from the adapter | Candidate success → 🟢 世界线观测 pending acceptance. Formal release → 🟢 世界线收束. | ACTIVE |
+| Media organizer | `plugins/amadeus/src/media.ts` | Completed operation facts from the adapter | 世界线收束 | ACTIVE |
 | NAS | `plugins/amadeus/src/nas.ts` | Interactive read-only capability; no proactive notification side effect | none | ACTIVE / no proactive event |
 | Grafana alerts | `infra/network-observatory/alert-bridge/alert_bridge.py` | Structured owner events for firing, drills, reminders and recovery | alert-specific category and status | ACTIVE |
 | IBM-5100 morning report | `infra/network-observatory/ibm5100/reports/morning.py` | Scheduled report via owner script | D-Mail | ACTIVE |
