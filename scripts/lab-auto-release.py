@@ -643,6 +643,9 @@ def run_preflight(tree: Path, *, managed: bool = False, verified_ci_sha: str | N
 def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, attempt: int = 0,
                                 final: bool = False, preflight: str | None = None) -> None:
     """Best-effort WhatsApp owner alert when auto-release fails or abandons a deployment."""
+    if kind == "candidate" and os.environ.get("LAB_GUARDIAN_MANAGED_SHA") == release_sha:
+        print(f"LAB_AUTO_RELEASE=guardian_handles_failure sha={release_sha[:12]}")
+        return
     notify_script = root / "scripts/notify-owner.sh"
     if not notify_script.is_file():
         return

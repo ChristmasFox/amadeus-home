@@ -42,6 +42,11 @@ with tempfile.TemporaryDirectory(prefix="lab-release-notification-") as temporar
         patch.object(auto, "deployment_environment", return_value={}),
         patch.object(auto.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
     ):
+        with patch.dict(auto.os.environ, LAB_GUARDIAN_MANAGED_SHA="a" * 40):
+            auto.notify_owner_deploy_failure(repo, "candidate", "a" * 40)
+            run.assert_not_called()
+            auto.notify_owner_deploy_failure(repo, "candidate", "b" * 40)
+            run.assert_called_once()
         for final, expected in ((False, "warning"), (True, "error")):
             auto.notify_owner_deploy_failure(repo, "candidate", "a" * 40, attempt=3, final=final)
             command = run.call_args.args[0]

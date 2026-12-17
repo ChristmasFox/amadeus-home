@@ -1563,6 +1563,7 @@ if [[ -f "$HOOK_PATH" ]]; then cp -p "$HOOK_PATH" "$HOOK_BACKUP_DIR/codex-notify
 install -m 755 "$ROOT_DIR/integrations/openclaw/codex-notify.sh" "$HOOK_PATH"
 fi
 
+defer_recovery=0
 if ((CANDIDATE)); then
   ACCEPTANCE_KEY="amadeus-candidate-deploy:$CHECKPOINT_ID"
   CANDIDATE_TIME="$(date '+%Y-%m-%d %H:%M:%S (UTC+8)')"
@@ -1583,6 +1584,20 @@ ${CANDIDATE_CHANGE_NOTE:+• 世界线变动：${CANDIDATE_CHANGE_NOTE}}"
   NOTIFICATION_SEVERITY='warning'
   NOTIFICATION_SIGNIFICANCE='major'
   NOTIFICATION_THEME='worldline_observation'
+  if [[ "${LAB_GUARDIAN_MANAGED_SHA:-}" == "$SOURCE_REVISION" ]]; then
+    if recovery="$(python3 -I "$HOME/.local/share/amadeus/guardian/guardian.py" recovering "$SOURCE_REVISION")"; then
+      {
+        IFS= read -r ACCEPTANCE_KEY
+        IFS= read -r NOTIFICATION_HEADLINE
+        DEPLOYMENT_SUMMARY="$(cat)"
+      } <<<"$recovery"
+      [[ "$ACCEPTANCE_KEY" =~ ^lab-guardian:(ci|cd)-[1-9][0-9]*-[1-9][0-9]*:recovered$ && -n "$NOTIFICATION_HEADLINE" && -n "$DEPLOYMENT_SUMMARY" ]] || fail 'Invalid Guardian recovery notice.'
+      defer_recovery=1
+      NOTIFICATION_SOURCE='amadeus-release'
+      NOTIFICATION_SEVERITY='success'
+      NOTIFICATION_THEME='worldline_convergence'
+    fi
+  fi
 else
   ACCEPTANCE_KEY="amadeus-release:$AMADEUS_VERSION"
   DEPLOYMENT_SUMMARY="${RELEASE_NOTES}
@@ -1596,6 +1611,7 @@ else
 fi
 deploy_stage owner-notify
 for owner_outbox in "$CHECKPOINT_DIR/owner-smoke" "$OPENCLAW_DATA_DIR/notifications"; do
+  if ((defer_recovery)) && [[ "$owner_outbox" == "$OPENCLAW_DATA_DIR/notifications" ]]; then continue; fi
   "$ROOT_DIR/scripts/notify-owner.sh" \
     --remote-machine "$MACHINE" \
     --outbox-dir "$owner_outbox" \
@@ -1612,19 +1628,23 @@ done
 
 owner_smoke_id="$(printf '%s' "$ACCEPTANCE_KEY" | shasum -a 256 | cut -c1-40)"
 orb -m "$MACHINE" -u root test -f "$CHECKPOINT_DIR/owner-smoke/$owner_smoke_id.pending.json" || fail 'Owner outbox contract smoke did not queue.'
-if ! orb -m "$MACHINE" -u root test -f "$OPENCLAW_DATA_DIR/notifications/$owner_smoke_id.pending.json" \
-  && ! orb -m "$MACHINE" -u root test -f "$OPENCLAW_DATA_DIR/notifications/$owner_smoke_id.sent.json"; then
-  fail 'Owner release notification did not enter the production outbox.'
-fi
-owner_notification_status='pending'
-for attempt in $(seq 1 30); do
-  if orb -m "$MACHINE" -u root test -f "$OPENCLAW_DATA_DIR/notifications/$owner_smoke_id.sent.json"; then
-    owner_notification_status='sent'
-    break
+if ((defer_recovery)); then
+  owner_notification_status='deferred-until-live'
+else
+  if ! orb -m "$MACHINE" -u root test -f "$OPENCLAW_DATA_DIR/notifications/$owner_smoke_id.pending.json" \
+    && ! orb -m "$MACHINE" -u root test -f "$OPENCLAW_DATA_DIR/notifications/$owner_smoke_id.sent.json"; then
+    fail 'Owner release notification did not enter the production outbox.'
   fi
-  sleep 1
-done
-[[ "$owner_notification_status" == sent ]] || fail 'Owner deployment notification remained pending after 30 seconds.'
+  owner_notification_status='pending'
+  for attempt in $(seq 1 30); do
+    if orb -m "$MACHINE" -u root test -f "$OPENCLAW_DATA_DIR/notifications/$owner_smoke_id.sent.json"; then
+      owner_notification_status='sent'
+      break
+    fi
+    sleep 1
+  done
+  [[ "$owner_notification_status" == sent ]] || fail 'Owner deployment notification remained pending after 30 seconds.'
+fi
 
 deploy_stage post-deploy
 if ((AUTO_RELEASE || CANDIDATE)); then
