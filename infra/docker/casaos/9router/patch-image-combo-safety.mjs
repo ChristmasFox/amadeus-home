@@ -87,8 +87,9 @@ export function patchImageComboSource(source) {
   const safetyGuard = `/* ${MARKER} */const amadeusSafetyRefusal=amadeusImageCombo&&${safetyRegex}.test(l+" "+amadeusSafetyCode+" "+(g.statusText||""));if(amadeusSafetyRefusal){amadeusImageAttemptLog(f,amadeusAttempts.length+1,g.status,l,"safety_refusal","none",amadeusImageDiagnostic);i.warn("COMBO",\`Model \${f} failed (safety refusal; no fallback)\`,{status:g.status,category:"safety_refusal",cooldownDecision:"none"});return g;}if(amadeusImageCombo)l=amadeusImageSafeFailure(g.status,l);const amadeusCategory=amadeusImageCategory(g.status,l);`;
   let output = source;
   output = replaceOne(output, shape.comboStart, shape.comboStart + diagnostics +
-    // The generic OpenAI generation adapter drops reference inputs.
-    'if(amadeusImageCombo&&amadeusImageOperation==="edit")b=b.filter(model=>!model.startsWith("openai/"));', 'image_combo_diagnostics_start');
+    // Only the packaged CLI has the Images API edit adapter.
+    (shape.name === 'app' ?
+    'if(amadeusImageCombo&&amadeusImageOperation==="edit")b=b.filter(model=>!model.startsWith("openai/"));' : ''), 'image_combo_diagnostics_start');
   // Image results are JSON (or a single done event), never a chat stream: skip the empty-stream peek that would
   // read an image SSE as "no content" and fall through to the next model.
   output = replaceOne(output, shape.peek, shape.peekReplaced, 'image_combo_no_peek');

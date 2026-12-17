@@ -5,8 +5,11 @@
 `infra/9router/model-capabilities.json` is the Git desired state for the
 `kind=image` `amadeus-image` Combo: `strategy=fallback` with
 OpenAI API first (Sunburst, then Flare), followed by Codex (Sunburst, then
-Flare), all GPT Image 2.6. Requests with reference images skip the two
-generation-only API entries to preserve the original images. OpenClaw references only `openai/amadeus-image`. Local Qwen
+Flare), all GPT Image 2.6. The packaged router sends prompt-only requests to
+`/v1/images/generations` upstream. It translates OpenClaw's `image` and
+`images` strings to ordered `images: [{image_url}]` for OpenAI
+`/v1/images/edits`, preserving the original request for Codex fallback.
+OpenClaw accepts up to five PNG, JPEG or WebP references, 10 MiB each. OpenClaw references only `openai/amadeus-image`. Local Qwen
 fallback stays disabled for Lab unless explicitly enabled. The router rejects a
 missing prompt before dispatch. Provider-specific HTTP 400 responses can reach
 the second model, but safety refusals always stop the chain. Keep Qwen out of

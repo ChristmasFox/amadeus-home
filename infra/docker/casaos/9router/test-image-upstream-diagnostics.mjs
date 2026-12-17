@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { patch as patchEdits } from './patch-openai-edits.mjs';
 import {
   classifyCodexTerminal,
   DETAIL_MARKER,
@@ -145,6 +146,23 @@ assert.equal(patchCodexRouteSource(patchCodexRouteSource(legacyPassthrough)), pa
 const genericStart = patched.indexOf('let e=a=>d.B$');
 const genericSource = patched.slice(genericStart, patched.indexOf('let codexAdapter='));
 const factory = new Function('d', `${genericSource};return f;`)({ B$: { openai: { imageConfig: {} }, xai: { imageConfig: {} }, minimax: { imageConfig: { bodyFields: ['model', 'prompt', 'n', 'size', 'moderation'] } } } });
+const editSource = patchEdits(genericSource +
+  'async function route(){if(!b.prompt)return(0,k.yj)(l.gx.BAD_REQUEST,"Missing required field: prompt");r=y.buildUrl(x,c,a),t=await y.buildBody(x,a)}');
+assert.equal(patchEdits(editSource), editSource);
+assert.throws(() => patchEdits(genericSource), /anchor_drift/);
+const imageConfig = { baseUrl: 'https://example.invalid/v1/images/generations' };
+const makeImageProvider = new Function('d', `${editSource};return f;`)({ B$: { openai: { imageConfig }, xai: { imageConfig } } });
+const edits = makeImageProvider('openai');
+const ref = 'data:image/png;base64,iVBORw0KGgo=';
+const request = Object.freeze({ prompt: 'edit', images: Object.freeze([ref, 'https://example.invalid/b.png']) });
+assert.equal(edits.buildUrl('model', {}, request), 'https://example.invalid/v1/images/edits');
+assert.equal(edits.buildUrl('model', {}, {}), imageConfig.baseUrl);
+assert.equal(makeImageProvider('xai').buildUrl('model', {}, request), imageConfig.baseUrl);
+assert.deepEqual(edits.buildBody('model', request).images, request.images.map(image_url => ({ image_url })));
+assert.deepEqual(edits.buildBody('model', {image: ref}).images, [{image_url: ref}]);
+for (const invalid of [{images: 'x'}, {image: ''}, {images: [ref, {}]}, {image: 'file:///x'}, {image: ref.replace('png','jpeg')}]) {
+  assert.throws(() => edits.buildBody('model', invalid), /invalid_image/);
+}
 const req = extra => ({ prompt: 'neutral placeholder', size: '1024x1024', ...extra });
 for (const extra of [{}, { moderation: 'auto' }, { moderation: 'low' }, { moderation: 'off' }]) {
   assert.equal(factory('openai').buildBody('gpt-image-2.6-flare', req(extra)).moderation, 'low');

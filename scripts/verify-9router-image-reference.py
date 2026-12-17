@@ -22,28 +22,41 @@ FIXTURE = r'''
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOYxsAAAAHGAJfDS3eIAAAAAElFTkSuQmCC',
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4wcAAAAJcAMlDyBJGAAAAAElFTkSuQmCC'
  ].map(bytes=>'data:image/png;base64,'+bytes);
- const models=['cx/gpt-image-2.6-sunburst','cx/gpt-image-2.6-flare'];
+ const models=['openai/gpt-image-2.6-sunburst','openai/gpt-image-2.6-flare','cx/gpt-image-2.6-sunburst','cx/gpt-image-2.6-flare'];
+ const api=w(61613).A('openai');
+ assert.ok(api.buildUrl(models[0],{},{prompt:'test'}).endsWith('/images/generations'));
+ assert.equal(api.buildBody('gpt-image-2.6-sunburst',{prompt:'test'}).images,undefined);
  for(const count of [1,2,5]){
   const refs=paths.slice(0,count);
   const input={model:'amadeus-image',prompt:'合成样本：只编辑指定区域',quality:'max',...(count===1?{image:refs[0]}:{images:refs})};
-  for(const fallbackSucceeds of [false,true]){
+  for(const successAt of [1,2,3,4,0]){
    const calls=[];
-   const response=await w(25308).Pr({body:input,models:[...models.map(m=>m.replace('cx/','openai/')),...models],comboName:'amadeus-image',comboStrategy:'fallback',log:{info(){},warn(){}},handleSingleModel:async(body,model)=>{
+   const response=await w(25308).Pr({body:input,models,comboName:'amadeus-image',comboStrategy:'fallback',log:{info(){},warn(){}},handleSingleModel:async(body,model)=>{
     calls.push(model);
-    const upstream=codex.buildBody(model.slice(model.indexOf('/')+1),body);
-    const content=upstream.input.flatMap(message=>message.content);
-    assert.deepEqual(content.filter(item=>item.type==='input_image').map(item=>item.image_url),refs);
-    assert.equal(content.at(-1).text,input.prompt);
-    assert.equal(upstream.tools[0].action,'edit');
-    assert.equal(upstream.tools[0].quality,'max');
-    if(fallbackSucceeds&&calls.length===2){
+    const id=model.split('/')[1];
+    if(model.startsWith('openai/')){
+      assert.equal(api.buildUrl(id,{},body),'https://api.openai.com/v1/images/edits');
+      const payload=api.buildBody(id,body);
+      assert.deepEqual(payload.images,refs.map(image_url=>({image_url})));
+      assert.equal(payload.prompt,input.prompt);
+      assert.equal(payload.model,id);
+      assert.equal(payload.quality,'max');
+    }else{
+      const upstream=codex.buildBody(id,body);
+      const content=upstream.input.flatMap(message=>message.content);
+      assert.deepEqual(content.filter(item=>item.type==='input_image').map(item=>item.image_url),refs);
+      assert.equal(content.at(-1).text,input.prompt);
+      assert.equal(upstream.tools[0].action,'edit');
+      assert.equal(upstream.tools[0].quality,'max');
+    }
+    if(calls.length===successAt){
       return new Response(JSON.stringify({created:1,data:[{b64_json:png}]}),{status:200});
     }
     return new Response(JSON.stringify({error:{message:'synthetic unavailable'}}),{status:503});
    }});
-   assert.deepEqual(calls,models);
-   assert.equal(response.status,fallbackSucceeds?200:503);
-   if(fallbackSucceeds) assert.equal(response.headers.get('x-amadeus-image-model'),models[1]);
+   assert.deepEqual(calls,models.slice(0,successAt||models.length));
+   assert.equal(response.status,successAt?200:503);
+   if(successAt) assert.equal(response.headers.get('x-amadeus-image-model'),models[successAt-1]);
   }
  }
  console.log('REFERENCE_COMBO_BYTE_PRESERVATION=passed refs=1,2,5 prompt=exact quality=max http_requests=0');
