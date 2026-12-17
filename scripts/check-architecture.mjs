@@ -107,7 +107,7 @@ export function checkArchitecture(root = REPO_ROOT) {
   if (/apps\/agent-runtime|scripts\/deploy-agent-runtime\.sh|machine\s+`ubuntu`/iu.test(releaseMigrationSkill)) {
     errors.push('release-and-migration skill refers to retired runtime deployment paths or host');
   }
-  for (const reference of ['pnpm devctl goal status', 'scripts/lab-auto-release.py formal', 'scripts/host-profile.sh']) {
+  for (const reference of ['pnpm devctl goal status', 'amadeus-ops', 'scripts/host-profile.sh']) {
     if (!releaseMigrationSkill.includes(reference)) errors.push(`release-and-migration skill is missing current workflow reference: ${reference}`);
   }
   const activeArchitectureDocs = [

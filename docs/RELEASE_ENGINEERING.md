@@ -55,8 +55,11 @@ restores the prior image and configuration while preserving user data.
 
 The runner records successful candidates in `LAST_CANDIDATE_SHA`. A change
 outside the Lab runtime can advance `LAST_PROCESSED_MAIN_SHA` on its own.
-Only an approved formal release bumps `VERSION`, updates release notes and
-publishes a tag and GitHub release.
+For a formal release, lab-tag prepares the version and notes and registers
+a one-use approval for the exact commit before pushing. The same private
+[Lab CD runner](LAB_CICD.md#正式发布) deploys it and publishes the tag and
+GitHub release. The local release CLI only supports status and preflight
+outside the runner.
 
 Control state and logs are under `~/.local/state/amadeus/lab-auto-release`.
 The directory is private to the owner. Deployment logs and manifests stay

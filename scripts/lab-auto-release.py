@@ -207,262 +207,10 @@ def release_version_from_commit(root: Path, sha: str) -> str | None:
     return version
 
 
-def release_note_summary(paths: list[str]) -> str:
-    if any(path.startswith(("apps/pubg-intelligence-lab/", "docs/research/pubg-intelligence/")) for path in paths):
-        return "PUBG Intelligence Lab 研究体验与证据链更新。"
-    if any(path.startswith(("plugins/pubg/",)) for path in paths):
-        return "PUBG 查询与比赛数据分析能力更新。"
-    if any(path.startswith(("plugins/amadeus/", "integrations/openclaw/")) for path in paths):
-        return "Lab 对话与工具运行能力更新。"
-    return "Lab 发布流程与运行可靠性更新。"
-
-
-RELEASE_SUBJECT_PREFIX = "chore(lab): release v"
-RELEASE_NOTE_TRAILER = "release-note:"
-NOTE_SECTIONS = (("feat", "✨ **新功能**"), ("fix", "🛠️ **修复**"), ("other", "📦 **其它变更**"))
-SCOPE_LABELS = {
-    "lab": "", "9router": "生图路由", "presentation": "消息排版", "pubg": "PUBG",
-    "pubg-intelligence-lab": "PUBG Intelligence Lab", "agents": "协作流程", "gate": "Gate",
-}
-_CONVENTIONAL = __import__("re").compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?:\s*(?P<desc>.+)$")
-_PR_SUFFIX = __import__("re").compile(r"\s*\(#(?P<pr>\d+)\)\s*$")
-_MERGE = __import__("re").compile(r"^Merge pull request #(?P<pr>\d+) from \S+")
-
-
 def _neutral(text: str) -> str:
     # The owner notice must not name the runtime vendor (amadeus-version check).
     import re
     return re.sub(r"openclaw", "Lab 运行时", text, flags=re.IGNORECASE).strip()
-
-
-SUMMARY_MODEL = "arthur-combo"
-SUMMARY_TIMEOUT_SECONDS = 45
-SUMMARY_BUDGET_SECONDS = 180
-# Runs inside the Lab runtime container through its own 9Router provider
-# (baseUrl + OPENCLAW_9ROUTER_API_KEY), so no credential leaves the container.
-_SUMMARY_NODE = r"""
-const req = JSON.parse(Buffer.from(REQUEST, 'base64').toString('utf8'));
-fetch('http://9router:20128/v1/chat/completions', {
-  method: 'POST', signal: AbortSignal.timeout(req.timeoutMs),
-  headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.OPENCLAW_9ROUTER_API_KEY}` },
-  body: JSON.stringify({ model: req.model, stream: false, temperature: 0.2, max_tokens: 160, messages: req.messages }),
-}).then(async (r) => {
-  if (!r.ok) throw new Error('http ' + r.status);
-  const raw = await r.text();
-  // Some combo routes answer as SSE even with stream:false.
-  const chunks = raw.trimStart().startsWith('data:')
-    ? raw.split('\n').filter((l) => l.startsWith('data:') && !l.includes('[DONE]')).map((l) => JSON.parse(l.slice(5)))
-    : [JSON.parse(raw)];
-  if (chunks.some((j) => j.choices?.[0]?.finish_reason === 'length')) {
-    process.stderr.write('truncated');
-    process.exit(2);
-  }
-  process.stdout.write(chunks.map((j) => j.choices?.[0]?.message?.content ?? j.choices?.[0]?.delta?.content ?? '').join(''));
-})
-  .catch((e) => { process.stderr.write(String(e?.message ?? e)); process.exit(1); });
-"""
-_CJK = __import__("re").compile(r"[\u4e00-\u9fff]")
-
-
-def _clean_summary(text: str) -> str | None:
-    import re
-    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
-    line = next((item.strip() for item in text.splitlines() if item.strip()), "")
-    line = re.sub(r"^(?:[-*•]\s*|release-note:\s*)", "", line, flags=re.I).strip().strip("\"'“”「」`").strip()
-    if not line or len(line) > 80 or not _CJK.search(line):
-        return None
-    return line if line.endswith(("。", "！", "？")) else line.rstrip("，,.;；") + "。"
-
-
-def summarize_commit_zh(subject: str, body: str, *, run=subprocess.run) -> str | None:
-    """One Chinese sentence for an owner notice; None on any failure (never raises)."""
-    import base64
-    try:
-        request = {"model": SUMMARY_MODEL, "timeoutMs": (SUMMARY_TIMEOUT_SECONDS - 5) * 1000, "messages": [
-            {"role": "system", "content": "你为家庭实验室发布通知写条目。用一句简短中文（不超过40字）概括这次提交对使用者的变化，"
-                                          "不要提 OpenClaw、模型或供应商名称，不要编号、引号或解释，只输出这一句。"},
-            {"role": "user", "content": f"{subject}\n\n{body[:1500]}"},
-        ]}
-        encoded = base64.b64encode(json.dumps(request, ensure_ascii=False).encode()).decode()
-        script = _SUMMARY_NODE.replace("REQUEST", json.dumps(encoded))
-        result = run(["orb", "-m", os.environ.get("ORBSTACK_MACHINE", "nyannyan"), "-u", "root",
-                      "docker", "exec", "-i", "openclaw", "node", "-"], input=script, text=True,
-                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=SUMMARY_TIMEOUT_SECONDS)
-        if result.returncode != 0:
-            return None
-        return _clean_summary(result.stdout)
-    except Exception:
-        return None
-
-
-def budgeted(summarize, budget_seconds: float = SUMMARY_BUDGET_SECONDS, clock=None):
-    """Stop calling the model once the per-release budget is spent."""
-    clock = clock or time.monotonic
-    deadline = clock() + budget_seconds
-    def call(subject: str, body: str) -> str | None:
-        return summarize(subject, body) if clock() < deadline else None
-    return call
-
-
-def classify_commit(subject: str, body: str, summarize=None) -> dict[str, Any] | None:
-    """Turn one first-parent commit into a release-note entry, or None to skip."""
-    lines = [line.strip() for line in body.splitlines()]
-    pr = None
-    merge = _MERGE.match(subject)
-    if merge:
-        pr = merge.group("pr")
-        title = next((line for line in lines if line), "")
-        subject, lines = title, lines[lines.index(title) + 1:] if title else []
-    suffix = _PR_SUFFIX.search(subject)
-    if suffix:
-        pr = pr or suffix.group("pr")
-        subject = subject[:suffix.start()]
-    if subject.startswith(RELEASE_SUBJECT_PREFIX) or not subject:
-        return None
-    match = _CONVENTIONAL.match(subject)
-    kind, scope, desc = "other", "", subject
-    if match:
-        desc, scope = match.group("desc"), (match.group("scope") or "")
-        kind = {"feat": "feat", "fix": "fix"}.get(match.group("type"), "other")
-        if match.group("type") == "chore" and scope == "lab" and desc.startswith("release v"):
-            return None
-    explicit = next((line[len(RELEASE_NOTE_TRAILER):].strip() for line in lines
-                     if line.lower().startswith(RELEASE_NOTE_TRAILER)), "")
-    if not explicit and summarize is not None:
-        try:
-            explicit = summarize(subject, "\n".join(lines)) or ""
-        except Exception:
-            explicit = ""
-    text = _neutral(explicit or desc)
-    label = SCOPE_LABELS.get(scope, scope)
-    item = f"{label}：{text}" if label and not explicit else text
-    if pr:
-        item += f"（#{pr}）"
-    return {"kind": kind, "text": item}
-
-
-def latest_formal_tag(root: Path) -> str | None:
-    """Newest lab/vX.Y.Z tag by version sort, or None."""
-    raw = git(root, "tag", "-l", "lab/v*", "--sort=-v:refname", check=False)
-    for line in raw.splitlines():
-        tag = line.strip()
-        if tag.startswith("lab/v") and tag.count(".") == 2:
-            return tag
-    return None
-
-
-def release_commits(root: Path, sha: str) -> list[tuple[str, str]]:
-    """First-parent commits since the previous formal Lab tag (or release commit), oldest first."""
-    tag = latest_formal_tag(root)
-    if tag:
-        raw = git(root, "log", "--first-parent", "--format=%s%x1f%b%x1e", f"{tag}..{sha}")
-    else:
-        raw = git(root, "log", "--first-parent", "--format=%s%x1f%b%x1e", "-n", "60", sha)
-    commits: list[tuple[str, str]] = []
-    records = [record.strip("\n") for record in raw.split("\x1e") if record.strip()]
-    for index, record in enumerate(records):
-        subject, _, body = record.partition("\x1f")
-        if subject.startswith(RELEASE_SUBJECT_PREFIX):
-            if tag is None and index == 0:
-                continue  # the tip is the release commit itself
-            if tag is None:
-                break
-            continue  # skip intermediate release chores when ranging from a tag
-        if not subject:
-            continue
-        commits.append((subject, body))
-    return list(reversed(commits))
-
-
-_PRIVATE_NOTE = __import__("re").compile(
-    r"私聊|隐私|私人|个人信息|人设|人格|设定|记忆|会话内容|凭据|密钥|密码|token|secret|private[\s_-]+(?:chat|conversation|messages?|information|info|data|credentials?|keys?|identity|profile|persona|memory)|soul|persona|memory",
-    __import__("re").IGNORECASE,
-)
-
-
-def _consolidate_section(items: list[str], *, run=subprocess.run) -> list[str] | None:
-    """Merge repeated/superseded bullets within one section; return None on any truncation or error."""
-    if len(items) <= 1:
-        return items
-    import base64
-    try:
-        request = {"model": SUMMARY_MODEL, "timeoutMs": (SUMMARY_TIMEOUT_SECONDS - 5) * 1000, "messages": [
-            {"role": "system", "content": "将按时间从旧到新排列的同一类别更新条目整合成简短中文发布日志。"
-             "同一功能或同一问题反复修改的条目合并为一条，只保留最终结果，删除已被后续变更替代的旧方案；"
-             "省略私聊隐私、个人信息、角色设定、记忆和凭据，不推测未提供的事实。"
-             "仅输出最多十条以 - 开头的完整中文条目，不加标题，每条以句号结尾。"},
-            {"role": "user", "content": "\n".join(items)},
-        ]}
-        encoded = base64.b64encode(json.dumps(request, ensure_ascii=False).encode()).decode()
-        script = _SUMMARY_NODE.replace("REQUEST", json.dumps(encoded)).replace("max_tokens: 160", "max_tokens: 4096")
-        result = run(["orb", "-m", os.environ.get("ORBSTACK_MACHINE", "nyannyan"), "-u", "root",
-                      "docker", "exec", "-i", "openclaw", "node", "-"], input=script, text=True,
-                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=SUMMARY_TIMEOUT_SECONDS)
-        if result.returncode:
-            return None
-        output = __import__("re").sub(r"<think>.*?</think>", "", result.stdout, flags=__import__("re").S).strip()
-        lines = [line.strip() for line in output.splitlines() if line.strip()]
-        if not 1 <= len(lines) <= 10 or len(output) > 2000 or any(
-            not line.startswith("- ") or _PRIVATE_NOTE.search(line) for line in lines
-        ):
-            return None
-        return [_neutral(line) for line in lines]
-    except Exception:
-        return None
-
-
-def consolidate_notes(entries: list[dict[str, Any]], *, run=subprocess.run) -> str | None:
-    """Consolidate entries per section while preserving NOTE_SECTIONS headings."""
-    blocks = []
-    for kind, heading in NOTE_SECTIONS:
-        raw_items = [entry["text"] for entry in entries if entry["kind"] == kind]
-        if not raw_items:
-            continue
-        merged = _consolidate_section(raw_items, run=run)
-        bullets = merged if merged is not None else [f"- {text}" for text in raw_items]
-        blocks.append(heading + "\n" + "\n".join(bullets))
-    return "\n\n".join(blocks) if blocks else None
-
-
-def release_note_body(commits: list[tuple[str, str]], fallback: str, summarize=None, consolidate=None) -> str:
-    if consolidate is not None:
-        commits = [(subject, body) for subject, body in commits if not _PRIVATE_NOTE.search(subject + "\n" + body)]
-    entries = [entry for entry in (classify_commit(s, b, summarize) for s, b in commits) if entry]
-    if consolidate is not None:
-        entries = [entry for entry in entries if not _PRIVATE_NOTE.search(entry["text"])]
-        if entries:
-            try:
-                result = consolidate(entries)
-                if result and not _PRIVATE_NOTE.search(result):
-                    return result
-            except Exception:
-                pass
-    blocks = []
-    for kind, heading in NOTE_SECTIONS:
-        items = [f"- {entry['text']}" for entry in entries if entry["kind"] == kind]
-        if items:
-            blocks.append(heading + "\n" + "\n".join(items))
-    return "\n\n".join(blocks) if blocks else f"- {fallback}"
-
-
-def write_release_notes(path: Path, version: str, summary: str) -> None:
-    body = summary if summary.lstrip().startswith(("- ", "✨", "🛠", "📦")) else f"- {summary}"
-    path.write_text(f"# Amadeus {version}\n\n{body}\n", encoding="utf-8")
-
-
-def push_main(root: Path) -> None:
-    result = subprocess.run(["git", "-C", str(root), "push", REMOTE, "HEAD:refs/heads/main"], text=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if result.returncode == 0:
-        return
-    if "timed out" in (result.stderr or "").lower() or "timeout" in (result.stderr or "").lower():
-        retry = subprocess.run(
-            ["git", "-C", str(root), "-c", "http.proxy=http://127.0.0.1:7897", "push", REMOTE, "HEAD:refs/heads/main"],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        if retry.returncode == 0:
-            return
-    raise AutomationError(f"automated Lab release version push failed ({result.returncode})")
 
 
 def current_version(tree: Path) -> str:
@@ -486,79 +234,17 @@ def prepare_candidate(root: Path, source_sha: str, state: dict[str, Any]) -> dic
     return state["pending"]
 
 
-def prepare_formal(root: Path, source_sha: str, state: dict[str, Any], *, bump: str = "patch") -> dict[str, Any] | None:
-    """Bump VERSION, write aggregated notes since last formal tag, push release commit."""
-    tree = checkout_for_sha(root, source_sha)
-    if release_version_from_commit(root, source_sha) is not None:
-        version = release_version_from_commit(root, source_sha)
-        release_sha = source_sha
-    else:
-        if bump not in {"patch", "minor", "major"}:
-            raise AutomationError(f"unsupported formal bump kind: {bump}")
-        commits = release_commits(tree, source_sha)
-        if not commits and latest_formal_tag(tree) is not None:
-            raise AutomationError("no Lab changes since the previous formal tag; refusing empty formal release")
-        bump_output = command(["bash", "scripts/amadeus-version.sh", "bump", bump], cwd=tree)
-        version = None
-        for line in bump_output.splitlines():
-            if line.startswith("VERSION="):
-                version = line.removeprefix("VERSION=")
-                break
-        if version is None:
-            raise AutomationError("formal Lab version bump produced no version")
-        tag = latest_formal_tag(tree)
-        if tag:
-            source_paths = git(tree, "diff", "--name-only", f"{tag}..{source_sha}").splitlines()
-        else:
-            source_paths = git(tree, "diff", "--name-only", f"{source_sha}^..{source_sha}").splitlines()
-        write_release_notes(
-            tree / "RELEASE_NOTES.md",
-            version,
-            release_note_body(commits, release_note_summary(source_paths), budgeted(summarize_commit_zh), consolidate_notes),
-        )
-        command(["bash", "scripts/amadeus-version.sh", "check"], cwd=tree)
-        git(tree, "add", "VERSION", "RELEASE_NOTES.md")
-        changed = subprocess.run(["git", "-C", str(tree), "diff", "--cached", "--quiet"])
-        if changed.returncode == 0:
-            raise AutomationError("formal Lab version commit contains no changes")
-        git(tree, "-c", "user.name=github-actions[bot]", "-c",
-            "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-            "commit", "-m", f"chore(lab): release v{version}")
-        release_sha = git(tree, "rev-parse", "HEAD")
-        try:
-            push_main(tree)
-        except AutomationError:
-            git(tree, "fetch", REMOTE, BRANCH)
-            remote_main = git(tree, "rev-parse", f"{REMOTE}/{BRANCH}")
-            if not is_ancestor(tree, release_sha, remote_main):
-                return None
-        git(tree, "fetch", REMOTE, BRANCH, "--tags")
-    state["pending"] = {
-        "kind": "formal",
-        "sourceSha": source_sha,
-        "releaseSha": release_sha,
-        "version": version,
-        "createdAt": datetime.now(timezone.utc).isoformat(),
-        "attempts": 0,
-        "deployed": False,
-    }
-    save_state(state)
-    return state["pending"]
-
-
-
-def discover_pending(root: Path, main_sha: str) -> dict[str, Any] | None:
-    """Recover an already-pushed formal release commit (compat / manual release commit)."""
-    if release_version_from_commit(root, main_sha) is None:
-        return None
+def prepare_formal(root: Path, sha: str, version: str, state: dict[str, Any]) -> dict[str, Any]:
+    parent = git(root, "rev-parse", f"{sha}^")
+    if parent != state.get("lastProcessedMainSha"):
+        raise AutomationError("formal release base has not completed CD")
+    tag = f"lab/v{version}"
+    if git(root, "tag", "--list", tag):
+        raise AutomationError("formal tag already exists before deployment")
+    command(["bash", "scripts/amadeus-version.sh", "check"], cwd=root)
     return {
-        "kind": "formal",
-        "sourceSha": git(root, "rev-parse", f"{main_sha}^"),
-        "releaseSha": main_sha,
-        "version": release_version_from_commit(root, main_sha),
-        "createdAt": datetime.now(timezone.utc).isoformat(),
-        "attempts": 0,
-        "deployed": False,
+        "kind": "formal", "sourceSha": parent, "releaseSha": sha, "version": version,
+        "createdAt": datetime.now(timezone.utc).isoformat(), "attempts": 0, "deployed": False,
     }
 
 
@@ -630,7 +316,7 @@ def run_preflight(tree: Path, *, managed: bool = False, verified_ci_sha: str | N
 def notify_owner_deploy_failure(root: Path, kind: str, release_sha: str, *, attempt: int = 0,
                                 final: bool = False, preflight: str | None = None) -> None:
     """Best-effort WhatsApp owner alert when auto-release fails or abandons a deployment."""
-    if kind == "candidate" and os.environ.get("LAB_GUARDIAN_MANAGED_SHA") == release_sha:
+    if os.environ.get("LAB_GUARDIAN_MANAGED_SHA") == release_sha:
         print(f"LAB_AUTO_RELEASE=guardian_handles_failure sha={release_sha[:12]}")
         return
     notify_script = root / "scripts/notify-owner.sh"
@@ -774,18 +460,21 @@ def publish_release(root: Path, pending: dict[str, Any], deployment: dict[str, s
         git(tree, "tag", "-a", tag, pending["releaseSha"], "-m", f"Lab {pending['version']} release")
     result = subprocess.run(["git", "-C", str(tree), "push", REMOTE, f"refs/tags/{tag}"],
                            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if result.returncode and ("timed out" in (result.stderr or "").lower() or "timeout" in (result.stderr or "").lower()):
-        result = subprocess.run(["git", "-C", str(tree), "-c", "http.proxy=http://127.0.0.1:7897",
-                                 "push", REMOTE, f"refs/tags/{tag}"], text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if result.returncode:
-        raise AutomationError(f"Lab product tag push failed ({result.returncode})")
+    # A timed-out push can still have succeeded. Never move an existing product tag.
+    target = git(tree, "ls-remote", REMOTE, f"refs/tags/{tag}^{{}}")
+    if target.split()[:1] != [pending["releaseSha"]]:
+        raise AutomationError(f"Lab remote tag verification failed (push status {result.returncode})")
     release_exists = subprocess.run(["gh", "release", "view", tag, "--repo", REPOSITORY],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     if not release_exists:
-        command(["gh", "release", "create", tag, "--repo", REPOSITORY,
+        command(["gh", "release", "create", tag, "--verify-tag", "--repo", REPOSITORY,
                  "--title", f"Lab v{pending['version']}", "--notes-file", str(tree / "RELEASE_NOTES.md")],
                 cwd=tree, timeout=120)
+    published = json.loads(command(["gh", "release", "view", tag, "--repo", REPOSITORY,
+                                    "--json", "body,isDraft,isPrerelease"], cwd=tree))
+    if (published["isDraft"] or published["isPrerelease"] or
+            published["body"].strip() != (tree / "RELEASE_NOTES.md").read_text().strip()):
+        raise AutomationError("GitHub release does not match the formal release notes")
     pending["deployed"] = True
     pending["deployment"] = deployment
     pending["releasedAt"] = datetime.now(timezone.utc).isoformat()
@@ -847,9 +536,9 @@ def release_lock() -> TextIO | None:
     return lock
 
 
-def launch_worker(root: Path, lock_fd: int, expected: str | None, *args: str) -> None:
+def launch_worker(root: Path, lock_fd: int, expected: str) -> None:
     main_sha = fetch_main(root)
-    if expected is not None and main_sha != expected:
+    if main_sha != expected:
         print(f"LAB_AUTO_RELEASE=main_advanced sha={expected[:12]}")
         return
     worktree = checkout_for_sha(root, main_sha)
@@ -857,7 +546,7 @@ def launch_worker(root: Path, lock_fd: int, expected: str | None, *args: str) ->
     if not worker.is_file() or git(worktree, "rev-parse", "HEAD") != main_sha:
         raise AutomationError("invalid managed release worker checkout")
     env = dict(os.environ, LAB_AUTO_RELEASE_MANAGED="1", LAB_RELEASE_LOCK_FD=str(lock_fd))
-    result = subprocess.run([sys.executable, str(worker), *args], cwd=worktree, env=env,
+    result = subprocess.run([sys.executable, str(worker), "once"], cwd=worktree, env=env,
                             pass_fds=(lock_fd,), timeout=21600)
     if result.returncode:
         raise AutomationError("managed release worker failed")
@@ -868,22 +557,30 @@ def release_once(root: Path) -> None:
     if lock is None:
         return
     with lock:
-        expected = os.environ.get("LAB_EXPECTED_SHA")
-        if expected is not None and not re.fullmatch("[0-9a-f]{40}", expected):
-            raise AutomationError("LAB_EXPECTED_SHA must be a full commit SHA")
+        expected = os.environ.get("LAB_EXPECTED_SHA", "")
+        if (os.environ.get("GITHUB_REPOSITORY_ID") != "1500125696"
+                or os.environ.get("GITHUB_JOB") != "lab"
+                or not re.fullmatch("[0-9a-f]{40}", expected)):
+            raise AutomationError("once requires the private Lab CD runner and LAB_EXPECTED_SHA")
         if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
-            return launch_worker(root, lock.fileno(), expected, "once")
+            return launch_worker(root, lock.fileno(), expected)
         source_root = Path(__file__).resolve().parents[1]
         main_sha = git(source_root, "rev-parse", f"{REMOTE}/{BRANCH}")
-        if expected is not None:
-            if git(source_root, "rev-parse", "HEAD") != expected:
-                raise AutomationError("managed worker does not match LAB_EXPECTED_SHA")
-            if main_sha != expected:
-                print(f"LAB_AUTO_RELEASE=main_advanced sha={expected[:12]}")
-                return
+        if git(source_root, "rev-parse", "HEAD") != expected:
+            raise AutomationError("managed worker does not match LAB_EXPECTED_SHA")
+        if main_sha != expected:
+            print(f"LAB_AUTO_RELEASE=main_advanced sha={expected[:12]}")
+            return
+        version = release_version_from_commit(source_root, main_sha)
+        approved = os.environ.get("LAB_FORMAL_SHA")
+        if approved != (expected if version else None):
+            raise AutomationError("formal authorization does not match the release commit")
+        expected_kind = "formal" if version else "candidate"
         sync_main_tree_dependencies(source_root)
         state = load_state()
         if state is None:
+            if version:
+                raise AutomationError("missing formal release baseline")
             state = {"schema": STATE_SCHEMA, "baselineSha": main_sha,
                      "lastProcessedMainSha": main_sha, "pending": None}
             save_state(state)
@@ -897,13 +594,8 @@ def release_once(root: Path) -> None:
             pending = None
             print(f"LAB_AUTO_RELEASE=candidate_superseded old={old_sha[:12]} new={main_sha[:12]}")
         if pending is None:
-            release_version = release_version_from_commit(source_root, main_sha)
-            if release_version is not None and state.get("lastProcessedMainSha") != main_sha:
-                if expected is not None:
-                    raise AutomationError("candidate runner cannot initiate a formal release")
-                pending = discover_pending(source_root, main_sha)
-                state["pending"] = pending
-                save_state(state)
+            if version and state.get("lastProcessedMainSha") != main_sha:
+                pending = prepare_formal(source_root, main_sha, version, state)
             elif main_sha == state.get("lastProcessedMainSha"):
                 print("LAB_AUTO_RELEASE=up_to_date")
                 return
@@ -919,12 +611,10 @@ def release_once(root: Path) -> None:
                     f"LAB_CANDIDATE_QUEUED={pending['releaseSha'][:12]} "
                     f"VERSION={pending['version']} (unchanged; formal tag deferred)"
                 )
-        if pending is None:
-            return
         release_sha = str(pending["releaseSha"])
         kind = str(pending.get("kind") or "formal")
-        if expected is not None and (kind != "candidate" or release_sha != expected):
-            raise AutomationError("pending release is not the expected candidate")
+        if kind != expected_kind or release_sha != expected or (version and pending["version"] != version):
+            raise AutomationError("pending release does not match the verified request")
         if not pending.get("deployed"):
             if int(pending.get("attempts", 0)) >= MAX_DEPLOY_ATTEMPTS:
                 print(
@@ -933,36 +623,35 @@ def release_once(root: Path) -> None:
                 )
                 notify_owner_deploy_failure(source_root, kind, release_sha, attempt=int(pending.get("attempts", 0)), final=True)
                 return
-            verified_ci_sha = None
-            verified_preflight_sha = None
-            if kind == "candidate":
-                ci = lab_ci_status(source_root, release_sha)
-                if pending.get("ciStatus") != ci:
-                    pending["ciStatus"] = ci
+            ci = lab_ci_status(source_root, release_sha)
+            if pending.get("ciStatus") != ci:
+                pending["ciStatus"] = ci
+                if kind == "candidate":
                     save_state(state)
-                print(f"LAB_CI={ci} sha={release_sha[:12]}")
-                if ci != "success":
-                    return
-                verified_ci_sha = release_sha
-                failure = run_preflight(checkout_for_sha(source_root, release_sha), managed=True,
-                                        verified_ci_sha=verified_ci_sha)
-                if failure:
-                    if pending.get("preflightFailure") != failure:
-                        pending["preflightFailure"] = failure
-                        notified = pending.setdefault("preflightNotified", [])
-                        first_failure = failure not in notified
-                        if first_failure:
-                            notified.append(failure)
+            print(f"LAB_CI={ci} sha={release_sha[:12]}")
+            if ci != "success":
+                return
+            verified_ci_sha = release_sha
+            failure = run_preflight(checkout_for_sha(source_root, release_sha), managed=True,
+                                    verified_ci_sha=verified_ci_sha)
+            if failure:
+                if pending.get("preflightFailure") != failure:
+                    pending["preflightFailure"] = failure
+                    notified = pending.setdefault("preflightNotified", [])
+                    first_failure = failure not in notified
+                    if first_failure:
+                        notified.append(failure)
+                    if kind == "candidate":
                         save_state(state)
-                        if first_failure:
-                            notify_owner_deploy_failure(source_root, kind, release_sha, preflight=failure)
-                    print(f"LAB_AUTO_RELEASE=preflight_failed sha={release_sha[:12]} check={failure}")
-                    return
-                verified_preflight_sha = release_sha
-                pending.pop("preflightFailure", None)
-                if fetch_main(source_root) != release_sha:
-                    print(f"LAB_AUTO_RELEASE=main_advanced sha={release_sha[:12]}")
-                    return
+                    if first_failure:
+                        notify_owner_deploy_failure(source_root, kind, release_sha, preflight=failure)
+                print(f"LAB_AUTO_RELEASE=preflight_failed sha={release_sha[:12]} check={failure}")
+                return
+            verified_preflight_sha = release_sha
+            pending.pop("preflightFailure", None)
+            if fetch_main(source_root) != release_sha:
+                print(f"LAB_AUTO_RELEASE=main_advanced sha={release_sha[:12]}")
+                return
             pending["attempts"] = int(pending.get("attempts", 0)) + 1
             pending["lastAttemptAt"] = datetime.now(timezone.utc).isoformat()
             state["pending"] = pending
@@ -992,6 +681,7 @@ def release_once(root: Path) -> None:
             return
         if kind == "formal":
             publish_release(source_root, pending, pending.get("deployment", {}))
+            state["lastFormalSha"] = release_sha
             state["lastProcessedMainSha"] = release_sha
             state["pending"] = None
             save_state(state)
@@ -1007,95 +697,13 @@ def release_once(root: Path) -> None:
             )
 
 
-def preview_formal(root: Path, *, bump: str = "patch") -> None:
-    """Print the commits and generated RELEASE_NOTES.md since the last formal tag without mutating Git or runtime."""
-    fetch_main(root)
-    main_sha = git(root, "rev-parse", f"{REMOTE}/{BRANCH}")
-    commits = release_commits(root, main_sha)
-    if not commits and latest_formal_tag(root) is not None:
-        raise AutomationError("no Lab changes since the previous formal tag; refusing empty formal release")
-    tag = latest_formal_tag(root)
-    source_paths = (
-        git(root, "diff", "--name-only", f"{tag}..{main_sha}").splitlines()
-        if tag else git(root, "diff", "--name-only", f"{main_sha}^..{main_sha}").splitlines()
-    )
-    body = release_note_body(commits, release_note_summary(source_paths), budgeted(summarize_commit_zh), consolidate_notes)
-    print(f"FORMAL_PREVIEW_TAG_BASE={tag or 'none'} COMMIT_COUNT={len(commits)} BUMP={bump}")
-    print(body)
-
-
-def formal_release(root: Path, *, bump: str = "patch", dry_run: bool = False) -> None:
-    """Arthur-approved formal path: bump VERSION, aggregate notes, deploy, tag."""
-    if dry_run:
-        preview_formal(root, bump=bump)
-        return
-    if "LAB_EXPECTED_SHA" in os.environ:
-        raise AutomationError("candidate runner cannot request a formal release")
-    lock = release_lock()
-    if lock is None:
-        return
-    with lock:
-        if os.environ.get("LAB_AUTO_RELEASE_MANAGED") != "1":
-            return launch_worker(root, lock.fileno(), None, "formal", "--bump", bump)
-        source_root = Path(__file__).resolve().parents[1]
-        main_sha = git(source_root, "rev-parse", f"{REMOTE}/{BRANCH}")
-        state = load_state()
-        if state is None:
-            state = {"schema": STATE_SCHEMA, "baselineSha": main_sha,
-                     "lastProcessedMainSha": main_sha, "pending": None}
-            save_state(state)
-        pending = state.get("pending")
-        if pending and not pending.get("deployed"):
-            raise AutomationError(
-                "refusing formal while a pending "
-                + str(pending.get("kind") or "release")
-                + " deploy is in flight for "
-                + str(pending.get("releaseSha", ""))[:12]
-            )
-        source_sha = main_sha
-        if release_version_from_commit(source_root, main_sha) is not None:
-            pending = discover_pending(source_root, main_sha)
-            state["pending"] = pending
-            save_state(state)
-        else:
-            pending = prepare_formal(source_root, source_sha, state, bump=bump)
-            if pending is None:
-                print("LAB_AUTO_RELEASE=retry_formal_preparation sha=" + source_sha[:12])
-                return
-            print(f"LAB_FORMAL_COMMIT={pending['releaseSha'][:12]} VERSION={pending['version']}")
-        release_sha = str(pending["releaseSha"])
-        if not pending.get("deployed"):
-            pending["attempts"] = int(pending.get("attempts", 0)) + 1
-            pending["lastAttemptAt"] = datetime.now(timezone.utc).isoformat()
-            state["pending"] = pending
-            save_state(state)
-            deployment = deploy_pending(source_root, pending)
-            pending["deployed"] = True
-            pending["deployment"] = deployment
-            state["pending"] = pending
-            save_state(state)
-            print("LAB_AUTO_RELEASE=live_verified kind=formal sha=" + release_sha[:12])
-        ensure_release_manifest(source_root, pending)
-        publish_release(source_root, pending, pending.get("deployment", {}))
-        state["lastProcessedMainSha"] = release_sha
-        state["lastFormalSha"] = release_sha
-        state["pending"] = None
-        save_state(state)
-        print(f"LAB_AUTO_RELEASE=released sha={release_sha[:12]} version={pending['version']}")
-
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "operation",
-        choices=("once", "preflight", "formal", "status"),
-        help="preflight=offline local checks; once=auto candidate on main Lab changes; formal=Arthur-approved SemVer tag+deploy",
+        choices=("once", "preflight", "status"),
+        help="once=private Lab CD runner only; preflight=offline checks; status=read release state",
     )
-    parser.add_argument("--bump", choices=("patch", "minor", "major"), default="patch",
-                        help="SemVer bump for formal (default: patch)")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Preview formal release notes without bumping, deploying or tagging")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     if args.operation == "preflight":
@@ -1122,8 +730,6 @@ def main() -> int:
                     print("PENDING_LAB_CI=" + pending["ciStatus"])
                 if pending.get("preflightFailure"):
                     print("PENDING_PREFLIGHT_FAILURE=" + pending["preflightFailure"])
-    elif args.operation == "formal":
-        formal_release(root, bump=args.bump, dry_run=args.dry_run)
     else:
         release_once(root)
     return 0

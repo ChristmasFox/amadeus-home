@@ -110,12 +110,14 @@ with tempfile.TemporaryDirectory(prefix="lab-pinned-") as temporary:
     tree = state_dir / auto.WORKTREE_NAME
 
     def invoke(expected, **overrides):
-        env = dict(HOME=temporary, PATH=auto.os.environ["PATH"], LAB_EXPECTED_SHA=expected, **overrides)
+        env = dict(HOME=temporary, PATH=auto.os.environ["PATH"], LAB_EXPECTED_SHA=expected,
+                   GITHUB_REPOSITORY_ID="1500125696", GITHUB_JOB="lab") | overrides
         return subprocess.run([auto.sys.executable, str(script), "once"], env=env,
                               text=True, capture_output=True, timeout=15)
 
     assert invoke("").returncode and invoke("main").returncode
     assert "main_advanced" in invoke("b" * 40).stdout and not tree.exists()
+    assert invoke(current, GITHUB_JOB="other").returncode
     initial = invoke(current)
     assert initial.returncode == 0 and "initialized" in initial.stdout, initial.stderr
     assert auto.git(tree, "rev-parse", "HEAD") == current
@@ -135,20 +137,21 @@ with tempfile.TemporaryDirectory(prefix="lab-pinned-") as temporary:
     assert unknown.read_text() == "preserve" and auto.git(tree, "rev-parse", "HEAD") == current
     unknown.unlink()
     rejected = invoke(later)
-    assert rejected.returncode and "cannot initiate a formal release" in rejected.stderr, rejected.stderr
+    assert rejected.returncode and "formal authorization" in rejected.stderr, rejected.stderr
     with patch.object(auto, "STATE_ROOT", state_dir):
         for kind, target in (("formal", later), ("candidate", current)):
-            pending = dict(kind=kind, releaseSha=target, sourceSha=later)
+            pending = dict(kind=kind, releaseSha=target, sourceSha=later, version="9.9.9")
             auto.save_state(dict(schema=auto.STATE_SCHEMA, pending=pending))
-            wrong = invoke(later)
-            assert wrong.returncode and "not the expected candidate" in wrong.stderr, wrong.stderr
+            wrong = invoke(later, LAB_FORMAL_SHA=later)
+            assert wrong.returncode and "does not match the verified request" in wrong.stderr, wrong.stderr
             assert auto.load_state()["pending"] == pending
 
 
 with (
     tempfile.TemporaryDirectory(prefix="lab-preflight-") as temporary,
     patch.object(auto, "STATE_ROOT", Path(temporary)),
-    patch.dict(auto.os.environ, LAB_AUTO_RELEASE_MANAGED="1"),
+    patch.dict(auto.os.environ, LAB_AUTO_RELEASE_MANAGED="1", LAB_EXPECTED_SHA="a"*40,
+               GITHUB_REPOSITORY_ID="1500125696", GITHUB_JOB="lab"),
     patch.object(auto, "sync_main_tree_dependencies"),
     patch.object(auto, "lab_ci_status") as ci,
     patch.object(auto, "git", return_value="a" * 40),
@@ -207,10 +210,10 @@ with (
     assert auto.load_state()["lastCandidateSha"] == sha
 
     check.reset_mock()
-    for overrides in (dict(deployed=True), dict(kind="formal"), dict(attempts=auto.MAX_DEPLOY_ATTEMPTS)):
+    for overrides in (dict(deployed=True), dict(attempts=auto.MAX_DEPLOY_ATTEMPTS)):
         auto.save_state(dict(state, pending=dict(candidate, **overrides)))
         auto.release_once(ROOT)
-    assert not check.called and deploy_candidate.call_count == 2 and publish.call_count == 1
+    assert not check.called and deploy_candidate.call_count == 1 and not publish.called
     auto.release_once(ROOT)
     exhausted = auto.load_state()
     assert exhausted["lastProcessedMainSha"] == "old"
@@ -312,95 +315,45 @@ with tempfile.TemporaryDirectory(prefix="lab-auto-release-state-") as temporary:
     finally:
         auto.STATE_ROOT = original
 
-with tempfile.TemporaryDirectory(prefix="lab-auto-release-notes-") as temporary:
-    notes = Path(temporary) / "RELEASE_NOTES.md"
-    auto.write_release_notes(notes, "1.10.8", auto.release_note_summary(["scripts/deploy-openclaw.sh"]))
-    body = notes.read_text(encoding="utf-8")
-    assert body.startswith("# Amadeus 1.10.8\n")
-    assert "发布流程" in body and "openclaw" not in body.lower()
-assert auto.release_note_summary(["plugins/pubg/query.ts"]) == "PUBG 查询与比赛数据分析能力更新。"
-assert auto.release_note_summary(["apps/pubg-intelligence-lab/src/main.tsx"]) == "PUBG Intelligence Lab 研究体验与证据链更新。"
-
-# Release notes list each first-parent change since the previous release commit.
-assert auto.classify_commit("chore(lab): release v1.13.5", "") is None
-assert auto.classify_commit("fix(9router): amadeus-image fallback to grok (#28)", "body") == {
-    "kind": "fix", "text": "生图路由：amadeus-image fallback to grok（#28）"}
-assert auto.classify_commit("Merge pull request #27 from ChristmasFox/claude/active",
-                            "fix(lab): allow WhatsApp react\n") == {"kind": "fix", "text": "allow WhatsApp react（#27）"}
-assert auto.classify_commit("feat(lab): x", "detail\nRelease-Note: 群聊回复后会自动点表情。\n") == {
-    "kind": "feat", "text": "群聊回复后会自动点表情。"}
-assert auto.classify_commit("refactor(lab): tidy OpenClaw patch", "")["kind"] == "other"
-assert "openclaw" not in auto.classify_commit("refactor(lab): tidy OpenClaw patch", "")["text"].lower()
-sample = auto.release_note_body([
-    ("feat(lab): staged reactions", ""), ("fix(9router): grok fallback (#28)", ""),
-    ("docs(agents): dispatch", ""), ("chore(lab): release v1.13.6", "")], "fallback")
-assert sample == ("✨ **新功能**\n- staged reactions\n\n🛠️ **修复**\n- 生图路由：grok fallback（#28）"
-                  "\n\n📦 **其它变更**\n- 协作流程：dispatch"), sample
-# Chinese summary when no Release-Note trailer; English title on any failure.
-zh = lambda subject, body: "群聊里收到回复后会按语境点表情。"
-assert auto.classify_commit("feat(lab): react in groups (#30)", "body", zh) == {
-    "kind": "feat", "text": "群聊里收到回复后会按语境点表情。（#30）"}
-called = []
-assert auto.classify_commit("feat(lab): x", "Release-Note: 显式说明。", lambda *a: called.append(a))["text"] == "显式说明。"
-assert called == [], "an explicit Release-Note never calls the model"
-def boom(subject, body): raise RuntimeError("router down")
-assert auto.classify_commit("fix(9router): fallback (#28)", "", boom)["text"] == "生图路由：fallback（#28）"
-assert auto.classify_commit("fix(9router): fallback (#28)", "", lambda *a: None)["text"] == "生图路由：fallback（#28）"
-class Result:
-    def __init__(self, code, out): self.returncode, self.stdout, self.stderr = code, out, ""
-seen = {}
-def fake_run(args, **kw):
-    seen.update(args=args, timeout=kw.get("timeout"), script=kw.get("input"))
-    return Result(0, "<think>x</think>\n- “WhatsApp 回复后会自动按语境点表情”\n")
-assert auto.summarize_commit_zh("feat(lab): auto react", "body", run=fake_run) == "WhatsApp 回复后会自动按语境点表情。"
-assert seen["args"][-4:] == ["-i", "openclaw", "node", "-"] and seen["timeout"] == auto.SUMMARY_TIMEOUT_SECONDS
-assert "OPENCLAW_9ROUTER_API_KEY" in seen["script"] and "9router:20128" in seen["script"]
-def timeout_run(args, **kw): raise subprocess.TimeoutExpired(args, kw.get("timeout"))
-assert auto.summarize_commit_zh("feat(lab): x", "", run=timeout_run) is None
-assert auto.summarize_commit_zh("feat(lab): x", "", run=lambda *a, **k: Result(1, "")) is None
-assert auto.summarize_commit_zh("feat(lab): x", "", run=lambda *a, **k: Result(0, "English only")) is None
-now = [0.0]
-limited = auto.budgeted(lambda s, b: "中文。", budget_seconds=10, clock=lambda: now[0])
-assert limited("a", "") == "中文。"; now[0] = 11; assert limited("a", "") is None
-body = auto.release_note_body([("feat(lab): a", ""), ("fix(lab): b", "")], "x", boom)
-assert body == "✨ **新功能**\n- a\n\n🛠️ **修复**\n- b", body
-assert auto.release_note_body([("chore(lab): release v1.0.0", "")], "Lab 发布流程与运行可靠性更新。") == \
-    "- Lab 发布流程与运行可靠性更新。"
-seen_entries = []
-def combine(entries):
-    seen_entries.extend(entries)
-    return "- 生图升级到 2.6。"
-combined = auto.release_note_body([
-    ("feat(lab): image", "Release-Note: 生图升级到 2.5。"),
-    ("fix(lab): image", "Release-Note: 生图升级到 2.6。"),
-    ("fix(lab): private soul", "Release-Note: 私聊设定更新。"),
-], "通用更新。", consolidate=combine)
-assert combined == "- 生图升级到 2.6。" and len(seen_entries) == 2
-assert auto.release_note_body([("feat(lab): image", "")], "通用更新。", consolidate=lambda _: None) == "✨ **新功能**\n- image"
-assert auto.release_note_body([("feat(lab): image", "")], "通用更新。", consolidate=lambda _: "- 私聊设定。") == "✨ **新功能**\n- image"
-image_notes = [{"kind": "feat", "text": text} for text in ("生图更新。", "生图升级。")]
-assert auto.consolidate_notes(image_notes, run=lambda *a, **k: Result(0, "- 生图升级。")) == "✨ **新功能**\n- 生图升级。"
-assert auto.consolidate_notes(image_notes, run=lambda *a, **k: Result(0, "- 私聊设定。")) == (
-    "✨ **新功能**\n- 生图更新。\n- 生图升级。"
-)
-with tempfile.TemporaryDirectory(prefix="lab-auto-release-range-") as temporary:
-    repo = Path(temporary)
-    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout
-    run("init", "-q"); run("config", "user.email", "t@t"); run("config", "user.name", "t")
-    for message in ("feat(lab): old", "chore(lab): release v1.0.0", "feat(lab): new thing", "fix(lab): bug"):
-        run("commit", "-q", "--allow-empty", "-m", message)
-    # Formal boundary is the lab/v* tag (not every release chore on main).
-    release_sha = run("rev-parse", "HEAD~2").strip()  # chore(lab): release v1.0.0
-    run("tag", "-a", "lab/v1.0.0", release_sha, "-m", "Lab 1.0.0")
-    tip = run("rev-parse", "HEAD").strip()
-    assert auto.latest_formal_tag(repo) == "lab/v1.0.0"
-    assert [s for s, _ in auto.release_commits(repo, tip)] == ["feat(lab): new thing", "fix(lab): bug"]
-    run("commit", "-q", "--allow-empty", "-m", "chore(lab): release v1.0.1")
-    assert [s for s, _ in auto.release_commits(repo, run("rev-parse", "HEAD").strip())] == [
-        "feat(lab): new thing", "fix(lab): bug"]
-    notes = repo / "RELEASE_NOTES.md"
-    auto.write_release_notes(notes, "1.0.1", auto.release_note_body(auto.release_commits(repo, tip), "x"))
-    assert notes.read_text(encoding="utf-8").startswith("# Amadeus 1.0.1\n\n✨ **新功能**\n- new thing\n")
+# Exercise the shared CD state machine without external deployment or publication.
+with (
+    tempfile.TemporaryDirectory(prefix="lab-formal-") as temporary,
+    patch.object(auto, "STATE_ROOT", Path(temporary)),
+    patch.dict(auto.os.environ, LAB_AUTO_RELEASE_MANAGED="1", LAB_EXPECTED_SHA=sha,
+               GITHUB_REPOSITORY_ID="1500125696", GITHUB_JOB="lab", LAB_FORMAL_SHA=sha),
+    patch.object(auto, "sync_main_tree_dependencies"),
+    patch.object(auto, "release_version_from_commit", return_value="1.2.3"),
+    patch.object(auto, "git", side_effect=lambda root, op, *args:
+                 "" if op == "tag" else "parent" if args[-1].endswith("^") else sha),
+    patch.object(auto, "command"),
+    patch.object(auto, "lab_ci_status", return_value="blocked") as ci,
+    patch.object(auto, "run_preflight", return_value=None),
+    patch.object(auto, "checkout_for_sha", return_value=Path(temporary)),
+    patch.object(auto, "fetch_main", return_value="new") as fetch,
+    patch.object(auto, "deploy_pending", return_value={"checkpoint": "fixture"}) as deploy,
+    patch.object(auto, "ensure_release_manifest"),
+    patch.object(auto, "publish_release", side_effect=[auto.AutomationError("offline"), None]) as publish,
+    redirect_stdout(io.StringIO()) as output,
+):
+    auto.save_state(dict(schema=auto.STATE_SCHEMA, lastProcessedMainSha="parent", pending=None))
+    auto.release_once(ROOT)
+    assert not deploy.called and not auto.load_state()["pending"]
+    ci.return_value = "success"
+    auto.release_once(ROOT)
+    assert not deploy.called and "main_advanced" in output.getvalue()
+    fetch.return_value = sha
+    try:
+        auto.release_once(ROOT)
+    except auto.AutomationError as error:
+        assert str(error) == "offline"
+    else:
+        raise AssertionError("publish failure must propagate")
+    assert auto.load_state()["pending"]["deployed"]
+    auto.release_once(ROOT)
+    assert auto.load_state()["lastFormalSha"] == auto.load_state()["lastProcessedMainSha"] == sha
+    assert auto.load_state()["pending"] is None
+    auto.release_once(ROOT)
+    assert "up_to_date" in output.getvalue() and deploy.call_count == 1 and publish.call_count == 2
 
 valid_query = {
     "status": "ok",
@@ -524,7 +477,7 @@ release_cli = (ROOT / "scripts/release-cli.sh").read_text(encoding="utf-8")
 assert "RETRY_SECONDS" not in runner and "MAX_DEPLOY_ATTEMPTS = 3" in runner
 assert '"--apply", "--candidate", "--openclaw-only", "--build-openclaw"' in runner
 assert '"--apply", "--auto-release", "--build-openclaw"' in runner
-assert "prepare_candidate" in runner and "formal_release" in runner
+assert "prepare_candidate" in runner and "prepare_formal" in runner and "def formal_release" not in runner
 assert "candidate_on_main_formal_on_approval" in runner
 assert "if ((APPLY)) && ((CANDIDATE == 0 && AUTO_RELEASE == 0)); then\n  fail 'Manual OpenClaw --apply is disabled" in deploy
 assert "--candidate requires LAB_AUTOMATION_VERIFIED_MAIN_SHA" in deploy
