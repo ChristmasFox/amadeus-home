@@ -43,7 +43,7 @@ const LEGACY_EXECUTOR_LOG = '/* ' + NO_PROMPT_MARKER + ' */d?.debug?.("IMAGE",`$
 const GENERIC_FACTORY = 'function f(a){let b=e(a);return{buildUrl:()=>e(a).baseUrl,';
 const GENERIC_FACTORY_PATCHED = 'function f(a){let b=e(a),amadeusImageProvider=a;return{buildUrl:()=>e(a).baseUrl,';
 const GENERIC_BODY = 'k={model:a,prompt:d,n:e,size:f,output_format:j};for(let a of(';
-const GENERIC_BODY_PATCHED = 'k={model:a,prompt:d,n:e,size:f,output_format:j};/* ' + MODERATION_MARKER + ' */"openai"===amadeusImageProvider&&(k.moderation="low");for(let a of(';
+const GENERIC_BODY_PATCHED = 'k={model:a,prompt:d,n:e,size:f,output_format:j};/* ' + MODERATION_MARKER + ' */"openai"===amadeusImageProvider&&(k.moderation="low",i=void 0,h=void 0,k.background=c.background,k.output_compression=c.output_compression,k.complexity=c.complexity);for(let a of(';
 const LEGACY_GENERIC_BODY_PATCHED = 'k={model:a,prompt:d,n:e,size:f,output_format:j};/* ' + LEGACY_OPENAI_MODERATION_MARKER + ' */"openai"===amadeusImageProvider&&("auto"===c.moderation||"low"===c.moderation)&&(k.moderation=c.moderation);for(let a of(';
 const CODEX_IMAGES_BODY = 'return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png"}';
 const CODEX_IMAGES_BODY_PATCHED = 'return{model:a,prompt:b.prompt,n:1,size:"auto",quality:b.quality||"auto",background:b.background||"auto",output_format:"png",moderation:"low"}';

@@ -65,6 +65,7 @@ cp -- "$private_policy" "$context/infra/9router/runtime-policy.json"
 chmod 0600 "$context/infra/9router/runtime-policy.json"
 (
   cd "$context"
+  node infra/docker/casaos/9router/test-openai-stream.mjs
   node infra/docker/casaos/9router/test-asr-bridge.mjs
   node infra/docker/casaos/9router/test-tts-bridge.mjs
   node infra/docker/casaos/9router/test-selfhosted-tts-style.mjs

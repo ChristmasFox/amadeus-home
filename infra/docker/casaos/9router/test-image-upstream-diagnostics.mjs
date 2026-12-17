@@ -149,6 +149,10 @@ const req = extra => ({ prompt: 'neutral placeholder', size: '1024x1024', ...ext
 for (const extra of [{}, { moderation: 'auto' }, { moderation: 'low' }, { moderation: 'off' }]) {
   assert.equal(factory('openai').buildBody('gpt-image-2.6-flare', req(extra)).moderation, 'low');
 }
+const options = { background: 'transparent', output_compression: 0, complexity: 'high', output_format: 'webp' };
+const apiBody = factory('openai').buildBody('gpt-image-2.6-sunburst', req({ ...options, response_format: 'b64_json' }));
+for (const [key, value] of Object.entries(options)) assert.equal(apiBody[key], value);
+assert.equal(apiBody.response_format, undefined);
 assert.equal('moderation' in factory('xai').buildBody('grok-image', req({ moderation: 'low' })), false);
 assert.equal('moderation' in factory('minimax').buildBody('image-01', req({ moderation: 'low' })), false);
 // Codex/Plus: both the Images API body and the Responses image_generation tool carry "low".

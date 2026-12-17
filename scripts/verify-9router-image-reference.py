@@ -28,7 +28,7 @@ FIXTURE = r'''
   const input={model:'amadeus-image',prompt:'合成样本：只编辑指定区域',quality:'max',...(count===1?{image:refs[0]}:{images:refs})};
   for(const fallbackSucceeds of [false,true]){
    const calls=[];
-   const response=await w(25308).Pr({body:input,models,comboName:'amadeus-image',comboStrategy:'fallback',log:{info(){},warn(){}},handleSingleModel:async(body,model)=>{
+   const response=await w(25308).Pr({body:input,models:[...models.map(m=>m.replace('cx/','openai/')),...models],comboName:'amadeus-image',comboStrategy:'fallback',log:{info(){},warn(){}},handleSingleModel:async(body,model)=>{
     calls.push(model);
     const upstream=codex.buildBody(model.slice(model.indexOf('/')+1),body);
     const content=upstream.input.flatMap(message=>message.content);
