@@ -62,11 +62,13 @@ test('contextual invitations follow live native membership per group and account
   const prompt = async (sessionKey: string) => (await build({}, { channel: 'whatsapp', sessionKey })).appendSystemContext;
   for (const agent of ['main', 'okabe', 'mayuri']) {
     const context = await prompt('agent:' + agent + ':whatsapp:group:' + group);
-    assert.match(context, /直接回答古德曼的问题、反驳他的观点.*在可见文字里用一次 @Saul/u);
+    assert.equal(context.includes('直接回答古德曼的问题、反驳他的观点'), agent !== 'main');
     assert.match(context, /只提到名字、简单致谢或话题已结束，用普通称呼/u);
     assert.equal(context.includes('《绝命毒师》《风骚律师》'), agent === 'main');
     if (agent === 'main') {
-      assert.match(context, /第一轮就主动带上 @Saul/u);
+      assert.match(context, /真人抛出的相关梗都要积极接住.*第一轮就主动带上 @Saul/u);
+      assert.match(context, /收到古德曼或其他 AI 的回复后.*无需每次都 @ 对方/u);
+      assert.match(context, /特别有趣的新展开.*不要围绕同一个梗反复互相唤醒.*真人又抛出相关梗/u);
       assert.match(context, /炸鸡叔去哪了.*帮我找老白/u);
       assert.doesNotMatch(context, /可偶尔用 @Saul/u);
       assert.match(context, /同一条消息已有人 @ 他/u);
