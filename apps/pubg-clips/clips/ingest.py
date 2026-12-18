@@ -8,6 +8,7 @@ import json
 import math
 import os
 import plistlib
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -15,6 +16,7 @@ from contextlib import closing
 from pathlib import Path
 
 from . import ingest_wire as wire
+from .day import SHANGHAI
 
 
 def _database(state: Path) -> sqlite3.Connection:
@@ -38,12 +40,47 @@ def pending(state: Path) -> list[dict]:
         return [json.loads(r[0]) for r in db.execute("SELECT item FROM incoming ORDER BY id")]
 
 
+def destination(library: Path, item: dict) -> Path:
+    instant = wire.timestamp(item["requested_at"] or item["stored_at"])
+    stamp = instant.astimezone(SHANGHAI).strftime("%Y-%m-%d %H-%M-%S")
+    folder = library / stamp
+    number = 1
+    while os.path.lexists(folder):
+        number += 1
+        folder = library / f"{stamp} ({number})"
+    return folder
+
+
+def _folders(library: Path) -> dict[str, Path]:
+    folders = {}
+    for folder in library.iterdir():
+        key = folder.name
+        if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d-\d\d-\d\d(?: \(\d+\))?", key):
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            try:
+                item = wire.read_json(folder / "manifest.json")
+                key = f"{item['device_id']}_{item['capture_id']}"
+                if not wire.KEY.fullmatch(key):
+                    continue
+                wire.identity(key, item)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        elif not wire.KEY.fullmatch(key):
+            continue
+        if key in folders:
+            raise ValueError("duplicate_original")
+        folders[key] = folder
+    return folders
+
+
 def catalog(state: Path, library: Path) -> list[dict]:
     entries = []
+    folders = _folders(library.resolve())
     with closing(_database(state)) as db:
         for key, raw in db.execute("SELECT id,item FROM library ORDER BY id"):
             item = json.loads(raw)
-            source = library.resolve() / key / "original.mkv"
+            source = folders.get(key, library / key) / "original.mkv"
             if source.is_symlink() or source.parent.is_symlink() or source.stat().st_size != item["bytes"]:
                 raise ValueError("original_unavailable")
             entries.append(dict(item, path=str(source)))
@@ -122,8 +159,7 @@ def _index(db: sqlite3.Connection, key: str, item: dict) -> None:
     _emit(db, key, "upload_ok", duration=item["duration"])
 
 
-def _recover(library: Path, key: str) -> dict:
-    folder = library / key
+def _recover(folder: Path, key: str) -> dict:
     if folder.is_symlink():
         raise ValueError("bad_original")
     item = wire.read_json(folder / "manifest.json")
@@ -134,7 +170,7 @@ def _recover(library: Path, key: str) -> dict:
     with path.open("rb") as file:
         if hashlib.file_digest(file, "sha256").hexdigest() != item["sha256"]:
             raise ValueError("bad_original")
-    _sync(library)
+    _sync(folder.parent)
     return item
 
 
@@ -171,7 +207,7 @@ def _store(library: Path, drop: Path, key: str, plan: dict, clock: dict) -> dict
         item.update(_probe(path, plan["tracks"]), **clock, stored_at=wire.utc())
         wire.publish(temp / "manifest.json", item)
         _sync(temp)
-        temp.rename(library / key)
+        temp.rename(destination(library, item))
         _sync(library)
         return item
     finally:
@@ -196,7 +232,7 @@ def _progress(drop: Path, replies: Path, key: str, plan: dict) -> None:
         wire.publish(path, verified, shared=True)
 
 
-def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, library: Path) -> None:
+def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, library: Path, folder: Path) -> None:
     row = db.execute("SELECT item FROM library WHERE id=?", (key,)).fetchone()
     pending_path = drop / f"{key}.pending.json"
     plan_path = drop / f"{key}.plan.json"
@@ -204,11 +240,11 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
     answer = replies / f"{key}.receipt.json"
     if row:
         item = json.loads(row[0])
-        source = library / key / "original.mkv"
+        source = folder / "original.mkv"
         if source.is_symlink() or source.parent.is_symlink() or source.stat().st_size != item["bytes"]:
             raise ValueError("bad_original")
-    elif (library / key).exists():
-        item = _recover(library, key)
+    elif folder.exists():
+        item = _recover(folder, key)
         _index(db, key, item)
     else:
         if not pending_path.exists():
@@ -259,7 +295,7 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
     except (FileNotFoundError, ValueError, TypeError):
         matches = False
     if not matches:
-        if row and _recover(library, key) != item:
+        if row and _recover(folder, key) != item:
             raise ValueError("receipt_conflict")
         wire.publish(answer, expected, shared=True)
 
@@ -269,7 +305,8 @@ def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = 
     with closing(_database(state)) as db, (state / "ingest.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         last, = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM events").fetchone()
-        keys = {name for name in os.listdir(library) if wire.KEY.fullmatch(name)}
+        folders = _folders(library)
+        keys = set(folders)
         for name in os.listdir(drop):
             if name.endswith(".json"):
                 key, _, suffix = name.partition(".")
@@ -277,7 +314,7 @@ def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = 
                     keys.add(key)
         for key in sorted(keys):
             try:
-                _process(db, key, drop, replies, library)
+                _process(db, key, drop, replies, library, folders.get(key, library / key))
             except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError) as error:
                 db.rollback()
                 reason = "upload_invalid"

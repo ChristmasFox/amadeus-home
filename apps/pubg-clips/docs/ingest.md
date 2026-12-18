@@ -82,3 +82,6 @@ python3.11 -m unittest discover -s tests -p 'test_ingest*.py'
 这些测试模拟 OBS 消息和中断，使用真实文件、SQLite、FFmpeg 和 ffprobe。实机仍需确认 Windows 热键、文件锁、托盘、共享 ACL、网络路径和实际断电恢复。
 
 校时不确定度超过 1 秒且不超过 2 秒时，只选扩大误差范围后仍唯一匹配的对局。片段须含本人击倒、淘汰、救援或获救，事件组前后各留出误差和至少两秒余量。此时只取宽镜头，停用精确锚点与自动解说。
+
+## 原片目录
+每条回放保存在 `library/YYYY-MM-DD HH-MM-SS/original.mkv`。使用按下 F10 的北京时间，缺少按键时间时使用入库时间。同秒重名从 ` (2)` 开始编号。保留同目录的 `manifest.json`，接收和剪辑依靠它识别原片。旧版标识符目录仍可读取。

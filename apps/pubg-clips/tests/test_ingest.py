@@ -99,13 +99,28 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(wire.read_json(self.receipt), receipt)
         self.assertEqual(ingest.catalog(self.state, self.library), [original])
 
+    def test_dated_folder_and_legacy_catalog(self):
+        self.save()
+        self.send()
+        self.receive()
+        entry, = ingest.catalog(self.state, self.library)
+        folder = Path(entry["path"]).parent
+        self.assertRegex(folder.name, r"^\d{4}-\d\d-\d\d \d\d-\d\d-\d\d$")
+        self.assertEqual(ingest.destination(self.library, entry).name, folder.name + " (2)")
+        folder.rename(self.library / self.key)
+        self.assertEqual(self.receive(), [])
+        old, = ingest.catalog(self.state, self.library)
+        self.assertEqual(Path(old["path"]).parent.name, self.key)
+        self.assertEqual(ingest.destination(self.library, dict(requested_at=None,
+                         stored_at="2025-01-01T18:00:00+00:00")).name, "2025-01-02 02-00-00")
+
     def test_crash_after_publication_recovers_receipt(self):
         self.save()
         self.send()
         with patch.object(ingest, "_index", side_effect=SystemExit), self.assertRaises(SystemExit):
             self.receive()
         self.assertFalse(self.receipt.exists())
-        source = self.library / self.key / "original.mkv"
+        source = next(self.library.glob("*/original.mkv"))
         self.assertEqual(source.read_bytes(), self.fixture.read_bytes())
         self.assertEqual(ingest.catalog(self.state, self.library), [])
         success, = self.receive()
@@ -118,7 +133,7 @@ class IngestTests(unittest.TestCase):
         self.send()
         self.receive()
         self.receipt.unlink()
-        archived = self.library / self.key / "original.mkv"
+        archived = next(self.library.glob("*/original.mkv"))
         archived.write_bytes(bytes(archived.stat().st_size))
         self.assertEqual(self.receive()[0]["kind"], "upload_failed")
         self.assertFalse(self.receipt.exists())
