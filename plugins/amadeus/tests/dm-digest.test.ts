@@ -187,9 +187,11 @@ test('digest completion uses the owner model or explicit override and ignores re
     assert.equal(await nineRouterCompleter(config, fakeFetch)('prompt', new AbortController().signal), '- note');
     assert.equal(requests[0].model, OWNER_DM_MODEL);
     assert.equal(requests[0].stream, false);
+    assert.equal(Object.hasOwn(requests[0], "temperature"), false);
     process.env.OPENCLAW_DIGEST_MODEL = 'custom-model';
     await nineRouterCompleter(config, fakeFetch)('prompt', new AbortController().signal);
     assert.equal(requests[1].model, 'custom-model');
+    assert.equal(requests[1].temperature, 0.2);
     const sseFetch: typeof fetch = async () => new Response('data: {"choices":[{"delta":{"reasoning_content":"hidden","content":"<think>hidden"}}]}\n\ndata: {"choices":[{"delta":{"content":"</think>- note"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
     assert.equal(await nineRouterCompleter(config, sseFetch)('prompt', new AbortController().signal), '- note');
   } finally {

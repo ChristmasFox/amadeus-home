@@ -247,10 +247,12 @@ export function nineRouterCompleter(config: unknown, fetchImpl: typeof fetch = f
     const messages = options.systemPrompt
       ? [{ role: 'system', content: options.systemPrompt }, { role: 'user', content: prompt }]
       : [{ role: 'user', content: prompt }];
+    // The private route starts with Astra, which accepts only its default temperature.
+    const temperature = model === OWNER_DM_MODEL ? undefined : options.temperature ?? 0.2;
     const response = await fetchImpl(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, temperature: options.temperature ?? 0.2, max_tokens: options.maxTokens ?? 1400, stream: false, messages }),
+      body: JSON.stringify({ model, temperature, max_tokens: options.maxTokens ?? 1400, stream: false, messages }),
       signal,
     });
     if (!response.ok) throw new Error(`digest_http_${response.status}`);
