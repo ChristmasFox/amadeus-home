@@ -28,3 +28,11 @@ age -d -i "$HOME/.config/amadeus/homelab-backup-age.key" /path/to/backup.tar.age
 ## 安装或更新
 
 运行 `python3 scripts/install-periodic-homelab-backup.py --apply` 安装新任务。已有任务使用 `--apply --update` 更新运行脚本。更新会保留原脚本，并在备份运行时拒绝更新。安装前须先安全创建 age 私钥。所有源码、私钥和备份必须保持分离，私钥不得提交到 Git。
+
+## Bitwarden 每日备份
+
+已有 Homelab 任务用 `python3 scripts/install-periodic-homelab-backup.py --update --apply --daily-bitwarden` 加入每日计划。先停用旧的独立 Bitwarden 备份任务，保留其配置和历史归档。同一 LaunchAgent 在周日 04:20 执行全量备份，每日 08:35 处理 Bitwarden 08:00 生成的原生快照。每日任务成功后跳过当日重复触发，失败后可重新启动任务补传。手动执行 `--run` 只运行全量备份，`--bitwarden` 只运行每日备份。
+
+每日包包含最近 24 小时内的原生快照、服务配置和 Compose 文件。加密后先在临时目录解密校验归档、身份证书和 SQLite 完整性，再保存到 `~/.local/state/amadeus/homelab-backup/daily/`。Avalon 副本目录为 `/Volumes/Avalon/backups/bitwarden/`。复制超时或不一致均报告失败，本地加密包保留，下次运行补传。归档不自动删除。恢复时先解密外层包，再按 Bitwarden Lite 原生归档格式在隔离环境恢复。不要把配置或解密文件提交到仓库。
+
+`bitwarden.json` 独立记录每日任务状态。每分钟上报的 job 为 `bitwarden-backup`。仅在 Avalon 副本核对通过后更新成功时间。失败沿用 ScheduledJobFailed，周备份的八天超期阈值不适用于每日包。

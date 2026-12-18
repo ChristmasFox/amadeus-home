@@ -65,5 +65,46 @@ class SnapshotTest(unittest.TestCase):
             self.assertEqual((stage/'bolt/filebrowser/volumes/database/filebrowser.db').read_bytes(), b'bolt fixture')
 
 
+class DailyBackupTest(unittest.TestCase):
+    def test_sunday_slots_and_independent_status(self):
+        sunday = module.dt.datetime(2026, 12, 20, 4, 20)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(module, 'STATE_DIR', Path(tmp)):
+            self.assertTrue(module.due(sunday, True))
+            self.assertFalse(module.due(sunday, False))
+            (Path(tmp)/'status.json').write_text(json.dumps({'last_run': sunday.timestamp()}))
+            later = sunday.replace(hour=8, minute=35)
+            self.assertFalse(module.due(later, True))
+            self.assertTrue(module.due(later, False))
+            (Path(tmp)/'bitwarden.json').write_text(json.dumps({'last_run': later.timestamp()}))
+            self.assertFalse(module.due(later, False))
+            (Path(tmp)/'bitwarden.json').write_text(json.dumps({'last_run': later.timestamp(), 'exit_code': 1}))
+            self.assertTrue(module.due(later, False))
+            self.assertTrue(module.due(later+module.dt.timedelta(days=1), False))
+
+    def test_replica_catches_up_and_rejects_conflicts(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(module,'STATE_DIR',Path(tmp)), \
+             patch.object(module,'ROOT',Path(tmp)/'weekly'), patch.object(Path,'is_mount',return_value=True):
+            src = Path(tmp)/'daily/bitwarden-test.tar.age'
+            src.parent.mkdir()
+            src.write_bytes(b'archive')
+            module.replicate()
+            module.replicate()
+            dest = Path(tmp)/'bitwarden'/src.name
+            self.assertEqual(dest.read_bytes(), b'archive')
+            dest.write_bytes(b'other')
+            with self.assertRaises(RuntimeError):
+                module.replicate()
+            self.assertEqual(dest.read_bytes(), b'other')
+
+    def test_metrics_remain_separate(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(module,'STATE_DIR',Path(tmp)), patch.object(module,'command') as send:
+            for name, code in [('status',0), ('bitwarden',1)]:
+                (Path(tmp)/(name+'.json')).write_text(json.dumps({'last_run':100,'exit_code':code}))
+            module.push_metrics()
+            data = send.call_args.kwargs['input']
+            self.assertIn('amadeus_job_exit_code{job="full-homelab-backup"} 0',data)
+            self.assertIn('amadeus_job_exit_code{job="bitwarden-backup"} 1',data)
+
+
 if __name__ == '__main__':
     unittest.main()

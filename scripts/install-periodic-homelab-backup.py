@@ -13,6 +13,7 @@ import time
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--apply',action='store_true')
 parser.add_argument('--update',action='store_true')
+parser.add_argument('--daily-bitwarden', action='store_true', help='add daily Bitwarden to the weekly schedule')
 args=parser.parse_args()
 if not args.apply: parser.error('installation requires --apply')
 source=Path(__file__).with_name('periodic-homelab-backup.py')
@@ -29,6 +30,8 @@ if args.update:
     state.mkdir(mode=0o700,parents=True,exist_ok=True)
     lock=(state/'backup.lock').open('a')
     fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+    daily_lock=(state/'bitwarden.lock').open('a')
+    fcntl.flock(daily_lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
     backups=support/'backups'
     backups.mkdir(mode=0o700,exist_ok=True)
     saved=backups/('periodic-homelab-backup-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'.py')
@@ -39,6 +42,25 @@ if args.update:
     shutil.copyfile(source,stage)
     os.chmod(stage,0o700)
     os.replace(stage,installed)
+    if args.daily_bitwarden:
+        target=targets[0]
+        before=target.read_bytes()
+        job=plistlib.loads(before)
+        if job['ProgramArguments'][-1]=='--run':
+            job['ProgramArguments'][-1]='--scheduled'
+            job['StartCalendarInterval']=[job['StartCalendarInterval'],dict(Hour=8, Minute=35)]
+            saved.with_suffix('.plist').write_bytes(before)
+            domain='gui/'+str(os.getuid())
+            subprocess.run(['launchctl','bootout',domain+'/'+labels[0]],check=True)
+            try:
+                target.write_bytes(plistlib.dumps(job))
+                subprocess.run(['launchctl','bootstrap',domain,str(target)],check=True)
+            except BaseException:
+                target.write_bytes(before)
+                subprocess.run(['launchctl','bootstrap',domain,str(target)],check=True)
+                raise
+        elif job['ProgramArguments'][-1]!='--scheduled':
+            raise SystemExit('unknown backup schedule')
     print('UPDATED backup='+str(saved))
     raise SystemExit(0)
 if support.exists() or any(p.exists() for p in targets):
@@ -59,6 +81,9 @@ try:
               'StandardErrorPath':str(logs/(label+'.err'))}
         if mode=='--run': data['StartCalendarInterval']={'Weekday':0,'Hour':4,'Minute':20}
         else: data.update(StartInterval=60,RunAtLoad=True)
+        if mode=='--run' and args.daily_bitwarden:
+            data['ProgramArguments'][-1]='--scheduled'
+            data['StartCalendarInterval']=[data['StartCalendarInterval'],dict(Hour=8, Minute=35)]
         target.write_bytes(plistlib.dumps(data))
         os.chmod(target,0o600)
         subprocess.run(['launchctl','bootstrap',domain,str(target)],check=True)

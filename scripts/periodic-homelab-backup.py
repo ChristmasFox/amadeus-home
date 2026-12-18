@@ -3,10 +3,15 @@
 import argparse
 import datetime as dt
 import fcntl
+import filecmp
 import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
+import sqlite3
+import sys
+import tarfile
 import tempfile
 import time
 
@@ -66,25 +71,117 @@ def command(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 def push_metrics():
-    state_path = STATE_DIR / 'status.json'
-    if not state_path.exists():
+    lines = []
+    for filename, job in [('status.json', 'full-homelab-backup'), ('bitwarden.json', 'bitwarden-backup')]:
+        state_path = STATE_DIR / filename
+        if not state_path.exists():
+            continue
+        state = json.loads(state_path.read_text())
+        for field, metric in [('last_run', 'last_run_timestamp_seconds'),
+                              ('exit_code', 'exit_code'), ('last_success', 'last_success_timestamp_seconds')]:
+            if field in state:
+                lines.append(f'amadeus_job_{metric}{{job="{job}"}} {state[field]}')
+    if not lines:
         return
-    state = json.loads(state_path.read_text())
-    lines = [f'amadeus_job_last_run_timestamp_seconds{{job="full-homelab-backup"}} {state["last_run"]}',
-             f'amadeus_job_exit_code{{job="full-homelab-backup"}} {state["exit_code"]}']
-    if state.get('last_success'):
-        lines.append(f'amadeus_job_last_success_timestamp_seconds{{job="full-homelab-backup"}} {state["last_success"]}')
     guest = '''import subprocess,sys,urllib.request\nip=subprocess.check_output(["docker","inspect","-f","{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}","amadeus-network-observatory-victoriametrics-1"],text=True).strip()\nreq=urllib.request.Request("http://"+ip+":8428/api/v1/import/prometheus",data=sys.stdin.buffer.read(),method="POST")\nprint(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=5).status)'''
     command('orb','-m','nyannyan','-u','root','python3','-c',guest,input='\n'.join(lines)+'\n',text=True,stdout=subprocess.DEVNULL)
 
-def run():
+def prepare(root):
     if not KEY.is_file() or (KEY.stat().st_mode & 0o077):
         raise RuntimeError('backup age key missing or permissions are not 0600')
-    if not Path('/Volumes/Avalon').is_mount():
+    if root == ROOT and not Path('/Volumes/Avalon').is_mount():
         raise RuntimeError('Avalon is not mounted')
     recipient = subprocess.check_output(['/opt/homebrew/bin/age-keygen','-y',str(KEY)],text=True).strip()
-    ROOT.mkdir(mode=0o700,parents=True,exist_ok=True)
-    os.chmod(ROOT,0o700)
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if root.stat().st_mode & 0o077:
+        os.chmod(root, 0o700)
+    return recipient
+
+
+def publish(raw, recipient, final, verify_db=False):
+    partial = final.with_suffix('.age.partial')
+    command(AGE, '-r', recipient, '-o', str(partial), str(raw), timeout=1800)
+    os.chmod(partial, 0o600)
+    if verify_db:
+        checked = raw.with_name('verified.tar')
+        with checked.open('xb') as out:
+            command(AGE, '-d', '-i', str(KEY), str(partial), stdout=out, timeout=300)
+        verify_bitwarden(checked)
+    else:
+        verify=subprocess.Popen([AGE,'-d','-i',str(KEY),str(partial)],stdout=subprocess.PIPE)
+        check=subprocess.run(['tar','-tf','-'],stdin=verify.stdout,stdout=subprocess.DEVNULL)
+        verify.stdout.close()
+        if check.returncode or verify.wait(): raise RuntimeError('encrypted archive verification failed')
+    os.replace(partial, final)
+    return final
+
+
+def verify_bitwarden(bundle):
+    with tarfile.open(bundle) as outer:
+        for name in ('settings.env', 'docker-compose.yml'):
+            if not outer.getmember(name).size:
+                raise ValueError('missing Bitwarden settings')
+        archive, = (m for m in outer if m.isfile() and m.name.endswith('.tar.gz'))
+        with tarfile.open(fileobj=outer.extractfile(archive), mode='r:gz') as inner:
+            if not inner.getmember('config/identity.pfx').size:
+                raise ValueError('missing identity certificate')
+            db, = (m for m in inner if m.isfile() and m.name.endswith('.db'))
+            path = bundle.with_name('verify.db')
+            with path.open('xb') as out:
+                shutil.copyfileobj(inner.extractfile(db), out)
+    con = sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)
+    try:
+        if con.execute('pragma integrity_check').fetchall() != [('ok',)]:
+            raise ValueError('Bitwarden database integrity check failed')
+        con.execute('select 1 from User limit 1')
+        con.execute('select 1 from Cipher limit 1')
+    finally:
+        con.close()
+
+
+def replicate():
+    if not Path('/Volumes/Avalon').is_mount():
+        raise RuntimeError('Avalon offline')
+    target = ROOT.parent / 'bitwarden'
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for src in sorted((STATE_DIR/'daily').glob('bitwarden-*.tar.age')):
+        dest = target/src.name
+        if not dest.exists():
+            with tempfile.NamedTemporaryFile(dir=target, prefix='.bitwarden-', delete=False) as out:
+                with src.open('rb') as data:
+                    shutil.copyfileobj(data, out)
+                out.flush()
+                os.fsync(out.fileno())
+            if not filecmp.cmp(src, out.name, shallow=False):
+                raise RuntimeError('copy mismatch')
+            os.replace(out.name, dest)
+        if not filecmp.cmp(src, dest, shallow=False):
+            raise RuntimeError('archive conflict')
+
+
+def bitwarden():
+    root = STATE_DIR/'daily'
+    recipient = prepare(root)
+    stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')
+    script = """set -eu
+cd /DATA/AppData/bitwarden
+latest=$(ls -t backups/bitwarden-lite_*.tar.gz | head -1)
+test -s "$latest"
+test -n "$(find "$latest" -mmin -1440)"
+tar cf - "$latest" settings.env -C /var/lib/casaos/apps/bitwarden docker-compose.yml
+"""
+    with tempfile.TemporaryDirectory(prefix='homelab-bitwarden-') as tmp:
+        raw = Path(tmp)/'bundle.tar'
+        with raw.open('xb') as out:
+            command('orb', '-m', 'nyannyan', '-u', 'root', 'bash', '-c', script, stdout=out, timeout=300)
+        final = publish(raw, recipient, root/f'bitwarden-{stamp}.tar.age', verify_db=True)
+    print('LOCAL_VERIFIED='+str(final), flush=True)
+    command(sys.executable, __file__, '--replicate', timeout=60)
+    return ROOT.parent/'bitwarden'/final.name
+
+
+def run():
+    recipient = prepare(ROOT)
     stage = None
     snapshot = subprocess.Popen(['orb','-m','nyannyan','-u','root','python3','-c',GUEST],stdout=subprocess.PIPE,text=True)
     try:
@@ -92,7 +189,6 @@ def run():
         if not stage.startswith('/DATA/.homelab-snapshot-') or snapshot.stdout.readline().strip() != 'SNAPSHOTS_VERIFIED' or snapshot.wait() != 0:
             raise RuntimeError('database snapshot failed')
         stamp=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        partial=ROOT/(stamp+'.tar.age.partial')
         final=ROOT/(stamp+'.tar.age')
         items=['AppData/openclaw/config','AppData/openclaw/data','AppData/openclaw/workspace',
                'AppData/openclaw/notifications','AppData/openclaw/secrets','AppData/openclaw/openclaw.env',
@@ -126,38 +222,67 @@ def run():
                 'excluded': ['Avalon media and downloads', 'VPS state', 'macOS state', 'caches', 'old backups'],
             }, indent=2)+'\n')
             command('tar','-rf',str(raw),'-C',tmp,'sqlite','bolt','immich-postgres.dump','casaos-apps.tar','backup-manifest.json')
-            command(AGE,'-r',recipient,'-o',str(partial),str(raw))
-        os.chmod(partial,0o600)
-        verify=subprocess.Popen([AGE,'-d','-i',str(KEY),str(partial)],stdout=subprocess.PIPE)
-        check=subprocess.run(['tar','-tf','-'],stdin=verify.stdout,stdout=subprocess.DEVNULL)
-        verify.stdout.close()
-        if check.returncode or verify.wait(): raise RuntimeError('encrypted archive verification failed')
-        os.replace(partial,final)
-        return final
+            return publish(raw, recipient, final)
     finally:
         if snapshot.poll() is None: snapshot.terminate(); snapshot.wait()
         if stage and stage.startswith('/DATA/.homelab-snapshot-'):
             subprocess.run(['orb','-m','nyannyan','-u','root','rm','-rf','--',stage],check=False)
 
+def due(now, weekly):
+    slot = now.replace(hour=4 if weekly else 8, minute=20 if weekly else 35,
+                       second=0, microsecond=0)
+    if weekly:
+        slot -= dt.timedelta(days=(now.weekday()+1) % 7)
+    if slot > now:
+        return False
+    state = STATE_DIR / ('status.json' if weekly else 'bitwarden.json')
+    if not state.exists():
+        return True
+    record = json.loads(state.read_text())
+    return record['last_run'] < slot.timestamp() or (not weekly and record.get('exit_code', 0) != 0)
+
+
 def main():
+    os.umask(0o077)
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run',action='store_true')
+    parser.add_argument('--bitwarden',action='store_true')
     parser.add_argument('--metrics',action='store_true')
+    parser.add_argument('--scheduled',action='store_true')
+    parser.add_argument('--replicate',action='store_true')
     args=parser.parse_args()
-    if args.run == args.metrics: parser.error('choose --run or --metrics')
+    if sum((args.run, args.metrics, args.bitwarden, args.scheduled, args.replicate)) != 1: parser.error('choose one backup mode')
+    if args.replicate: replicate(); return
     if args.metrics: push_metrics(); return
     STATE_DIR.mkdir(mode=0o700,parents=True,exist_ok=True)
     os.chmod(STATE_DIR,0o700)
-    lock=(STATE_DIR/'backup.lock').open('a')
+    if args.scheduled:
+        failed = False
+        for weekly in (True, False):
+            if due(dt.datetime.now(), weekly):
+                try:
+                    execute(not weekly)
+                except Exception as error:
+                    print('BACKUP_FAILED', 'weekly' if weekly else 'bitwarden', type(error).__name__)
+                    failed = True
+        if failed:
+            raise SystemExit(1)
+    else:
+        execute(args.bitwarden)
+
+
+def execute(daily):
+    stem = 'bitwarden' if daily else 'backup'
+    lock=(STATE_DIR/(stem+'.lock')).open('a')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise SystemExit('backup already running')
-    state_path=STATE_DIR/'status.json'
+    state_path=STATE_DIR/('bitwarden.json' if daily else 'status.json')
     state=json.loads(state_path.read_text()) if state_path.exists() else {}
     started=int(time.time())
     try:
-        path=run()
+        path=bitwarden() if daily else run()
     except Exception:
         state.update(last_run=started,exit_code=1)
         raise
