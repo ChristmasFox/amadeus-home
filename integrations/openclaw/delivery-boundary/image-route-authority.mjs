@@ -101,6 +101,9 @@ export function buildAmadeusReferenceImagePayload(req) {
   return references.length === 1 ? { image: references[0] } : { images: references };
 }
 
+// The provider adds Base64 expansion and JSON overhead to this decoded limit.
+const GENERATED_IMAGE_BYTES = 20 * 1024 * 1024;
+
 function replaceOnce(source, find, replacement, label) {
   const count = source.split(find).length - 1;
   if (count !== 1) throw new Error(`pinned image route ${label} anchor count=${count}; refusing to patch`);
@@ -118,7 +121,8 @@ function routeAuthoritySource() {
 
 export function patchImageGenerationToolSource(original) {
   if (original.includes(IMAGE_ROUTE_AUTHORITY_MARKER)) {
-    if (!original.includes('image_route_native_input_resolved') || !original.includes('executeImageGenerationJobWithRetry') || !original.includes('safety_refusal') ||
+    if (!original.includes(`const mediaMaxBytes = ${GENERATED_IMAGE_BYTES};`) ||
+        !original.includes('image_route_native_input_resolved') || !original.includes('executeImageGenerationJobWithRetry') || !original.includes('safety_refusal') ||
         !original.includes('modelOverride: undefined') ||
         !original.includes('image_route_operator_model_selected') ||
         !original.includes('image_route_task_enqueued') ||
@@ -278,7 +282,9 @@ export function patchImageGenerationToolSource(original) {
 \t}));
 \tconst result = await generateImage({`,
     'worker JSON diagnostic end');
-  return output;
+  return replaceOnce(output,
+    'const mediaMaxBytes = resolveGeneratedMediaMaxBytes(params.effectiveCfg, "image");',
+    `const mediaMaxBytes = ${GENERATED_IMAGE_BYTES};`, 'generated image persistence');
 }
 
 export function patchImageGenerationRuntimeSource(original) {
@@ -312,7 +318,8 @@ export function patchImageGenerationRuntimeSource(original) {
 export function patchOpenAIImageProviderSource(original) {
   const marker = `${IMAGE_ROUTE_AUTHORITY_MARKER}_OPENAI`;
   if (original.includes(marker)) {
-    if (!original.includes('image_route_invariant_violation') || !original.includes('image_route_transport_model_resolved') ||
+    if (!original.includes(`resolveInlineImageJsonResponseMaxBytes(count, ${GENERATED_IMAGE_BYTES})`) ||
+        !original.includes('image_route_invariant_violation') || !original.includes('image_route_transport_model_resolved') ||
         !original.includes('image_route_transport_failed') || !original.includes('buildAmadeusReferenceImagePayload') ||
         !original.includes('amadeusReferencePayload') || !original.includes('amadeus_qwen_reference_count_unsupported') || !original.includes('requestAmadeusQwenFallback') ||
         !original.includes('AMADEUS_QWEN_IMAGE_TOKEN_FILE') || !original.includes('AMADEUS_QWEN_IMAGE_LOCAL_ONLY') ||
@@ -512,7 +519,9 @@ async function logAmadeusImageTransportFailure(req, model, status) {
 `\t\t\t\treturn {\n\t\t\t\t\timages,\n\t\t\t\t\tmodel,`,
 `\t\t\t\treturn {\n\t\t\t\t\timages,\n\t\t\t\t\tmodel: requestModel,`,
     'local fallback model attribution');
-  return output;
+  return replaceOnce(output,
+    'resolveInlineImageJsonResponseMaxBytes(count, resolveGeneratedMediaMaxBytes(req.cfg, "image"))',
+    `resolveInlineImageJsonResponseMaxBytes(count, ${GENERATED_IMAGE_BYTES})`, 'inline image response');
 }
 
 export async function installImageRouteAuthorityModules(coreRoot) {

@@ -572,3 +572,18 @@ ${snippet}`);
   const local = await capture(referenceReq(), true);
   assert.equal(local.kind, 'local', 'local-only candidate must never call the primary transport');
 });
+
+test('generated images use a 20 MiB decoded limit for response and persistence only', async () => {
+  const tool = await pinnedSource(IMAGE_ROUTE_AUTHORITY_PIN.toolModule);
+  const provider = await pinnedSource(IMAGE_ROUTE_AUTHORITY_PIN.openaiProviderModule);
+  const patchedTool = patchImageGenerationToolSource(tool);
+  const patchedProvider = patchOpenAIImageProviderSource(provider);
+  assert.ok(patchedProvider.includes('resolveInlineImageJsonResponseMaxBytes(count, 20971520)'));
+  assert.ok(patchedTool.includes('const mediaMaxBytes = 20971520;'));
+  for (const anchor of ['resolveGeneratedMediaMaxBytes(effectiveCfg, "image")',
+    'resolveGeneratedMediaMaxBytes(params.effectiveCfg, "audio")',
+    'resolveGeneratedMediaMaxBytes(params.effectiveCfg, "video")']) {
+    assert.ok(tool.includes(anchor));
+    assert.equal(patchedTool.split(anchor).length, tool.split(anchor).length);
+  }
+});
