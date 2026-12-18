@@ -65,9 +65,9 @@ test('a brief cut between regular samples and the return both survive', t => {
   assert.deepEqual(clip.frames.map(f => f.time), ['0.00', '4.50', '5.00']);
 });
 
-test('near-identical frames are suppressed and motion receives spare slots', t => {
+test('subtle changes keep bounded comparison frames and motion receives spare slots', t => {
   const still = synthetic(t, "color=gray:s=160x120:r=8:d=20,noise=alls=2:allf=t");
-  assert.equal(still.frames.length, 1);
+  assert.equal(still.frames.length, 4);
   const moving = synthetic(t, "color=black:s=160x120:r=8:d=20,drawbox=color=white:t=fill:enable='between(t,6,10)',fade=in:st=6:d=4");
   assert.ok(moving.frames.some(f => Number(f.time) % 2 !== 0));
   assert.ok(moving.frames.length <= 10);
@@ -80,4 +80,36 @@ test('equally strong cuts stay distributed across the timeline', t => {
   assert.equal(times[0], 0);
   assert.equal(times.at(-1), 29.5);
   assert.ok(times.every((n, i) => !i || n - times[i - 1] <= 5), String(times));
+});
+
+import { wantsDeepVideo, mainVideo, forMainModel } from './video-main.mjs';
+
+test('deep mode requires an explicit request on WhatsApp', () => {
+  const { video } = JSON.parse(readFileSync(new URL('openclaw.json.example', import.meta.url))).tools.media;
+  const ctx = { Provider: 'whatsapp' };
+  for (const prompt of ['深度理解', '仔细看看', '逐帧分析']) assert.ok(wantsDeepVideo(ctx, video, prompt));
+  assert.equal(wantsDeepVideo(ctx, video, '下雪了吗'), false);
+  assert.equal(wantsDeepVideo({ Provider: 'telegram' }, video, '深度分析'), false);
+  assert.equal(wantsDeepVideo(ctx, { ...video, enabled: false }, '深度分析'), false);
+});
+
+test('main model receives ordered JPEGs, text-only model retains unrelated images only', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'video-main-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const path = join(dir, 'small changes.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
+    'color=gray:s=1280x720:r=8:d=4,drawbox=x=300:y=200:w=4:h=6:color=white:t=fill:enable=gte(t\\,2)',
+    '-c:v', 'libx264', path]);
+  const clip = sample(path);
+  assert.ok(clip.frames.length >= 2);
+  const result = await mainVideo({ getPath: async () => ({ path }) }, 2);
+  assert.match(result.text, /0.00、0.50/);
+  assert.equal(result.images.length, 8);
+  const jpeg = Buffer.from(result.images[0].data, 'base64');
+  assert.equal(execFileSync('ffprobe', ['-v','error','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'], {input:jpeg}).toString().trim(), '1024,576');
+  const cfg = { models: { providers: { p: { models: [{ id: 'visual', input: ['text','image'] }, { id:'text', input:['text'] }] } } } };
+  const images = [{ type:'image' }, ...result.images];
+  assert.equal(forMainModel(images, cfg, 'p', 'visual'), images);
+  for (const id of ['text', 'unknown']) assert.deepEqual(forMainModel(images, cfg, 'p', id), [images[0]]);
+  assert.match((await mainVideo({ getPath: async () => { throw Error(); } }, 0)).text, /读取失败/);
 });

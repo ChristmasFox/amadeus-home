@@ -154,6 +154,10 @@ RUN --network=none /opt/amadeus/hyperframes/bin/node /opt/amadeus/hyperframes/lo
 USER root
 
 COPY integrations/openclaw/video.mjs /opt/amadeus/video.mjs
+COPY integrations/openclaw/video-main.mjs integrations/openclaw/patch-video.mjs /opt/amadeus/
+RUN node /opt/amadeus/patch-video.mjs /app/dist \
+    && node --check /app/dist/apply-z-ys1ST6.mjs \
+    && node --check /app/dist/get-reply-DlAuUdnm.mjs
 COPY integrations/openclaw/delivery-boundary /opt/amadeus/delivery-boundary
 RUN node /opt/amadeus/delivery-boundary/restart-core.mjs && node --check /app/dist/lifecycle-Cs7SsTjA.mjs
 RUN node /opt/amadeus/delivery-boundary/core-completion.mjs --host-root /app --apply \
