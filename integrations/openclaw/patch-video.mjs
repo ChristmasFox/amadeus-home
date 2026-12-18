@@ -14,7 +14,7 @@ function patch(file, edits) {
 patch('apply-z-ys1ST6.mjs', [
   ['const results = await pMap(params.processingMode', `const { wantsDeepVideo, mainVideo } = await import("/opt/amadeus/video-main.mjs");
     const video = attachments.find(item => resolveAttachmentKind(item) === "video");
-    const deep = video && params.processingMode !== "audio-only" && wantsDeepVideo(ctx, cfg.tools?.media?.video, originalUserText);
+    const deep = video && params.processingMode !== "audio-only" && await wantsDeepVideo(ctx, cfg, originalUserText, params.videoIntentModel ?? params.activeModel);
     const results = await pMap(params.processingMode`],
   [' : CAPABILITY_ORDER, async (capability)', ' : deep ? CAPABILITY_ORDER.filter(c => c !== "video") : CAPABILITY_ORDER, async (capability)'],
   ['const mediaMarkers = renderMediaAttachmentMarkers({', `if (deep) {
@@ -25,6 +25,12 @@ patch('apply-z-ys1ST6.mjs', [
     const mediaMarkers = renderMediaAttachmentMarkers({`],
 ]);
 patch('get-reply-DlAuUdnm.mjs', [
+  ['selfServeLocalPaths: false,\n\t\t\t...utilityModelSelectionLocked', `videoIntentModel: {
+        provider: preprocessingState?.sessionEntry?.providerOverride || provider,
+        model: preprocessingState?.sessionEntry?.modelOverride || model
+      },
+      selfServeLocalPaths: false,
+      ...utilityModelSelectionLocked`],
   ['const currentTurnImages = await traceRunPhase(', `const videoAwareImages = forMainModel(opts?.extractedFileImages, cfg, provider, model);
     if (videoAwareImages !== opts?.extractedFileImages) extraSystemPromptParts.push("当前主模型不支持直接查看视频画面。请用自己的角色口吻自然说明这项能力限制，不要假装看过、猜测画面或转交其他模型。");
     const currentTurnImages = await traceRunPhase(`],

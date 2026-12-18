@@ -84,13 +84,27 @@ test('equally strong cuts stay distributed across the timeline', t => {
 
 import { wantsDeepVideo, mainVideo, forMainModel } from './video-main.mjs';
 
-test('deep mode requires an explicit request on WhatsApp', () => {
-  const { video } = JSON.parse(readFileSync(new URL('openclaw.json.example', import.meta.url))).tools.media;
+test('intent follows the selected model, including negation and indirect requests', async t => {
+  const cfg = JSON.parse(readFileSync(new URL('openclaw.json.example', import.meta.url)));
   const ctx = { Provider: 'whatsapp' };
-  for (const prompt of ['深度理解', '仔细看看', '逐帧分析']) assert.ok(wantsDeepVideo(ctx, video, prompt));
-  assert.equal(wantsDeepVideo(ctx, video, '下雪了吗'), false);
-  assert.equal(wantsDeepVideo({ Provider: 'telegram' }, video, '深度分析'), false);
-  assert.equal(wantsDeepVideo(ctx, { ...video, enabled: false }, '深度分析'), false);
+  const active = { provider: 'nine_router', model: 'test-model' };
+  cfg.models.providers.nine_router.apiKey = { id: 'VIDEO_TEST_ONLY' };
+  process.env.VIDEO_TEST_ONLY = 'fixture';
+  t.after(() => delete process.env.VIDEO_TEST_ONLY);
+  const classify = (text, content) => wantsDeepVideo(ctx, cfg, text, active, async (_, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, active.model);
+    assert.equal(JSON.parse(body.messages[1].content).message, text);
+    return Response.json({ choices: [{ message: { content } }] });
+  });
+  assert.ok(await classify('深度理解一下这个视频', 'DEEP'));
+  assert.ok(await classify('落在地上的白点后来怎么样了？', 'DEEP'));
+  assert.equal(await classify('不用仔细看', 'STANDARD'), false);
+  assert.equal(await classify('深度理解一下这个视频', 'STANDARD'), false);
+  assert.equal(await wantsDeepVideo(ctx, cfg, '<media:video>', active), false);
+  assert.equal(await wantsDeepVideo({ Provider: 'telegram' }, cfg, '深度分析', active), false);
+  cfg.tools.media.video.enabled = false;
+  assert.equal(await wantsDeepVideo(ctx, cfg, '深度分析', active), false);
 });
 
 test('main model receives ordered JPEGs, text-only model retains unrelated images only', async t => {
