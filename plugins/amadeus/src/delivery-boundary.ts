@@ -1,4 +1,4 @@
-import { matchesAi, readExternalAis, groupAis, resolveAiMentions } from './external-ais.js';
+import { matchesAi, readExternalAis, groupAis, resetExternalInvitations, resolveAiMentions } from './external-ais.js';
 import type { AnimationStatus } from './animation-status.js';
 import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -518,7 +518,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             ? [{ scopeId, account: externalId, addressAs }] : []);
       });
     },
-    matchesAi, groupAis, resolveAiMentions,
+    matchesAi, groupAis, resetExternalInvitations, resolveAiMentions,
     externalAis: () => readExternalAis(configFor(api).externalAisFile),
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
       try {

@@ -71,6 +71,7 @@ function createWhatsAppReplyPlan(params) {
       const key = JSON.stringify([chatJid, event]);
       if (!event || !seen.has(key)) {
         companionChainByGroup.set(chatJid, 0);
+        boundary.resetExternalInvitations?.(chatJid);
         if (event) seen.add(key);
         if (seen.size > 512) seen.delete(seen.values().next().value);
       }
@@ -102,7 +103,8 @@ function createWhatsAppReplyPlan(params) {
     }
     // Apply after roster substitution so a saved alias or raw number cannot bypass the guard.
     if (peers.length) {
-      const resolved = boundary.resolveAiMentions(out, members, known && !wokeExternal && depth < MAX_COMPANION_BOT_CHAIN);
+      const resolved = boundary.resolveAiMentions(out, members,
+        known && !wokeExternal && depth < MAX_COMPANION_BOT_CHAIN, chatJid, params.route.accountId);
       out = resolved.message;
       if (resolved.woke) { wokeExternal = true; depth++; }
     }

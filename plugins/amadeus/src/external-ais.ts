@@ -53,7 +53,25 @@ export async function groupAis(peers: ExternalAi[], account: string, group: stri
   }));
 }
 
-export function resolveAiMentions(text: string, peers: GroupAi[], allow: boolean) {
+// Replies and scheduled chatter share the same per-group invitation counts.
+const invitations = new Map<string, Map<string, number>>();
+const MAX_PAIR_INVITATIONS = 2;
+
+export function resetExternalInvitations(groupId: string) {
+  invitations.delete(groupId);
+}
+
+function takeInvitation(groupId: string, accountId: string, peerId: string) {
+  const counts = invitations.get(groupId) ?? new Map<string, number>();
+  const key = JSON.stringify([accountId, peerId]);
+  const count = counts.get(key) ?? 0;
+  if (count >= MAX_PAIR_INVITATIONS) return false;
+  counts.set(key, count + 1);
+  invitations.set(groupId, counts);
+  return true;
+}
+
+export function resolveAiMentions(text: string, peers: GroupAi[], allow: boolean, groupId?: string, accountId?: string) {
   let woke = false;
   const tags = peers.flatMap(peer => [peer.name, ...peer.aliases, peer.e164, peer.e164.slice(1), peer.lid.slice(0, -4)]
     .map(name => ({ peer, name }))).sort((a, b) => b.name.length - a.name.length);
@@ -66,6 +84,7 @@ export function resolveAiMentions(text: string, peers: GroupAi[], allow: boolean
     const peer = tags.find(t => normalize(t.name) === normalize(marker.slice(1)))?.peer;
     if (!peer) return marker;
     if (!allow || woke || !peer.mention) return peer.name;
+    if (groupId && accountId && !takeInvitation(groupId, accountId, peer.id)) return peer.name;
     woke = true;
     return peer.mention;
   });

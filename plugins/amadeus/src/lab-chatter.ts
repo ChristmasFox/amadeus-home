@@ -266,6 +266,7 @@ function parseChatterPhotoJson(raw: string): { text?: string; imagePrompt?: stri
 }
 
 export function resolveChatterMentions(input: {
+  groupId?: string;
   text: string;
   speakerAccountId: string;
   personas?: readonly LabPersona[];
@@ -291,7 +292,7 @@ export function resolveChatterMentions(input: {
     }
   }
   const message = resolveGroupMemberMentions(out, input.members);
-  const external = resolveAiMentions(message, input.peers ?? [], true);
+  const external = resolveAiMentions(message, input.peers ?? [], true, input.groupId, input.speakerAccountId);
   return { message: external.message, wokeCompanion: wokeCompanion || external.woke };
 }
 
@@ -522,7 +523,7 @@ export class LabChatterController {
     const companionE164s = await this.deps.companionE164s();
     const members = this.deps.groupMembers(groupId);
     const { message, wokeCompanion } = resolveChatterMentions({
-      text,
+      groupId, text,
       speakerAccountId: speaker.accountId,
       personas: enabled,
       companionE164s,

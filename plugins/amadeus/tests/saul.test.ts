@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import { registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
-import { groupAis, matchesAi, readExternalAis, resolveAiMentions } from '../src/external-ais.js';
+import { groupAis, matchesAi, readExternalAis, resetExternalInvitations, resolveAiMentions } from '../src/external-ais.js';
 import { resolveChatterMentions } from '../src/lab-chatter.js';
 
 const group = '123456789@g.us';
@@ -96,7 +96,7 @@ test('WhatsApp follow-ups share the chain limit across accounts and guard repeat
   let available = true;
   const scope = {
     globalThis: { __amadeusCompanionChainV1: chain, __amadeusDeliveryBoundaryV2_20260930: {
-      version: 2, externalAis: () => [saul], matchesAi, resolveAiMentions, groupAis: async () => [available ? present : saul],
+      version: 2, externalAis: () => [saul], matchesAi, resetExternalInvitations, resolveAiMentions, groupAis: async () => [available ? present : saul],
       resolveGroupMemberMentions: (_group: string, value: string) => value.replace('@律师', '@' + saul.e164),
       createWhatsAppPlan(input: { sendText: typeof send; inboundVoice: boolean }) { inboundVoice = input.inboundVoice; send = input.sendText; return { delivery: { observeMessageSent: true } }; },
     } },
@@ -125,6 +125,14 @@ test('WhatsApp follow-ups share the chain limit across accounts and guard repeat
     assert.equal(text, '接到了，@5550100004');
     assert.equal(quoted, false);
   }
+  start(saul.lid);
+  await send('@律师 @' + saul.e164 + ' @Saul');
+  assert.equal(text, '古德曼 古德曼 古德曼');
+  assert.equal(chain.get(group), 2, 'blocked mentions leave the third shared slot available');
+  start(saul.lid, [], false, 'mayuri');
+  await send('@Saul');
+  assert.equal(text, '@5550100004');
+  assert.equal(chain.get(group), 3);
   start('human@lid');
   available = false;
   await send('@律师');
@@ -176,4 +184,17 @@ test('WhatsApp follow-ups share the chain limit across accounts and guard repeat
   assert.equal(text, '收尾，古德曼');
   start('human@lid');
   assert.equal(chain.get(group), 0, 'even a silent human turn resets the group');
+  await send('@Saul');
+  assert.equal(text, '@5550100004');
+  const chatter = { groupId: group, text: '@律师', speakerAccountId: 'secondary', companionE164s: {}, members: [], peers: [present] };
+  assert.equal(resolveChatterMentions(chatter).wokeCompanion, true);
+  start(saul.lid);
+  await send('@Saul');
+  assert.equal(text, '古德曼', 'scheduled chatter and replies share the same two invitations');
+  assert.equal(resolveChatterMentions(chatter).wokeCompanion, false);
+  assert.equal(resolveChatterMentions({ ...chatter, groupId: 'other@g.us' }).wokeCompanion, true);
+  const other = { ...present, id: 'other', name: '小明', aliases: ['Ming'] };
+  assert.equal(resolveAiMentions('@Ming', [other], true, group, 'secondary').woke, true);
+  resetExternalInvitations(group);
+  resetExternalInvitations('other@g.us');
 });
