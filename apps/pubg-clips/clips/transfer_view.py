@@ -43,7 +43,18 @@ def values(item):
     elif item.total:
         progress = size
     stamp = datetime.fromisoformat(item.stored).astimezone().strftime("%m-%d  %H:%M:%S") if item.stored else "—"
-    return item.name, PHASES[item.phase], progress, stamp
+    name = item.name
+    if item.phase == "review":
+        try:
+            name = datetime.fromisoformat(name).astimezone().strftime("未生成录像    %Y-%m-%d  %H:%M:%S")
+        except ValueError:
+            pass
+    return name, PHASES[item.phase], progress, stamp
+
+
+def review_keys(items, selection):
+    selected = set(selection)
+    return [item.key for item in items if item.phase == "review" and item.key in selected]
 
 
 class Panel:
@@ -60,7 +71,7 @@ class Panel:
 
     def run(self):
         import tkinter as tk
-        from tkinter import ttk
+        from tkinter import messagebox, ttk
 
         root = tk.Tk()
         root.withdraw()
@@ -77,13 +88,13 @@ class Panel:
         summary.pack(side="right")
         bottom = tk.Frame(root, bg="#f3f6fb", padx=16, pady=12)
         bottom.pack(side="bottom", fill="x")
-        tk.Label(bottom, text="显示待处理和最近 50 条入库记录   ·   关机前请确认托盘绿灯",
+        tk.Label(bottom, text="按 Ctrl 或 Shift 多选需核对记录",
                  fg="#495c75", bg="#f3f6fb", font=(font, 9)).pack(side="left")
         ttk.Button(bottom, text="立即重试", command=self.wake.set).pack(side="right")
         style = ttk.Style(root)
         style.configure("Treeview", rowheight=36, font=(font, 10), borderwidth=0)
         style.configure("Treeview.Heading", font=(font, 10, "bold"))
-        table = ttk.Treeview(root, columns=("file", "phase", "size", "time"), show="headings")
+        table = ttk.Treeview(root, columns=("file", "phase", "size", "time"), show="headings", selectmode="extended")
         for col, title, width in zip(table["columns"], ("录像文件", "状态", "传输进度", "入库时间"),
                                      (345, 105, 236, 160)):
             table.heading(col, text=title, anchor="w")
@@ -96,6 +107,28 @@ class Panel:
             table.tag_configure(tag, foreground=color)
         root.protocol("WM_DELETE_WINDOW", root.withdraw)
         previous = None
+
+        def update_button(event=None):
+            keys = review_keys(previous or (), table.selection())
+            clear.configure(state="normal" if keys else "disabled",
+                            text=f"删除需核对记录 ({len(keys)})" if keys else "删除需核对记录")
+
+        def remove(event=None):
+            keys = review_keys(self.queue.transfers(), table.selection())
+            if not keys:
+                return
+            if messagebox.askyesno("删除需核对记录",
+                    f"已核对回放目录，确认移除选中的 {len(keys)} 条需核对记录？\n"
+                    "可能存在漏录。不会删除本地或 Avalon 录像，也不会取消上传。",
+                    parent=root, default=messagebox.NO):
+                for key in keys:
+                    self.queue.resolve(key)
+                self.wake.set()
+
+        clear = ttk.Button(bottom, text="删除需核对记录", command=remove, state="disabled")
+        clear.pack(side="right", padx=8)
+        table.bind("<<TreeviewSelect>>", update_button)
+        table.bind("<Delete>", remove)
 
         def tick():
             nonlocal previous
@@ -125,6 +158,7 @@ class Panel:
                         table.item(item.key, values=values(item), tags=(tag,))
                     if existing:
                         table.delete(*existing)
+                    update_button()
             root.after(450 if root.state() == "normal" else 180, tick)
 
         tick()

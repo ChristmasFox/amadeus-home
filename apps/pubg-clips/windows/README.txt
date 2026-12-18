@@ -28,3 +28,4 @@ Amadeus · OBS 回放助手
 
 如果 Windows 已按主机名保存共享凭据，可在 settings.json 中增加 "smb_name": "storage.local"（换成实际主机名）。
 保留 host 原有家庭 IPv4 地址。主机名只能解析到该地址，且必须经家庭物理网卡直连。移除 smb_name 可恢复按 IP 访问。
+在传输列表中用 Ctrl 或 Shift 多选需核对记录，点击「删除需核对记录」或按 Delete 并确认。联网后完成清理，保留录像、上传任务和已入库记录。
