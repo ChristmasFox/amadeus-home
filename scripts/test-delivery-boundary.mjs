@@ -749,6 +749,19 @@ await port.sendReaction('😂');assert.deepEqual(reactions.at(-1).slice(0,3),['c
  const createStatus=vm.runInNewContext(`${transformed.slice(statusNode.start,statusNode.end)}; createWhatsAppStatusReactionController`,statusScope);
  const statusArgs={msg:{event:{id:'gm'}},cfg:{messages:{statusReactions:{enabled:true}}}};
  assert.equal(await createStatus({...statusArgs,cfg:{}}),null,'disabled config keeps the native path');
+ mock.timers.enable({apis:['setTimeout']});
+ try {
+  const ctl=await createStatus(statusArgs);
+  const advance=async ms=>{mock.timers.tick(ms);await new Promise(resolve=>setImmediate(resolve));};
+  ctl.setQueued();await advance(0);
+  ctl.setThinking();await advance(700);
+  await advance(9300);await advance(20000);
+  assert.deepEqual(wire.map(item=>item.emoji),['👀','🧠'],'idle thinking keeps its reaction at 10s and 30s');
+  ctl.setTool('web_search');await advance(700);await advance(31000);
+  assert.deepEqual(wire.map(item=>item.emoji),['👀','🧠','🔎'],'tool progress survives both stall timers');
+  await ctl.clear();
+  assert.equal(wire.at(-1).emoji,'','explicit clearing still works');
+ } finally { mock.timers.reset(); }
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const run=async(order)=>{
   wire.length=0;const ctl=await createStatus(statusArgs);assert.equal(typeof ctl.finishWithContextual,'function');

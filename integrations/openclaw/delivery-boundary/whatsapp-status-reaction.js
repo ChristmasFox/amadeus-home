@@ -18,6 +18,8 @@ async function createWhatsAppStatusReactionController(params) {
 		enabled: true,
 		adapter: {
 			setReaction: async (emoji) => {
+				// Empty stall stages preserve the last reaction. Only clearReaction may remove it.
+				if (emoji === "") return;
 				await sendReactionWhatsApp(chatId, messageId, terminalEmoji ?? emoji, reactionOptions);
 			},
 			clearReaction: async () => {
@@ -26,7 +28,7 @@ async function createWhatsAppStatusReactionController(params) {
 		},
 		initialEmoji,
 		// File-edit/read/exec tools share the coding category; show a thought bubble instead of a notebook.
-		emojis: { coding: "\u{1F4AD}" },
+		emojis: { stallSoft: "", stallHard: "", coding: "\u{1F4AD}" },
 		// Keep OpenClaw default ~700ms debounce so 👀→🧠 do not flash over each other.
 		// Tool emoji still lands via allowToolLifecycleWhenProgressHidden + setTool.
 		onError: (err) => {
