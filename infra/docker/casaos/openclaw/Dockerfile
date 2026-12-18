@@ -165,6 +165,9 @@ RUN node /opt/amadeus/patch-video.mjs /app/dist \
     && node --check /app/dist/apply-z-ys1ST6.mjs \
     && node --check /app/dist/get-reply-DlAuUdnm.mjs
 COPY integrations/openclaw/delivery-boundary /opt/amadeus/delivery-boundary
+RUN node /opt/amadeus/delivery-boundary/compaction-status.mjs \
+    && node --check /app/dist/agent-runner.runtime-BVB4SNqA.mjs \
+    && node --check /app/dist/commands-handlers.runtime-D9Kkm_k0.mjs
 RUN node /opt/amadeus/delivery-boundary/restart-core.mjs && node --check /app/dist/lifecycle-Cs7SsTjA.mjs
 RUN node /opt/amadeus/delivery-boundary/core-completion.mjs --host-root /app --apply \
     && node --check /app/dist/openclaw-tools-Bo9W_tg_.mjs \

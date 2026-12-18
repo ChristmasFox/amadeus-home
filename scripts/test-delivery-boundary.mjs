@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import vm from 'node:vm';
 import { mock } from 'node:test';
-import { patchWhatsAppSource, patchWhatsAppIngressQueueSource, patchWhatsAppConversationBatchingSource, patchWhatsAppNativeBatchingSource } from './patch-openclaw-whatsapp-voice-lifecycle.mjs';
+import { patchCompactionStatus, pins as compactionPins } from '../integrations/openclaw/delivery-boundary/compaction-status.mjs';
+import { patchCoreSource, patchWhatsAppSource, patchWhatsAppIngressQueueSource, patchWhatsAppConversationBatchingSource, patchWhatsAppNativeBatchingSource } from './patch-openclaw-whatsapp-voice-lifecycle.mjs';
 import { patchWhatsAppMonitorSource } from './patch-openclaw-whatsapp-image-burst.mjs';
 import { patchSource as patchHabitatContext } from './patch-openclaw-habitat-context.mjs';
 import { PIN, installSource, upstream, boundaryHookKeys, verifyLiveSource } from '../integrations/openclaw/delivery-boundary/install.mjs';
@@ -759,6 +760,39 @@ await port.sendReaction('😂');assert.deepEqual(reactions.at(-1).slice(0,3),['c
   assert.deepEqual(wire.map(item=>item.emoji),['👀','🧠'],'idle thinking keeps its reaction at 10s and 30s');
   ctl.setTool('web_search');await advance(700);await advance(31000);
   assert.deepEqual(wire.map(item=>item.emoji),['👀','🧠','🔎'],'tool progress survives both stall timers');
+  const config=JSON.parse(await readFile(new URL('../integrations/openclaw/openclaw.json.example',import.meta.url),'utf8'));
+  assert.equal(config.agents.defaults.compaction.model,'nine_router/cx/gpt-6-luna');
+  assert.ok(config.models.providers.nine_router.models.some(m=>m.id==='cx/gpt-6-luna' && m.reasoning===false));
+  const loadCore=file=>readFile(host+'/dist/'+file,'utf8');
+  const runner=patchCompactionStatus('runner',patchCoreSource(await loadCore(compactionPins.runner[0])));
+  const command=patchCompactionStatus('command',await loadCore(compactionPins.command[0]));
+  acornParse(runner); acornParse(command);
+  assert.throws(()=>patchCompactionStatus('runner',runner),/unexpected compaction module/);
+  const opts=scope.globalThis.createPlan({...params,statusReactionController:ctl}).replyOptions;
+  const preflight=vm.runInNewContext(runner.slice(runner.lastIndexOf('function amadeusPreflight('))+';amadeusPreflight',{
+    async runSessionCompactionIfNeeded(input){
+      if(input.skip)return 'skip';
+      input.onCompactionStart();
+      await advance(0);await advance(700);await advance(31000);
+      if(input.fail)throw Error('aborted');
+      return 'summary';
+    }
+  });
+  let phases=0;
+  const input={followupRun:{originatingChannel:'whatsapp'},onCompactionStart(){phases++;}};
+  assert.equal(await preflight(opts,{...input,skip:true}),'skip');
+  await preflight(opts,{...input,isHeartbeat:true});
+  await preflight(opts,{...input,followupRun:{originatingChannel:'other'}});
+  assert.equal(wire.length,3);
+  assert.equal(await preflight(opts,input),'summary');await advance(700);
+  assert.deepEqual(wire.slice(3).map(row=>row.emoji),['🗜️','🧠']);
+  await assert.rejects(preflight(opts,{...input,fail:true}),/aborted/);await advance(700);
+  assert.equal(phases,4);
+  assert.deepEqual(wire.slice(5).map(row=>row.emoji),['🗜️','🧠']);
+  const manual=vm.runInNewContext(command.slice(command.lastIndexOf('async function withWhatsAppCompaction('))+';withWhatsAppCompaction');
+  await manual(opts,async start=>{start();await advance(0);await advance(700);});await advance(700);
+  assert.deepEqual(wire.slice(7).map(row=>row.emoji),['🗜️','🧠']);
+  console.log('WHATSAPP_COMPACTION_REACTIONS=passed');
   await ctl.clear();
   assert.equal(wire.at(-1).emoji,'','explicit clearing still works');
  } finally { mock.timers.reset(); }

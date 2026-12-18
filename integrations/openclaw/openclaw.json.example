@@ -95,7 +95,7 @@
         "memoryFlush": {
           "enabled": true
         },
-        "model": "nine_router/Qwen/qwen-plus",
+        "model": "nine_router/cx/gpt-6-luna",
         "timeoutSeconds": 240,
         "notifyUser": false
       }
@@ -142,8 +142,8 @@
             "compat": { "supportsPromptCacheKey": true, "supportsReasoningEffort": true, "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"] }
           },
           {
-            "id": "Qwen/qwen-plus",
-            "name": "Qwen Plus (compaction)",
+            "id": "cx/gpt-6-luna",
+            "name": "GPT-6 Luna (compaction)",
             "reasoning": false,
             "input": ["text"],
             "contextWindow": 1000000,
