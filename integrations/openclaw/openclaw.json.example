@@ -136,7 +136,7 @@
             "compat": { "supportsPromptCacheKey": true, "supportsReasoningEffort": true, "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"] }
           },
           {
-            "id": "kurisu-private-combo", "name": "kurisu-private-combo", "reasoning": true,
+            "id": "kurisu-private-combo", "name": "kurisu-private-combo", "api": "openai-responses", "reasoning": true,
             "input": ["text", "image"], "contextWindow": 200000, "contextTokens": 100000, "maxTokens": 32768,
             "thinkingLevelMap": { "medium": "low", "high": "low", "xhigh": "low", "max": "low" },
             "compat": { "supportsPromptCacheKey": true, "supportsReasoningEffort": true, "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"] }

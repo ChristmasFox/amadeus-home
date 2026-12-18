@@ -25,6 +25,9 @@ test('all direct and group chats pin low thinking across resets while smoke and 
   const store: ThinkingStore = { read: key => ({ thinkingLevel: levels[key] }), patch: async (key, _agent, level) => { levels[key] = level; } };
   registerThinkingLevel({ logger: { info() {}, warn() {} }, on: (name: string, handler: (event: unknown, context: unknown) => unknown) => { hooks.set(name, handler); } } as unknown as OpenClawPluginApi, store, async () => '8613800000000');
   const route = hooks.get('before_model_resolve')!;
+  const videoRoute = (globalThis as Record<string, unknown>).__amadeusVideoRouteV1 as (key: string) => Promise<unknown>;
+  assert.deepEqual(await videoRoute(DIRECT), { provider: 'nine_router', model: 'kurisu-private-combo' });
+  assert.equal(await videoRoute(OTHER_DIRECT), undefined);
   assert.deepEqual(await route({}, { sessionKey: DIRECT }), { providerOverride: 'nine_router', modelOverride: 'kurisu-private-combo' });
   assert.equal(await route({}, { sessionKey: GROUP }), undefined);
   assert.equal(await route({}, { sessionKey: OTHER_DIRECT }), undefined);

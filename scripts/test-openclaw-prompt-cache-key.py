@@ -21,6 +21,8 @@ levels = {
 def check_routes(models, enabled):
     for route, mapping in levels.items():
         model, = [item for item in models if item["id"] == route]
+        if route == "kurisu-private-combo":
+            assert model["api"] == "openai-responses"
         assert model["thinkingLevelMap"] == mapping
         compat = model["compat"]
         assert compat.get("supportsPromptCacheKey") is enabled, route

@@ -88,7 +88,7 @@ test('intent follows the selected model, including negation and indirect request
   const cfg = JSON.parse(readFileSync(new URL('openclaw.json.example', import.meta.url)));
   const ctx = { Provider: 'whatsapp' };
   const active = { provider: 'nine_router', model: 'test-model' };
-  cfg.models.providers.nine_router.apiKey = { id: 'VIDEO_TEST_ONLY' };
+  cfg.models.providers.nine_router.apiKey = { source: 'env', id: 'VIDEO_TEST_ONLY' };
   process.env.VIDEO_TEST_ONLY = 'fixture';
   t.after(() => delete process.env.VIDEO_TEST_ONLY);
   const classify = (text, content) => wantsDeepVideo(ctx, cfg, text, active, async (_, options) => {
@@ -98,6 +98,8 @@ test('intent follows the selected model, including negation and indirect request
     return Response.json({ choices: [{ message: { content } }] });
   });
   assert.ok(await classify('深度理解一下这个视频', 'DEEP'));
+  cfg.models.providers.nine_router.apiKey = 'resolved-fixture';
+  assert.ok(await classify('深度理解一下这个视频 猜猜写了什么字', 'DEEP'));
   assert.ok(await classify('落在地上的白点后来怎么样了？', 'DEEP'));
   assert.equal(await classify('不用仔细看', 'STANDARD'), false);
   assert.equal(await classify('深度理解一下这个视频', 'STANDARD'), false);
@@ -128,7 +130,7 @@ test('native reads honor requested audio and frames past 120s, or fall back with
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=4:d=130',
     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=130', '-c:v', 'libx264', '-c:a', 'aac', path]);
   const cfg = JSON.parse(readFileSync(new URL('openclaw.json.example', import.meta.url)));
-  cfg.models.providers.nine_router.apiKey = { id: 'VIDEO_TEST_ONLY' };
+  cfg.models.providers.nine_router.apiKey = { source: 'env', id: 'VIDEO_TEST_ONLY' };
   const active = { provider: 'nine_router', model: 'fixture' };
   const cache = { getPath: async () => ({ path }) };
   const run = request => mainVideo(cache, 0, cfg, active, '深度理解一下这个视频', request);
@@ -137,6 +139,8 @@ test('native reads honor requested audio and frames past 120s, or fall back with
   assert.equal((await run(async () => catalog(false))).ok, false);
   assert.equal((await run(async url => url.endsWith('/models') ? catalog(true) : message())).ok, false);
   assert.equal((await run(async () => { throw Error('offline'); })).ok, false);
+  active.model = 'kurisu-private-combo';
+  cfg.models.providers.nine_router.apiKey = 'resolved-fixture';
   const requests = [];
   const result = await run(async (url, opts) => {
     if (url.endsWith('/models')) return catalog(true);

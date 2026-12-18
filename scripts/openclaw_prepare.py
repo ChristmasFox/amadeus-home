@@ -424,7 +424,7 @@ def ensure_arthur_combo_thinking_levels(config: dict, existing: dict | None = No
         routes[private_id] = {"id": private_id}
         models.append(routes[private_id])
     routes[private_id].update({
-        "name": private_id, "reasoning": True, "input": ["text", "image"],
+        "name": private_id, "api": "openai-responses", "reasoning": True, "input": ["text", "image"],
         "contextWindow": 200000, "contextTokens": 100000, "maxTokens": 32768,
         "thinkingLevelMap": {"medium": "low", "high": "low", "xhigh": "low", "max": "low"},
     })

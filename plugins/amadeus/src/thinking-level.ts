@@ -63,11 +63,17 @@ export function registerThinkingLevel(api: OpenClawPluginApi, store: ThinkingSto
       api.logger.warn('amadeus chat thinking not set');
     }
   };
-  api.on('before_model_resolve', async (_event, context) => {
-    if (isOwnerDirectSession(context.sessionKey, await resolveOwner()) || isTestWhatsAppGroup(context.sessionKey)) {
-      return { providerOverride: 'nine_router', modelOverride: OWNER_DM_MODEL };
+  // Video preprocessing precedes before_model_resolve. Share its routing decision.
+  const resolveRoute = async (sessionKey: unknown) => {
+    if (isOwnerDirectSession(sessionKey, await resolveOwner()) || isTestWhatsAppGroup(sessionKey)) {
+      return { provider: 'nine_router', model: OWNER_DM_MODEL };
     }
     return undefined;
+  };
+  (globalThis as Record<string, unknown>).__amadeusVideoRouteV1 = resolveRoute;
+  api.on('before_model_resolve', async (_event, context) => {
+    const route = await resolveRoute(context.sessionKey);
+    return route && { providerOverride: route.provider, modelOverride: route.model };
   });
   api.on('session_start', (_event, context) => ensure(context.sessionKey, context.agentId));
   api.on('agent_turn_prepare', (_event, context) => ensure(context.sessionKey, context.agentId));

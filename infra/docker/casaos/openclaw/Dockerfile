@@ -12,7 +12,7 @@ USER root
 # 48 kHz Ogg/Opus voice notes. Without ffmpeg, a healthy TTS response cannot be
 # delivered as WhatsApp PTT. Keep this in the immutable OpenClaw image.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg busybox-static \
     && rm -rf /var/lib/apt/lists/* \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libopus
 
@@ -50,7 +50,7 @@ RUN set -eux; \
     chmod 755 /usr/local/bin/node /usr/local/bin/node.glibc; \
     rm -f /tmp/libc6.deb
 
-COPY infra/docker/casaos/openclaw/ffmpeg-clean-env.cjs /opt/amadeus/ffmpeg-clean-env.cjs
+COPY infra/docker/casaos/openclaw/ffmpeg-clean-env.sh /opt/amadeus/ffmpeg-clean-env.sh
 # Bake the canonical product identity into the immutable runtime for direct post-switch verification.
 COPY VERSION /opt/amadeus/VERSION
 RUN chmod 0644 /opt/amadeus/VERSION
@@ -58,9 +58,10 @@ RUN set -eux; \
     mkdir -p /usr/libexec/amadeus; \
     mv /usr/bin/ffmpeg /usr/libexec/amadeus/ffmpeg.real; \
     mv /usr/bin/ffprobe /usr/libexec/amadeus/ffprobe.real; \
-    cp /opt/amadeus/ffmpeg-clean-env.cjs /usr/bin/ffmpeg; \
-    cp /opt/amadeus/ffmpeg-clean-env.cjs /usr/bin/ffprobe; \
+    cp /opt/amadeus/ffmpeg-clean-env.sh /usr/bin/ffmpeg; \
+    cp /opt/amadeus/ffmpeg-clean-env.sh /usr/bin/ffprobe; \
     chmod 755 /usr/bin/ffmpeg /usr/bin/ffprobe; \
+    /usr/bin/ffmpeg -version >/dev/null; /usr/bin/ffprobe -version >/dev/null; \
     node -e 'const {spawnSync}=require("node:child_process"); const p=spawnSync("/usr/bin/ffmpeg",["-hide_banner","-version"],{encoding:"utf8"}); if(p.status!==0) process.exit(1);'
 
 # The official Longbridge SDK ships a platform-native quote transport. Keep it

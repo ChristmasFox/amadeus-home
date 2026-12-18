@@ -14,7 +14,7 @@ function patch(file, edits) {
 patch('apply-z-ys1ST6.mjs', [
   ['const results = await pMap(params.processingMode', `const { wantsDeepVideo, mainVideo } = await import("/opt/amadeus/video-main.mjs");
     const video = attachments.find(item => resolveAttachmentKind(item) === "video");
-    const active = params.videoIntentModel ?? params.activeModel;
+    const active = (video && await globalThis.__amadeusVideoRouteV1?.(ctx.SessionKey)) ?? params.videoIntentModel ?? params.activeModel;
     const deep = video && params.processingMode !== "audio-only" && await wantsDeepVideo(ctx, cfg, originalUserText, active);
     const nativeVideo = deep ? await mainVideo(cache, video.index, cfg, active, originalUserText) : undefined;
     const results = await pMap(params.processingMode`],
