@@ -36,6 +36,7 @@ LABELS = {
 
 
 def validate(config: dict) -> None:
+    smb_server(config)
     host = ipaddress.IPv4Address(config["host"])
     first, second, *_ = host.packed
     if not (first == 10 or first == 172 and 16 <= second < 32 or first == 192 and second == 168):
@@ -53,6 +54,25 @@ def share(host: str, name: str) -> PureWindowsPath:
     return PureWindowsPath(f"\\\\{host}\\{name}")
 
 
+def smb_server(config: dict) -> str:
+    if "smb_name" not in config:
+        return config["host"]
+    name = config["smb_name"]
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.local", name):
+        raise ValueError("共享主机名必须是单个 .local 主机名")
+    return name
+
+
+def check_target(config: dict) -> None:
+    host = config["host"]
+    server = smb_server(config)
+    check_route(host)
+    if server != host:
+        addresses = socket.getaddrinfo(server, 445, type=socket.SOCK_STREAM)
+        if {entry[4][0] for entry in addresses} != {host}:
+            raise OSError("共享主机名与家庭网卡地址不一致")
+
+
 def check_route(host: str) -> None:
     script = f"""
     $ErrorActionPreference = 'Stop'
@@ -60,7 +80,11 @@ def check_route(host: str) -> None:
     $cards = (Get-NetAdapter -Physical | Where-Object Status -eq 'Up').ifIndex
     if ($route.NextHop -ne [IPAddress]::Any.ToString() -or $route.InterfaceIndex -notin $cards) {{ exit 1 }}
     """
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+    hidden = subprocess.STARTUPINFO()
+    hidden.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    hidden.wShowWindow = subprocess.SW_HIDE
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+                   startupinfo=hidden,
                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=10, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -104,9 +128,9 @@ def diagnose(config: dict, password: str) -> bool:
         ready = False
     host = config["host"]
     try:
-        check_route(host)
+        check_target(config)
     except (OSError, subprocess.SubprocessError):
-        print("未确认家庭网卡直连，停止检查共享。请核对内网地址、路由和 Tailscale。")
+        print("未确认主机名或家庭网卡直连，停止检查共享。请核对内网地址、路由和 Tailscale。")
         return False
     print("系统选择了直连的家庭网卡。")
     try:
@@ -117,7 +141,7 @@ def diagnose(config: dict, password: str) -> bool:
         return False
     for role, label in (("drop", "投递"), ("replies", "回执")):
         try:
-            with os.scandir(share(host, config[role])) as entries:
+            with os.scandir(share(smb_server(config), config[role])) as entries:
                 next(entries, None)
             print(label + "目录可列出。")
         except OSError:
@@ -146,9 +170,9 @@ def tray(state: Path, config: dict, password: str) -> None:
     if ctypes.windll.kernel32.GetDriveTypeW(folder.anchor) != 3:
         raise ValueError("需要本机固定磁盘")
     queue = Queue(state, folder, "gaming", config["tracks"])
-    host = config["host"]
+    host = smb_server(config)
     sender = Sender(queue, Path(share(host, config["drop"])), Path(share(host, config["replies"])),
-                    check_route=lambda: check_route(host))
+                    check_route=lambda: check_target(config))
     finished = threading.Event()
     wake = threading.Event()
     panel = Panel(queue, wake, finished)

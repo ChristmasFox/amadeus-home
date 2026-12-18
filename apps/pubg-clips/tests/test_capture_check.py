@@ -75,3 +75,22 @@ class Diagnostics(unittest.TestCase):
             ok, report = self.check()
             self.assertFalse(ok)
             self.assertIn("未启动", report)
+
+
+class ShareTarget(unittest.TestCase):
+    @patch("clips.capture.check_route")
+    @patch("clips.capture.socket.getaddrinfo")
+    def test_name_must_resolve_only_to_lan_target(self, lookup, route):
+        cfg = {"host": "target"}
+        capture.check_target(cfg)
+        lookup.assert_not_called()
+        cfg["smb_name"] = "storage.local"
+        lookup.return_value = [(None, None, None, None, ("target", 445))]
+        capture.check_target(cfg)
+        route.assert_called_with("target")
+        lookup.return_value.append((None, None, None, None, ("other", 445)))
+        with self.assertRaises(OSError):
+            capture.check_target(cfg)
+        for name in ("../bad.local", "public.example", "bad.local/share", None):
+            with self.assertRaises(ValueError):
+                capture.smb_server({"smb_name": name})
