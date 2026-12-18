@@ -14,7 +14,7 @@ RUN npm install --global 9router@0.6.2 --prefer-online \
     && test "$(node -p 'require("/usr/local/lib/node_modules/9router/package.json").version')" = "0.6.2" \
     && npm cache clean --force
 
-# Qwen-Audio-3.0-ASR-Flash exposes DashScope multimodal-generation rather than
+# Qwen-Audio-3.1-ASR-Flash exposes DashScope multimodal-generation rather than
 # standard multipart STT. Keep only a bounded protocol adapter next to 9Router;
 # the model alias, provider selection and credentials remain 9Router-owned.
 RUN apk add --no-cache ffmpeg

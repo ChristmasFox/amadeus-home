@@ -48,11 +48,20 @@ class ProvisionTest(unittest.TestCase):
 
     def test_dashboard_routes_are_preserved(self):
         api = FakeDashboard()
-        for alias, default in [("amadeus-tts", routes.TTS_MODEL), ("amadeus-asr", "selfhosted-stt/qwen-audio-3.0-asr-flash")]:
+        for alias, default in [("amadeus-tts", routes.TTS_MODEL), ("amadeus-asr", "selfhosted-stt/qwen-audio-3.1-asr-flash")]:
             for selected in routes.DASHBOARD_ROUTES[alias]:
                 api.aliases[alias] = selected
                 self.assertEqual(routes.ensure_alias(api, alias, default), "existing")
         self.assertFalse(api.writes)
+
+    def test_upgrade_previous_qwen_asr_once(self):
+        api = FakeDashboard()
+        api.aliases["amadeus-asr"] = "selfhosted-stt/qwen-audio-3.0-asr-flash"
+        target = "selfhosted-stt/qwen-audio-3.1-asr-flash"
+        self.assertEqual(routes.ensure_alias(api, "amadeus-asr", target), "upgraded")
+        self.assertEqual(api.aliases["amadeus-asr"], target)
+        self.assertEqual(routes.ensure_alias(api, "amadeus-asr", target), "existing")
+        self.assertEqual(len(api.writes), 1)
 
     def test_drift_fails_closed(self):
         api = FakeDashboard()

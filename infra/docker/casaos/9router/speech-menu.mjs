@@ -8,7 +8,7 @@ export function SpeechMenu({ kind, hooks, jsx }) {
     ['selfhosted-tts/amadeus-paid/kurisu-v1', 'Fish S3 Pro（付费）→ 本地 S2 Pro'],
     ['selfhosted-tts/amadeus-local/kurisu-v1', '仅本地 Fish S2 Pro'],
   ] : [
-    ['selfhosted-stt/qwen-audio-3.0-asr-flash', 'Qwen Audio 3.0 ASR Flash（默认）'],
+    ['selfhosted-stt/qwen-audio-3.1-asr-flash', 'Qwen Audio 3.1 ASR Flash（默认）'],
     ['openai/gpt-4o-transcribe', 'OpenAI API · GPT-4o Transcribe'],
     ['cx/transcribe', 'Codex · Transcribe'],
   ];

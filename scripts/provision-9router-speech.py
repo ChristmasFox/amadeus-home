@@ -27,7 +27,7 @@ TTS_URL = TTS_ADAPTER_URL
 TTS_MODEL = "selfhosted-tts/amadeus-tts/kurisu-v1"
 DASHBOARD_ROUTES = {
     "amadeus-tts": {TTS_MODEL, "selfhosted-tts/qwen3-tts-1.7b/kurisu-v1", "selfhosted-tts/amadeus-paid/kurisu-v1", "selfhosted-tts/amadeus-local/kurisu-v1"},
-    "amadeus-asr": {"selfhosted-stt/qwen-audio-3.0-asr-flash", "openai/gpt-4o-transcribe", "cx/transcribe"},
+    "amadeus-asr": {"selfhosted-stt/qwen-audio-3.1-asr-flash", "openai/gpt-4o-transcribe", "cx/transcribe"},
 }
 
 
@@ -53,6 +53,10 @@ def ensure_connection(api: Dashboard, provider: str, name: str, key: str, url: s
 def ensure_alias(api: Dashboard, alias: str, model: str) -> str:
     aliases = api.request("GET", "/api/models/alias").get("aliases", {})
     current = aliases.get(alias)
+    if (alias == "amadeus-asr" and current == "selfhosted-stt/qwen-audio-3.0-asr-flash"
+            and model == "selfhosted-stt/qwen-audio-3.1-asr-flash"):
+        api.request("PUT", "/api/models/alias", {"alias": alias, "model": model})
+        return "upgraded"
     if current == model or (model in DASHBOARD_ROUTES.get(alias, ()) and current in DASHBOARD_ROUTES[alias]):
         return "existing"
     if current is not None:
@@ -185,7 +189,7 @@ def main() -> None:
     parser.add_argument("--dashboard-password-file")
     parser.add_argument("--asr-key-file")
     parser.add_argument("--tts-key-file")
-    parser.add_argument("--asr-model", default="qwen-audio-3.0-asr-flash")
+    parser.add_argument("--asr-model", default="qwen-audio-3.1-asr-flash")
     parser.add_argument("--machine", default="example-node", help="M204 OrbStack guest")
     args = parser.parse_args()
     if not args.apply:

@@ -19,14 +19,14 @@ const run = new Function('l', 'n', 'fetch', `${patched};return w;`)(
 const audio = new Uint8Array(3000).map((_, i) => i % 251);
 const file = new File([audio], 'voice "1".wav', { type: 'audio/wav' });
 const form = new Map([['language', 'zh'], ['prompt', ''], ['response_format', 'json']]);
-const out = await run({ baseUrl: 'http://127.0.0.1:20129/v1/audio/transcriptions' }, file, 'qwen-audio-3.0-asr-flash', 'secret-key', { get: (name) => form.get(name) ?? null });
+const out = await run({ baseUrl: 'http://127.0.0.1:20129/v1/audio/transcriptions' }, file, 'qwen-audio-3.1-asr-flash', 'secret-key', { get: (name) => form.get(name) ?? null });
 assert.equal(out.success, true);
 assert.equal(sent.url, 'http://127.0.0.1:20129/v1/audio/transcriptions');
 assert.equal(sent.options.headers.Authorization, 'Bearer secret-key');
 assert.match(sent.options.headers['Content-Type'], /^multipart\/form-data; boundary=----amadeus[0-9a-f]{32}$/u);
 assert.ok(sent.options.body instanceof Uint8Array, 'bytes, not a FormData object');
 const parsed = await new Request('http://localhost', { method: 'POST', headers: { 'Content-Type': sent.options.headers['Content-Type'] }, body: sent.options.body }).formData();
-assert.equal(parsed.get('model'), 'qwen-audio-3.0-asr-flash');
+assert.equal(parsed.get('model'), 'qwen-audio-3.1-asr-flash');
 assert.equal(parsed.get('language'), 'zh');
 assert.equal(parsed.get('response_format'), 'json');
 assert.equal(parsed.has('prompt'), false, 'empty optional fields are not sent');

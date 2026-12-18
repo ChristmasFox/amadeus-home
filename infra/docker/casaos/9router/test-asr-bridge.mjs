@@ -23,7 +23,7 @@ const server = createAsrServer({
     assert.equal(url.toString(), URL);
     assert.equal(options.headers.Authorization, `Bearer ${CLOUD}`);
     const body = JSON.parse(options.body);
-    assert.equal(body.model, 'qwen-audio-3.0-asr-flash');
+    assert.equal(body.model, 'qwen-audio-3.1-asr-flash');
     assert.match(body.input.messages[0].content[0].input_audio.data, /^data:audio\/wav;base64,/);
     if (timeout) throw new DOMException('fixture timeout', 'TimeoutError');
     if (holdGate) { signalEntered?.(); await holdGate; }
@@ -32,7 +32,7 @@ const server = createAsrServer({
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
-async function post(model = 'qwen-audio-3.0-asr-flash', auth = KEY, bytes = original, mime = 'audio/ogg') {
+async function post(model = 'qwen-audio-3.1-asr-flash', auth = KEY, bytes = original, mime = 'audio/ogg') {
   const form = new FormData();
   form.append('model', model);
   form.append('file', new Blob([bytes], { type: mime }), 'voice.ogg');
@@ -45,7 +45,7 @@ try {
   assert.equal((await post('wrong'))[1].error.type, 'unknown_model');
   assert.equal((await post(undefined, KEY, Buffer.alloc(4)))[1].error.type, 'unsupported_audio');
   assert.equal((await post(undefined, KEY, original, 'application/octet-stream'))[1].error.type, 'unsupported_audio');
-  let result = await post();
+  let result = await post('qwen-audio-3.0-asr-flash');
   assert.deepEqual(result, [200, { text: '你好，世界。' }]);
   assert.equal((await post())[0], 200);
   assert.equal(calls, 1, 'success retry should reuse bounded transcription cache');
@@ -89,7 +89,7 @@ try {
   });
   await new Promise((resolve) => qwen.listen(0, '127.0.0.1', resolve));
   try {
-    const form = new FormData();form.append('model','qwen-audio-3.0-asr-flash');form.append('file',new Blob([original],{type:'audio/wav'}),'fixture.wav');
+    const form = new FormData();form.append('model','qwen-audio-3.1-asr-flash');form.append('file',new Blob([original],{type:'audio/wav'}),'fixture.wav');
     const reply = await fetch(`http://127.0.0.1:${qwen.address().port}/v1/audio/transcriptions`,{method:'POST',headers:{Authorization:'Bearer '+KEY},body:form});
     assert.deepEqual([reply.status,await reply.json()],[200,{text:'你好，世界。'}]);
   } finally {qwen.close();}

@@ -15,7 +15,7 @@ const MAX_RESPONSE = 1024 * 1024;
 const TIMEOUT_MS = 80_000;
 const CACHE_TTL_MS = 5 * 60_000;
 const CACHE_MAX = 128;
-const MODEL = process.env.AMADEUS_ASR_MODEL || 'qwen-audio-3.0-asr-flash';
+const MODEL = process.env.AMADEUS_ASR_MODEL || 'qwen-audio-3.1-asr-flash';
 
 function failure(status, type) {
   return { status, body: { error: { type, message: type } } };
@@ -125,7 +125,10 @@ export function createAsrServer({ bridgeKey, upstreamKey, upstreamUrl, model = M
     try {
       const body = await readBounded(req, MAX_BODY);
       const form = await new Request('http://localhost', { method: 'POST', headers: { 'Content-Type': type }, body }).formData();
-      if (form.get('model') !== model) return send(400, failure(400, 'unknown_model').body);
+      // A running router can still have the previous alias cached during rollout.
+      const requested = form.get('model');
+      const migrating = requested === 'qwen-audio-3.0-asr-flash' && model === 'qwen-audio-3.1-asr-flash';
+      if (requested !== model && !migrating) return send(400, failure(400, 'unknown_model').body);
       file = form.get('file');
       if (!file || typeof file.arrayBuffer !== 'function' || file.size < 1024 || file.size > MAX_BODY) return send(415, failure(415, 'unsupported_audio').body);
       if (!/^audio\/(ogg|opus|mpeg|mp3|mp4|wav|x-wav|webm|aac|flac)(?:;|$)/i.test(file.type || '')) return send(415, failure(415, 'unsupported_audio').body);
