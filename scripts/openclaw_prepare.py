@@ -395,6 +395,24 @@ def nine_router_models(config: dict) -> list | None:
     return models
 
 
+def sync_compaction_route(config: dict, template: dict) -> None:
+    """Migrate the summary route without replacing chat models or maintenance settings."""
+    route = template["agents"]["defaults"]["compaction"]["model"]
+    provider, _, model_id = route.partition("/")
+    matches = [m for m in nine_router_models(template) or [] if m.get("id") == model_id]
+    models = nine_router_models(config)
+    if provider != "nine_router" or not model_id or len(matches) != 1 or models is None:
+        raise SystemExit("invalid nine_router compaction route")
+    existing = [m for m in models if m.get("id") == model_id]
+    if len(existing) > 1:
+        raise SystemExit("duplicate compaction model")
+    if existing:
+        existing[0].update(deepcopy(matches[0]))
+    else:
+        models.append(deepcopy(matches[0]))
+    config["agents"]["defaults"].setdefault("compaction", {})["model"] = route
+
+
 def chat_combo_models(models: list) -> dict:
     routes = {}
     for model in models:

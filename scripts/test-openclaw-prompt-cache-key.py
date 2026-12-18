@@ -76,6 +76,22 @@ assert compat["supportsPromptCacheKey"] is False
 
 check_routes(provider["models"], True)
 assert merge_twice(deepcopy(provider["models"])) == provider["models"]
+legacy = deepcopy(config)
+legacy_models = prepare.nine_router_models(legacy)
+legacy_models[:] = [m for m in legacy_models if m["id"] != "cx/gpt-6-luna"]
+legacy_models.append({"id": "Qwen/qwen-plus"})
+legacy["agents"]["defaults"]["compaction"].update(model="nine_router/Qwen/qwen-plus", timeoutSeconds=123)
+before = deepcopy(legacy)
+prepare.sync_compaction_route(legacy, config)
+assert legacy["agents"]["defaults"]["compaction"]["model"] == "nine_router/cx/gpt-6-luna"
+assert legacy["agents"]["defaults"]["compaction"]["timeoutSeconds"] == 123
+assert legacy_models[:-1] == prepare.nine_router_models(before)
+assert legacy_models[-1]["id"] == "cx/gpt-6-luna"
+once = deepcopy(legacy)
+prepare.sync_compaction_route(legacy, config)
+assert legacy == once
+assert "prepare.sync_compaction_route(config, template)" in (ROOT / "scripts/deploy-openclaw.sh").read_text()
+
 other = {"id": "Qwen/qwen-plus"}
 created = merge_twice([{"id": "arthur-combo"}, deepcopy(other)])
 check_routes(created, True)

@@ -1245,6 +1245,7 @@ prepare.ensure_arthur_combo_thinking_levels(config)
 template_path = prepare_path.parents[1] / "integrations/openclaw/openclaw.json.example"
 template = json.loads(template_path.read_text())
 prepare.ensure_whatsapp_chat_defaults(config, template)
+prepare.sync_compaction_route(config, template)
 media = config.setdefault("tools", {}).setdefault("media", {})
 video = template["tools"]["media"]
 media["video"] = video["video"]
@@ -1272,10 +1273,14 @@ else:
     print("APPLY_GROUP_OWNER_TOOL_POLICY=present")
 PY
 
-orb -m "$MACHINE" -u root python3 - "$OPENCLAW_DATA_DIR/config/openclaw.json" <<'PY'
+orb -m "$MACHINE" -u root python3 - "$OPENCLAW_DATA_DIR/config/openclaw.json" "$ROOT_DIR/integrations/openclaw/openclaw.json.example" <<'PY'
 import json, sys
 from pathlib import Path
 config = json.loads(Path(sys.argv[1]).read_text())
+expected_route = json.loads(Path(sys.argv[2]).read_text())["agents"]["defaults"]["compaction"]["model"]
+if config["agents"]["defaults"]["compaction"]["model"] != expected_route:
+    raise SystemExit("Lab compaction route does not match template")
+print("COMPACTION_ROUTE=" + expected_route)
 session = config.get('session', {})
 if session.get('dmScope') != 'per-account-channel-peer':
     raise SystemExit('direct-message sessions must use dmScope=per-account-channel-peer')
