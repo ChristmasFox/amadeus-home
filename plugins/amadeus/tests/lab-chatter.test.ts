@@ -23,6 +23,22 @@ import { groupMemberWhatsAppMentions, resolveGroupMemberMentions } from '../src/
 import { configFor, type AmadeusConfig } from '../src/config.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 
+const photo = (text: string) => JSON.stringify({ text, imagePrompt: 'street scene' });
+function photos(record: (group: string, speaker: string, message: string) => void) {
+  return {
+    generateImage: async () => Buffer.from('test image'),
+    directSenderFor: (account: string) => ({
+      selfJid: () => undefined,
+      sendStatus: async () => undefined,
+      sendGroupImage: async (group: string, image: Buffer, message = '') => {
+        assert.ok(image.length);
+        record(group, account, message);
+        return { key: { id: 'image' } };
+      },
+    }),
+  };
+}
+
 test('resolveGroupMemberMentions converts reviewed member @names to native E.164 mentions and ignores emails/unknowns', () => {
   const members = [
     { personId: 'p1', addressAs: 'Arthur', names: ['Arthur', '亚瑟'], e164: '+8613800138000' },
@@ -89,7 +105,7 @@ test('localClockParts follows DST and timezone changes and rejects invalid zones
 });
 
 test('active hours, speaker rotation, scene rotation, and mention resolution behave cleanly', () => {
-  const policy = { timezone: 'Asia/Shanghai', activeStartHour: 10, activeEndHour: 23, activeEndMinute: 30, minGapMs: 60_000, maxGapMs: 120_000, quietAfterActivityMs: 20_000, maxPerDay: 4, photoProbability: 0.65, povProbability: 0.7 };
+  const policy = { timezone: 'Asia/Shanghai', activeStartHour: 10, activeEndHour: 23, activeEndMinute: 30, minGapMs: 60_000, maxGapMs: 120_000, quietAfterActivityMs: 20_000, maxPerDay: 4, povProbability: 0.7 };
   // 2026-12-07T01:30:00Z = 09:30 Asia/Shanghai (outside)
   assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T01:30:00Z')), policy), false);
   // 2026-12-07T07:00:00Z = 15:00 Asia/Shanghai (inside)
@@ -103,6 +119,7 @@ test('active hours, speaker rotation, scene rotation, and mention resolution beh
   assert.notEqual(nextScene.id, LAB_CHATTER_SCENES[0]!.id);
 
   const prompt = buildLabChatterPrompt({
+    withPhoto: 'pov',
     speaker: LAB_SPEAKERS[0]!,
     scene: LAB_CHATTER_SCENES[2]!,
     clock: localClockParts(Date.parse('2026-12-07T07:00:00Z')),
@@ -139,8 +156,8 @@ test('LabChatterController schedules full random slot on first boot, enforces qu
     companionE164s: async () => ({ secondary: '+8610000000001', okabe: '+8610000000002', mayuri: '+8610000000003' }),
     groupMembers: () => [{ personId: 'arthur', addressAs: 'Arthur', names: ['Arthur'], e164: '+8613800138000' }],
     groupMemberNames: () => ['Arthur'],
-    complete: async () => 'フゥーハハハ！@Kurisu 和 @Arthur 你们是不是偷偷跳去另一条世界线了？',
-    send: async ({ groupId, speaker, message }) => { sent.push({ groupId, speakerId: speaker.id, message }); },
+    complete: async () => photo(sent.length ? '今天晚饭我想自己做，菜谱借我一下' : 'フゥーハハハ！@Kurisu 和 @Arthur 你们是不是偷偷跳去另一条世界线了？'),
+    ...photos((groupId, speakerId, message) => sent.push({ groupId, speakerId, message })),
     markCompanionChain: (groupId, depth) => { chains.set(groupId, depth); },
   });
 
@@ -181,7 +198,6 @@ test('DEFAULT_LAB_CHATTER_POLICY uses original 10:00-23:30 active window and con
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxGapMs, 270 * 60_000);
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.quietAfterActivityMs, 20 * 60_000);
   assert.equal(DEFAULT_LAB_CHATTER_POLICY.maxPerDay, 4);
-  assert.equal(DEFAULT_LAB_CHATTER_POLICY.photoProbability, 0.65);
 
   // 09:59 Asia/Shanghai -> outside; 10:00 -> inside; 23:30 -> inside; 23:31 -> outside
   assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-08T01:59:00Z')), DEFAULT_LAB_CHATTER_POLICY), false);
@@ -204,8 +220,8 @@ test('LabChatterController retries empty_or_invalid_output after a short backoff
     companionE164s: async () => ({}),
     groupMembers: () => [],
     groupMemberNames: () => [],
-    complete: async () => (++attempt === 1 ? '' : '嘟嘟噜♪ 今天天气真好呢！'),
-    send: async ({ message }) => { sent.push(message); },
+    complete: async () => (++attempt <= 2 ? '' : photo('嘟嘟噜♪ 今天天气真好呢！')),
+    ...photos((_group, _speaker, message) => sent.push(message)),
     log: (line) => { logs.push(line); },
   });
 
@@ -236,7 +252,6 @@ test('configFor parses and validates optional labChatter policy overrides and la
       labChatterActiveStartHour: 7,
       labChatterActiveEndHour: 22,
       labChatterActiveEndMinute: 30,
-      labChatterPhotoProbability: 0.9,
     },
   } as unknown as OpenClawPluginApi);
 
@@ -249,14 +264,12 @@ test('configFor parses and validates optional labChatter policy overrides and la
     activeStartHour: 7,
     activeEndHour: 22,
     activeEndMinute: 30,
-    photoProbability: 0.9,
   });
 
   // When minGapMinutes exceeds maxGapMinutes (or default max), maxGapMs is clamped up to minGapMs.
   assert.equal(labChatterPolicyFromConfig({ labChatterMinGapMinutes: 300 }).maxGapMs, 300 * 60_000);
 
   // Out-of-range values fail fast at config load.
-  assert.throws(() => configFor({ pluginConfig: { labChatterPhotoProbability: 1.5 } } as unknown as OpenClawPluginApi), /between 0 and 1/u);
   assert.throws(() => configFor({ pluginConfig: { labChatterActiveStartHour: 24 } } as unknown as OpenClawPluginApi), /between 0 and 23/u);
 });
 
@@ -276,8 +289,8 @@ test('LabChatterController persists nextEligibleAt, lastActivityAt, and daily co
     companionE164s: async () => ({}),
     groupMembers: () => [],
     groupMemberNames: () => [],
-    complete: async () => '实验室今天也很安静呢。',
-    send: async ({ message }) => { sent.push(message); },
+    complete: async () => photo('实验室今天也很安静呢。'),
+    ...photos((_group, _speaker, message) => sent.push(message)),
   });
 
   try {
@@ -307,4 +320,22 @@ test('LabChatterController persists nextEligibleAt, lastActivityAt, and daily co
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('recent scenes are excluded and near-duplicate drafts get only one rewrite before rendering', async () => {
+  const { draftPhotoPost, repeatsPost, POST_IMAGE_TIMEOUT_MS } = await import('../src/lab-post.js');
+  assert.equal(POST_IMAGE_TIMEOUT_MS, 600_000);
+  const recent = ['这家店的蓝莓派我能吃两块。'];
+  assert.ok(repeatsPost('这家店的蓝莓派我能吃两块！', recent));
+  assert.ok(repeatsPost('这家店的蓝莓派我能吃三块', recent));
+  const excluded = LAB_CHATTER_SCENES.slice(0, 10).map(s => s.id);
+  assert.ok(!excluded.includes(pickLabScene(undefined, () => 0, excluded).id));
+  const parse = (raw: string) => JSON.parse(raw);
+  let calls = 0;
+  const result = await draftPhotoPost('prompt', recent, async () => JSON.stringify({
+    caption: ++calls === 1 ? recent[0] : '这首想听现场', imagePrompt: 'concert',
+  }), parse);
+  assert.equal(result?.caption, '这首想听现场');
+  assert.equal(calls, 2);
+  assert.equal(await draftPhotoPost('prompt', recent, async () => JSON.stringify({ caption: '没有图片' }), parse), undefined);
 });

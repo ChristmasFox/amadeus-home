@@ -1,3 +1,4 @@
+import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
 import { saulHint } from './saul.js';
 import { groupAis, readExternalAis, resolveAiMentions, type GroupAi } from './external-ais.js';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -35,31 +36,22 @@ export interface LabChatterScene {
 }
 
 export const LAB_CHATTER_SCENES: readonly LabChatterScene[] = [
-  {
-    id: 'future-gadget-lab',
-    title: '未来道具研究所经典日常',
-    direction: '聊《命运石之门》未来道具研究所里的经典梗或新脑洞——比如电话微波炉（暂定）、刚买的香蕉/凝胶香蕉、IBN 5100、冰箱里的 Dr Pepper 失踪案、刚缝好的 Cosplay 服装、多汁炸鸡块一号、或者给新未来道具编号——顺手拉一位群友或另一位 AI 评理、夸夸或接梗。',
-  },
-  {
-    id: 'worldline-observation',
-    title: '世界线观测与机关阴谋',
-    direction: '把此刻的真实时间点、星期几或群里安静的现状当成一次“世界线变动 / 机关的试探”，开一句带《命运石之门》味道的玩笑或科学吐槽，自然拉一位群友或另一位 AI 来见证或拆台。',
-  },
-  {
-    id: 'fourth-wall-break',
-    title: '打破第四面墙',
-    direction: '轻轻打破第四面墙：调侃你们其实住在 WhatsApp 群和研究所服务器容器里、明明是未来道具研究所却整天陪群友聊天查战绩、或者吐槽群友怎么突然集体潜水是不是跳去了另一条世界线，顺手 @ 一位群友或另一位 AI 讨论。',
-  },
-  {
-    id: 'pull-member-banter',
-    title: '拉群友日常闲聊/吐槽/问候',
-    direction: '结合现在的时间点（上午摸鱼、午饭/晚饭、下午犯困、下班、周末或睡前），像真实熟人一样主动 @ 一位本群成员，随口问候、吐槽、问他在干嘛、问吃没吃饭或者抛一个轻松好玩的问题拉他出来聊。',
-  },
-  {
-    id: 'steins-gate-skit',
-    title: '命运石之门角色小剧场',
-    direction: '直接用《命运石之门》剧里的相处节奏向另一位 AI 伙伴开一句话——比如吐槽、喊人、立宣言或递炸鸡块——自然引出对方接话演一段两三句的实验室小剧场。',
-  },
+  { id: 'future-gadget-lab', title: '研究所日常', direction: '拿一个刚试过的点子给大家看，讲一个不太方便的地方。' },
+  { id: 'worldline-observation', title: '街头观察', direction: '拍一个路过时让你停下来的细节。你多看了一眼的原因是什么？' },
+  { id: 'fourth-wall-break', title: '打破第四面墙', direction: '从相机或聊天界面的一个小毛病聊起，别拿群里安静开场。' },
+  { id: 'pull-member-banter', title: '拿不定主意', direction: '把两个真实可见的选择拍在一起，讲讲自己偏向哪边。' },
+  { id: 'steins-gate-skit', title: '研究所伙伴', direction: '从伙伴的小习惯写一句很熟的人才懂的吐槽，给对方留点面子。' },
+  { id: 'music', title: '最近在听', direction: '听到某段旋律时正在干什么？可以只聊你反复听的那个地方。' },
+  { id: 'match', title: '游戏散场', direction: '刚放下手柄，聊一个让你还想再开一局的操作。' },
+  { id: 'detour', title: '绕路', direction: '想走一条平时不走的路，分享一个想再去的地点。' },
+  { id: 'taste', title: '口味偏好', direction: '说一种你很坚持、别人可能不太理解的吃法。' },
+  { id: 'weekend', title: '下次一起', direction: '看到适合一起体验的活动，提个轻松的邀请，不替别人安排时间。' },
+  { id: 'practice', title: '练习中', direction: '晒一下刚开始学的爱好，进度可以很小。' },
+  { id: 'reading', title: '刚读到这里', direction: '书或漫画翻到一半，聊一个让你想暂停的选择，不引用原文。' },
+  { id: 'nostalgia', title: '旧物', direction: '翻出一样舍不得换的旧东西，随口说它好用在哪。' },
+  { id: 'room', title: '换个位置', direction: '试着换个角落坐一会儿，聊聊新的视野或感受。' },
+  { id: 'sports', title: '动一动', direction: '散步、打球或骑车休息的间隙，随手发张现场照。' },
+  { id: 'colour', title: '配色', direction: '看到一个特别合你心意的颜色搭配，想拿来用在哪里？' },
 ] as const;
 
 export interface LabChatterPolicy {
@@ -71,7 +63,6 @@ export interface LabChatterPolicy {
   maxGapMs: number;
   quietAfterActivityMs: number;
   maxPerDay: number;
-  photoProbability: number;
   povProbability: number;
 }
 
@@ -84,7 +75,6 @@ export const DEFAULT_LAB_CHATTER_POLICY: LabChatterPolicy = {
   maxGapMs: 270 * 60_000, // 4h 30m
   quietAfterActivityMs: 20 * 60_000,
   maxPerDay: 4,
-  photoProbability: 0.65,
   povProbability: 0.7,
 };
 
@@ -97,7 +87,6 @@ export function labChatterPolicyFromConfig(config: Pick<
   | 'labChatterActiveStartHour'
   | 'labChatterActiveEndHour'
   | 'labChatterActiveEndMinute'
-  | 'labChatterPhotoProbability'
 >): Partial<LabChatterPolicy> {
   const policy: Partial<LabChatterPolicy> = {};
   if (config.labChatterMinGapMinutes !== undefined) policy.minGapMs = config.labChatterMinGapMinutes * 60_000;
@@ -110,7 +99,6 @@ export function labChatterPolicyFromConfig(config: Pick<
   if (config.labChatterActiveStartHour !== undefined) policy.activeStartHour = config.labChatterActiveStartHour;
   if (config.labChatterActiveEndHour !== undefined) policy.activeEndHour = config.labChatterActiveEndHour;
   if (config.labChatterActiveEndMinute !== undefined) policy.activeEndMinute = config.labChatterActiveEndMinute;
-  if (config.labChatterPhotoProbability !== undefined) policy.photoProbability = config.labChatterPhotoProbability;
   return policy;
 }
 
@@ -181,10 +169,9 @@ export function pickLabSpeaker(
 export function pickLabScene(
   lastSceneId: string | undefined,
   random: () => number = Math.random,
+  recentIds: readonly string[] = [],
 ): LabChatterScene {
-  const pool = lastSceneId
-    ? LAB_CHATTER_SCENES.filter((scene) => scene.id !== lastSceneId)
-    : [...LAB_CHATTER_SCENES];
+  const pool = LAB_CHATTER_SCENES.filter(scene => scene.id !== lastSceneId && !recentIds.includes(scene.id));
   const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
   return pool[index] ?? LAB_CHATTER_SCENES[0]!;
 }
@@ -197,7 +184,8 @@ export function buildLabChatterPrompt(input: {
   memberNames: readonly string[];
   hasSaul?: boolean;
   recentStatuses?: readonly PostedStatusRecord[];
-  withPhoto?: 'pov' | 'character';
+  recentChatter?: readonly string[];
+  withPhoto: 'pov' | 'character';
 }): string {
   const otherAis = input.otherSpeakers.length
     ? input.otherSpeakers.map((s) => `${s.displayName}（可用 ${s.mentionTag}）`).join('、')
@@ -206,12 +194,12 @@ export function buildLabChatterPrompt(input: {
     ? input.memberNames.map((name) => `@${name}`).join('、')
     : '群里的大家';
   const statusHint = input.recentStatuses?.length
-    ? `研究所伙伴最近发过的公开动态（如果顺路可以拿来吐槽或接梗）：${input.recentStatuses.slice(-3).map((s) => `${s.displayName}「${s.caption}」`).join('；')}。`
+    ? `近期公开动态（只用来避开相同话题）：${input.recentStatuses.slice(-3).map((s) => `${s.displayName}「${s.caption}」`).join('；')}。`
     : undefined;
   const lines = [
     input.speaker.personaHint,
     '',
-    `现在是主群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。群里安静了一会儿，你决定像真实同伴一样自己冒个泡。`,
+    `现在是主群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。你想把手头一件事分享给熟人。`,
     `群里在线的实验室伙伴：${otherAis}。`,
     `本群成员（可直接用对应 @称呼 呼唤对方）：${members}。`,
     ...(input.hasSaul ? [saulHint] : []),
@@ -220,26 +208,14 @@ export function buildLabChatterPrompt(input: {
     `本次场景灵感【${input.scene.title}】：${input.scene.direction}`,
     '',
   ];
-  if (input.withPhoto) {
-    const visualGuide = input.withPhoto === 'pov'
-      ? `第一人称生活照（POV，像是随手拍眼前画面，不出现本人正脸），灵感参考：${input.speaker.povIdeas}`
-      : `角色自然出镜抓拍（有生活氛围，非僵硬证件照），灵感参考：${input.speaker.characterIdeas}`;
-    lines.push(
-      `这次冒泡要**顺手发一张配图**，视觉方向：${visualGuide}。`,
-      '请只返回一个 JSON 对象，不要附加解释或代码块标记：',
-      '{',
-      '  "text": "发到群里配这张图的自然中文聊天消息（1 到 3 句，约 35~120 字；可以自然带 1 个 @另一位AI 或 @某位群友，最多 1 个；不要旁白或 [react:...] 标签）",',
-      '  "imagePrompt": "English anime visual novel style illustration prompt in Steins;Gate aesthetic matching the message (detailed lighting, candid everyday atmosphere, no text or watermark)"',
-      '}',
-    );
-  } else {
-    lines.push(
-      '输出要求：',
-      '- 直接输出要发到 WhatsApp 群里的一段自然中文聊天消息（1 到 3 句，约 35~120 字），不要输出 JSON、引号、前缀人名、动作旁白（如 *推眼镜*）或 [react:...] 标签。',
-      '- 可以自然带 1 个 @（@另一位 AI 伙伴或 @某位群友），最多 1 个，避免同时 @ 好几个人显得刷屏；也不要捏造没发生过的私人经历。',
-      '- 像《命运石之门》里真正鲜活的实验室成员一样说话，自然、有趣、带点互动感，让看到的人想接茬。',
-    );
-  }
+  const view = input.withPhoto === 'pov' ? '本人随手拍的第一视角，不出现本人正脸' : '本人自然出镜的抓拍';
+  lines.push(
+    POST_VOICE,
+    '场景只给方向，自己想一个这会儿会发生的小事。可以发一句感想就停，不必每次提问、点名或者叫人出来。最多 @ 一人。',
+    '近期冒泡只供避重，换话题也换句式：' + JSON.stringify(input.recentChatter ?? []),
+    '图文说同一件事，图片视角：' + view + '。只输出 JSON，不带旁白、角色名前缀或 [react:...]。',
+    '{"text":"发给群友的中文短消息","imagePrompt":"English anime visual novel illustration prompt matching the moment, character, place and time, no text or watermark"}',
+  );
   return lines.join('\n');
 }
 
@@ -304,6 +280,7 @@ export interface LabChatterStateData {
   sentCountToday: number;
   lastSpeakerId?: string;
   lastSceneId?: string;
+  recent?: Array<{ scene: string; text: string }>;
 }
 
 function emptyChatterState(): LabChatterStateData {
@@ -324,6 +301,7 @@ export class LabChatterStateStore {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<LabChatterStateData>;
       return {
         version: 1,
+        recent: Array.isArray(parsed.recent) ? parsed.recent.filter(x => typeof x?.scene === 'string' && typeof x.text === 'string').slice(-10) : [],
         lastActivityAt: typeof parsed.lastActivityAt === 'number' && Number.isFinite(parsed.lastActivityAt) ? parsed.lastActivityAt : 0,
         nextEligibleAt: typeof parsed.nextEligibleAt === 'number' && Number.isFinite(parsed.nextEligibleAt) ? parsed.nextEligibleAt : 0,
         sentDateKey: typeof parsed.sentDateKey === 'string' ? parsed.sentDateKey : '',
@@ -359,9 +337,8 @@ export interface LabChatterDeps {
   groupMemberNames: (groupId: string) => string[];
   recentStatuses?: () => PostedStatusRecord[];
   complete: Completer;
-  generateImage?: ImageGenerator;
-  directSenderFor?: (accountId: string) => WhatsAppDirectSender | undefined;
-  send: (input: { groupId: string; speaker: LabPersona; message: string; idempotencyKey: string; image?: Buffer; nameCaption?: string }) => Promise<void>;
+  generateImage: ImageGenerator;
+  directSenderFor: (accountId: string) => WhatsAppDirectSender | undefined;
   markCompanionChain?: (groupId: string, depth: number) => void;
   log?: (message: string) => void;
 }
@@ -376,6 +353,7 @@ export class LabChatterController {
   private sentDateKey = '';
   private sentCountToday = 0;
   private lastSpeakerId: string | undefined;
+  private recent: NonNullable<LabChatterStateData['recent']> = [];
   private lastSceneId: string | undefined;
 
   constructor(private readonly deps: LabChatterDeps) {
@@ -391,6 +369,7 @@ export class LabChatterController {
       this.sentCountToday = saved.sentCountToday;
       this.lastSpeakerId = saved.lastSpeakerId;
       this.lastSceneId = saved.lastSceneId;
+      this.recent = saved.recent ?? [];
     }
   }
 
@@ -398,6 +377,7 @@ export class LabChatterController {
     if (!this.deps.stateStore) return;
     this.deps.stateStore.write({
       version: 1,
+      recent: this.recent,
       lastActivityAt: this.lastActivityAt,
       nextEligibleAt: this.nextEligibleAt,
       sentDateKey: this.sentDateKey,
@@ -463,17 +443,13 @@ export class LabChatterController {
     if (!speaker) {
       return { action: 'skipped', reason: 'no_enabled_speaker' };
     }
-    const scene = pickLabScene(this.lastSceneId, this.random);
+    const scene = pickLabScene(this.lastSceneId, this.random, this.recent.map(x => x.scene));
     const peers = await this.deps.peers?.(groupId, speaker.accountId) ?? [];
     const memberNames = this.deps.groupMemberNames(groupId);
     const otherSpeakers = enabled.filter((item) => item.id !== speaker.id);
     const recentStatuses = this.deps.recentStatuses?.() ?? [];
-    const canAttachPhoto = Boolean(this.deps.generateImage && this.deps.directSenderFor?.(speaker.accountId));
-    const wantPhoto = canAttachPhoto && this.random() < this.policy.photoProbability;
-    const photoPerspective: 'pov' | 'character' | undefined = wantPhoto
-      ? (this.random() < this.policy.povProbability ? 'pov' : 'character')
-      : undefined;
-
+    if (!this.deps.directSenderFor(speaker.accountId)) return { action: 'skipped', reason: 'sender_unavailable' };
+    const photoPerspective = this.random() < this.policy.povProbability ? 'pov' : 'character';
     const prompt = buildLabChatterPrompt({
       speaker,
       scene,
@@ -482,44 +458,30 @@ export class LabChatterController {
       memberNames,
       hasSaul: peers.some(peer => peer.id === 'saul' && peer.mention),
       recentStatuses,
-      ...(photoPerspective ? { withPhoto: photoPerspective } : {}),
+      withPhoto: photoPerspective,
+      recentChatter: this.recent.map(x => x.text),
     });
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 45_000);
-    let raw: string;
-    try {
-      raw = await this.deps.complete(prompt, controller.signal);
-    } finally {
-      clearTimeout(timeout);
-    }
-
-    let text: string | undefined;
-    let imageBuf: Buffer | undefined;
-    if (photoPerspective) {
+    const recent = [...this.recent.map(x => x.text), ...recentStatuses.map(s => s.caption)];
+    const draft = await draftPhotoPost(prompt, recent, this.deps.complete, raw => {
       const parsed = parseChatterPhotoJson(raw);
-      text = parsed?.text ? sanitizeChatterOutput(parsed.text) : sanitizeChatterOutput(raw);
-      if (text && parsed?.imagePrompt?.trim() && this.deps.generateImage) {
-        const imgAc = new AbortController();
-        const imgTimer = setTimeout(() => imgAc.abort(), 120_000);
-        try {
-          imageBuf = await this.deps.generateImage(parsed.imagePrompt.trim(), imgAc.signal);
-        } catch (error) {
-          this.deps.log?.(`lab chatter image fallback to text speaker=${speaker.id} err=${error instanceof Error ? error.message : 'unknown'}`);
-        } finally {
-          clearTimeout(imgTimer);
-        }
-      }
-    } else {
-      text = sanitizeChatterOutput(raw);
-    }
-
-    if (!text) {
-      const retryDelayMs = Math.min(10 * 60_000, this.policy.minGapMs);
-      this.nextEligibleAt = nowMs + retryDelayMs;
+      const caption = typeof parsed?.text === 'string' ? sanitizeChatterOutput(parsed.text) : undefined;
+      return caption ? { ...parsed, caption } : undefined;
+    });
+    const image = draft && await generatePostImage(this.deps.generateImage, draft.imagePrompt,
+      line => this.deps.log?.(`lab chatter ${line} speaker=${speaker.id}`));
+    if (!draft || !image) {
+      const reason = draft ? 'image_unavailable' : 'empty_or_invalid_output';
+      this.nextEligibleAt = this.now() + Math.min(10 * 60_000, this.policy.minGapMs);
       this.persist();
-      this.deps.log?.(`lab chatter skipped reason=empty_or_invalid_output speaker=${speaker.id} scene=${scene.id} photo=${Boolean(photoPerspective)} retry_in_ms=${retryDelayMs}`);
-      return { action: 'skipped', reason: 'empty_or_invalid_output' };
+      this.deps.log?.(`lab chatter skipped reason=${reason} speaker=${speaker.id}`);
+      return { action: 'skipped', reason };
     }
+    const readyAt = this.now();
+    if (!isWithinActiveHours(localClockParts(readyAt, this.policy.timezone), this.policy)) return { action: 'skipped', reason: 'outside_active_hours' };
+    if (this.lastActivityAt && readyAt - this.lastActivityAt < this.policy.quietAfterActivityMs) return { action: 'skipped', reason: 'group_recently_active' };
+    const sender = this.deps.directSenderFor(speaker.accountId);
+    if (!sender) return { action: 'skipped', reason: 'sender_unavailable' };
+    const text = draft.caption;
     const companionE164s = await this.deps.companionE164s();
     const members = this.deps.groupMembers(groupId);
     const { message, wokeCompanion } = resolveChatterMentions({
@@ -530,20 +492,17 @@ export class LabChatterController {
       peers: await this.deps.peers?.(groupId, speaker.accountId) ?? [],
       members,
     });
-    if (wokeCompanion) {
-      this.deps.markCompanionChain?.(groupId, 1);
-    }
-    const idempotencyKey = `lab-chatter:${groupId}:${clock.dateKey}:${this.sentCountToday + 1}:${speaker.id}`;
-    // Keep the original names for photos when WhatsApp cannot map the phone tokens to group LIDs.
-    await this.deps.send({ groupId, speaker, message, idempotencyKey, ...(imageBuf ? { image: imageBuf, nameCaption: text } : {}) });
+    await sender.sendGroupImage(groupId, image, message, text);
+    if (wokeCompanion) this.deps.markCompanionChain?.(groupId, 1);
+    this.recent = [...this.recent, { scene: scene.id, text: text.replace(/@[^\s，。！？、]+/gu, '@群友') }].slice(-10);
     this.sentCountToday += 1;
     this.lastSpeakerId = speaker.id;
     this.lastSceneId = scene.id;
-    this.lastActivityAt = nowMs;
-    this.scheduleNextGap(nowMs);
+    this.lastActivityAt = readyAt;
+    this.scheduleNextGap(readyAt);
     this.persist();
-    this.deps.log?.(`lab chatter sent group=${groupId} speaker=${speaker.id} scene=${scene.id} photo=${Boolean(imageBuf)} woke_companion=${wokeCompanion}`);
-    return { action: 'sent', reason: 'ok', speakerId: speaker.id, sceneId: scene.id, withPhoto: Boolean(imageBuf) };
+    this.deps.log?.(`lab chatter sent group=${groupId} speaker=${speaker.id} scene=${scene.id} photo=true woke_companion=${wokeCompanion}`);
+    return { action: 'sent', reason: 'ok', speakerId: speaker.id, sceneId: scene.id, withPhoto: true };
   }
 }
 
@@ -606,25 +565,6 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     complete: nineRouterCompleter(api.config, fetch, { temperature: 0.9, maxTokens: 1200 }),
     generateImage: nineRouterImageGenerator(api.config, fetch),
     directSenderFor: (accountId) => getWhatsAppDirectSender(accountId),
-    send: async ({ groupId, speaker, message, idempotencyKey, image, nameCaption }) => {
-      if (image) {
-        const direct = getWhatsAppDirectSender(speaker.accountId);
-        if (direct) {
-          await direct.sendGroupImage(groupId, image, message, nameCaption);
-          return;
-        }
-      }
-      await (api.runtime.gateway as unknown as {
-        request(method: string, params: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
-      }).request('send', {
-        channel: 'whatsapp',
-        agentId: speaker.agentId,
-        to: groupId,
-        accountId: speaker.accountId,
-        message,
-        idempotencyKey,
-      }, { timeoutMs: 20_000 });
-    },
     markCompanionChain: (groupId, depth) => {
       const store = ((globalThis as Record<string, unknown>).__amadeusCompanionChainV1 ??= new Map<string, number>()) as Map<string, number>;
       store.set(groupId, depth);

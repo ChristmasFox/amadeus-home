@@ -123,6 +123,7 @@ test('LabStatusController posts image Status to verified main-group audience and
     ],
   });
   const postPrompts: string[] = [];
+  let failImage = false;
   try {
     const controller = new LabStatusController({
       policy: { minGapMs: 60 * 60_000, maxGapMs: 60 * 60_000, maxPerAgentPerDay: 1, povProbability: 1 },
@@ -150,7 +151,7 @@ test('LabStatusController posts image Status to verified main-group audience and
           ? JSON.stringify({ caption: '这张唱片只有背面合我口味', imageSummary: '试听机上没贴标签的唱片', imagePrompt: 'anime record shop listening booth' })
           : JSON.stringify({ caption: '折得最歪的那架飞赢了', imageSummary: '落在书架顶层的纸飞机', imagePrompt: 'anime paper plane on top shelf' });
       },
-      generateImage: async () => Buffer.from('fake-png-bytes'),
+      generateImage: async () => { if (failImage) throw Error('timeout'); return Buffer.from('fake-png-bytes'); },
     });
 
     assert.equal((await controller.tick()).reason, 'initial_warmup_scheduled');
@@ -180,20 +181,26 @@ test('LabStatusController posts image Status to verified main-group audience and
     assert.match(secondPrompt, /研究所临时比纸飞机/u);
     assert.match(secondPrompt, /试听机上没贴标签的唱片/u);
     assert.doesNotMatch(secondPrompt, /旧唱片店允许试听/u);
+    failImage = true;
+    nowMs += 8 * 24 * 60 * 60_000;
+    assert.equal((await controller.postForPersona(personas[0]!)).reason, 'image_unavailable');
+    assert.equal(sentStatuses.length, 2);
+    assert.equal(store.recentStatuses(nowMs).length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test('LabChatterController attaches generated photo when photoProbability triggers', async () => {
+test('LabChatterController attaches generated photo on every successful send', async () => {
   let nowMs = Date.parse('2026-12-07T06:00:00Z');
   const sent: Array<{ message: string; hasImage: boolean; nameCaption: string | undefined }> = [];
   const personas = discoverLabPersonas({
     channels: { whatsapp: { defaultAccount: 'secondary', accounts: { secondary: { enabled: true }, mayuri: { enabled: true } } } },
     bindings: [{ agentId: 'mayuri', match: { channel: 'whatsapp', accountId: 'mayuri' } }],
   });
+  let photoAvailable = false;
   const controller = new LabChatterController({
-    policy: { minGapMs: 60_000, maxGapMs: 60_000, quietAfterActivityMs: 10_000, maxPerDay: 2, photoProbability: 1, povProbability: 1 },
+    policy: { minGapMs: 60_000, maxGapMs: 60_000, quietAfterActivityMs: 10_000, maxPerDay: 2, povProbability: 1 },
     now: () => nowMs,
     random: () => 0.6, // picks mayuri
     readMainGroupId: async () => 'main-lab@g.us',
@@ -205,18 +212,22 @@ test('LabChatterController attaches generated photo when photoProbability trigge
       text: '嘟嘟噜♪ 真由理刚缝好的新裙子，@Arthur 觉得好看吗～',
       imagePrompt: 'anime cosplay dress on wooden hanger in cozy studio',
     }),
-    generateImage: async () => Buffer.from('cosplay-png'),
+    generateImage: async () => photoAvailable ? Buffer.from('cosplay-png') : Buffer.alloc(0),
     directSenderFor: () => ({
       selfJid: () => '8610000000003@s.whatsapp.net',
       sendStatus: async () => undefined,
-      sendGroupImage: async () => ({ key: { id: 'GIMG1' } }),
+      sendGroupImage: async (_group, image, message = '', nameCaption) => {
+        sent.push({ message, hasImage: Boolean(image), nameCaption });
+        return { key: { id: 'GIMG1' } };
+      },
     }),
-    send: async ({ message, image, nameCaption }) => {
-      sent.push({ message, hasImage: Boolean(image), nameCaption });
-    },
   });
 
   await controller.tick(); // warmup
+  nowMs += 60_000;
+  assert.equal((await controller.tick()).reason, 'image_unavailable');
+  assert.equal(sent.length, 0);
+  photoAvailable = true;
   nowMs += 60_000;
   const res = await controller.tick();
   assert.equal(res.action, 'sent');

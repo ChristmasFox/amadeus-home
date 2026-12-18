@@ -62,7 +62,6 @@
       "labChatterActiveStartHour": { "type": "integer", "minimum": 0, "maximum": 23 },
       "labChatterActiveEndHour": { "type": "integer", "minimum": 0, "maximum": 23 },
       "labChatterActiveEndMinute": { "type": "integer", "minimum": 0, "maximum": 59 },
-      "labChatterPhotoProbability": { "type": "number", "minimum": 0, "maximum": 1 },
       "labStatusMode": { "type": "string", "enum": ["off", "deliver"] },
       "labLifeStateFile": { "type": "string", "maxLength": 1024 },
       "luckinAuthDir": { "type": "string", "maxLength": 1024 },

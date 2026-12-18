@@ -1,3 +1,4 @@
+import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
 import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configFor, type AmadeusConfig } from './config.js';
@@ -84,8 +85,9 @@ export function buildStatusPostPrompt(input: {
     '',
     `现在是 ${input.clock.label}（Asia/Shanghai）。`,
     `今天的心情是「${input.daily.mood}」，原本在忙「${input.daily.currentActivity}」，这些只作背景。`,
-    `这条 WhatsApp 动态要写的虚构日常事件：${input.event.scene}`,
-    '保留事件里发生的变化或被你注意到的细节。用你的语气挑一个具体瞬间随手说一句，可以是意外、好笑、得意或安静的观察。口头禅只在这个场景自然时用。只用虚构的公开日常，不引用私人聊天。',
+    `虚构日常的灵感（可以换细节、换结果，不要照着改写）：${input.event.scene}`,
+    POST_VOICE,
+    '这是动态，写给自己留个纪念。不要向读者提问、总结道理或打招呼。只写虚构的公开日常，不引用私人聊天。',
     `配图视角：${visualDirection}。配图要和文案讲同一件事，拍下有辨识度的动作、物件或结果。光线和构图跟着地点、时段和动作走。`,
     ...(recentPosts.length ? [
       `近期已发动态（仅作为避重参考）：${JSON.stringify(recentPosts)}`,
@@ -94,7 +96,7 @@ export function buildStatusPostPrompt(input: {
     '',
     '只返回一个 JSON 对象，不要附加任何解释或代码块标记：',
     '{',
-    '  "caption": "配图的一句简短中文朋友圈/动态碎碎念（10~45字，自然像活人，不要[react:...]标签或旁白）",',
+    '  "caption": "中文短句，长短随意（可以只有几个字，不要[react:...]标签或旁白）",',
     '  "imageSummary": "一句话中文概括这张图画了什么（供你自己事后记得发过什么图，25字以内）",',
     '  "imagePrompt": "English anime visual novel style illustration prompt in Steins;Gate aesthetic (detailed lighting, candid everyday atmosphere, no text or watermark)"',
     '}',
@@ -191,35 +193,17 @@ export class LabStatusController {
     const history = this.deps.store.recentStatuses(nowMs, STATUS_EVENT_HISTORY_MS);
     const event = pickLabStatusEvent(history, this.random);
 
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), 45_000);
-    let raw: string;
-    try {
-      raw = await this.deps.complete(buildStatusPostPrompt({ persona, daily, clock, perspective, event, recentPosts: history }), ac.signal);
-    } finally {
-      clearTimeout(timer);
-    }
-    const parsed = parseJsonBlock<{ caption?: string; imageSummary?: string; imagePrompt?: string }>(raw);
-    const caption = parsed?.caption?.replace(/\[react:[^\]]*\]/giu, '').trim();
-    if (!caption) return { ok: false, reason: 'empty_caption' };
-
-    let imageBuf: Buffer | undefined;
-    const imagePrompt = parsed?.imagePrompt?.trim();
-    if (imagePrompt) {
-      const imgAc = new AbortController();
-      const imgTimer = setTimeout(() => imgAc.abort(), 120_000);
-      try {
-        imageBuf = await this.deps.generateImage(imagePrompt, imgAc.signal);
-      } catch (error) {
-        this.deps.log?.(`lab status image fallback to text agent=${persona.agentId} err=${error instanceof Error ? error.message : 'unknown'}`);
-      } finally {
-        clearTimeout(imgTimer);
-      }
-    }
-
-    const content = imageBuf
-      ? { image: imageBuf, mimetype: 'image/png', caption }
-      : { text: caption, backgroundColor: '#1f2937', font: 1 };
+    const prompt = buildStatusPostPrompt({ persona, daily, clock, perspective, event, recentPosts: history });
+    const draft = await draftPhotoPost(prompt, history.map(s => s.caption), this.deps.complete,
+      raw => parseJsonBlock<{ caption?: string; imageSummary?: string; imagePrompt?: string }>(raw));
+    if (!draft) return { ok: false, reason: 'empty_or_invalid_output' };
+    const { caption, imagePrompt, imageSummary } = draft;
+    const image = await generatePostImage(this.deps.generateImage, imagePrompt,
+      line => this.deps.log?.(`lab status ${line} agent=${persona.agentId}`));
+    if (!image) return { ok: false, reason: 'image_unavailable' };
+    const postedAt = this.now();
+    if (!withinStatusWindow(localClockParts(postedAt, this.policy.timezone), this.policy)) return { ok: false, reason: 'outside_active_hours' };
+    const content = { image, mimetype: 'image/png', caption };
     const result = await sender.sendStatus(content, statusJidList);
     const id = result?.key?.id ?? `status-${nowMs}`;
     this.deps.store.recordStatus({
@@ -227,14 +211,14 @@ export class LabStatusController {
       agentId: persona.agentId,
       accountId: persona.accountId,
       displayName: persona.displayName,
-      postedAt: nowMs,
+      postedAt,
       caption,
       eventId: event.id,
       eventCategory: event.category,
-      ...(imageBuf && parsed?.imageSummary?.trim() ? { imageSummary: parsed.imageSummary.trim() } : {}),
-      perspective: imageBuf ? perspective : 'text',
-    }, nowMs);
-    this.deps.log?.(`lab status posted agent=${persona.agentId} perspective=${imageBuf ? perspective : 'text'} audience=${statusJidList.length} id=${id}`);
+      ...(imageSummary ? { imageSummary } : {}),
+      perspective,
+    }, postedAt);
+    this.deps.log?.(`lab status posted agent=${persona.agentId} perspective=${perspective} audience=${statusJidList.length} id=${id}`);
     return { ok: true, reason: 'ok', id, caption };
   }
 

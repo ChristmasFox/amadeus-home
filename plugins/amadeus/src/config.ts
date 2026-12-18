@@ -67,7 +67,6 @@ export interface AmadeusConfig {
   labChatterActiveStartHour?: number;
   labChatterActiveEndHour?: number;
   labChatterActiveEndMinute?: number;
-  labChatterPhotoProbability?: number;
   /** 'off' keeps autonomous WhatsApp Status (Stories) idle; 'deliver' lets enabled Lab personas post daily Statuses visible to main-group members. */
   labStatusMode: 'off' | 'deliver';
   /** Persistent JSON file storing daily life state and WhatsApp Status history for chat context and event rotation. */
@@ -109,15 +108,6 @@ function optionalBoundedInteger(value: unknown, min: number, max: number, name: 
   return parsed;
 }
 
-function optionalProbability(value: unknown, name: string): number | undefined {
-  if (value === undefined || value === null || value === '') return undefined;
-  const parsed = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
-    throw new Error(`${name} must be a number between 0 and 1`);
-  }
-  return parsed;
-}
-
 export function ownerRouting(api: Pick<OpenClawPluginApi, 'pluginConfig'>) {
   const value = api.pluginConfig ?? {};
   return {
@@ -154,7 +144,6 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   const labChatterActiveStartHour = optionalBoundedInteger(value.labChatterActiveStartHour ?? env('AMADEUS_LAB_CHATTER_ACTIVE_START_HOUR'), 0, 23, 'labChatterActiveStartHour');
   const labChatterActiveEndHour = optionalBoundedInteger(value.labChatterActiveEndHour ?? env('AMADEUS_LAB_CHATTER_ACTIVE_END_HOUR'), 0, 23, 'labChatterActiveEndHour');
   const labChatterActiveEndMinute = optionalBoundedInteger(value.labChatterActiveEndMinute ?? env('AMADEUS_LAB_CHATTER_ACTIVE_END_MINUTE'), 0, 59, 'labChatterActiveEndMinute');
-  const labChatterPhotoProbability = optionalProbability(value.labChatterPhotoProbability ?? env('AMADEUS_LAB_CHATTER_PHOTO_PROBABILITY'), 'labChatterPhotoProbability');
   const labStatusMode = value.labStatusMode ?? env('AMADEUS_LAB_STATUS_MODE') ?? 'off';
   if (labStatusMode !== 'off' && labStatusMode !== 'deliver') throw new Error('labStatusMode must be off or deliver');
   const ownerDeliverySetting = value.ownerNotificationDeliveryEnabled ?? env('OWNER_NOTIFICATION_DELIVERY_ENABLED');
@@ -219,7 +208,6 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     ...(labChatterActiveStartHour !== undefined ? { labChatterActiveStartHour } : {}),
     ...(labChatterActiveEndHour !== undefined ? { labChatterActiveEndHour } : {}),
     ...(labChatterActiveEndMinute !== undefined ? { labChatterActiveEndMinute } : {}),
-    ...(labChatterPhotoProbability !== undefined ? { labChatterPhotoProbability } : {}),
     labStatusMode,
     labLifeStateFile: file('labLifeStateFile', 'AMADEUS_LAB_LIFE_STATE_FILE', '/data/lab-life-state.json'),
     luckinAuthDir: file('luckinAuthDir', 'LUCKIN_AUTH_DIR', '/data/luckin-auth').replace(/\/$/u, ''),
