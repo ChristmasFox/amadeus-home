@@ -66,7 +66,7 @@ def _music_path(home: Home, music: str | None, edit: dict, folder: Path) -> Path
         frame = None
         if climax:
             frame = climax["accent_frame"] if climax["accent_frame"] is not None else climax["at_frame"]
-        if edit.get("template") == "hype-v1" and climax and climax["event_frames"]:
+        if edit.get("template") in ("hype-v1", "hype-v2") and climax and climax["event_frames"]:
             frame = climax["event_frames"][0]
         score.compose(track, edit["frames"], climax_frame=frame or None, track=music)
         return track
@@ -101,8 +101,8 @@ def original(home: Home, date: str, edit: dict, materials: list[dict], *,
     settings = {"version": 1, "music": music, "music_db": home.music_db if music else 0,
                 "encoder": home.encoder, "tracks": _tracks(edit, materials)}
 
-    if edit["template"] == "hype-v1":
-        settings.update(style="hype-v1", music_db=-1)
+    if edit["template"] in ("hype-v1", "hype-v2"):
+        settings.update(style=edit["template"], music_db=-1)
 
     def create(path: Path) -> dict:
         if report:
@@ -112,7 +112,11 @@ def original(home: Home, date: str, edit: dict, materials: list[dict], *,
             ]} for match in report["matches"]]
             facts = {"status": "ready", "day": date, "matches": evidence}
             (path.parent / "evidence.json").write_text(json.dumps(facts))
-        return _render(home, edit, materials, path, settings)
+        metrics = _render(home, edit, materials, path, settings)
+        if report and edit["template"] == "hype-v2":
+            audit = director.coverage(edit, report)
+            (path.parent / "coverage.json").write_text(json.dumps(audit))
+        return metrics
 
     return jobs.publish(home.state, home.exports, date, edit, mix=settings, render=create,
                         current=current, kind="original" if report else "draft", automatic=automatic)

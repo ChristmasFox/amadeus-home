@@ -1,0 +1,61 @@
+"""Verify overlap of independent OBS saves from the same game clock."""
+
+import subprocess
+from datetime import datetime
+
+import numpy as np
+
+
+def _strip(source, second, count):
+    # Compare the play area without the HUD. Never persist frames or upload media.
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+           "-threads", "2", "-ss", str(second + source.get("video_offset", 0)),
+           "-i", source["path"], "-an", "-vf", "fps=5,crop=iw*0.8:ih*0.7,scale=48:27",
+           "-frames:v", str(count), "-pix_fmt", "gray", "-f", "rawvideo", "-"]
+    raw = subprocess.check_output(cmd, timeout=25, stderr=subprocess.DEVNULL)
+    return np.frombuffer(raw, dtype=np.uint8).reshape(-1, 48 * 27).astype(np.float32)
+
+
+def _align(reference, window):
+    """Match a moving four-second sequence; reject static scenes and ambiguous offsets."""
+    if len(reference) != 20 or len(window) != 40:
+        return None
+    if np.mean(np.abs(reference[0] - reference[-1])) < 10:
+        return None
+    scores = np.array([np.mean(np.abs(window[i:i+20] - reference)) for i in range(21)])
+    best = int(scores.argmin())
+    if scores[best] > 7 or min(scores[abs(np.arange(21) - best) >= 3]) < scores[best] * 1.6 + 1:
+        return None
+    return (best - 10) * 200
+
+
+def recover_clocks(materials):
+    """Only supplement a missing SMB clock with a trusted, overlapping replay."""
+    trusted = [m for m in materials if m.get("timing_trusted") and m.get("requested_at")]
+    def start(m):
+        return datetime.fromisoformat(m["requested_at"]).timestamp() - m["duration"]
+
+    result = []
+    for m in materials:
+        if not m.get("timing_trusted") and m.get("requested_at"):
+            for ref in trusted:
+                if m["device_id"] != ref["device_id"] or m["sha256"] == ref["sha256"]:
+                    continue
+                shift = start(m) - start(ref)
+                first = max(0., 2 - shift)
+                if first + 4 > min(m["duration"], ref["duration"] - shift - 2):
+                    continue
+                try:
+                    delta = _align(_strip(m, first, 20), _strip(ref, first + shift - 2, 40))
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    continue
+                if delta is None:
+                    continue
+                offset = ref["clock_offset_ms"] + delta
+                error = ref["clock_uncertainty_ms"] + 200
+                if error <= 2000 and abs(offset) + error <= 3000:
+                    m = dict(m, clock_offset_ms=offset, clock_uncertainty_ms=error,
+                             timing_trusted=True, visual_alignment=True)
+                    break
+        result.append(m)
+    return result

@@ -98,7 +98,7 @@ def _encode(edit, sources, audio, overlay, movie, encoder):
     with subprocess.Popen(args, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         try:
             for shot in edit["shots"]:
-                if edit["template"] == "hype-v1":
+                if edit["template"] in ("hype-v1", "hype-v2"):
                     shot = dict(shot, transition=True, closing=shot is edit["shots"][-1])
                 _feed(shot, sources[_identity(shot)], process.stdin)
             process.stdin.close()

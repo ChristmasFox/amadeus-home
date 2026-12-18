@@ -52,6 +52,17 @@ class TelemetryTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
+    def test_link_knock_to_confirmed_kill(self):
+        events = logs("paired")
+        events[2:2] = [
+            {"_T": "LogPlayerMakeGroggy", "_D": "2026-01-01T16:00:00Z", "attacker": ME, "victim": ENEMY},
+            {"_T": "LogPlayerKillV2", "_D": "2026-01-01T16:00:05Z", "killer": ME, "victim": ENEMY},
+        ]
+        archive_match(self.root, "paired", events)
+        knock, kill = read_match(self.root, "paired", "pilot")["events"]
+        self.assertEqual(knock["id"], kill["knock_id"])
+        self.assertNotIn("enemy", json.dumps(kill))
+
     def test_evidence_restricts_team_and_distinguishes_roles(self):
         events = logs("abc")
         events[-1]["gameResultOnFinished"] = {"results": [{"teamId": 1, "rank": 1}]}

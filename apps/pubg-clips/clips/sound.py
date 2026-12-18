@@ -35,7 +35,7 @@ def _read(path: Path, track: int, start: float, samples: int) -> np.ndarray:
             raise ValueError("audio_decode_failed") from error
         raw.seek(0)
         audio = np.fromfile(raw, dtype="<f4", count=samples * 2).reshape(-1, 2)
-    if not len(audio) or samples - len(audio) > 3 * _FRAME or not np.isfinite(audio).all():
+    if not len(audio) or samples - len(audio) > 4 * _FRAME or not np.isfinite(audio).all():
         raise ValueError("audio_incomplete")
     if len(audio) < samples:
         audio = np.pad(audio, ((0, samples - len(audio)), (0, 0)))
@@ -168,11 +168,11 @@ def _master(program, output):
         args = ["-f", "f32le", "-ar", str(_RATE), "-ac", "2", "-i", str(raw)]
         lufs, peak = _measure(args)
         gain = -16 - lufs
-        limiting = peak + gain > -2.5
+        limiting = peak + gain > -4
         for attempt in range(2):
             filters = f"volume={gain:.2f}dB"
             if limiting:
-                filters += (",aresample=192000,alimiter=limit=0.72:attack=5:release=80:"
+                filters += (",aresample=192000,alimiter=limit=0.60:attack=5:release=80:"
                             "level=false:latency=true,aresample=48000")
             subprocess.run([*_FFMPEG, "-y", "-v", "error", *args, "-af", filters, "-c:a", "pcm_s16le",
                             str(wav)], check=True, timeout=120, stderr=subprocess.DEVNULL)

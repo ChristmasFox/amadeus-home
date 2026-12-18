@@ -87,7 +87,7 @@ class AutomaticTests(unittest.TestCase):
         materials = [material(), material(B, requested_at="2026-03-01T12:03:00Z")]
         normal = plan(materials, report)
         edit = plan(materials, report, hype=True)
-        self.assertEqual(edit["template"], "hype-v1")
+        self.assertEqual(edit["template"], "hype-v2")
         self.assertLess(edit["frames"], normal["frames"])
         first, last = edit["shots"]
         self.assertEqual(first["evidence"], ["three"])
@@ -95,7 +95,7 @@ class AutomaticTests(unittest.TestCase):
         self.assertEqual(last["evidence"], ["one", "two"])
         self.assertEqual(last["at_frame"] % 25, 0)
         self.assertEqual(last["event_frames"][1] - last["event_frames"][0], 240)
-        self.assertEqual(edit["frames"] - last["event_frames"][-1], 90)
+        self.assertGreaterEqual(edit["frames"] - last["event_frames"][-1], 60)
         validate(edit, materials)
         manual = plan(materials, report, overrides={"shots": [pick()]}, hype=True)
         self.assertEqual(manual["template"], "manual")

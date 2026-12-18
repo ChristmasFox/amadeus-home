@@ -21,6 +21,7 @@ class Mark:
     uid: str
     frame: int
     kind: str
+    knock_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -127,7 +128,7 @@ def validate(edit: dict, materials: list[dict]) -> None:
             raise ValueError("invalid_timing")
         seen.update(ids)
         at = stop
-    if at != edit["frames"] or at > MAX_FRAMES:
+    if at != edit["frames"] or at > (120 * FPS if edit["template"] == "hype-v2" else MAX_FRAMES):
         raise ValueError("invalid_length")
 
 
@@ -230,7 +231,7 @@ def _aligned(marks: list[Mark], anchors: list[dict], frames: int) -> int | None 
 
 
 def _candidate(source: dict, matches: list[dict], player: str | None,
-               anchors: list[dict]) -> Candidate | str:
+               anchors: list[dict], *, multi=False) -> Candidate | str:
     if source.get("spectator"):
         return "spectator"
     if player and source.get("player_id") and source["player_id"] != player:
@@ -255,16 +256,24 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
     marks = []
     for event in sorted(match["events"], key=lambda e: _time(e["at"])):
         kind = _action(event)
-        if event["kind"] == "win" and event["actor"] == "squad" and marks:
+        if event["kind"] == "win" and event["actor"] == "squad" and (marks or multi):
             kind = "win"
         if kind:
-            marks.append(Mark(event["id"], _time(event["at"]) - origin, kind))
-            if kind == "death":
+            marks.append(Mark(event["id"], _time(event["at"]) - origin, kind, event.get("knock_id")))
+            if kind == "death" and not multi:
                 break
     correction = _aligned(marks, anchors, frames) if anchors else None
     if correction == "timing_drift":
         return correction
     origin -= correction or 0
+    if multi:
+        points = tuple(replace(m, frame=m.frame + (correction or 0)) for m in marks
+                       if m.kind not in ("down", "death")
+                       and margin <= m.frame + (correction or 0) < frames - margin)
+        if not points:
+            return "no_personal_event"
+        return Candidate(origin, mid, Cut(source, max(0, _time(match["start"]) - origin), frames,
+                         "rise", None, points, correction, "anchored" if correction is not None else "clock"))
     groups = []
     for mark in marks:
         point = replace(mark, frame=mark.frame + (correction or 0))
@@ -328,42 +337,152 @@ def _order(chosen: list[Candidate], hook_frames: int) -> tuple[list[Cut], str]:
     return cuts, "build"
 
 
-def _hype(chosen: list[Candidate], bpm: float, offset: float) -> list[Cut]:
-    """Keep each encounter intact. Move the strongest match to the closing act."""
-    def weight(c):
-        return sum({"win": 6, "kill": 3, "knock": 2, "revive": 2}.get(m.kind, 0) for m in c.cut.marks)
+def _weight(c: Candidate) -> tuple:
+    kinds = [m.kind for m in c.cut.marks]
+    return ("win" in kinds, kinds.count("kill"), kinds.count("knock"), len(kinds))
 
-    final = max(chosen, key=lambda c: (weight(c), c.origin)).match_id
-    order = sorted(chosen, key=lambda c: c.match_id == final)
-    cuts, at = [], 0
+
+def _encounters(pool: list[Candidate], gap: int = 9) -> list[Candidate]:
+    """Join nearby events only when one recording contains the whole sequence."""
+    views = {}
+    for item in pool:
+        for mark in item.cut.marks:
+            views.setdefault((item.match_id, mark.uid), []).append((item, mark))
+
+    def position(pair):
+        item, mark = pair
+        return item.origin + mark.frame
+
+    groups = []
+    common = set()
+    for options in sorted(views.values(), key=lambda v: position(v[0])):
+        sources = {c.cut.source["sha256"] for c, _ in options}
+        if (common & sources and position(options[0]) - position(groups[-1][-1][0]) <= gap * FPS
+                and position(options[0]) - position(groups[-1][0][0]) <= 14 * FPS):
+            groups[-1].append(options)
+            common &= sources
+        else:
+            groups.append([options])
+            common = sources
+
+    result = []
+    for group in groups:
+        choices = []
+        for item, first in group[0]:
+            marks = [m for options in group for c, m in options if c is item]
+            if len(marks) != len(group):
+                continue
+            cut = item.cut
+            lead = min(first.frame - cut.first, 6 * FPS)
+            tail = min(cut.stop - marks[-1].frame, 5 * FPS)
+            rank = (cut.correction is not None, min(lead, tail), lead + tail,
+                    -cut.source["clock_uncertainty_ms"], cut.source["sha256"])
+            choices.append((rank, replace(item, cut=replace(cut, marks=tuple(marks),
+                            accent=marks[-1].frame if cut.correction is not None else None))))
+        result.append(max(choices, key=lambda pair: pair[0])[1])
+    return result
+
+
+def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected: list) -> list[Cut]:
+    """Budget unique encounters, compress context before dropping action."""
+    scenes = _encounters(pool)
+    if not scenes:
+        return []
+    marks = [m for c in scenes for m in c.cut.marks]
+    kills = sum(m.kind == "kill" for m in marks)
+    paired = {m.knock_id for m in marks if m.kind == "kill"}
+    knocks = sum(m.kind == "knock" and m.uid not in paired for m in marks)
+    seconds = (6 + 4 * len({c.match_id for c in scenes}) + 7 * kills + 4 * knocks
+               + 3 * sum(m.kind in ("revive", "rescued") for m in marks)
+               + 8 * sum(m.kind == "win" for m in marks))
     beat = FPS * 60 / bpm
-    for i, item in enumerate(order):
+    # Reserve the full span between marks, including their clock error.
+    def bounds(item, scale):
         cut = item.cut
-        last = i == len(order) - 1
+        win = cut.marks[-1].kind == "win"
+        margin = math.ceil(cut.source["clock_uncertainty_ms"] * FPS / 1000)
+        lead = round((1.5 + 3 * scale) * FPS) + margin
+        tail = round((4 if win else 1 + 1.5 * scale) * FPS) + margin
+        return (max(cut.first, cut.marks[0].frame - lead),
+                min(cut.stop, cut.marks[-1].frame + tail))
+
+    if sum(bounds(c, 0)[1] - bounds(c, 0)[0] for c in scenes) > limit:
+        scenes = _encounters(pool, gap=3)
+    # Split shared source time before ordering the finale, even across F10 saves.
+    trimmed = []
+    for i, c in enumerate(scenes):
+        a, b = c.cut.first, c.cut.stop
+        if i:
+            prev = scenes[i-1]
+            a = max(a, (prev.origin + prev.cut.marks[-1].frame + c.origin + c.cut.marks[0].frame)//2 - c.origin)
+        if i + 1 < len(scenes):
+            nxt = scenes[i+1]
+            b = min(b, (c.origin + c.cut.marks[-1].frame + nxt.origin + nxt.cut.marks[0].frame)//2 - c.origin)
+        trimmed.append(replace(c, cut=replace(c.cut, first=a, stop=b)))
+
+    selected = []
+    reserve = 0
+    for item in sorted(trimmed, key=_weight, reverse=True):
+        left, right = bounds(item, 0)
+        if reserve + right - left > limit:
+            rejected.append({"sha256": item.cut.source["sha256"], "reason": "time_budget",
+                             "events": [m.uid for m in item.cut.marks]})
+        else:
+            reserve += right - left
+            selected.append(item)
+    if not selected:
+        return []
+    final = max(selected, key=lambda c: (_weight(c), c.origin)).match_id
+    selected.sort(key=lambda c: (c.match_id == final, c.origin + c.cut.marks[0].frame))
+    # Start on action. A standalone revive is a breather, not the hook.
+    if len(selected) > 2 and all(m.kind in ("revive", "rescued") for m in selected[0].cut.marks):
+        selected.insert(1, selected.pop(0))
+    budget = min(limit, max(seconds * FPS, reserve))
+    scale = min(1, (budget - reserve) / (len(selected) * FPS * 4.5))
+    cuts, at = [], 0
+    for i, item in enumerate(selected):
+        cut = item.cut
+        last = i == len(selected) - 1
         role = "climax" if last else "hook" if not i else "rise"
-        margin = math.ceil((cut.source.get("clock_uncertainty_ms") or 0) * FPS / 1000)
-        lead = (3 if not last else 4) * FPS + margin
-        tail = max(round(1.5 * FPS), margin + 3) if last else FPS + margin
-        start = max(cut.first, cut.marks[0].frame - lead)
-        stop = min(cut.stop, cut.marks[-1].frame + round(tail))
-        # Spend up to two additional beats on context to land the cut on a beat.
-        length = stop - start
+        left, right = bounds(item, 0)
+        reserve -= right - left
+        a, b = bounds(item, scale)
+        allowance = budget - at - reserve
+        if b - a > allowance:
+            a, b = left, right
         phase = offset * FPS
-        next_beat = math.ceil((at + length - phase) / beat)
         options = []
         speech = _speech(cut.source)
-        for n in (next_beat, next_beat + 1):
-            extra = round(phase + n * beat) - at - length
-            minimum = extra if last else max(0, stop + extra - cut.stop)
-            for left in range(minimum, min(extra, start - cut.first) + 1):
-                a, b = start - left, stop + extra - left
-                clipped = sum(x < a < y or x < b < y for x, y in speech)
-                options.append((clipped, extra, abs(left - extra * .7), a, b))
+        for n in range(round((at + b - a - phase) / beat) - 1, round((at + b - a - phase) / beat) + 2):
+            length = round(phase + n * beat) - at
+            if length > allowance or length < right - left:
+                continue
+            for start in range(max(cut.first, right - length), min(left, cut.stop - length) + 1):
+                end = start + length
+                clipped = sum(x < start < y or x < end < y for x, y in speech)
+                options.append((clipped, abs(a - start) + abs(b - end), start, end))
         if options:
-            start, stop = min(options)[-2:]
-        cuts.append(replace(cut, first=start, stop=stop, role=role))
-        at += stop - start
+            a, b = min(options)[-2:]
+        cuts.append(replace(cut, first=a, stop=b, role=role))
+        at += b - a
+    expected = {m.uid for m in marks if m.kind == "kill"}
+    missing = expected - {m.uid for cut in cuts for m in cut.marks}
+    if missing - {uid for row in rejected for uid in row.get("events", [])}:
+        raise ValueError("unaccounted_kill")
     return cuts
+
+
+def coverage(edit: dict, report: dict) -> dict:
+    """Audit confirmed personal events independently from the number of files."""
+    seen = {uid for shot in edit["shots"] for uid in shot["evidence"]}
+    skipped = {uid for r in edit["rejected"] for uid in r.get("events", [])}
+    result = {"frames": edit["frames"], "shots": len(edit["shots"]), "events": {}}
+    for kind in ("kill", "knock", "revive", "win"):
+        ids = {e["id"] for match in report["matches"] for e in match["events"]
+               if e["kind"] == kind and e["actor"] == ("squad" if kind == "win" else "self")}
+        result["events"][kind] = dict(total=len(ids), included=len(ids & seen),
+                                      time_budget=len(ids & skipped), unavailable=len(ids - seen - skipped))
+    return result
 
 
 def _sequence(chosen: list[Candidate], bpm: float, offset: float) -> tuple[list[Cut], str]:
@@ -421,11 +540,17 @@ def _story(catalog: dict, report: dict | None, options: dict, bpm: float, offset
     for key, source in catalog.items():
         if outro and key == outro.source["sha256"]:
             continue
-        result = "excluded" if key in exclude else _candidate(source, matches, player, anchors.get(key, []))
+        result = "excluded" if key in exclude else _candidate(source, matches, player, anchors.get(key, []), multi=hype)
         if isinstance(result, str):
             rejected.append({"sha256": key, "reason": result})
         else:
             pool.append(result)
+    if hype:
+        limit = 120 * FPS - (outro.stop - outro.first if outro else 0)
+        cuts = _hype(pool, bpm, offset, limit, rejected)
+        if outro:
+            cuts.append(outro)
+        return cuts, "hype-v2" if cuts else "empty", rejected
     budget = min(150 * FPS, MAX_FRAMES - (outro.stop - outro.first if outro else 0))
     chosen = []
     for candidate in sorted(pool, key=Candidate.rank, reverse=True):
@@ -440,10 +565,7 @@ def _story(catalog: dict, report: dict | None, options: dict, bpm: float, offset
             continue
         rejected.append({"sha256": candidate.cut.source["sha256"], "reason": reason})
     chosen.sort(key=lambda item: item.origin + item.cut.first)
-    if hype and chosen and not outro:
-        cuts, template = _hype(chosen, bpm, offset), "hype-v1"
-    else:
-        cuts, template = _sequence(chosen, bpm, offset)
+    cuts, template = _sequence(chosen, bpm, offset)
     if outro:
         cuts.append(outro)
         if len(cuts) == 1:

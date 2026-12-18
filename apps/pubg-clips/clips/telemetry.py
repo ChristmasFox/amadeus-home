@@ -114,7 +114,12 @@ def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
                        "actor": role(actor) if actor else "squad"}
         if target:
             events[uid]["target"] = role(target)
+        if actor == player_id and kind == "knock":
+            knocks[target] = uid
+        elif kind == "kill" and target in knocks:
+            events[uid]["knock_id"] = knocks.pop(target)
 
+    knocks = {}
     for item in logs:
         if item["_T"] not in _ACTIONS:
             continue
@@ -125,6 +130,7 @@ def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
         actor = (item.get(source) or {}).get("accountId")
         victim = item["victim"].get("accountId")
         if kind == "revive":
+            knocks.pop(victim, None)
             if actor in squad and victim in squad:
                 add(at, kind, actor, victim)
         elif victim in squad:
