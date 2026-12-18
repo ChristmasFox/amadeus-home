@@ -42,7 +42,11 @@ def pending(state: Path) -> list[dict]:
 
 def destination(library: Path, item: dict) -> Path:
     instant = wire.timestamp(item["requested_at"] or item["stored_at"])
-    stamp = instant.astimezone(SHANGHAI).strftime("%Y-%m-%d %H-%M-%S")
+    local = instant.astimezone(SHANGHAI)
+    library = library / local.strftime("%Y-%m-%d")
+    if library.is_symlink():
+        raise ValueError("bad_day")
+    stamp = local.strftime("%H-%M-%S")
     folder = library / stamp
     number = 1
     while os.path.lexists(folder):
@@ -51,11 +55,20 @@ def destination(library: Path, item: dict) -> Path:
     return folder
 
 
+def _candidates(library: Path):
+    for path in library.iterdir():
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", path.name):
+            if not path.is_symlink() and path.is_dir():
+                yield from path.iterdir()
+        else:
+            yield path
+
+
 def _folders(library: Path) -> dict[str, Path]:
     folders = {}
-    for folder in library.iterdir():
+    for folder in _candidates(library):
         key = folder.name
-        if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d-\d\d-\d\d(?: \(\d+\))?", key):
+        if re.fullmatch(r"(?:\d{4}-\d\d-\d\d )?\d\d-\d\d-\d\d(?: \(\d+\))?", key):
             if folder.is_symlink() or not folder.is_dir():
                 continue
             try:
@@ -66,7 +79,7 @@ def _folders(library: Path) -> dict[str, Path]:
                 wire.identity(key, item)
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-        elif not wire.KEY.fullmatch(key):
+        elif folder.parent != library or not wire.KEY.fullmatch(key):
             continue
         if key in folders:
             raise ValueError("duplicate_original")
@@ -207,7 +220,12 @@ def _store(library: Path, drop: Path, key: str, plan: dict, clock: dict) -> dict
         item.update(_probe(path, plan["tracks"]), **clock, stored_at=wire.utc())
         wire.publish(temp / "manifest.json", item)
         _sync(temp)
-        temp.rename(destination(library, item))
+        target = destination(library, item)
+        target.parent.mkdir(mode=0o700, exist_ok=True)
+        if target.parent.is_symlink():
+            raise ValueError("bad_day")
+        temp.rename(target)
+        _sync(target.parent)
         _sync(library)
         return item
     finally:
