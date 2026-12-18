@@ -86,7 +86,7 @@ function selectFrames(pixels, duration, limit) {
   return selected;
 }
 
-export function sample(file, limit = modes.standard, deep = false) {
+export function sample(file, limit = modes.standard) {
   if (!Number.isInteger(limit) || limit < 1) throw Error('invalid limit');
   const input = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm,avi,mpeg,mpegts,flv', '-i', file];
   const info = JSON.parse(media('ffprobe', [...input, '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json']));
@@ -105,11 +105,10 @@ export function sample(file, limit = modes.standard, deep = false) {
     const count = pixels.length / (32 * 24 * 3);
     const indices = selectFrames(pixels, duration, limit);
     const jpeg = i => readFileSync(join(dir, String(i).padStart(3, '0') + '.jpg'));
-    const target = Math.min(limit, count, deep ? 16 : Math.min(4, Math.ceil(duration / 2)));
-    if (deep) indices.length = 0;
+    const target = Math.min(limit, count, Math.min(4, Math.ceil(duration / 2)));
     for (let n = 0; n < target && indices.length < target; n++) {
       const i = Math.round(n * (count - 1) / Math.max(1, target - 1));
-      if (!indices.includes(i) && (deep || !indices.some(j => jpeg(i).equals(jpeg(j))))) indices.push(i);
+      if (!indices.includes(i) && !indices.some(j => jpeg(i).equals(jpeg(j)))) indices.push(i);
     }
     const frames = indices.sort((a, b) => a - b).map(i => ({
       time: (i / 2).toFixed(2),
@@ -193,16 +192,7 @@ if (import.meta.main) {
   process.umask(0o077);
   const [, , file, mode] = process.argv;
   try {
-    if (mode === 'main-frames') {
-      if (statSync(file).size > 52428800) throw Error('too large');
-      const clip = sample(resolve(file), 16, true);
-      let speech;
-      if (clip.audio) {
-        const provider = JSON.parse(readFileSync(join(root, 'openclaw.json'))).models.providers.nine_router;
-        speech = await transcribe(provider, clip).catch(() => '转写失败');
-      }
-      console.log(JSON.stringify({ frames: clip.frames, truncated: clip.truncated, speech }));
-    } else console.log(await analyze(resolve(file), mode));
+    console.log(await analyze(resolve(file), mode));
   } catch {
     console.log('未能分析此视频，请勿猜测其内容。');
   }

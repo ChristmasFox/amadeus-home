@@ -82,7 +82,7 @@ test('equally strong cuts stay distributed across the timeline', t => {
   assert.ok(times.every((n, i) => !i || n - times[i - 1] <= 5), String(times));
 });
 
-import { wantsDeepVideo, mainVideo, forMainModel } from './video-main.mjs';
+import { wantsDeepVideo, mainVideo } from './video-main.mjs';
 
 test('intent follows the selected model, including negation and indirect requests', async t => {
   const cfg = JSON.parse(readFileSync(new URL('openclaw.json.example', import.meta.url)));
@@ -107,7 +107,7 @@ test('intent follows the selected model, including negation and indirect request
   assert.equal(await wantsDeepVideo(ctx, cfg, '深度分析', active), false);
 });
 
-test('main model receives ordered JPEGs, text-only model retains unrelated images only', async t => {
+test('standard mode preserves subtle motion at higher resolution', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'video-main-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const path = join(dir, 'small changes.mp4');
@@ -116,14 +116,47 @@ test('main model receives ordered JPEGs, text-only model retains unrelated image
     '-c:v', 'libx264', path]);
   const clip = sample(path);
   assert.ok(clip.frames.length >= 2);
-  const result = await mainVideo({ getPath: async () => ({ path }) }, 2);
-  assert.match(result.text, /0.00、0.50/);
-  assert.equal(result.images.length, 8);
-  const jpeg = Buffer.from(result.images[0].data, 'base64');
+  const jpeg = Buffer.from(clip.frames[0].url.split(',')[1], 'base64');
   assert.equal(execFileSync('ffprobe', ['-v','error','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'], {input:jpeg}).toString().trim(), '1024,576');
-  const cfg = { models: { providers: { p: { models: [{ id: 'visual', input: ['text','image'] }, { id:'text', input:['text'] }] } } } };
-  const images = [{ type:'image' }, ...result.images];
-  assert.equal(forMainModel(images, cfg, 'p', 'visual'), images);
-  for (const id of ['text', 'unknown']) assert.deepEqual(forMainModel(images, cfg, 'p', id), [images[0]]);
-  assert.match((await mainVideo({ getPath: async () => { throw Error(); } }, 0)).text, /读取失败/);
+});
+
+test('native reads honor requested audio and frames past 120s, or fall back without guessing', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'native-video-'));
+  const path = join(dir, 'fixture.mp4');
+  process.env.VIDEO_TEST_ONLY = 'fixture';
+  t.after(() => { delete process.env.VIDEO_TEST_ONLY; rmSync(dir, { recursive: true }); });
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=4:d=130',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=130', '-c:v', 'libx264', '-c:a', 'aac', path]);
+  const cfg = JSON.parse(readFileSync(new URL('openclaw.json.example', import.meta.url)));
+  cfg.models.providers.nine_router.apiKey = { id: 'VIDEO_TEST_ONLY' };
+  const active = { provider: 'nine_router', model: 'fixture' };
+  const cache = { getPath: async () => ({ path }) };
+  const run = request => mainVideo(cache, 0, cfg, active, '深度理解一下这个视频', request);
+  const catalog = videoInput => Response.json({ data: [{ id: active.model, capabilities: { videoInput } }] });
+  const message = () => Response.json({ output: [{type:'message', content:[{type:'output_text',text:'blue'}]}] });
+  assert.equal((await run(async () => catalog(false))).ok, false);
+  assert.equal((await run(async url => url.endsWith('/models') ? catalog(true) : message())).ok, false);
+  assert.equal((await run(async () => { throw Error('offline'); })).ok, false);
+  const requests = [];
+  const result = await run(async (url, opts) => {
+    if (url.endsWith('/models')) return catalog(true);
+    const body = JSON.parse(opts.body);
+    requests.push(body);
+    if (requests.length > 1) return message();
+    const base = { execution: 'client', video_id: 'clip' };
+    return Response.json({ output: [
+      { ...base, type:'video_metadata_call', call_id:'meta' },
+      { ...base, type:'video_read_call', call_id:'end', compression:0.05, modalities:['frames','audio'],
+        start_seconds:125, end_seconds:130, frames:{fps:4, crop:{width:100,height:100,x:10,y:10}, size:{width:80,height:80}} },
+    ] });
+  });
+  assert.ok(result.ok);
+  assert.equal(requests[0].model, active.model);
+  assert.equal(requests[0].input[0].content[1].type, 'input_video_reference');
+  const history = requests[1].input;
+  assert.equal(history[2].compression, 0.05);
+  assert.equal(history[3].output.duration_seconds, 130);
+  assert.equal(history[4].output.frames.length, 20);
+  assert.equal(history[4].output.frames.at(-1).timestamp_seconds, 129.75);
+  assert.match(history[4].output.audio.audio_url, /^data:audio\/wav;base64,/);
 });
