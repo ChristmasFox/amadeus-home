@@ -12,7 +12,7 @@ USER root
 # 48 kHz Ogg/Opus voice notes. Without ffmpeg, a healthy TTS response cannot be
 # delivered as WhatsApp PTT. Keep this in the immutable OpenClaw image.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg busybox-static \
+    && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libopus
 
@@ -49,6 +49,11 @@ RUN set -eux; \
     printf '%s\n' '#!/bin/sh' 'set -eu' 'case "$(uname -m)" in' '  aarch64) libc_dir=aarch64-linux-gnu ;;' '  x86_64) libc_dir=x86_64-linux-gnu ;;' '  *) echo "unsupported runtime architecture" >&2; exit 1 ;;' 'esac' 'export LD_LIBRARY_PATH="/opt/amadeus-glibc/usr/lib/$libc_dir:/lib/$libc_dir:/usr/lib/$libc_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"' 'exec /usr/local/bin/node.glibc "$@"' > /usr/local/bin/node; \
     chmod 755 /usr/local/bin/node /usr/local/bin/node.glibc; \
     rm -f /tmp/libc6.deb
+
+# Keep the static launcher independent of the large cached codec layer.
+RUN apt-get -o Acquire::Retries=3 update \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends busybox-static \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY infra/docker/casaos/openclaw/ffmpeg-clean-env.sh /opt/amadeus/ffmpeg-clean-env.sh
 # Bake the canonical product identity into the immutable runtime for direct post-switch verification.
