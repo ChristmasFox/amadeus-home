@@ -5,7 +5,7 @@ import { configFor, type AmadeusConfig } from './config.js';
 import { localClockParts } from './lab-chatter.js';
 
 export const STATUS_TTL_MS = 24 * 60 * 60_000;
-export const STATUS_EVENT_HISTORY_MS = 7 * STATUS_TTL_MS;
+export const STATUS_HISTORY_MS = 7 * STATUS_TTL_MS;
 
 export interface PostedStatusRecord {
   id: string;
@@ -15,8 +15,6 @@ export interface PostedStatusRecord {
   postedAt: number;
   caption: string;
   imageSummary?: string;
-  eventId?: string;
-  eventCategory?: string;
   perspective: 'pov' | 'character' | 'text';
 }
 
@@ -71,20 +69,20 @@ export class LabLifeStateStore {
   }
 
   setDaily(agentId: string, dailyState: DailyPersonaState, nowMs = Date.now()): void {
-    const state = this.load(nowMs, STATUS_EVENT_HISTORY_MS);
+    const state = this.load(nowMs, STATUS_HISTORY_MS);
     state.daily[agentId] = dailyState;
     this.write(state);
   }
 
   recordStatus(record: PostedStatusRecord, nowMs = Date.now()): void {
-    const state = this.load(nowMs, STATUS_EVENT_HISTORY_MS);
+    const state = this.load(nowMs, STATUS_HISTORY_MS);
     state.statuses.push(record);
     if (state.statuses.length > 48) state.statuses = state.statuses.slice(-48);
     this.write(state);
   }
 
   recentStatuses(nowMs = Date.now(), maxAgeMs = STATUS_TTL_MS): PostedStatusRecord[] {
-    return this.load(nowMs, Math.min(maxAgeMs, STATUS_EVENT_HISTORY_MS)).statuses;
+    return this.load(nowMs, Math.min(maxAgeMs, STATUS_HISTORY_MS)).statuses;
   }
 }
 

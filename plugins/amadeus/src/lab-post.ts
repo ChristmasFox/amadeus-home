@@ -3,11 +3,7 @@ import type { ImageGenerator } from './lab-personas.js';
 
 export const POST_IMAGE_TIMEOUT_MS = 600_000;
 
-export const POST_VOICE = [
-  '像给熟人发照片。想想你在意什么，写照片看不出来的那半句。可以只说几个字，也可以补一句临时改的主意。',
-  '角色感放在你的偏好、分寸和你注意到的细节里。偶尔也会懒得解释。不要每条都塞口头禅、实验、机关、世界线、拟人或省略号。',
-  '别复述题面或描述整张图。避免每次都铺垫一件小事，再用“偏偏”“竟然”“原来”强行反转。不要编造群友说过的话或私人经历。',
-].join('');
+export const POST_VOICE = '想说什么、怎么说都由你。只分享适合公开的内容，不引用私聊或编造群友的发言。';
 
 function compact(text: string): string {
   return text.toLowerCase().replace(/@[\p{L}\p{N}_+]+/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
@@ -34,7 +30,7 @@ export async function draftPhotoPost(
   parse: (raw: string) => { caption?: string; imagePrompt?: string; imageSummary?: string } | undefined,
 ) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const instruction = attempt ? '\n上一稿缺少图文内容或与近期文案雷同。换一个关注点和开头，重新给出完整 JSON。' : '';
+    const instruction = attempt ? '\n上一稿缺少图文内容或与近期文案雷同。请重新构思并给出完整 JSON。' : '';
     const draft = parse(await complete(prompt + instruction, AbortSignal.timeout(45_000)));
     if (typeof draft?.caption !== 'string' || typeof draft.imagePrompt !== 'string') continue;
     const caption = draft.caption.replace(/\[react:[^\]]*\]/giu, '').trim();

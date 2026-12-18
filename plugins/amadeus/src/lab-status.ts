@@ -5,8 +5,7 @@ import { configFor, type AmadeusConfig } from './config.js';
 import { nineRouterCompleter, type Completer } from './dm-digest.js';
 import { groupMemberWhatsAppMentions, type GroupMemberMention } from './identity.js';
 import { localClockParts, type LocalClockParts } from './lab-chatter.js';
-import { LabLifeStateStore, STATUS_EVENT_HISTORY_MS, type DailyPersonaState, type PostedStatusRecord } from './lab-life-state.js';
-import { pickLabStatusEvent, type LabStatusEvent } from './lab-status-events.js';
+import { LabLifeStateStore, STATUS_HISTORY_MS, type DailyPersonaState, type PostedStatusRecord } from './lab-life-state.js';
 import {
   discoverLabPersonas,
   getWhatsAppDirectSender,
@@ -64,7 +63,7 @@ export function buildDailyLifeStatePrompt(persona: LabPersona, clock: LocalClock
     '',
     `今天是 ${clock.dateKey}（${clock.weekday}，Asia/Shanghai）。请为自己设定今天的公开日常状态（绝对不要涉及任何私人聊天隐私）。`,
     '只返回一个 JSON 对象，字段如下：',
-    '{"mood":"简短中文心情，15字以内","currentActivity":"今天主要在研究/折腾/忙什么，25字以内","scheduleHint":"上午/下午/晚上的简短节奏，35字以内"}',
+    '{"mood":"简短中文心情，15字以内","currentActivity":"今天的安排，25字以内","scheduleHint":"上午/下午/晚上的简短节奏，35字以内"}',
   ].join('\n');
 }
 
@@ -73,7 +72,6 @@ export function buildStatusPostPrompt(input: {
   daily: DailyPersonaState;
   clock: LocalClockParts;
   perspective: 'pov' | 'character';
-  event: LabStatusEvent;
   recentPosts: readonly PostedStatusRecord[];
 }): string {
   const visualDirection = input.perspective === 'pov'
@@ -85,21 +83,14 @@ export function buildStatusPostPrompt(input: {
     '',
     `现在是 ${input.clock.label}（Asia/Shanghai）。`,
     `今天的心情是「${input.daily.mood}」，原本在忙「${input.daily.currentActivity}」，这些只作背景。`,
-    `虚构日常的灵感（可以换细节、换结果，不要照着改写）：${input.event.scene}`,
     POST_VOICE,
-    '这是动态，写给自己留个纪念。不要向读者提问、总结道理或打招呼。只写虚构的公开日常，不引用私人聊天。',
-    `配图视角：${visualDirection}。配图要和文案讲同一件事，拍下有辨识度的动作、物件或结果。光线和构图跟着地点、时段和动作走。`,
+    `发一条 WhatsApp 动态，配图与文案相符。视角：${visualDirection}。`,
     ...(recentPosts.length ? [
       `近期已发动态（仅作为避重参考）：${JSON.stringify(recentPosts)}`,
-      '换一个拍摄主体、场面和文案写法，避免改写最近的动态。',
     ] : []),
     '',
-    '只返回一个 JSON 对象，不要附加任何解释或代码块标记：',
-    '{',
-    '  "caption": "中文短句，长短随意（可以只有几个字，不要[react:...]标签或旁白）",',
-    '  "imageSummary": "一句话中文概括这张图画了什么（供你自己事后记得发过什么图，25字以内）",',
-    '  "imagePrompt": "English anime visual novel style illustration prompt in Steins;Gate aesthetic (detailed lighting, candid everyday atmosphere, no text or watermark)"',
-    '}',
+    '只输出 JSON。',
+    '{"caption":"中文动态","imageSummary":"简短中文图片摘要","imagePrompt":"English anime visual novel illustration prompt, no text or watermark"}',
   ].join('\n');
 }
 
@@ -190,10 +181,9 @@ export class LabStatusController {
     const daily = await this.ensureDailyState(persona, clock, nowMs);
     const perspective: 'pov' | 'character' = this.random() < this.policy.povProbability ? 'pov' : 'character';
 
-    const history = this.deps.store.recentStatuses(nowMs, STATUS_EVENT_HISTORY_MS);
-    const event = pickLabStatusEvent(history, this.random);
+    const history = this.deps.store.recentStatuses(nowMs, STATUS_HISTORY_MS);
 
-    const prompt = buildStatusPostPrompt({ persona, daily, clock, perspective, event, recentPosts: history });
+    const prompt = buildStatusPostPrompt({ persona, daily, clock, perspective, recentPosts: history });
     const draft = await draftPhotoPost(prompt, history.map(s => s.caption), this.deps.complete,
       raw => parseJsonBlock<{ caption?: string; imageSummary?: string; imagePrompt?: string }>(raw));
     if (!draft) return { ok: false, reason: 'empty_or_invalid_output' };
@@ -213,8 +203,6 @@ export class LabStatusController {
       displayName: persona.displayName,
       postedAt,
       caption,
-      eventId: event.id,
-      eventCategory: event.category,
       ...(imageSummary ? { imageSummary } : {}),
       perspective,
     }, postedAt);

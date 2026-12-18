@@ -29,31 +29,6 @@ export const LAB_SPEAKERS: readonly LabPersona[] = discoverLabPersonas({
   ],
 });
 
-export interface LabChatterScene {
-  id: string;
-  title: string;
-  direction: string;
-}
-
-export const LAB_CHATTER_SCENES: readonly LabChatterScene[] = [
-  { id: 'future-gadget-lab', title: '研究所日常', direction: '拿一个刚试过的点子给大家看，讲一个不太方便的地方。' },
-  { id: 'worldline-observation', title: '街头观察', direction: '拍一个路过时让你停下来的细节。你多看了一眼的原因是什么？' },
-  { id: 'fourth-wall-break', title: '打破第四面墙', direction: '从相机或聊天界面的一个小毛病聊起，别拿群里安静开场。' },
-  { id: 'pull-member-banter', title: '拿不定主意', direction: '把两个真实可见的选择拍在一起，讲讲自己偏向哪边。' },
-  { id: 'steins-gate-skit', title: '研究所伙伴', direction: '从伙伴的小习惯写一句很熟的人才懂的吐槽，给对方留点面子。' },
-  { id: 'music', title: '最近在听', direction: '听到某段旋律时正在干什么？可以只聊你反复听的那个地方。' },
-  { id: 'match', title: '游戏散场', direction: '刚放下手柄，聊一个让你还想再开一局的操作。' },
-  { id: 'detour', title: '绕路', direction: '想走一条平时不走的路，分享一个想再去的地点。' },
-  { id: 'taste', title: '口味偏好', direction: '说一种你很坚持、别人可能不太理解的吃法。' },
-  { id: 'weekend', title: '下次一起', direction: '看到适合一起体验的活动，提个轻松的邀请，不替别人安排时间。' },
-  { id: 'practice', title: '练习中', direction: '晒一下刚开始学的爱好，进度可以很小。' },
-  { id: 'reading', title: '刚读到这里', direction: '书或漫画翻到一半，聊一个让你想暂停的选择，不引用原文。' },
-  { id: 'nostalgia', title: '旧物', direction: '翻出一样舍不得换的旧东西，随口说它好用在哪。' },
-  { id: 'room', title: '换个位置', direction: '试着换个角落坐一会儿，聊聊新的视野或感受。' },
-  { id: 'sports', title: '动一动', direction: '散步、打球或骑车休息的间隙，随手发张现场照。' },
-  { id: 'colour', title: '配色', direction: '看到一个特别合你心意的颜色搭配，想拿来用在哪里？' },
-] as const;
-
 export interface LabChatterPolicy {
   timezone: string;
   activeStartHour: number;
@@ -166,19 +141,8 @@ export function pickLabSpeaker(
   return pool[pool.length - 1];
 }
 
-export function pickLabScene(
-  lastSceneId: string | undefined,
-  random: () => number = Math.random,
-  recentIds: readonly string[] = [],
-): LabChatterScene {
-  const pool = LAB_CHATTER_SCENES.filter(scene => scene.id !== lastSceneId && !recentIds.includes(scene.id));
-  const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
-  return pool[index] ?? LAB_CHATTER_SCENES[0]!;
-}
-
 export function buildLabChatterPrompt(input: {
   speaker: LabPersona;
-  scene: LabChatterScene;
   clock: LocalClockParts;
   otherSpeakers: readonly LabPersona[];
   memberNames: readonly string[];
@@ -199,22 +163,19 @@ export function buildLabChatterPrompt(input: {
   const lines = [
     input.speaker.personaHint,
     '',
-    `现在是主群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。你想把手头一件事分享给熟人。`,
+    `现在是主群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。给群里发条带图消息。`,
     `群里在线的实验室伙伴：${otherAis}。`,
     `本群成员（可直接用对应 @称呼 呼唤对方）：${members}。`,
     ...(input.hasSaul ? [saulHint] : []),
     ...(statusHint ? [statusHint] : []),
-    '',
-    `本次场景灵感【${input.scene.title}】：${input.scene.direction}`,
-    '',
   ];
   const view = input.withPhoto === 'pov' ? '本人随手拍的第一视角，不出现本人正脸' : '本人自然出镜的抓拍';
   lines.push(
     POST_VOICE,
-    '场景只给方向，自己想一个这会儿会发生的小事。可以发一句感想就停，不必每次提问、点名或者叫人出来。最多 @ 一人。',
-    '近期冒泡只供避重，换话题也换句式：' + JSON.stringify(input.recentChatter ?? []),
-    '图文说同一件事，图片视角：' + view + '。只输出 JSON，不带旁白、角色名前缀或 [react:...]。',
-    '{"text":"发给群友的中文短消息","imagePrompt":"English anime visual novel illustration prompt matching the moment, character, place and time, no text or watermark"}',
+    '按需 @，最多一人。',
+    ...(input.recentChatter?.length ? ['近期冒泡（仅供避重）：' + JSON.stringify(input.recentChatter)] : []),
+    '图文说同一件事，图片视角：' + view + '。只输出 JSON。',
+    '{"text":"中文群消息","imagePrompt":"English anime visual novel illustration prompt matching the moment, character, place and time, no text or watermark"}',
   );
   return lines.join('\n');
 }
@@ -279,8 +240,7 @@ export interface LabChatterStateData {
   sentDateKey: string;
   sentCountToday: number;
   lastSpeakerId?: string;
-  lastSceneId?: string;
-  recent?: Array<{ scene: string; text: string }>;
+  recent?: Array<{ text: string }>;
 }
 
 function emptyChatterState(): LabChatterStateData {
@@ -301,7 +261,7 @@ export class LabChatterStateStore {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<LabChatterStateData>;
       return {
         version: 1,
-        recent: Array.isArray(parsed.recent) ? parsed.recent.filter(x => typeof x?.scene === 'string' && typeof x.text === 'string').slice(-10) : [],
+        recent: Array.isArray(parsed.recent) ? parsed.recent.filter(x => typeof x?.text === 'string').slice(-10) : [],
         lastActivityAt: typeof parsed.lastActivityAt === 'number' && Number.isFinite(parsed.lastActivityAt) ? parsed.lastActivityAt : 0,
         nextEligibleAt: typeof parsed.nextEligibleAt === 'number' && Number.isFinite(parsed.nextEligibleAt) ? parsed.nextEligibleAt : 0,
         sentDateKey: typeof parsed.sentDateKey === 'string' ? parsed.sentDateKey : '',
@@ -309,7 +269,6 @@ export class LabChatterStateStore {
           ? Math.floor(parsed.sentCountToday)
           : 0,
         ...(typeof parsed.lastSpeakerId === 'string' && parsed.lastSpeakerId ? { lastSpeakerId: parsed.lastSpeakerId } : {}),
-        ...(typeof parsed.lastSceneId === 'string' && parsed.lastSceneId ? { lastSceneId: parsed.lastSceneId } : {}),
       };
     } catch {
       return emptyChatterState();
@@ -354,7 +313,6 @@ export class LabChatterController {
   private sentCountToday = 0;
   private lastSpeakerId: string | undefined;
   private recent: NonNullable<LabChatterStateData['recent']> = [];
-  private lastSceneId: string | undefined;
 
   constructor(private readonly deps: LabChatterDeps) {
     this.policy = { ...DEFAULT_LAB_CHATTER_POLICY, ...deps.policy };
@@ -368,7 +326,6 @@ export class LabChatterController {
       this.sentDateKey = saved.sentDateKey;
       this.sentCountToday = saved.sentCountToday;
       this.lastSpeakerId = saved.lastSpeakerId;
-      this.lastSceneId = saved.lastSceneId;
       this.recent = saved.recent ?? [];
     }
   }
@@ -383,7 +340,6 @@ export class LabChatterController {
       sentDateKey: this.sentDateKey,
       sentCountToday: this.sentCountToday,
       ...(this.lastSpeakerId ? { lastSpeakerId: this.lastSpeakerId } : {}),
-      ...(this.lastSceneId ? { lastSceneId: this.lastSceneId } : {}),
     });
     this.lastPersistedActivityAt = this.lastActivityAt;
   }
@@ -404,7 +360,7 @@ export class LabChatterController {
     return gap;
   }
 
-  async tick(): Promise<{ action: 'sent' | 'skipped'; reason: string; speakerId?: string; sceneId?: string; withPhoto?: boolean }> {
+  async tick(): Promise<{ action: 'sent' | 'skipped'; reason: string; speakerId?: string; withPhoto?: boolean }> {
     const nowMs = this.now();
     const clock = localClockParts(nowMs, this.policy.timezone);
     let dirty = this.lastActivityAt > this.lastPersistedActivityAt;
@@ -443,7 +399,6 @@ export class LabChatterController {
     if (!speaker) {
       return { action: 'skipped', reason: 'no_enabled_speaker' };
     }
-    const scene = pickLabScene(this.lastSceneId, this.random, this.recent.map(x => x.scene));
     const peers = await this.deps.peers?.(groupId, speaker.accountId) ?? [];
     const memberNames = this.deps.groupMemberNames(groupId);
     const otherSpeakers = enabled.filter((item) => item.id !== speaker.id);
@@ -452,7 +407,6 @@ export class LabChatterController {
     const photoPerspective = this.random() < this.policy.povProbability ? 'pov' : 'character';
     const prompt = buildLabChatterPrompt({
       speaker,
-      scene,
       clock,
       otherSpeakers,
       memberNames,
@@ -494,15 +448,14 @@ export class LabChatterController {
     });
     await sender.sendGroupImage(groupId, image, message, text);
     if (wokeCompanion) this.deps.markCompanionChain?.(groupId, 1);
-    this.recent = [...this.recent, { scene: scene.id, text: text.replace(/@[^\s，。！？、]+/gu, '@群友') }].slice(-10);
+    this.recent = [...this.recent, { text: text.replace(/@[^\s，。！？、]+/gu, '@群友') }].slice(-10);
     this.sentCountToday += 1;
     this.lastSpeakerId = speaker.id;
-    this.lastSceneId = scene.id;
     this.lastActivityAt = readyAt;
     this.scheduleNextGap(readyAt);
     this.persist();
-    this.deps.log?.(`lab chatter sent group=${groupId} speaker=${speaker.id} scene=${scene.id} photo=true woke_companion=${wokeCompanion}`);
-    return { action: 'sent', reason: 'ok', speakerId: speaker.id, sceneId: scene.id, withPhoto: true };
+    this.deps.log?.(`lab chatter sent group=${groupId} speaker=${speaker.id} photo=true woke_companion=${wokeCompanion}`);
+    return { action: 'sent', reason: 'ok', speakerId: speaker.id, withPhoto: true };
   }
 }
 

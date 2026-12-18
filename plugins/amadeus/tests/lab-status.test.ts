@@ -169,16 +169,14 @@ test('LabStatusController posts image Status to verified main-group audience and
     assert.equal(saved.length, 1);
     assert.equal(saved[0]!.caption, '这张唱片只有背面合我口味');
     assert.equal(saved[0]!.imageSummary, '试听机上没贴标签的唱片');
-    assert.equal(saved[0]!.eventId, 'record-store');
-    assert.match(postPrompts[0]!, /旧唱片店允许试听/u);
+    assert.match(postPrompts[0]!, /想说什么、怎么说都由你/u);
+    assert.doesNotMatch(postPrompts[0]!, /虚构日常的灵感|旧唱片店允许试听/u);
 
     nowMs += 25 * 60 * 60_000;
     assert.deepEqual(store.recentStatuses(nowMs), []);
     assert.equal((await controller.tick()).agentId, 'okabe');
     assert.equal(sentStatuses.length, 2);
-    assert.equal(store.recentStatuses(nowMs)[0]!.eventId, 'paper-planes');
     const secondPrompt = postPrompts[1]!;
-    assert.match(secondPrompt, /研究所临时比纸飞机/u);
     assert.match(secondPrompt, /试听机上没贴标签的唱片/u);
     assert.doesNotMatch(secondPrompt, /旧唱片店允许试听/u);
     failImage = true;

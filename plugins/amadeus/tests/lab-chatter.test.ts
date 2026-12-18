@@ -8,13 +8,11 @@ import {
   buildLabChatterPrompt,
   DEFAULT_LAB_CHATTER_POLICY,
   isWithinActiveHours,
-  LAB_CHATTER_SCENES,
   LAB_SPEAKERS,
   LabChatterController,
   LabChatterStateStore,
   labChatterPolicyFromConfig,
   localClockParts,
-  pickLabScene,
   pickLabSpeaker,
   resolveChatterMentions,
   sanitizeChatterOutput,
@@ -104,7 +102,7 @@ test('localClockParts follows DST and timezone changes and rejects invalid zones
   assert.equal(localClockParts(now, 'America/New_York').label, '2026-03-08 周日 03:00');
 });
 
-test('active hours, speaker rotation, scene rotation, and mention resolution behave cleanly', () => {
+test('active hours, speaker rotation, and mention resolution behave cleanly', () => {
   const policy = { timezone: 'Asia/Shanghai', activeStartHour: 10, activeEndHour: 23, activeEndMinute: 30, minGapMs: 60_000, maxGapMs: 120_000, quietAfterActivityMs: 20_000, maxPerDay: 4, povProbability: 0.7 };
   // 2026-12-07T01:30:00Z = 09:30 Asia/Shanghai (outside)
   assert.equal(isWithinActiveHours(localClockParts(Date.parse('2026-12-07T01:30:00Z')), policy), false);
@@ -115,18 +113,16 @@ test('active hours, speaker rotation, scene rotation, and mention resolution beh
 
   const nextSpeaker = pickLabSpeaker(LAB_SPEAKERS, 'okabe', () => 0.1);
   assert.notEqual(nextSpeaker?.id, 'okabe');
-  const nextScene = pickLabScene(LAB_CHATTER_SCENES[0]!.id, () => 0);
-  assert.notEqual(nextScene.id, LAB_CHATTER_SCENES[0]!.id);
 
   const prompt = buildLabChatterPrompt({
     withPhoto: 'pov',
     speaker: LAB_SPEAKERS[0]!,
-    scene: LAB_CHATTER_SCENES[2]!,
     clock: localClockParts(Date.parse('2026-12-07T07:00:00Z')),
     otherSpeakers: LAB_SPEAKERS.slice(1),
     memberNames: ['Arthur'],
   });
-  assert.match(prompt, /打破第四面墙/u);
+  assert.match(prompt, /想说什么、怎么说都由你/u);
+  assert.doesNotMatch(prompt, /场景灵感|打破第四面墙/u);
   assert.match(prompt, /@Arthur/u);
   assert.match(prompt, /@Okabe/u);
 
@@ -322,14 +318,12 @@ test('LabChatterController persists nextEligibleAt, lastActivityAt, and daily co
   }
 });
 
-test('recent scenes are excluded and near-duplicate drafts get only one rewrite before rendering', async () => {
+test('near-duplicate drafts get only one rewrite before rendering', async () => {
   const { draftPhotoPost, repeatsPost, POST_IMAGE_TIMEOUT_MS } = await import('../src/lab-post.js');
   assert.equal(POST_IMAGE_TIMEOUT_MS, 600_000);
   const recent = ['这家店的蓝莓派我能吃两块。'];
   assert.ok(repeatsPost('这家店的蓝莓派我能吃两块！', recent));
   assert.ok(repeatsPost('这家店的蓝莓派我能吃三块', recent));
-  const excluded = LAB_CHATTER_SCENES.slice(0, 10).map(s => s.id);
-  assert.ok(!excluded.includes(pickLabScene(undefined, () => 0, excluded).id));
   const parse = (raw: string) => JSON.parse(raw);
   let calls = 0;
   const result = await draftPhotoPost('prompt', recent, async () => JSON.stringify({

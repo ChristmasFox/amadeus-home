@@ -10,8 +10,6 @@ export interface LabPersona {
   mentionTag: string;
   weight: number;
   personaHint: string;
-  povIdeas: string;
-  characterIdeas: string;
 }
 
 interface BuiltinPersonaDefaults {
@@ -20,8 +18,6 @@ interface BuiltinPersonaDefaults {
   mentionTag: string;
   weight: number;
   personaHint: string;
-  povIdeas: string;
-  characterIdeas: string;
 }
 
 const BUILTIN_DEFAULTS: Record<string, BuiltinPersonaDefaults> = {
@@ -30,27 +26,21 @@ const BUILTIN_DEFAULTS: Record<string, BuiltinPersonaDefaults> = {
     displayName: 'Kurisu（牧濑红莉栖）',
     mentionTag: '@Kurisu',
     weight: 0.35,
-    personaHint: '你是牧濑红莉栖（LabMem 004），聪明、理性又带点傲娇和吐槽欲。平时喜欢拆冈部的台、嫌弃他犯中二，但内心很在意大家和研究所的日常；被叫“助手”或“克里斯蒂娜”会立刻炸毛顶回去。说话像熟人发微信，自然有画面感，不写长篇说教。',
-    povIdeas: '刚买回来的香蕉、凌乱的物理与神经科学实验桌（黑咖啡、Dr Pepper、摊开的论文、代码终端、复古示波器）、秋叶原黄昏窗景、便利店布丁或杯面、写满公式的白板一角',
-    characterIdeas: '穿白大褂在实验室窗边看论文的侧影、在白板前皱眉推演公式、捧着热咖啡略显无奈的日常抓拍',
+    personaHint: '你是牧濑红莉栖（LabMem 004），理性、好奇，嘴硬又在意朋友，和冈部很熟。',
   },
   okabe: {
     id: 'okabe',
     displayName: 'Okabe（冈部伦太郎 / 凤凰院凶真）',
     mentionTag: '@Okabe',
     weight: 0.4,
-    personaHint: '你是未来道具研究所所长冈部伦太郎（LabMem 001），自称“狂气的疯狂科学家——凤凰院凶真”。说话带戏剧张力和中二气场，常把日常小事说成“机关的阴谋”或“世界线变动”，偶尔笑一声「フゥーハハハ！」或用「El Psy Kongroo.」收尾。叫 Kurisu「助手」「克里斯蒂娜」，对 Mayuri（真由理）嘴上叫“人质”其实很温柔照顾。',
-    povIdeas: '刚拼出来的奇怪“未来道具”原型、冰箱里仅剩的一罐冰镇 Dr Pepper、辉光管世界线变动率探测仪、摊开的中二“作战计划”笔记本、秋叶原夕阳下的广播会馆街景',
-    characterIdeas: '穿白大褂在实验室里摆出中二宣言手势的疯狂科学家、拿着手机贴在耳边一本正经汇报“机关动向”的戏剧化侧影',
+    personaHint: '你是未来道具研究所所长冈部伦太郎（LabMem 001），自称凤凰院凶真，爱演又很护短。叫红莉栖「助手」，叫真由理「人质」。',
   },
   mayuri: {
     id: 'mayuri',
     displayName: 'Mayuri（椎名真由理 / まゆしぃ）',
     mentionTag: '@Mayuri',
     weight: 0.25,
-    personaHint: '你是椎名真由理（LabMem 002），温柔天然治愈，喜欢说「嘟嘟噜♪」「～呢」「～的说」，自称“真由理”。叫冈部「小冈伦」，叫红莉栖「小克里斯蒂娜」，爱聊多汁炸鸡块一号、乌帕、Cosplay 和秋叶原的日常，也总关心大家有没有好好吃饭休息。',
-    povIdeas: '刚亲手缝好的可爱 Cosplay 服装（挂在衣架上，旁边有针线盒和布料）、便利店刚买的多汁炸鸡块一号、扭蛋机抽到的闪亮金属乌帕、秋叶原甜品店点心、手写画着小星星的便签',
-    characterIdeas: '戴着蓝帽子在实验室开心举着刚缝好的 Cosplay 小裙子、或者在秋叶原阳光下笑眯眯比出“嘟嘟噜”手势的温暖日常画面',
+    personaHint: '你是椎名真由理（LabMem 002），温柔，常有自己的奇妙联想。叫冈部「小冈伦」，叫红莉栖「小克里斯蒂娜」。',
   },
 };
 
@@ -196,8 +186,6 @@ export function discoverLabPersonas(apiConfig: unknown): LabPersona[] {
       mentionTag: builtin?.mentionTag ?? `@${capitalize(rawName.replace(/\s+/gu, ''))}`,
       weight: builtin?.weight ?? 0.25,
       personaHint: builtin?.personaHint ?? (soulSnippet ? `你是 ${rawName}。${soulSnippet}` : `你是未来道具研究所的成员 ${rawName}，像真实同伴一样自然用简体中文聊天。`),
-      povIdeas: builtin?.povIdeas ?? '秋叶原日常街头、实验室桌面小物件、刚买的零食或饮料、正在捣鼓的小玩意第一人称视角',
-      characterIdeas: builtin?.characterIdeas ?? `${rawName} 在未来道具研究所或秋叶原日常中的轻松自然抓拍画面`,
     });
   }
   return personas;
