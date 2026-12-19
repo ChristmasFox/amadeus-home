@@ -144,6 +144,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
     const create = vm.runInNewContext(`
       ${source.slice(admission.start, admission.end)}
       ${functions}
+      ${source.slice(source.indexOf('// amadeus-whatsapp-group-round-v1'), source.indexOf('function createWebOnMessageHandler(params)'))}
       (options) => {
         const cfg = options.cfg;
         ${policy}
@@ -152,6 +153,8 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
         return messageDebouncer;
       }
     `, {
+      Date, __amadeusDeliveryBoundaryV2_20260930: { groupRoundsEnabled: id => id === 'room@g.us' },
+      hasControlCommand: () => false, isControlCommandMessage: () => false, amadeusGroupBot: () => false,
       ...native, fanInChannelIngressLifecycles, shouldDebounceTextInbound, setTimeout, clearTimeout, performance, getPrimaryIdentityId: sender => sender?.jid ?? sender?.lid,
       resolveAgentRoute, resolveWhatsAppGroupSessionRoute, resolveConfiguredBindingRoute, resolveGroupActivationFor,
       maybeMarkInboundAsRead: id => read.push(id), publishPendingWorkState() {},
@@ -179,6 +182,87 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       group: { mentions: { jids: mentions } },
       platform: { fromMe: false, senderJid, self: { jid, lid } },
     });
+    {
+      const turns = [];
+      const busy = Promise.withResolvers();
+      const roundQueue = queue(900, {
+        onMessage: msg => processAdmitted(msg, async ({ msg }) => {
+          turns.push(msg);
+          if (turns.length === 1) await busy.promise;
+        }),
+      });
+      const processAdmitted = vm.runInNewContext(`
+        ${source.slice(admission.start, admission.end)}
+        ${functions}
+        ${source.slice(source.indexOf('// amadeus-whatsapp-group-round-v1'), source.indexOf('function createWebOnMessageHandler(params)'))}
+        (msg, process) => {
+          const params = {};
+          globalThis.processMessage = process;
+          ${source.slice(source.indexOf('const processForRoute = async'), source.indexOf('return async (normalizedMsg) =>'))}
+          return processForRoute({}, msg, { sessionKey: 'room', accountId: 'primary' }, 'room');
+        }
+      `, {
+        fanInChannelIngressLifecycles, setTimeout, clearTimeout, Date,
+        getSelfIdentity: () => ({}), resolveWhatsAppInboundPolicy: () => ({ account: {} }),
+        resolveChannelContextVisibilityMode: () => 'filtered',
+        resolveVisibleWhatsAppReplyContext: () => ({ body: 'visible' }),
+        runAmadeusWhatsAppVoiceScopedIngress: ({ run }) => run(),
+      });
+      const chat = (body, sender, media) => {
+        const msg = groupText(body, sender, []);
+        msg.admission.ingress = { admission: 'dispatch' };
+        if (media) {
+          msg.payload.media = media;
+          msg.payload.channelStructuredContext = [{ type: 'media', payload: { kind: media.kind } }];
+        }
+        msg.platform.senderName = sender === alice ? 'Alice' : 'Bob';
+        return msg;
+      };
+      const photo = n => chat('photo' + n, alice, { kind: 'image', path: String(n) });
+      for (let n = 1; n <= 4; n++) {
+        await roundQueue.enqueue(photo(n));
+        await tick(1);
+        await tick(500);
+      }
+      await tick(2499);
+      assert.equal(turns.length, 0);
+      await tick(1);
+      assert.equal(turns.length, 1);
+      assert.equal(turns[0].payload.channelStructuredContext.length, 4);
+      assert.deepEqual(Array.from(turns[0].payload.mediaList, item => item.path), ['1', '2', '3', '4']);
+      const first = chat('hi', alice);
+      first.group.mentions.jids = [jid, bob];
+      first.groupMention = { wasMentioned: true };
+      await roundQueue.enqueue(first);
+      await roundQueue.enqueue({ ...chat('😂', bob), quote: { body: 'private' } });
+      await roundQueue.enqueue(photo(5));
+      await roundQueue.enqueue(chat('later?', bob));
+      await tick(1);
+      assert.equal(turns.length, 1);
+      busy.resolve();
+      await tick(0);
+      assert.equal(turns.length, 2);
+      assert.equal(turns[1].platform.senderJid, undefined);
+      assert.equal(turns[1].amadeusMixedRound, true);
+      assert.deepEqual(Array.from(turns[1].group.mentions.jids), [jid, bob]);
+      assert.equal(turns[1].groupMention.wasMentioned, true);
+      const lines = turns[1].payload.body.split('\n').map(line => JSON.parse(line));
+      assert.deepEqual(lines.map(line => [line.name, line.text]), [
+        ['Alice', 'hi'], ['Bob', '😂'], ['Alice', 'photo5'], ['Bob', 'later?'],
+      ]);
+      assert.deepEqual(lines[2].images, [1]);
+      assert.equal(lines[1].quote.text, 'visible');
+      assert.equal(turns[1].quote, undefined);
+      assert.equal(read.splice(0).length, 8);
+      assert.equal(roundQueue.hasPendingWork(), false);
+      await roundQueue.enqueue(chat('🙂', alice));
+      await tick(1);
+      await tick(900);
+      assert.equal(turns[2].payload.body, '🙂');
+      assert.equal(turns[2].amadeusRound, true);
+      assert.deepEqual(read.splice(0), ['🙂']);
+      console.log('WHATSAPP_GROUP_ROUNDS=passed');
+    }
     const group = queue();
     const stats = '@1000001 昨天战绩', party = '@1000001 今晚几点开黑？';
     const online = '@1000001 我的Steam好友谁在线？', ping = '@1000001 在吗';

@@ -259,7 +259,152 @@ function patchWhatsAppSingleTextSource(original) {
 }
 
 export function patchWhatsAppNativeBatchingSource(original) {
-  return patchWhatsAppSingleTextSource(patchWhatsAppConversationBatchingSource(original));
+  return patchGroupRounds(patchWhatsAppSingleTextSource(patchWhatsAppConversationBatchingSource(original)));
+}
+
+const roundMarker = 'amadeus-whatsapp-group-round-v1';
+
+export function createGroupRounds(dispatch) {
+  const queues = new Map();
+  async function drain(key, queue) {
+    queue.running = true;
+    while (queue.pending.length) {
+      const batch = queue.pending.splice(0);
+      batch.sort((a, b) => (a.params.msg.receiveOrder ?? 0) - (b.params.msg.receiveOrder ?? 0));
+      try {
+        const result = await dispatch(batch.map(item => item.params));
+        for (const item of batch) item.resolve(result);
+      } catch (error) {
+        for (const item of batch) item.reject(error);
+      }
+    }
+    queues.delete(key);
+  }
+  return (key, params, delay) => {
+    const queue = queues.get(key) ?? { pending: [], deadline: Date.now() + 12000 };
+    queues.set(key, queue);
+    const item = Promise.withResolvers();
+    queue.pending.push({ ...item, params });
+    if (!queue.running) {
+      clearTimeout(queue.timer);
+      const now = Date.now();
+      queue.ready = Math.max(queue.ready ?? 0, now + delay);
+      queue.timer = setTimeout(() => drain(key, queue), Math.min(queue.ready, queue.deadline) - now);
+    }
+    return item.promise;
+  };
+}
+
+export function mergeGroupRound(messages, visibleQuote, mediaFor) {
+  const last = messages.at(-1);
+  if (messages.length === 1) return last;
+  const senders = new Map();
+  const mediaList = [];
+  const body = messages.map(msg => {
+    const sender = msg.platform.senderJid ?? msg.admission.sender.id;
+    if (!senders.has(sender)) senders.set(sender, senders.size + 1);
+    const images = (mediaFor(msg.payload) ?? []).map(media => mediaList.push(media));
+    const quote = msg.quote && visibleQuote(msg);
+    return JSON.stringify({
+      speaker: senders.get(sender), name: msg.platform.senderName,
+      text: msg.payload.body, images: images.length ? images : undefined,
+      quote: quote ? { name: quote.sender?.label, text: quote.body } : undefined
+    });
+  }).join('\n');
+  const mixed = senders.size > 1;
+  const jids = [...new Set(messages.flatMap(msg => msg.group?.mentions?.jids ?? []))];
+  const mentioned = messages.some(msg => msg.groupMention?.wasMentioned ?? msg.wasMentioned);
+  const context = messages.flatMap(msg => msg.payload.channelStructuredContext ?? []);
+  return {
+    ...last,
+    group: jids.length ? { ...last.group, mentions: { ...last.group?.mentions, jids } } : last.group,
+    groupMention: mentioned ? { ...last.groupMention, wasMentioned: true } : last.groupMention,
+    platform: mixed ? {
+      ...last.platform, sender: undefined, senderJid: undefined, senderE164: undefined,
+      senderName: '多位群友', pushName: undefined
+    } : last.platform,
+    quote: undefined,
+    event: { ...last.event, isBatched: true },
+    payload: {
+      ...last.payload, body, commandBody: body, mediaList, media: mediaList[0],
+      channelStructuredContext: context.length ? context : undefined
+    },
+    amadeusMixedRound: mixed,
+    amadeusSelfMention: undefined
+  };
+}
+
+const roundHelpers = `// ${roundMarker}
+${createGroupRounds}
+${mergeGroupRound}
+function amadeusRoundCandidate(msg, config) {
+  const { admission, platform, payload } = msg;
+  if (admission.conversation.kind !== "group" || admission.ingress?.admission !== "dispatch"
+    || platform.fromMe || !platform.senderJid || !msg.event.id
+    || payload.location || payload.channelStructuredContext?.some(entry => entry.type !== "media")
+    || !globalThis.__amadeusDeliveryBoundaryV2_20260930?.groupRoundsEnabled?.(admission.conversation.id)) return false;
+  if (payload.media && !["image", "sticker"].includes(payload.media.kind) && !payload.media.type?.startsWith("image/")) return false;
+  const cfg = config();
+  const text = payload.commandBody ?? payload.body;
+  if (hasControlCommand(text, cfg) || isControlCommandMessage(text, cfg) || /(?:^|\\s)\\/\\S/u.test(text)) return false;
+  return !amadeusGroupBot(cfg, admission.conversation.id, platform.sender);
+}
+async function dispatchGroupRound(items) {
+  const params = items.at(-1);
+  const messages = items.map(item => item.msg);
+  const { cfg, route } = params;
+  const policy = resolveWhatsAppInboundPolicy({
+    cfg, accountId: route.accountId, selfE164: getSelfIdentity(params.msg).e164 ?? null
+  });
+  const mode = resolveChannelContextVisibilityMode({ cfg, channel: "whatsapp", accountId: policy.account.accountId });
+  const msg = mergeGroupRound(messages, entry => resolveVisibleWhatsAppReplyContext({
+    msg: entry, authDir: policy.account.authDir, mode, groupPolicy: policy.groupPolicy,
+    groupAllowFrom: policy.groupAllowFrom
+  }), amadeusPayloadMediaList);
+  const ingress = fanInChannelIngressLifecycles(messages.map(resolveWhatsAppIngressLifecycle));
+  attachWhatsAppIngressLifecycle(msg, ingress.lifecycle);
+  try {
+    const result = await runAmadeusWhatsAppVoiceScopedIngress({
+      sessionKey: route.sessionKey, messageId: msg.event.id, isVoice: false,
+      chatJid: msg.platform.chatJid, sendComposing: msg.platform.sendComposing,
+      run: () => processMessage({ ...params, msg })
+    });
+    await ingress.settle();
+    return result;
+  } catch (error) {
+    await ingress.abandon();
+    throw error;
+  }
+}
+const enqueueGroupRound = createGroupRounds(dispatchGroupRound);
+`;
+
+export function patchGroupRounds(source) {
+  if (source.includes(roundMarker)) return source;
+  const insert = (needle, replacement) => {
+    source = replaceOnce(source, needle, replacement, 'WhatsApp group rounds: ' + needle.slice(0,40));
+  };
+  insert('function createWebOnMessageHandler(params) {', roundHelpers + '\nfunction createWebOnMessageHandler(params) {');
+  insert('onMessage: options.onMessage,\n\t\tshouldDebounce: options.shouldDebounce,',
+    'onMessage: options.onMessage,\n\t\tconfig: () => options.loadConfig?.() ?? options.cfg,\n\t\tshouldDebounce: msg => msg.amadeusRound || options.shouldDebounce?.(msg),');
+  // An immediate SDK flush holds the durable conversation lane until adoption. Defer
+  // each candidate independently so every sender passes group gating before fan-in.
+  insert('const baseKey = buildKey(message);', `message.amadeusRound = amadeusRoundCandidate(message, options.config);
+    const separate = message.amadeusRound && !amadeusIsAlbumChild(message);
+    const baseKey = buildKey(message) + (separate ? ":round:" + message.event.id : "");
+    if (separate) message.debounceMs = 1;`);
+  const voice = 'return runAmadeusWhatsAppVoiceScopedIngress({ sessionKey: route.sessionKey,';
+  insert(voice, `if (msg.amadeusRound) {
+      const key = JSON.stringify([admission.accountId, admission.conversation.id, route.sessionKey]);
+      return enqueueGroupRound(key, processParams, media && !msg.payload.albumId ? 3000 : 900);
+    }
+    ${voice}`);
+  insert('const commandAuthorized = shouldCheckCommandAuth ?', 'const commandAuthorized = params.msg.amadeusMixedRound ? false : shouldCheckCommandAuth ?');
+  insert('groupSystemPrompt: conversationSystemPrompt,', `groupSystemPrompt: params.msg.amadeusRound ? [
+      conversationSystemPrompt,
+      "请用一条自然的群聊回复回应本轮所有人的所有话题，包括闲聊、图片、表情和贴纸。简短接话即可，不要沉默。多人消息按 speaker 区分，images 是从 1 开始的附件序号。不要把不同人的话、引用或权限混在一起。"
+    ].filter(Boolean).join("\\n") : conversationSystemPrompt,`);
+  return source;
 }
 
 async function patchFile(path, transform) {

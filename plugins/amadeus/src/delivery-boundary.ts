@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { TEST_GROUP_IDS } from './thinking-level.js';
 import { matchesAi, readExternalAis, groupAis, resetExternalInvitations, resolveAiMentions } from './external-ais.js';
 import type { AnimationStatus } from './animation-status.js';
 import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
@@ -519,6 +521,14 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       });
     },
     matchesAi, groupAis, resetExternalInvitations, resolveAiMentions,
+    groupRoundsEnabled(groupId: string): boolean {
+      if (TEST_GROUP_IDS.has(groupId)) return true;
+      try {
+        return groupId === readFileSync(configFor(api).labChatterGroupTargetFile, 'utf8').trim();
+      } catch {
+        return false;
+      }
+    },
     externalAis: () => readExternalAis(configFor(api).externalAisFile),
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
       try {
