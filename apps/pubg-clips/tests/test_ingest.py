@@ -85,6 +85,111 @@ class IngestTests(unittest.TestCase):
             self.assertEqual(retention.scheduled(home, later), {"errors": 0})
             self.assertIsNone(retention.scheduled(home, later))
 
+    def pair(self):
+        self.queue.close()
+        self.queue = Queue(self.root / "paired", self.obs, "gaming", TRACKS)
+        self.addCleanup(self.queue.close)
+        self.sender = Sender(self.queue, self.drop, self.replies)
+        (self.state / "discard.key").write_bytes(b"x"*32)
+        self.queue.secret.write_bytes(b"x"*32)
+
+    def test_discard_accepted_and_preserve_custom_files(self):
+        self.pair()
+        self.save()
+        self.send()
+        self.receive()
+        self.assertEqual(self.send(), "accepted")
+        original = Path(ingest.catalog(self.state, self.library)[0]["path"])
+        other = original.parent / "other.mkv"
+        other.write_bytes(b"preserved")
+        self.assertEqual(self.queue.latest_press()["key"], self.key)
+        self.queue.discard([self.key])
+        self.assertEqual(self.send(), "deleting")
+        self.assertTrue(self.source.exists())
+        self.assertEqual(self.receive(), [])
+        self.assertFalse(original.exists())
+        self.assertFalse(self.part.exists())
+        self.assertTrue(other.exists())
+        self.assertEqual(self.send(), "discarded")
+        self.assertFalse(self.source.exists())
+        self.assertEqual(self.queue.transfers(), [])
+        self.assertIsNone(self.queue.latest_press())
+        self.assertEqual(self.receive(), [])
+        self.assertEqual(ingest.catalog(self.state, self.library), [])
+
+    def test_discard_before_upload_and_reconnect(self):
+        self.pair()
+        self.save()
+        self.queue.discard([self.key])
+        self.queue.close()
+        self.queue = Queue(self.root / "paired", self.obs, "gaming", TRACKS)
+        self.addCleanup(self.queue.close)
+        self.sender = Sender(self.queue, self.drop, self.replies)
+        self.assertEqual(self.send(), "deleting")
+        self.receive()
+        self.assertFalse(ingest.pending(self.state))
+        self.source.write_bytes(b"replacement")
+        self.assertEqual(self.send(), "discarded")
+        self.assertEqual(self.source.read_bytes(), b"replacement")
+
+    def test_discard_during_save_and_batch_rollback(self):
+        self.pair()
+        key = self.queue.press()
+        with self.assertRaises(ValueError):
+            self.queue.discard([key, "invalid"])
+        self.assertFalse(self.queue.deleting(key))
+        self.queue.discard([key])
+        self.assertTrue(self.queue.save(key, lambda: shutil.copy(self.fixture, self.source)))
+        self.assertEqual(self.send(), "deleting")
+        self.receive()
+        self.assertEqual(self.send(), "discarded")
+        self.assertFalse(self.source.exists())
+
+    def test_discard_mid_transfer_does_not_publish_commit(self):
+        self.pair()
+        self.save()
+        publish = wire.publish
+        def intercept(path, payload):
+            publish(path, payload)
+            if path == self.part:
+                self.queue.discard([self.key])
+        with patch.object(wire, "publish", intercept):
+            self.assertEqual(self.send(), "deleting")
+        self.assertFalse(self.ready.exists())
+        self.assertEqual(self.send(), "deleting")
+        self.receive()
+        self.assertFalse(self.part.exists())
+        self.assertEqual(self.send(), "discarded")
+
+    def test_undo_does_not_fall_back_after_missed_press(self):
+        self.pair()
+        self.save()
+        with patch.object(wire, "utc", return_value="2099-01-01T00:00:00+00:00"):
+            self.assertIsNone(self.queue.latest_press())
+        other = self.queue.press()
+        self.assertFalse(self.queue.save(other, lambda: self.source))
+        self.assertIsNone(self.queue.latest_press())
+
+    def test_discard_rejects_forgery_and_protects_keep(self):
+        self.pair()
+        self.save()
+        self.send()
+        self.receive()
+        self.send()
+        original = Path(ingest.catalog(self.state, self.library)[0]["path"])
+        request = self.drop / f"{self.key}.discard.json"
+        wire.publish(request, wire.removal(b"y"*32, self.key, "0"*32, "discard"))
+        self.receive()
+        self.assertTrue(original.exists())
+        (original.parent / "KEEP").touch()
+        self.queue.discard([self.key])
+        self.assertEqual(self.send(), "deleting")
+        self.receive()
+        self.assertEqual(self.send(), "protected")
+        self.assertTrue(original.exists())
+        self.assertTrue(self.source.exists())
+        self.assertEqual(self.queue.transfers()[0].phase, "accepted")
+
     def test_retention(self):
         from datetime import timedelta
         from types import SimpleNamespace

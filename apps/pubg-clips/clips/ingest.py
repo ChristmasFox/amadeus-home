@@ -15,7 +15,7 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 
-from . import ingest_wire as wire
+from . import discard, ingest_wire as wire
 from .day import SHANGHAI
 
 
@@ -86,6 +86,11 @@ def _folders(library: Path) -> dict[str, Path]:
             raise ValueError("duplicate_original")
         folders[key] = folder
     return folders
+
+
+def retired(state: Path) -> set[str]:
+    with closing(_database(state)) as db:
+        return {key for key, in db.execute("SELECT id FROM retired")}
 
 
 def catalog(state: Path, library: Path) -> list[dict]:
@@ -333,14 +338,22 @@ def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = 
         last, = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM events").fetchone()
         folders = _folders(library)
         keys = set(folders)
+        removals = set()
         for name in os.listdir(drop):
             if name.endswith(".json"):
                 key, _, suffix = name.partition(".")
+                if suffix == "discard.json" and wire.KEY.fullmatch(key):
+                    removals.add(key)
+                    keys.add(key)
                 if suffix in {"pending.json", "plan.json", "ready.json"} and wire.KEY.fullmatch(key):
                     keys.add(key)
         for key in sorted(keys):
             try:
-                _process(db, key, drop, replies, library, folders.get(key, library / key))
+                folder = folders.get(key, library / key)
+                if key in removals:
+                    discard.process(state, db, drop, replies, key, folder)
+                elif not db.execute("SELECT 1 FROM retired WHERE id=?", (key,)).fetchone():
+                    _process(db, key, drop, replies, library, folder)
             except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError) as error:
                 db.rollback()
                 reason = "upload_invalid"

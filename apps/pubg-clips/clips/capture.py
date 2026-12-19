@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import subprocess
 import threading
+import time
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
@@ -213,15 +214,44 @@ def tray(state: Path, config: dict, password: str) -> None:
             if finished.wait(5):
                 return
         key_busy = False
+        armed, until = None, 0
+        undo = user.RegisterHotKey(None, 2, 0x4002, 0x79)
+        try:
+            ingest_wire.publish(state / "hotkeys.json", {"pid": os.getpid(), "save": True, "undo": bool(undo)})
+        except OSError:
+            pass
+        if not undo:
+            icon.notify("Ctrl + F10 已被占用，可从传输列表删除录像", "Avalon")
         msg = wintypes.MSG()
         try:
             while user.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 if msg.message == 0x0312:
+                    if msg.wParam == 2:
+                        row = queue.latest_press()
+                        if not row or queue.deleting(row["key"]):
+                            icon.notify("最近 5 分钟没有可撤销的 F10 录像", "Avalon")
+                            continue
+                        if armed == row["key"] and time.monotonic() <= until:
+                            armed = None
+                            try:
+                                queue.discard([row["key"]])
+                                wake.set()
+                                icon.notify("已提交撤销，等待 Avalon 确认", "Avalon")
+                            except (ValueError, OSError):
+                                icon.notify("无法撤销，请检查收藏标记或传输列表", "Avalon")
+                        else:
+                            armed, until = row["key"], time.monotonic() + 5
+                            stamp = datetime.fromisoformat(row["requested"]).astimezone().strftime("%H:%M:%S")
+                            icon.notify(f"5 秒内再按 Ctrl + F10 删除 {stamp} 的两端原片", "Avalon")
+                        continue
+                    armed = None
                     key = queue.press()
                     wake.set()
                     refresh()
                     threading.Thread(target=save, args=(key,), daemon=True).start()
         finally:
+            if undo:
+                user.UnregisterHotKey(None, 2)
             user.UnregisterHotKey(None, 1)
             fatal = True
             refresh()
@@ -247,7 +277,12 @@ def tray(state: Path, config: dict, password: str) -> None:
             results = []
             for row in rows:
                 try:
-                    results.append(sender.send(row))
+                    result = sender.send(row)
+                    results.append(result)
+                    if result == "protected":
+                        icon.notify("录像有收藏标记，已保留", "Avalon")
+                    elif result == "discarded":
+                        icon.notify("已删除所选录像，成片保留", "Avalon")
                 except (OSError, subprocess.SubprocessError):
                     results.append("offline")
                     break

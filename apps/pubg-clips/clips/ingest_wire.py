@@ -148,3 +148,18 @@ def receipt(item: dict) -> dict:
 
 def block_digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def removal(secret: bytes, key: str, nonce: str, action: str) -> dict:
+    """Bind requests and acknowledgements to a single capture, never a client path."""
+    import hmac
+    if len(secret) != 32 or not KEY.fullmatch(key) or not NONCE.fullmatch(nonce):
+        raise ValueError("invalid_removal")
+    data = f"avalon-v1/{action}/{key}/{nonce}".encode("ascii")
+    return {"nonce": nonce, "action": action, "mac": hmac.digest(secret, data, "sha256").hex()}
+
+
+def authenticated(secret: bytes, key: str, message: dict, action: str) -> bool:
+    import hmac
+    expected = removal(secret, key, message["nonce"], action)
+    return message.get("action") == action and hmac.compare_digest(message["mac"], expected["mac"])

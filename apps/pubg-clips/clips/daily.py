@@ -137,6 +137,13 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
             if overdue:
                 _notice(home, date, "uploads_waiting", revision, count=len(pending))
             return {**summary, "status": "waiting", "reason": "pending_upload"}
+        keys = [f"{m['device_id']}_{m['capture_id']}" for m in catalog]
+        if automatic and completed and completed.get("revision") == revision and completed["choices"] == choices:
+            removed = set(completed["keys"]) - set(keys)
+            if removed and removed <= ingest.retired(home.state) and not set(keys) - set(completed["keys"]):
+                prior_movie = jobs.latest(home.exports, date)
+                if prior_movie and prior_movie["id"] == completed["job"]:
+                    return {**summary, "status": "reused", "id": prior_movie["id"], "path": prior_movie["path"]}
         materials, edit = _edit(home, report, catalog, choices)
         if not edit["shots"]:
             reason = "no_trusted_shots" if materials else "no_footage"
@@ -151,7 +158,6 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
 
         result = editions.original(home, date, edit, materials, report=report, current=current, automatic=automatic)
         if result["status"] in ("published", "reused"):
-            keys = [f"{m['device_id']}_{m['capture_id']}" for m in catalog]
             record = {"job": result["id"], "keys": keys, "choices": choices, "revision": revision}
             if _marker(home, date, "completed") != record:
                 _marker(home, date, "completed", record)

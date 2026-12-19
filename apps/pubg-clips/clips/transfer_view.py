@@ -4,6 +4,7 @@ import threading
 from datetime import datetime
 
 PHASES = {
+    "deleting": "等待删除",
     "saving": "正在保存", "queued": "等待上传", "preparing": "校验原片",
     "sending": "正在传输", "checking": "等待验收", "offline": "断线重试",
     "accepted": "已入库", "review": "需核对", "rejected": "验收异常", "cancel": "正在取消",
@@ -88,7 +89,7 @@ class Panel:
         summary.pack(side="right")
         bottom = tk.Frame(root, bg="#f3f6fb", padx=16, pady=12)
         bottom.pack(side="bottom", fill="x")
-        tk.Label(bottom, text="按 Ctrl 或 Shift 多选需核对记录",
+        tk.Label(bottom, text="Ctrl / Shift 多选，右键删除录像",
                  fg="#495c75", bg="#f3f6fb", font=(font, 9)).pack(side="left")
         ttk.Button(bottom, text="立即重试", command=self.wake.set).pack(side="right")
         style = ttk.Style(root)
@@ -129,6 +130,45 @@ class Panel:
         clear.pack(side="right", padx=8)
         table.bind("<<TreeviewSelect>>", update_button)
         table.bind("<Delete>", remove)
+
+        def selected():
+            ids = set(table.selection())
+            return [i for i in self.queue.transfers() if i.key in ids]
+
+        def discard():
+            items = selected()
+            if not items or any(i.phase in {"review", "cancel", "deleting"} for i in items):
+                return
+            names = "\n".join(i.name for i in items[:6])
+            if len(items) > 6:
+                names += "\n…"
+            if messagebox.askyesno("删除录像", f"确定删除这 {len(items)} 条录像？\n\n{names}\n\n"
+                    "将永久删除 Windows 和 Avalon 原片及暂存，保留已生成的成片。离线时会在重连后执行。",
+                    parent=root, default=messagebox.NO, icon="warning"):
+                try:
+                    self.queue.discard([i.key for i in items])
+                    self.wake.set()
+                except (ValueError, OSError):
+                    messagebox.showwarning("无法删除", "请检查收藏标记、设备配对及当前录像状态。", parent=root)
+
+        menu = tk.Menu(root, tearoff=False)
+        menu.add_command(label="删除录像…", command=discard)
+        menu.add_command(label="删除需核对记录…", command=remove)
+
+        def popup(event):
+            key = table.identify_row(event.y)
+            if not key:
+                return
+            if key not in table.selection():
+                table.selection_set(key)
+            rows = selected()
+            review = review_keys(rows, table.selection())
+            ok = rows and not review and all(i.phase not in {"cancel", "deleting"} for i in rows)
+            menu.entryconfigure(0, state="normal" if ok else "disabled")
+            menu.entryconfigure(1, state="normal" if review and len(review) == len(rows) else "disabled")
+            menu.tk_popup(event.x_root, event.y_root)
+
+        table.bind("<Button-3>", popup)
 
         def tick():
             nonlocal previous

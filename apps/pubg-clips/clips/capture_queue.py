@@ -85,7 +85,9 @@ class Queue:
         state.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.db = sqlite3.connect(state / "queue.sqlite", check_same_thread=False)
+        self.secret = state / "discard.key"
         self.db.row_factory = sqlite3.Row
+        self.db.execute("CREATE TABLE IF NOT EXISTS discards (key TEXT PRIMARY KEY, nonce TEXT NOT NULL)")
         self.db.execute("""CREATE TABLE IF NOT EXISTS saves (
             key TEXT PRIMARY KEY, requested TEXT, tick REAL NOT NULL, status TEXT NOT NULL,
             path TEXT, signature TEXT, receipt TEXT, plan TEXT)""")
@@ -94,6 +96,7 @@ class Queue:
             if self.db.execute("SELECT 1 FROM saves WHERE key NOT GLOB ?", (device + "_*",)).fetchone():
                 raise ValueError("changed_device")
             self.db.execute("UPDATE saves SET status='review' WHERE status='saving'")
+            self.db.execute("DELETE FROM discards WHERE key IN (SELECT key FROM saves WHERE status='review')")
         self.scanned = False
         self.busy = False
         self.live: dict[str, tuple[str, int]] = {}
@@ -184,6 +187,32 @@ class Queue:
             self.previous = current
             self.scanned = all((str(p), s) in seen for p, s in current.items())
 
+    def latest_press(self):
+        with self.lock:
+            row = self.db.execute("SELECT * FROM saves WHERE requested IS NOT NULL ORDER BY rowid DESC LIMIT 1").fetchone()
+            if row and row["status"] in ("saving", "upload", "accepted"):
+                age = (wire.timestamp(wire.utc()) - wire.timestamp(row["requested"])).total_seconds()
+                if 0 <= age <= 300:
+                    return dict(row)
+
+    def discard(self, keys):
+        with self.lock, self.db:
+            if not self.secret.is_file():
+                raise ValueError("unpaired")
+            for key in keys:
+                row = self.db.execute("SELECT * FROM saves WHERE key=?", (key,)).fetchone()
+                if not row or row["status"] not in ("saving", "upload", "accepted"):
+                    raise ValueError("not_removable")
+                if row["path"] and os.path.lexists(row["path"] + ".keep"):
+                    raise ValueError("protected")
+                self.db.execute("INSERT INTO discards VALUES (?,?)", (key, uuid.uuid4().hex))
+                self.db.execute("UPDATE saves SET status='deleting' WHERE key=? AND status!='saving'", (key,))
+                self.live.pop(key, None)
+
+    def deleting(self, key):
+        with self.lock:
+            return bool(self.db.execute("SELECT 1 FROM discards WHERE key=?", (key,)).fetchone())
+
     def press(self) -> str:
         with self.lock, self.db:
             status = "review" if self.busy else "saving"
@@ -212,12 +241,13 @@ class Queue:
             with closed_file(path, after[path]):
                 pass
             with self.lock, self.db:
-                self.db.execute("UPDATE saves SET status='upload',path=?,signature=? WHERE key=?",
+                self.db.execute("UPDATE saves SET status=CASE WHEN key IN (SELECT key FROM discards) THEN 'deleting' ELSE 'upload' END,path=?,signature=? WHERE key=?",
                                 (str(path), after[path], key))
             return True
         finally:
             with self.lock, self.db:
                 self.db.execute("UPDATE saves SET status='review' WHERE key=? AND status='saving'", (key,))
+                self.db.execute("DELETE FROM discards WHERE key=? AND key IN (SELECT key FROM saves WHERE status='review')", (key,))
                 self.busy = False
 
     def missing(self, key: str) -> None:
@@ -305,7 +335,7 @@ class Sender:
             self.next_route = time.monotonic() + 15
         if now >= self.next_poll:
             for item in self.queue.outstanding():
-                if item["status"] != "cancel":
+                if item["status"] not in ("cancel", "deleting"):
                     self._clock(item)
             self.next_poll = time.monotonic() + 0.3
 
@@ -341,8 +371,50 @@ class Sender:
             self.queue.interrupted()
             raise
 
+    def _discard(self, row):
+        key = row["key"]
+        with self.queue.lock:
+            nonce, = self.queue.db.execute("SELECT nonce FROM discards WHERE key=?", (key,)).fetchone()
+        secret = wire.read_regular(self.queue.secret, 32)
+        request = self.drop / f"{key}.discard.json"
+        answer = self.replies / f"{key}.discarded.json"
+        path = Path(row["path"])
+        if path.parent != self.queue.folder or path.suffix.lower() != ".mkv":
+            raise ValueError("unsafe_recording")
+        msg = wire.read_json(answer) if answer.exists() else {}
+        kept = os.path.lexists(str(path) + ".keep")
+        if msg.get("nonce") != nonce:
+            if not kept:
+                payload = wire.removal(secret, key, nonce, "discard")
+                if not request.exists() or wire.read_json(request) != payload:
+                    wire.publish(request, payload)
+                return "deleting"
+            if request.exists():
+                return "deleting"
+            protected = True
+        else:
+            protected = wire.authenticated(secret, key, msg, "protected")
+            if not protected and not wire.authenticated(secret, key, msg, "discarded"):
+                raise ValueError("invalid_discard_reply")
+        with self.queue.lock, self.queue.db:
+            if not protected and not kept and os.path.lexists(path):
+                if not path.is_symlink() and signature(path.stat()) == row["signature"]:
+                    path.unlink()
+            status = ("accepted" if row["receipt"] else "upload") if protected else "cancelled"
+            self.queue.db.execute("UPDATE saves SET status=? WHERE key=?", (status, key))
+            self.queue.db.execute("DELETE FROM discards WHERE key=?", (key,))
+            self.queue.db.execute("DELETE FROM interrupted WHERE key=?", (key,))
+            self.queue.live.pop(key, None)
+            self.sent.pop(key, None)
+            self.staged.pop(key, None)
+        return "protected" if protected else "discarded"
+
     def _send(self, row: dict) -> str:
         key, status = row["key"], row["status"]
+        if status == "deleting":
+            return self._discard(row)
+        if self.queue.deleting(key) and status == "upload":
+            return "deleting"
         clock = self._clock(row)
         if status == "cancel":
             self.queue.finish(key, None)
@@ -373,6 +445,9 @@ class Sender:
         if key not in self.staged:
             self.staged[key] = self._stage(row, path)
         self._poll()
+        if self.queue.deleting(key):
+            self.staged.pop(key, None)
+            return "deleting"
         if not clock:
             clock = self._clock(row)
         if not clock and time.monotonic() - self.sent[key].tick < 5:
@@ -393,6 +468,8 @@ class Sender:
             verified = wire.read_json(progress) if progress.exists() else {}
             for i, digest in enumerate(plan["blocks"]):
                 self._poll()
+                if self.queue.deleting(key):
+                    return ""
                 part = self.drop / f"{key}.{i}.part"
                 if verified.get(str(i), [None])[0] != digest or not part.exists():
                     file.seek(i * wire.BLOCK)

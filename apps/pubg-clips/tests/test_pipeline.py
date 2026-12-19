@@ -146,6 +146,19 @@ class PipelineTest(unittest.TestCase):
         daily.select_version(self.home, DAY, None)
         self.assertEqual(self.run_day()["status"], "reused")
 
+    def test_retired_source_does_not_replace_published_movie(self):
+        from contextlib import closing
+        self.collect(FIRST)
+        self.collect(SECOND)
+        entry = self.accept(self.record())
+        original = self.run_day()
+        key = f"{entry['device_id']}_{entry['capture_id']}"
+        with closing(ingest._database(self.home.state)) as db, db:
+            db.execute("INSERT INTO retired VALUES (?,?)", (key, NOW.isoformat()))
+        result = daily.reconcile(self.home, DAY, now=NOW, automatic=True)
+        self.assertEqual(result["status"], "reused")
+        self.assertEqual(result["id"], original["id"])
+
     def test_draft_then_skip_exclusions_and_late_game(self):
         src = self.accept(self.record())
         selected = {"shots": [{"sha256": src["sha256"], "in_frame": 10, "out_frame": 135}]}
