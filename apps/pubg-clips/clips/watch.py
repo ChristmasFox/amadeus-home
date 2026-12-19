@@ -11,6 +11,7 @@ from time import monotonic
 
 from . import daily, day, ingest, jobs, notify
 from .home import Home
+from . import retention
 
 ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error, subprocess.SubprocessError)
 
@@ -22,6 +23,11 @@ def receive(home: Home) -> dict:
         today = datetime.now(day.SHANGHAI).date().isoformat()
         daily._notice(home, today, "upload_failed", "storage", reason="volume_unavailable")
         raise
+    failure = home.inbox / "drop" / "cleanup-failed.json"
+    if failure.exists():
+        today = datetime.now(day.SHANGHAI).date().isoformat()
+        if daily._notice(home, today, "cleanup_failed", "windows"):
+            failure.unlink(missing_ok=True)
     queued = notify.record_many(home.state, ingest.events(home.state))
     return {"events": len(events), "recorded": queued, "pending": len(ingest.pending(home.state))}
 
@@ -52,11 +58,26 @@ def _log(task: str, **data) -> None:
 
 def _monitor(home: Home, stop: threading.Event) -> None:
     last, next_check = None, 0
+    next_sweep = 0
     ledger = home.state / "calendar.sqlite"
     decisions = home.state / "cuts"
     while not stop.is_set():
         try:
             now = datetime.now(day.SHANGHAI)
+            if monotonic() >= next_sweep:
+                next_sweep = monotonic() + 60
+                try:
+                    stats = retention.scheduled(home, now)
+                    if stats:
+                        _log("retention", **stats)
+                        if stats["errors"]:
+                            raise ValueError("cleanup_failed")
+                except BlockingIOError:
+                    pass
+                except ERRORS as error:
+                    _log("retention", status="failed", reason=type(error).__name__)
+                    daily._notice(home, now.date().isoformat(), "cleanup_failed", "avalon")
+                    next_sweep = monotonic() + 1800
             days = daily.closed_days(home, now)
             markers = [decisions / f"{date}.json" for date in days]
             markers.extend(home.state / "days" / f"{date}.lock.json" for date in days)

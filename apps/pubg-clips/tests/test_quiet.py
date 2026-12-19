@@ -23,10 +23,10 @@ class QuietTests(unittest.TestCase):
                     event.update(expected=n, verified=n)
                 notify.record(state, event)
             result = notify.flush(state, outbox=out, failures_only=True)
-            self.assertEqual(result, dict(queued=4, pending=0, failed=0))
+            self.assertEqual(result, dict(queued=5, pending=0, failed=0))
             notices = [json.loads(p.read_text()) for p in out.glob("*.pending.json")]
             self.assertEqual({n["headline"] for n in notices},
-                             {"录像入库失败", "原声精选剪辑失败", "日语解说版制作失败", "每日精选投递失败"})
+                             {"录像清理失败", "录像入库失败", "原声精选剪辑失败", "日语解说版制作失败", "每日精选投递失败"})
             self.assertTrue(all(n["severity"] == "warning" for n in notices))
             self.assertEqual(notify.flush(state, outbox=out)["queued"], 0)
 

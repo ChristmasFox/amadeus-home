@@ -281,10 +281,14 @@ def tray(state: Path, config: dict, password: str) -> None:
             if not finished.is_set():
                 icon.stop()
 
+    def cleanup() -> None:
+        from . import local_retention
+        local_retention.run(queue, sender, state, finished)
+
     def start(icon: pystray.Icon) -> None:
         try:
             icon.visible = True
-            for target in (hotkeys, monitor, upload):
+            for target in (hotkeys, monitor, upload, cleanup):
                 threading.Thread(target=worker, args=(target,), daemon=True).start()
         except Exception:
             icon.stop()

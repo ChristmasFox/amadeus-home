@@ -25,6 +25,7 @@ def _database(state: Path) -> sqlite3.Connection:
     db.executescript("""
         CREATE TABLE IF NOT EXISTS incoming (id TEXT PRIMARY KEY, item TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS library (id TEXT PRIMARY KEY, item TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS retired (id TEXT PRIMARY KEY, expired TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, item TEXT NOT NULL);
     """)
     return db
@@ -91,9 +92,11 @@ def catalog(state: Path, library: Path) -> list[dict]:
     entries = []
     folders = _folders(library.resolve())
     with closing(_database(state)) as db:
-        for key, raw in db.execute("SELECT id,item FROM library ORDER BY id"):
+        for key, raw in db.execute("SELECT id,item FROM library WHERE id NOT IN (SELECT id FROM retired) ORDER BY id"):
             item = json.loads(raw)
             source = folders.get(key, library / key) / "original.mkv"
+            if not source.exists():
+                continue
             if source.is_symlink() or source.parent.is_symlink() or source.stat().st_size != item["bytes"]:
                 raise ValueError("original_unavailable")
             entries.append(dict(item, path=str(source)))
@@ -257,6 +260,11 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
     ready = drop / f"{key}.ready.json"
     answer = replies / f"{key}.receipt.json"
     if row:
+        if db.execute("SELECT 1 FROM retired WHERE id=?", (key,)).fetchone():
+            return
+        if not (folder / "original.mkv").exists():
+            (replies / f"{key}.release.json").unlink(missing_ok=True)
+            return
         item = json.loads(row[0])
         source = folder / "original.mkv"
         if source.is_symlink() or source.parent.is_symlink() or source.stat().st_size != item["bytes"]:

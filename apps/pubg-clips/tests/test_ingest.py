@@ -64,6 +64,93 @@ class IngestTests(unittest.TestCase):
         self.plan = self.drop / f"{self.key}.plan.json"
         self.ready = self.drop / f"{self.key}.ready.json"
 
+    def test_daily_cleanup_is_opt_in_catches_up_once_and_retries(self):
+        from datetime import datetime, timedelta
+        from types import SimpleNamespace
+        from clips import retention
+        home = SimpleNamespace(state=self.state)
+        start = datetime.fromisoformat("2026-12-20T04:00:00+08:00")
+        with patch("clips.retention.sweep", return_value={"errors": 0}) as run:
+            self.assertIsNone(retention.scheduled(home, start))
+            wire.publish(self.state / "retention.json", {"through": "2026-12-19"})
+            self.assertIsNone(retention.scheduled(home, start - timedelta(seconds=1)))
+            run.assert_not_called()
+            retention.scheduled(home, start)
+            run.assert_called_once_with(home, start, apply=True)
+            self.assertIsNone(retention.scheduled(home, start + timedelta(hours=1)))
+            later = start + timedelta(days=3, hours=1)
+            run.return_value = {"errors": 1}
+            self.assertEqual(retention.scheduled(home, later), {"errors": 1})
+            run.return_value = {"errors": 0}
+            self.assertEqual(retention.scheduled(home, later), {"errors": 0})
+            self.assertIsNone(retention.scheduled(home, later))
+
+    def test_retention(self):
+        from datetime import timedelta
+        from types import SimpleNamespace
+        from clips import retention, local_retention
+        self.save()
+        self.send()
+        self.receive()
+        self.assertEqual(self.send(), "accepted")
+        entry, = ingest.catalog(self.state, self.library)
+        path = Path(entry["path"])
+        now = wire.timestamp(entry["stored_at"])
+        home = SimpleNamespace(state=self.state, inbox=self.inbox, library=self.library, check_storage=lambda: None)
+        def run(days, ready=True, apply=True):
+            with patch("clips.retention.completed", return_value={self.key} if ready else set()):
+                return retention.sweep(home, now + timedelta(days=days), apply=apply)
+        def client():
+            return local_retention.sweep(self.queue, self.replies, now + timedelta(days=2), apply=True)
+        self.assertEqual(run(0.999)["released"], 0)
+        self.assertEqual(run(8, ready=False)["originals"], 0)
+        self.assertEqual(run(1, apply=False)["blocks"], 1)
+        self.assertTrue(self.part.exists())
+        self.assertEqual(client()["files"], 0)
+        keep = path.parent / "KEEP"
+        keep.touch()
+        self.assertEqual(run(9)["released"], 0)
+        keep.unlink()
+        self.assertEqual(run(1)["blocks"], 1)
+        self.assertFalse(self.part.exists())
+        self.assertEqual(self.receive(), [])
+        side = self.source.with_name(self.source.name + ".keep")
+        side.touch()
+        self.assertEqual(client()["files"], 0)
+        side.unlink()
+        self.assertEqual(client()["files"], 1)
+        self.assertFalse(self.source.exists())
+        self.assertEqual(run(6.999)["originals"], 0)
+        other = path.parent / "custom.mkv"
+        other.write_bytes(b"preserved")
+        self.assertEqual(run(7)["originals"], 1)
+        self.assertFalse(path.exists())
+        self.assertTrue(other.is_file())
+        self.assertEqual(self.receive(), [])
+        self.assertEqual(ingest.catalog(self.state, self.library), [])
+        self.assertEqual(run(8)["originals"], 0)
+
+    def test_missing_or_corrupted_original_never_unlocks_cleanup(self):
+        from datetime import timedelta
+        from types import SimpleNamespace
+        from clips import retention
+        self.save()
+        self.send()
+        self.receive()
+        entry, = ingest.catalog(self.state, self.library)
+        path = Path(entry["path"])
+        now = wire.timestamp(entry["stored_at"]) + timedelta(days=9)
+        home = SimpleNamespace(state=self.state, inbox=self.inbox, library=self.library, check_storage=lambda: None)
+        with patch("clips.retention.completed", return_value={self.key}):
+            path.write_bytes(b"A" * entry["bytes"])
+            self.assertEqual(retention.sweep(home, now, apply=True)["errors"], 1)
+            path.unlink()
+            self.assertEqual(ingest.catalog(self.state, self.library), [])
+            self.assertEqual(self.receive(), [])
+            self.assertEqual(retention.sweep(home, now, apply=True)["missing"], 1)
+            self.assertTrue(self.part.exists())
+            self.assertFalse((self.replies / f"{self.key}.release.json").exists())
+
     def test_end_to_end_and_cold_recovery_from_private_manifest(self):
         self.save()
         self.assertEqual(self.send(), "checking")

@@ -100,6 +100,8 @@ class PipelineTest(unittest.TestCase):
         self.assertIsNone(jobs.latest(self.home.exports, DAY))
         original = self.run_day()
         self.assertEqual(original["status"], "published", original)
+        from clips import retention
+        self.assertEqual(retention.completed(self.home), {f"{source_file['device_id']}_{source_file['capture_id']}"})
         movie = Path(original["path"])
         fingerprint = source.digest(movie)
         self.assertEqual(self.run_day()["status"], "reused")

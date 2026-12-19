@@ -14,6 +14,7 @@ from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "notify-owner.sh"
 _MESSAGES = {
+    "cleanup_failed": ("录像清理失败", "部分文件未能清理，将自动重试。"),
     "upload_ok": ("录像已入库", "这一段原片已存入 Avalon。"),
     "upload_failed": ("录像入库失败", "尚未确认这一段原片可用。"),
     "day_waiting": ("对局数据待核验", "自动剪辑仍在等待。"),

@@ -110,6 +110,9 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
     report = day.verify(home.state, home.archive, date, home.player_id, now=now)
     facts = {k: report[k] for k in ("expected", "verified")}
     revision = report["revision"]
+    completed = _marker(home, date, "completed")
+    if completed and (completed.get("revision") != revision or report["status"] != "ready"):
+        _marker(home, date, "completed", {})
     prior = _marker(home, date, "receipt").get("reported")
     summary = {"day": date, "telemetry": report["status"], **facts}
     if report["status"] == "waiting":
@@ -129,6 +132,8 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
         inputs = _inputs(home, report)
         pending, catalog, choices = inputs
         if pending:
+            if completed:
+                _marker(home, date, "completed", {})
             if overdue:
                 _notice(home, date, "uploads_waiting", revision, count=len(pending))
             return {**summary, "status": "waiting", "reason": "pending_upload"}
@@ -145,6 +150,11 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
                         and not _marker(home, date, "lock").get("pinned") and inputs == _inputs(home, report))
 
         result = editions.original(home, date, edit, materials, report=report, current=current, automatic=automatic)
+        if result["status"] in ("published", "reused"):
+            keys = [f"{m['device_id']}_{m['capture_id']}" for m in catalog]
+            record = {"job": result["id"], "keys": keys, "choices": choices, "revision": revision}
+            if _marker(home, date, "completed") != record:
+                _marker(home, date, "completed", record)
         return {**summary, **result}
     except (ValueError, OSError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError):
         _notice(home, date, "edit_failed", revision + "/prepare", reason="render_failed")
