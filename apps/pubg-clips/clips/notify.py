@@ -15,6 +15,7 @@ from pathlib import Path
 _SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "notify-owner.sh"
 _MESSAGES = {
     "cleanup_failed": ("录像清理失败", "部分文件未能清理，将自动重试。"),
+    "upload_recovered": ("录像已恢复入库", "此前告警的录像已校验通过并存入 Avalon。"),
     "upload_ok": ("录像已入库", "这一段原片已存入 Avalon。"),
     "upload_failed": ("录像入库失败", "尚未确认这一段原片可用。"),
     "day_waiting": ("对局数据待核验", "自动剪辑仍在等待。"),
@@ -33,6 +34,8 @@ _MESSAGES = {
 }
 _REASONS = {
     "obs_failed": "OBS 未确认保存成功。",
+    "source_invalid": "本地原片缺失或已变化，请核对。",
+    "upload_stalled": "连续 5 分钟没有上传进展，仍在等待重试。",
     "upload_interrupted": "上传中断。",
     "checksum_mismatch": "文件校验失败。",
     "volume_unavailable": "存储卷不可用。",
@@ -156,9 +159,10 @@ def flush(state: Path, *, outbox: Path, machine: str | None = None, failures_onl
         pending = db.execute("SELECT key,args FROM events WHERE queued=0 ORDER BY rowid").fetchall()
         for key, args in pending:
             if failures_only:
-                # Older queue entries store Amadeus arguments. Only *_failed uses warning.
+                # Preserve failure recovery even when ordinary successes are muted.
                 fields = json.loads(args)
-                if fields[fields.index("--severity") + 1] != "warning":
+                if (fields[fields.index("--severity") + 1] != "warning"
+                        and fields[fields.index("--headline") + 1] != _MESSAGES["upload_recovered"][0]):
                     with db:
                         db.execute("UPDATE events SET queued=-1 WHERE key=?", (key,))
                     continue

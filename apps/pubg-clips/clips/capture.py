@@ -193,7 +193,7 @@ def tray(state: Path, config: dict, password: str) -> None:
                 return
             color, label = LABELS[status]
             icon.icon, icon.title = badge(status, color), label
-            if status in {"review", "offline", "rejected", "broken", "safe", "key_busy"}:
+            if status in {"review", "rejected", "broken", "key_busy"}:
                 icon.notify(label, "Amadeus")
             last = status
 

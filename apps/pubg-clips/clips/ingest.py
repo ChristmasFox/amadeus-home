@@ -12,6 +12,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -23,6 +24,9 @@ def _database(state: Path) -> sqlite3.Connection:
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(state / "ingest.sqlite")
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS upload_progress (
+            id TEXT PRIMARY KEY, verified INTEGER NOT NULL, advanced REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS upload_alerts (id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS incoming (id TEXT PRIMARY KEY, item TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS library (id TEXT PRIMARY KEY, item TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS retired (id TEXT PRIMARY KEY, expired TEXT NOT NULL);
@@ -113,6 +117,8 @@ def _emit(db: sqlite3.Connection, key: str, kind: str, **details: str | float) -
     event = dict(key=token, kind=kind, **details)
     with db:
         result = db.execute("INSERT OR IGNORE INTO events VALUES (?,?)", (token, json.dumps(event)))
+        if result.rowcount and kind == "upload_failed":
+            db.execute("INSERT OR IGNORE INTO upload_alerts VALUES (?)", (key,))
     return event if result.rowcount else None
 
 
@@ -177,7 +183,8 @@ def _probe(path: Path, roles: dict) -> dict:
 def _index(db: sqlite3.Connection, key: str, item: dict) -> None:
     db.execute("INSERT INTO library VALUES (?,?)", (key, json.dumps(item)))
     db.execute("DELETE FROM incoming WHERE id=?", (key,))
-    _emit(db, key, "upload_ok", duration=item["duration"])
+    alerted = db.execute("DELETE FROM upload_alerts WHERE id=?", (key,)).rowcount
+    _emit(db, key, "upload_recovered" if alerted else "upload_ok", duration=item["duration"])
 
 
 def _recover(folder: Path, key: str) -> dict:
@@ -241,7 +248,24 @@ def _store(library: Path, drop: Path, key: str, plan: dict, clock: dict) -> dict
             shutil.rmtree(temp)
 
 
-def _progress(drop: Path, replies: Path, key: str, plan: dict) -> None:
+def _track(db, key, verified):
+    # Durable high-water mark: reconnects and retransmissions are not progress.
+    with db:
+        db.execute("""INSERT INTO upload_progress VALUES (?,?,?)
+                      ON CONFLICT(id) DO UPDATE SET verified=excluded.verified, advanced=excluded.advanced
+                      WHERE excluded.verified > upload_progress.verified""", (key, verified, time.time()))
+
+
+def _stalled(db):
+    with db:
+        db.execute("DELETE FROM upload_progress WHERE id NOT IN (SELECT id FROM incoming)")
+    rows = db.execute("""SELECT id FROM upload_progress WHERE advanced<=?
+                         AND id NOT IN (SELECT id FROM upload_alerts)""", (time.time() - 300,)).fetchall()
+    for key, in rows:
+        _emit(db, key, "upload_failed", reason="upload_stalled")
+
+
+def _progress(drop: Path, replies: Path, key: str, plan: dict) -> int:
     path = replies / f"{key}.progress.json"
     previous = wire.read_json(path) if path.exists() else {}
     verified = {}
@@ -256,6 +280,7 @@ def _progress(drop: Path, replies: Path, key: str, plan: dict) -> None:
             continue
     if previous != verified or not path.exists():
         wire.publish(path, verified, shared=True)
+    return len(verified)
 
 
 def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, library: Path, folder: Path) -> None:
@@ -284,13 +309,13 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
         who = wire.identity(key, request)
         nonce = request["nonce"]
         issue = request.pop("issue", None)
-        if issue not in (None, "obs_failed", "upload_interrupted"):
+        if issue not in (None, "obs_failed", "upload_interrupted", "source_invalid"):
             raise ValueError("bad_issue")
         if request.keys() != who.keys() | {"nonce", "cancelled"} or type(request["cancelled"]) is not bool:
             raise ValueError("bad_fields")
         if not isinstance(nonce, str) or not wire.NONCE.fullmatch(nonce):
             raise ValueError("bad_nonce")
-        if issue:
+        if issue in ("obs_failed", "source_invalid"):
             _emit(db, key, "upload_failed", reason=issue)
         if request["cancelled"]:
             with db:
@@ -298,6 +323,7 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
             return
         with db:
             db.execute("INSERT OR IGNORE INTO incoming VALUES (?,?)", (key, json.dumps(who)))
+        _track(db, key, 0)
         ack = replies / f"{key}.ack.json"
         if not ack.exists() or wire.read_json(ack).get("nonce") != nonce:
             wire.publish(ack, {"nonce": nonce, "received": wire.utc()}, shared=True)
@@ -307,7 +333,7 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
         if wire.identity(key, plan) != who:
             raise ValueError("bad_plan")
         if not ready.exists():
-            _progress(drop, replies, key, plan)
+            _track(db, key, _progress(drop, replies, key, plan))
             return
         clock = wire.timing(key, plan, wire.read_json(ready))
         try:
@@ -365,5 +391,6 @@ def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = 
                 failure = replies / f"{key}.error.json"
                 if event or not failure.exists():
                     wire.publish(failure, {"reason": reason}, shared=True)
+        _stalled(db)
         rows = db.execute("SELECT item FROM events WHERE rowid>? ORDER BY rowid", (last,))
         return [json.loads(row[0]) for row in rows]

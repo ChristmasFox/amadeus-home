@@ -361,7 +361,7 @@ class IngestTests(unittest.TestCase):
             self.receive()
             self.assertEqual(self.send(), "accepted")
             self.assertEqual([(ev["kind"], ev.get("reason")) for ev in ingest.events(self.state)],
-                             [("upload_failed", "upload_interrupted"), ("upload_ok", None)])
+                             [("upload_ok", None)])
 
     def test_corrupt_equal_size_chunk_retries_and_preserves_original(self):
         self.save()
@@ -374,7 +374,7 @@ class IngestTests(unittest.TestCase):
         self.assertFalse(ingest.catalog(self.state, self.library))
         self.send()
         success, = self.receive()
-        self.assertEqual(success["kind"], "upload_ok")
+        self.assertEqual(success["kind"], "upload_recovered")
         self.assertEqual(self.send(), "accepted")
         original, = ingest.catalog(self.state, self.library)
         bad = wire.read_json(self.plan) | {"sha256": "0"*64}
@@ -529,7 +529,7 @@ class IngestTests(unittest.TestCase):
             self.assertTrue(actual["timing_trusted"])
             self.assertLessEqual(actual["clock_uncertainty_ms"], 1000)
 
-    def test_route_failure_prevents_first_smb_write_then_reports_once(self):
+    def test_route_failure_is_logged_locally_and_retries_silently(self):
         shutil.copy(self.fixture, self.source)
         self.queue.scan()
         self.queue.scan()
@@ -544,13 +544,45 @@ class IngestTests(unittest.TestCase):
         self.queue.close()
         self.connect()
         self.send()
-        failure, = self.receive()
-        self.assertEqual(failure["reason"], "upload_interrupted")
+        self.assertEqual(self.receive(), [])
+        self.assertIn("stage=route", (self.root / "client/transfer.log").read_text())
         self.assertEqual(self.receive(), [])
         self.send()
         success, = self.receive()
         self.assertEqual(success["kind"], "upload_ok")
-        self.assertEqual(ingest.events(self.state), [failure, success])
+        self.assertEqual(ingest.events(self.state), [success])
+
+    def test_stall_clock_resets_only_on_verified_progress(self):
+        with patch("clips.ingest.time.time", return_value=1000) as clock:
+            self.save()
+            self.send()
+            ready = wire.read_json(self.ready)
+            self.ready.unlink()
+            clock.return_value = 1299
+            self.assertEqual(self.receive(), [])
+            clock.return_value = 1598
+            self.part.touch()
+            self.assertEqual(self.receive(), [])
+            clock.return_value = 1599
+            warning, = self.receive()
+            self.assertEqual(warning["reason"], "upload_stalled")
+            clock.return_value += 600
+            self.assertEqual(self.receive(), [])
+            wire.publish(self.ready, ready)
+            success, = self.receive()
+            self.assertEqual(success["kind"], "upload_recovered")
+            self.assertEqual(self.receive(), [])
+
+    def test_legacy_interrupt_does_not_reset_timer_or_replay(self):
+        with patch("clips.ingest.time.time", return_value=1000) as clock:
+            self.save()
+            path = self.drop / f"{self.key}.pending.json"
+            clock.return_value = 1280
+            wire.publish(path, {**wire.read_json(path), "issue": "upload_interrupted"})
+            self.assertEqual(self.receive(), [])
+            clock.return_value = 1300
+            notice, = self.receive()
+            self.assertEqual(notice["reason"], "upload_stalled")
 
     def test_route_rechecked_during_transfer(self):
         now = [0.]

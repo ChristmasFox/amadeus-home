@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import sqlite3
 import subprocess
@@ -91,7 +93,6 @@ class Queue:
         self.db.execute("""CREATE TABLE IF NOT EXISTS saves (
             key TEXT PRIMARY KEY, requested TEXT, tick REAL NOT NULL, status TEXT NOT NULL,
             path TEXT, signature TEXT, receipt TEXT, plan TEXT)""")
-        self.db.execute("CREATE TABLE IF NOT EXISTS interrupted (key TEXT PRIMARY KEY)")
         with self.db:
             if self.db.execute("SELECT 1 FROM saves WHERE key NOT GLOB ?", (device + "_*",)).fetchone():
                 raise ValueError("changed_device")
@@ -115,7 +116,7 @@ class Queue:
     def outstanding(self) -> list[dict]:
         with self.lock:
             return [dict(row) for row in self.db.execute(
-                "SELECT *, key IN interrupted AS interrupted FROM saves "
+                "SELECT * FROM saves "
                 "WHERE status NOT IN ('accepted','cancelled') ORDER BY rowid")]
 
     def progress(self, key: str, phase: str, sent: int | None = None) -> None:
@@ -140,11 +141,6 @@ class Queue:
                 stored = json.loads(receipt)["stored_at"] if receipt else None
                 result.append(Transfer(key, name, phase, sent, total, stored))
             return result
-
-    def interrupted(self) -> None:
-        with self.lock, self.db:
-            self.db.execute("""INSERT OR IGNORE INTO interrupted
-                SELECT key FROM saves WHERE status IN ('upload','saving')""")
 
     def status(self) -> str:
         with self.lock:
@@ -265,7 +261,6 @@ class Queue:
     def finish(self, key: str, answer: dict | None) -> None:
         with self.lock, self.db:
             self.scanned = False
-            self.db.execute("DELETE FROM interrupted WHERE key=?", (key,))
             self.live.pop(key, None)
             if answer is None:
                 self.db.execute("UPDATE saves SET status='cancelled' WHERE key=? AND status='cancel'", (key,))
@@ -296,14 +291,31 @@ class Sender:
         self.sent: dict[str, Handshake] = {}
         self.staged: dict[str, str] = {}
         self.next_poll = self.next_route = 0.0
+        self.phase = "start"
+        self.log = logging.Logger("avalon.transfer")
+        handler = RotatingFileHandler(queue.secret.parent / "transfer.log", maxBytes=262144,
+                                      backupCount=2, encoding="utf-8", delay=True)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        self.log.addHandler(handler)
+
+    def _diagnose(self, row, error):
+        # Never log commands, SMB paths, filenames or the exception string.
+        try:
+            self.log.warning("capture=%s stage=%s error=%s winerror=%s errno=%s exit=%s", row["key"][-8:],
+                             self.phase, type(error).__name__, getattr(error, "winerror", None),
+                             getattr(error, "errno", None), getattr(error, "returncode", None))
+        except OSError:
+            pass
+        finally:
+            self.log.handlers[0].close()
 
     def _clock(self, row: dict) -> dict:
         key = row["key"]
         cancelled = row["status"] == "cancel"
         if cancelled or row["status"] == "review":
-            issue = "obs_failed" if row["path"] is None else "upload_interrupted"
+            issue = "obs_failed" if row["path"] is None else "source_invalid"
         else:
-            issue = "upload_interrupted" if row["interrupted"] else None
+            issue = None
         handshake = self.sent.get(key)
         retry = bool(handshake and not handshake.clock and not handshake.retried
                      and time.monotonic() - handshake.tick > 2)
@@ -312,9 +324,11 @@ class Sender:
             request = dict(_identity(row), nonce=handshake.nonce, cancelled=cancelled)
             if issue:
                 request["issue"] = issue
+            self.phase = "intent"
             wire.publish(self.drop / f"{key}.pending.json", request)
             self.sent[key] = handshake
         if not handshake.clock and not cancelled:
+            self.phase = "clock_ack"
             ack = self.replies / f"{key}.ack.json"
             if ack.exists():
                 answer = wire.read_json(ack)
@@ -329,8 +343,10 @@ class Sender:
         return handshake.clock or {}
 
     def _poll(self) -> None:
+        phase = self.phase
         now = time.monotonic()
         if self.check_route and now >= self.next_route:
+            self.phase = "route"
             self.check_route()
             self.next_route = time.monotonic() + 15
         if now >= self.next_poll:
@@ -338,6 +354,7 @@ class Sender:
                 if item["status"] not in ("cancel", "deleting"):
                     self._clock(item)
             self.next_poll = time.monotonic() + 0.3
+        self.phase = phase
 
     def _plan(self, row: dict, file: BinaryIO) -> dict:
         if row["plan"]:
@@ -356,19 +373,23 @@ class Sender:
 
     def send(self, row: dict) -> str:
         try:
+            self.phase = "poll"
             self._poll()
             result = self._send(row)
             if result == "rejected":
                 self.queue.progress(row["key"], result)
             return result
-        except (ValueError, KeyError, TypeError, IndexError):
+        except (ValueError, KeyError, TypeError, IndexError) as error:
+            self._diagnose(row, error)
+            if str(error) in {"replay_changed", "bad_size", "bad_replay"}:
+                self.queue.missing(row["key"])
             self.queue.progress(row["key"], "rejected")
             raise
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as error:
+            self._diagnose(row, error)
             self.next_route = 0.0
             self.staged.clear()
             self.queue.progress(row["key"], "offline")
-            self.queue.interrupted()
             raise
 
     def _discard(self, row):
@@ -403,7 +424,6 @@ class Sender:
             status = ("accepted" if row["receipt"] else "upload") if protected else "cancelled"
             self.queue.db.execute("UPDATE saves SET status=? WHERE key=?", (status, key))
             self.queue.db.execute("DELETE FROM discards WHERE key=?", (key,))
-            self.queue.db.execute("DELETE FROM interrupted WHERE key=?", (key,))
             self.queue.live.pop(key, None)
             self.sent.pop(key, None)
             self.staged.pop(key, None)
@@ -423,6 +443,7 @@ class Sender:
             return "cancelled"
         if status != "upload":
             return status
+        self.phase = "receipt"
         answer = self.replies / f"{key}.receipt.json"
         if answer.exists() and row["plan"]:
             reply = wire.read_json(answer)
@@ -454,6 +475,7 @@ class Sender:
             return "upload"
         if not clock:
             clock = {"clock_offset_ms": None, "clock_uncertainty_ms": None}
+        self.phase = "commit"
         wire.publish(commit, dict(_identity(row), sha256=self.staged[key], **clock))
         del self.staged[key]
         return "rejected" if failure.exists() else "checking"
@@ -461,15 +483,19 @@ class Sender:
     def _stage(self, row: dict, path: Path) -> str:
         key = row["key"]
         self.queue.progress(key, "preparing")
+        self.phase = "local_read"
         with closed_file(path, row["signature"]) as file:
             plan = self._plan(row, file)
+            self.phase = "plan"
             wire.publish(self.drop / f"{key}.plan.json", plan)
+            self.phase = "progress"
             progress = self.replies / f"{key}.progress.json"
             verified = wire.read_json(progress) if progress.exists() else {}
             for i, digest in enumerate(plan["blocks"]):
                 self._poll()
                 if self.queue.deleting(key):
                     return ""
+                self.phase = f"block_{i}"
                 part = self.drop / f"{key}.{i}.part"
                 if verified.get(str(i), [None])[0] != digest or not part.exists():
                     file.seek(i * wire.BLOCK)
