@@ -82,3 +82,46 @@ test('friend list: ids when public, unknown for a private list (401), other fail
   assert.deepEqual(await client(() => json({})).instance.friendList('1'), { known: false, reason: 'profile_private' });
   await assert.rejects(client(() => json({}, 403)).instance.friendList('1'), { code: 'forbidden' });
 });
+
+test('public games share a Chinese store lookup across presence and recent games', async () => {
+  const { instance, urls } = client((url) => {
+    if (url.pathname.includes('GetItems')) return json({ response: { store_items: [
+      { appid: 1091500, name: '赛博朋克 2077' }, { appid: 367520, name: 'Hollow Knight' },
+    ] } });
+    if (url.pathname.includes('GetRecentlyPlayedGames')) return json({ response: { games: [{ appid: 1091500, name: 'Cyberpunk 2077' }] } });
+    return json({ response: { players: [
+      player('1', { gameid: '1091500', gameextrainfo: 'Cyberpunk 2077' }),
+      player('2', { gameid: '1091500' }),
+      player('3', { gameid: '367520', gameextrainfo: '空洞骑士' }),
+      player('4', { gameid: '431960', gameextrainfo: 'Wallpaper Engine' }),
+      player('5', { gameid: '42', communityvisibilitystate: 1 }),
+      player('6', { gameid: '99999999999999999' }),
+    ] } });
+  });
+  const players = await instance.playerSummaries(['1', '2', '3', '4', '5', '6']);
+  assert.equal(players.get('1')?.gameName, '赛博朋克 2077');
+  assert.equal(players.get('2')?.gameName, '赛博朋克 2077');
+  assert.equal(players.get('3')?.gameName, '空洞骑士');
+  assert.equal(players.get('4')?.gameName, 'Wallpaper Engine');
+  const recent = await instance.recentGames('1');
+  assert.equal(recent.known && recent.value[0]?.name, '赛博朋克 2077');
+  assert.equal(urls.length, 3);
+  const input = JSON.parse(urls[1]!.searchParams.get('input_json')!);
+  assert.equal(input.context.language, 'schinese');
+  assert.deepEqual(input.ids, [{ appid: 1091500 }, { appid: 367520 }]);
+});
+
+test('store outages keep presence available and back off before retrying', async () => {
+  let now = 0;
+  let calls = 0;
+  const { instance } = client((url) => {
+    if (url.pathname.includes('GetItems')) return ++calls === 1 ? json({}, 503) : json({ response: { store_items: [{ appid: 42, name: '游戏名' }] } });
+    return json({ response: { players: [player('1', { gameid: '42', gameextrainfo: 'Original' })] } });
+  }, { now: () => now });
+  const read = async () => (await instance.playerSummaries(['1'])).get('1')?.gameName;
+  assert.equal(await read(), 'Original');
+  assert.equal(await read(), 'Original');
+  assert.equal(calls, 1);
+  now += 300_001;
+  assert.equal(await read(), '游戏名');
+});

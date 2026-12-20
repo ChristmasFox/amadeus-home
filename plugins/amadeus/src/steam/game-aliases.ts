@@ -34,6 +34,7 @@ function shortUnknownName(name: string): string {
   let short = original;
   while (EDITION_SUFFIX.test(short)) short = short.replace(EDITION_SUFFIX, '').trim();
   while (BRACKETED_SUFFIX.test(short)) short = short.replace(BRACKETED_SUFFIX, '').trim();
+  if (/\p{Script=Han}/u.test(short) && graphemes(short).length <= MAX_GRAPHEMES) return short;
   short = (short.split(/\s*(?::|：|\||—|–)\s*/u, 1)[0] ?? '').trim().replace(/[\s\-–—:：|]+$/u, '');
   if (!short) short = original;
   const parts = graphemes(short);

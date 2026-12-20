@@ -101,6 +101,7 @@ test('known games use short appid labels and unknown Steam titles are shortened'
   assert.equal(gameLabel('2638890', 'Onimusha: Way of the Sword'), '鬼武者·刀剑');
   assert.equal(gameLabel('431960', 'Wallpaper Engine'), 'Wallpaper');
   assert.equal(gameLabel('999999', 'Some Game'), 'Some Game');
+  assert.equal(gameLabel('999999', '游戏：续作'), '游戏：续作');
   assert.equal(gameLabel(undefined, 'Some Game'), 'Some Game');
   assert.equal(gameLabel('578080', '绝地求生 PUBG'), 'PUBG', 'appid mapping wins over the incoming name');
   assert.equal(gameLabel('999999', 'Some Long Game: Deluxe Edition'), 'Some Long…');

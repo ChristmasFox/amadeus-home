@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { GAME_ALIASES } from './game-aliases.js';
 import { normalizeState, type PresenceObservation } from './domain.js';
 
 /**
@@ -140,17 +141,18 @@ export class SteamClient {
     try { await this.apiKey(); return true; } catch { return false; }
   }
 
-  private async get(path: string, params: Record<string, string>, options: { acceptBadRequest?: boolean } = {}): Promise<unknown> {
+  private async get(path: string, params: Record<string, string>, options: { acceptBadRequest?: boolean; optionalLookup?: boolean } = {}): Promise<unknown> {
     const key = await this.apiKey();
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
     url.searchParams.set('key', key);
-    const maxRetries = this.options.maxRetries ?? 2;
+    const maxRetries = options.optionalLookup ? 0 : this.options.maxRetries ?? 2;
+    const timeout = this.options.timeoutMs ?? 10_000;
     for (let attempt = 0; ; attempt += 1) {
       await this.acquireThrottleSlot();
       let status: number | undefined;
       try {
-        const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(this.options.timeoutMs ?? 10_000), headers: { accept: 'application/json' } });
+        const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(options.optionalLookup ? Math.min(2000, timeout) : timeout), headers: { accept: 'application/json' } });
         status = response.status;
         if (response.ok) {
           try { return await response.json(); } catch { throw new SteamApiError('bad_response', status); }
@@ -188,6 +190,36 @@ export class SteamClient {
     return body.response?.success === 1 && typeof body.response.steamid === 'string' ? body.response.steamid : undefined;
   }
 
+  private readonly titles = new Map<number, { until: number; title: string | undefined }>();
+
+  /** Limit enrichment to one store batch per read. Cache only public app metadata. */
+  private async localizedTitles(ids: number[]): Promise<Map<number, string>> {
+    const now = this.now();
+    const missing = new Set<number>();
+    for (const id of ids) {
+      if (!Number.isInteger(id) || id <= 0 || id > 0xffffffff || GAME_ALIASES[id]) continue;
+      if ((this.titles.get(id)?.until ?? -1) <= now && missing.size < 50) missing.add(id);
+    }
+    if (missing.size) {
+      const names = await this.storeNames([...missing], true).catch(() => undefined);
+      for (const id of missing) {
+        const name = names?.get(id)?.replace(/\s+/gu, ' ').trim();
+        const title = name && /\p{Script=Han}/u.test(name) ? name : undefined;
+        const previous = this.titles.get(id);
+        this.titles.delete(id);
+        if (this.titles.size >= 2048) this.titles.delete(this.titles.keys().next().value!);
+        const ttl = names ? 24 * 60 * 60_000 : 5 * 60_000;
+        this.titles.set(id, { until: now + ttl, title: names ? title : previous?.title });
+      }
+    }
+    const result = new Map<number, string>();
+    for (const id of ids) {
+      const title = this.titles.get(id)?.title;
+      if (title) result.set(id, title);
+    }
+    return result;
+  }
+
   /** Batched in groups of 100; ids Steam does not return are simply absent. */
   async playerSummaries(steamIds: string[]): Promise<Map<string, PlayerSummary>> {
     const result = new Map<string, PlayerSummary>();
@@ -199,6 +231,12 @@ export class SteamClient {
         const player = parseSummary(raw);
         if (player) result.set(player.steamId, player);
       }
+    }
+    const playing = [...result.values()].filter((player) => player.profilePublic && player.gameId && /^\d+$/u.test(player.gameId));
+    const titles = await this.localizedTitles(playing.map((player) => Number(player.gameId)));
+    for (const player of playing) {
+      const title = titles.get(Number(player.gameId));
+      if (title) player.gameName = title;
     }
     return result;
   }
@@ -217,7 +255,7 @@ export class SteamClient {
   }
 
   async ownedGames(steamId: string): Promise<Unknown<GameStat[]>> {
-    const body = await this.get('/IPlayerService/GetOwnedGames/v1/', { steamid: steamId, include_appinfo: '1', include_played_free_games: '1' }) as { response?: { games?: unknown[]; game_count?: number } };
+    const body = await this.get('/IPlayerService/GetOwnedGames/v1/', { steamid: steamId, language: 'schinese', include_appinfo: '1', include_played_free_games: '1' }) as { response?: { games?: unknown[]; game_count?: number } };
     if (!Array.isArray(body.response?.games)) return { known: false, reason: 'profile_private' };
     return { known: true, value: body.response!.games!.map(parseGame).filter((game): game is GameStat => game !== undefined) };
   }
@@ -320,11 +358,11 @@ export class SteamClient {
   }
 
   /** Store names for app ids, in batches (official IStoreBrowseService). Ids the store does not know are simply absent. */
-  async storeNames(appIds: number[]): Promise<Map<number, string>> {
+  async storeNames(appIds: number[], optionalLookup = false): Promise<Map<number, string>> {
     const result = new Map<number, string>();
     for (let index = 0; index < appIds.length; index += 50) {
       const input = JSON.stringify({ ids: appIds.slice(index, index + 50).map((appid) => ({ appid })), context: { language: 'schinese', country_code: 'CN' }, data_request: {} });
-      const body = await this.get('/IStoreBrowseService/GetItems/v1/', { input_json: input }) as { response?: { store_items?: unknown[] } };
+      const body = await this.get('/IStoreBrowseService/GetItems/v1/', { input_json: input }, { optionalLookup }) as { response?: { store_items?: unknown[] } };
       for (const raw of body.response?.store_items ?? []) {
         const item = raw as Record<string, unknown> | null;
         if (item && typeof item.appid === 'number' && typeof item.name === 'string') result.set(item.appid, item.name);
@@ -352,7 +390,13 @@ export class SteamClient {
     if (!response) return { known: false, reason: 'profile_private' };
     // Steam omits `games` both for a private profile and for nothing played; a total_count of 0 is the genuine "none".
     if (!Array.isArray(response.games)) return response.total_count === 0 ? { known: true, value: [] } : { known: false, reason: 'profile_private' };
-    return { known: true, value: response.games.map(parseGame).filter((game): game is GameStat => game !== undefined) };
+    const games = response.games.map(parseGame).filter((game): game is GameStat => game !== undefined);
+    const titles = await this.localizedTitles(games.map((game) => game.appId));
+    for (const game of games) {
+      const title = titles.get(game.appId);
+      if (title) game.name = title;
+    }
+    return { known: true, value: games };
   }
   /**
    * One person's achievements in one game. Steam answers 400 for a private profile ("not public") and for a game
