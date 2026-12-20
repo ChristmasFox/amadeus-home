@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
+import { digestSources } from './dm-digest.js';
+import { groupHistory } from './group-history.js';
+import { groupCue } from './group-recall.js';
 import { gameHint } from './group-game.js';
-import { registerGameQueries } from './group-game-turn.js';
+import { registerGroupTurns } from './group-game-turn.js';
 import { registerTool } from './shared/register-tool.js';
 import {
   FILE_FOR_SCOPE,
@@ -227,24 +230,36 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     RememberParameters,
     async (params, context) => runRemember(api, params, context, { ...dependencies, registry }),
   );
-  const takeQuery = registerGameQueries(api, () => dependencies.now?.().getTime() ?? Date.now());
+  const takeTurn = registerGroupTurns(api, () => dependencies.now?.().getTime() ?? Date.now());
   const source = dependencies.readGroupProvenance ?? readGroupProvenance;
-  api.on('before_prompt_build', (_event, context) => {
+  api.on('before_prompt_build', (event, context) => {
     const sessionKey = context.sessionKey;
     if (!sessionKey) return;
     const channel = context.channel ?? context.messageProvider;
     const origin = hasActiveWhatsAppVoiceLease(channel, sessionKey) ? 'inbound_voice' : originFor(context);
     registry.begin(sessionKey, origin === 'external_user' || origin === 'inbound_voice', Date.now(), context.runId);
-    const turn = takeQuery(context);
+    const turn = takeTurn(context);
     const kind = chatKind(sessionKey);
     if (kind === 'other' || registry.check(sessionKey) !== 'ok') return;
     const rule = { appendSystemContext: kind === 'group' ? GROUP_REMEMBER_RULE : REMEMBER_RULE };
     if (!turn || origin !== 'external_user') return rule;
+    const query = turn.query;
+    if (!query) {
+      try {
+        const cutoff = Math.max(...digestSources(turn.workspaceDir, false, sessionKey).map(s => s.revisedAtMs));
+        const history = groupHistory(api.runtime.state.resolveStateDir(), sessionKey, turn.sessionId, turn.accountId, turn.sentAt, cutoff);
+        const cue = groupCue(turn.body, event.messages ?? [], history, turn.sentAt);
+        if (cue) return { ...rule, prependContext: cue };
+      } catch {
+        api.logger.warn('amadeus group history unavailable');
+      }
+      return rule;
+    }
     const path = groupMemoryRelativePath(sessionKey);
     return Promise.resolve().then(() => source(turn.workspaceDir, path)).then(record => {
       if (!record || !turn.current() || registry.check(sessionKey) !== 'ok') return rule;
       const facts = readGroupFacts(turn.workspaceDir, path, sessionKey, record, turn.sentAt);
-      const hint = gameHint(turn.query, facts);
+      const hint = gameHint(query, facts);
       if (!hint) return rule;
       api.logger.info('amadeus group game schedule attached');
       return { appendSystemContext: rule.appendSystemContext + '\n' + hint };

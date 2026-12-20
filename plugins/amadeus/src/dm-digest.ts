@@ -46,7 +46,7 @@ export function sessionDigestFile(workspaceDir: string, sessionKey: string, isOw
   return join(workspaceDir, DIGEST_DIR, 'sessions', `${slug}-${hash}.md`);
 }
 
-function digestSources(dir: string, owner: boolean, sessionKey?: string) {
+export function digestSources(dir: string, owner: boolean, sessionKey?: string) {
   const paths = ['USER.md'];
   if (owner) paths.push('MEMORY.md');
   else if (sessionKey && chatKind(sessionKey) === 'group') paths.push(groupMemoryRelativePath(sessionKey));

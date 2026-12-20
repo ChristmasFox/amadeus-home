@@ -509,6 +509,14 @@ test('same-group recall changes only the current input and respects the account,
   db.exec('UPDATE session_transcript_active_events SET context_eligible=0');
   assert.deepEqual(await render(), baseline);
   db.exec('UPDATE session_transcript_active_events SET context_eligible=1');
+  db.exec(`
+    INSERT INTO session_transcript_active_events VALUES ('session',2,1);
+    INSERT INTO transcript_event_identities VALUES ('session',2,'reset',NULL,0);
+    INSERT INTO transcript_events VALUES ('session',2,'{"reason":"reset"}');
+  `);
+  assert.deepEqual(await render(), baseline);
+  db.exec(`UPDATE transcript_events SET event_json='{"reason":"daily"}' WHERE seq=2`);
+  assert.deepEqual(await render(), hit);
   await save(original);
   assert.equal((await save(original, 'forget')).status, 'forgotten');
   assert.deepEqual(await render(), baseline);

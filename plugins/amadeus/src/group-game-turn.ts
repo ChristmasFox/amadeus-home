@@ -14,7 +14,7 @@ type Agent = {
 };
 type Turn = {
   workspaceDir: string; sessionKey: string; messageId: string; accountId: string; senderId: string;
-  at: number; query: NonNullable<ReturnType<typeof gameQuery>>;
+  at: number; body: string; query: ReturnType<typeof gameQuery>;
   state: 'pending' | 'reading' | 'closed';
 };
 
@@ -30,7 +30,7 @@ function quoted(value: { replyToId?: string; replyToIdFull?: string; replyToBody
     value.replyToSender !== undefined || (value.replyToIsQuote !== undefined && value.replyToIsQuote !== false);
 }
 
-export function registerGameQueries(api: OpenClawPluginApi, now: () => number) {
+export function registerGroupTurns(api: OpenClawPluginApi, now: () => number) {
   const fresh = (at: number) => {
     const age = now() - at;
     return Number.isSafeInteger(at) && age >= -999 && age < lifetime;
@@ -63,10 +63,10 @@ export function registerGameQueries(api: OpenClawPluginApi, now: () => number) {
         transport.forwarded !== false || transport.batched !== false || transport.fromMe !== false) return;
     if (native.body.trimStart().startsWith('@') && transport.selfMention !== true) return;
     const query = gameQuery(native.body, event.timestamp);
-    if (!query) return;
+    if (!query && (native.body.length > 120 || native.body.trim().length < 3)) return;
     const [workspaceDir] = configuredSessionWorkspaces(api, sessionKey);
     if (!workspaceDir) return;
-    const turn: Turn = { workspaceDir, sessionKey, messageId, senderId, accountId, at: event.timestamp, query, state: 'pending' };
+    const turn: Turn = { workspaceDir, sessionKey, messageId, senderId, accountId, at: event.timestamp, body: native.body, query, state: 'pending' };
     turns.add(turn);
     setTimeout(() => turns.delete(turn), lifetime + 1000).unref();
   });
@@ -89,6 +89,6 @@ export function registerGameQueries(api: OpenClawPluginApi, now: () => number) {
           origin.originSessionId !== undefined || (origin.sourceChannel !== undefined && origin.sourceChannel !== 'whatsapp'))) ||
         configuredSessionWorkspaces(api, ctx.sessionKey)[0] !== turn.workspaceDir) return;
     turn.state = 'reading';
-    return { query: turn.query, sentAt: turn.at, workspaceDir: turn.workspaceDir, current: () => turn.state === 'reading' && fresh(turn.at) };
+    return { body: turn.body, sessionId: ctx.sessionId, accountId: turn.accountId, query: turn.query, sentAt: turn.at, workspaceDir: turn.workspaceDir, current: () => turn.state === 'reading' && fresh(turn.at) };
   };
 }
