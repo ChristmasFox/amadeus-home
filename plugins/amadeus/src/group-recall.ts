@@ -48,23 +48,28 @@ export function groupCue(prompt: string, recent: unknown[], history: readonly { 
       const keys = phrases(text);
       const matches = [...query].filter(key => keys.has(key));
       if (!matches.length) continue;
-      for (const key of matches) {
+      const variants = [...keys].filter(key => key.length === 4 && !query.has(key) &&
+        (query.has(key.slice(0, 1) + key.slice(2)) || query.has(key.slice(0, 2) + key.slice(3))));
+      for (const key of [...matches, ...variants]) {
         if (counted.has(key)) continue;
         counted.add(key);
         counts.set(key, (counts.get(key) ?? 0) + 1);
       }
       const related = [...keys].some(key => key.length >= 3 && context.has(key) && !query.has(key));
-      candidates.push({ text, at: row.at, matches, related });
+      candidates.push({ text, at: row.at, matches, variants, related });
     }
   }
 
   let best;
-  for (const { text, at, matches, related } of candidates) {
+  for (const { text, at, matches, variants, related } of candidates) {
     const width = Math.max(...matches.map(key => key.length));
-    const repeated = matches.some(key => key.length === width && (counts.get(key) ?? 0) > 1);
+    const exactRepeat = matches.some(key => key.length === width && (counts.get(key) ?? 0) > 1);
     const distinct = new Set(matches.join('')).size;
-    if (distinct < 3 || (width < 4 && distinct < 4 && !(width === 3 && repeated))) continue;
-    const score = Math.min(8, matches.length) + Number(repeated) + Number(related) * 2 +
+    const exact = distinct >= 3 && (width >= 4 || distinct >= 4 || (width === 3 && exactRepeat));
+    const variantRepeat = variants.some(key => (counts.get(key) ?? 0) > 1);
+    if (!exact && !variantRepeat) continue;
+    const repeated = exactRepeat || variantRepeat;
+    const score = (exact ? Math.min(8, matches.length) : 0) + Number(repeated) + Number(related) * 2 +
       Number(text.length <= 48) + Number(/口头禅|重复|每次|总是|一直|又是|外号|绰号|梗/u.test(text)) + DAY / (DAY + now - at);
     if (!best || score > best.score) best = { score, text, at, repeated };
   }
