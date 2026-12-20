@@ -25,6 +25,7 @@ LABELS = {
     "idle": ("#778899", "F10 保存 OBS 回放"),
     "saving": ("#e59422", "正在保存，请等 OBS 落盘"),
     "scanning": ("#e59422", "正在检查回放目录，请勿关机"),
+    "connecting": ("#3278cc", "正在连接 Avalon"),
     "upload": ("#3278cc", "正在上传，请勿关机"),
     "checking": ("#3278cc", "已传完，等 Avalon 校验"),
     "safe": ("#22994e", "全部入库，可以关机"),
@@ -188,7 +189,7 @@ def tray(state: Path, config: dict, password: str) -> None:
         with display_lock:
             status = "broken" if fatal else "key_busy" if key_busy else queue.status()
             if status == "upload":
-                status = transfer
+                status = "checking" if transfer == "checking" else "upload"
             if status == last:
                 return
             color, label = LABELS[status]

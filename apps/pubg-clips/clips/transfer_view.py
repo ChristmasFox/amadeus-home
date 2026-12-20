@@ -4,6 +4,7 @@ import threading
 from datetime import datetime
 
 PHASES = {
+    "connecting": "正在连接 Avalon",
     "deleting": "等待删除",
     "saving": "正在保存", "queued": "等待上传", "preparing": "校验原片",
     "sending": "正在传输", "checking": "等待验收", "offline": "断线重试",
@@ -23,7 +24,7 @@ def badge(status, color):
     elif status in {"offline", "broken", "rejected", "review", "key_busy"}:
         draw.rounded_rectangle((55, 24, 73, 73), 7, "white")
         draw.ellipse((54, 83, 74, 103), "white")
-    elif status in {"scanning", "checking", "saving"}:
+    elif status in {"scanning", "checking", "saving", "connecting"}:
         draw.ellipse((25, 25, 103, 103), outline="white", width=10)
         draw.line([(64, 39), (64, 65), (84, 76)], "white", 10)
     elif status == "idle":

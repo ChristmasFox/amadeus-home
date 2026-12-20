@@ -100,7 +100,7 @@ class Queue:
             self.db.execute("DELETE FROM discards WHERE key IN (SELECT key FROM saves WHERE status='review')")
         self.scanned = False
         self.busy = False
-        self.live: dict[str, tuple[str, int]] = {}
+        self.live: dict[str, tuple[str, int, float | None]] = {}
         self.previous: dict[Path, str] = {}
 
     def close(self) -> None:
@@ -121,9 +121,20 @@ class Queue:
 
     def progress(self, key: str, phase: str, sent: int | None = None) -> None:
         with self.lock:
-            if sent is None:
-                sent = self.live.get(key, ("", 0))[1]
-            self.live[key] = phase, sent
+            previous, count, failed = self.live.get(key, ("queued", 0, None))
+            if phase == "connecting" and previous != "queued":
+                return
+            if phase == "offline" and failed is None:
+                failed = time.monotonic()
+            elif phase in {"sending", "checking", "rejected"}:
+                failed = None
+            self.live[key] = phase, count if sent is None else sent, failed
+
+    def _display(self, key: str) -> tuple[str, int]:
+        phase, sent, failed = self.live.get(key, ("queued", 0, None))
+        if phase == "offline" and failed is not None and time.monotonic() - failed < 15:
+            phase = "connecting"
+        return phase, sent
 
     def transfers(self) -> list[Transfer]:
         with self.lock:
@@ -137,20 +148,25 @@ class Queue:
                 total = int(sig.split("/")[2]) if sig else 0
                 sent = total if phase == "accepted" else 0
                 if phase == "upload":
-                    phase, sent = self.live.get(key, ("queued", 0))
+                    phase, sent = self._display(key)
                 stored = json.loads(receipt)["stored_at"] if receipt else None
                 result.append(Transfer(key, name, phase, sent, total, stored))
             return result
 
     def status(self) -> str:
         with self.lock:
-            states = {row["status"] for row in self.outstanding()}
+            rows = self.outstanding()
+            states = {row["status"] for row in rows}
             if "saving" in states:
                 return "saving"
             if "review" in states:
                 return "review"
             if not self.scanned or self.busy:
                 return "scanning"
+            phases = {self._display(row["key"])[0] for row in rows}
+            for phase in ("rejected", "offline", "connecting"):
+                if phase in phases:
+                    return phase
             if states:
                 return "upload"
             if self.db.execute("SELECT 1 FROM saves WHERE status='accepted'").fetchone():
@@ -373,6 +389,8 @@ class Sender:
 
     def send(self, row: dict) -> str:
         try:
+            if row["status"] == "upload":
+                self.queue.progress(row["key"], "connecting")
             self.phase = "poll"
             self._poll()
             result = self._send(row)
