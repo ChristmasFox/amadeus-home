@@ -93,13 +93,13 @@ test('known games use short appid labels and unknown Steam titles are shortened'
   assert.equal(gameLabel('578080', 'PUBG: BATTLEGROUNDS'), 'PUBG');
   assert.equal(gameLabel('271590', 'Grand Theft Auto V'), 'GTA5');
   assert.equal(gameLabel('730', 'Counter-Strike 2'), 'CS2');
-  assert.equal(gameLabel('1551360', 'Forza Horizon 5'), '地平5');
-  assert.equal(gameLabel('1293830', 'Forza Horizon 4'), '地平4');
-  assert.equal(gameLabel('2483190', 'Forza Horizon 6'), '地平6');
+  assert.equal(gameLabel('1551360', 'Forza Horizon 5'), '地平线5');
+  assert.equal(gameLabel('1293830', 'Forza Horizon 4'), '地平线4');
+  assert.equal(gameLabel('2483190', 'Forza Horizon 6'), '地平线6');
   assert.equal(gameLabel('761600', 'Onimusha: Warlords'), '鬼武者1');
   assert.equal(gameLabel('3046600', "Onimusha 2: Samurai's Destiny"), '鬼武者2');
   assert.equal(gameLabel('2638890', 'Onimusha: Way of the Sword'), '鬼武者·刀剑');
-  assert.equal(gameLabel('431960', 'Wallpaper Engine'), 'WE');
+  assert.equal(gameLabel('431960', 'Wallpaper Engine'), 'Wallpaper');
   assert.equal(gameLabel('999999', 'Some Game'), 'Some Game');
   assert.equal(gameLabel(undefined, 'Some Game'), 'Some Game');
   assert.equal(gameLabel('578080', '绝地求生 PUBG'), 'PUBG', 'appid mapping wins over the incoming name');
@@ -132,7 +132,7 @@ test('who is playing and play time come back as finished Amadeus cards with the 
   assert.equal(play, 'Amadeus · 成员甲 今日游戏时长 ⏱️\n\n时段：今天（2026-11-09 06:00 → 次日 06:00）\n\n成员甲  2小时35分钟\n└ PUBG  2小时5分钟\n└ Other  30分钟\n\nEl Psy Kongroo.');
   assert.match(renderPlaytimeCard({ name: '成员甲', label: '昨天（x）', games: [], totalText: '0分钟' }, at), /^Amadeus · 成员甲 昨日游戏时长 ⏱️\n[\s\S]*成员甲  没有记录到游戏时长/u);
   const who = renderPlayingCard({ friends: [{ name: '成员甲', steamId: 'steam:placeholder-a', state: 'in_game', game: 'Forza Horizon 5', appId: '1551360' }, { name: '成员乙', steamId: 'steam:placeholder-b', state: 'online', game: null }] }, at);
-  assert.equal(who, 'Amadeus · Steam 在线情况 · 2 位 👥\n\n- 成员甲：地平5（游戏中）\n- 成员乙：在线\n\nEl Psy Kongroo.');
+  assert.equal(who, 'Amadeus · Steam 在线情况 · 2 位 👥\n\n- 成员甲：地平线5（游戏中）\n- 成员乙：在线\n\nEl Psy Kongroo.');
   assert.match(CARD_REPLY_GUIDE, /原样/u);
 });
 
