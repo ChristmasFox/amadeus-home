@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -45,6 +47,7 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
     const hooks: Record<string, (...args: any[]) => any> = {};
     let tool!: AnyAgentTool;
     registerRemember({
+      runtime: { state: { resolveStateDir: () => workspaceDir } },
       config: { agents: { defaults: { workspace: workspaceDir } } },
       logger: { info() {}, warn() {} },
       on(name: string, handler: never) { hooks[name] = handler; },
@@ -76,6 +79,7 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
     return {
       stage: (e = {}, c = {}) => dispatch({ ...event, ...e }, { ...ctx, ...c }),
       build: async (c = {}) => (await prompt({ prompt: '今晚几点开黑？' }, { ...agent, ...c }))?.appendSystemContext ?? '',
+      render: (c = {}) => prompt({ prompt: body, messages: [] }, { ...agent, ...c }),
       native, transport,
     };
   }
@@ -84,7 +88,7 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
     await current.stage();
     return current.build();
   }
-  return { file, clock, save, ask, turn, source, reads, lookup, recorder, hooks: writer.hooks };
+  return { workspaceDir, file, clock, save, ask, turn, source, reads, lookup, recorder, hooks: writer.hooks };
 }
 
 test('a failed group reservation preserves earlier hints and allows retrying each edit', async t => {
@@ -464,4 +468,48 @@ test('only the default account uses an unsuffixed key, concurrent first writes p
   await writeFile(file, (await readFile(file, 'utf8')).replace('周五', '周六'));
   await save('本群固定使用语音频道');
   assert.doesNotMatch(await ask('周六老时间吗'), /20:00/u);
+});
+
+test('same-group recall changes only the current input and respects the account, active branch and revisions', async t => {
+  const { workspaceDir, turn, clock, save } = await fixture(t);
+  const dir = join(workspaceDir, 'agents/main/agent');
+  mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(join(dir, 'openclaw-agent.sqlite'));
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE session_windows(session_id, session_key, account_id, channel, chat_type, primary_conversation_id);
+    CREATE TABLE session_nodes(session_key, current_session_id);
+    CREATE TABLE session_transcript_active_events(session_id, event_seq, context_eligible);
+    CREATE TABLE transcript_event_identities(session_id, seq, event_type, message_idempotency_key, created_at);
+    CREATE TABLE transcript_events(session_id, seq, event_json);
+  `);
+  db.prepare("INSERT INTO session_windows VALUES ('session', ?, 'secondary', 'whatsapp', 'group', 'here')").run(group);
+  db.prepare("INSERT INTO session_nodes VALUES (?, 'session')").run(group);
+  const at = clock.now - 86400000;
+  const message = { role: 'user', content: '小明一直重复月光宝盒', timestamp: at,
+    __openclaw: { transport: { channel: 'whatsapp', conversationRef: 'here' } } };
+  db.prepare("INSERT INTO transcript_events VALUES ('session', 1, ?)").run(JSON.stringify({ type: 'message', message }));
+  db.prepare("INSERT INTO transcript_event_identities VALUES ('session',1,'message','channel-user:v1:test',?)").run(at);
+  db.exec("INSERT INTO session_transcript_active_events VALUES ('session',1,1)");
+  async function render(text = '月光宝盒呢', ctx = {}) {
+    const request = turn(text);
+    await request.stage();
+    return request.render(ctx);
+  }
+  const baseline = await render('晚饭吃什么');
+  const hit = await render();
+  assert.match(hit.prependContext ?? '', /小明一直重复/);
+  assert.deepEqual(hit, { ...baseline, prependContext: hit.prependContext });
+  assert.deepEqual(await render(undefined, { sessionId: 'other' }), baseline);
+  for (const [field, value] of [['account_id', 'secondary'], ['session_key', group], ['primary_conversation_id', 'here']] as const) {
+    db.exec("UPDATE session_windows SET " + field + "='elsewhere'");
+    assert.deepEqual(await render(), baseline);
+    db.prepare("UPDATE session_windows SET " + field + "=?").run(value);
+  }
+  db.exec('UPDATE session_transcript_active_events SET context_eligible=0');
+  assert.deepEqual(await render(), baseline);
+  db.exec('UPDATE session_transcript_active_events SET context_eligible=1');
+  await save(original);
+  assert.equal((await save(original, 'forget')).status, 'forgotten');
+  assert.deepEqual(await render(), baseline);
 });
