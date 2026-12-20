@@ -41,3 +41,12 @@ test('only independent messages corroborate a short phrase, and long bilingual t
   const cue = groupCue('holding the brake', [], history(bilingual), now);
   assert.ok(cue?.includes('hold the brakes') && cue.length < 300);
 });
+
+test('one omitted character requires independent evidence of the same full phrase', () => {
+  const prompt = '今天小明没踩刹车啊';
+  const cue = groupCue(prompt, [], history('哟呵，踩住刹车，朋友', '哟呵，踩住刹车，伙计'), now);
+  assert.match(cue ?? '', /踩住刹车/);
+  assert.match(cue ?? '', /"repeatedPhrase":true/);
+  assert.equal(groupCue(prompt, [], history('哟呵，踩住刹车', '踩下刹车'), now), undefined);
+  assert.equal(groupCue(prompt, [], history('踩住刹车\n哟呵，踩住刹车'), now), undefined);
+});
