@@ -52,3 +52,33 @@ class HypeTests(unittest.TestCase):
             self.assertTrue(fixed["visual_alignment"])
             self.assertEqual(fixed["clock_offset_ms"], 200)
             self.assertFalse(bad["timing_trusted"])
+
+    def test_borderline_clock_requires_two_consistent_independent_samples(self):
+        bad = material(B, timing_trusted=False, clock_offset_ms=-1445, clock_uncertainty_ms=1711)
+        ref = material(requested_at="2026-03-01T12:20:00Z", clock_offset_ms=-809)
+        other = dict(ref, sha256="c"*64, clock_offset_ms=-1191)
+        for refs in ([ref], [ref, ref], [ref, dict(other, device_id="elsewhere")],
+                     [ref, dict(other, clock_offset_ms=1000)]):
+            self.assertFalse(visual.recover_clocks([bad, *refs])[0]["timing_trusted"])
+        fixed = visual.recover_clocks([bad, ref, other])[0]
+        self.assertTrue(fixed["corroborated_clock"])
+        self.assertEqual(fixed["clock_uncertainty_ms"], 1711)
+        edit = director.plan([fixed], ready(event("solo", 50)), hype=True)
+        self.assertEqual(edit["shots"][0]["evidence"], ["solo"])
+        self.assertFalse(bad["timing_trusted"])
+
+    def test_off_camera_conversion_keeps_knock_and_never_invents_kill_frame(self):
+        from clips.caption import brief
+        report = ready(event("solo", 6), event("hit", 48), event("end", 76, "kill", knock_id="hit"))
+        edit = director.plan([material()], report, hype=True)
+        self.assertEqual([i for s in edit["shots"] for i in s["evidence"]], ["solo", "hit"])
+        audit = director.coverage(edit, report)
+        self.assertEqual(audit["events"]["kill"]["included"], 0)
+        self.assertEqual(audit["kill_via_knock_only"], 1)
+        self.assertEqual(audit["kills_represented"], 1)
+        data = brief("2026-03-01", edit, report["matches"], None, 1, [])
+        self.assertIn("28.0 秒后", str(data))
+        self.assertNotIn("28.0 秒后", str(data["剪辑顺序"][0]))
+        both = ready(event("hit", 12), event("end", 20, "kill", knock_id="hit"))
+        full = director.plan([material()], both, hype=True)
+        self.assertEqual(director.coverage(full, both)["kill_via_knock_only"], 0)

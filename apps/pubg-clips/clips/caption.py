@@ -13,6 +13,9 @@ from .telemetry import instant
 
 def brief(day, edit, matches, music, captures, recent):
     index = {e["id"]: (n, e) for n, match in enumerate(matches, 1) for e in match["events"]}
+    seen = {key for shot in edit["shots"] for key in shot["evidence"]}
+    conversions = {e["knock_id"]: e for _, e in index.values() if e["kind"] == "kill"
+                   and e["actor"] == "self" and e.get("knock_id") and e["id"] not in seen}
     cuts = []
     for shot in edit["shots"]:
         selected = []
@@ -20,6 +23,9 @@ def brief(day, edit, matches, music, captures, recent):
         for key, frame in zip(shot["evidence"], shot["event_frames"], strict=True):
             n, event = index[key]
             row = {"片中约第几秒": round(frame/60, 1), "对局序号": n, "事件": event["kind"], "当事人": event["actor"]}
+            if event["kind"] == "knock" and key in conversions:
+                elapsed = instant(conversions[key]["at"]) - instant(event["at"])
+                row["后续个人淘汰结算（片中仅有击倒）"] = f"{elapsed.total_seconds():.1f} 秒后"
             if "target" in event:
                 row["对象"] = event["target"]
             if event["kind"] == "kill" and event["actor"] == "self":

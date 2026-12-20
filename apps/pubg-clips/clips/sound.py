@@ -169,7 +169,7 @@ def _master(program, output):
         lufs, peak = _measure(args)
         gain = -16 - lufs
         limiting = peak + gain > -4
-        for attempt in range(2):
+        for attempt in range(4):
             filters = f"volume={gain:.2f}dB"
             if limiting:
                 filters += (",aresample=192000,alimiter=limit=0.60:attack=5:release=80:"
@@ -180,7 +180,7 @@ def _master(program, output):
                 if check.getnframes() != len(program):
                     raise ValueError("master_duration_mismatch")
             lufs, peak = _measure(["-i", str(wav)])
-            if attempt or not limiting or lufs >= -16.6:
+            if attempt == 3 or not limiting or lufs >= -16.6:
                 break
             gain += min(3, -16 - lufs)
         if abs(lufs + 16) > 2 or peak > -2:

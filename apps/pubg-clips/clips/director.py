@@ -22,6 +22,7 @@ class Mark:
     frame: int
     kind: str
     knock_id: str | None = None
+    conversion: str | None = None
 
 
 @dataclass(frozen=True)
@@ -181,8 +182,9 @@ def _time(iso: str) -> int:
 
 def _origin(source: dict, *, wide=False) -> int | None:
     offset, error = source.get("clock_offset_ms"), source.get("clock_uncertainty_ms")
+    limit = 3500 if wide and source.get("corroborated_clock") else 3000
     if (source.get("timing_trusted") is not True or type(offset) not in (int, float)
-            or type(error) not in (int, float) or not 0 <= error <= (2000 if wide else 1000) or not abs(offset) + error <= 3000):
+            or type(error) not in (int, float) or not 0 <= error <= (2000 if wide else 1000) or not abs(offset) + error <= limit):
         return None
     try:
         return _time(source["requested_at"]) + round(offset * FPS / 1000) - _frames(source)
@@ -267,7 +269,8 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
         return correction
     origin -= correction or 0
     if multi:
-        points = tuple(replace(m, frame=m.frame + (correction or 0)) for m in marks
+        conversions = {m.knock_id: m.uid for m in marks if m.kind == "kill" and m.knock_id}
+        points = tuple(replace(m, frame=m.frame + (correction or 0), conversion=conversions.get(m.uid)) for m in marks
                        if m.kind not in ("down", "death")
                        and margin <= m.frame + (correction or 0) < frames - margin)
         if not points:
@@ -339,7 +342,9 @@ def _order(chosen: list[Candidate], hook_frames: int) -> tuple[list[Cut], str]:
 
 def _weight(c: Candidate) -> tuple:
     kinds = [m.kind for m in c.cut.marks]
-    return ("win" in kinds, kinds.count("kill"), kinds.count("knock"), len(kinds))
+    return ("win" in kinds, len({m.uid if m.kind == "kill" else m.conversion
+                              for m in c.cut.marks if m.kind == "kill" or m.conversion}),
+            kinds.count("knock"), len(kinds))
 
 
 def _encounters(pool: list[Candidate], gap: int = 9) -> list[Candidate]:
@@ -389,9 +394,9 @@ def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected
     if not scenes:
         return []
     marks = [m for c in scenes for m in c.cut.marks]
-    kills = sum(m.kind == "kill" for m in marks)
+    kills = len({m.uid for m in marks if m.kind == "kill"} | {m.conversion for m in marks if m.conversion})
     paired = {m.knock_id for m in marks if m.kind == "kill"}
-    knocks = sum(m.kind == "knock" and m.uid not in paired for m in marks)
+    knocks = sum(m.kind == "knock" and m.uid not in paired and not m.conversion for m in marks)
     seconds = (6 + 4 * len({c.match_id for c in scenes}) + 7 * kills + 4 * knocks
                + 3 * sum(m.kind in ("revive", "rescued") for m in marks)
                + 8 * sum(m.kind == "win" for m in marks))
@@ -482,6 +487,10 @@ def coverage(edit: dict, report: dict) -> dict:
                if e["kind"] == kind and e["actor"] == ("squad" if kind == "win" else "self")}
         result["events"][kind] = dict(total=len(ids), included=len(ids & seen),
                                       time_budget=len(ids & skipped), unavailable=len(ids - seen - skipped))
+    converted = {e["id"] for match in report["matches"] for e in match["events"]
+                 if e["kind"] == "kill" and e["actor"] == "self" and e.get("knock_id") in seen}
+    result["kill_via_knock_only"] = len(converted - seen)
+    result["kills_represented"] = result["events"]["kill"]["included"] + len(converted - seen)
     return result
 
 

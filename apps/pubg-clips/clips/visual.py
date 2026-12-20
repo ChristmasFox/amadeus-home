@@ -29,8 +29,22 @@ def _align(reference, window):
     return (best - 10) * 200
 
 
+def _corroborated(m, trusted):
+    """Keep the original uncertainty. Permit slight excess only with independent samples."""
+    offset, error = m.get("clock_offset_ms"), m.get("clock_uncertainty_ms")
+    if not (type(offset) is int and type(error) is int and 1000 < error <= 2000
+            and 3000 < abs(offset) + error <= 3500):
+        return False
+    at = datetime.fromisoformat(m["requested_at"])
+    nearby = [ref for ref in trusted if ref["device_id"] == m["device_id"]
+              and ref["sha256"] != m["sha256"] and ref["clock_uncertainty_ms"] <= 2000
+              and abs((datetime.fromisoformat(ref["requested_at"]) - at).total_seconds()) <= 1800]
+    return (len({ref["sha256"] for ref in nearby}) >= 2
+            and all(abs(ref["clock_offset_ms"] - offset) <= 1000 for ref in nearby))
+
+
 def recover_clocks(materials):
-    """Only supplement a missing SMB clock with a trusted, overlapping replay."""
+    """Prefer visual alignment, then corroborate a borderline measured SMB clock."""
     trusted = [m for m in materials if m.get("timing_trusted") and m.get("requested_at")]
     def start(m):
         return datetime.fromisoformat(m["requested_at"]).timestamp() - m["duration"]
@@ -57,5 +71,7 @@ def recover_clocks(materials):
                     m = dict(m, clock_offset_ms=offset, clock_uncertainty_ms=error,
                              timing_trusted=True, visual_alignment=True)
                     break
+            if not m.get("timing_trusted") and _corroborated(m, trusted):
+                m = dict(m, timing_trusted=True, corroborated_clock=True)
         result.append(m)
     return result
