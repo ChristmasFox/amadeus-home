@@ -64,7 +64,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   sendReaction?(emoji: string): Promise<unknown>;
   sendSticker?(bytes: Buffer): Promise<DeliveryReceipt>;
   openMayuri?(purpose?: 'sticker'): Promise<ImageDelegate | undefined>;
-  beginImageStatus?(): Promise<unknown>;
+  beginImageStatus?(emoji?: string): Promise<unknown>;
   endImageStatus?(emoji: string): Promise<unknown>;
   start(): void; stop(): void;
 }>;

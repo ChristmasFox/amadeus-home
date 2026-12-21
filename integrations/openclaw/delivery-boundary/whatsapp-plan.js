@@ -146,13 +146,16 @@ function createWhatsAppReplyPlan(params) {
   const contextualSettled = new Promise((resolve) => { settleContextual = resolve; });
   let startedSending = false;
   const turn = params.amadeusTurn;
+  const markSending = () => {
+    if (!startedSending && turn?.active) {
+      turn.sending();
+      startedSending = true;
+    }
+  };
   if (turn) {
     const transport = params.transport;
     const dispatch = (send) => (...args) => {
-      if (!startedSending && turn.active) {
-        turn.sending();
-        startedSending = true;
-      }
+      markSending();
       return send(...args);
     };
     params = { ...params, transport: { ...transport, reply: dispatch(transport.reply), sendMedia: dispatch(transport.sendMedia) } };
@@ -200,6 +203,7 @@ function createWhatsAppReplyPlan(params) {
         sendSticker: sticker ? async bytes => {
           const sender = listener();
           if (!sender) return;
+          markSending();
           return receipt(await sender.sendSticker(group, bytes, stickerQuote()));
         } : undefined,
         sendImage: async (asset, caption) => {
@@ -228,14 +232,14 @@ function createWhatsAppReplyPlan(params) {
       else if (!statusReactionController) typingStop ??= startAmadeusWhatsAppTypingIndicator(sendComposing);
     },
     stop: () => { typingStop?.(); typingStop = undefined; closeAmadeusVoiceReplyLeaseForTurn(sessionKey, messageId); },
-    beginImageStatus: async () => {
+    beginImageStatus: async (emoji = '🎨') => {
       imageStatusPending = true;
       imageStatusTerminal = false;
       if (imageStatusStart) return imageStatusStart;
       statusReactionController?.cancelPending();
       imageStatusStart = statusReactionController?.finishWithContextual
-        ? statusReactionController.finishWithContextual('🎨')
-        : directReaction('🎨');
+        ? statusReactionController.finishWithContextual(emoji)
+        : directReaction(emoji);
       statusFinal = imageStatusStart.catch(() => undefined);
       await imageStatusStart;
     },

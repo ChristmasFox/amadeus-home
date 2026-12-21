@@ -139,11 +139,12 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   }
   const theater = actor === 'mayuri' && input.action === 'convert' ? undefined :
     drawingTheater(actor, 'mayuri', 'sticker', event => api.logger.info('amadeus theater ' + event));
+  let finishStatus = async (emoji: string) => port.endImageStatus?.(emoji);
   let success = false;
   let failure = '真由理现在连不上，等她回来再做贴纸吧。';
   try {
     if (!active()) return;
-    await port.beginImageStatus?.().catch(() => undefined);
+    await port.beginImageStatus?.(actor === 'mayuri' ? '✂️' : actor === 'main' ? '😏' : '👌').catch(() => undefined);
     if (input.action !== 'create' && (!port.referenceImages?.[0] || port.referenceImages.length !== 1)) {
       failure = '请发来或引用一张静态图片，我才能做贴纸哦。';
       throw Error('missing_reference');
@@ -151,6 +152,11 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const sender = actor === 'mayuri' ? port : await port.openMayuri?.('sticker');
     if (!sender?.sendSticker) throw Error('mayuri_unavailable');
     if (!active()) return;
+    if ('react' in sender) {
+      finishStatus = async emoji => sender.react(emoji);
+      await finishStatus('✂️').catch(() => undefined);
+      if (!active()) return;
+    }
     failure = '这次贴纸没做成，稍后再试一下吧。';
     if (theater) await port.sendText(theater.ack, true, theater);
     if (!active()) return;
@@ -175,7 +181,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   } finally {
     if (active()) {
       await theater?.finish(success);
-      await port.endImageStatus?.(success ? '✅' : '❌').catch(() => undefined);
+      await finishStatus(success ? '✅' : '❌').catch(() => undefined);
     } else theater?.cancel();
   }
 }

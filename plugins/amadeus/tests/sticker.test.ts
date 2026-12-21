@@ -23,6 +23,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   let after!: (event: object, ctx: object) => void;
   let factory!: Factory;
   const messages: string[] = [];
+  const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
   const requests: {prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
@@ -49,10 +50,12 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
       messages.push(actor + ':saved');
       return {messageId:'resent'};
     },
+    async beginImageStatus(emoji = '🎨') { reactions.push(actor + emoji); },
+    async endImageStatus(emoji) { reactions.push(actor + emoji); },
     referenceImages: references, deferAnimation: job => jobs.push(job),
     sendSticker: actor === 'mayuri' ? sendSticker : unexpected,
     openMayuri: async purpose => purpose !== 'sticker' || offline ? undefined : {
-      online: () => true, sendImage: unexpected, react: unexpected, sendSticker,
+      online: () => true, sendImage: unexpected, async react(emoji) { reactions.push('mayuri' + emoji); }, sendSticker,
     },
     async sendText(text, _progress, theater) {
       messages.push(text);
@@ -63,7 +66,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {plan,jobs,submit,messages,requests,factory,sessionKey,runId};
+  return {plan,jobs,submit,messages,reactions,requests,factory,sessionKey,runId};
 }
 
 test('sticker command accepts only scoped inputs, never paths or targets', async () => {
@@ -195,4 +198,20 @@ test('only delivered original stickers are archived with a short description', a
   }
   assert.equal(album.list()[0]?.description,'小猫偷笑');
   assert.equal(album.list()[0]?.source,'mayuri');
+});
+
+test('only the sticker maker reacts with scissors and settles the same reaction', async () => {
+  for (const actor of ['main','mayuri','okabe']) {
+    const job = turn(actor);
+    job.submit({action:'create',prompt:'sleepy cat'});
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    const handoff = actor === 'main' ? ['main😏'] : actor === 'okabe' ? ['okabe👌'] : [];
+    assert.deepEqual(job.reactions,[...handoff,'mayuri✂️','mayuri✅']);
+  }
+  const failed = turn('main');
+  failed.submit({action:'edit',prompt:'cat'});
+  failed.plan.finalize({});
+  await Promise.all(failed.jobs);
+  assert.deepEqual(failed.reactions,['main😏','main❌']);
 });

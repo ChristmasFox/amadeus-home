@@ -849,10 +849,17 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   assert.equal(port.sendSticker, undefined);
   const quoted = { messageId: 'm', remoteJid: group, fromMe: false, participant, messageText: '做成贴纸' };
   for (const accountId of ['secondary', 'okabe']) {
-    make({ ...input, route: { ...input.route, accountId }, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });
+    const states = [];
+    const amadeusTurn = { active: true, sending: () => states.push('sending'), delivered: () => states.push('sent') };
+    make({ ...input, amadeusTurn, route: { ...input.route, accountId }, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });
     const handoff = await port.openMayuri('sticker');
     await assert.rejects(handoff.sendImage({ bytes }), /sticker_delegate_image_rejected/);
+    await handoff.react('✂️');
+    assert.deepEqual(calls.pop(), [group, 'm', '✂️', false, participant]);
+    assert.deepEqual(states, []);
     assert.equal((await handoff.sendSticker(bytes)).messageId, 'sticker');
+    port.delivered();
+    assert.deepEqual(states, ['sending','sent']);
     const [to, payload, quote] = calls.pop();
     assert.equal(to, group);
     assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
@@ -1027,13 +1034,13 @@ await port.sendReaction('😂');assert.deepEqual(reactions.at(-1).slice(0,3),['c
   else assert.deepEqual(seen.slice(-3),['✅','👀','😂'],'late reaction lands strictly after the native restore');
  }
  const plain=await run('none');assert.deepEqual(plain.slice(-2),['✅','👀'],'no contextual emoji keeps native done/restore');
- for(const terminalEmoji of ['✅','❌']){
+ for(const [icon,terminalEmoji] of [['🎨','✅'],['🎨','❌'],['✂️','✅']]){
   wire.length=0;const ctl=await createStatus(statusArgs);const plan=scope.globalThis.createPlan({...params,statusReactionController:ctl});const imagePort=port;
-  plan.afterRecord();await sleep(800);await imagePort.beginImageStatus();
+  plan.afterRecord();await sleep(800);await imagePort.beginImageStatus(icon==='🎨'?undefined:icon);
   plan.finalize({});await imagePort.sendReaction('😡');await imagePort.endImageStatus(terminalEmoji);
-  const seen=wire.map(item=>item.emoji),start=seen.lastIndexOf('🎨');
+  const seen=wire.map(item=>item.emoji),start=seen.lastIndexOf(icon);
   assert.ok(start>=0,`image generation reaction appears (${terminalEmoji}): ${seen}`);
-  assert.deepEqual(seen.slice(-2),['🎨',terminalEmoji],`image reaction settles only after its terminal outcome: ${seen}`);
+  assert.deepEqual(seen.slice(-2),[icon,terminalEmoji],`image reaction settles only after its terminal outcome: ${seen}`);
   assert.equal(seen.includes('😡'),false,'contextual model reactions cannot override image status');
   if(terminalEmoji==='❌') assert.equal(seen.slice(start+1).includes('✅'),false,'failed image generation never shows success');
  }
