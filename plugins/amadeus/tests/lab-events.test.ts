@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import type { AnyAgentTool, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
+import { LabEvents } from '../src/lab-events.js';
+import { registerLabLifeStatePrompt } from '../src/lab-life-state.js';
+import { registerRemember, TurnTrustRegistry } from '../src/remember.js';
+import { LabChatterController, LAB_SPEAKERS } from '../src/lab-chatter.js';
+
+const group = '120363000000000000@g.us';
+const main = 'agent:main:whatsapp:secondary:group:' + group;
+const companion = 'agent:mayuri:whatsapp:group:' + group + ':thread:whatsapp-account-mayuri';
+const start = { action: 'start', title: '一号机', durationHours: 1 };
+const hour = 3600000;
+
+function setup(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'lab-events-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pluginConfig = { labChatterGroupTargetFile: join(dir, 'group'), labLifeStateFile: join(dir, 'life') };
+  writeFileSync(pluginConfig.labChatterGroupTargetFile, group);
+  return { dir, pluginConfig, events: new LabEvents(pluginConfig.labLifeStateFile, group) };
+}
+
+test('parallel events expire separately and archived outcomes remain available without reopening', t => {
+  const { events, pluginConfig } = setup(t);
+  assert.ok(events.apply(start, '冈部改造泡面机', 0));
+  const token = JSON.parse(events.render('', 0)).token;
+  assert.ok(events.apply({ ...start, title: '布熊' }, '真由理在缝', 0));
+  assert.ok(events.apply({ action: 'advance', token, durationHours: 3 }, '换了电池', hour / 2));
+  assert.equal(events.apply({ action: 'end', token }, '过期写入', hour), false);
+  const snapshot = events.render('', hour).split('\n').map(line => JSON.parse(line));
+  assert.equal(snapshot.length, 2);
+  assert.equal(snapshot[1].state, 'expired');
+  assert.ok(events.apply({ action: 'end', token: snapshot[0].token }, '修好了', 2 * hour));
+  const reopened = new LabEvents(pluginConfig.labLifeStateFile, group);
+  assert.equal(reopened.render('', 55 * hour), '');
+  assert.match(reopened.render('上次泡面机呢', 55 * hour), /修好了/u);
+  assert.equal(reopened.apply({ action: 'advance', token: snapshot[0].token }, '复活', 55 * hour), false);
+  assert.equal(reopened.apply(start, '密码：1234'), false);
+  assert.equal(new LabEvents(pluginConfig.labLifeStateFile, 'other').render('泡面机'), '');
+});
+
+test('only trusted main group writes and only main group receives event context', async t => {
+  const { dir, pluginConfig, events } = setup(t);
+  const registry = new TurnTrustRegistry();
+  let create!: (context: OpenClawPluginToolContext) => AnyAgentTool;
+  registerRemember({
+    pluginConfig, config: {}, on() {}, registerTool(factory: typeof create) { create = factory; },
+  } as never, { registry });
+  const write = async (sessionKey: string) => {
+    const result = await create({ sessionKey, workspaceDir: dir }).execute('call', { scope: 'public', text: '泡面机冒烟了', event: start });
+    return (result.details as { ok: boolean }).ok;
+  };
+  assert.equal(await write(main), false);
+  const other = main.replace('120363', '999999');
+  registry.begin(other, true);
+  assert.equal(await write(other), false);
+  registry.begin(main, true);
+  assert.ok(await write(main));
+  assert.match(events.render(), /泡面机/u);
+  let hook!: (event: object, context: object) => { prependContext?: string } | undefined;
+  registerLabLifeStatePrompt({ pluginConfig, config: {}, on(_: string, fn: typeof hook) { hook = fn; } } as never);
+  const prompt = (sessionKey: string) => hook({ prompt: '' }, { sessionKey, channel: 'whatsapp' })?.prependContext;
+  assert.match(prompt(companion)!, /泡面机/u);
+  assert.equal(prompt(other), undefined);
+  assert.equal(prompt('agent:main:whatsapp:secondary:direct:123'), undefined);
+});
+
+test('accepted photo draft progresses silently even when no image can be sent', async t => {
+  const { events } = setup(t);
+  let now = Date.parse('2026-12-07T04:00:00Z');
+  const controller = new LabChatterController({
+    events: () => events, now: () => now, policy: { minGapMs: hour, maxGapMs: hour },
+    readMainGroupId: async () => group, enabledSpeakers: () => [...LAB_SPEAKERS],
+    companionE164s: async () => ({}), groupMembers: () => [], groupMemberNames: () => [],
+    complete: async prompt => {
+      assert.match(prompt, /静默进展/u);
+      return JSON.stringify({ text: '今天天气真好', imagePrompt: 'sky', event: { change: start, text: '泡面机冒烟了' } });
+    },
+    generateImage: async () => Buffer.alloc(0), directSenderFor: () => ({
+      selfJid: () => undefined, sendStatus: async () => undefined, sendGroupImage: async () => assert.fail(),
+    }),
+  });
+  await controller.tick();
+  now += hour;
+  assert.equal((await controller.tick()).reason, 'image_unavailable');
+  assert.match(events.render('', now), /泡面机/u);
+});

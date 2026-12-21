@@ -1,3 +1,5 @@
+import { EventChange, sessionEvents } from './lab-events.js';
+import { configFor } from './config.js';
 import { createHash } from 'node:crypto';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
@@ -28,6 +30,11 @@ const RememberParameters = Type.Object({
   previousText: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ENTRY_CHARS, description: '仅更正时必填，填完整旧句。' })),
   scope: Type.Optional(Type.Union([Type.Literal('private'), Type.Literal('public')], { description: '主人私聊默认 private，明确同意共享时用 public。群聊只用 public，限本群。' })),
   action: Type.Optional(Type.Union([Type.Literal('add'), Type.Literal('forget'), Type.Literal('replace')], { description: '默认 add，忘记用 forget。更正用 action=replace，previousText 填完整旧句，text 填新句，勿先 forget。' })),
+}, { additionalProperties: false });
+
+const ToolParameters = Type.Object({
+  ...RememberParameters.properties,
+  event: Type.Optional(EventChange),
 }, { additionalProperties: false });
 
 export const REMEMBER_TOOL_NAME = 'amadeus_remember';
@@ -227,8 +234,15 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     api,
     REMEMBER_TOOL_NAME,
     '记住、更正或忘记长期事实。主人私聊默认写 MEMORY.md，scope="public" 写 USER.md。群聊只用 scope="public" 写本群记忆。自主判断是否写入，仅 ok:true 可确认成功。',
-    RememberParameters,
-    async (params, context) => runRemember(api, params, context, { ...dependencies, registry }),
+    ToolParameters,
+    async (params, context) => {
+      if (!Value.Check(ToolParameters, params)) return refuse('invalid_request');
+      if (!params.event) return runRemember(api, params, context, { ...dependencies, registry });
+      if (params.scope !== 'public' || params.action || params.previousText ||
+          authorizeRemember(context, params.scope, registry)) return refuse('invalid_request');
+      const events = sessionEvents(configFor(api), context.sessionKey);
+      return events?.apply(params.event, params.text) ? { ok: true, status: 'event_saved' } : refuse('invalid_request');
+    },
   );
   const takeTurn = registerGroupTurns(api, () => dependencies.now?.().getTime() ?? Date.now());
   const source = dependencies.readGroupProvenance ?? readGroupProvenance;

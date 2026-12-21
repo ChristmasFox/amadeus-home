@@ -27,7 +27,7 @@ export function repeatsPost(text: string, recent: readonly string[]): boolean {
 
 export async function draftPhotoPost(
   prompt: string, recent: readonly string[], complete: Completer,
-  parse: (raw: string) => { caption?: string; imagePrompt?: string; imageSummary?: string } | undefined,
+  parse: (raw: string) => { caption?: string; imagePrompt?: string; imageSummary?: string; event?: unknown } | undefined,
 ) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const instruction = attempt ? '\n上一稿缺少图文内容或与近期文案雷同。请重新构思并给出完整 JSON。' : '';
@@ -36,7 +36,7 @@ export async function draftPhotoPost(
     const caption = draft.caption.replace(/\[react:[^\]]*\]/giu, '').trim();
     const imagePrompt = draft.imagePrompt.trim();
     if (caption && imagePrompt && !repeatsPost(caption, recent)) {
-      return { caption, imagePrompt, imageSummary: typeof draft.imageSummary === 'string' ? draft.imageSummary.trim() : undefined };
+      return { caption, imagePrompt, event: draft.event, imageSummary: typeof draft.imageSummary === 'string' ? draft.imageSummary.trim() : undefined };
     }
   }
   return undefined;

@@ -1,3 +1,4 @@
+import { LabEvents, eventRule } from './lab-events.js';
 import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
 import { saulHint } from './saul.js';
 import { groupAis, readExternalAis, resolveAiMentions, type GroupAi } from './external-ais.js';
@@ -191,7 +192,7 @@ export function sanitizeChatterOutput(raw: string): string | undefined {
   return cleaned;
 }
 
-function parseChatterPhotoJson(raw: string): { text?: string; imagePrompt?: string } | undefined {
+function parseChatterPhotoJson(raw: string): { text?: string; imagePrompt?: string; event?: unknown } | undefined {
   const cleaned = raw.replace(/^```(?:json)?\s*|\s*```$/gu, '').trim();
   const match = /\{[\s\S]*\}/u.exec(cleaned);
   if (!match) return undefined;
@@ -294,6 +295,7 @@ export interface LabChatterDeps {
   groupMembers: (groupId: string) => GroupMemberMention[];
   peers?: (groupId: string, accountId: string) => Promise<GroupAi[]>;
   groupMemberNames: (groupId: string) => string[];
+  events?: (group: string) => LabEvents;
   recentStatuses?: () => PostedStatusRecord[];
   complete: Completer;
   generateImage: ImageGenerator;
@@ -405,7 +407,8 @@ export class LabChatterController {
     const recentStatuses = this.deps.recentStatuses?.() ?? [];
     if (!this.deps.directSenderFor(speaker.accountId)) return { action: 'skipped', reason: 'sender_unavailable' };
     const photoPerspective = this.random() < this.policy.povProbability ? 'pov' : 'character';
-    const prompt = buildLabChatterPrompt({
+    const events = this.deps.events?.(groupId);
+    let prompt = buildLabChatterPrompt({
       speaker,
       clock,
       otherSpeakers,
@@ -415,12 +418,21 @@ export class LabChatterController {
       withPhoto: photoPerspective,
       recentChatter: this.recent.map(x => x.text),
     });
+    if (events) {
+      prompt += '\n' + eventRule + '\n' + events.render('', this.now()) +
+        '\n偶尔可在上述 JSON 另加 event 字段，独立于图文，允许静默进展，不必每次推进。' +
+        '格式 {"change":{"action":"start","title":"短标题"},"text":"事件摘要"}。推进或结束时 change 用 {"action":"advance 或 end","token":"原样复制"}。start 或 advance 可选填 durationHours 指定剩余时间。';
+    }
     const recent = [...this.recent.map(x => x.text), ...recentStatuses.map(s => s.caption)];
     const draft = await draftPhotoPost(prompt, recent, this.deps.complete, raw => {
       const parsed = parseChatterPhotoJson(raw);
       const caption = typeof parsed?.text === 'string' ? sanitizeChatterOutput(parsed.text) : undefined;
       return caption ? { ...parsed, caption } : undefined;
     });
+    const event = draft?.event;
+    if (events && event && typeof event === 'object' && 'change' in event && 'text' in event) {
+      events.apply(event.change, event.text, this.now());
+    }
     const image = draft && await generatePostImage(this.deps.generateImage, draft.imagePrompt,
       line => this.deps.log?.(`lab chatter ${line} speaker=${speaker.id}`));
     if (!draft || !image) {
@@ -514,6 +526,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     groupMemberNames: (groupId) => {
       try { return groupAddressing(config, groupId).map((r) => r.addressAs).filter(Boolean); } catch { return []; }
     },
+    events: group => new LabEvents(config.labLifeStateFile, group),
     recentStatuses: () => lifeStore.recentStatuses(Date.now(), 12 * 60 * 60_000),
     complete: nineRouterCompleter(api.config, fetch, { temperature: 0.9, maxTokens: 1200 }),
     generateImage: nineRouterImageGenerator(api.config, fetch),

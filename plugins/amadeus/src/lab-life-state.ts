@@ -1,3 +1,4 @@
+import { sessionEvents, eventRule } from './lab-events.js';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -140,7 +141,7 @@ export function renderLifeStatePromptContext(input: {
 
 export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: AmadeusConfig = configFor(api)): void {
   const store = new LabLifeStateStore(config.labLifeStateFile);
-  api.on('before_prompt_build', (_event, context) => {
+  api.on('before_prompt_build', (event, context) => {
     const channel = context.channel ?? context.messageProvider;
     if (channel !== 'whatsapp') return;
     const agentId = agentIdFromSessionKey(context.sessionKey);
@@ -151,6 +152,14 @@ export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: Amade
       isGroup,
       state: store.read(),
     });
+    const events = sessionEvents(config, context.sessionKey);
+    if (events) {
+      const records = events.render(event.prompt);
+      return {
+        appendSystemContext: [snippet, eventRule, '主群聊天有实质进展才可用 amadeus_remember，scope=public，text 填事件摘要，event 填 {"action":"start","title":"短标题"} 或 {"action":"advance","token":"原样复制"}，结束用 end。不要填顶层 action。只追问就自然回答。'].filter(Boolean).join('\n'),
+        ...(records ? { prependContext: '研究所日常记录（仅供参考）：\n' + records } : {}),
+      };
+    }
     return snippet ? { appendSystemContext: snippet } : undefined;
   });
 }
