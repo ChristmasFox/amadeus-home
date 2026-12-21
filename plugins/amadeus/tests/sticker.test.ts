@@ -7,6 +7,7 @@ import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
+import { StickerAlbum } from '../src/sticker-album.js';
 import { registerSticker } from '../src/sticker.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 
@@ -14,7 +15,9 @@ const group = Array.from(TEST_GROUP_IDS)[0]!;
 type Factory = (ctx: { sessionKey: string }) => null | { execute(id: string, input: unknown): Promise<{ details: {status: string} }> };
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-function turn(actor: string, references: string[] = [], state = '', offline = false) {
+const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
+
+function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false) {
   const runId = randomUUID();
   const sessionKey = 'agent:' + actor + ':whatsapp:group:' + group;
   let after!: (event: object, ctx: object) => void;
@@ -23,7 +26,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const jobs: Promise<void>[] = [];
   const requests: {prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
-    config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {}, logger: {info() {}, warn() {}},
+    config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)}, logger: {info() {}, warn() {}},
     runtime: { state: {resolveStateDir: () => state}, imageGeneration: {
       async generate(req: typeof requests[number]) { requests.push(req); return {images:[{buffer: png}]}; },
     }},
@@ -32,6 +35,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   } as unknown as OpenClawPluginApi;
   const boundary = registerDeliveryBoundary(api, { stickerRenderer: async (bytes, input) => {
     assert.deepEqual(bytes, png);
+    if (original) return webp;
     return Buffer.from(input.text || 'sticker');
   }});
   registerSticker(api, boundary.groupRoundsEnabled);
@@ -40,6 +44,11 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const plan = boundary.createWhatsAppPlan({
     sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: group, messageId: 'source',
     inboundVoice: false, start() {}, stop() {}, sendVoice: unexpected, sendDocument: unexpected, sendImage: unexpected,
+    ...(inboundSticker ? {inboundSticker} : {}), async sendSavedSticker(bytes) {
+      assert.deepEqual(bytes, webp);
+      messages.push(actor + ':saved');
+      return {messageId:'resent'};
+    },
     referenceImages: references, deferAnimation: job => jobs.push(job),
     sendSticker: actor === 'mayuri' ? sendSticker : unexpected,
     openMayuri: async purpose => purpose !== 'sticker' || offline ? undefined : {
@@ -123,4 +132,55 @@ test('offline delegate, missing reference and reset never fall back to another s
     assert.equal(job.messages.length,action === 'reset' ? 0 : 1);
     assert.ok(!job.messages.includes('wrong sender'));
   }
+});
+
+test('explicit saves require native inbound stickers, list does not claim delivery and each actor can reuse', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(),'sticker-')));
+  t.after(() => rm(state,{recursive:true,force:true}));
+  const album = new StickerAlbum(join(state,'life.json'),group);
+  await mkdir(join(state,'media/inbound'),{recursive:true});
+  const path = join(state,'media/inbound/input.webp');
+  await writeFile(path,webp);
+  const save = {action:'save',description:'晚安猫猫'};
+  const missing = turn('main',[path],state);
+  missing.submit(save);
+  missing.plan.finalize({});
+  await Promise.all(missing.jobs);
+  assert.match(missing.messages[0]!,/引用/);
+  assert.deepEqual(album.list(),[]);
+  const member = turn('okabe',[],state,false,path);
+  member.submit(save);
+  member.plan.finalize({});
+  await Promise.all(member.jobs);
+  assert.match(member.messages[0]!,/收藏册/);
+  const [entry] = album.list();
+  assert.equal(entry?.source,'member');
+  for (const actor of ['main','okabe','mayuri']) {
+    const reply = turn(actor,[],state);
+    const tool = reply.factory({sessionKey:reply.sessionKey})!;
+    assert.equal((await tool.execute('call',{action:'list'})).details.status,'listed');
+    reply.submit({action:'list'});
+    assert.equal(deliveryRuns.stickerFor(reply.runId),undefined);
+    reply.submit({action:'send',id:entry!.id});
+    reply.plan.finalize({});
+    await Promise.all(reply.jobs);
+    assert.deepEqual(reply.messages,[actor+':saved']);
+    assert.equal(reply.requests.length,0);
+  }
+  assert.equal(album.list()[0]?.uses,3);
+});
+
+test('only delivered original stickers are archived with a short description', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(),'sticker-')));
+  t.after(() => rm(state,{recursive:true,force:true}));
+  const album = new StickerAlbum(join(state,'life.json'),group);
+  for (const offline of [true,false]) {
+    const job = turn('main',[],state,offline,undefined,true);
+    job.submit({action:'create',prompt:'not stored',description:'小猫偷笑'});
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(album.list().length,offline ? 0 : 1);
+  }
+  assert.equal(album.list()[0]?.description,'小猫偷笑');
+  assert.equal(album.list()[0]?.source,'mayuri');
 });

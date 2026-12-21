@@ -270,7 +270,6 @@ export class DeliveryRuns {
     }
     run.raw = candidate;
     run.decodeStatus = decoded.status;
-    // Strip action tags before any sender sees text.
     const reacted = stripReactFromEnvelope(decoded.envelope);
     run.choice?.select(decoded.status === 'structured' ? reacted.sticker : undefined);
     if (reacted.sticker && reacted.envelope.silent && decoded.status === 'structured') run.decodeStatus = 'silent';

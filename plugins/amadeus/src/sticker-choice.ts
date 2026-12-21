@@ -6,8 +6,6 @@ const tastes = {
   okabe: '偏爱夸张宣言、胜利和突然破功',
 };
 
-// The port verifies the actor and human inbound. Only offer IDs for this run,
-// and never turn a description, model-supplied URL or path into a media source.
 export class StickerChoice {
   private readonly offered = new Set<string>();
   private selected?: string;
@@ -22,7 +20,6 @@ export class StickerChoice {
     const choices = this.album.available().map(({ id, description }) => ({
       id, description: description.replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}，、。！？ ]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 40),
     })).filter(item => item.description);
-    // Rotate a small sample so older stickers aren't buried.
     const sample = [];
     while (choices.length && sample.length < 8) {
       const item = choices.splice(Math.floor(Math.random() * choices.length), 1)[0]!;
@@ -38,13 +35,14 @@ export class StickerChoice {
     if (id && this.offered.has(id)) this.selected = id;
   }
 
-  async send(sendSticker: (bytes: Buffer) => Promise<unknown>): Promise<boolean> {
+  async send(sendSticker: (bytes: Buffer) => Promise<{ messageId?: string }>): Promise<boolean> {
     const id = this.selected;
     delete this.selected;
     if (!id) return false;
     const bytes = this.album.reserve(id);
     if (!bytes) return false;
-    await sendSticker(bytes);
+    const receipt = await sendSticker(bytes);
+    if (!receipt.messageId) return false;
     this.album.markUsed(id);
     return true;
   }

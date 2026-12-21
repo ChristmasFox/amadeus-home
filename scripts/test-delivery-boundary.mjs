@@ -870,6 +870,26 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   } });
   assert.equal(await port.openMayuri('sticker'), undefined);
   assert.equal((await port.sendSticker(bytes)).messageId, 'self-sticker');
+  const sticker = { kind: 'sticker', path: '/inbound/saved.webp', contentType: 'image/webp' };
+  for (const accountId of ['secondary', 'mayuri', 'okabe']) {
+    make({ ...input, route: { ...input.route, accountId },
+      inbound: { ...input.inbound, media: [sticker] },
+      transport: { ...input.transport, sendMedia: async (payload, quote) => {
+        assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
+        assert.deepEqual({ ...quote }, quoted);
+        return { providerAccepted: true, messageId: 'reuse' };
+      } },
+    });
+    assert.equal(port.inboundSticker, sticker.path);
+    assert.equal((await port.sendSavedSticker(bytes)).messageId, 'reuse');
+  }
+  for (const media of [[{ ...sticker, kind: 'image' }], [sticker, sticker]]) {
+    make({ ...input, inbound: { ...input.inbound, media } });
+    assert.equal(port.inboundSticker, undefined);
+  }
+  make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' }, inbound: { ...input.inbound, media: [sticker] } });
+  assert.equal(port.inboundSticker, undefined);
+  assert.equal(port.sendSavedSticker, undefined);
   console.log('WHATSAPP_NATIVE_STICKER_SELF_AND_DELEGATE=passed');
 }
 {

@@ -157,7 +157,13 @@ function createWhatsAppReplyPlan(params) {
     };
     params = { ...params, transport: { ...transport, reply: dispatch(transport.reply), sendMedia: dispatch(transport.sendMedia) } };
   }
+  const humanGroup = companionTurn?.human && companionTurn.chatJid === params.inbound.conversation.id;
+  const attachment = params.inbound.media?.length === 1 ? params.inbound.media[0] : undefined;
   const plan = boundary.createWhatsAppPlan({
+    inboundSticker: humanGroup && attachment?.kind === 'sticker' ? attachment.path : undefined,
+    sendSavedSticker: humanGroup && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
+      ? async bytes => receipt(await params.transport.sendMedia({ sticker: bytes, mimetype: 'image/webp' }, stickerQuote()))
+      : undefined,
     deferAnimation: (job) => { if (turn) turn.animation = job; },
     checkpoint: (envelope, intent, video) => {
       const { accountId, agentId } = params.route;

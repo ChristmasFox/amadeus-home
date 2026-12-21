@@ -1,3 +1,4 @@
+import { sanitizeEntry } from './memory-store.js';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -83,7 +84,9 @@ export class StickerAlbum {
 
   save(bytes: Buffer, info: StickerInfo, now = Date.now()): string {
     if (!staticWebP(bytes)) throw Error('invalid_static_sticker');
-    const description = [...info.description.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 100).join('');
+    const safe = sanitizeEntry(info.description, 'public');
+    if (!('text' in safe)) throw Error('invalid_sticker_description');
+    const description = [...safe.text.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 100).join('');
     if (!description || !['member', 'mayuri', 'spontaneous'].includes(info.source))
       throw Error('invalid_sticker_info');
     const id = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
@@ -159,7 +162,7 @@ export class StickerAlbum {
     return (this.query((db) => this.entries(db, now)) ?? []).map((row) => ({ ...row }));
   }
 
-  take(id: string, _now?: number): Buffer | undefined {
+  take(id: string): Buffer | undefined {
     return this.query((db) => this.read(db, id));
   }
 

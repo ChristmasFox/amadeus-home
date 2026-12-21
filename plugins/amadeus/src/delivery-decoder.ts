@@ -203,7 +203,6 @@ function normalizeVoiceSubtitles(context: DeliveryContext, envelope: DeliveryEnv
       },
     };
   }
-  // Preserve text actions even when replacing the entire final subtitle line.
   const actions = /\[\s*(?:react|sticker)\s*[:：][^\]\r\n]*\]/giu;
   const tags = visible.match(actions)?.join('') ?? '';
   const withoutTags = visible.replace(actions, '').trim();

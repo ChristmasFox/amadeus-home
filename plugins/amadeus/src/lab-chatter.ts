@@ -439,7 +439,6 @@ export class LabChatterController {
     if (speaker.id === 'mayuri' && context && this.deps.stickerAlbum && this.random() < 0.2) {
       const album = claimStickerSlot(this.deps.stickerAlbum, groupId, nowMs);
       if (album !== 'cooldown') {
-        // Reserve the chatter slot before generation, even if Mayuri opts out or rendering fails.
         this.sentCountToday += 1;
         this.lastSpeakerId = speaker.id;
         this.scheduleNextGap(nowMs);
