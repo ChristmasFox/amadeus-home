@@ -210,6 +210,17 @@ test('successful ordinary image generation keeps native task completion after on
     assert.equal(event.mediaUrls, undefined, 'native announcement must not send a second media primitive');
     assert.equal(params.attachments.length, 0);
     assert.deepEqual(params.mediaUrls, []);
+
+    const group = '123456@g.us';
+    const mayuriSessionKey = 'agent:mayuri:whatsapp:group:' + group + ':thread:whatsapp-account-mayuri';
+    globalThis.__amadeusDeliveryBoundaryV2_20260930.completeImageGeneration = async () => ({ mayuriSessionKey });
+    const handle = { ...params.handle, requesterOrigin: { ...params.handle.requesterOrigin, to: group } };
+    await wake({ ...params, handle });
+    assert.equal(nativeDeliveries[1].requesterSessionKey, mayuriSessionKey);
+    assert.equal(nativeDeliveries[1].requesterAgentId, 'mayuri');
+    assert.equal(nativeDeliveries[1].directOrigin.accountId, 'mayuri');
+    assert.equal(nativeDeliveries[1].directOrigin.to, group);
+    assert.equal(handle.requesterOrigin.accountId, 'secondary');
   } finally {
     if (previousBoundary === undefined) delete globalThis.__amadeusDeliveryBoundaryV2_20260930;
     else globalThis.__amadeusDeliveryBoundaryV2_20260930 = previousBoundary;

@@ -20,6 +20,7 @@ const accepted = `
     if (boundary && boundary.version === 2 && typeof boundary.acceptImageGeneration === "function") {
       try {
         await boundary.acceptImageGeneration({
+          deliverAs: params.deliverAs,
           taskId: params.handle.taskId,
           sessionKey: params.handle.requesterSessionKey,
           requesterAgentId: params.handle.requesterAgentId,
@@ -63,6 +64,15 @@ const terminal = `
     if (typeof boundary.completeImageGeneration !== "function") throw new Error("amadeus_image_completion_boundary_unavailable");
     const completion = await boundary.completeImageGeneration({ ...input, attachments: params.attachments ?? [] });
     if (completion && Array.isArray(completion.completionImages)) params.amadeusCompletionImages = completion.completionImages;
+    if (completion?.mayuriSessionKey) {
+      // Only the native caption turn changes persona. Keep task ownership and the original group.
+      params = { ...params, handle: {
+        ...params.handle,
+        requesterSessionKey: completion.mayuriSessionKey,
+        requesterAgentId: "mayuri",
+        requesterOrigin: { ...params.handle.requesterOrigin, accountId: "mayuri" }
+      } };
+    }
     params.amadeusCompletionBoundary = boundary;
     params.amadeusCompletionInput = input;
     // Amadeus owns the generated attachment's one and only channel send. Keep

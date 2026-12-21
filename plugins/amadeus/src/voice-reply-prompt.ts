@@ -69,7 +69,8 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
   const lastPeerCounts = new Map<string, number>();
   api.on('before_prompt_build', (_event, context) => {
     const channel = context.channel ?? context.messageProvider;
-    const origin = hasActiveWhatsAppVoiceLease(channel, context.sessionKey) ? 'inbound_voice' : originFor(context);
+    const source = originFor(context);
+    const origin = source !== 'media_completion' && hasActiveWhatsAppVoiceLease(channel, context.sessionKey) ? 'inbound_voice' : source;
     if (context.runId && context.sessionKey && channel) {
       deliveryRuns.start({ runId: context.runId, sessionKey: context.sessionKey, channel, origin }, { bindSession: origin !== 'media_completion' });
       if (origin === 'media_completion' && context.inputProvenance?.sourceSessionKey) {
@@ -90,6 +91,9 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
     if (origin !== 'external_user' && origin !== 'inbound_voice') return;
     const group = channel === 'whatsapp' && context.sessionKey?.match(/^agent:(main|okabe|mayuri):whatsapp:group:([0-9-]+@g\.us)(?::|$)/u);
     const mentionHints = [WHATSAPP_GROUP_MEMBER_MENTION_HINT];
+    if (group && group[1] !== 'mayuri' && boundary.groupRoundsEnabled(group[2]!)) mentionHints.push(
+      '群里用 image_generate 生图或改图时，未指定画师的普通创作填 deliverAs="mayuri"，你直接建任务，让真由理完成后发图。被点名、要求本人自拍或接着改你自己的上一张图时填 "self"。画面里出现你不等于指定你作画。沿用原图交付者处理追改。只调用一次，系统负责回执，不要另发交接消息或 @ 同伴。',
+    );
     const withPeers = (appendSystemContext: string) => {
       const peers = group ? boundary.externalAis() : [];
       if (!group || !peers?.length) return { appendSystemContext };

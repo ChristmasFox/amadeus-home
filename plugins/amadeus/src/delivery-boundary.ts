@@ -18,7 +18,7 @@ import { deliverySettlementState, settleDelivery, type DeliveryReceipt } from '.
 import { createDeliverySpeech } from './delivery-speech.js';
 import { speakerVoiceForSessionKey } from './speech-profile.js';
 import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
-import { reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
+import { extractReactTag, reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { detectImageRequestLanguage, type ImageRequestLanguage } from './image-generation-context.js';
@@ -33,9 +33,15 @@ export type ImageGenerationLifecycleInput = Readonly<{
   conversationId?: string;
   threadId?: string | number;
   requestContext?: string;
+  deliverAs?: 'self' | 'mayuri';
   failureReason?: ImageGenerationFailureReason;
   modelId?: string;
 }>;
+type ImageDelegate = {
+  online(): boolean;
+  react(emoji: string): Promise<unknown> | undefined;
+  sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt | undefined>;
+};
 export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
@@ -49,6 +55,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   /** Reacts on the inbound message (replaces the ack 👀). */
   sendReaction?(emoji: string): Promise<unknown>;
+  openMayuri?(): Promise<ImageDelegate | undefined>;
   beginImageStatus?(): Promise<unknown>;
   endImageStatus?(emoji: string): Promise<unknown>;
   start(): void; stop(): void;
@@ -108,18 +115,38 @@ function readRequestContext(contexts: Map<string, TimedRequestContext>, key: str
 }
 
 export const COMPLETION_PORTS_GLOBAL = '__amadeusCompletionPorts20261021';
-type CompletionPort = { beginAnimationStatus?: (runId: string) => Promise<void>; accountId: string; conversationId: string; send: (envelope: DeliveryEnvelope) => Promise<void>; expiresAt: number; beginImageStatus?: (() => Promise<unknown>) | undefined; endImageStatus?: ((emoji: string) => Promise<unknown>) | undefined };
+type CompletionPort = {
+  beginAnimationStatus?: (runId: string) => Promise<void>;
+  accountId: string;
+  conversationId: string;
+  send: (envelope: DeliveryEnvelope, delegate?: ImageDelegate) => Promise<void>;
+  expiresAt: number;
+  beginImageStatus: WhatsAppDeliveryPort['beginImageStatus'];
+  endImageStatus: WhatsAppDeliveryPort['endImageStatus'];
+  openMayuri: WhatsAppDeliveryPort['openMayuri'];
+};
+type ImageTaskPort = CompletionPort & {
+  sessionKey: string;
+  delegate?: ImageDelegate;
+  mayuriSessionKey?: string;
+};
+function imageTaskId(runId: string) {
+  return deliveryRuns.mediaCompletionFor(runId)?.taskId ?? /^image_generate:([a-f0-9-]{36}):/iu.exec(runId)?.[1];
+}
 const IMAGE_STATUS_PORTS_GLOBAL = '__amadeusImageStatusPorts20261120';
 const imageStatusRegistry = globalThis as Record<string, unknown>;
-const imageStatusPorts: Map<string, CompletionPort> = imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] instanceof Map
-  ? imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] as Map<string, CompletionPort>
-  : (imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] = new Map<string, CompletionPort>()) as Map<string, CompletionPort>;
+const imageStatusPorts: Map<string, ImageTaskPort> = imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] instanceof Map
+  ? imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] as Map<string, ImageTaskPort>
+  : (imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] = new Map<string, ImageTaskPort>()) as Map<string, ImageTaskPort>;
 async function endImageStatus(taskId: string, emoji: string): Promise<void> {
   const port = imageStatusPorts.get(taskId);
   if (!port) return;
   imageStatusPorts.delete(taskId);
   if (port.expiresAt < Date.now()) return;
-  try { await port.endImageStatus?.(emoji); } catch { /* reaction failure does not change delivery */ }
+  try {
+    if (port.delegate?.online()) await port.delegate.react(emoji);
+    else await port.endImageStatus?.(emoji);
+  } catch { /* reaction failure does not change delivery */ }
 }
 function sharedCompletionPorts(): Map<string, CompletionPort> {
   const registry = globalThis as Record<string, unknown>;
@@ -225,7 +252,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
   const sendLifecycleNotice = async (input: ImageGenerationLifecycleInput, kind: 'accepted' | 'failed', message: string): Promise<void> => {
     const envelope = lifecycleEnvelope(input, kind, message);
     if (input.channel === 'whatsapp') {
-      const entry = completionPorts.get(input.sessionKey);
+      const entry = imageStatusPorts.get(input.taskId) ?? completionPorts.get(input.sessionKey);
       if (!entry || entry.expiresAt < Date.now() || !input.conversationId
         || (input.accountId && entry.accountId !== input.accountId) || entry.conversationId !== input.conversationId) throw new Error('image_lifecycle_route_unavailable');
       await entry.send(envelope);
@@ -276,14 +303,37 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         await lifecycle.accepted(input.taskId, async () => {
           if (input.channel === 'whatsapp') {
             const port = completionPorts.get(input.sessionKey);
-            if (port && port.conversationId === input.conversationId && (!input.accountId || port.accountId === input.accountId)) {
-              imageStatusPorts.set(input.taskId, port);
+            if (port && port.expiresAt > Date.now() && port.conversationId === input.conversationId && (!input.accountId || port.accountId === input.accountId)) {
+              const task: ImageTaskPort = { ...port, sessionKey: input.sessionKey };
+              imageStatusPorts.set(input.taskId, task);
               if (imageStatusPorts.size > 1024) imageStatusPorts.delete(imageStatusPorts.keys().next().value!);
-              try { await port.beginImageStatus?.(); } catch { /* reaction failure does not cancel generation */ }
+              const account = input.requesterAgentId === 'main' ? 'secondary' : input.requesterAgentId === 'okabe' ? 'okabe' : undefined;
+              const base = `agent:${input.requesterAgentId}:whatsapp:group:${port.conversationId}`;
+              if (input.deliverAs === 'mayuri' && account && port.accountId === account &&
+                  (input.sessionKey === base || input.sessionKey === base + ':thread:whatsapp-account-' + account) &&
+                  boundary.groupRoundsEnabled(port.conversationId)) {
+                const delegate = await port.openMayuri?.().catch(() => undefined);
+                if (delegate?.online()) {
+                  task.delegate = delegate;
+                  task.mayuriSessionKey = `agent:mayuri:whatsapp:group:${port.conversationId}:thread:whatsapp-account-mayuri`;
+                }
+              }
+              try {
+                if (task.delegate) await task.delegate.react('🎨');
+                else await port.beginImageStatus?.();
+              } catch { /* reaction failure does not cancel generation */ }
             }
           }
-          const message = await lifecycleMessageEnricher(lifecycleSemanticInput(input, 'accepted'));
-          await sendLifecycleNotice(input, 'accepted', message);
+          const task = imageStatusPorts.get(input.taskId);
+          const message = await lifecycleMessageEnricher({
+            ...lifecycleSemanticInput(input, 'accepted'),
+            ...(task?.delegate ? { delegated: true } : {}),
+          });
+          if (task?.delegate) {
+            const ack = extractReactTag(message);
+            try { await task.endImageStatus?.(ack.emoji ?? '👌'); } catch { /* keep the receipt */ }
+            await sendLifecycleNotice(input, 'accepted', ack.text.replace(/@mayuri/giu, '真由理') || '交给真由理啦。');
+          } else await sendLifecycleNotice(input, 'accepted', message);
         });
       } catch {
         api.logger.warn(`amadeus image lifecycle ${JSON.stringify({ task_id: input.taskId, stage: 'accepted', final_status: 'notification_failed' })}`);
@@ -301,11 +351,19 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     },
     async settleWhatsAppCompletion(envelope: DeliveryEnvelope): Promise<void> {
       if (!deliveryRuns.owns(envelope) || envelope.origin !== 'media_completion' || envelope.channel !== 'whatsapp') throw new Error('image_completion_envelope_invalid');
+      const id = imageTaskId(envelope.runId);
+      const task = id && imageStatusPorts.get(id);
+      if (task) {
+        if (task.expiresAt < Date.now() || (task.sessionKey !== envelope.sessionKey && task.mayuriSessionKey !== envelope.sessionKey)) {
+          throw new Error('image_completion_route_mismatch');
+        }
+        return task.send(envelope, task.delegate);
+      }
       const entry = completionPorts.get(envelope.sessionKey);
       if (!entry || entry.expiresAt < Date.now()) throw new Error('image_completion_route_missing');
       await entry.send(envelope);
     },
-    async completeImageGeneration(input: ImageGenerationLifecycleInput & { attachments: readonly GeneratedCompletionAttachment[] }): Promise<{ completionImages?: readonly CompletionImageInput[] }> {
+    async completeImageGeneration(input: ImageGenerationLifecycleInput & { attachments: readonly GeneratedCompletionAttachment[] }): Promise<{ completionImages?: readonly CompletionImageInput[]; mayuriSessionKey?: string }> {
       if (!validLifecycleInput(input)) throw new Error('image_completion_identity_invalid');
       let completionImages: readonly CompletionImageInput[] | undefined;
       let completed: boolean;
@@ -343,6 +401,15 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         throw error;
       }
       if (!completed) { await endImageStatus(input.taskId, '❌'); throw new Error('image_generation_terminal_failed'); }
+      const task = imageStatusPorts.get(input.taskId);
+      if (task?.delegate && task.sessionKey === input.sessionKey && task.conversationId === input.conversationId) {
+        if (task.delegate.online() && task.mayuriSessionKey) {
+          return { ...(completionImages ? { completionImages } : {}), mayuriSessionKey: task.mayuriSessionKey };
+        }
+        delete task.delegate;
+        delete task.mayuriSessionKey;
+        try { await task.endImageStatus?.('🎨'); } catch { /* creator takes over */ }
+      }
       return completionImages ? { completionImages } : {};
     },
     async finishImageGeneration(input: ImageGenerationLifecycleInput): Promise<void> {
@@ -420,9 +487,17 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         const envelope = await deliveryRuns.prepare(exactRunId, row.text);
         return { channelData: { amadeusDelivery: envelope } };
       };
-      const settleTyped = async (envelope: DeliveryEnvelope): Promise<void> => {
+      const settleTyped = async (envelope: DeliveryEnvelope, delegate?: ImageDelegate): Promise<void> => {
         const config = configFor(api);
-        const sendAttachment = createWhatsAppAttachmentSender((part) => resolveRegisteredImageAsset(config, part), port, envelope.runId);
+        const provider = delegate ? {
+          ...port,
+          sendImage: async (asset: ResolvedDeliveryAsset, caption?: string) => {
+            const receipt = await delegate.sendImage(asset, caption);
+            // No listener before submission is safe to fall back from. Never resend after an ambiguous failure.
+            return receipt ?? port.sendImage(asset, caption);
+          },
+        } : port;
+        const sendAttachment = createWhatsAppAttachmentSender((part) => resolveRegisteredImageAsset(config, part), provider, envelope.runId);
         const result = await settleDelivery(envelope, {
           sendText: async (part) => { const receipt = await port.sendText(part.text, envelope.source === 'image_generation_lifecycle'); visible = true; return receipt; },
           synthesize: (input) => speech({ ...input, speakerVoice: speakerVoiceForSessionKey(envelope.sessionKey) }),
@@ -440,7 +515,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           record: (event) => api.logger.info(`amadeus delivery ${JSON.stringify(event)}`),
         }, settlement);
         if (result.final_status === 'failed') {
-          const taskId = /^image_generate:([a-f0-9-]{36}):/iu.exec(envelope.runId)?.[1];
+          const taskId = imageTaskId(envelope.runId);
           if (animationRun === envelope.runId) await finishAnimation(false);
           if (taskId && envelope.origin === 'media_completion') await endImageStatus(taskId, '❌');
           throw new Error(`delivery_failed:${result.failure_stage}`);
@@ -448,16 +523,16 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         if (animationRun === envelope.runId) {
           if (result.final_status !== 'duplicate') await finishAnimation(result.provider_primitives.includes('video'));
         } else if (result.final_status !== 'duplicate' && envelope.origin !== 'media_completion') void reactAfterDelivery(envelope.runId, port.sendReaction, api.logger);
-        if (envelope.origin === 'media_completion' && envelope.runId.startsWith('image_generate:')) {
+        if (envelope.origin === 'media_completion' && imageTaskId(envelope.runId)) {
           const captionSource = deliveryRuns.captionSourceFor(envelope.runId) ?? 'none';
-          const taskId = /^image_generate:([a-f0-9-]{36}):/iu.exec(envelope.runId)?.[1];
-          if (taskId && result.final_status !== 'duplicate') await endImageStatus(taskId, captionSource === 'native_completion' ? '✅' : '❌');
+          const taskId = imageTaskId(envelope.runId);
+          if (taskId && result.final_status !== 'duplicate') await endImageStatus(taskId, delegate || captionSource === 'native_completion' ? '✅' : '❌');
           if (result.final_status === 'duplicate') api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_duplicate_ignored', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel: envelope.channel })}`);
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: captionSource === 'native_completion' ? 'image_completion_caption_ready' : 'image_completion_caption_fallback', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel: envelope.channel, caption_source: captionSource, elapsed_ms: 0 })}`);
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel: envelope.channel, caption_source: captionSource })}`);
         }
       };
-      completionPorts.set(port.sessionKey, { beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
+      completionPorts.set(port.sessionKey, { openMayuri: port.openMayuri, beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
       if (completionPorts.size > 1024) completionPorts.delete(completionPorts.keys().next().value!);
       return {
         async resumeWhatsAppDelivery(envelope: DeliveryEnvelope, video?: string) {

@@ -799,6 +799,44 @@ const scope={globalThis:{__amadeusDeliveryBoundaryV2_20260930:{version:2,createW
 const reactions=[];
 vm.runInNewContext(body+'\nglobalThis.createPlan=createWhatsAppReplyPlan;',scope);
 const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event:{id:'m'},conversation:{id:'chat'},media:[]},transport:{chatJid:'chat',reply:async text=>{provider.push({text});return{providerAccepted:true,messageId:'t'};},sendMedia:async payload=>{provider.push(payload);return{providerAccepted:true,messageId:'a'};}}};
+{
+  const group = '123456@g.us', participant = 'human@lid', calls = [];
+  const listener = {
+    assertSendReady: async jid => assert.equal(jid, group),
+    sendReaction: async (...args) => calls.push(args),
+    sendMessage: async (...args) => { calls.push(args); return { providerAccepted: true, messageId: 'delivered' }; },
+  };
+  const testScope = {
+    ...scope,
+    resolveComparableIdentity: ({ jid }) => ({ lid: jid }),
+    resolveWhatsAppAccount: ({ accountId }) => ({ authDir: accountId }),
+    readWebSelfId: id => ({ lid: id + '@lid' }),
+    runtime: { getActiveWebListener: id => { assert.equal(id, 'mayuri'); return listener; } },
+  };
+  const make = vm.runInNewContext(body.replace("import('./light-runtime-api.js')", 'runtime') + '\ncreateWhatsAppReplyPlan', testScope);
+  const input = {
+    ...params,
+    cfg: { channels: { whatsapp: { accounts: { secondary: { enabled: true }, mayuri: { enabled: true } } } } },
+    inbound: { ...params.inbound, conversation: { id: group } },
+    transport: { ...params.transport, chatJid: group, conversationKind: 'group', senderJid: participant },
+  };
+  make(params);
+  assert.equal(await port.openMayuri(), undefined);
+  make({ ...input, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });
+  assert.equal(await port.openMayuri(), undefined);
+  make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' } });
+  assert.equal(await port.openMayuri(), undefined);
+  make(input);
+  const delegate = await port.openMayuri();
+  await delegate.react('🎨');
+  const bytes = Buffer.from('fixture');
+  const receipt = await delegate.sendImage({ bytes, mimeType: 'image/png' }, '完成啦');
+  assert.equal(receipt.messageId, 'delivered');
+  assert.deepEqual(calls[0], [group, 'm', '🎨', false, participant]);
+  assert.deepEqual(calls[1].slice(0, 4), [group, '完成啦', bytes, 'image/png']);
+  assert.equal(calls[1][4].accountId, 'mayuri');
+  assert.deepEqual({ ...calls[1][4].quotedMessageKey }, { id: 'm', remoteJid: group, fromMe: false, participant, messageText: '' });
+}
 const plan=scope.globalThis.createPlan(params);
 // Without a status-reaction controller the text turn keeps the native composing dots.
 assert.equal(plan.replyOptions.suppressTyping,false);port.start();assert.equal(counts.typing,1);assert.equal(counts.lease,0);

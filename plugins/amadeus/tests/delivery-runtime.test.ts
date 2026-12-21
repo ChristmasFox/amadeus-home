@@ -1,3 +1,4 @@
+import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createServer} from 'node:http';import {mkdtemp,mkdir,writeFile,rm,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';
 import type {OpenClawPluginApi,OpenClawPluginToolContext} from 'openclaw/plugin-sdk/core';
@@ -295,7 +296,8 @@ test('image lifecycle recovers original request language from account-scoped con
  assert.equal(captured[1]?.requestLanguage, 'japanese');
 });
 
-test('detached image_generate delivers accepted start notice without silent-turn fallback and blocks duplicate completion fallback', async () => {
+for (const [index, scenario] of ['original', 'handoff', 'offline', 'disconnected', 'explicit', 'other-group', 'failure'].entries()) {
+test('detached image receipt, caption and duplicate guard: ' + scenario, async () => {
   const root = await mkdtemp(join(tmpdir(), 'delivery-runtime-dup-'));
   await mkdir(join(root, 'derived'));
   const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1]);
@@ -324,32 +326,49 @@ test('detached image_generate delivers accepted start notice without silent-turn
       registerTool() {},
       on(name: string, handler: (...args: any[]) => any) { hooks.set(name, [...(hooks.get(name) ?? []), handler]); },
     } as unknown as OpenClawPluginApi;
+    const delegated = ['handoff', 'disconnected', 'failure'].includes(scenario);
+    const reactions: string[] = [];
+    let online = scenario !== 'offline';
+    const ack = delegated ? '让真由理来画吧。' : '我先画着，画好发你。';
     registerVoiceReplyPrompt(api, {
-      lifecycleMessageEnricher: async () => '我先画着，画好发你。',
+      lifecycleMessageEnricher: async input => input.kind === 'failed' ? '没画成。' : input.delegated ? ack + '[react:😏]' : '我先画着，画好发你。',
       captionEnricher: async () => ({ caption: '画好了。' }),
     });
     registerImageAssets(api);
 
     const boundary = (globalThis as Record<string, unknown>)[DELIVERY_BOUNDARY_GLOBAL] as {
       acceptImageGeneration(input: any): Promise<void>;
+      failImageGeneration(input: any): Promise<void>;
       completeImageGeneration(input: any): Promise<any>;
       finishImageGeneration(input: any): Promise<void>;
       createWhatsAppPlan(port: WhatsAppDeliveryPort): any;
     };
-    const sessionKey = 'whatsapp:dup-guard-session';
-    const taskId = '00000000-0000-4000-8000-000000000779';
+    const conversationId = scenario === 'other-group' ? '123456@g.us' : [...TEST_GROUP_IDS][0]!;
+    const sessionKey = scenario === 'original' ? 'whatsapp:dup-guard-session' : `agent:main:whatsapp:group:${conversationId}:thread:whatsapp-account-secondary`;
+    const taskId = '00000000-0000-4000-8000-00000000078' + index;
     const plan = boundary.createWhatsAppPlan({
-      sessionKey, accountId: 'secondary', conversationId: 'chat-dup', messageId: 'msg-dup', inboundVoice: false,
+      sessionKey, accountId: 'secondary', conversationId, messageId: 'msg-dup', inboundVoice: false,
+      openMayuri: async () => ({
+        online: () => online,
+        react: async emoji => { reactions.push('mayuri:' + emoji); },
+        sendImage: async (_asset, caption) => {
+          sends.push({ kind: 'mayuri', ...(caption ? { caption } : {}) });
+          return { messageId: 'mayuri-image' };
+        },
+      }),
+      beginImageStatus: async () => { reactions.push('creator:🎨'); },
+      endImageStatus: async emoji => { reactions.push('creator:' + emoji); },
       sendText: async (text: string) => { sends.push({ kind: 'text', text }); return { messageId: `m-${sends.length}` }; },
       sendVoice: async () => ({ messageId: 'v-1' }),
       sendImage: async (_asset, caption) => { sends.push({ kind: 'image', ...(caption ? { caption } : {}) }); return { messageId: `img-${sends.length}` }; },
       sendDocument: async () => ({ messageId: 'doc-1' }),
       start() {}, stop() {},
     });
-    const turn1RunId = 'turn1-run-dup-guard';
+    const turn1RunId = 'turn1-run-dup-guard-' + index;
     plan.replyOptions.onAgentRunStart(turn1RunId);
     await boundary.acceptImageGeneration({
-      taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId: 'chat-dup',
+      deliverAs: scenario === 'explicit' ? 'self' : 'mayuri',
+      taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId,
     });
     for (const hook of hooks.get('after_tool_call') ?? []) {
       await hook(
@@ -360,34 +379,47 @@ test('detached image_generate delivers accepted start notice without silent-turn
     // Simulate OpenClaw sessions_yield ending Turn-1 with no queued reply payloads:
     // acceptImageGeneration already set visible=true, so finalize must not send SILENT_TURN_TEXT.
     assert.equal(plan.finalize({ observedReplyDelivery: false }), true);
-    assert.deepEqual(sends, [{ kind: 'text', text: '我先画着，画好发你。' }]);
+    assert.deepEqual(sends, [{ kind: 'text', text: ack }]);
 
-    await boundary.completeImageGeneration({
-      taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId: 'chat-dup',
+    if (scenario === 'failure') {
+      await boundary.failImageGeneration({ taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId });
+      assert.deepEqual(reactions, ['mayuri:🎨', 'creator:😏', 'mayuri:❌']);
+      assert.equal(sends[1]?.text, '没画成。');
+      return;
+    }
+    if (scenario === 'disconnected') online = false;
+    const route = await boundary.completeImageGeneration({
+      taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId,
       attachments: [{ type: 'image', path: generatedPath, mimeType: 'image/png' }],
     });
-    const completionRunId = 'completion-run-dup-guard';
+    const handoff = scenario === 'handoff';
+    assert.equal(route.mayuriSessionKey, handoff ? `agent:mayuri:whatsapp:group:${conversationId}:thread:whatsapp-account-mayuri` : undefined);
+    const captionSession = route.mayuriSessionKey ?? sessionKey;
+    const completionRunId = 'completion-run-dup-guard-' + index;
     for (const hook of hooks.get('before_prompt_build') ?? []) {
-      hook({}, { runId: completionRunId, sessionKey, channel: 'whatsapp', inputProvenance: { kind: 'inter_session', sourceTool: 'image_generate', sourceSessionKey: `image_generate:${taskId}` } });
+      hook({}, { runId: completionRunId, sessionKey: captionSession, channel: 'whatsapp', inputProvenance: { kind: 'inter_session', sourceTool: 'image_generate', sourceSessionKey: `image_generate:${taskId}` } });
     }
     const replyHook = hooks.get('reply_payload_sending')?.[0];
     const settledResult = await replyHook?.(
-      { kind: 'final', runId: completionRunId, sessionKey, channel: 'whatsapp', payload: { text: JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '画好了，看看这张。' }] }) } },
+      { kind: 'final', runId: completionRunId, sessionKey: captionSession, channel: 'whatsapp', payload: { text: JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '画好了，看看这张。' }] }) } },
       { channelId: 'whatsapp', sessionKey },
     );
     assert.deepEqual(settledResult, { cancel: true, reason: 'delivery_settled' });
     await boundary.finishImageGeneration({
-      taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId: 'chat-dup',
+      taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId,
     });
+    assert.deepEqual(reactions, handoff ? ['mayuri:🎨', 'creator:😏', 'mayuri:✅'] :
+      scenario === 'disconnected' ? ['mayuri:🎨', 'creator:😏', 'creator:🎨', 'creator:✅'] : ['creator:🎨', 'creator:✅']);
     assert.deepEqual(sends, [
-      { kind: 'text', text: '我先画着，画好发你。' },
-      { kind: 'image', caption: '画好了，看看这张。' },
+      { kind: 'text', text: ack },
+      { kind: handoff ? 'mayuri' : 'image', caption: '画好了，看看这张。' },
     ]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
 });
+}
 
 test('concurrent media_completion and queued WhatsApp plan do not hijack an active turn runId', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amadeus-concurrent-runs-'));

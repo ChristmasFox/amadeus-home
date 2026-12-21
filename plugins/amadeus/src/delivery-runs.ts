@@ -287,7 +287,7 @@ export class DeliveryRuns {
         const finalCaption = captionPart ? `${captionPart}${modelSuffix}` : undefined;
         const parts = completionParts.map((part) => finalCaption ? { ...part, caption: finalCaption } : part);
         run.preparedCaptionSource = captionPart ? 'native_completion' : 'none';
-        run.prepared = createDeliveryEnvelope({ ...run.context, deliveryId: run.context.deliveryId ?? `${runId}:delivery`, source: 'tool_result', silent: false, parts });
+        run.prepared = createDeliveryEnvelope({ ...run.context, deliveryId: run.context.channel === 'whatsapp' ? `image-completion:${run.mediaCompletion.taskId}` : run.context.deliveryId ?? `${runId}:delivery`, source: 'tool_result', silent: false, parts });
         return run.prepared;
       }
       // Internal silence and malformed output never turn into raw protocol delivery.

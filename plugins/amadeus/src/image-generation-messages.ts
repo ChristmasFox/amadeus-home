@@ -8,6 +8,7 @@ export type ImageGenerationFailureReason = 'safety_refusal' | 'provider_unavaila
 export type ImageLifecycleMessageInput = Readonly<{
   kind: ImageGenerationMessageKind;
   medium?: 'animation';
+  delegated?: boolean;
   animationStatus?: AnimationStatus;
   taskId: string;
   agentId: string;
@@ -81,6 +82,7 @@ const FAILURE_FALLBACKS: Record<ImageRequestLanguage, Partial<Record<ImageGenera
 
 function fallbackMessage(language: ImageRequestLanguage, input: ImageLifecycleMessageInput): string {
   if (input.medium === 'animation') return '';
+  if (input.delegated && input.kind === 'accepted') return language === 'japanese' ? 'まゆりにお願いしたよ。' : '好，交给真由理画啦。';
   if (input.kind === 'failed' && input.failureReason) {
     return FAILURE_FALLBACKS[language][input.failureReason] ?? FALLBACKS[language].failed;
   }
@@ -126,7 +128,9 @@ export function createImageGenerationMessageEnricher(
               : 'The requested animation is starting now. React in character to the specific motion or scene and naturally convey that you are animating it. Do not imply completion or delivery.'
             : 'The animation failed. Include this verified reason verbatim, with no speculation, additional causes or retry promises: ' + (fact ?? '具体原因未确认'))
           : input.kind === 'accepted'
-          ? 'The image-generation task has actually been accepted and detached. Respond naturally in character: briefly react/comment on what the user asked to draw or edit, and naturally convey that you are drawing it now; do not imply it is already complete.'
+          ? input.delegated
+            ? 'The drawing task is accepted. In your own voice react to the request and casually let them know 真由理 will bring the picture. No @ mentions, no claim of completion. End with a single contextual [react:emoji] tag, e.g. [react:👌] or [react:😏].'
+            : 'The image-generation task has actually been accepted and detached. Respond naturally in character: briefly react/comment on what the user asked to draw or edit, and naturally convey that you are drawing it now; do not imply it is already complete.'
           : input.failureReason === 'safety_refusal'
             ? 'The image-generation task was refused by an image safety policy. Respond naturally in character: react to what the user asked for and naturally suggest toning down or rewording the sensitive part without sounding like a policy notice. Do not suggest bypassing or evading safeguards, and do not expose internal failure details.'
             : input.failureReason === 'provider_unavailable' || input.failureReason === 'account_unavailable'

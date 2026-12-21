@@ -145,7 +145,8 @@ export function patchImageGenerationToolSource(original) {
     'agent-visible image model hint');
   output = replaceOnce(output,
 `image: Type.Optional(Type.String({ description: "Reference image path/URL for edit." })),`,
-`image: Type.Optional(Type.String({ description: "Reference image path/URL for edit; the amadeus-image route accepts a PNG/JPEG/WebP reference up to 10 MiB." })),`,
+`deliverAs: optionalStringEnum(["self", "mayuri"], { description: "WhatsApp Lab groups: use mayuri for unassigned artwork, self when addressed personally or taking your own selfie. Does not change the chat." }),
+        image: Type.Optional(Type.String({ description: "Reference image path/URL for edit; the amadeus-image route accepts a PNG/JPEG/WebP reference up to 10 MiB." })),`,
     'agent-visible reference limit');
   output = replaceOnce(output,
 `images: Type.Optional(Type.Array(Type.String(), { description: ` + "`Reference images for edit or style reference; max ${MAX_REFERENCE_IMAGE_INPUTS}.`" + ` })),`,
@@ -203,8 +204,13 @@ export function patchImageGenerationToolSource(original) {
 
   output = replaceOnce(output,
 `generationLabel: "image",\n\t\t\t\t\t\tsessionKey: options?.agentSessionKey,`,
-`generationLabel: "image",\n\t\t\t\t\t\timageRouteDiagnostic: {\n\t\t\t\t\t\t\tconfiguredLogicalModel: routeAuthority.configuredLogicalModel,\n\t\t\t\t\t\t\ttoolCallId: _toolCallId\n\t\t\t\t\t\t},\n\t\t\t\t\t\tsessionKey: options?.agentSessionKey,`,
+`generationLabel: "image",\n\t\t\t\t\t\tdeliverAs: params.deliverAs,\n\t\t\t\t\t\timageRouteDiagnostic: {\n\t\t\t\t\t\t\tconfiguredLogicalModel: routeAuthority.configuredLogicalModel,\n\t\t\t\t\t\t\ttoolCallId: _toolCallId\n\t\t\t\t\t\t},\n\t\t\t\t\t\tsessionKey: options?.agentSessionKey,`,
     'image task route correlation');
+
+  output = replaceOnce(output,
+    'await notifyMediaGenerationAsyncTaskStarted({',
+    'await notifyMediaGenerationAsyncTaskStarted({\n\t\t\t\tdeliverAs: params.deliverAs,',
+    'delivery preference for the accepted task');
 
   output = replaceOnce(output,
 'const imageInputs = normalizeReferenceImages(params);',

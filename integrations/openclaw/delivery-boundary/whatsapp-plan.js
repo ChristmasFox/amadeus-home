@@ -76,7 +76,7 @@ function createWhatsAppReplyPlan(params) {
         if (seen.size > 512) seen.delete(seen.values().next().value);
       }
     }
-    return { chatJid, known, locals, sender };
+    return { chatJid, known, locals, sender, human };
   })();
   const resolveCompanionMentions = (text, members = []) => {
     if (!companionTurn) return text;
@@ -164,6 +164,32 @@ function createWhatsAppReplyPlan(params) {
     },
     delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
+    openMayuri: async () => {
+      const group = companionTurn?.chatJid;
+      const participant = params.transport.senderJid;
+      if (!companionTurn?.human || !group || group !== params.inbound.conversation.id ||
+          !participant || !messageId || params.inbound.mentions?.wasMentioned ||
+          params.inbound.identityMentions?.length ||
+          !companionTurn.locals.some(entry => entry.accountId === 'mayuri')) return;
+      const { getActiveWebListener } = await import('./light-runtime-api.js');
+      const listener = () => getActiveWebListener('mayuri');
+      const ready = listener();
+      if (!ready) return;
+      await ready.assertSendReady(group);
+      return {
+        online: () => Boolean(listener()),
+        react: emoji => listener()?.sendReaction(group, messageId, emoji, false, participant),
+        sendImage: async (asset, caption) => {
+          const prepared = await prepareWhatsAppOutboundMedia({ buffer: asset.bytes, contentType: asset.mimeType });
+          const sender = listener();
+          if (!sender) return;
+          return receipt(await sender.sendMessage(group, caption ?? '', prepared.buffer, prepared.contentType ?? asset.mimeType, {
+            accountId: 'mayuri',
+            quotedMessageKey: { id: messageId, remoteJid: group, fromMe: false, participant, messageText: '' },
+          }));
+        },
+      };
+    },
     referenceImages: (params.inbound.media ?? [])
       .filter(item => item.kind === 'image' || String(item.contentType ?? '').startsWith('image/'))
       .map(item => item.path).filter(path => typeof path === 'string' && path.startsWith('/')).slice(0, 5),
