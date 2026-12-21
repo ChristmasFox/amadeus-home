@@ -1,3 +1,5 @@
+import { registerSticker } from './sticker.js';
+import { labGroupEnabled } from './delivery-boundary.js';
 import { definePluginEntry } from 'openclaw/plugin-sdk/core';
 import { pluginConfigSchema, configFor } from './config.js';
 import { registerHabitat } from './capabilities/habitat/register.js';
@@ -42,6 +44,7 @@ const entry = definePluginEntry({
     registerImageGenerationToolPolicy(api);
     registerImageAssets(api);
     registerAnimation(api, undefined, animationNotice);
+    registerSticker(api, group => labGroupEnabled(api, group));
     registerOwnerNotificationWorker(api, config);
     registerRealtimeFacts(api);
     registerSelf(api);

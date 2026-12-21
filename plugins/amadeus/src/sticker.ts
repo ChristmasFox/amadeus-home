@@ -1,0 +1,120 @@
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { textResult } from 'openclaw/plugin-sdk/tool-results';
+import { Type } from 'typebox';
+import type { WhatsAppDeliveryPort } from './delivery-boundary.js';
+import { deliveryRuns } from './delivery-runs.js';
+import { drawingTheater, labArtist } from './drawing-theater.js';
+import { readReference } from './native-gif.js';
+import { renderSticker } from './sticker-render.js';
+
+const name = 'amadeus_sticker';
+export type StickerRequest = { text?: string; keepBackground?: boolean } & (
+  | { action: 'convert' }
+  | { action: 'create' | 'edit'; prompt: string }
+);
+
+const parameters = Type.Object({
+  action: Type.Union([Type.Literal('convert'), Type.Literal('create'), Type.Literal('edit')]),
+  prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1600 })),
+  text: Type.Optional(Type.String({ maxLength: 32, description: 'Exact single-line caption, rendered locally.' })),
+  keepBackground: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false });
+
+function valid(input: unknown): input is StickerRequest {
+  if (!input || typeof input !== 'object') return false;
+  const p = input as Record<string, unknown>;
+  return Object.keys(p).every(k => Object.hasOwn(parameters.properties, k))
+    && (p.text === undefined || (typeof p.text === 'string' && [...p.text].length <= 32 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(p.text)))
+    && (p.keepBackground === undefined || typeof p.keepBackground === 'boolean')
+    && (p.action === 'convert' ? p.prompt === undefined :
+      (p.action === 'create' || p.action === 'edit') && typeof p.prompt === 'string'
+      && !!p.prompt.trim() && p.prompt.length <= 1600 && !/\p{C}/u.test(p.prompt));
+}
+
+export function registerSticker(api: OpenClawPluginApi, enabled: (group: string) => boolean) {
+  function allowed(session?: string) {
+    const match = session?.match(/^agent:(main|mayuri|okabe):whatsapp:group:([^:]+)/u);
+    return session && match && labArtist(session, match[1] === 'main' ? 'secondary' : match[1]!, match[2]!) && enabled(match[2]!);
+  }
+  api.registerTool(ctx => !allowed(ctx.sessionKey) ? null : {
+    name, label: '真由理贴纸工坊', parameters, catalogMode: 'direct-only',
+    description: 'Ask Mayuri for a native static WhatsApp sticker. convert one attached or quoted image locally. create with prompt. edit one attached or quoted image with prompt for AI redraw or complex cutout. Do not supply paths. Never retry.',
+    async execute(_id, raw) {
+      return valid(raw) ? textResult('已提交给贴纸工坊，由系统负责回执和投递。结束本轮，不重复调用。', { status: 'queued' })
+        : textResult('贴纸参数不正确。', { status: 'invalid' });
+    },
+  }, { name });
+  api.on('after_tool_call', (event, ctx) => {
+    const id = event.runId ?? ctx.runId;
+    if (event.toolName !== name || event.error || !id || !ctx.sessionKey || !allowed(ctx.sessionKey) || !valid(event.params)) return;
+    deliveryRuns.claimSticker(id, ctx.sessionKey, event.params);
+  }, { matcher: [name] });
+}
+
+async function stickerSource(api: OpenClawPluginApi, input: StickerRequest, port: WhatsAppDeliveryPort, runId: string) {
+  const path = port.referenceImages?.[0];
+  const source = input.action !== 'create' && path
+    ? await readReference(api.runtime.state.resolveStateDir(), path, port.sessionKey) : undefined;
+  if (input.action === 'convert') {
+    if (!source) throw Error('missing_reference');
+    return source.buffer;
+  }
+  const model = api.config.agents?.defaults?.mediaModels?.image;
+  const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
+  if (!configuredLogicalModel) throw Error('missing_image_model');
+  const request = {
+    cfg: api.config, imageRouteContext: { configuredLogicalModel, runId },
+    count: 1, size: '1024x1024', autoProviderFallback: false, timeoutMs: 300_000,
+    prompt: ['Make one square static sticker, no text or border.',
+      input.keepBackground ? 'Keep the full background.' : 'Center one isolated subject with a little padding on pure white, no shadow.',
+      input.prompt].join('\n'),
+    ...(source ? { inputImages: [source] } : {}),
+  };
+  const { images } = await api.runtime.imageGeneration.generate(request);
+  const bytes = images[0]?.buffer;
+  if (images.length !== 1 || !Buffer.isBuffer(bytes)) throw Error('invalid_sticker_image');
+  return bytes;
+}
+
+export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
+  render = renderSticker) {
+  const actor = labArtist(port.sessionKey, port.accountId, port.conversationId);
+  if (!actor) return;
+  const active = () => deliveryRuns.stickerFor(runId, port.sessionKey) === input;
+  const theater = actor === 'mayuri' && input.action === 'convert' ? undefined :
+    drawingTheater(actor, 'mayuri', 'sticker', event => api.logger.info('amadeus theater ' + event));
+  let success = false;
+  let failure = '真由理现在连不上，等她回来再做贴纸吧。';
+  try {
+    if (!active()) return;
+    await port.beginImageStatus?.().catch(() => undefined);
+    if (input.action !== 'create' && (!port.referenceImages?.[0] || port.referenceImages.length !== 1)) {
+      failure = '请发来或引用一张静态图片，我才能做贴纸哦。';
+      throw Error('missing_reference');
+    }
+    const sender = actor === 'mayuri' ? port : await port.openMayuri?.('sticker');
+    if (!sender?.sendSticker) throw Error('mayuri_unavailable');
+    if (!active()) return;
+    failure = '这次贴纸没做成，稍后再试一下吧。';
+    if (theater) await port.sendText(theater.ack, true, theater);
+    if (!active()) return;
+    const signal = AbortSignal.timeout(330_000);
+    const source = await stickerSource(api, input, port, runId);
+    if (!active()) return;
+    const bytes = await render(source, input, signal);
+    if (!active()) return;
+    failure = '贴纸没能确认送达，先看看群里有没有收到吧。';
+    const receipt = await sender.sendSticker(bytes);
+    if (!receipt?.messageId) throw Error('missing_sticker_receipt');
+    success = true;
+    api.logger.info('amadeus sticker delivered');
+  } catch {
+    api.logger.warn('amadeus sticker job failed');
+    if (active()) await port.sendText(failure);
+  } finally {
+    if (active()) {
+      await theater?.finish(success);
+      await port.endImageStatus?.(success ? '✅' : '❌').catch(() => undefined);
+    } else theater?.cancel();
+  }
+}

@@ -20,7 +20,7 @@ function imageType(bytes: Buffer) {
   throw Error('animation_image_format');
 }
 
-async function readReference(state: string, path: string, session: string) {
+export async function readReference(state: string, path: string, session: string) {
   const canonical = await realpath(path);
   const companion = /^agent:(okabe|mayuri):whatsapp:/u.exec(session)?.[1];
   const roots = companion

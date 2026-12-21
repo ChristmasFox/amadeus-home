@@ -1,3 +1,4 @@
+import { deliverSticker } from './sticker.js';
 import { readFileSync } from 'node:fs';
 import { labArtist, drawingTheater, type DrawingTheater } from './drawing-theater.js';
 import { TEST_GROUP_IDS } from './thinking-level.js';
@@ -39,6 +40,7 @@ export type ImageGenerationLifecycleInput = Readonly<{
   modelId?: string;
 }>;
 type ImageDelegate = {
+  sendSticker?(bytes: Buffer): Promise<DeliveryReceipt | undefined>;
   online(): boolean;
   react(emoji: string): Promise<unknown> | undefined;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt | undefined>;
@@ -57,12 +59,14 @@ export type WhatsAppDeliveryPort = Readonly<{
   sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   /** Reacts on the inbound message (replaces the ack 👀). */
   sendReaction?(emoji: string): Promise<unknown>;
-  openMayuri?(): Promise<ImageDelegate | undefined>;
+  sendSticker?(bytes: Buffer): Promise<DeliveryReceipt>;
+  openMayuri?(purpose?: 'sticker'): Promise<ImageDelegate | undefined>;
   beginImageStatus?(): Promise<unknown>;
   endImageStatus?(emoji: string): Promise<unknown>;
   start(): void; stop(): void;
 }>;
 export type DeliveryBoundaryOptions = Readonly<{
+  stickerRenderer?: Parameters<typeof deliverSticker>[4];
   captionEnricher?: ImageCaptionEnricher;
   lifecycleMessageEnricher?: ImageGenerationMessageEnricher;
 }>;
@@ -165,6 +169,15 @@ function isResetStatusNotice(payload: unknown): boolean {
   if (!payload || typeof payload !== 'object') return false;
   const row = payload as { isStatusNotice?: unknown; text?: unknown };
   return row.isStatusNotice === true && typeof row.text === 'string' && /^✅\s*(?:Session reset|New session started|ACP session reset)\b/u.test(row.text.trim());
+}
+
+export function labGroupEnabled(api: OpenClawPluginApi, groupId: string): boolean {
+  if (TEST_GROUP_IDS.has(groupId)) return true;
+  try {
+    return groupId === readFileSync(configFor(api).labChatterGroupTargetFile, 'utf8').trim();
+  } catch {
+    return false;
+  }
 }
 
 export function registerDeliveryBoundary(api: OpenClawPluginApi, options: DeliveryBoundaryOptions = {}) {
@@ -490,7 +503,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       let runId = `whatsapp:${port.accountId}:${port.conversationId}:${port.messageId}`;
       deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
       const prepare = async (payload: unknown, info: { kind: string }) => {
-        if (info.kind !== 'final') return null;
+        if (info.kind !== 'final' || deliveryRuns.stickerFor(runId, port.sessionKey)) return null;
         if (isResetStatusNotice(payload)) {
           ackResetByReaction();
           return null;
@@ -586,7 +599,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             // bypass preparePayload. Re-run the exact same typed preparation
             // here rather than letting raw model text reach a native sender.
             const candidate = await prepare(payload, info);
-            if (candidate === null && deliveryRuns.backgroundAnimation(runId)) return { visibleReplySent: false };
+            if (candidate === null && (deliveryRuns.backgroundAnimation(runId) || deliveryRuns.stickerFor(runId, port.sessionKey))) return { visibleReplySent: false };
             if (candidate === null && isWhatsAppDirectFallbackNotice('whatsapp', port.sessionKey, payload)) return { visibleReplySent: false };
             const row = candidate && typeof candidate === 'object' ? candidate as Record<string, unknown> : {};
             const envelope = (row.channelData as Record<string, unknown> | undefined)?.amadeusDelivery;
@@ -610,6 +623,13 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         // not a missing reply: the host must not answer it with its canned "didn't catch that" fallback.
         finalize: (result: { observedReplyDelivery?: boolean }) => {
           if (deferred) return true;
+          const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
+          if (sticker && port.deferAnimation && boundary.groupRoundsEnabled(port.conversationId)) {
+            deferred = true;
+            port.deferAnimation(deliverSticker(api, port, runId, sticker, options.stickerRenderer).then(() => port.delivered?.())
+              .catch(() => api.logger.warn('amadeus sticker receipt failed')));
+            return true;
+          }
           if (port.deferAnimation && deliveryRuns.backgroundAnimation(runId) && !deliveryRuns.agentFailed(runId)) {
             deferred = true;
             const id = runId;
@@ -645,14 +665,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       });
     },
     matchesAi, groupAis, resetExternalInvitations, resolveAiMentions,
-    groupRoundsEnabled(groupId: string): boolean {
-      if (TEST_GROUP_IDS.has(groupId)) return true;
-      try {
-        return groupId === readFileSync(configFor(api).labChatterGroupTargetFile, 'utf8').trim();
-      } catch {
-        return false;
-      }
-    },
+    groupRoundsEnabled: (groupId: string) => labGroupEnabled(api, groupId),
     externalAis: () => readExternalAis(configFor(api).externalAisFile),
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
       try {

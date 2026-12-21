@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
+import { deliveryRuns } from '../src/delivery-runs.js';
+import { registerSticker } from '../src/sticker.js';
+import { TEST_GROUP_IDS } from '../src/thinking-level.js';
+
+const group = Array.from(TEST_GROUP_IDS)[0]!;
+type Factory = (ctx: { sessionKey: string }) => null | { execute(id: string, input: unknown): Promise<{ details: {status: string} }> };
+const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+function turn(actor: string, references: string[] = [], state = '', offline = false) {
+  const runId = randomUUID();
+  const sessionKey = 'agent:' + actor + ':whatsapp:group:' + group;
+  let after!: (event: object, ctx: object) => void;
+  let factory!: Factory;
+  const messages: string[] = [];
+  const jobs: Promise<void>[] = [];
+  const requests: {prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
+  const api = {
+    config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {}, logger: {info() {}, warn() {}},
+    runtime: { state: {resolveStateDir: () => state}, imageGeneration: {
+      async generate(req: typeof requests[number]) { requests.push(req); return {images:[{buffer: png}]}; },
+    }},
+    on(event: string, cb: typeof after) { if (event === 'after_tool_call') after = cb; },
+    registerTool(value: Factory) { factory = value; },
+  } as unknown as OpenClawPluginApi;
+  const boundary = registerDeliveryBoundary(api, { stickerRenderer: async (bytes, input) => {
+    assert.deepEqual(bytes, png);
+    return Buffer.from(input.text || 'sticker');
+  }});
+  registerSticker(api, boundary.groupRoundsEnabled);
+  const unexpected = async () => { messages.push('wrong sender'); throw Error('unexpected'); };
+  const sendSticker = async (bytes: Buffer) => { messages.push('mayuri:' + bytes.toString()); return {messageId:'sent'}; };
+  const plan = boundary.createWhatsAppPlan({
+    sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: group, messageId: 'source',
+    inboundVoice: false, start() {}, stop() {}, sendVoice: unexpected, sendDocument: unexpected, sendImage: unexpected,
+    referenceImages: references, deferAnimation: job => jobs.push(job),
+    sendSticker: actor === 'mayuri' ? sendSticker : unexpected,
+    openMayuri: async purpose => purpose !== 'sticker' || offline ? undefined : {
+      online: () => true, sendImage: unexpected, react: unexpected, sendSticker,
+    },
+    async sendText(text, _progress, theater) {
+      messages.push(text);
+      theater?.play(async s => {messages.push(s);});
+      return { messageId:'ack' };
+    },
+  });
+  plan.replyOptions.onAgentRunStart(runId);
+  deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
+  const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
+  return {plan,jobs,submit,messages,requests,factory,sessionKey,runId};
+}
+
+test('sticker command accepts only scoped inputs, never paths or targets', async () => {
+  const {factory,sessionKey,submit,runId} = turn('main');
+  for (const bad of ['agent:main:whatsapp:direct:dm',sessionKey+'x',sessionKey+':thread:whatsapp-account-mayuri']) {
+    assert.equal(factory({sessionKey:bad}),null);
+    submit({action:'convert'},bad);
+  }
+  const tool = factory({sessionKey})!;
+  for (const params of [{action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
+    assert.equal((await tool.execute('call',params)).details.status,'invalid');
+    submit(params);
+  }
+  assert.equal(deliveryRuns.stickerFor(runId),undefined);
+  assert.equal((await tool.execute('call',{action:'convert'})).details.status,'queued');
+});
+
+test('delegate once, suppress model echoes and finish independently of the next turn', async () => {
+  const {plan,jobs,submit,messages,requests} = turn('main');
+  submit({action:'create',prompt:'sleepy cat',text:'晚安'});
+  submit({action:'convert'});
+  assert.equal(await plan.delivery.preparePayload({text:'echo'},{kind:'final'}),null);
+  assert.equal(plan.finalize({}),true);
+  assert.equal(plan.finalize({}),true);
+  turn('main');
+  await Promise.all(jobs);
+  assert.equal(jobs.length,1);
+  assert.equal(requests.length,1);
+  assert.match(requests[0]!.prompt,/sleepy cat/);
+  assert.match(messages[0]!,/真由理/);
+  assert.equal(messages[1],'mayuri:晚安');
+  assert.match(messages[2]!,/完成啦/);
+});
+
+test('local conversion is silent and AI edits only use the current trusted image', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(),'sticker-')));
+  t.after(() => rm(state,{recursive:true,force:true}));
+  await mkdir(join(state,'media/inbound'),{recursive:true});
+  const path = join(state,'media/inbound/input.png');
+  await writeFile(path,png);
+  const local = turn('mayuri',[path],state);
+  local.submit({action:'convert'});
+  local.plan.finalize({});
+  await Promise.all(local.jobs);
+  assert.deepEqual(local.messages,['mayuri:sticker']);
+  assert.equal(local.requests.length,0);
+  const edit = turn('okabe',[path],state);
+  edit.submit({action:'edit',prompt:'isolate the cat'});
+  edit.plan.finalize({});
+  await Promise.all(edit.jobs);
+  assert.deepEqual(edit.requests[0]?.inputImages?.[0]?.buffer,png);
+  assert.equal(edit.messages[1],'mayuri:sticker');
+});
+
+test('offline delegate, missing reference and reset never fall back to another sender', async () => {
+  for (const action of ['offline','missing','reset']) {
+    const job = turn('okabe',[],'',action === 'offline');
+    job.submit(action === 'missing' ? {action:'convert'} : {action:'create',prompt:'cat'});
+    job.plan.finalize({});
+    if (action === 'reset') deliveryRuns.clearSession(job.sessionKey);
+    await Promise.all(job.jobs);
+    assert.equal(job.requests.length,0);
+    assert.equal(job.messages.length,action === 'reset' ? 0 : 1);
+    assert.ok(!job.messages.includes('wrong sender'));
+  }
+});
