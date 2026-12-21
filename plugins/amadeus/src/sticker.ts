@@ -26,8 +26,8 @@ function valid(input: unknown): input is StickerRequest {
   return Object.keys(p).every(k => Object.hasOwn(parameters.properties, k))
     && (p.text === undefined || (typeof p.text === 'string' && [...p.text].length <= 32 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(p.text)))
     && (p.keepBackground === undefined || typeof p.keepBackground === 'boolean')
-    && (p.action === 'convert' ? p.prompt === undefined :
-      (p.action === 'create' || p.action === 'edit') && typeof p.prompt === 'string'
+    && (p.action === 'convert' || p.action === 'create' || p.action === 'edit')
+    && (p.prompt === undefined ? p.action === 'convert' : typeof p.prompt === 'string'
       && !!p.prompt.trim() && p.prompt.length <= 1600 && !/\p{C}/u.test(p.prompt));
 }
 
