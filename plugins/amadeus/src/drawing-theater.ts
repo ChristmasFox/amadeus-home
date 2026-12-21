@@ -1,46 +1,112 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { library, type Artist } from './theater-library.js';
 
-export const actorStyles = {
-  main: 'Kurisu notices a tiny inconsistency, tries to explain it rationally, then betrays a soft spot with dry wit. A cat interfering with her experiment is one possibility.',
-  mayuri: 'Mayuri finds a little wonder in an ordinary texture, color or sound. Let a gentle imaginative association grow into a playful surprise. An Upa can have a secret errand.',
-  okabe: 'Okabe turns a tiny Lab mishap into a grand operation. Let the gap between his dramatic confidence and mundane reality tell the joke. A world-line shift can be his excuse.',
-};
-
-export function theaterPrompt(agentId: string) {
-  const style = actorStyles[agentId as keyof typeof actorStyles];
-  return `Write six plain lines in the requested language. First line only: the short in-character acceptance above, including its reaction tag if requested.
-Then five short successive beats of one original Lab vignette inspired by a concrete detail in this drawing request. Each replaces the previous one below the unchanged first line. Make each readable alone. Use a fresh premise, a small turn and a payoff. Free choice of cast, setting and plot. ${style} Examples are optional. Stay in the voice of the speaker who accepted the task, even if Mayuri draws.
-Keep each beat under 44 characters for Chinese/Japanese or 90 for English. Plain prose only. No headings, numbering, markup, emoji, mentions, animation, progress, time estimates, or claims that the picture is finished. Do not invent actions or quotes for real group members.`;
+const recent = new WeakMap<object, number>();
+function pick<T>(pool: T[]): T {
+  const previous = recent.get(pool);
+  const n = Math.floor(Math.random() * (pool.length - (previous === undefined ? 0 : 1)));
+  const index = previous !== undefined && n >= previous ? n + 1 : n;
+  recent.set(pool, index);
+  return pool[index]!;
 }
 
-export function parseTheater(value: string) {
-  const [ack, ...lines] = value.trim().split(/\r?\n/u).map(s => s.trim()).filter(Boolean);
-  const valid = lines.length >= 2 && lines.length <= 5 && new Set(lines).size === lines.length &&
-    lines.every(s => s.length <= 100 && !/[@＠*_~`\[\]{}\p{Cc}\p{Extended_Pictographic}]|(?:https?:|MEDIA:|^\d+[.、)])/iu.test(s));
-  return { ack, scenes: valid ? lines : [] };
+export function labArtist(session: string, account: string, group: string): Artist | undefined {
+  const actor = account === 'secondary' ? 'main' : account;
+  if (actor !== 'main' && actor !== 'mayuri' && actor !== 'okabe') return;
+  if (actor === 'main' && account !== 'secondary') return;
+  const base = 'agent:' + actor + ':whatsapp:group:' + group;
+  if (session === base || session === base + ':thread:whatsapp-account-' + account) return actor;
 }
 
-export type DrawingTheater = {
-  first: string;
-  play(edit: (line: string) => Promise<void>): Promise<void>;
-};
+const limit = 14 * 60_000;
+const clocks = [0, 20, 40, 80, 120, 180];
+const names = { main: '红莉栖', mayuri: '真由理', okabe: '冈部' };
+export type DrawingTheater = ReturnType<typeof drawingTheater>;
 
-export function drawingTheater(scenes: string[], signal: AbortSignal, log: (status: string) => void,
-  wait = (ms: number) => delay(ms, undefined, { ref: false, signal })): DrawingTheater {
-  return {
-    first: scenes[0]!,
-    async play(edit) {
-      const start = Date.now();
-      try {
-        for (const [index, scene] of scenes.slice(1).entries()) {
-          await wait(15_000);
-          if (signal.aborted || Date.now() - start > 120_000) return;
-          await edit(scene);
-          log('scene=' + (index + 2));
-        }
-      } catch {
-        if (!signal.aborted) log('edit_failed');
+export function drawingTheater(speaker: Artist, artist: Artist, medium: 'image' | 'animation',
+  log: (event: string) => void, queue?: Promise<void>, now = Date.now, storyRoll = Math.random()) {
+  const book = library[artist];
+  const voice = library[speaker];
+  const video = medium === 'animation';
+  const ack = pick(speaker !== artist ? voice.delegate : video ? voice.animate : voice.accept);
+  const story = storyRoll < 0.2 ? pick(book.stories) : undefined;
+  const start = now();
+  let drawingSince = queue ? undefined : start;
+  let phase = -1;
+  let line = '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let update: ((body: string) => Promise<void>) | undefined;
+  let pending: Promise<void> | undefined;
+  let closed = false;
+  let broken = false;
+
+  function frame(at: number, outcome?: boolean) {
+    const elapsed = Math.max(0, Math.floor((at - start) / 1000));
+    const time = [Math.floor(elapsed / 60), elapsed % 60].map(n => String(n).padStart(2, '0')).join(':');
+    let clock = video && artist === 'mayuri' ? '动呀动呀～' : book.clock;
+    if (outcome !== undefined) {
+      clock = outcome ? '完成啦' : '这次没成';
+      line = !outcome ? pick(book.failures)
+        : video ? pick(videoEndings[artist])
+        : story && phase >= 4 ? story[5] : pick(book.endings);
+    } else if (drawingSince === undefined) {
+      clock = '排队中';
+      line = '🎟️ ' + names[artist] + '把分镜夹在了上一份委托后面';
+    } else {
+      const next = clocks.filter(t => at - drawingSince! >= t * 1000).length - 1;
+      if (next !== phase || phase === 5) {
+        phase = Math.max(0, next);
+        line = (story && phase < 5 ? story[phase] : undefined) ?? pick(book.phases[phase]!);
       }
+    }
+    return '_' + line + '......_\n\n⏳ ' + clock + ' · `' + time + '`';
+  }
+
+  async function write(body: string, stage: string) {
+    if (!update || broken) return;
+    try {
+      await update(body);
+      log(artist + ' ' + medium + ' ' + stage);
+    } catch {
+      broken = true;
+      log(artist + ' ' + medium + ' edit_failed');
+    }
+  }
+  function schedule() {
+    if (closed || broken || !update || now() - start >= limit) return;
+    timer = setTimeout(async () => {
+      if (closed || now() - start >= limit) return;
+      pending = write(frame(now()), 'tick');
+      await pending;
+      schedule();
+    }, phase === 5 ? 30_000 : 20_000);
+    timer.unref?.();
+  }
+  if (queue) void queue.then(() => { drawingSince = now(); });
+  return {
+    ack,
+    first: frame(start),
+    play(edit: (body: string) => Promise<void>) {
+      if (closed || update) return;
+      update = edit;
+      schedule();
+    },
+    cancel() {
+      closed = true;
+      clearTimeout(timer);
+    },
+    async finish(success: boolean) {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer);
+      const end = now();
+      await pending;
+      if (update && !broken && now() - start < limit) await write(frame(end, success), success ? 'done' : 'failed');
     },
   };
 }
+
+const videoEndings = {
+  main: ['🎬 红莉栖把播放键让给了你，手却还舍不得离开鼠标', '🎞️ 红莉栖悄悄把成片又看了一遍'],
+  mayuri: ['🎬 真由理抱着乌帕，给你留了第一排正中间的位置', '🍿 真由理把爆米花推到你手边，放映开始啦'],
+  okabe: ['🎬 冈部大手一挥，研究所首映式开场了', '📽️ 冈部关了灯，等你按下播放键'],
+};

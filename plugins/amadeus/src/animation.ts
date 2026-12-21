@@ -43,7 +43,7 @@ async function render(input: Animation, signal: AbortSignal, sheet: Buffer): Pro
   }
 }
 
-type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string, status?: AnimationStatus) => Promise<string>;
+type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string, status?: AnimationStatus, queue?: Promise<void>) => Promise<string>;
 
 export function registerAnimation(api: OpenClawPluginApi, renderClip = render, notice?: AnimationNotice): void {
   api.registerTool(context => {
@@ -85,8 +85,9 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       return;
     }
     const subject = input.shots[0]!;
+    const prior = tail;
     const notify = async (kind: 'accepted' | 'failed', status?: AnimationStatus) => {
-      try { return await notice?.(runId, session, kind, subject, status); }
+      try { return await notice?.(runId, session, kind, subject, status, kind === 'accepted' ? prior : undefined); }
       catch { api.logger.warn('amadeus animation notification failed stage=' + kind); return undefined; }
     };
     const deadline = AbortSignal.timeout(480_000);
@@ -99,7 +100,6 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       signal.throwIfAborted();
       if (!active()) throw Error('expired_turn');
     };
-    const prior = tail;
     const accepted = notify('accepted', prior ? 'queued' : undefined);
     let stage: 'waiting' | 'image' | 'render' | 'registration' = 'waiting';
     const renderJob = (async () => {

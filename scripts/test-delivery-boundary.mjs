@@ -852,14 +852,14 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   scope.globalThis.createPlan({ ...params, transport: { ...params.transport, reply } });
   let playback;
   const sent = await port.sendText('我来画。', true, {
-    first: '铅笔呢？',
-    play(edit) { playback = edit('找到了。').then(() => edit('它躲在猫爪下面。')); },
+    first: '_✏️ 铅笔呢......_\n\n⏳ 实验进行中 · `00:00`',
+    play(edit) { playback = edit('找到了。').then(() => edit('_🐈 它躲在猫爪下面......_\n\n⏳ 实验进行中 · `00:40`')); },
   });
   await playback;
   assert.equal(sent.messageId, 'receipt-1');
   assert.equal(messages.length, 3);
-  assert.equal(messages[0].content.text, '我来画。\n\n_铅笔呢？_');
-  assert.equal(messages[2].content.text, '我来画。\n\n_它躲在猫爪下面。_');
+  assert.equal(messages[0].content.text, '我来画。\n\n_✏️ 铅笔呢......_\n\n⏳ 实验进行中 · `00:00`');
+  assert.equal(messages[2].content.text, '我来画。\n\n_🐈 它躲在猫爪下面......_\n\n⏳ 实验进行中 · `00:40`');
   for (const row of messages.slice(1)) {
     assert.deepEqual({ ...row.content.edit }, { remoteJid: 'chat', fromMe: true, id: 'receipt-1' });
     assert.equal(row.quote.messageId, 'm');

@@ -1,3 +1,4 @@
+import { library } from '../src/theater-library.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createServer} from 'node:http';import {mkdtemp,mkdir,writeFile,rm,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';
@@ -329,9 +330,11 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
     const delegated = ['handoff', 'disconnected', 'failure'].includes(scenario);
     const reactions: string[] = [];
     let online = scenario !== 'offline';
-    const ack = delegated ? '让真由理来画吧。' : '我先画着，画好发你。';
+    const local = !['original','other-group'].includes(scenario);
+    let ack = '我先画着，画好发你。';
+    let modelCalls = 0;
     registerVoiceReplyPrompt(api, {
-      lifecycleMessageEnricher: async input => input.kind === 'failed' ? '没画成。' : input.delegated ? ack + '[react:😏]' : '我先画着，画好发你。',
+      lifecycleMessageEnricher: async () => { modelCalls++; return ack; },
       captionEnricher: async () => ({ caption: '画好了。' }),
     });
     registerImageAssets(api);
@@ -358,7 +361,15 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
       }),
       beginImageStatus: async () => { reactions.push('creator:🎨'); },
       endImageStatus: async emoji => { reactions.push('creator:' + emoji); },
-      sendText: async (text: string) => { sends.push({ kind: 'text', text }); return { messageId: `m-${sends.length}` }; },
+      sendText: async (text, _progress, theater) => {
+        if (!sends.length && local) {
+          assert.ok(theater?.first.includes(delegated ? library.mayuri.clock : library.main.clock));
+          assert.ok((delegated ? library.main.delegate : library.main.accept).includes(text));
+          ack = text;
+        }
+        sends.push({ kind: 'text', text });
+        return { messageId: 'm-' + sends.length };
+      },
       sendVoice: async () => ({ messageId: 'v-1' }),
       sendImage: async (_asset, caption) => { sends.push({ kind: 'image', ...(caption ? { caption } : {}) }); return { messageId: `img-${sends.length}` }; },
       sendDocument: async () => ({ messageId: 'doc-1' }),
@@ -379,12 +390,14 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
     // Simulate OpenClaw sessions_yield ending Turn-1 with no queued reply payloads:
     // acceptImageGeneration already set visible=true, so finalize must not send SILENT_TURN_TEXT.
     assert.equal(plan.finalize({ observedReplyDelivery: false }), true);
+    assert.equal(modelCalls, local ? 0 : 1);
     assert.deepEqual(sends, [{ kind: 'text', text: ack }]);
 
     if (scenario === 'failure') {
       await boundary.failImageGeneration({ taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId });
       assert.deepEqual(reactions, ['mayuri:🎨', 'creator:😏', 'mayuri:❌']);
-      assert.equal(sends[1]?.text, '没画成。');
+      assert.match(sends[1]?.text ?? '', /没有生成成功/);
+      assert.equal(modelCalls, 0);
       return;
     }
     if (scenario === 'disconnected') online = false;
