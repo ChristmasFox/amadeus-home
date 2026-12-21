@@ -73,12 +73,24 @@ test('sticker command accepts only scoped inputs, never paths or targets', async
     submit({action:'convert'},bad);
   }
   const tool = factory({sessionKey})!;
-  for (const params of [{action:'convert',prompt:'x'.repeat(1601)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
+  for (const params of [{action:'send'}, {action:'save'}, {action:'list',path:'bad'}, {action:'create',prompt:'cat',id:'bad'}, {action:'convert',prompt:'x'.repeat(1601)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
     assert.equal((await tool.execute('call',params)).details.status,'invalid');
     submit(params);
   }
   assert.equal(deliveryRuns.stickerFor(runId),undefined);
   assert.equal((await tool.execute('call',{action:'convert'})).details.status,'queued');
+});
+
+test('provider-filled optional fields never select the sticker action or override the group', async () => {
+  const extra = {id:'00000000', description:'橘猫困了', prompt:'sleepy cat',text:'',keepBackground:false};
+  for (const action of ['create','edit','convert','save','list','send']) {
+    const {factory,sessionKey,submit,runId} = turn('mayuri');
+    const command = {action,...extra};
+    const result = await factory({sessionKey})!.execute('call',command);
+    assert.equal(result.details.status,action === 'list' ? 'listed' : 'queued');
+    submit(command);
+    assert.equal(deliveryRuns.stickerFor(runId)?.action,action === 'list' ? undefined : action);
+  }
 });
 
 test('delegate once, suppress model echoes and finish independently of the next turn', async () => {

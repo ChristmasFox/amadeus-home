@@ -20,7 +20,7 @@ type StickerCommand = StickerRequest | { action: 'list' };
 
 const parameters = Type.Object({
   action: Type.Union([Type.Literal('convert'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list')]),
-  id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$' })),
+  id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$', description: 'Only for send. Use the exact ID returned by list.' })),
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
   prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1600 })),
   text: Type.Optional(Type.String({ maxLength: 32, description: 'Exact single-line caption, rendered locally.' })),
@@ -30,18 +30,22 @@ const parameters = Type.Object({
 function valid(input: unknown): input is StickerCommand {
   if (!input || typeof input !== 'object') return false;
   const p = input as Record<string, unknown>;
-  const keys = Object.keys(p);
-  if (p.action === 'list') return keys.length === 1;
-  if (p.action === 'send') return keys.length === 2 && typeof p.id === 'string' && /^[0-9a-f]{8}$/u.test(p.id);
+  if (!Object.keys(p).every(k => Object.hasOwn(parameters.properties, k))) return false;
+  if (p.id !== undefined && (typeof p.id !== 'string' || !/^[0-9a-f]{8}$/u.test(p.id))) return false;
   if (p.description !== undefined && (typeof p.description !== 'string' || !p.description.trim()
     || p.description.length > 100 || /\p{C}/u.test(p.description))) return false;
-  if (p.action === 'save') return keys.length === 2 && !!p.description;
-  return keys.every(k => k !== 'id' && Object.hasOwn(parameters.properties, k))
-    && (p.text === undefined || (typeof p.text === 'string' && [...p.text].length <= 32 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(p.text)))
-    && (p.keepBackground === undefined || typeof p.keepBackground === 'boolean')
-    && (p.action === 'convert' || p.action === 'create' || p.action === 'edit')
-    && (p.prompt === undefined ? p.action === 'convert' : typeof p.prompt === 'string'
-      && !!p.prompt.trim() && p.prompt.length <= 1600 && !/\p{C}/u.test(p.prompt));
+  if (p.text !== undefined && (typeof p.text !== 'string' || [...p.text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(p.text))) return false;
+  if (p.keepBackground !== undefined && typeof p.keepBackground !== 'boolean') return false;
+  if (p.prompt !== undefined && (typeof p.prompt !== 'string' || !p.prompt.trim() || p.prompt.length > 1600 || /\p{C}/u.test(p.prompt))) return false;
+  switch (p.action) {
+    case 'list':
+    case 'convert': return true;
+    case 'send': return !!p.id;
+    case 'save': return !!p.description;
+    case 'create':
+    case 'edit': return !!p.prompt;
+    default: return false;
+  }
 }
 
 export function registerSticker(api: OpenClawPluginApi, enabled: (group: string) => boolean) {
