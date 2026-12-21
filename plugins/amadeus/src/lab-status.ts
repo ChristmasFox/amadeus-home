@@ -1,4 +1,5 @@
 import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
+import { prunePhotos } from './status-photo.js';
 import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configFor, type AmadeusConfig } from './config.js';
@@ -196,7 +197,7 @@ export class LabStatusController {
     const content = { image, mimetype: 'image/png', caption };
     const result = await sender.sendStatus(content, statusJidList);
     const id = result?.key?.id ?? `status-${nowMs}`;
-    this.deps.store.recordStatus({
+    const record: PostedStatusRecord = {
       id,
       agentId: persona.agentId,
       accountId: persona.accountId,
@@ -205,7 +206,12 @@ export class LabStatusController {
       caption,
       ...(imageSummary ? { imageSummary } : {}),
       perspective,
-    }, postedAt);
+    };
+    if (mainGroupId && members.length) {
+      try { record.photo = this.deps.store.saveStatusImage(mainGroupId, record, image); }
+      catch { this.deps.log?.('lab status photo archive failed'); }
+    }
+    this.deps.store.recordStatus(record, postedAt);
     this.deps.log?.(`lab status posted agent=${persona.agentId} perspective=${perspective} audience=${statusJidList.length} id=${id}`);
     return { ok: true, reason: 'ok', id, caption };
   }
@@ -257,6 +263,7 @@ async function readTrimmedFile(path: string): Promise<string | undefined> {
 
 export function registerLabStatusService(api: OpenClawPluginApi, config: AmadeusConfig = configFor(api)): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let cleanup: NodeJS.Timeout | undefined;
   let stopped = true;
   const store = new LabLifeStateStore(config.labLifeStateFile);
   const controller = new LabStatusController({
@@ -279,6 +286,13 @@ export function registerLabStatusService(api: OpenClawPluginApi, config: Amadeus
   api.registerService({
     id: 'amadeus-lab-status',
     async start() {
+      const prune = () => {
+        try { prunePhotos(config.labLifeStateFile); }
+        catch { api.logger.warn('amadeus status photo cleanup failed'); }
+      };
+      prune();
+      cleanup = setInterval(prune, 60_000);
+      cleanup.unref();
       if (config.labStatusMode !== 'deliver') {
         api.logger.info('amadeus lab status service is off');
         return;
@@ -302,6 +316,7 @@ export function registerLabStatusService(api: OpenClawPluginApi, config: Amadeus
     },
     stop() {
       stopped = true;
+      clearInterval(cleanup);
       if (timer) clearTimeout(timer);
       timer = undefined;
     },

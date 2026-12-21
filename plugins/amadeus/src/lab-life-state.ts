@@ -4,8 +4,9 @@ import { dirname } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configFor, type AmadeusConfig } from './config.js';
 import { localClockParts } from './lab-chatter.js';
+import { PHOTO_TTL, savePhoto, statusRoute } from './status-photo.js';
 
-export const STATUS_TTL_MS = 24 * 60 * 60_000;
+export const STATUS_TTL_MS = PHOTO_TTL;
 export const STATUS_HISTORY_MS = 7 * STATUS_TTL_MS;
 
 export interface PostedStatusRecord {
@@ -16,6 +17,7 @@ export interface PostedStatusRecord {
   postedAt: number;
   caption: string;
   imageSummary?: string;
+  photo?: ReturnType<typeof savePhoto>;
   perspective: 'pov' | 'character' | 'text';
 }
 
@@ -75,6 +77,10 @@ export class LabLifeStateStore {
     this.write(state);
   }
 
+  saveStatusImage(group: string, record: PostedStatusRecord, image: Buffer) {
+    return savePhoto(this.filePath, group, record, image);
+  }
+
   recordStatus(record: PostedStatusRecord, nowMs = Date.now()): void {
     const state = this.load(nowMs, STATUS_HISTORY_MS);
     state.statuses.push(record);
@@ -96,6 +102,7 @@ export function agentIdFromSessionKey(sessionKey: unknown): string | undefined {
 export function renderLifeStatePromptContext(input: {
   agentId: string;
   isGroup: boolean;
+  canResend?: boolean;
   state: LabLifeStateData;
   nowMs?: number;
   timezone?: string;
@@ -123,8 +130,10 @@ export function renderLifeStatePromptContext(input: {
       const t = localClockParts(s.postedAt, tz);
       const hhmm = `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
       const img = s.imageSummary ? `（配图：${s.imageSummary}）` : '';
-      lines.push(`  - [${hhmm}] 「${s.caption}」${img}`);
+      const key = input.canResend && s.photo && nowMs - s.postedAt < STATUS_TTL_MS ? ' 原图编号=' + s.photo.key : '';
+      lines.push(`  - [${hhmm}] 「${s.caption}」${img}${key}`);
     }
+    if (input.canResend) lines.push('群友明确要求把你自己的动态图片发到本群时，调用一次 amadeus_status_photo，key 填对应原图编号。默认取最新一条。不要用 image_generate 重画，不要透露编号。');
     lines.push('（注意：如果对方引用或提到上面某条图片/文案来回复你，那就是在回复你自己发的 WhatsApp 动态，直接以发动态本人的身份自然接话，不要装作不知道。）');
   }
   if (peerStatuses.length) {
@@ -151,6 +160,7 @@ export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: Amade
       agentId,
       isGroup,
       state: store.read(),
+      canResend: Boolean(statusRoute(config, context.sessionKey)),
     });
     const events = sessionEvents(config, context.sessionKey);
     if (events) {

@@ -1,6 +1,8 @@
 import { StickerChoice } from './sticker-choice.js';
 import { deliverSticker } from './sticker.js';
 import { readFileSync } from 'node:fs';
+import { photoPrefix, resolvePhoto } from './status-photo.js';
+import { LabLifeStateStore } from './lab-life-state.js';
 import { labArtist, drawingTheater, type DrawingTheater } from './drawing-theater.js';
 import { TEST_GROUP_IDS } from './thinking-level.js';
 import { matchesAi, readExternalAis, groupAis, resetExternalInvitations, resolveAiMentions } from './external-ais.js';
@@ -547,7 +549,14 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             return receipt ?? port.sendImage(asset, caption);
           },
         } : port;
-        const sendAttachment = createWhatsAppAttachmentSender((part) => resolveRegisteredImageAsset(config, part), provider, envelope.runId);
+        const sendAttachment = createWhatsAppAttachmentSender(async part => {
+          if (!part.assetId.startsWith(photoPrefix)) return resolveRegisteredImageAsset(config, part);
+          const records = new LabLifeStateStore(config.labLifeStateFile).recentStatuses();
+          const photo = resolvePhoto(config, port.sessionKey, records, part.assetId.slice(photoPrefix.length));
+          if (!photo || photo.route.account !== port.accountId || photo.route.group !== port.conversationId
+            || photo.part.sha256 !== part.sha256 || part.disposition !== 'inline') throw Error('status_photo_unavailable');
+          return photo.read();
+        }, provider, envelope.runId);
         const result = await settleDelivery(envelope, {
           sendText: async (part) => { const receipt = await port.sendText(part.text, envelope.source === 'image_generation_lifecycle', theater); visible = true; return receipt; },
           synthesize: (input) => speech({ ...input, speakerVoice: speakerVoiceForSessionKey(envelope.sessionKey) }),
@@ -556,7 +565,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             const receipt = await sendAttachment(part); visible = true;
             if (receipt.providerPrimitive === 'video') {
               api.logger.info('amadeus animation sent caption_present=' + Boolean(part.caption));
-            } else if (receipt.messageId) {
+            } else if (receipt.messageId && !part.assetId.startsWith(photoPrefix)) {
               try { await bindImageDelivery(config, part.assetId, receipt.messageId, { channel: 'whatsapp', conversationId: port.conversationId, runId: envelope.runId }); }
               catch { api.logger.warn('amadeus asset delivery correlation failed'); }
             }

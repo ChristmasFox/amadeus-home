@@ -20,12 +20,12 @@ config = prepare.configure_okabe(config)
 accounts = config['channels']['whatsapp']['accounts']
 accounts['mayuri'] = json.loads(json.dumps(accounts['okabe']))
 for name in ('okabe', 'mayuri'):
-    tools = prepare.COMPANION_PRE_STICKER if name == 'mayuri' else prepare.LEGACY_COMPANION_TOOLS
+    tools = prepare.COMPANION_PRE_STATUS_PHOTO if name == 'mayuri' else prepare.LEGACY_COMPANION_TOOLS
     accounts[name]['groups'] = {'*': {'requireMention': True, 'tools': {'allow': list(tools)}}}
 for _ in range(2):
     prepare.ensure_companion_animation(config['channels']['whatsapp'])
     for name in ('okabe', 'mayuri'):
-        assert accounts[name]['groups']['*']['tools']['allow'] == [*prepare.LEGACY_COMPANION_TOOLS, 'amadeus_animation', 'amadeus_sticker']
+        assert accounts[name]['groups']['*']['tools']['allow'] == [*prepare.LEGACY_COMPANION_TOOLS, 'amadeus_animation', 'amadeus_sticker', 'amadeus_status_photo']
 source = Path('scripts/deploy-openclaw.sh').read_text()
 anchor = 'orb -m "$MACHINE" -u root python3 - "$OPENCLAW_DATA_DIR/config/openclaw.json" "$ROOT_DIR/integrations/openclaw/openclaw.json.example" <<\'PY\'\n'
 assert source.count(anchor) == 1

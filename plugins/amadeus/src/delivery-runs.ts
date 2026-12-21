@@ -18,7 +18,7 @@ export type MediaCompletion = Readonly<{
 
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -133,7 +133,7 @@ export class DeliveryRuns {
   stickerChoice(runId: string, session: string): StickerChoice | undefined {
     const run = this.runs.get(runId);
     if (run?.context.sessionKey === session && run.context.channel === 'whatsapp' && run.context.origin === 'external_user'
-      && !run.agentFailed && !run.animation && !run.sticker && !run.jobs.length) return run.choice;
+      && !run.agentFailed && !run.statusPhoto && !run.animation && !run.sticker && !run.jobs.length) return run.choice;
   }
   setOrigin(runId: string, origin: DeliveryContext['origin']): void {
     const run = this.runs.get(runId);
@@ -204,6 +204,10 @@ export class DeliveryRuns {
     const failure = this.recentFailures.get(sessionKey);
     if (failure && failure.expiresAt > Date.now()) return animationFailures[failure.reason];
   }
+  claimStatusPhoto(runId: string, session: string, part: AttachmentPart) {
+    const run = this.claimMediaJob(runId, session);
+    if (run && !run.jobs.length) run.statusPhoto = part;
+  }
   claimSticker(runId: string, session: string, input: StickerRequest): void {
     const run = this.claimMediaJob(runId, session);
     if (run?.backgroundAnimation) run.sticker = { ...input };
@@ -215,7 +219,7 @@ export class DeliveryRuns {
   }
   private claimMediaJob(runId: string, sessionKey?: string) {
     const run = this.runs.get(runId);
-    if (!run || run.sticker || run.animation || run.prepared || run.preparing || run.agentFailed) return;
+    if (!run || run.statusPhoto || run.sticker || run.animation || run.prepared || run.preparing || run.agentFailed) return;
     const context = run.context;
     if (context.channel !== 'whatsapp' || (context.origin !== 'external_user' && context.origin !== 'inbound_voice')
       || (sessionKey && sessionKey !== context.sessionKey) || this.runIdFor(context.sessionKey) !== runId) return;
@@ -306,12 +310,16 @@ export class DeliveryRuns {
       }
       const unique = [...new Map(assets.map((part) => [part.assetId, part])).values()];
       const video = unique.find(part => part.mimeType === 'video/mp4');
-      if (video && !envelope.silent) {
+      if (run.statusPhoto && (run.agentFailed || this.runIdFor(run.context.sessionKey) !== runId)) {
+        return run.prepared = createSilentDelivery(run.context);
+      }
+      if (run.statusPhoto || (video && !envelope.silent)) {
         const caption = run.decodeStatus === 'structured'
           ? normalizeImageCaption(envelope.parts.flatMap(part => part.kind === 'text' ? [part.text] : []).join(' '))
           : undefined;
-        const parts = unique.map(part => part === video && caption ? { ...part, caption } : part);
-        return run.prepared = createDeliveryEnvelope({ ...envelope, source: 'tool_result', parts });
+        const media = run.statusPhoto ?? video;
+        const parts = (run.statusPhoto ? [run.statusPhoto] : unique).map(part => part === media && caption ? { ...part, caption } : part);
+        return run.prepared = createDeliveryEnvelope({ ...envelope, source: 'tool_result', silent: false, parts });
       }
       if (run.context.origin === 'media_completion' && run.mediaCompletion) {
         const plainCaption = typeof run.raw === 'string' && !/^(?:\s*[\[{`])/u.test(run.raw) && !/\b(?:version|parts|deliveryId|assetId|MEDIA)\s*:/iu.test(run.raw)

@@ -1,3 +1,4 @@
+import { registerStatusPhoto } from './status-photo-tool.js';
 import { registerSticker } from './sticker.js';
 import { labGroupEnabled } from './delivery-boundary.js';
 import { definePluginEntry } from 'openclaw/plugin-sdk/core';
@@ -44,6 +45,7 @@ const entry = definePluginEntry({
     registerImageGenerationToolPolicy(api);
     registerImageAssets(api);
     registerAnimation(api, undefined, animationNotice);
+    registerStatusPhoto(api, config);
     registerSticker(api, group => labGroupEnabled(api, group));
     registerOwnerNotificationWorker(api, config);
     registerRealtimeFacts(api);

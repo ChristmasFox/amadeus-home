@@ -151,7 +151,7 @@ test('LabStatusController posts image Status to verified main-group audience and
           ? JSON.stringify({ caption: '这张唱片只有背面合我口味', imageSummary: '试听机上没贴标签的唱片', imagePrompt: 'anime record shop listening booth' })
           : JSON.stringify({ caption: '折得最歪的那架飞赢了', imageSummary: '落在书架顶层的纸飞机', imagePrompt: 'anime paper plane on top shelf' });
       },
-      generateImage: async () => { if (failImage) throw Error('timeout'); return Buffer.from('fake-png-bytes'); },
+      generateImage: async () => { if (failImage) throw Error('timeout'); return Buffer.from('89504e470d0a1a0a', 'hex'); },
     });
 
     assert.equal((await controller.tick()).reason, 'initial_warmup_scheduled');
@@ -167,6 +167,7 @@ test('LabStatusController posts image Status to verified main-group audience and
     );
     const saved = store.recentStatuses(nowMs);
     assert.equal(saved.length, 1);
+    assert.ok(saved[0]!.photo?.key);
     assert.equal(saved[0]!.caption, '这张唱片只有背面合我口味');
     assert.equal(saved[0]!.imageSummary, '试听机上没贴标签的唱片');
     assert.match(postPrompts[0]!, /想说什么、怎么说都由你/u);

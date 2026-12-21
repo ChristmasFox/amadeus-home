@@ -111,6 +111,7 @@
       "amadeus_web_image",
       "amadeus_animation",
       "amadeus_sticker",
+      "amadeus_status_photo",
       "identity_resolve",
       "identity_get_person",
       "identity_bind_channel",
