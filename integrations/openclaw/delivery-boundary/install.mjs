@@ -46,6 +46,31 @@ export function installSource(original, template, hostRoot, statusTemplate) {
     ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
+    ['sendMessage: sendApi.sendMessage,', `sendMessage: async (...args) => {
+      const sent = await sendApi.sendMessage(...args);
+      const [group, text, media] = args;
+      if (!media && options.accountId === 'secondary' && typeof text === 'string' && text.startsWith('【绘制小剧场 · 试映】')) {
+        const preview = globalThis.__amadeusDeliveryBoundaryV2_20260930?.drawingPreview;
+        void preview?.play(options.accountId, group, text, sent, async frame => {
+          const result = await socketSession.sendTrackedMessage(group, {
+            text: frame, edit: { remoteJid: group, fromMe: true, id: sent.messageId }
+          });
+          if (!result?.key?.id) throw Error('preview_edit_missing_receipt');
+        }).catch(() => console.warn('amadeus drawing preview unavailable'));
+      }
+      return sent;
+    },`],
+    ['delivery.start();\n\tsocketSession.start();', `const detachDrawingPreview = ['mayuri', 'okabe'].includes(options.accountId)
+      ? socketSession.listen('messages.update', updates => {
+          for (const { key, update } of updates) {
+            const message = update?.message?.editedMessage?.message;
+            if (message && !key?.fromMe) globalThis.__amadeusDeliveryBoundaryV2_20260930?.drawingPreview?.received(
+              options.accountId, key?.remoteJid, key?.id, message.conversation ?? message.extendedTextMessage?.text);
+          }
+        }) : undefined;
+    delivery.start();
+    socketSession.start();`],
+    ['delivery.stopIntake();', 'detachDrawingPreview?.();\n\t\t\tdelivery.stopIntake();'],
     ['groupMetadata.start();', 'groupMetadata.start();\n\tvoid recoverAmadeusReplies(options, socketSession, groupMetadata).catch(() => console.error("AMADEUS_WHATSAPP_RESTART=failed"));'],
   ]) {
     if (output.split(anchor).length !== 2) throw Error('whatsapp_restart_anchor:' + anchor);

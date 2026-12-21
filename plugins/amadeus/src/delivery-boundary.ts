@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { drawingPreview } from './drawing-preview.js';
 import { TEST_GROUP_IDS } from './thinking-level.js';
 import { matchesAi, readExternalAis, groupAis, resetExternalInvitations, resolveAiMentions } from './external-ais.js';
 import type { AnimationStatus } from './animation-status.js';
@@ -266,6 +267,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
   };
 
   const boundary = {
+    drawingPreview: drawingPreview(event => api.logger.info("amadeus drawing preview " + event)),
     setReplyLinkBlocked(runId: string, blocked: boolean): void {
       deliveryRuns.setReplyLinkBlocked(runId, blocked);
     },
