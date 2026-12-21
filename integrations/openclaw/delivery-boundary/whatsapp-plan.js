@@ -15,10 +15,11 @@ function createWhatsAppReplyPlan(params) {
   let wokeExternal = peers.some(peer => params.inbound.identityMentions?.some(
     ({ platformUserId }) => boundary.matchesAi(peer, String(platformUserId))));
   // Replies can themselves count as mentions on another WhatsApp deployment.
-  const quote = () => fromExternal ? {} : buildQuotedMessageOptions({
+  const quote = (messageText = '') => fromExternal ? {} : buildQuotedMessageOptions({
     messageId, remoteJid: params.transport.chatJid, fromMe: false,
-    participant: params.transport.senderJid, messageText: '',
+    participant: params.transport.senderJid, messageText,
   });
+  const stickerQuote = () => quote(params.inbound.message?.rawBody?.trim().slice(0, 256) || '[图片]');
   const receipt = (result) => {
     if (!result?.providerAccepted) throw new Error('whatsapp_provider_not_accepted');
     const id = listWhatsAppSendResultMessageIds(result)[0];
@@ -170,22 +171,33 @@ function createWhatsAppReplyPlan(params) {
     },
     delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
-    openMayuri: async () => {
+    sendSticker: params.route.accountId === 'mayuri'
+      ? async bytes => receipt(await params.transport.sendMedia({ sticker: bytes, mimetype: 'image/webp' }, stickerQuote()))
+      : undefined,
+    openMayuri: async purpose => {
+      const sticker = purpose === 'sticker';
+      if (sticker && !['secondary', 'okabe'].includes(params.route.accountId)) return;
       const group = companionTurn?.chatJid;
       const participant = params.transport.senderJid;
       if (!companionTurn?.human || !group || group !== params.inbound.conversation.id ||
-          !participant || !messageId || params.inbound.mentions?.wasMentioned ||
-          params.inbound.identityMentions?.length ||
+          !participant || !messageId ||
+          (!sticker && (params.inbound.mentions?.wasMentioned || params.inbound.identityMentions?.length)) ||
           !companionTurn.locals.some(entry => entry.accountId === 'mayuri')) return;
       const { getActiveWebListener } = await import('./light-runtime-api.js');
       const listener = () => getActiveWebListener('mayuri');
       const ready = listener();
-      if (!ready) return;
+      if (!ready || (sticker && !ready.sendSticker)) return;
       await ready.assertSendReady(group);
       return {
         online: () => Boolean(listener()),
         react: emoji => listener()?.sendReaction(group, messageId, emoji, false, participant),
+        sendSticker: sticker ? async bytes => {
+          const sender = listener();
+          if (!sender) return;
+          return receipt(await sender.sendSticker(group, bytes, stickerQuote()));
+        } : undefined,
         sendImage: async (asset, caption) => {
+          if (sticker) throw Error('sticker_delegate_image_rejected');
           const prepared = await prepareWhatsAppOutboundMedia({ buffer: asset.bytes, contentType: asset.mimeType });
           const sender = listener();
           if (!sender) return;

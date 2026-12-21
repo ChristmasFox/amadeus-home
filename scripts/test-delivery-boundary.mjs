@@ -801,8 +801,17 @@ vm.runInNewContext(body+'\nglobalThis.createPlan=createWhatsAppReplyPlan;',scope
 const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event:{id:'m'},conversation:{id:'chat'},media:[]},transport:{chatJid:'chat',reply:async text=>{provider.push({text});return{providerAccepted:true,messageId:'t'};},sendMedia:async payload=>{provider.push(payload);return{providerAccepted:true,messageId:'a'};}}};
 {
   const group = '123456@g.us', participant = 'human@lid', calls = [];
+  const stickerStart = transformed.indexOf('sendSticker: options.accountId');
+  const stickerEnd = transformed.indexOf('} : undefined', stickerStart) + '} : undefined'.length;
+  const stickerSender = accountId => vm.runInNewContext('({' + transformed.slice(stickerStart, stickerEnd) + '}).sendSticker', {
+    options: { accountId },
+    socketSession: { sendTrackedMessage: async (...args) => { calls.push(args); return { key: { id: 'sticker' } }; } },
+    normalizeWhatsAppSendResult: (result, kind) => ({ providerAccepted: kind === 'sticker', messageId: result.key.id }),
+  });
+  assert.equal(stickerSender('secondary'), undefined);
   const listener = {
     assertSendReady: async jid => assert.equal(jid, group),
+    sendSticker: stickerSender('mayuri'),
     sendReaction: async (...args) => calls.push(args),
     sendMessage: async (...args) => { calls.push(args); return { providerAccepted: true, messageId: 'delivered' }; },
   };
@@ -817,7 +826,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   const input = {
     ...params,
     cfg: { channels: { whatsapp: { accounts: { secondary: { enabled: true }, mayuri: { enabled: true } } } } },
-    inbound: { ...params.inbound, conversation: { id: group } },
+    inbound: { ...params.inbound, conversation: { id: group }, message: { rawBody: '做成贴纸' } },
     transport: { ...params.transport, chatJid: group, conversationKind: 'group', senderJid: participant },
   };
   make(params);
@@ -836,6 +845,32 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   assert.deepEqual(calls[1].slice(0, 4), [group, '完成啦', bytes, 'image/png']);
   assert.equal(calls[1][4].accountId, 'mayuri');
   assert.deepEqual({ ...calls[1][4].quotedMessageKey }, { id: 'm', remoteJid: group, fromMe: false, participant, messageText: '' });
+  assert.equal(delegate.sendSticker, undefined);
+  assert.equal(port.sendSticker, undefined);
+  const quoted = { messageId: 'm', remoteJid: group, fromMe: false, participant, messageText: '做成贴纸' };
+  for (const accountId of ['secondary', 'okabe']) {
+    make({ ...input, route: { ...input.route, accountId }, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });
+    const handoff = await port.openMayuri('sticker');
+    await assert.rejects(handoff.sendImage({ bytes }), /sticker_delegate_image_rejected/);
+    assert.equal((await handoff.sendSticker(bytes)).messageId, 'sticker');
+    const [to, payload, quote] = calls.pop();
+    assert.equal(to, group);
+    assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
+    assert.deepEqual({ ...quote }, quoted);
+  }
+  make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' } });
+  assert.equal(await port.openMayuri('sticker'), undefined);
+  make({ ...input, route: { ...input.route, accountId: 'mayuri' }, transport: {
+    ...input.transport,
+    sendMedia: async (payload, quote) => {
+      assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
+      assert.deepEqual({ ...quote }, quoted);
+      return { providerAccepted: true, messageId: 'self-sticker' };
+    },
+  } });
+  assert.equal(await port.openMayuri('sticker'), undefined);
+  assert.equal((await port.sendSticker(bytes)).messageId, 'self-sticker');
+  console.log('WHATSAPP_NATIVE_STICKER_SELF_AND_DELEGATE=passed');
 }
 {
   const transport = functionNode('amadeusReplyTransport', transformed);

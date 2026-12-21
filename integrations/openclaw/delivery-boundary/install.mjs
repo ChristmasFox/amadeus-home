@@ -59,6 +59,11 @@ export function installSource(original, template, hostRoot, statusTemplate) {
     ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
+    ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,
+        sendSticker: options.accountId === "mayuri" ? async (group, bytes, quote) => {
+          const result = await socketSession.sendTrackedMessage(group, { sticker: bytes, mimetype: "image/webp" }, quote);
+          return normalizeWhatsAppSendResult(result, "sticker");
+        } : undefined`],
     ['groupMetadata.start();', 'groupMetadata.start();\n\tvoid recoverAmadeusReplies(options, socketSession, groupMetadata).catch(() => console.error("AMADEUS_WHATSAPP_RESTART=failed"));'],
   ]) {
     if (output.split(anchor).length !== 2) throw Error('whatsapp_restart_anchor:' + anchor);
