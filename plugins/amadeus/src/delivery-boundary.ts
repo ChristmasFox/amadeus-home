@@ -1,3 +1,4 @@
+import { StickerChoice } from './sticker-choice.js';
 import { deliverSticker } from './sticker.js';
 import { readFileSync } from 'node:fs';
 import { labArtist, drawingTheater, type DrawingTheater } from './drawing-theater.js';
@@ -48,6 +49,8 @@ type ImageDelegate = {
 export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
+  inboundSticker?: string;
+  sendSavedSticker?(bytes: Buffer): Promise<DeliveryReceipt>;
   referenceImages?: readonly string[];
   deferAnimation?(job: Promise<void>): void;
   checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string): void;
@@ -563,7 +566,17 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         }
         if (animationRun === envelope.runId) {
           if (result.final_status !== 'duplicate') await finishAnimation(result.provider_primitives.includes('video'));
-        } else if (result.final_status !== 'duplicate' && envelope.origin !== 'media_completion') void reactAfterDelivery(envelope.runId, port.sendReaction, api.logger);
+        } else if (result.final_status !== 'duplicate' && envelope.origin !== 'media_completion') {
+          void reactAfterDelivery(envelope.runId, port.sendReaction, api.logger);
+          if (envelope.runId === runId && envelope.origin === 'external_user' && port.sendSavedSticker) {
+            const choice = deliveryRuns.stickerChoice(runId, port.sessionKey);
+            if (choice && choice.group === port.conversationId && boundary.groupRoundsEnabled(choice.group)) {
+              try {
+                if (await choice.send(port.sendSavedSticker)) visible = true;
+              } catch { api.logger.warn('amadeus optional sticker unavailable'); }
+            }
+          }
+        }
         if (envelope.origin === 'media_completion' && imageTaskId(envelope.runId)) {
           const captionSource = deliveryRuns.captionSourceFor(envelope.runId) ?? 'none';
           const taskId = imageTaskId(envelope.runId);
@@ -615,7 +628,12 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           disableBlockStreaming: true,
           onAgentRunStart: (id: string) => {
             runId = id;
-            deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false, backgroundAnimation: Boolean(port.deferAnimation) });
+            const actor = port.sendSavedSticker && !port.inboundVoice && boundary.groupRoundsEnabled(port.conversationId)
+              && labArtist(port.sessionKey, port.accountId, port.conversationId);
+            deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
+              bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
+              ...(actor ? { choice: new StickerChoice(configFor(api).labLifeStateFile, port.conversationId, actor) } : {}),
+            });
             if (port.referenceImages?.length) deliveryRuns.bindAnimationImages(runId, port.sessionKey, port.referenceImages);
           },
         },

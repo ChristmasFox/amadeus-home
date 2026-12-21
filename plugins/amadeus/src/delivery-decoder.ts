@@ -203,12 +203,14 @@ function normalizeVoiceSubtitles(context: DeliveryContext, envelope: DeliveryEnv
       },
     };
   }
-  const reactMatch = /\[react:[^\]\r\n]+\]/u.exec(visible)?.[0] ?? '';
-  const withoutReact = visible.replace(/\[react:[^\]\r\n]+\]/gu, '').trim();
+  // Preserve text actions even when replacing the entire final subtitle line.
+  const actions = /\[\s*(?:react|sticker)\s*[:：][^\]\r\n]*\]/giu;
+  const tags = visible.match(actions)?.join('') ?? '';
+  const withoutTags = visible.replace(actions, '').trim();
   const japaneseLine = `日本語：${spoken}`;
-  const normalizedText = /(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u.test(withoutReact)
-    ? withoutReact.replace(/(^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u, (_m, before: string) => `${before}${japaneseLine}`) + reactMatch
-    : `${withoutReact}\n\n${japaneseLine}${reactMatch}`;
+  const normalizedText = /(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u.test(withoutTags)
+    ? withoutTags.replace(/(^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u, (_m, before: string) => `${before}${japaneseLine}`) + tags
+    : `${withoutTags}\n\n${japaneseLine}${tags}`;
   const parts = Object.freeze([
     ...envelope.parts.filter((part) => part.kind !== 'text'),
     Object.freeze({ kind: 'text' as const, text: normalizedText }),

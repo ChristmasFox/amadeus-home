@@ -7,7 +7,7 @@ import { createDeliveryEnvelope, createSilentDelivery, type DeliveryEnvelope, ty
  * are still removed from visible text; only a pictographic emoji triggers a
  * reaction. No extra model call, no message tool.
  */
-const TAG = /\s*\[\s*react\s*[:：]\s*([^\]\r\n]{0,24}?)\s*\]\s*/giu;
+const TAG = /\s*\[\s*(react|sticker)\s*[:：]([^\]\r\n]*)\]\s*/giu;
 const PICTOGRAPHIC = /\p{Extended_Pictographic}/u;
 const FORBIDDEN = /[A-Za-z0-9<>`"'\\]/u;
 
@@ -17,28 +17,32 @@ export function normalizeReactEmoji(value: string): string | undefined {
   return emoji;
 }
 
-/** Remove every react tag; the last valid one wins. */
-export function extractReactTag(text: string): { text: string; emoji?: string } {
+/** Remove reaction and sticker tags; the last valid one wins. */
+export function extractReactTag(text: string): { text: string; emoji?: string; sticker?: string } {
   let emoji: string | undefined;
+  let sticker: string | undefined;
   let found = false;
-  const stripped = text.replace(TAG, (match, candidate: string, offset: number, whole: string) => {
+  const stripped = text.replace(TAG, (match, kind: string, candidate: string, offset: number, whole: string) => {
     found = true;
-    emoji = normalizeReactEmoji(candidate) ?? emoji;
+    if (kind.toLowerCase() === 'react') emoji = normalizeReactEmoji(candidate) ?? emoji;
+    else if (/^[a-f0-9]{8}$/iu.test(candidate.trim())) sticker = candidate.trim().toLowerCase();
     const atEdge = offset === 0 || offset + match.length === whole.length;
     return atEdge ? '' : (/\n/u.test(match) ? '\n' : ' ');
   });
   if (!found) return { text };
-  return { text: stripped.trim(), ...(emoji ? { emoji } : {}) };
+  return { text: stripped.trim(), ...(emoji ? { emoji } : {}), ...(sticker ? { sticker } : {}) };
 }
 
-export function stripReactFromEnvelope(envelope: DeliveryEnvelope): { envelope: DeliveryEnvelope; emoji?: string } {
+export function stripReactFromEnvelope(envelope: DeliveryEnvelope): { envelope: DeliveryEnvelope; emoji?: string; sticker?: string } {
   let emoji: string | undefined;
+  let sticker: string | undefined;
   let changed = false;
   const parts = envelope.parts.map((part): DeliveryPart => {
     if (part.kind === 'text') {
       const out = extractReactTag(part.text);
       if (out.text === part.text) return part;
       changed = true; emoji = out.emoji ?? emoji;
+      sticker = out.sticker ?? sticker;
       return { ...part, text: out.text };
     }
     if (part.kind === 'voice') {
@@ -51,9 +55,11 @@ export function stripReactFromEnvelope(envelope: DeliveryEnvelope): { envelope: 
   }).filter((part) => !(part.kind === 'text' && !part.text) && !(part.kind === 'voice' && !part.speechText));
   if (!changed) return { envelope };
   const { version: _version, ...rest } = envelope;
-  // A react-only reply ("[react:😂]" alone) settles silently and still reacts.
-  if (!parts.length) return { envelope: createSilentDelivery({ runId: envelope.runId, sessionKey: envelope.sessionKey, channel: envelope.channel, origin: envelope.origin, ...(envelope.deliveryId ? { deliveryId: envelope.deliveryId } : {}) }), ...(emoji ? { emoji } : {}) };
-  return { envelope: createDeliveryEnvelope({ ...rest, parts }), ...(emoji ? { emoji } : {}) };
+  const clean = parts.length ? createDeliveryEnvelope({ ...rest, parts }) : createSilentDelivery({
+    runId: envelope.runId, sessionKey: envelope.sessionKey, channel: envelope.channel, origin: envelope.origin,
+    ...(envelope.deliveryId ? { deliveryId: envelope.deliveryId } : {}),
+  });
+  return { envelope: clean, ...(emoji ? { emoji } : {}), ...(sticker ? { sticker } : {}) };
 }
 
 /** One reaction per run, consumed exactly once. */
