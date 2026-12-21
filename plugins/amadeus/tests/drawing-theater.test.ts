@@ -79,3 +79,18 @@ test('rejected edits are never replayed and the edit window is bounded', async t
   await stale.finish(true);
   assert.equal(sent,1);
 });
+
+test('sticker receipts use the requester voice and Mayuri scenes for every speaker', async () => {
+  for (const speaker of ['main', 'mayuri', 'okabe'] as const) {
+    for (const success of [true, false]) {
+      const job = drawingTheater(speaker, 'mayuri', 'sticker', () => {});
+      assert.match(job.ack, /真由理|嘟嘟噜/);
+      assert.match(job.first, /^`✂️ 真由理[^\n]+……「剪剪贴贴～ 00:00」`$/u);
+      const edits: string[] = [];
+      job.play(async body => { edits.push(body); });
+      await job.finish(success);
+      assert.equal(edits.length, 1);
+      assert.match(edits[0]!, success ? /完成啦/ : /这次没成/);
+    }
+  }
+});

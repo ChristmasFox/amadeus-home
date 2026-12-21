@@ -1,3 +1,4 @@
+import { asyncReceipt, type AsyncReceipt, type ReceiptFrame } from './async-receipt.js';
 import { library, type Artist } from './theater-library.js';
 
 const recent = new WeakMap<object, number>();
@@ -17,93 +18,49 @@ export function labArtist(session: string, account: string, group: string): Arti
   if (session === base || session === base + ':thread:whatsapp-account-' + account) return actor;
 }
 
-const limit = 14 * 60_000;
 const clocks = [0, 20, 40, 80, 120, 180];
 const names = { main: '红莉栖', mayuri: '真由理', okabe: '冈部' };
-export type DrawingTheater = ReturnType<typeof drawingTheater>;
+export type DrawingTheater = AsyncReceipt;
 
-export function drawingTheater(speaker: Artist, artist: Artist, medium: 'image' | 'animation',
+export function drawingTheater(speaker: Artist, artist: Artist, medium: 'image' | 'animation' | 'sticker',
   log: (event: string) => void, queue?: Promise<void>, now = Date.now, storyRoll = Math.random()) {
-  const book = library[artist];
+  const sticker = medium === 'sticker';
+  const owner = sticker ? 'mayuri' : artist;
+  const book = library[owner];
   const voice = library[speaker];
   const video = medium === 'animation';
-  const ack = pick(speaker !== artist ? voice.delegate : video ? voice.animate : voice.accept);
-  const story = storyRoll < 0.2 ? pick(book.stories) : undefined;
-  const start = now();
-  let drawingSince = queue ? undefined : start;
+  const ack = sticker ? pick(stickerAcks[speaker])
+    : pick(speaker !== artist ? voice.delegate : video ? voice.animate : voice.accept);
+  const story = !sticker && storyRoll < 0.2 ? pick(book.stories) : undefined;
+  const scenes = sticker ? stickerScenes : book.phases;
+  const icon = sticker ? '✂️' : '🎨';
+  const status = sticker ? '剪剪贴贴～' : video && artist === 'mayuri' ? '动呀动呀～' : book.clock;
   let phase = -1;
   let line = '';
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let update: ((body: string) => Promise<void>) | undefined;
-  let pending: Promise<void> | undefined;
-  let closed = false;
-  let broken = false;
 
-  function frame(at: number, outcome?: boolean) {
-    const elapsed = Math.max(0, Math.floor((at - start) / 1000));
-    const time = [Math.floor(elapsed / 60), elapsed % 60].map(n => String(n).padStart(2, '0')).join(':');
-    let clock = video && artist === 'mayuri' ? '动呀动呀～' : book.clock;
+  function frame({ time, activeMs, outcome }: ReceiptFrame) {
+    let clock = status;
     if (outcome !== undefined) {
       clock = outcome ? '完成啦' : '这次没成';
-      line = !outcome ? pick(book.failures)
+      if (sticker) line = outcome ? '真由理把新贴纸捧到了你面前' : '真由理放下剪刀，决定换张纸再试试';
+      else line = !outcome ? pick(book.failures)
         : video ? pick(videoEndings[artist])
         : story && phase >= 4 ? story[5] : pick(book.endings);
-    } else if (drawingSince === undefined) {
+    } else if (activeMs === undefined) {
       clock = '排队中';
-      line = '🎟️ ' + names[artist] + '把动图排在了上一份委托后面';
+      line = sticker ? '真由理把你的贴纸委托夹进了手账' : '🎟️ ' + names[artist] + '把动图排在了上一份委托后面';
     } else {
-      const next = clocks.filter(t => at - drawingSince! >= t * 1000).length - 1;
+      const next = clocks.filter(t => activeMs >= t * 1000).length - 1;
       if (next !== phase || phase === 5) {
         phase = Math.max(0, next);
-        line = (story && phase < 5 ? story[phase] : undefined) ?? pick(book.phases[phase]!);
+        line = (story && phase < 5 ? story[phase] : undefined) ?? pick(scenes[phase]!);
       }
     }
-    const narration = line.slice(line.indexOf(' ') + 1);
-    return '`🎨 ' + narration + '……「' + clock + ' ' + time + '」`';
+    const narration = sticker ? line : line.slice(line.indexOf(' ') + 1);
+    return '`' + icon + ' ' + narration + '……「' + clock + ' ' + time + '」`';
   }
 
-  async function write(body: string, stage: string) {
-    if (!update || broken) return;
-    try {
-      await update(body);
-      log(artist + ' ' + medium + ' ' + stage);
-    } catch {
-      broken = true;
-      log(artist + ' ' + medium + ' edit_failed');
-    }
-  }
-  function schedule() {
-    if (closed || broken || !update || now() - start >= limit) return;
-    timer = setTimeout(async () => {
-      if (closed || now() - start >= limit) return;
-      pending = write(frame(now()), 'tick');
-      await pending;
-      schedule();
-    }, phase === 5 ? 30_000 : 20_000);
-    timer.unref?.();
-  }
-  if (queue) void queue.then(() => { drawingSince = now(); });
-  return {
-    ack,
-    first: frame(start),
-    play(edit: (body: string) => Promise<void>) {
-      if (closed || update) return;
-      update = edit;
-      schedule();
-    },
-    cancel() {
-      closed = true;
-      clearTimeout(timer);
-    },
-    async finish(success: boolean) {
-      if (closed) return;
-      closed = true;
-      clearTimeout(timer);
-      const end = now();
-      await pending;
-      if (update && !broken && now() - start < limit) await write(frame(end, success), success ? 'done' : 'failed');
-    },
-  };
+  return asyncReceipt({ mode: 'theater', ack, queue, now, frame, log: stage => log(owner + ' ' + medium + ' ' + stage) });
 }
 
 const videoEndings = {
@@ -111,3 +68,18 @@ const videoEndings = {
   mayuri: ['🎬 真由理抱着乌帕，给你留了第一排正中间的位置', '🍿 真由理把爆米花推到你手边，放映开始啦'],
   okabe: ['🎬 冈部大手一挥，研究所首映式开场了', '📽️ 冈部关了灯，等你按下播放键'],
 };
+
+const stickerAcks = {
+  main: ['贴纸啊，这个真由理最拿手了。', '好，已经交给真由理剪了。'],
+  mayuri: ['嘟嘟噜♪ 交给真由理剪剪贴贴吧～', '好呀，真由理这就去拿小剪刀～'],
+  okabe: ['特派贴纸制作员真由理，出动！', '贴纸作战启动！这次由真由理主刀！'],
+};
+
+const stickerScenes = [
+  ['真由理把乌帕挪到旁边，铺开了彩纸', '真由理从针线盒里翻出了小剪刀'],
+  ['真由理歪着脑袋比了比大小', '真由理拿铅笔轻轻描了一圈'],
+  ['真由理小心翼翼地沿着轮廓剪了起来', '真由理转着手里的纸，剪过一个小弯'],
+  ['真由理吹掉了粘在指尖的小纸屑', '真由理把边角修得圆圆的'],
+  ['真由理把贴纸举到窗边，眯起一只眼睛检查', '真由理悄悄给乌帕看了一眼'],
+  ['真由理一边哼着歌，一边做最后的修整', '真由理用指尖把翘起的边角压平了'],
+];
