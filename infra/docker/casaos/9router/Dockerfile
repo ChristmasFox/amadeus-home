@@ -59,6 +59,8 @@ RUN node /opt/amadeus/patch-openai-stream.mjs /usr/local/lib/node_modules/9route
 
 COPY infra/docker/casaos/9router/patch-openai-edits.mjs /opt/amadeus/patch-openai-edits.mjs
 RUN node /opt/amadeus/patch-openai-edits.mjs /usr/local/lib/node_modules/9router
+COPY infra/docker/casaos/9router/patch-native-gif.mjs /opt/amadeus/patch-native-gif.mjs
+RUN node /opt/amadeus/patch-native-gif.mjs /usr/local/lib/node_modules/9router
 
 COPY infra/docker/casaos/9router/speech-menu.mjs /opt/amadeus/speech-menu.mjs
 COPY infra/docker/casaos/9router/patch-image-combo-menu.mjs /opt/amadeus/patch-image-combo-menu.mjs

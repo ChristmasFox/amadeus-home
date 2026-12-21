@@ -217,3 +217,12 @@ assert.throws(() => runBroken({ provider: 'gemini-web', model: 'm' }, debugLog),
 assert.equal(patchCodexRouteSource(legacyExecutor), patched);
 assert.equal(patchCodexRouteSource(patchCodexRouteSource(legacyExecutor)), patched);
 console.log('IMAGE_UPSTREAM_DIAGNOSTICS_PATCH_0_6_2=passed');
+
+import { gifOptions } from './patch-native-gif.mjs';
+for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare']) {
+  const gif = { output_format: 'gif', frame_count: 8, frame_duration_ms: 100 };
+  assert.deepEqual(JSON.parse(JSON.stringify(gifOptions(model, gif))), { ...gif, size: 'auto', n: 1 });
+  assert.equal(gifOptions(model, { output_format: 'png' }), undefined);
+  assert.equal(gifOptions(model, { ...gif, images: ['ref'], size: '512x512' }).size, '512x512');
+}
+assert.equal(gifOptions('gpt-image-2', { output_format: 'gif' }), undefined);
