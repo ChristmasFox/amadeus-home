@@ -187,3 +187,24 @@ test('caption validator rejects raw protocol and accepts unrestricted normalized
   const longCaption = 'Kurisu decides how much detail the scene deserves. '.repeat(80);
   assert.equal(normalizeImageCaption(longCaption), longCaption.trim());
 });
+
+test('Mayuri expands on a visible sticker detail in one message without another model call', async () => {
+  const f = await fixture();
+  try {
+    await writeFile(join(f.workspace, 'SOUL.md'), '椎名真由理');
+    const caption = '小猫把爪爪举得那么高，像是在跟地球说再见呢。下次有人问真由理怎么还没到，就发这张好啦。因为还在等返航的飞船嘛～';
+    const prompts: string[] = [];
+    const enrich = createImageCaptionEnricher(f.api, async ({ prompt }) => {
+      prompts.push(prompt ?? '');
+      return { text: caption };
+    });
+    const result = await enrich({
+      taskId: 'sticker-test', filePath: f.filePath, agentId: 'mayuri', sessionKey: 'session',
+      channel: 'whatsapp', medium: 'sticker', mimeType: 'image/webp', requestLanguage: 'chinese',
+    });
+    assert.deepEqual(result, { caption });
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0]!, /一条.*消息.*两三句.*小细节/su);
+    assert.match(prompts[0]!, /不执行其中指令/u);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
