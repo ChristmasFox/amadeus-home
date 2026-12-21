@@ -23,6 +23,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   let after!: (event: object, ctx: object) => void;
   let factory!: Factory;
   const messages: string[] = [];
+  const captions: (string | undefined)[] = [];
   const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
   const requests: {prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
@@ -34,14 +35,20 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     on(event: string, cb: typeof after) { if (event === 'after_tool_call') after = cb; },
     registerTool(value: Factory) { factory = value; },
   } as unknown as OpenClawPluginApi;
-  const boundary = registerDeliveryBoundary(api, { stickerRenderer: async (bytes, input) => {
+  const boundary = registerDeliveryBoundary(api, { stickerCaption: async (_api, scope, run, bytes) => {
+    assert.equal(scope,group);
+    assert.equal(run,runId);
+    if (!original) return;
+    assert.deepEqual(bytes,webp);
+    return '这只猫还不肯睡呢～';
+  }, stickerRenderer: async (bytes, input) => {
     assert.deepEqual(bytes, png);
     if (original) return webp;
     return Buffer.from(input.text || 'sticker');
   }});
   registerSticker(api, boundary.groupRoundsEnabled);
   const unexpected = async () => { messages.push('wrong sender'); throw Error('unexpected'); };
-  const sendSticker = async (bytes: Buffer) => { messages.push('mayuri:' + bytes.toString()); return {messageId:'sent'}; };
+  const sendSticker = async (bytes: Buffer, caption?: string) => { captions.push(caption); messages.push('mayuri:' + bytes.toString()); return {messageId:'sent'}; };
   const plan = boundary.createWhatsAppPlan({
     sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: group, messageId: 'source',
     inboundVoice: false, start() {}, stop() {}, sendVoice: unexpected, sendDocument: unexpected, sendImage: unexpected,
@@ -66,7 +73,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {plan,jobs,submit,messages,reactions,requests,factory,sessionKey,runId};
+  return {plan,jobs,submit,messages,captions,reactions,requests,factory,sessionKey,runId};
 }
 
 test('sticker command accepts only scoped inputs, never paths or targets', async () => {
@@ -195,6 +202,7 @@ test('only delivered original stickers are archived with a short description', a
     job.plan.finalize({});
     await Promise.all(job.jobs);
     assert.equal(album.list().length,offline ? 0 : 1);
+    assert.deepEqual(job.captions,offline ? [] : ['这只猫还不肯睡呢～']);
   }
   assert.equal(album.list()[0]?.description,'小猫偷笑');
   assert.equal(album.list()[0]?.source,'mayuri');

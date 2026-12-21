@@ -42,7 +42,7 @@ export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
   modelId?: string;
 }>;
 type ImageDelegate = {
-  sendSticker?(bytes: Buffer): Promise<DeliveryReceipt | undefined>;
+  sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt | undefined>;
   online(): boolean;
   react(emoji: string): Promise<unknown> | undefined;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt | undefined>;
@@ -63,13 +63,14 @@ export type WhatsAppDeliveryPort = Readonly<{
   sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   /** Reacts on the inbound message (replaces the ack 👀). */
   sendReaction?(emoji: string): Promise<unknown>;
-  sendSticker?(bytes: Buffer): Promise<DeliveryReceipt>;
+  sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt>;
   openMayuri?(purpose?: 'sticker'): Promise<ImageDelegate | undefined>;
   beginImageStatus?(emoji?: string): Promise<unknown>;
   endImageStatus?(emoji: string): Promise<unknown>;
   start(): void; stop(): void;
 }>;
 export type DeliveryBoundaryOptions = Readonly<{
+  stickerCaption?: Parameters<typeof deliverSticker>[5];
   stickerRenderer?: Parameters<typeof deliverSticker>[4];
   captionEnricher?: ImageCaptionEnricher;
   lifecycleMessageEnricher?: ImageGenerationMessageEnricher;
@@ -646,7 +647,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
           if (sticker && port.deferAnimation && boundary.groupRoundsEnabled(port.conversationId)) {
             deferred = true;
-            port.deferAnimation(deliverSticker(api, port, runId, sticker, options.stickerRenderer).then(() => port.delivered?.())
+            port.deferAnimation(deliverSticker(api, port, runId, sticker, options.stickerRenderer, options.stickerCaption).then(() => port.delivered?.())
               .catch(() => api.logger.warn('amadeus sticker receipt failed')));
             return true;
           }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -15,7 +15,7 @@ mkdirSync(join(root, 'state'));
 const route = { sessionKey: 'session', accountId: 'account' };
 const msg = id => ({ event: { id }, platform: { chatJid: 'group' } });
 const boot = () => vm.runInNewContext(template + '\namadeusTurnJournal()', {
-  process: { getBuiltinModule: process.getBuiltinModule, env: { OPENCLAW_STATE_DIR: root } }, console, setInterval,
+  process: { getBuiltinModule: process.getBuiltinModule, env: { OPENCLAW_STATE_DIR: root } }, console, setInterval, setTimeout, clearTimeout, amadeusGroupBot: (_cfg,_chat,sender) => sender,
 });
 try {
   const first = boot();
@@ -92,6 +92,59 @@ try {
   releaseVideo();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(state('video'), 'sent');
+  const group = 'lab@g.us';
+  const path = join(root, 'final.webp');
+  const bytes = Buffer.from('final-sticker');
+  writeFileSync(path, bytes);
+  const sendPair = vm.runInNewContext(template + '\namadeusStickerDelivery', { __amadeusTurnJournal: second, console });
+  const inputs = [];
+  const receive = vm.runInNewContext(template + '\nprocessMessage', {
+    __amadeusTurnJournal: second,
+    requireWhatsAppInboundAdmission: () => ({ ingress: { admission: 'dispatch' } }),
+    processNativeWhatsAppMessage({msg,amadeusTurn}) {
+      inputs.push(msg.payload);
+      amadeusTurn.sending();amadeusTurn.delivered();
+      return true;
+    },
+  });
+  const packet = (id, media, body = 'message') => ({
+    route: {accountId:'secondary',sessionKey:'main'},
+    msg: {event:{id}, platform:{chatJid:group,sender:'mayuri'},payload:{media,body}},
+  });
+  const calls = [];
+  let stickerPending, stickerId, captionId;
+  const sentPair = await sendPair(group, bytes, '抱紧小锅！', async ({messageId}) => {
+    stickerId = messageId;
+    stickerPending = receive(packet(messageId,{kind:'sticker',path}));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(inputs.length,0);
+    calls.push('sticker');
+    return {messageId};
+  }, async (text, id) => {
+    captionId = id;
+    calls.push(text);
+    assert.equal(await receive(packet(id,undefined,text)),false);
+    return {messageId:id};
+  });
+  assert.equal(sentPair.messageId,stickerId);
+  await stickerPending;
+  assert.deepEqual(calls,['sticker','抱紧小锅！']);
+  assert.equal(inputs.length,1);
+  assert.equal(inputs[0].body,'抱紧小锅！');
+  assert.equal(inputs[0].mediaList[0].path,path);
+  assert.equal(inputs[0].media.kind,'image');
+  assert.equal(await receive(packet(stickerId,{kind:'sticker',path})),false);
+  assert.equal(await boot().stickerInput(packet(captionId).msg),undefined);
+  assert.equal(inputs.length,1);
+  const missing = second.registerSticker(group,bytes);
+  missing.finish('text');
+  assert.equal(await receive(packet(missing.sticker,undefined)),false);
+  assert.equal(await receive(packet(missing.line)),false);
+  assert.equal(inputs.length,1);
+  assert.ok(await receive(packet('unrelated')));
+  assert.equal(inputs.length,2);
+  await assert.rejects(sendPair(group, bytes,'text',async()=>{throw Error('offline')},assert.fail),/offline/);
+  assert.equal((await sendPair(group,bytes,'text',async()=>({messageId:'unexpected'}),assert.fail)).messageId,'unexpected');
   db.close();
   console.log('WHATSAPP_RESTART=passed');
 } finally { rmSync(root, { recursive: true }); }

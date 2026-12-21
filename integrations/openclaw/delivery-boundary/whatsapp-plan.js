@@ -181,7 +181,9 @@ function createWhatsAppReplyPlan(params) {
     delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
     sendSticker: params.route.accountId === 'mayuri'
-      ? async bytes => receipt(await params.transport.sendMedia({ sticker: bytes, mimetype: 'image/webp' }, stickerQuote()))
+      ? (bytes, caption) => amadeusStickerDelivery(params.transport.chatJid, bytes, caption,
+          async options => receipt(await params.transport.sendMedia({ sticker: bytes, mimetype: 'image/webp' }, { ...stickerQuote(), ...options })),
+          async (text, messageId) => receipt(await params.transport.reply(text, { messageId })))
       : undefined,
     openMayuri: async purpose => {
       const sticker = purpose === 'sticker';
@@ -200,11 +202,13 @@ function createWhatsAppReplyPlan(params) {
       return {
         online: () => Boolean(listener()),
         react: emoji => listener()?.sendReaction(group, messageId, emoji, false, participant),
-        sendSticker: sticker ? async bytes => {
+        sendSticker: sticker ? async (bytes, caption) => {
           const sender = listener();
           if (!sender) return;
           markSending();
-          return receipt(await sender.sendSticker(group, bytes, stickerQuote()));
+          return amadeusStickerDelivery(group, bytes, caption,
+            async options => receipt(await sender.sendSticker(group, bytes, { ...stickerQuote(), ...options })),
+            async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
         sendImage: async (asset, caption) => {
           if (sticker) throw Error('sticker_delegate_image_rejected');
@@ -325,6 +329,25 @@ function createWhatsAppReplyPlan(params) {
   return plan;
 }
 
+async function amadeusStickerDelivery(group, bytes, caption, sendSticker, sendText) {
+  if (!caption) return sendSticker({});
+  const journal = amadeusTurnJournal();
+  let pair;
+  try { pair = journal.registerSticker(group, bytes); }
+  catch { return sendSticker({}); }
+  try {
+    const sent = await sendSticker({ messageId: pair.sticker });
+    if (sent?.messageId !== pair.sticker) return sent;
+    try {
+      const line = await sendText(caption, pair.line);
+      if (line?.messageId === pair.line) pair.finish(caption);
+    } catch { console.warn('AMADEUS_STICKER_CAPTION=unconfirmed'); }
+    return sent;
+  } finally {
+    pair.finish();
+  }
+}
+
 // OpenClaw owns inbound adoption and interrupted inference. The journal only
 // replays typed replies that crossed direct dispatch but never entered WhatsApp.
 function amadeusTurnJournal() {
@@ -339,8 +362,15 @@ function amadeusTurnJournal() {
     CREATE TABLE IF NOT EXISTS turns (
       id TEXT PRIMARY KEY, account TEXT NOT NULL, owner TEXT NOT NULL,
       state TEXT NOT NULL, updated INTEGER NOT NULL, payload TEXT, intent TEXT);
+    CREATE TABLE IF NOT EXISTS sticker_pairs (
+      sticker TEXT PRIMARY KEY, line TEXT UNIQUE, chat TEXT, digest TEXT, created INTEGER);
     CREATE INDEX IF NOT EXISTS turn_age ON turns(updated)`);
+  const captions = new Map();
+  const crypto = process.getBuiltinModule('node:crypto');
+  const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
   const prune = () => {
+    db.prepare("DELETE FROM sticker_pairs WHERE created < ?").run(Date.now() - 86400000);
+    for (const [id, item] of captions) if (Date.now() - item.at > horizon) captions.delete(id);
     db.prepare("DELETE FROM turns WHERE updated < ?").run(Date.now() - 86400000);
     db.prepare("UPDATE turns SET payload=NULL, state='expired' WHERE payload IS NOT NULL AND updated < ?").run(Date.now() - horizon);
   };
@@ -376,6 +406,37 @@ function amadeusTurnJournal() {
     };
   }
   return globalThis.__amadeusTurnJournal = {
+    registerSticker(group, bytes) {
+      const id = () => crypto.randomBytes(16).toString('hex').toUpperCase();
+      const sticker = id(), line = id();
+      db.prepare('INSERT INTO sticker_pairs VALUES(?,?,?,?,?)').run(sticker, line, group, digest(bytes), Date.now());
+      let finish;
+      const pending = new Promise(resolve => {
+        const timeout = setTimeout(resolve, 15_000);
+        timeout.unref?.();
+        finish = value => { clearTimeout(timeout); resolve(value); };
+      });
+      captions.set(sticker, { at: Date.now(), pending });
+      return { sticker, line, finish };
+    },
+    async stickerInput(msg, cfg) {
+      const id = msg.event.id;
+      const row = db.prepare('SELECT sticker,digest FROM sticker_pairs WHERE (sticker=? OR line=?) AND chat=?').get(id, id, msg.platform.chatJid);
+      if (!row) return msg;
+      if (id !== row.sticker) return;
+      if (amadeusGroupBot(cfg, msg.platform.chatJid, msg.platform.sender) !== 'mayuri') return;
+      const media = msg.payload.media;
+      if (media?.kind !== 'sticker' || !media.path || msg.payload.mediaList?.length > 1) return;
+      try {
+        const bytes = await process.getBuiltinModule('node:fs/promises').readFile(media.path);
+        if (digest(bytes) !== row.digest) return;
+      } catch { return; }
+      const item = captions.get(id);
+      const text = item ? await item.pending : undefined;
+      const image = { ...media, kind: 'image', type: 'image/webp' };
+      const body = text || msg.payload.body;
+      return { ...msg, payload: { ...msg.payload, body, commandBody: body, media: image, mediaList: [image] } };
+    },
     begin(route, msg) {
       const id = JSON.stringify([route.accountId, route.sessionKey, msg.platform.chatJid, msg.event.id]);
       prune();
@@ -405,7 +466,14 @@ function amadeusTurnJournal() {
 
 async function processMessage(params) {
   if (!params.msg.event.id || requireWhatsAppInboundAdmission(params.msg).ingress.admission !== 'dispatch') return processNativeWhatsAppMessage(params);
-  const turn = amadeusTurnJournal().begin(params.route, params.msg);
+  const journal = amadeusTurnJournal();
+  const { platform } = params.msg;
+  if (params.route.accountId === 'secondary' && platform.chatJid?.endsWith('@g.us')) {
+    const msg = await journal.stickerInput(params.msg, params.cfg);
+    if (!msg) return false;
+    params = { ...params, msg };
+  }
+  const turn = journal.begin(params.route, params.msg);
   if (!turn) return false;
   const dispatch = () => processNativeWhatsAppMessage({ ...params, amadeusTurn: turn });
   try {

@@ -785,7 +785,8 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
 
 assert.throws(()=>installSource(original+'\n',template,host),/digest_mismatch/u);
 const node=acorn.parse(transformed,{ecmaVersion:'latest',sourceType:'module'}).body.find(node=>node.type==='FunctionDeclaration'&&node.id?.name==='createWhatsAppReplyPlan');
-const body=transformed.slice(node.start,node.end);
+const pairNode=functionNode('amadeusStickerDelivery',transformed);
+const body=transformed.slice(node.start,node.end)+'\n'+transformed.slice(pairNode.start,pairNode.end);
 assert.equal(body.includes('mediaOnlyCoalescer'),false);
 assert.equal(body.includes('mediaUrls'),false);
 assert.equal(body.includes('JSON.parse'),false);

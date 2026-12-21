@@ -60,6 +60,10 @@ export function installSource(original, template, hostRoot, statusTemplate) {
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,
+        sendStickerCaption: options.accountId === "mayuri" ? async (group, text, messageId) => {
+          const result = await socketSession.sendTrackedMessage(group, { text }, { messageId });
+          return normalizeWhatsAppSendResult(result, "text");
+        } : undefined,
         sendSticker: options.accountId === "mayuri" ? async (group, bytes, quote) => {
           const result = await socketSession.sendTrackedMessage(group, { sticker: bytes, mimetype: "image/webp" }, quote);
           return normalizeWhatsAppSendResult(result, "sticker");

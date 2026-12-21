@@ -1,3 +1,7 @@
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createImageCaptionEnricher } from './image-caption.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { introFields, taskIntro, type TaskIntro } from './task-intro.js';
@@ -100,8 +104,25 @@ async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, port: W
   return bytes;
 }
 
+async function stickerCaption(api: OpenClawPluginApi, group: string, runId: string, bytes: Buffer) {
+  const dir = await mkdtemp(join(tmpdir(), 'lab-sticker-'));
+  try {
+    const filePath = join(dir, 'final.webp');
+    await writeFile(filePath, bytes, { mode: 0o600 });
+    const describe = createImageCaptionEnricher(api, undefined, { timeoutMs: 35_000, maxAttempts: 1 });
+    const { caption } = await describe({
+      taskId: runId, medium: 'sticker', filePath, mimeType: 'image/webp', agentId: 'mayuri',
+      sessionKey: 'agent:mayuri:whatsapp:group:' + group + ':thread:whatsapp-account-mayuri',
+      channel: 'whatsapp', requestLanguage: 'chinese',
+    });
+    if (caption && !/[@＠<>\[\]`{}]|https?:|NO_REPLY|HEARTBEAT_OK/iu.test(caption)) return caption;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
-  render = renderSticker) {
+  render = renderSticker, describe = stickerCaption) {
   const actor = labArtist(port.sessionKey, port.accountId, port.conversationId);
   if (!actor) return;
   const active = () => deliveryRuns.stickerFor(runId, port.sessionKey) === input;
@@ -170,7 +191,9 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const bytes = await render(source, input, signal);
     if (!active()) return;
     failure = '贴纸没能确认送达，先看看群里有没有收到吧。';
-    const receipt = await sender.sendSticker(bytes);
+    const caption = await describe(api, port.conversationId, runId, bytes).catch(() => undefined);
+    if (!active()) return;
+    const receipt = await sender.sendSticker(bytes, caption);
     if (!receipt?.messageId) throw Error('missing_sticker_receipt');
     success = true;
     if (input.action === 'create') {
