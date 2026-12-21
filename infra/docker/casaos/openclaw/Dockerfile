@@ -145,7 +145,7 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
 RUN set -eu; \
     apt-get -o Acquire::Retries=3 update; \
     for attempt in 1 2 3; do \
-        apt-get install -y --no-install-recommends python3-pil && break; \
+        apt-get install -y --no-install-recommends python3-pil fonts-wqy-zenhei && break; \
         [ "$attempt" -lt 3 ] || exit 1; \
         sleep 3; \
     done; \
@@ -155,7 +155,9 @@ RUN cd /opt/amadeus/hyperframes \
     && ln -s /usr/libexec/amadeus/ffmpeg.real bin/ffmpeg \
     && ln -s /usr/libexec/amadeus/ffprobe.real bin/ffprobe
 COPY integrations/openclaw/hyperframes/render.mjs integrations/openclaw/hyperframes/validate-gif.py integrations/openclaw/hyperframes/loop.test.mjs /opt/amadeus/hyperframes/
+COPY integrations/openclaw/stickers /opt/amadeus/stickers
 USER node
+RUN --network=none /usr/bin/python3 -E /opt/amadeus/stickers/test_render.py
 RUN --network=none /opt/amadeus/hyperframes/bin/node /opt/amadeus/hyperframes/loop.test.mjs
 USER root
 
