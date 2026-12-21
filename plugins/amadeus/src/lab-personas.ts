@@ -191,20 +191,23 @@ export function discoverLabPersonas(apiConfig: unknown): LabPersona[] {
   return personas;
 }
 
-export type ImageGenerator = (prompt: string, signal: AbortSignal) => Promise<Buffer>;
+export type ImageGenerator = (prompt: string, signal: AbortSignal, purpose?: 'sticker') => Promise<Buffer>;
 
 /** Generate a 1024x1024 PNG illustration through 9router's `amadeus-image` alias. */
 export function nineRouterImageGenerator(apiConfig: unknown, fetchImpl: typeof fetch = fetch): ImageGenerator {
   const root = (apiConfig ?? {}) as { models?: { providers?: Record<string, { baseUrl?: unknown }> } };
   const rawBase = root.models?.providers?.openai?.baseUrl ?? root.models?.providers?.nine_router?.baseUrl;
   const baseUrl = (typeof rawBase === 'string' && rawBase.trim() ? rawBase.trim() : 'http://9router:20128/v1').replace(/\/$/u, '');
-  return async (prompt, signal) => {
+  return async (prompt, signal, purpose) => {
     const key = process.env.OPENCLAW_9ROUTER_API_KEY;
     if (!key) throw new Error('lab_image_key_missing');
     const response = await fetchImpl(`${baseUrl}/images/generations`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: 'amadeus-image', prompt, size: '1024x1024', response_format: 'b64_json' }),
+      body: JSON.stringify({
+        model: 'amadeus-image', prompt, size: '1024x1024', response_format: 'b64_json',
+        ...(purpose === 'sticker' ? { amadeusPurpose: purpose, quality: 'auto' } : {}),
+      }),
       signal,
     });
     if (!response.ok) throw new Error(`lab_image_http_${response.status}`);

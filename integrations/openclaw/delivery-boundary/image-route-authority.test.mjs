@@ -561,6 +561,10 @@ ${snippet}`);
     assert.equal(gif.body.size, 'auto');
     assert.equal(gif.body.output_compression, undefined);
     assert.equal(gif.kind, 'json');
+    assert.equal(gif.body.amadeusPurpose, undefined);
+    const sticker = await capture({ ...req, inputImages, imageRouteContext: { ...req.imageRouteContext, sticker: true } });
+    assert.equal(sticker.body.amadeusPurpose, 'sticker');
+    assert.equal(sticker.body.quality, 'auto');
   }
   const ref = await capture(referenceReq());
   assert.equal(ref.url, 'http://router.invalid/v1/images/generations');

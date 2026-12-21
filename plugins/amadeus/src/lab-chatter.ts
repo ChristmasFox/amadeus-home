@@ -385,7 +385,7 @@ export class LabChatterController {
     const draft = parseChatterPhotoJson(await this.deps.complete(prompt, AbortSignal.timeout(45_000)));
     const description = typeof draft?.text === 'string' ? draft.text.trim() : '';
     if (!description || description.length > 100 || /[\p{C}@＠\d]|https?:/iu.test(description)) return 'sticker_declined';
-    const image = await generatePostImage(this.deps.generateImage,
+    const image = await generatePostImage((text, signal) => this.deps.generateImage(text, signal, 'sticker'),
       '只画一枚原创可爱静态贴纸，正方形，纯白背景，单个主体居中，粗轮廓，简单醒目，无人物、文字、个人信息或水印。主题：' + description);
     if (!image) return 'sticker_failed';
     const bytes = await (this.deps.renderSticker ?? renderSticker)(image, {}, AbortSignal.timeout(15_000));

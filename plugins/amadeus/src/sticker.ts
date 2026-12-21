@@ -1,3 +1,5 @@
+import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
+import { fallbackMessage } from './image-generation-messages.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,7 +93,7 @@ async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, port: W
   const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
   if (!configuredLogicalModel) throw Error('missing_image_model');
   const request = {
-    cfg: api.config, imageRouteContext: { configuredLogicalModel, runId },
+    cfg: api.config, imageRouteContext: { configuredLogicalModel, runId, sticker: true },
     count: 1, size: '1024x1024', autoProviderFallback: false, timeoutMs: 300_000,
     prompt: ['Make one square static sticker, no text or border.',
       input.keepBackground ? 'Keep the full background.' : 'Center one isolated subject with a little padding on pure white, no shadow.',
@@ -122,7 +124,7 @@ async function stickerCaption(api: OpenClawPluginApi, group: string, runId: stri
 }
 
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
-  render = renderSticker, describe = stickerCaption) {
+  render = renderSticker, describe = stickerCaption, language: 'chinese' | 'japanese' = 'chinese') {
   const actor = labArtist(port.sessionKey, port.accountId, port.conversationId);
   if (!actor) return;
   const active = () => deliveryRuns.stickerFor(runId, port.sessionKey) === input;
@@ -186,7 +188,15 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (theater) await port.sendText(theater.ack || theater.first, true, theater);
     if (!active()) return;
     const signal = AbortSignal.timeout(330_000);
-    const source = await stickerSource(api, input, port, runId);
+    const source = await stickerSource(api, input, port, runId).catch(error => {
+      if (input.action !== 'convert') {
+        failure = fallbackMessage(language, {
+          kind: 'failed', taskId: runId, agentId: actor, channel: 'whatsapp', sessionKey: port.sessionKey,
+          failureReason: classifyImageGenerationFailure(error),
+        });
+      }
+      throw error;
+    });
     if (!active()) return;
     const bytes = await render(source, input, signal);
     if (!active()) return;

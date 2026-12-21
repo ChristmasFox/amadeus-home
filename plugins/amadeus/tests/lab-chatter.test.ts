@@ -375,7 +375,8 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
         if (scenario === 'decline') return '{}';
         return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject });
       },
-      generateImage: async prompt => {
+      generateImage: async (prompt, _signal, purpose) => {
+        assert.equal(purpose, ordinary ? undefined : 'sticker');
         if (!ordinary) assert.ok(prompt.includes(subject) && prompt.includes('纯白'));
         calls.push('image');
         return Buffer.from('image');

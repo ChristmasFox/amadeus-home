@@ -17,7 +17,7 @@ const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
 
-function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false) {
+function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false, generationError?: Error) {
   const runId = randomUUID();
   const sessionKey = 'agent:' + actor + ':whatsapp:group:' + group;
   let after!: (event: object, ctx: object) => void;
@@ -26,11 +26,11 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const captions: (string | undefined)[] = [];
   const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
-  const requests: {prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
+  const requests: {imageRouteContext: {sticker: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
     config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)}, logger: {info() {}, warn() {}},
     runtime: { state: {resolveStateDir: () => state}, imageGeneration: {
-      async generate(req: typeof requests[number]) { requests.push(req); return {images:[{buffer: png}]}; },
+      async generate(req: typeof requests[number]) { requests.push(req); if (generationError) throw generationError; return {images:[{buffer: png}]}; },
     }},
     on(event: string, cb: typeof after) { if (event === 'after_tool_call') after = cb; },
     registerTool(value: Factory) { factory = value; },
@@ -103,6 +103,17 @@ test('provider-filled optional fields never select the sticker action or overrid
   }
 });
 
+test('sticker safety refusal uses the image failure notice once', async () => {
+  const error = Error('OpenAI image generation failed (HTTP 400): [400]: amadeus_image_safety_refusal [type=invalid_request_error, code=bad_request]');
+  const {plan,jobs,submit,messages,reactions} = turn('main', [], '', false, undefined, false, error);
+  submit({action:'create',prompt:'fixture',receiptText:'交给真由理。'});
+  plan.finalize({});
+  await Promise.all(jobs);
+  assert.deepEqual(messages.filter(m => m.includes('安全限制')), ['这个请求触发了图像安全限制，换成不涉及敏感内容的描述再试试。']);
+  assert.doesNotMatch(messages.join(''), /HTTP|amadeus_image|mayuri:/);
+  assert.equal(reactions.at(-1), 'mayuri❌');
+});
+
 test('delegate once, suppress model echoes and finish independently of the next turn', async () => {
   const {plan,jobs,submit,messages,requests} = turn('main');
   submit({action:'create',prompt:'sleepy cat',text:'晚安',receiptText:'交给真由理。'});
@@ -114,6 +125,7 @@ test('delegate once, suppress model echoes and finish independently of the next 
   await Promise.all(jobs);
   assert.equal(jobs.length,1);
   assert.equal(requests.length,1);
+  assert.equal(requests[0]!.imageRouteContext.sticker, true);
   assert.match(requests[0]!.prompt,/sleepy cat/);
   assert.match(messages[0]!,/真由理/);
   assert.equal(messages[1],'mayuri:晚安');
@@ -139,6 +151,7 @@ test('local conversion is silent and AI edits only use the current trusted image
   edit.submit({action:'edit',prompt:'isolate the cat'});
   edit.plan.finalize({});
   await Promise.all(edit.jobs);
+  assert.equal(edit.requests[0]?.imageRouteContext.sticker, true);
   assert.deepEqual(edit.requests[0]?.inputImages?.[0]?.buffer,png);
   assert.equal(edit.messages[1],'mayuri:sticker');
 });

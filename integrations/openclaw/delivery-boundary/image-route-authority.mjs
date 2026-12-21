@@ -1,3 +1,5 @@
+import { failureText, classifyImageGenerationFailure } from './image-failure.mjs';
+export { failureText, classifyImageGenerationFailure };
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, rename, chmod, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,34 +17,6 @@ export const IMAGE_ROUTE_AUTHORITY_PIN = Object.freeze({
 });
 
 export const IMAGE_ROUTE_AUTHORITY_MARKER = 'AMADEUS_IMAGE_ROUTE_AUTHORITY_20261001';
-
-export function failureText(value) {
-  if (value instanceof Error) return `${value.name} ${value.message}`;
-  if (typeof value === 'string' || typeof value === 'number') return String(value);
-  if (value && typeof value === 'object') {
-    const entries = [value.name, value.message, value.code, value.status,
-      value.error?.name, value.error?.message, value.error?.code, value.error?.status,
-      value.body, value.response?.status, value.response?.data?.error?.message];
-    return entries.filter((entry) => typeof entry === 'string' || typeof entry === 'number').join(' ');
-  }
-  return String(value ?? '');
-}
-
-/** Classifies provider failures without exposing raw upstream payloads to users. */
-export function classifyImageGenerationFailure(value) {
-  const text = failureText(value).toLowerCase();
-  if (/(?:safety|moderation|content\s+policy|policy\s+(?:violation|refusal)|prompt\s+(?:blocked|rejected)|unsafe|disallowed|prohibited|responsible\s+ai|violat\w*\s+(?:guideline|policy)|copyright\s+restriction)/u.test(text)) return 'safety_refusal';
-  // The legacy Codex adapter emits "Plus/Pro required" whenever its SSE parser
-  // sees no final image; that string alone is NOT an upstream entitlement verdict.
-  const status = value && typeof value === 'object'
-    ? Number(value.status ?? value.error?.status ?? value.response?.status)
-    : NaN;
-  if ([401, 402, 403].includes(status) ||
-      /(?:account\w*\s+(?:locked|unavailable)|all\s+\d+\s+accounts\s+locked|no\s+credentials|model\s+lock|invalid\s+(?:api\s+)?key|unauthorized)/u.test(text)) return 'account_unavailable';
-  if (/(?:invalid\s+(?:prompt|request|model|parameter)|unsupported|missing\s+(?:required\s+)?field|malformed|bad\s+request|validation)/u.test(text)) return 'invalid_request';
-  if (/(?:\b(?:408|409|425|429|500|502|503|504)\b|image_result_missing|sse_incomplete|transport_interrupted|upstream_failed|server_overloaded|timeout|timed\s+out|temporar(?:y|ily)|upstream|connection\s+(?:reset|closed)|network\s+error)/u.test(text)) return 'provider_unavailable';
-  return 'unknown';
-}
 
 export function shouldRetryImageGeneration(value) {
   return classifyImageGenerationFailure(value) === 'provider_unavailable';
@@ -353,7 +327,7 @@ function amadeusQwenFallbackEnabled() {
 function amadeusQwenFallbackRouteAllowed(req) {
 	const route = req.imageRouteContext;
 	const referenceCount = (req.inputImages ?? []).length;
-	return !route?.nativeGif && route?.configuredLogicalModel === "openai/amadeus-image" && req.provider === "openai" && req.model === "amadeus-image" && referenceCount <= 1 && resolveOpenAIImageCount(req.count) === 1;
+	return !route?.nativeGif && !route?.sticker && route?.configuredLogicalModel === "openai/amadeus-image" && req.provider === "openai" && req.model === "amadeus-image" && referenceCount <= 1 && resolveOpenAIImageCount(req.count) === 1;
 }
 function amadeusQwenLocalOnly(req) {
 	if (process.env.AMADEUS_QWEN_IMAGE_LOCAL_ONLY !== "1" || req.imageRouteContext?.configuredLogicalModel !== "openai/amadeus-image") return false;
@@ -526,7 +500,7 @@ async function logAmadeusImageTransportFailure(req, model, status) {
   // The pinned SDK strips GIF from public tool options. Only the internal
   // animation route opts in after the logical model check.
   output = replaceOnce(output, 'appendOpenAIImageOptions(body, req);',
-    'appendOpenAIImageOptions(body, req);\n\t\t\t\tif (req.imageRouteContext?.nativeGif) { body.output_format = "gif"; body.size = "auto"; delete body.output_compression; }',
+    'appendOpenAIImageOptions(body, req);\n\t\t\t\tif (req.imageRouteContext?.nativeGif) { body.output_format = "gif"; body.size = "auto"; delete body.output_compression; }\n\t\t\t\telse if (req.imageRouteContext?.sticker && model === "amadeus-image") { body.amadeusPurpose = "sticker"; body.quality = "auto"; }',
     'native GIF request');
   output = replaceOnce(output, 'const output = resolveOutputMime(req.outputFormat);\n\t\t\t\tconst images = parseOpenAiCompatibleImageResponse',
     'const output = req.imageRouteContext?.nativeGif ? { mimeType: "image/gif", extension: "gif" } : resolveOutputMime(req.outputFormat);\n\t\t\t\tconst images = parseOpenAiCompatibleImageResponse',

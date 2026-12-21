@@ -227,16 +227,19 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     if (conversationContextKey) storeRequestContext(conversationRequestContexts, conversationContextKey, originalRequest, language, SESSION_REQUEST_CONTEXT_TTL_MS, MAX_SESSION_REQUEST_CONTEXTS, Date.now());
   });
 
-  const lifecycleRequestContext = (input: ImageGenerationLifecycleInput): Readonly<{ requestContext?: string; requestLanguage: ImageRequestLanguage }> => {
-    const now = Date.now();
-    const existing = readRequestContext(taskRequestContexts, input.taskId, now);
-    if (existing) return { requestContext: existing.value, requestLanguage: existing.language };
+  const inboundRequest = (input: Pick<ImageGenerationLifecycleInput, 'channel' | 'sessionKey' | 'accountId' | 'conversationId'>, now: number) => {
     const sessionRequest = readRequestContext(sessionRequestContexts, `${input.channel}:${input.sessionKey}`, now);
     const conversationRequest = input.conversationId
       ? readRequestContext(conversationRequestContexts, conversationRequestContextKey(input.channel, input.accountId, input.conversationId), now)
       : undefined;
-    const originalRequest = !sessionRequest ? conversationRequest
+    return !sessionRequest ? conversationRequest
       : !conversationRequest || sessionRequest.expiresAt >= conversationRequest.expiresAt ? sessionRequest : conversationRequest;
+  };
+  const lifecycleRequestContext = (input: ImageGenerationLifecycleInput): Readonly<{ requestContext?: string; requestLanguage: ImageRequestLanguage }> => {
+    const now = Date.now();
+    const existing = readRequestContext(taskRequestContexts, input.taskId, now);
+    if (existing) return { requestContext: existing.value, requestLanguage: existing.language };
+    const originalRequest = inboundRequest(input, now);
     const imagePrompt = boundedText(input.requestContext, 120);
     const combined = originalRequest && imagePrompt
       ? `Original user request: ${originalRequest.value} | Image prompt: ${imagePrompt}`
@@ -647,7 +650,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
           if (sticker && port.deferAnimation && boundary.groupRoundsEnabled(port.conversationId)) {
             deferred = true;
-            port.deferAnimation(deliverSticker(api, port, runId, sticker, options.stickerRenderer, options.stickerCaption).then(() => port.delivered?.())
+            const request = inboundRequest({ channel: 'whatsapp', sessionKey: port.sessionKey,
+              accountId: port.accountId, conversationId: port.conversationId }, Date.now());
+            port.deferAnimation(deliverSticker(api, port, runId, sticker, options.stickerRenderer, options.stickerCaption,
+              request?.language === 'japanese' ? 'japanese' : 'chinese').then(() => port.delivered?.())
               .catch(() => api.logger.warn('amadeus sticker receipt failed')));
             return true;
           }
