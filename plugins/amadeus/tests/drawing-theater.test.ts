@@ -19,7 +19,7 @@ test('each artist has six timed pools and four continuous stories for either med
     for (const medium of ['image','animation'] as const) {
       const theater = drawingTheater(actor, actor, medium, () => {});
       assert.ok(book[medium === 'image' ? 'accept' : 'animate'].includes(theater.ack));
-      assert.match(theater.first, /^\S+ _[^\n]+\.{6}_ ｜ .+\u00a0·\u00a000:00$/u);
+      assert.match(theater.first, /^\S+ _[^\n]+_\.{6}〔.+\u00a000:00〕$/u);
     }
   }
 });
@@ -39,13 +39,13 @@ test('delegation uses the actual artist, refreshes elapsed time and closes only 
     await flush();
   }
   assert.ok(edits[3]?.includes(story[3].replace(' ', ' _')));
-  assert.ok(edits[3]?.includes('画呀画呀～\u00a0·\u00a001:32'));
+  assert.ok(edits[3]?.includes('〔画呀画呀～\u00a001:32〕'));
   await job.finish(true);
   await job.finish(false);
   t.mock.timers.tick(60_000);
   assert.equal(edits.length,6);
   assert.ok(edits[5]?.includes(story[5].replace(' ', ' _')));
-  assert.ok(edits[5]?.includes('完成啦\u00a0·\u00a002:00'));
+  assert.ok(edits[5]?.includes('〔完成啦\u00a002:00〕'));
 });
 
 test('queued animation waits for its slot and handles terminal failure', async t => {
