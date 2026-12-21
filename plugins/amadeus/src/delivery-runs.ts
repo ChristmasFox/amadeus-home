@@ -23,6 +23,42 @@ export class DeliveryRuns {
   private settledMediaCompletions = new Set<string>();
   private readonly mediaCompletionTtlMs = 5 * 60_000;
 
+  // Native follow-ups bypass the inbound WhatsApp voice plan. Wait before
+  // dispatch, while the original message still owns its transport and quote.
+  private captions = new Map<string, { sessionKey: string; done: Promise<void>; finish: () => void }>();
+  private waitingTurns = new Map<string, Promise<void>>();
+
+  private trackCaption(runId: string, sessionKey: string, expiresAt: number): void {
+    if (this.captions.has(runId)) return;
+    let release!: () => void;
+    const done = new Promise<void>(resolve => { release = resolve; });
+    const finish = () => {
+      clearTimeout(timer);
+      this.captions.delete(runId);
+      release();
+    };
+    const timer = setTimeout(finish, Math.max(0, expiresAt - Date.now()));
+    timer.unref();
+    this.captions.set(runId, { sessionKey, done, finish });
+  }
+
+  afterWhatsAppCaption<T>(sessionKey: string, dispatch: () => Promise<T>): Promise<T> {
+    const active = () => Array.from(this.captions.values()).find(caption => caption.sessionKey === sessionKey);
+    const previous = this.waitingTurns.get(sessionKey);
+    if (!previous && !active()) return dispatch();
+    const result = (async () => {
+      await previous;
+      for (let caption = active(); caption; caption = active()) await caption.done;
+      return dispatch();
+    })();
+    const clear = () => {
+      if (this.waitingTurns.get(sessionKey) === tail) this.waitingTurns.delete(sessionKey);
+    };
+    const tail = result.then(clear, clear);
+    this.waitingTurns.set(sessionKey, tail);
+    return result;
+  }
+
   /** A runtime-owned image claim waiting for the native completion turn. */
   registerMediaCompletion(completion: MediaCompletion): void {
     this.pruneMediaCompletions();
@@ -49,8 +85,10 @@ export class DeliveryRuns {
     if (claimant && claimant !== runId) {
       const previous = this.runs.get(claimant);
       if (previous?.prepared) return false;
+      this.captions.get(claimant)?.finish();
       if (previous?.mediaCompletion?.sourceSessionKey === sourceSessionKey) previous.mediaCompletion = undefined;
     }
+    if (run.context.channel === 'whatsapp') this.trackCaption(runId, run.context.sessionKey, completion.expiresAt);
     run.mediaCompletion = completion;
     this.mediaCompletionClaimants.set(sourceSessionKey, runId);
     return true;
@@ -59,6 +97,7 @@ export class DeliveryRuns {
   mediaCompletionFor(runId: string): MediaCompletion | undefined { return this.runs.get(runId)?.mediaCompletion; }
 
   releaseMediaCompletion(runId: string): void {
+    this.captions.get(runId)?.finish();
     const run = this.runs.get(runId);
     if (run?.mediaCompletion) {
       const sourceSessionKey = run.mediaCompletion.sourceSessionKey;
@@ -109,6 +148,7 @@ export class DeliveryRuns {
   isMediaCompletionSettled(taskId: string): boolean { return this.settledMediaCompletions.has(taskId); }
   has(runId: string): boolean { return this.runs.has(runId); }
   markAgentFailure(runId: string): void {
+    this.captions.get(runId)?.finish();
     const run = this.runs.get(runId);
     if (run) run.agentFailed = true;
   }

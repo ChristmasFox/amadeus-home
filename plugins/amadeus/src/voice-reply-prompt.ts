@@ -192,6 +192,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', run_id: prepared.runId, delivery_id: prepared.deliveryId, channel, caption_source: captionSource })}`);
           return { cancel: true, reason: 'delivery_settled' };
         } catch (error) {
+          deliveryRuns.markAgentFailure(prepared.runId);
           api.logger.warn(`amadeus envelope preparation failed closed ${JSON.stringify({ run_id: prepared.runId, reason: failureCode(error) })}`);
           return { cancel: true, reason: 'delivery_preparation_failed' };
         }
@@ -224,7 +225,11 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
         return { cancel: true, reason: 'delivery_settled' };
       }
       return { payload: typedPayload(envelope) };
-    } catch (error) { api.logger.warn(`amadeus envelope preparation failed closed ${JSON.stringify({ run_id: runId, reason: failureCode(error) })}`); return { cancel: true, reason: 'delivery_preparation_failed' }; }
+    } catch (error) {
+      if (deliveryRuns.mediaCompletionFor(runId)) deliveryRuns.markAgentFailure(runId);
+      api.logger.warn(`amadeus envelope preparation failed closed ${JSON.stringify({ run_id: runId, reason: failureCode(error) })}`);
+      return { cancel: true, reason: 'delivery_preparation_failed' };
+    }
   }, { timeoutMs: 270_000 });
   return boundary.animationNotice;
 }

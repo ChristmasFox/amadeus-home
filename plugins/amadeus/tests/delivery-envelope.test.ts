@@ -228,6 +228,33 @@ test('run preparation decodes once, waits for registration and deduplicates exac
   runs.decode(context.runId,wire([text]));const pending=runs.prepare(context.runId,'raw serialization must not be reconsidered');resolveJob([attachment('image/png','document'),attachment('image/png','document')]);const envelope=await pending;
   assert.deepEqual(envelope.parts,[text,attachment('image/png','document')]);
 });
+test('overlapping captions preserve queued voice, ordering and failure recovery', async () => {
+  const runs = new DeliveryRuns();
+  const calls: string[] = [];
+  for (const id of ['a', 'b']) {
+    const sourceSessionKey = 'image_generate:' + id;
+    runs.registerMediaCompletion({ taskId: id, sourceSessionKey, parts: Promise.resolve([]), expiresAt: Date.now() + 60_000 });
+    runs.start({ ...context, runId: id, origin: 'media_completion' }, { bindSession: false });
+    assert.ok(runs.claimMediaCompletion(id, sourceSessionKey));
+  }
+  const failed = runs.afterWhatsAppCaption(context.sessionKey, async () => {
+    calls.push('first');
+    throw new Error('transport failed');
+  });
+  const rejected = assert.rejects(failed, /transport failed/u);
+  const next = runs.afterWhatsAppCaption(context.sessionKey, async () => {
+    const { envelope } = decodeAgentReply(context, wire([voice, text]));
+    return settleDelivery(envelope, adapters(calls), createDeliverySettlementContext());
+  });
+  runs.releaseMediaCompletion('b');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, []);
+  runs.markAgentFailure('a');
+  await rejected;
+  assert.equal((await next).final_status, 'sent');
+  assert.deepEqual(calls, ['first', 'tts:結論です。', 'voice', `text:${text.text}`]);
+});
+
 test('image completion fallback reclaims unprepared assets without hijacking the session route', async () => {
   const runs = new DeliveryRuns();
   const completion = attachment('image/png', 'inline');

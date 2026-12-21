@@ -46,6 +46,33 @@ try {
   assert.ok(second.begin(route, msg('interrupted')));
   const db = new DatabaseSync(join(root, 'state', 'wa-restart.sqlite'));
   assert.equal(db.prepare('SELECT count(*) n FROM turns WHERE payload IS NOT NULL').get().n, 0);
+  // A duplicate arriving during caption generation must not own a second plan.
+  let resumeCaption;
+  const caption = new Promise(resolve => { resumeCaption = resolve; });
+  const dispatched = [];
+  const inbound = vm.runInNewContext(template + '\nprocessMessage', {
+    __amadeusTurnJournal: second,
+    __amadeusDeliveryBoundaryV2_20260930: {
+      afterWhatsAppCaption(key, dispatch) {
+        assert.equal(key, route.sessionKey);
+        return caption.then(dispatch);
+      },
+    },
+    requireWhatsAppInboundAdmission: () => ({ ingress: { admission: 'dispatch' } }),
+    processNativeWhatsAppMessage({ msg, amadeusTurn }) {
+      dispatched.push(msg.event.id);
+      amadeusTurn.sending();
+      amadeusTurn.delivered();
+      return true;
+    },
+  });
+  const pending = inbound({ route, msg: msg('overlap') });
+  assert.equal(await inbound({ route, msg: msg('overlap') }), false);
+  assert.deepEqual(dispatched, []);
+  resumeCaption();
+  assert.equal(await pending, true);
+  assert.deepEqual(dispatched, ['overlap']);
+  assert.equal(db.prepare("SELECT state FROM turns WHERE id LIKE '%overlap%'").get().state, 'sent');
   db.close();
   console.log('WHATSAPP_RESTART=passed');
 } finally { rmSync(root, { recursive: true }); }

@@ -353,7 +353,11 @@ async function processMessage(params) {
   if (!params.msg.event.id || requireWhatsAppInboundAdmission(params.msg).ingress.admission !== 'dispatch') return processNativeWhatsAppMessage(params);
   const turn = amadeusTurnJournal().begin(params.route, params.msg);
   if (!turn) return false;
-  try { return await processNativeWhatsAppMessage({ ...params, amadeusTurn: turn }); }
+  const dispatch = () => processNativeWhatsAppMessage({ ...params, amadeusTurn: turn });
+  try {
+    const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
+    return await (boundary?.afterWhatsAppCaption?.(params.route.sessionKey, dispatch) ?? dispatch());
+  }
   finally { turn.finish(); }
 }
 

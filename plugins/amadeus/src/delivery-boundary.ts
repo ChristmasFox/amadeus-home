@@ -375,6 +375,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', task_id: input.taskId, delivery_id: envelope.deliveryId, caption_source: 'none' })}`);
     },
     version: 2 as const,
+    afterWhatsAppCaption: deliveryRuns.afterWhatsAppCaption.bind(deliveryRuns),
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
       let animationRun: string | undefined;

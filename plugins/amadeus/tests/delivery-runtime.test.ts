@@ -31,7 +31,7 @@ for(const [mimeType,source] of [['image/png','upscale'],['image/jpeg','upscale']
   // OpenClaw registers the plugin once per registry; the WhatsApp plan uses the latest global boundary while completion hooks may belong to an earlier registration.
   const laterHooks=new Map<string,Array<(...args:any[])=>any>>();
   if(source==='completion-second-registry')registerVoiceReplyPrompt({...api,on(name:string,fn:(...args:any[])=>any){laterHooks.set(name,[...(laterHooks.get(name)??[]),fn]);}} as unknown as OpenClawPluginApi,{captionEnricher:async()=>({}),lifecycleMessageEnricher:async input=>{lifecycleInputs.push(input);return input.kind==='accepted'?'生成を始めたわ。':'生成に失敗したわ。';}});
-  const boundary=(globalThis as Record<string,unknown>)[DELIVERY_BOUNDARY_GLOBAL] as {acceptImageGeneration(input:any):Promise<void>;failImageGeneration(input:any):Promise<void>;completeImageGeneration(input:any):Promise<any>;finishImageGeneration(input:any):Promise<void>;createWhatsAppPlan(port:WhatsAppDeliveryPort):any};const sends:Array<{kind:string;bytes?:Buffer;text?:string;caption?:string}>=[];
+  const boundary=(globalThis as Record<string,unknown>)[DELIVERY_BOUNDARY_GLOBAL] as {afterWhatsAppCaption<T>(key:string, dispatch:()=>Promise<T>):Promise<T>;acceptImageGeneration(input:any):Promise<void>;failImageGeneration(input:any):Promise<void>;completeImageGeneration(input:any):Promise<any>;finishImageGeneration(input:any):Promise<void>;createWhatsAppPlan(port:WhatsAppDeliveryPort):any};const sends:Array<{kind:string;bytes?:Buffer;text?:string;caption?:string}>=[];
   const sessionKey=`runtime-${source}-${mimeType}`;const taskId=`00000000-0000-4000-8000-${String(taskCounter++).padStart(12,'0')}`;const runId=`run-${sessionKey}`;
   const inboundBody=source==='upscale2'?'请把刚才的图超分 2x':source==='upscale4'?'请把刚才的图超分 4x':source.startsWith('upscale')?'请把刚才的图超分':'请用中文生成一只戴宇航员头盔的橘猫。';
   const lifecycleInput={taskId,sessionKey,requesterAgentId:'main',channel:'whatsapp',accountId:'secondary',conversationId:'chat',requestContext:'a bounded original image request'};
@@ -78,6 +78,10 @@ for(const [mimeType,source] of [['image/png','upscale'],['image/jpeg','upscale']
       const completionRunId=`image_generate:${taskId}:ok:agent-loop`;
       plan.replyOptions.onAgentRunStart(completionRunId);
       for(const hook of hooks.get('before_prompt_build')??[])hook({}, {runId:completionRunId,sessionKey,channel:'whatsapp',inputProvenance:{kind:'inter_session',sourceTool:'image_generate',sourceSessionKey:`image_generate:${taskId}`}});
+      const inbound: string[] = [];
+      const waiting = boundary.afterWhatsAppCaption(sessionKey, async () => inbound.push('same'));
+      await boundary.afterWhatsAppCaption(sessionKey + '-other', async () => inbound.push('other'));
+      assert.deepEqual(inbound, ['other']);
       const completionWire=source==='caption-omitted'?JSON.stringify({version:2,silent:true,parts:[]}):source==='caption-malformed'||source==='caption-error'?'{"version":2,"parts":}':JSON.stringify({version:2,silent:false,parts:[{kind:'text',text:'Completion Agent caption。'}]});
       for(const hook of hooks.get('before_agent_finalize')??[])hook({runId:completionRunId,lastAssistantMessage:completionWire},{});
       const preparedCompletion=await plan.delivery.preparePayload({text:completionWire},{kind:'final'});
@@ -86,6 +90,8 @@ for(const [mimeType,source] of [['image/png','upscale'],['image/jpeg','upscale']
         const hookResult=await hook({runId:completionRunId,sessionKey,channel:'whatsapp',kind:'final',payload:preparedCompletion},{});
         assert.deepEqual(hookResult,{cancel:true,reason:'delivery_settled'});
       }
+      await waiting;
+      assert.deepEqual(inbound, ['other', 'same']);
       }
       await boundary.failImageGeneration(lifecycleInput);
       assert.deepEqual(imageStatuses,['🎨',source==='completion-fallback'||source==='caption-omitted'||source==='caption-malformed'||source==='caption-error'?'❌':'✅'],'the terminal reaction follows the image and its available review');
