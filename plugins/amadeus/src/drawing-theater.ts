@@ -50,7 +50,7 @@ export function drawingTheater(speaker: Artist, artist: Artist, medium: 'image' 
         : story && phase >= 4 ? story[5] : pick(book.endings);
     } else if (drawingSince === undefined) {
       clock = '排队中';
-      line = '🎟️ ' + names[artist] + '把分镜夹在了上一份委托后面';
+      line = '🎟️ ' + names[artist] + '把动图排在了上一份委托后面';
     } else {
       const next = clocks.filter(t => at - drawingSince! >= t * 1000).length - 1;
       if (next !== phase || phase === 5) {

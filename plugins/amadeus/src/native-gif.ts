@@ -6,8 +6,8 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { deliveryRuns } from './delivery-runs.js';
 import { animationReferencePaths } from './image-assets.js';
 
-type Storyboard = {
-  shots: string[];
+type Gif = {
+  prompt: string;
   useReference?: boolean;
 };
 type Turn = { session: string; runId: string; references?: readonly string[] };
@@ -40,7 +40,7 @@ async function readReference(state: string, path: string, session: string) {
   }
 }
 
-export async function generateStoryboard(api: OpenClawPluginApi, input: Storyboard, turn: Turn, signal: AbortSignal): Promise<Buffer> {
+export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn, signal: AbortSignal): Promise<Buffer> {
   const configured = api.config.agents?.defaults?.mediaModels?.image;
   const configuredLogicalModel = (typeof configured === 'string' ? configured : configured?.primary)?.trim();
   if (!configuredLogicalModel) throw Error('animation_image_model_unconfigured');
@@ -54,32 +54,29 @@ export async function generateStoryboard(api: OpenClawPluginApi, input: Storyboa
     }
   }));
   const identity = inputImages.length ? ['Preserve the identity and appearance of the supplied subjects.'] : [];
-  if (input.shots.length !== 9) throw Error('animation_pose_count');
   const prompt = [
-    'Draw a square sprite sheet, exactly 3 by 3 equal square cells. Nine consecutive frames of ONE seamless action cycle, in reading order. No text, numbers, grid lines, shadows, borders or gutters.',
-    'Locked camera. Keep the body anchor, proportions, scale, costume, palette and flat white background identical. Center the complete subject inside the middle 80% of each cell. Use clear, distinct in-between poses along a continuous arc. Frame 9 flows into frame 1.',
-    ...identity,
-    ...input.shots.map((pose, i) => `Row ${1 + Math.floor(i / 3)}, column ${1 + i % 3}: ${pose}`),
+    'Generate a seamless looping animated GIF with smooth continuous motion and consistent subjects.',
+    ...identity, input.prompt,
   ].join('\n');
   // The pinned OpenClaw transport checks the configured logical model before it selects a backend.
   const request = {
-    cfg: api.config, imageRouteContext: { configuredLogicalModel, runId: turn.runId },
-    prompt, count: 1, size: '1024x1024', quality: 'high' as const, outputFormat: 'png' as const, autoProviderFallback: false, timeoutMs: 300_000,
+    cfg: api.config, imageRouteContext: { configuredLogicalModel, runId: turn.runId, nativeGif: true },
+    prompt, count: 1, size: 'auto', autoProviderFallback: false, timeoutMs: 300_000,
     ...(inputImages.length ? { inputImages } : {}),
   };
   signal.throwIfAborted();
   if (!deliveryRuns.animationActive(turn.runId, turn.session)) throw Error('expired_turn');
   const { images } = await api.runtime.imageGeneration.generate(request);
   signal.throwIfAborted();
-  const sheet = images[0]?.buffer;
-  if (images.length !== 1 || !Buffer.isBuffer(sheet) || sheet.length > 25 * 1024 * 1024 || imageType(sheet) === 'image/webp') {
-    throw Error('animation_sheet_invalid');
+  const gif = images[0]?.buffer;
+  if (images.length !== 1 || !Buffer.isBuffer(gif) || gif.length > 25 * 1024 * 1024 || !/^GIF8[79]a$/u.test(gif.toString('latin1', 0, 6))) {
+    throw Error('animation_gif_invalid');
   }
-  return sheet;
+  return gif;
 }
 
-export async function renderStoryboard(dir: string, sheet: Buffer, seconds: number, signal: AbortSignal) {
-  await writeFile(join(dir, 'sheet.img'), sheet);
+export async function transcodeGif(dir: string, gif: Buffer, seconds: number, signal: AbortSignal) {
+  await writeFile(join(dir, 'input.gif'), gif);
   await writeFile(join(dir, 'story.json'), JSON.stringify({ seconds }));
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
@@ -100,7 +97,7 @@ export async function renderStoryboard(dir: string, sheet: Buffer, seconds: numb
       if (code === 0 && !signal.aborted) resolve();
       else {
         killGroup();
-        reject(Error('animation_loop_failed'));
+        reject(Error(code === 2 ? 'animation_gif_invalid' : 'animation_transcode_failed'));
       }
     });
   });

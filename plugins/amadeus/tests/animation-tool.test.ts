@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerImageAssets } from '../src/image-assets.js';
-import { generateStoryboard } from '../src/illustrated-animation.js';
+import { generateGif } from '../src/native-gif.js';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerAnimation } from '../src/animation.js';
@@ -40,7 +40,7 @@ function toolFor(render: () => Promise<Buffer>) {
     } };
   };
 }
-const params = { template: 'loop', shots: Array.from({ length: 9 }, (_, i) => '橘猫追鱼姿势' + i) };
+const params = { prompt: "橘猫追鱼" };
 const mp4 = Buffer.from('0000ftypisom0000');
 const run = { sessionKey: 'agent:main:whatsapp:group:demo', channel: 'whatsapp', origin: 'external_user' } as const;
 
@@ -71,7 +71,7 @@ test('one animation per WhatsApp turn including parallel and sequential retries'
 test('rejects bad inputs and internal turns before rendering', async () => {
   let count = 0;
   const tool = toolFor(async () => { count++; return mp4; })('agent:main:whatsapp:direct:fixture')!;
-  for (const bad of [{seconds:11},{seconds:1},{seconds:3.4},{template:'illustrated', shots:params.shots.slice(0,4)},{template:'chase'},{template:'exec'},{shots:params.shots.slice(1)}]) {
+  for (const bad of [{seconds:11},{seconds:1},{seconds:3.4},{template:'illustrated', shots:[]},{template:'chase'},{template:'exec'},{shots:[]}]) {
     assert.equal((await tool.execute('bad', { ...params, ...bad })).details.status, 'invalid_animation_parameters');
   }
   deliveryRuns.start({ ...run, sessionKey:'agent:main:whatsapp:direct:fixture', runId:'internal', origin:'cron' });
@@ -109,38 +109,39 @@ test('gateway awaits render and replaces the caption on failure without retrying
   assert.equal(calls, 0);
   after(event, { runId });
   const envelope = await deliveryRuns.prepare(runId, reply);
-  assert.deepEqual(envelope.parts, [{ kind: 'text', text: '动画帧合成视频时出错' }]);
+  assert.deepEqual(envelope.parts, [{ kind: 'text', text: 'GIF 转换为 WhatsApp 视频时出错' }]);
   after(event, { runId });
   assert.equal(calls, 1);
 });
 
 const longLoop = { ...params, seconds: 10 };
-const sheet = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const drawn = { images: [{ buffer: sheet }] };
+const gif = Buffer.from("GIF89a");
+const reference = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const drawn = { images: [{ buffer: gif }] };
 const event = { toolName: 'amadeus_animation', params: longLoop, result: { details: { status: 'queued' } } };
 
-test('nine-pose animation generates one configured sheet, then sends only the MP4 and caption', async () => {
+test('native GIF requests a single animation, then sends only the MP4 and caption', async () => {
   const runId = 'long-loop';
   deliveryRuns.start({ ...run, runId });
   let generated = 0;
   let rendered = 0;
   const { factory, after } = instance(async (input, _signal, image) => {
     rendered++;
-    assert.deepEqual(image, sheet);
+    assert.deepEqual(image, gif);
     assert.equal(input.seconds, 10);
     return mp4;
   }, async request => {
     generated++;
     assert.equal(request.modelOverride, undefined);
     assert.equal(request.count, 1);
-    assert.equal(request.size, '1024x1024');
+    assert.equal(request.size, 'auto');
     assert.equal(request.inputImages, undefined);
     assert.equal(request.autoProviderFallback, false);
     assert.deepEqual(request.cfg.agents?.defaults?.mediaModels?.image, { primary: 'configured/image' });
-    assert.deepEqual(request.imageRouteContext, { configuredLogicalModel: 'configured/image', runId });
-    assert.match(request.prompt, /3 by 3/u);
+    assert.deepEqual(request.imageRouteContext, { configuredLogicalModel: 'configured/image', runId, nativeGif: true });
+    assert.match(request.prompt, /animated GIF/u);
     assert.doesNotMatch(request.prompt, /original character designs|supplied subjects/iu);
-    for (const shot of longLoop.shots) assert.ok(request.prompt.includes(shot));
+    assert.ok(request.prompt.includes(longLoop.prompt));
     return drawn;
   });
   const tool = factory(run)!;
@@ -158,7 +159,7 @@ test('nine-pose animation generates one configured sheet, then sends only the MP
   assert.deepEqual(takeAnimationAsset(runId, video).bytes, mp4);
 });
 
-test('bad storyboards, missing reference and malformed image never silently become emoji or a second image request', async () => {
+test('legacy grids, missing reference and malformed image never silently become emoji or a second image request', async () => {
   let generations = 0;
   let renders = 0;
   const { factory, after } = instance(async () => { renders++; return mp4; }, async () => {
@@ -170,11 +171,11 @@ test('bad storyboards, missing reference and malformed image never silently beco
     assert.equal((await tool.execute('call', { ...longLoop, ...bad })).details.status, 'invalid_animation_parameters');
   }
   for (const useReference of [true, false]) {
-    const runId = 'invalid-sheet-' + useReference;
+    const runId = 'invalid-reference-' + useReference;
     deliveryRuns.start({ ...run, runId });
     after({ ...event, params: { ...longLoop, useReference } }, { runId });
     const envelope = await deliveryRuns.prepare(runId, reply);
-    assert.deepEqual(envelope.parts, [{ kind: 'text', text: useReference ? '没有收到可用的参考图，请重新附图' : '生成的动画帧图无法使用' }]);
+    assert.deepEqual(envelope.parts, [{ kind: 'text', text: useReference ? '没有收到可用的参考图，请重新附图' : '没有生成可用的动态 GIF' }]);
   }
   assert.equal(generations, 1);
   assert.equal(renders, 0);
@@ -224,7 +225,7 @@ for (const [agent, directory] of [
       imageGeneration: { generate: async (request: { inputImages: unknown[]; prompt: string }) => {
         calls++;
         assert.match(request.prompt, /Preserve the identity and appearance of the supplied subjects/u);
-        assert.deepEqual(request.inputImages, [{ buffer: sheet, mimeType: 'image/png' }]);
+        assert.deepEqual(request.inputImages, [{ buffer: reference, mimeType: 'image/png' }]);
         return drawn;
       } },
     },
@@ -233,11 +234,11 @@ for (const [agent, directory] of [
     registerTool() {},
   } as unknown as OpenClawPluginApi;
   const context = { sessionKey: `agent:${agent}:whatsapp:direct:reference`, messageId: 'm1', runId: 'reference-' + agent + directory };
-  const request = (runId = context.runId) => generateStoryboard(api, { ...longLoop, useReference: true },
+  const request = (runId = context.runId) => generateGif(api, { ...longLoop, useReference: true },
     { session: context.sessionKey, runId }, new AbortController().signal);
   try {
     await mkdir(join(root, directory), { recursive: true });
-    await writeFile(upload, sheet);
+    await writeFile(upload, reference);
     deliveryRuns.start({ ...run, ...context });
     registerImageAssets(api);
     await hooks.get('message_received')!({ media: [{ path: upload, contentType: 'image/png' }] }, context);
@@ -247,13 +248,13 @@ for (const [agent, directory] of [
     hooks.get('before_prompt_build')!({ prompt: '[media attached: media://inbound/subject.pngx (image/png)]' }, context);
     await assert.rejects(request(), /reference_missing/);
     hooks.get('before_prompt_build')!({ prompt: '[media attached: media://inbound/subject.png (image/png)]' }, context);
-    assert.deepEqual(await request(), sheet);
+    assert.deepEqual(await request(), gif);
     await assert.rejects(request('other'), /reference_missing/);
     if (agent !== 'main') {
       const other = agent === 'okabe' ? 'mayuri' : 'okabe';
       const foreign = join(root, 'workspace-' + other, 'media/inbound/subject.png');
       await mkdir(join(root, 'workspace-' + other, 'media/inbound'), { recursive: true });
-      await writeFile(foreign, sheet);
+      await writeFile(foreign, reference);
       const next = { ...context, messageId: 'foreign' };
       await hooks.get('message_received')!({ media: [{ path: foreign, contentType: 'image/png' }] }, next);
       hooks.get('before_dispatch')!({ content: '动画' }, next);
@@ -264,7 +265,7 @@ for (const [agent, directory] of [
       hooks.get('before_prompt_build')!({ prompt: '[media attached: ' + upload + ' (image/png)]' }, context);
     }
     await rm(upload);
-    await writeFile(join(root, 'private'), sheet);
+    await writeFile(join(root, 'private'), reference);
     await symlink(join(root, 'private'), upload);
     await assert.rejects(request(), /reference_path/);
     hooks.get('before_dispatch')!({ content: '动画' }, { ...context, messageId: 'm2' });
@@ -275,28 +276,27 @@ for (const [agent, directory] of [
   }
 });
 
-for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} account-scoped DM queues nine poses and delivers one video`, async () => {
-  const runId = 'nine-frame-' + agent;
+for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} account-scoped DM queues native GIF and delivers one video`, async () => {
+  const runId = 'gif-' + agent;
   const account = agent === 'main' ? 'secondary' : agent;
   const direct = { ...run, sessionKey: `agent:${agent}:whatsapp:${account}:direct:fixture` };
-  const shots = Array.from({ length: 9 }, (_, i) => '橘猫挥手姿势' + i);
-  const input = { template: 'loop', shots };
+  const input = { prompt: '橘猫挥手' };
   let calls = 0;
   const { factory, after } = instance(async (params, _signal, image) => {
-    assert.equal(params.template, 'loop');
-    assert.deepEqual(image, sheet);
+    assert.equal(params.prompt, input.prompt);
+    assert.deepEqual(image, gif);
     return mp4;
   }, async request => {
     calls++;
     assert.equal(request.count, 1);
-    assert.match(request.prompt, /3 by 3/);
+    assert.match(request.prompt, /animated GIF/);
     assert.doesNotMatch(request.prompt, /original character designs|supplied subjects/iu);
-    assert.ok(request.prompt.endsWith('Row 3, column 3: ' + shots[8]));
+    assert.ok(request.prompt.endsWith(input.prompt));
     return drawn;
   });
   const tool = factory(direct)!;
-  for (const bad of [shots.slice(1), [...shots, 'extra'], [...shots.slice(1), shots[1]]]) {
-    assert.equal((await tool.execute('bad', { ...input, shots: bad })).details.status, 'invalid_animation_parameters');
+  for (const bad of ['', ' ', 'x'.repeat(1601)]) {
+    assert.equal((await tool.execute('bad', { ...input, prompt: bad })).details.status, 'invalid_animation_parameters');
   }
   deliveryRuns.start({ ...direct, runId });
   const result = await tool.execute('loop', input);
@@ -368,8 +368,8 @@ test('FIFO spans independent chats, skips cancelled turns and advances after a p
   rejectFirst(Error('private upstream data'));
   const results = await Promise.all(jobs);
   assert.deepEqual(calls, ['first', 'second', 'third']);
-  assert.deepEqual(results[0]?.parts, [{ kind: 'text', text: '生成动画帧时出错，具体原因未确认' }]);
-  assert.equal(deliveryRuns.lastAnimationFailure(run.sessionKey + 'first'), '生成动画帧时出错，具体原因未确认');
+  assert.deepEqual(results[0]?.parts, [{ kind: 'text', text: '生成 GIF 时出错，具体原因未确认' }]);
+  assert.equal(deliveryRuns.lastAnimationFailure(run.sessionKey + 'first'), '生成 GIF 时出错，具体原因未确认');
   assert.equal(deliveryRuns.lastAnimationFailure(run.sessionKey + 'second'), undefined);
   assert.deepEqual(results[2]?.parts, [{ kind: 'text', text: '动画任务已取消' }]);
   for (const index of [1, 3]) {

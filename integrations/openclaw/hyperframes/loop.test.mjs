@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,29 +10,32 @@ const run = (cmd, args) => execFileSync(cmd, args, { cwd, env, stdio: 'pipe' });
 try {
   run('python3', ['-I', '-c', `
 from PIL import Image
-sheet = Image.new("RGBA", (1024, 1024))
-for i in range(9):
-    y, x = divmod(i, 3)
-    sheet.paste((24 * i,) * 3 + (0 if i == 8 else 255,), (x*341, y*341, (x+1)*341, (y+1)*341))
-sheet.save("sheet.img", "PNG")
+frames = [Image.new("RGB", (320, 240), (i, i, i)) for i in (0, 128, 255)]
+frames[0].save("input.gif", duration=200)
+frames[0].save("moving.gif", save_all=True, append_images=frames[1:], duration=[100,200,200], loop=0)
 `]);
-  writeFileSync(join(cwd, 'story.json'), JSON.stringify({ seconds: 11 }));
-  assert.throws(() => run(process.execPath, [join(import.meta.dirname, 'render.mjs'), cwd]), /invalid duration/);
   writeFileSync(join(cwd, 'story.json'), JSON.stringify({ seconds: 5 }));
-  run(process.execPath, [join(import.meta.dirname, 'render.mjs'), cwd]);
+  const render = () => run(process.execPath, [join(import.meta.dirname, 'render.mjs'), cwd]);
+  assert.throws(render, { status: 2 });
+  writeFileSync(join(cwd, 'input.gif'), readFileSync(join(cwd, 'moving.gif')));
+  render();
   const { streams } = JSON.parse(run('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', 'clip.mp4']));
   assert.equal(streams.length, 1);
   const [video] = streams;
   assert.equal(video.codec_name, 'h264');
-  assert.equal(video.width, 512);
-  assert.equal(video.height, 512);
-  assert.equal(video.avg_frame_rate, '8/1');
+  assert.equal(video.width, 320);
+  assert.equal(video.height, 240);
   assert.equal(Number(video.duration), 5);
-  const frames = run('ffmpeg', ['-v', 'error', '-i', 'clip.mp4', '-vf', 'crop=2:2,scale=1:1',
+  const frames = run('ffmpeg', ['-v', 'error', '-i', 'clip.mp4', '-vf', 'scale=1:1',
     '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']);
-  assert.equal(frames.length, 40 * 3);
-  for (let i = 0; i < 40; i++) assert.ok(Math.abs(frames[i * 3] - (i % 9 === 8 ? 255 : 24 * (i % 9))) < 5);
-  console.log('Nine-frame loop smoke passed');
+  assert.equal(frames.length, 150 * 3);
+  for (let i = 0; i < 150; i++) {
+    const t = i % 15;
+    assert.ok(Math.abs(frames[i * 3] - (t < 3 ? 0 : t < 9 ? 128 : 255)) < 5);
+  }
+  writeFileSync(join(cwd, 'story.json'), JSON.stringify({ seconds: 11 }));
+  assert.throws(render, /invalid duration/);
+  console.log('Native GIF playback smoke passed');
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

@@ -5,37 +5,32 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type, type Static } from 'typebox';
 import { animationAgent, registerAnimationAsset } from './animation-assets.js';
-import { generateStoryboard, renderStoryboard } from './illustrated-animation.js';
+import { generateGif, transcodeGif } from './native-gif.js';
 import { animationFailure, animationFailures, type AnimationStatus } from './animation-status.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { animationReferencePaths } from './image-assets.js';
 
 const name = 'amadeus_animation';
 const parameters = Type.Object({
-  template: Type.Literal('loop'),
-  shots: Type.Array(Type.String({ minLength: 1, maxLength: 300 }), {
-    description: 'Nine consecutive poses of one action returning to the first pose, with subject and style in the first.',
-    minItems: 9, maxItems: 9,
-  }),
+  prompt: Type.String({ minLength: 1, maxLength: 1600, description: 'Subject, motion and seamless loop for a native animated GIF.' }),
   useReference: Type.Optional(Type.Boolean({ description: 'Use the reference images attached to this request.' })),
   seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10, default: 5 })),
 }, { additionalProperties: false });
 type Animation = Static<typeof parameters>;
 
 function valid(input: Animation): boolean {
-  return input?.template === 'loop'
-    && Array.isArray(input.shots) && input.shots.length === 9
-    && input.shots.every(shot => typeof shot === 'string' && shot.trim() && shot.length <= 300 && !/\p{C}/u.test(shot))
-    && new Set(input.shots.map(shot => shot.trim())).size === 9
+  return typeof input?.prompt === 'string' && Boolean(input.prompt.trim()) && input.prompt.length <= 1600
+    && !/\p{C}/u.test(input.prompt)
+    && Object.keys(input).every(key => ['prompt', 'useReference', 'seconds'].includes(key))
     && (input.useReference === undefined || typeof input.useReference === 'boolean')
     && (input.seconds === undefined || (Number.isInteger(input.seconds) && input.seconds >= 3 && input.seconds <= 10));
 }
 
-async function render(input: Animation, signal: AbortSignal, sheet: Buffer): Promise<Buffer> {
+async function render(input: Animation, signal: AbortSignal, gif: Buffer): Promise<Buffer> {
   const dir = await mkdtemp(join(tmpdir(), 'amadeus-animation-'));
   const file = join(dir, 'clip.mp4');
   try {
-    await renderStoryboard(dir, sheet, input.seconds ?? 5, signal);
+    await transcodeGif(dir, gif, input.seconds ?? 5, signal);
     if ((await stat(file)).size > 8 * 1024 * 1024) throw Error('animation_size');
     return await readFile(file);
   } finally {
@@ -50,7 +45,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
     if (!animationAgent(context.sessionKey)) return null;
     return {
       name, label: '短动画', parameters, catalogMode: 'direct-only',
-      description: '后台制作无声短动画或动图，完成后自动回复原消息，期间可继续聊天。Use loop with exactly nine poses of a single continuous action in one fixed shot. No subtitles. Default 5s. On queued, write only the finished video caption. The system handles start notices. Never retry, claim delivery or include media paths.',
+      description: '后台制作无声短动画或动图，完成后自动回复原消息，期间可继续聊天。Describe the subject and motion in one prompt for a native GIF. Default 5s. On queued, write only the finished video caption. The system handles start notices. Never retry, claim delivery or include media paths.',
       async execute(_id, raw) {
         if (!valid(raw as Animation)) {
           return textResult('invalid_animation_parameters', { status: 'invalid_animation_parameters' });
@@ -76,7 +71,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
     const status = outcome?.details?.status ?? outcome?.status;
     if (status && status !== 'queued') return;
     if (!valid(input)) {
-      api.logger.warn('amadeus animation skipped: invalid storyboard');
+      api.logger.warn('amadeus animation skipped: invalid GIF request');
       return;
     }
     const session = runId && deliveryRuns.claimAnimation(runId, context.sessionKey);
@@ -84,7 +79,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       api.logger.warn('amadeus animation skipped: ' + (runId && deliveryRuns.has(runId) ? 'inactive or duplicate turn' : 'missing run'));
       return;
     }
-    const subject = input.shots[0]!;
+    const subject = input.prompt;
     const prior = tail;
     const notify = async (kind: 'accepted' | 'failed', status?: AnimationStatus) => {
       try { return await notice?.(runId, session, kind, subject, status, kind === 'accepted' ? prior : undefined); }
@@ -106,14 +101,14 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       if (prior) await prior;
       check();
       stage = 'image';
-      const sheet = await generateStoryboard(api, input, { session, runId, references }, signal);
+      const gif = await generateGif(api, input, { session, runId, references }, signal);
       check();
       stage = 'render';
-      const bytes = await renderClip(input, signal, sheet);
+      const bytes = await renderClip(input, signal, gif);
       check();
       stage = 'registration';
       const part = registerAnimationAsset(runId, bytes);
-      api.logger.info('amadeus animation ready template=' + input.template + ' seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
+      api.logger.info('amadeus animation ready format=gif seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
       return [part];
     })();
     const slot = renderJob.then(() => undefined, () => undefined);

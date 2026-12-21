@@ -141,7 +141,7 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
     && for backfill_bundle in /app/dist/session-backfill-*.mjs; do [ -f "$backfill_bundle" ] || continue; node --check "$backfill_bundle"; done \
     && rm /tmp/patch-openclaw-channel-identity.mjs /tmp/patch-openclaw-whatsapp-voice-lifecycle.mjs /tmp/patch-openclaw-group-image-policy.mjs /tmp/patch-openclaw-heartbeat-silence.mjs /tmp/patch-openclaw-direct-tools.mjs /tmp/patch-openclaw-memory-core.mjs /tmp/patch-openclaw-memory-provenance.mjs /tmp/patch-openclaw-memory-corpus.mjs /tmp/patch-openclaw-session-history-projection.mjs /tmp/patch-openclaw-whatsapp-account-session.mjs /tmp/openclaw-voice-*.mjs
 
-# Decode the nine-frame sheet offline using stock Debian libraries.
+# Validate and transcode native GIFs offline using stock Debian libraries.
 RUN set -eu; \
     apt-get -o Acquire::Retries=3 update; \
     for attempt in 1 2 3; do \
@@ -154,7 +154,7 @@ COPY --from=openclaw-base /usr/local/bin/node /opt/amadeus/hyperframes/bin/node
 RUN cd /opt/amadeus/hyperframes \
     && ln -s /usr/libexec/amadeus/ffmpeg.real bin/ffmpeg \
     && ln -s /usr/libexec/amadeus/ffprobe.real bin/ffprobe
-COPY integrations/openclaw/hyperframes/render.mjs integrations/openclaw/hyperframes/panels.py integrations/openclaw/hyperframes/loop.test.mjs /opt/amadeus/hyperframes/
+COPY integrations/openclaw/hyperframes/render.mjs integrations/openclaw/hyperframes/validate-gif.py integrations/openclaw/hyperframes/loop.test.mjs /opt/amadeus/hyperframes/
 USER node
 RUN --network=none /opt/amadeus/hyperframes/bin/node /opt/amadeus/hyperframes/loop.test.mjs
 USER root

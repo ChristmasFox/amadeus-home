@@ -21,7 +21,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animati
  const context = prompt.appendSystemContext;
  assert.match(context, /amadeus_animation/u);
  assert.doesNotMatch(context, /illustrated|四格分镜/u);
- assert.match(context, /只用 loop.*九个不同连续姿势/u);
+ assert.match(context, /原生 GIF.*循环方式/u);
  assert.match(context, /参考图并要求使用时设 useReference=true/u);
  assert.match(context, /。公众人物必须有用户提供的相应素材/u);
  assert.doesNotMatch(context, /受版权保护的角色|特定影视场面/u);
@@ -165,9 +165,9 @@ test('animation follow-ups get only the verified reason for the current chat, fo
   assert.equal(deliveryRuns.claimAnimation('first-request', sessionKey), sessionKey);
   deliveryRuns.failAnimation('first-request', 'untrusted generated explanation', 'render');
   const followup = prompt('same-chat');
-  assert.match(followup, /动画帧合成视频时出错/u);
+  assert.match(followup, /GIF 转换为 WhatsApp 视频时出错/u);
   assert.doesNotMatch(followup, /untrusted generated explanation/u);
-  assert.doesNotMatch(prompt('different-chat', sessionKey + '-other'), /动画帧合成视频时出错/u);
+  assert.doesNotMatch(prompt('different-chat', sessionKey + '-other'), /GIF 转换为 WhatsApp 视频时出错/u);
   t.mock.timers.tick(15 * 60_000);
-  assert.doesNotMatch(prompt('later'), /动画帧合成视频时出错/u);
+  assert.doesNotMatch(prompt('later'), /GIF 转换为 WhatsApp 视频时出错/u);
 });

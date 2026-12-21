@@ -351,7 +351,7 @@ function amadeusQwenFallbackEnabled() {
 function amadeusQwenFallbackRouteAllowed(req) {
 	const route = req.imageRouteContext;
 	const referenceCount = (req.inputImages ?? []).length;
-	return route?.configuredLogicalModel === "openai/amadeus-image" && req.provider === "openai" && req.model === "amadeus-image" && referenceCount <= 1 && resolveOpenAIImageCount(req.count) === 1;
+	return !route?.nativeGif && route?.configuredLogicalModel === "openai/amadeus-image" && req.provider === "openai" && req.model === "amadeus-image" && referenceCount <= 1 && resolveOpenAIImageCount(req.count) === 1;
 }
 function amadeusQwenLocalOnly(req) {
 	if (process.env.AMADEUS_QWEN_IMAGE_LOCAL_ONLY !== "1" || req.imageRouteContext?.configuredLogicalModel !== "openai/amadeus-image") return false;
@@ -521,6 +521,14 @@ async function logAmadeusImageTransportFailure(req, model, status) {
 \t\t\t\t\t...amadeusReferencePayload
 \t\t\t\t};`,
     'preserved inline reference and inline b64_json response in JSON body');
+  // The pinned SDK strips GIF from public tool options. Only the internal
+  // animation route opts in after the logical model check.
+  output = replaceOnce(output, 'appendOpenAIImageOptions(body, req);',
+    'appendOpenAIImageOptions(body, req);\n\t\t\t\tif (req.imageRouteContext?.nativeGif) { body.output_format = "gif"; body.size = "auto"; delete body.output_compression; }',
+    'native GIF request');
+  output = replaceOnce(output, 'const output = resolveOutputMime(req.outputFormat);\n\t\t\t\tconst images = parseOpenAiCompatibleImageResponse',
+    'const output = req.imageRouteContext?.nativeGif ? { mimeType: "image/gif", extension: "gif" } : resolveOutputMime(req.outputFormat);\n\t\t\t\tconst images = parseOpenAiCompatibleImageResponse',
+    'native GIF metadata');
   output = replaceOnce(output,
 `\t\t\t\treturn {\n\t\t\t\t\timages,\n\t\t\t\t\tmodel,`,
 `\t\t\t\treturn {\n\t\t\t\t\timages,\n\t\t\t\t\tmodel: requestModel,`,

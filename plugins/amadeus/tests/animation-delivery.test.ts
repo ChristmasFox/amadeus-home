@@ -105,7 +105,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   const hooks = new Map<string, (...args: any[]) => any>();
   const api = {
     config: { agents: { defaults: { mediaModels: { image: 'fixture/image' } } } },
-    runtime: { imageGeneration: { generate: async () => ({ images: [{buffer: Buffer.from('89504e470d0a1a0a', 'hex')}] }) } },
+    runtime: { imageGeneration: { generate: async () => ({ images: [{buffer: Buffer.from('GIF89a')}] }) } },
     pluginConfig: {}, logger: { info() {}, warn() {} }, registerTool() {},
     on(name: string, fn: (...args: any[]) => any) { hooks.set(name, fn); },
   } as unknown as OpenClawPluginApi;
@@ -151,7 +151,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   let finish!: (value: Buffer) => void;
   const render = new Promise<Buffer>(resolve => { finish = resolve; });
   registerAnimation(api, async () => render, boundary.animationNotice);
-  const event = { runId, toolName: 'amadeus_animation', params: { template: 'loop', shots: Array.from({ length: 9 }, (_, i) => '橘猫追鱼姿势' + i) } };
+  const event = { runId, toolName: 'amadeus_animation', params: { prompt: '橘猫追鱼' } };
   const after = hooks.get('after_tool_call')!;
   const job = after(event, { runId, sessionKey });
   after(event, { runId, sessionKey });

@@ -554,6 +554,14 @@ ${snippet}`);
       amadeusQwenLocalOnly:()=>localOnly,requestAmadeusQwenFallback:async()=>{ call={kind:'local'}; return {response:new Response('{}'),release:async()=>{},model:'local/qwen-image-2.1-uncensored'}; } });
     return call;
   }
+  for (const inputImages of [[], referenceReq().inputImages]) {
+    const req = referenceReq();
+    const gif = await capture({ ...req, inputImages, imageRouteContext: { ...req.imageRouteContext, nativeGif: true } });
+    assert.equal(gif.body.output_format, 'gif');
+    assert.equal(gif.body.size, 'auto');
+    assert.equal(gif.body.output_compression, undefined);
+    assert.equal(gif.kind, 'json');
+  }
   const ref = await capture(referenceReq());
   assert.equal(ref.url, 'http://router.invalid/v1/images/generations');
   assert.equal(ref.kind, 'json');

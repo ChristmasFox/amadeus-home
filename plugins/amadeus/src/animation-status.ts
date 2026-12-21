@@ -9,9 +9,9 @@ export const animationFailures = {
   unavailable: '画图服务暂时不可用',
   rate: '画图服务请求过于频繁，暂时被限流',
   rejected: '画图服务明确拒绝了这次内容请求',
-  image: '生成动画帧时出错，具体原因未确认',
-  sheet: '生成的动画帧图无法使用',
-  render: '动画帧合成视频时出错',
+  image: '生成 GIF 时出错，具体原因未确认',
+  gif: '没有生成可用的动态 GIF',
+  render: 'GIF 转换为 WhatsApp 视频时出错',
   size: '动画视频超过了发送大小限制',
   registration: '动画视频准备发送时出错',
 } as const;
@@ -33,7 +33,7 @@ export function animationFailure(stage: 'waiting' | 'image' | 'render' | 'regist
   if (error.message === 'animation_reference_missing') return 'missing';
   if (error.message.startsWith('animation_reference_')) return 'reference';
   if (error.message === 'animation_image_model_unconfigured') return 'config';
-  if (error.message === 'animation_sheet_invalid' || error.message === 'animation_image_format') return 'sheet';
+  if (error.message === 'animation_gif_invalid' || error.message === 'animation_image_format') return 'gif';
   if (error.message === 'animation_size') return 'size';
   return stage;
 }

@@ -26,8 +26,11 @@ For GPT Image 2.6 Sunburst and Flare, OpenAI and Codex requests use
 client values before transport selection. Paid smoke tests also use max quality.
 For OpenAI API generation the router forwards `prompt`, `n`, `size`,
 `complexity`, `background`, `output_format`, and `output_compression`. GPT Image returns base64 by default,
-so the API adapter drops legacy `response_format` and `style`. Codex fallback
-may support fewer options. Check `x-amadeus-image-model` on the response
+so the API adapter drops legacy `response_format` and `style`. For GPT Image 2.6, GIF requests use the native Images generation or edit
+endpoint on both OpenAI and Codex. Use `output_format: "gif"` and `size: "auto"`.
+The adapters also forward optional `frame_count` and `frame_duration_ms`.
+Lab validates the animated GIF and converts it to a looping WhatsApp video
+without splitting or cropping the frames. Check `x-amadeus-image-model` on the response
 for the actual backend. Deploy the reference-aware router before activating
 the four-entry Combo. Restore the two-entry Combo before reverting that image.
 
