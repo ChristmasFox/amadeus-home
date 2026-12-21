@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+  mayuri|kurisu|okabe) ;;
+  *) echo '用法：scripts/lab-whatsapp-pair mayuri|kurisu|okabe [--check]' >&2; exit 2 ;;
+esac
+if [ "$#" = 1 ]; then
+  if ! [ -t 0 ] || ! [ -t 1 ]; then
+    echo '请在交互终端运行，禁止重定向配对码。' >&2
+    exit 2
+  fi
+elif [ "$#" != 2 ] || [ "$2" != --check ]; then
+  echo '只支持 --check，号码由本机已有账号确定。' >&2
+  exit 2
+fi
+exec orb -m nyannyan -u root docker exec -i --user node openclaw node --input-type=module - "$@" < "$(dirname "$0")/lab-whatsapp-pair.mjs"
