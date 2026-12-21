@@ -243,3 +243,19 @@ test('animation queue and failure prompts use real task state and reject specula
     assert.match(f.calls.at(-1)!.message, /动画帧合成视频时出错/);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
+
+test('each actor writes a different vignette prompt with the receipt in one call', async () => {
+  const scenes = ['猫把头伸进了头盔。', '耳朵卡住了。', '它瞪了我一眼。'];
+  const f = await fixture(async () => ({ text: ['真由理来画。[react:😏]', ...scenes].join('\n') }));
+  try {
+    const enrich = createImageGenerationMessageEnricher(f.api);
+    for (const [agentId, marker] of [['main', 'Kurisu notices'], ['mayuri', 'Mayuri finds'], ['okabe', 'Okabe turns']] as const) {
+      let actual: string[] = [];
+      const ack = await enrich({ ...input, agentId, onScenes: lines => { actual = lines; } });
+      assert.equal(ack, '真由理来画。[react:😏]');
+      assert.deepEqual(actual, scenes);
+      assert.ok(f.calls.at(-1).message.includes(marker));
+    }
+    assert.equal(f.calls.length, 3);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});

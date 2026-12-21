@@ -1,3 +1,4 @@
+import { parseTheater, theaterPrompt } from './drawing-theater.js';
 import { animationFailures, type AnimationStatus } from './animation-status.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { normalizeImageCaption, resolveKurisuPersona } from './image-caption.js';
@@ -9,6 +10,7 @@ export type ImageLifecycleMessageInput = Readonly<{
   kind: ImageGenerationMessageKind;
   medium?: 'animation';
   delegated?: boolean;
+  onScenes?: (scenes: string[]) => void;
   animationStatus?: AnimationStatus;
   taskId: string;
   agentId: string;
@@ -146,7 +148,7 @@ export function createImageGenerationMessageEnricher(
           const providerTimeoutMs = remainingModelBudget(startedAt, now, overallTimeoutMs, modelTimeoutMs);
           if (providerTimeoutMs <= 0) throw Object.assign(new Error('lifecycle_message_timeout'), { code: 'timeout' });
           attemptCount++;
-          const lengthGuidance = input.kind === 'accepted'
+          const lengthGuidance = input.onScenes ? theaterPrompt(input.agentId) : input.kind === 'accepted'
             ? 'Write naturally in the current requesting agent’s established voice, not a canned or mechanical phrase. Do not add a separate trailing wait/time-estimate sentence (never say "give me a few minutes", "稍微给我几分钟", "running in the background", or "please wait patiently"); express starting in one cohesive, casual reaction. Keep it concise (1-2 natural sentences) and return only the user-visible reply.'
             : 'Write naturally in the current requesting agent’s established voice, not a canned or error-notice phrase. Do not add a separate robotic "please try again later" tail; fuse the reaction and next step into one cohesive, casual reply (1-2 natural sentences) and return only the user-visible reply.';
           const generated = await api.runtime.subagent.complete({
@@ -156,15 +158,20 @@ export function createImageGenerationMessageEnricher(
             timeoutMs: providerTimeoutMs,
             signal: controller.signal,
           });
-          const message = normalizeLifecycleMessage(generated?.text);
+          const story = input.onScenes && typeof generated?.text === 'string' ? parseTheater(generated.text) : undefined;
+          const message = normalizeLifecycleMessage(story ? story.ack : generated?.text);
           if (!message) return { languageMismatch: false };
           if (fact && (!message.includes(fact) || /版权|防护|安全限制|审核|权限|政策|copyright|policy/iu.test(message))) return { languageMismatch: false };
-          if (imageResponseMatchesRequestLanguage(requestContext, message, input.requestLanguage)) return { message, languageMismatch: false };
+          if (imageResponseMatchesRequestLanguage(requestContext, message, input.requestLanguage)) {
+            const scenes = story?.scenes.filter(line => imageResponseMatchesRequestLanguage(requestContext, line, input.requestLanguage));
+            return { message, scenes: scenes?.length === story?.scenes.length ? scenes : undefined, languageMismatch: false };
+          }
           languageMismatch = true;
         }
         return { languageMismatch };
       })(), overallTimeoutMs);
       if (semanticResult.message) {
+        if (semanticResult.scenes?.length) input.onScenes?.(semanticResult.scenes);
         semanticStatus = 'generated';
         return semanticResult.message;
       }

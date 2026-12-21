@@ -118,13 +118,18 @@ function createWhatsAppReplyPlan(params) {
       ? await boundary.groupAis(peers, params.route.accountId, params.transport.chatJid) : peers;
     return resolveCompanionMentions(text, members);
   };
-  const sendText = async (text, progress = false) => {
+  const sendText = async (text, progress = false, theater) => {
     const transport = progress ? progressTransport : params.transport;
     if (controlToken.test(text)) throw new Error('whatsapp_protocol_text_rejected');
     text = await prepareMentions(text);
     const chunks = markdownToWhatsAppChunks(text, params.maxMediaTextChunkLimit ?? resolveTextChunkLimit(params.cfg, 'whatsapp'), resolveMarkdownTableMode$1({ cfg: params.cfg, channel: 'whatsapp', accountId: params.route.accountId }), resolveChunkMode(params.cfg, 'whatsapp', params.route.accountId));
     let sent;
-    for (const chunk of chunks) sent = receipt(await transport.reply(chunk, quote()));
+    if (progress && theater && chunks.length === 1 && !text.includes('@')) {
+      const render = line => chunks[0] + '\n\n_' + line + '_';
+      sent = receipt(await transport.reply(render(theater.first), quote(), edit => {
+        void theater.play(line => edit(render(line)));
+      }));
+    } else for (const chunk of chunks) sent = receipt(await transport.reply(chunk, quote()));
     if (!sent) throw new Error('whatsapp_text_not_sent');
     return sent;
   };

@@ -837,6 +837,34 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   assert.equal(calls[1][4].accountId, 'mayuri');
   assert.deepEqual({ ...calls[1][4].quotedMessageKey }, { id: 'm', remoteJid: group, fromMe: false, participant, messageText: '' });
 }
+{
+  const transport = functionNode('amadeusReplyTransport', transformed);
+  const makeTransport = vm.runInNewContext(transformed.slice(transport.start, transport.end) + '\namadeusReplyTransport', {
+    addWhatsAppOutboundMentionsToContent: content => content,
+    normalizeWhatsAppSendResult: result => ({ providerAccepted: true, keys: [result.key], messageId: result.key.id }),
+  });
+  const messages = [];
+  const { reply } = makeTransport('chat', { resolveOutboundMentions: async (_, text) => ({ text }) },
+    async (jid, content, quote) => {
+      messages.push({ jid, content, quote });
+      return { key: { id: 'receipt-' + messages.length, remoteJid: jid, fromMe: true } };
+    });
+  scope.globalThis.createPlan({ ...params, transport: { ...params.transport, reply } });
+  let playback;
+  const sent = await port.sendText('我来画。', true, {
+    first: '铅笔呢？',
+    play(edit) { playback = edit('找到了。').then(() => edit('它躲在猫爪下面。')); },
+  });
+  await playback;
+  assert.equal(sent.messageId, 'receipt-1');
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0].content.text, '我来画。\n\n_铅笔呢？_');
+  assert.equal(messages[2].content.text, '我来画。\n\n_它躲在猫爪下面。_');
+  for (const row of messages.slice(1)) {
+    assert.deepEqual({ ...row.content.edit }, { remoteJid: 'chat', fromMe: true, id: 'receipt-1' });
+    assert.equal(row.quote.messageId, 'm');
+  }
+}
 const plan=scope.globalThis.createPlan(params);
 // Without a status-reaction controller the text turn keeps the native composing dots.
 assert.equal(plan.replyOptions.suppressTyping,false);port.start();assert.equal(counts.typing,1);assert.equal(counts.lease,0);
