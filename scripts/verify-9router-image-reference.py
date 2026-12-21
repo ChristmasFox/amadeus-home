@@ -27,7 +27,7 @@ FIXTURE = r'''
  // Verify the final wire body including the Codex Responses tool path.
  const dispatch=(await w(72301)).l;
  for(const model of models){
-  for(const extra of [{},{image:paths[0],quality:'low',moderation:'auto'},{images:paths.slice(0,2)}]){
+  for(const extra of [{},{amadeusPurpose:'sticker'},{amadeusPurpose:'sticker',images:[paths[0]]},{image:paths[0],quality:'low',moderation:'auto'},{images:paths.slice(0,2)}]){
    let captured;
    global.fetch=async(_url,init)=>{
     captured=JSON.parse(init.body);
@@ -36,7 +36,8 @@ FIXTURE = r'''
    const [prefix,id]=model.split('/');
    await dispatch({body:{prompt:'fixture',...extra},modelInfo:{provider:prefix==='cx'?'codex':'openai',model:id},credentials:{}});
    const options=captured.tools?.[0]??captured;
-   assert.equal(options.quality,'max');
+   assert.equal(options.quality,extra.amadeusPurpose && id.endsWith('-flare')?'auto':'max');
+   assert.ok(!JSON.stringify(captured).includes('amadeusPurpose'));
    assert.equal(options.moderation,'low');
    if(prefix==='openai')assert.equal(captured.images?.length??0,extra.images?.length??(extra.image?1:0));
   }

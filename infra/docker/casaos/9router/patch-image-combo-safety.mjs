@@ -87,6 +87,7 @@ export function patchImageComboSource(source) {
   const safetyGuard = `/* ${MARKER} */const amadeusSafetyRefusal=amadeusImageCombo&&${safetyRegex}.test(l+" "+amadeusSafetyCode+" "+(g.statusText||""));if(amadeusSafetyRefusal){amadeusImageAttemptLog(f,amadeusAttempts.length+1,g.status,l,"safety_refusal","none",amadeusImageDiagnostic);i.warn("COMBO",\`Model \${f} failed (safety refusal; no fallback)\`,{status:g.status,category:"safety_refusal",cooldownDecision:"none"});return g;}if(amadeusImageCombo)l=amadeusImageSafeFailure(g.status,l);const amadeusCategory=amadeusImageCategory(g.status,l);`;
   let output = source;
   output = replaceOne(output, shape.comboStart, shape.comboStart + diagnostics +
+    'if(amadeusImageCombo&&a?.amadeusPurpose==="sticker")b=b.filter(model=>model==="openai/gpt-image-2.6-flare"||model==="cx/gpt-image-2.6-flare");' +
     // Only the packaged CLI has the Images API edit adapter.
     (shape.name === 'app' ?
     'if(amadeusImageCombo&&amadeusImageOperation==="edit")b=b.filter(model=>!model.startsWith("openai/"));' : ''), 'image_combo_diagnostics_start');

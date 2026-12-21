@@ -148,6 +148,9 @@ const genericSource = patched.slice(genericStart, patched.indexOf('let codexAdap
 const factory = new Function('d', `${genericSource};return f;`)({ B$: { openai: { imageConfig: {} }, xai: { imageConfig: {} }, minimax: { imageConfig: { bodyFields: ['model', 'prompt', 'n', 'size', 'moderation'] } } } });
 for (const provider of ['openai', 'codex']) {
   for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare']) {
+    const sticker = { amadeusPurpose: 'sticker', quality: 'max' };
+    applyImagePolicy(provider, model, sticker);
+    assert.equal(sticker.quality, model.endsWith('-flare') ? 'auto' : 'max');
     for (const options of [{}, { quality: 'low', moderation: 'auto' }]) {
       const body = { ...options, complexity: 'medium' };
       applyImagePolicy(provider, model, body);

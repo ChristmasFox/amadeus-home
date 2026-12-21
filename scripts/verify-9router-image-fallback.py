@@ -32,13 +32,13 @@ FIXTURE = r'''
   const webpack = require(runtimeRoot + '/webpack-runtime.js');
   const runCombo = webpack(25308).Pr;
   assert.equal(typeof runCombo, 'function');
-  const logicalRequest = { model: 'amadeus-image', prompt: 'synthetic fixture only' };
+  const defaultRequest = { model: 'amadeus-image', prompt: 'synthetic fixture only' };
   const log = { info() {}, warn() {} };
   const image = new Response(JSON.stringify({ created: 1, data: [{ url: 'https://example.invalid/synthetic.png' }] }),
     { status: 200, headers: { 'Content-Type': 'application/json' } });
   const failure = (status, message) => new Response(JSON.stringify({ error: { message } }),
     { status, headers: { 'Content-Type': 'application/json' } });
-  async function runCase(handler) {
+  async function runCase(handler, logicalRequest = defaultRequest) {
     const calls = [];
     const result = await runCombo({
       body: logicalRequest, models, comboName: 'amadeus-image', comboStrategy: 'fallback', log,
@@ -50,6 +50,10 @@ FIXTURE = r'''
     });
     return { calls, result };
   }
+  const sticker = await runCase(model => model === models[1] ? failure(503, 'unavailable') : image.clone(),
+    { ...defaultRequest, amadeusPurpose: 'sticker' });
+  assert.deepEqual(sticker.calls, [models[1], models[3]]);
+  assert.equal(sticker.result.status, 200);
   const first = await runCase(() => image.clone());
   assert.equal(first.result.status, 200);
   assert.deepEqual(first.calls, [models[0]], 'healthy first model must not round-robin');
