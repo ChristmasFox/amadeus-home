@@ -5,6 +5,12 @@ import { deliveryRuns } from '../src/delivery-runs.js';
 import { createAttachmentPart, envelopePlainText } from '../src/delivery-envelope.js';
 const wire=JSON.stringify({version:2,silent:false,parts:[{kind:'text',text:'normal text'}]});
 function setup(warnings:string[]=[]){const hooks=new Map<string,(...args:any[])=>any>();const api={rootDir:new URL('../',import.meta.url).pathname,config:{},logger:{info(){},warn(message:string){warnings.push(message)}},on(name:string,handler:(...args:any[])=>any){hooks.set(name,handler);}} as never;registerVoiceReplyPrompt(api);return hooks;}
+test('WhatsApp leaves reaction choice open without example emoji', () => {
+ const prompt = setup().get('before_prompt_build')?.({}, {runId:'reaction',sessionKey:'agent:main:whatsapp:group:reaction',channel:'whatsapp'});
+ const context = prompt.appendSystemContext;
+ assert.deepEqual(context.match(/\[react:[^\]]+\]/gu), ['[react:<emoji>]']);
+ assert.match(context, /Avoid repeating recent choices/u);
+});
 test('voice lease stays lifecycle-only and typed prompts request v2',()=>{
  const hooks=setup();(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL]=new Map([['voice-s',{closed:false,messageId:'m',sessionKey:'voice-s'}]]);
  assert.equal(hasActiveWhatsAppVoiceLease('whatsapp','voice-s'),true);assert.equal(hasActiveWhatsAppVoiceLease('telegram','voice-s'),false);

@@ -49,7 +49,7 @@ export function originFor(context: { trigger?: string; inputProvenance?: { kind?
 }
 // Channel-scoped (not persona): the delivery boundary strips the tag and
 // reacts on the inbound message, replacing the ack emoji without a tool call.
-export const WHATSAPP_REACT_INSTRUCTION = 'End the last text part with exactly one contextual reaction tag such as [react:😂], [react:🙄], [react:👍], [react:👎], [react:💩], [react:😮], [react:❤️] or [react:🤦‍♀️]. Exactly one emoji, no explanation; the runtime removes the tag from the visible text and reacts on the user message. Never call a tool to react.';
+export const WHATSAPP_REACT_INSTRUCTION = 'End the last text part with exactly one [react:<emoji>] tag. Replace <emoji> with a single emoji of your choice. React in character to a specific detail or feeling in the incoming message. Let the reaction convey what you leave unsaid. Avoid repeating recent choices out of habit, but repeat when it genuinely fits. No explanation. The runtime removes the tag from the visible text and reacts on the user message. Never call a tool to react.';
 export const WHATSAPP_GROUP_MEMBER_MENTION_HINT = '群聊里想点名呼唤或吐槽某位群友时，可以直接写 @加上本群名册里的称呼（如 @Arthur），运行时会自动转成原生 WhatsApp @ 提醒；别每句话都 @，只在真的想拉对方出来聊时用。';
 
 export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions: DeliveryBoundaryOptions = {}) {
