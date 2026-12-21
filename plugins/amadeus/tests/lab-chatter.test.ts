@@ -333,3 +333,76 @@ test('near-duplicate drafts get only one rewrite before rendering', async () => 
   assert.equal(calls, 2);
   assert.equal(await draftPhotoPost('prompt', recent, async () => JSON.stringify({ caption: '没有图片' }), parse), undefined);
 });
+
+test('only Mayuri trades an eligible photo slot for one silent, group-local sticker attempt', async () => {
+  for (const scenario of ['save', 'decline', 'private', 'failure', 'unavailable', 'cooldown', 'ordinary', 'other', 'no_event']) {
+    let now = Date.parse('2026-12-07T04:00:00Z');
+    const calls: string[] = [];
+    const ordinary = ['cooldown', 'ordinary', 'other', 'no_event'].includes(scenario);
+    const group = 'lab@g.us';
+    const subject = '害羞的小茶壶冒出一朵云';
+    const controller = new LabChatterController({
+      policy: { minGapMs: 1000, maxGapMs: 1000, maxPerDay: 1 },
+      now: () => now,
+      random: () => scenario === 'ordinary' ? 0.2 : 0.19,
+      readMainGroupId: async () => group,
+      enabledSpeakers: () => LAB_SPEAKERS.filter(s => s.id === (scenario === 'other' ? 'okabe' : 'mayuri')),
+      companionE164s: async () => ({}),
+      groupMembers: () => [],
+      groupMemberNames: () => ['privateName'],
+      events: () => ({ render: () => scenario === 'no_event' ? '' : '茶壶实验', apply: () => false }),
+      ...photos(() => calls.push('send')),
+      stickerAlbum: id => ({
+        claimCreation: at => {
+          assert.equal(id, group);
+          assert.equal(at, now);
+          calls.push('claim');
+          if (scenario === 'unavailable') throw Error('busy');
+          return scenario !== 'cooldown';
+        },
+        save: (bytes, info) => {
+          assert.equal(bytes.toString(), 'webp');
+          assert.deepEqual(info, { description: subject, source: 'spontaneous' });
+          calls.push('save');
+          return 'id';
+        },
+      }),
+      complete: async prompt => {
+        calls.push('draft');
+        if (ordinary) return photo('今天天气真好！');
+        assert.match(prompt, /茶壶实验/);
+        assert.doesNotMatch(prompt, /privateName/);
+        if (scenario === 'decline') return '{}';
+        return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject });
+      },
+      generateImage: async prompt => {
+        if (!ordinary) assert.ok(prompt.includes(subject) && prompt.includes('纯白'));
+        calls.push('image');
+        return Buffer.from('image');
+      },
+      renderSticker: async image => {
+        assert.equal(image.toString(), 'image');
+        calls.push('render');
+        if (scenario === 'failure') throw Error('render');
+        return Buffer.from('webp');
+      },
+    });
+    await controller.tick();
+    now += 1000;
+    const result = await controller.tick();
+    if (ordinary) {
+      assert.equal(result.action, 'sent', scenario);
+      assert.deepEqual(calls, [...(scenario === 'cooldown' ? ['claim'] : []), 'draft', 'image', 'send']);
+    } else if (scenario === 'unavailable') {
+      assert.equal(result.reason, 'sticker_failed');
+      assert.deepEqual(calls, ['claim']);
+    } else {
+      assert.equal(result.action, 'skipped');
+      const declined = scenario === 'decline' || scenario === 'private';
+      assert.equal(result.reason, declined ? 'sticker_declined' : scenario === 'save' ? 'sticker_saved' : 'sticker_failed');
+      assert.deepEqual(calls, ['claim', 'draft', ...(declined ? [] : ['image', 'render']), ...(scenario === 'save' ? ['save'] : [])]);
+    }
+    now += 1000;
+    assert.equal((await controller.tick()).reason, 'daily_cap_reached');
+  }
+});
