@@ -1,3 +1,4 @@
+import { registerStatusPhoto } from './status-photo-tool.js';
 import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
 import { prunePhotos } from './status-photo.js';
 import { readFile } from 'node:fs/promises';
@@ -262,6 +263,7 @@ async function readTrimmedFile(path: string): Promise<string | undefined> {
 }
 
 export function registerLabStatusService(api: OpenClawPluginApi, config: AmadeusConfig = configFor(api)): void {
+  registerStatusPhoto(api, config);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cleanup: NodeJS.Timeout | undefined;
   let stopped = true;
