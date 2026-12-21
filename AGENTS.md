@@ -6,7 +6,7 @@
 
 1. [工作树选择](docs/LAB_CICD.md#工作树选择)：只读不建树，同功能复用，低风险小改可持锁改 main，并发或高风险用独立 Orca 树。
 2. Lab 运行时先跑 `python3 scripts/lab-auto-release.py preflight`。审差异、过测试，仅提交本任务。串行同步、合并、推送并核实 origin/main。被抢先则同步复测，禁强推、夹带。
-3. OpenClaw 仅由 `scripts/lab-auto-release.py` 从 origin/main 构建部署 `local/openclaw-amadeus:git-<sha>-<stamp>`，禁止手工构建、打标签或执行 `scripts/deploy-openclaw.sh --apply`。
+3. 用户已长期授权 Lab 候选版在审查和测试通过后按本流程自动部署，无需再次确认，即使使用 pstack:poteto-mode 也一样。正式发版和晋级仍须单独授权。OpenClaw 仅由 `scripts/lab-auto-release.py` 从 origin/main 构建部署 `local/openclaw-amadeus:git-<sha>-<stamp>`，禁止手工构建、打标签或执行 `scripts/deploy-openclaw.sh --apply`。
 4. 均按[并发与验收](docs/LAB_CICD.md#上线核验)跟踪 CI、调度、CD 及含本次改动的替代版本，核实上线或无需部署，各自验收。
 5. 引入者修复，公共或归属不明由该次推送者牵头。单人处理，其他 AI 监控，禁重复修复、重跑或转交 Guardian。遇阻报告原因、线上状态和未验项。
 6. WhatsApp 实测串行，仅限【测试群】或主 Kurisu 与主人私聊。核准会话、账号及目标，存疑不发。少发、脱敏、去重，核实投递和效果。
