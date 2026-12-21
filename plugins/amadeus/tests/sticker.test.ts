@@ -64,7 +64,7 @@ test('sticker command accepts only scoped inputs, never paths or targets', async
     submit({action:'convert'},bad);
   }
   const tool = factory({sessionKey})!;
-  for (const params of [{action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
+  for (const params of [{action:'convert',prompt:'x'.repeat(1601)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
     assert.equal((await tool.execute('call',params)).details.status,'invalid');
     submit(params);
   }
@@ -96,10 +96,13 @@ test('local conversion is silent and AI edits only use the current trusted image
   const path = join(state,'media/inbound/input.png');
   await writeFile(path,png);
   const local = turn('mayuri',[path],state);
-  local.submit({action:'convert'});
+  const params = {action:'convert',prompt:'Use this smiley',text:'今晚不打了',keepBackground:false};
+  const tool = local.factory({sessionKey:local.sessionKey})!;
+  assert.equal((await tool.execute('call',params)).details.status,'queued');
+  local.submit(params);
   local.plan.finalize({});
   await Promise.all(local.jobs);
-  assert.deepEqual(local.messages,['mayuri:sticker']);
+  assert.deepEqual(local.messages,['mayuri:今晚不打了']);
   assert.equal(local.requests.length,0);
   const edit = turn('okabe',[path],state);
   edit.submit({action:'edit',prompt:'isolate the cat'});
