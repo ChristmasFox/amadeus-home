@@ -852,14 +852,14 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   scope.globalThis.createPlan({ ...params, transport: { ...params.transport, reply } });
   let playback;
   const sent = await port.sendText('我来画。', true, {
-    first: '✏️ _铅笔呢_......\n└ 实验进行中\u00a000:00',
-    play(edit) { playback = edit('找到了。').then(() => edit('🐈 _它躲在猫爪下面_......\n└ 实验进行中\u00a000:40')); },
+    first: '`🎨 铅笔呢……「实验进行中 00:00」`',
+    play(edit) { playback = edit('找到了。').then(() => edit('`🎨 它躲在猫爪下面……「实验进行中 00:40」`')); },
   });
   await playback;
   assert.equal(sent.messageId, 'receipt-1');
   assert.equal(messages.length, 3);
-  assert.equal(messages[0].content.text, '我来画。\n\n✏️ _铅笔呢_......\n└ 实验进行中\u00a000:00');
-  assert.equal(messages[2].content.text, '我来画。\n\n🐈 _它躲在猫爪下面_......\n└ 实验进行中\u00a000:40');
+  assert.equal(messages[0].content.text, '我来画。\n\n`🎨 铅笔呢……「实验进行中 00:00」`');
+  assert.equal(messages[2].content.text, '我来画。\n\n`🎨 它躲在猫爪下面……「实验进行中 00:40」`');
   for (const row of messages.slice(1)) {
     assert.deepEqual({ ...row.content.edit }, { remoteJid: 'chat', fromMe: true, id: 'receipt-1' });
     assert.equal(row.quote.messageId, 'm');

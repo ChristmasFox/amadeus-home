@@ -11,7 +11,7 @@ test('each artist has six timed pools and four continuous stories for either med
     assert.equal(book.stories.length, 4);
     for (const line of [...book.phases.flat(), ...book.stories.flat(), ...book.endings, ...book.failures]) {
       assert.match(line, /^\p{Extended_Pictographic}\S* \S/u);
-      assert.doesNotMatch(line, /[_@\n]/);
+      assert.doesNotMatch(line, /[`_@\n]/);
     }
     const account = actor === 'main' ? 'secondary' : actor;
     assert.equal(labArtist('agent:' + actor + ':whatsapp:group:lab', account, 'lab'), actor);
@@ -19,7 +19,7 @@ test('each artist has six timed pools and four continuous stories for either med
     for (const medium of ['image','animation'] as const) {
       const theater = drawingTheater(actor, actor, medium, () => {});
       assert.ok(book[medium === 'image' ? 'accept' : 'animate'].includes(theater.ack));
-      assert.match(theater.first, /^\S+ _[^\n]+_\.{6}\n└ .+\u00a000:00$/u);
+      assert.match(theater.first, /^`🎨 [^`\n]+……「[^`\n]+ 00:00」`$/u);
     }
   }
 });
@@ -29,7 +29,7 @@ test('delegation uses the actual artist, refreshes elapsed time and closes only 
   let ms = 0;
   const edits: string[] = [];
   const job = drawingTheater('main','mayuri','image', () => {}, undefined, () => ms, 0);
-  const story = library.mayuri.stories.find(s => job.first.includes(s[0].replace(' ', ' _')))!;
+  const story = library.mayuri.stories.find(s => job.first.includes(s[0].replace(/^\S+ /u, '')))!;
   assert.ok(story);
   assert.ok(library.main.delegate.includes(job.ack));
   job.play(async s => { edits.push(s); });
@@ -38,14 +38,14 @@ test('delegation uses the actual artist, refreshes elapsed time and closes only 
     t.mock.timers.tick(20_000);
     await flush();
   }
-  assert.ok(edits[3]?.includes(story[3].replace(' ', ' _')));
-  assert.ok(edits[3]?.includes('\n└ 画呀画呀～\u00a001:32'));
+  assert.ok(edits[3]?.includes(story[3].replace(/^\S+ /u, '')));
+  assert.ok(edits[3]?.includes('……「画呀画呀～ 01:32」`'));
   await job.finish(true);
   await job.finish(false);
   t.mock.timers.tick(60_000);
   assert.equal(edits.length,6);
-  assert.ok(edits[5]?.includes(story[5].replace(' ', ' _')));
-  assert.ok(edits[5]?.includes('\n└ 完成啦\u00a002:00'));
+  assert.ok(edits[5]?.includes(story[5].replace(/^\S+ /u, '')));
+  assert.ok(edits[5]?.includes('……「完成啦 02:00」`'));
 });
 
 test('queued animation waits for its slot and handles terminal failure', async t => {
