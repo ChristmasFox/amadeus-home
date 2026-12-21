@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { TEST_GROUP_IDS } from './thinking-level.js';
 import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
 import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
@@ -537,9 +536,11 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = true;
   const lifeStore = new LabLifeStateStore(config.labLifeStateFile);
-  const controllers = new Map<string, LabChatterController>();
-  const busy = new Set<string>();
-  const shared: Omit<LabChatterDeps, 'readMainGroupId'> = {
+  let main: string | undefined;
+  let controller: LabChatterController | undefined;
+  const deps: LabChatterDeps = {
+    stateStore: new LabChatterStateStore(config.labChatterStateFile),
+    readMainGroupId: async () => main,
     policy: labChatterPolicyFromConfig(config),
     enabledSpeakers: () => discoverLabPersonas(api.config),
     companionE164s: async () => {
@@ -569,40 +570,14 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     log: (message) => api.logger.info(`amadeus ${message}`),
   };
 
-  function refreshGroups() {
-    const main = mainLabGroup(config.labChatterGroupTargetFile);
-    const groups = new Set(TEST_GROUP_IDS);
-    if (main) groups.add(main);
-    for (const group of controllers.keys()) {
-      if (!groups.has(group)) controllers.delete(group);
-    }
-    for (const group of groups) {
-      if (controllers.has(group)) continue;
-      const suffix = TEST_GROUP_IDS.has(group) ? '.test-' + createHash('sha256').update(group).digest('hex').slice(0, 16) : '';
-      controllers.set(group, new LabChatterController({
-        ...shared,
-        stateStore: new LabChatterStateStore(config.labChatterStateFile + suffix),
-        readMainGroupId: async () => group,
-      }));
-    }
-    return main;
-  }
-
-  async function tick(group: string, controller: LabChatterController) {
-    if (busy.has(group)) return;
-    busy.add(group);
-    try {
-      await controller.tick();
-    } catch (error) {
-      api.logger.warn(`amadeus lab chatter tick failed: ${error instanceof Error ? error.message : 'unknown'}`);
-    } finally {
-      busy.delete(group);
-    }
+  function refreshMain() {
+    const group = mainLabGroup(config.labChatterGroupTargetFile);
+    main = group && !TEST_GROUP_IDS.has(group) ? group : undefined;
   }
 
   api.on('before_dispatch', (event, hookContext) => {
     const conversationId = hookContext.conversationId ?? (event as { conversationId?: unknown }).conversationId;
-    if (typeof conversationId === 'string') controllers.get(conversationId)?.noteGroupActivity();
+    if (main && conversationId === main) controller?.noteGroupActivity();
   });
 
   api.registerService({
@@ -612,18 +587,18 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
         api.logger.info('amadeus lab chatter service is off');
         return;
       }
-      refreshGroups();
+      refreshMain();
+      controller = new LabChatterController(deps);
       stopped = false;
       const pollMs = 5 * 60_000;
       const loop = async (): Promise<void> => {
         if (stopped) return;
-        const main = refreshGroups();
-        let mainTick: Promise<void> | undefined;
-        for (const [group, controller] of controllers) {
-          const pending = tick(group, controller);
-          if (group === main) mainTick = pending;
+        refreshMain();
+        try {
+          if (main) await controller?.tick();
+        } catch (error) {
+          api.logger.warn(`amadeus lab chatter tick failed: ${error instanceof Error ? error.message : 'unknown'}`);
         }
-        await mainTick;
         if (!stopped) {
           timer = setTimeout(() => { void loop(); }, pollMs);
           timer.unref?.();
@@ -634,6 +609,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     },
     stop() {
       stopped = true;
+      controller = undefined;
       if (timer) clearTimeout(timer);
       timer = undefined;
     },

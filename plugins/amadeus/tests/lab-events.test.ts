@@ -108,7 +108,7 @@ test('an exact archived title outranks newer events with the same participant', 
   assert.equal(JSON.parse(result.split('\n')[0]!).title, '泡面机');
 });
 
-test('one chatter poll schedules main and test separately and isolates activity', async t => {
+test('only main is scheduled for spontaneous events, and test activity cannot delay it', async t => {
   const { pluginConfig, dir } = setup(t);
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-07T04:00:00Z') });
   let service!: { start(): Promise<void>; stop(): void };
@@ -127,13 +127,12 @@ test('one chatter poll schedules main and test separately and isolates activity'
     t.mock.timers.tick(60_000);
     await new Promise(resolve => setImmediate(resolve));
     const files = readdirSync(dir).filter(f => f.startsWith('schedule.test-'));
-    assert.equal(files.length, TEST_GROUP_IDS.size);
+    assert.deepEqual(files, []);
     const primary = new LabChatterStateStore(labChatterStateFile).read();
     assert.equal(primary.lastActivityAt, 0);
     assert.ok(primary.nextEligibleAt > Date.now());
-    const tests = files.map(f => new LabChatterStateStore(join(dir, f)).read());
-    assert.ok(tests.every(state => state.nextEligibleAt > Date.now()));
-    assert.equal(tests.filter(state => state.lastActivityAt > 0).length, 1);
+    dispatch({}, { conversationId: group });
+    assert.ok(new LabChatterStateStore(labChatterStateFile).read().lastActivityAt > 0);
   } finally {
     service.stop();
   }
