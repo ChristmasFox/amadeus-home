@@ -232,8 +232,8 @@ for (const [agent, directory] of [
     on(name: string, hook: (event: object, context: object) => unknown) { hooks.set(name, hook); },
     registerTool() {},
   } as unknown as OpenClawPluginApi;
-  const context = { sessionKey: `agent:${agent}:whatsapp:direct:reference`, messageId: 'm1', runId: 'r1' };
-  const request = (runId = 'r1') => generateStoryboard(api, { ...longLoop, useReference: true },
+  const context = { sessionKey: `agent:${agent}:whatsapp:direct:reference`, messageId: 'm1', runId: 'reference-' + agent + directory };
+  const request = (runId = context.runId) => generateStoryboard(api, { ...longLoop, useReference: true },
     { session: context.sessionKey, runId }, new AbortController().signal);
   try {
     await mkdir(join(root, directory), { recursive: true });

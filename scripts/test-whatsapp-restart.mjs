@@ -50,6 +50,8 @@ try {
   let resumeCaption;
   const caption = new Promise(resolve => { resumeCaption = resolve; });
   const dispatched = [];
+  let releaseVideo;
+  const video = new Promise(resolve => { releaseVideo = resolve; });
   const inbound = vm.runInNewContext(template + '\nprocessMessage', {
     __amadeusTurnJournal: second,
     __amadeusDeliveryBoundaryV2_20260930: {
@@ -61,6 +63,14 @@ try {
     requireWhatsAppInboundAdmission: () => ({ ingress: { admission: 'dispatch' } }),
     processNativeWhatsAppMessage({ msg, amadeusTurn }) {
       dispatched.push(msg.event.id);
+      if (msg.event.id === 'video') {
+        amadeusTurn.animation = video.then(() => {
+          amadeusTurn.checkpoint({ route, envelope: { video: true } });
+          amadeusTurn.sending();
+          amadeusTurn.delivered();
+        });
+        return true;
+      }
       amadeusTurn.sending();
       amadeusTurn.delivered();
       return true;
@@ -73,6 +83,15 @@ try {
   assert.equal(await pending, true);
   assert.deepEqual(dispatched, ['overlap']);
   assert.equal(db.prepare("SELECT state FROM turns WHERE id LIKE '%overlap%'").get().state, 'sent');
+  assert.equal(await inbound({ route, msg: msg('video') }), true);
+  assert.equal(await inbound({ route, msg: msg('video') }), false);
+  assert.equal(await inbound({ route, msg: msg('text') }), true);
+  const state = id => db.prepare('SELECT state FROM turns WHERE id LIKE ?').get('%' + id + '%').state;
+  assert.equal(state('video'), 'running');
+  assert.equal(state('text'), 'sent');
+  releaseVideo();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state('video'), 'sent');
   db.close();
   console.log('WHATSAPP_RESTART=passed');
 } finally { rmSync(root, { recursive: true }); }

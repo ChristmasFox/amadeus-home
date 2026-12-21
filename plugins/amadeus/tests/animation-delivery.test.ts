@@ -90,7 +90,7 @@ test('restart restores unsent animation bytes and rejects tampering before the f
   assert.deepEqual(sent, ['video:看！']);
 });
 
-for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', 'group']) test(`${agent} ${chat} sends one persona notice before one captioned video even on repeated hooks`, async () => {
+for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', 'group']) test(`${agent} ${chat} answers new text before the original captioned video even on repeated hooks`, async () => {
   const { registerAnimation } = await import('../src/animation.js');
   const accountId = agent === 'main' ? 'secondary' : agent;
   const route = chat === 'direct' ? `${accountId}:direct:fixture` : `group:notice:thread:whatsapp-account-${accountId}`;
@@ -114,7 +114,9 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
     },
   });
   const unexpected = async () => { throw Error('unexpected'); };
+  let pending: Promise<void> | undefined;
   const plan = boundary.createWhatsAppPlan({
+    deferAnimation(job) { assert.equal(pending, undefined); pending = job; },
     sessionKey, accountId, conversationId: 'notice', messageId: runId, inboundVoice: false,
     referenceImages: ['/media/inbound/' + agent + '.png'],
     start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendDocument: unexpected,
@@ -139,11 +141,26 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   after(event, { runId, sessionKey });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(sent, ['🎨', agent + ' 来画猫了']);
-  finish(bytes);
-  await job;
+  assert.equal(job, undefined);
   const payload = { text: (chat === 'direct' ? '猫追上啦！' : '') + JSON.stringify({ version: 2, silent: false, parts: [{kind:'text',text:'猫追上啦！'}] }) };
   await plan.delivery.deliver(payload, { kind: 'final' });
-  assert.deepEqual(sent, ['🎨', agent + ' 来画猫了', 'video:猫追上啦！', '✅']);
+  assert.equal(plan.finalize({}), true);
+  assert.equal(plan.finalize({}), true);
+  assert.ok(pending);
+  const next = boundary.createWhatsAppPlan({
+    sessionKey, accountId, conversationId: 'notice', messageId: 'follow-up', inboundVoice: false,
+    start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendDocument: unexpected, sendVideo: unexpected,
+    async sendText(text) { sent.push(text); return {}; },
+  });
+  next.replyOptions.onAgentRunStart(runId + '-next');
+  deliveryRuns.start({ ...context, runId: runId + '-next', sessionKey });
+  await deliveryRuns.afterWhatsAppCaption(sessionKey, () => next.delivery.deliver({
+    text: JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '在呢' }] }),
+  }, { kind: 'final' }));
+  assert.deepEqual(sent, ['🎨', agent + ' 来画猫了', '在呢']);
+  finish(bytes);
+  await pending;
+  assert.deepEqual(sent, ['🎨', agent + ' 来画猫了', '在呢', 'video:猫追上啦！', '✅']);
 });
 
 test('a different prefix cannot smuggle a caption into a malformed animation reply', async () => {

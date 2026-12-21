@@ -208,6 +208,10 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       return { cancel: true, reason: 'delivery_run_missing' };
     }
     try {
+      if (channel === 'whatsapp' && deliveryRuns.backgroundAnimation(runId)) {
+        deliveryRuns.decode(runId, event.payload.text);
+        return { cancel: true, reason: 'animation_caption_captured' };
+      }
       const envelope = await deliveryRuns.prepare(runId, event.payload.text);
       warnInvalidStructuredOutput(runId, envelope, event.payload.text);
       if (channel === 'telegram') {

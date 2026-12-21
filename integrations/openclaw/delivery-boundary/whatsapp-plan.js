@@ -157,6 +157,7 @@ function createWhatsAppReplyPlan(params) {
     params = { ...params, transport: { ...transport, reply: dispatch(transport.reply), sendMedia: dispatch(transport.sendMedia) } };
   }
   const plan = boundary.createWhatsAppPlan({
+    deferAnimation: (job) => { if (turn) turn.animation = job; },
     checkpoint: (envelope, intent, video) => {
       const { accountId, agentId } = params.route;
       const { conversationId, conversationKind, chatJid, senderJid, recipientJid } = params.transport;
@@ -389,7 +390,11 @@ async function processMessage(params) {
     const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
     return await (boundary?.afterWhatsAppCaption?.(params.route.sessionKey, dispatch) ?? dispatch());
   }
-  finally { turn.finish(); }
+  finally {
+    // Keep the original journal lease for late video delivery without holding the chat lane.
+    if (turn.animation) void turn.animation.then(() => turn.finish(), () => turn.finish());
+    else turn.finish();
+  }
 }
 
 async function recoverAmadeusReplies(options, socketSession, groupMetadata) {

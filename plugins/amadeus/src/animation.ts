@@ -8,6 +8,7 @@ import { animationAgent, registerAnimationAsset } from './animation-assets.js';
 import { generateStoryboard, renderStoryboard } from './illustrated-animation.js';
 import { animationFailure, animationFailures, type AnimationStatus } from './animation-status.js';
 import { deliveryRuns } from './delivery-runs.js';
+import { animationReferencePaths } from './image-assets.js';
 
 const name = 'amadeus_animation';
 const parameters = Type.Object({
@@ -49,7 +50,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
     if (!animationAgent(context.sessionKey)) return null;
     return {
       name, label: '短动画', parameters, catalogMode: 'direct-only',
-      description: '制作并随本条回复发送无声短动画或动图。Use loop with exactly nine poses of a single continuous action in one fixed shot. No subtitles. Default 5s. On queued, write only the finished video caption. The system handles start notices. Never retry, claim delivery or include media paths.',
+      description: '后台制作无声短动画或动图，完成后自动回复原消息，期间可继续聊天。Use loop with exactly nine poses of a single continuous action in one fixed shot. No subtitles. Default 5s. On queued, write only the finished video caption. The system handles start notices. Never retry, claim delivery or include media paths.',
       async execute(_id, raw) {
         if (!valid(raw as Animation)) {
           return textResult('invalid_animation_parameters', { status: 'invalid_animation_parameters' });
@@ -88,9 +89,12 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       try { return await notice?.(runId, session, kind, subject, status); }
       catch { api.logger.warn('amadeus animation notification failed stage=' + kind); return undefined; }
     };
-    const deadline = AbortSignal.timeout(240_000);
-    const signal = context.abortSignal ? AbortSignal.any([deadline, context.abortSignal]) : deadline;
-    const active = () => deliveryRuns.runIdFor(session) === runId && deliveryRuns.has(runId) && !deliveryRuns.agentFailed(runId);
+    const deadline = AbortSignal.timeout(480_000);
+    const background = deliveryRuns.backgroundAnimation(runId);
+    const references = input.useReference ? animationReferencePaths(session, runId) : [];
+    // The tool hook ends before a background job. Its signal belongs to the foreground turn.
+    const signal = context.abortSignal && (!background || context.abortSignal.aborted) ? AbortSignal.any([deadline, context.abortSignal]) : deadline;
+    const active = () => deliveryRuns.animationActive(runId, session);
     const check = () => {
       signal.throwIfAborted();
       if (!active()) throw Error('expired_turn');
@@ -102,7 +106,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       if (prior) await prior;
       check();
       stage = 'image';
-      const sheet = await generateStoryboard(api, input, { session, runId }, signal);
+      const sheet = await generateStoryboard(api, input, { session, runId, references }, signal);
       check();
       stage = 'render';
       const bytes = await renderClip(input, signal, sheet);
@@ -132,6 +136,6 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       return [];
     });
     deliveryRuns.addAssets(runId, job);
-    return job.then(() => undefined);
-  }, { matcher: [name], timeoutMs: 280_000 });
+    if (!background) return job.then(() => undefined);
+  }, { matcher: [name], timeoutMs: 510_000 });
 }

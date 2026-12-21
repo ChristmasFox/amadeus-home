@@ -47,6 +47,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
   referenceImages?: readonly string[];
+  deferAnimation?(job: Promise<void>): void;
   checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string): void;
   delivered?(): void;
   sendText(text: string, progress?: boolean, theater?: DrawingTheater): Promise<DeliveryReceipt>;
@@ -463,6 +464,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     afterWhatsAppCaption: deliveryRuns.afterWhatsAppCaption.bind(deliveryRuns),
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
+      let deferred = false;
       let animationRun: string | undefined;
       const beginAnimationStatus = async (id: string) => {
         if (animationRun || !port.beginImageStatus) return;
@@ -502,6 +504,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           return { channelData: { amadeusDelivery: prepared } };
         }
         const exactRunId = deliveryRuns.has(runId) ? runId : (deliveryRuns.runIdFor(port.sessionKey) ?? runId);
+        if (deliveryRuns.backgroundAnimation(exactRunId)) {
+          deliveryRuns.decode(exactRunId, row.text);
+          return null;
+        }
         const envelope = await deliveryRuns.prepare(exactRunId, row.text);
         return { channelData: { amadeusDelivery: envelope } };
       };
@@ -576,6 +582,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             // bypass preparePayload. Re-run the exact same typed preparation
             // here rather than letting raw model text reach a native sender.
             const candidate = await prepare(payload, info);
+            if (candidate === null && deliveryRuns.backgroundAnimation(runId)) return { visibleReplySent: false };
             if (candidate === null && isWhatsAppDirectFallbackNotice('whatsapp', port.sessionKey, payload)) return { visibleReplySent: false };
             const row = candidate && typeof candidate === 'object' ? candidate as Record<string, unknown> : {};
             const envelope = (row.channelData as Record<string, unknown> | undefined)?.amadeusDelivery;
@@ -591,13 +598,32 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           disableBlockStreaming: true,
           onAgentRunStart: (id: string) => {
             runId = id;
-            deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
+            deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false, backgroundAnimation: Boolean(port.deferAnimation) });
             if (port.referenceImages?.length) deliveryRuns.bindAnimationImages(runId, port.sessionKey, port.referenceImages);
           },
         },
         // A deliberate silent reply from the model (it judged the group chatter not addressed to her) is a finished turn,
         // not a missing reply: the host must not answer it with its canned "didn't catch that" fallback.
         finalize: (result: { observedReplyDelivery?: boolean }) => {
+          if (deferred) return true;
+          if (port.deferAnimation && deliveryRuns.backgroundAnimation(runId) && !deliveryRuns.agentFailed(runId)) {
+            deferred = true;
+            const id = runId;
+            port.deferAnimation((async () => {
+              try {
+                const envelope = await deliveryRuns.prepare(id);
+                if (!deliveryRuns.animationActive(id, port.sessionKey) || envelope.silent) return;
+                port.checkpoint?.(envelope, undefined, animationCheckpoint(envelope));
+                await settleTyped(envelope);
+                port.delivered?.();
+              } catch {
+                api.logger.warn('amadeus animation background delivery failed');
+              } finally {
+                await finishAnimation(false);
+              }
+            })());
+            return true;
+          }
           if (animationRun) void finishAnimation(false);
           return visible || result.observedReplyDelivery === true || deliveryRuns.explicitSilenceFor(deliveryRuns.has(runId) ? runId : (deliveryRuns.runIdFor(port.sessionKey) ?? runId));
         },

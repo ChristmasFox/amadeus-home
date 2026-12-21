@@ -10,7 +10,7 @@ type Storyboard = {
   shots: string[];
   useReference?: boolean;
 };
-type Turn = { session: string; runId: string };
+type Turn = { session: string; runId: string; references?: readonly string[] };
 const root = '/opt/amadeus/hyperframes';
 
 function imageType(bytes: Buffer) {
@@ -44,7 +44,7 @@ export async function generateStoryboard(api: OpenClawPluginApi, input: Storyboa
   const configured = api.config.agents?.defaults?.mediaModels?.image;
   const configuredLogicalModel = (typeof configured === 'string' ? configured : configured?.primary)?.trim();
   if (!configuredLogicalModel) throw Error('animation_image_model_unconfigured');
-  const paths = input.useReference ? animationReferencePaths(turn.session, turn.runId) : [];
+  const paths = input.useReference ? turn.references ?? animationReferencePaths(turn.session, turn.runId) : [];
   if (input.useReference && !paths.length) throw Error('animation_reference_missing');
   const inputImages = await Promise.all(paths.map(async path => {
     try { return await readReference(api.runtime.state.resolveStateDir(), path, turn.session); }
@@ -64,11 +64,11 @@ export async function generateStoryboard(api: OpenClawPluginApi, input: Storyboa
   // The pinned OpenClaw transport checks the configured logical model before it selects a backend.
   const request = {
     cfg: api.config, imageRouteContext: { configuredLogicalModel, runId: turn.runId },
-    prompt, count: 1, size: '1024x1024', quality: 'high' as const, outputFormat: 'png' as const, autoProviderFallback: false, timeoutMs: 160_000,
+    prompt, count: 1, size: '1024x1024', quality: 'high' as const, outputFormat: 'png' as const, autoProviderFallback: false, timeoutMs: 300_000,
     ...(inputImages.length ? { inputImages } : {}),
   };
   signal.throwIfAborted();
-  if (deliveryRuns.runIdFor(turn.session) !== turn.runId || deliveryRuns.agentFailed(turn.runId)) throw Error('expired_turn');
+  if (!deliveryRuns.animationActive(turn.runId, turn.session)) throw Error('expired_turn');
   const { images } = await api.runtime.imageGeneration.generate(request);
   signal.throwIfAborted();
   const sheet = images[0]?.buffer;
@@ -91,7 +91,7 @@ export async function renderStoryboard(dir: string, sheet: Buffer, seconds: numb
       if (!child.pid) return;
       try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already exited */ }
     };
-    const timer = setTimeout(killGroup, 80_000);
+    const timer = setTimeout(killGroup, 120_000);
     signal.addEventListener('abort', killGroup, { once: true });
     child.once('error', reject);
     child.once('close', code => {

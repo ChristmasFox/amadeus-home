@@ -16,7 +16,7 @@ export type MediaCompletion = Readonly<{
 
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -119,10 +119,11 @@ export class DeliveryRuns {
     while (this.mediaCompletions.size > 1024) this.mediaCompletions.delete(this.mediaCompletions.keys().next().value!);
   }
 
-  start(context: DeliveryContext, options: { bindSession?: boolean } = {}): void {
+  start(context: DeliveryContext, options: { bindSession?: boolean; backgroundAnimation?: boolean } = {}): void {
     const existing = this.runs.get(context.runId);
     if (!existing) this.runs.set(context.runId, { context, jobs: [] });
     else if (context.origin === 'media_completion' && !existing.envelope && !existing.prepared && !existing.preparing) existing.context = { ...existing.context, ...context, origin: 'media_completion' };
+    if (options.backgroundAnimation) this.runs.get(context.runId)!.backgroundAnimation = true;
     if (options.bindSession !== false) this.sessions.set(context.sessionKey, context.runId);
     if (this.runs.size > 1024) this.runs.delete(this.runs.keys().next().value!);
   }
@@ -154,7 +155,21 @@ export class DeliveryRuns {
   }
   agentFailed(runId: string): boolean { return this.runs.get(runId)?.agentFailed === true; }
   runIdFor(sessionKey: string): string | undefined { return this.sessions.get(sessionKey); }
-  clearSession(sessionKey: string): void { this.sessions.delete(sessionKey); }
+  clearSession(sessionKey: string): void {
+    this.sessions.delete(sessionKey);
+    for (const run of this.runs.values()) {
+      if (run.context.sessionKey === sessionKey && run.backgroundAnimation && run.animation) run.agentFailed = true;
+    }
+  }
+  backgroundAnimation(runId: string): boolean {
+    const run = this.runs.get(runId);
+    return Boolean(run?.animation && run.backgroundAnimation);
+  }
+  animationActive(runId: string, session: string): boolean {
+    const run = this.runs.get(runId);
+    return run?.context.sessionKey === session && !run.agentFailed
+      && (this.backgroundAnimation(runId) || this.runIdFor(session) === runId);
+  }
   channelFor(runId: string): string | undefined { return this.runs.get(runId)?.context.channel; }
   originFor(runId: string): DeliveryContext['origin'] | undefined { return this.runs.get(runId)?.context.origin; }
   /** True when the model itself decoded to a deliberate silent reply on an ordinary user turn (not an empty or failed run). */
@@ -258,7 +273,7 @@ export class DeliveryRuns {
     run.preparing = (async () => {
       let envelope = this.decode(runId, raw);
       const assets = (await Promise.all(run.jobs)).flat();
-      if (run.animation && this.runIdFor(run.context.sessionKey) !== runId) {
+      if (run.animation && !this.animationActive(runId, run.context.sessionKey)) {
         run.prepared = createSilentDelivery(run.context);
         return run.prepared;
       }

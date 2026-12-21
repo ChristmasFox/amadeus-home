@@ -16,9 +16,9 @@ const env = {
   PATH: linux ? join(root, 'bin') + ':/usr/bin:/bin' : process.env.PATH,
   HOME: linux ? dir : process.env.HOME, TMPDIR: dir, LANG: 'C.UTF-8',
 };
-execFileSync('python3', ['-I', join(root, 'panels.py')], { cwd: dir, env, timeout: 10000 });
+execFileSync('python3', ['-I', join(root, 'panels.py')], { cwd: dir, env, timeout: 30_000 });
 execFileSync('ffmpeg', [
   '-v', 'error', '-nostdin', '-stream_loop', '-1', '-framerate', '8', '-i', 'scene/assets/%d.png',
   '-frames:v', String(seconds * 8), '-an', '-c:v', 'libx264', '-threads', '2',
   '-pix_fmt', 'yuv420p', '-crf', '16', '-movflags', '+faststart', 'clip.mp4',
-], { cwd: dir, env, timeout: 30000 });
+], { cwd: dir, env, timeout: 75_000 });
