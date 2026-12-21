@@ -23,7 +23,7 @@ class GroupImagePolicyTest(unittest.TestCase):
         channel = {
             "dmPolicy": "open", "allowFrom": ["*"],
             "direct": {"fixture-dm": {"systemPrompt": "untouched"}},
-            "groups": {"*": {"requireMention": False}, "fixture-group": {"requireMention": True}},
+            "groups": {"*": {"requireMention": False}, "fixture-group": {"requireMention": True, "tools": {"allow": list(prepare.LEGACY_GROUP_PRE_STICKER)}}},
             "accounts": {"secondary": {"groups": {"account-group": {"requireMention": True}}}},
         }
         before_direct = copy.deepcopy(channel["direct"])
@@ -38,7 +38,8 @@ class GroupImagePolicyTest(unittest.TestCase):
             allow = group["tools"]["allow"]
             self.assertNotIn("*", allow)
             self.assertIn("amadeus_animation", allow)
-            self.assertEqual(len(allow), 47)
+            self.assertIn("amadeus_sticker", allow)
+            self.assertEqual(len(allow), 48)
             self.assertEqual(len(allow), len(set(allow)), "no duplicates")
             self.assertTrue(set(prepare.GROUP_BASE_TOOL_ALLOWLIST) <= set(allow))
             self.assertTrue(set(prepare.GROUP_EXTRA_TOOL_ALLOWLIST) <= set(allow))

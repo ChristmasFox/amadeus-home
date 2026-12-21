@@ -90,7 +90,7 @@ for channel in ("whatsapp", "telegram"):
         # Formerly owner-only; now open to every group sender, in the one group tool set.
         "identity_resolve", "identity_add_alias", "amadeus_remember", "view_image",
         "amadeus_image_upscale", "amadeus_web_image", "memory_search", "memory_get",
-        "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation",
+        "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation", "amadeus_sticker",
     ]}
     assert "toolsBySender" not in group
 assert c["agents"]["defaults"]["heartbeat"] == {"every": "0m"}

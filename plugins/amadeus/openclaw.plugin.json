@@ -110,6 +110,7 @@
       "amadeus_image_upscale",
       "amadeus_web_image",
       "amadeus_animation",
+      "amadeus_sticker",
       "identity_resolve",
       "identity_get_person",
       "identity_bind_channel",
