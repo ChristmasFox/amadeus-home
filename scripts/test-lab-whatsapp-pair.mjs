@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { eligible, link, replaceSession } from './lab-whatsapp-pair.mjs';
+import { eligible, link, pairingModules, replaceSession, submitPairRequest } from './lab-whatsapp-pair.mjs';
 
 test('only a stopped, logged-out account is eligible', () => {
   const row = { enabled: true, running: false, healthState: 'logged-out', lastDisconnect: { status: 401 } };
@@ -76,3 +76,65 @@ for (const outcome of ['connected', 'denied', 'timeout', 'write failure']) {
     assert.deepEqual(calls, ['request', 'TESTCODE', outcome === 'timeout' ? 'initial' : 'replacement', 'drain']);
   });
 }
+
+test('an empty account accepts a locally entered number but never overwrites another login', async t => {
+  const { dir, save } = fixture(t);
+  const connect = async (stage, number) => save(stage, number + ':2');
+  await assert.rejects(replaceSession(dir, connect, () => true, '1234567'), /覆盖/);
+  rmSync(join(dir, 'creds.json'));
+  await assert.rejects(replaceSession(dir, connect, () => true), /--phone/);
+  await assert.rejects(replaceSession(dir, connect, () => true, '000'), /无效/);
+  await assert.rejects(replaceSession(dir, async stage => save(stage, '6543210'), () => true, '1234567'), /变化/);
+  assert.deepEqual(readdirSync(dir), []);
+  await replaceSession(dir, connect, () => true, '1234567');
+  assert.match(readFileSync(join(dir, 'creds.json'), 'utf8'), /:2@/);
+});
+
+const request = () => ({ content: [{ tag: 'link_code_companion_reg', content: [
+  { tag: 'link_code_pairing_nonce', content: '0' },
+] }] });
+const response = content => ({
+  attrs: { type: 'result' },
+  content: [{ tag: 'link_code_companion_reg', content: [{ tag: 'link_code_pairing_ref', content }] }],
+});
+
+test('pairing requires a nonempty binary reference and encodes the nonce as one zero byte', async () => {
+  await submitPairRequest(async (node, timeout) => {
+    assert.equal(timeout, 15000);
+    assert.deepEqual(node.content[0].content[0].content, Buffer.from([0]));
+    return response(Buffer.from('fixture'));
+  }, request());
+  for (const result of [undefined, {}, response(Buffer.alloc(0)), response('string')]) {
+    await assert.rejects(submitPairRequest(async () => result, request()), /acknowledgement/);
+  }
+});
+
+test('a refused request surfaces only the numeric status and never displays a code', async () => {
+  let displayed = false;
+  const api = {
+    async createWaSocket() {
+      return { async requestPairingCode() { throw Object.assign(Error('private details'), { data: 429 }); } };
+    },
+    async waitForWhatsAppLoginResult(opts) { opts.onQr(); return new Promise(() => {}); },
+    async closeWhatsAppSocketAndWait() {},
+    async waitForCredsSaveQueue() {},
+  };
+  await assert.rejects(link(api, 'fixture', '123456', () => { displayed = true; }, 100), err =>
+    err.message.includes('429') && !err.message.includes('private details'));
+  assert.equal(displayed, false);
+});
+
+test('only the phone login request is adapted, unsupported sources fail closed', () => {
+  const socket = 'makeWASocket({browser: ["openclaw", "cli", VERSION], logger})';
+  const client = `const requestPairingCode = async () => {
+    await sendNode({ tag: 'iq', attrs: { xmlns: 'md' }, content: [{tag: 'link_code_companion_reg',
+      attrs: { stage: 'companion_hello' }, content: [{tag:'link_code_pairing_nonce',content:'0'}]}] });
+    return 'TESTCODE';
+  }; await sendNode({ tag: 'other' });`;
+  const [profile, adapted] = pairingModules(socket, client);
+  assert.doesNotMatch(profile, /browser/);
+  assert.match(adapted, /await query\(request, 15000\)/);
+  assert.ok(adapted.endsWith("await sendNode({ tag: 'other' });"));
+  assert.throws(() => pairingModules('unknown', client), /版本/);
+  assert.throws(() => pairingModules(socket, 'unknown'), /版本/);
+});
