@@ -58,7 +58,10 @@ export function drawingTheater(speaker: Artist, artist: Artist, medium: 'image' 
         line = (story && phase < 5 ? story[phase] : undefined) ?? pick(book.phases[phase]!);
       }
     }
-    return '_' + line + '......_\n\n⏳ ' + clock + ' · `' + time + '`';
+    const separator = line.indexOf(' ');
+    const icon = line.slice(0, separator);
+    const narration = line.slice(separator + 1);
+    return icon + ' _' + narration + '......_ ｜ ' + clock + '\u00a0·\u00a0' + time;
   }
 
   async function write(body: string, stage: string) {
