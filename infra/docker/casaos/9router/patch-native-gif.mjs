@@ -23,7 +23,8 @@ export function patch(source) {
   const generate = 'output_format:"png",moderation:"low"};if(v(a,b))';
   insert(generate, 'output_format:"png",moderation:"low",...gifOptions(a,b)};if(v(a,b))');
   const edit = 'background:b.background||"auto"};let c=w(b)';
-  insert(edit, 'background:b.background||"auto",...gifOptions(a,b)};let c=w(b)');
+  // Auto quality routes sticker references through Codex Images edits, bypassing the Responses tool.
+  insert(edit, 'background:b.background||"auto",...b.amadeusPurpose==="sticker"?{moderation:b.moderation}:{},...gifOptions(a,b)};let c=w(b)');
   const api = 'if(images.length)k.images=images;';
   insert(api, api + 'Object.assign(k,(' + gifOptions.toString() + ')(a,c));');
   const result = 'm={json:{created:q1.created';
