@@ -32,11 +32,6 @@ const RememberParameters = Type.Object({
   action: Type.Optional(Type.Union([Type.Literal('add'), Type.Literal('forget'), Type.Literal('replace')], { description: '默认 add，忘记用 forget。更正用 action=replace，previousText 填完整旧句，text 填新句，勿先 forget。' })),
 }, { additionalProperties: false });
 
-const ToolParameters = Type.Object({
-  ...RememberParameters.properties,
-  event: Type.Optional(EventChange),
-}, { additionalProperties: false });
-
 export const REMEMBER_TOOL_NAME = 'amadeus_remember';
 
 export const REMEMBER_RULE = [
@@ -229,6 +224,10 @@ export async function runRemember(
 }
 
 export function registerRemember(api: OpenClawPluginApi, dependencies: RememberDependencies = {}): void {
+  const ToolParameters = Type.Object({
+    ...RememberParameters.properties,
+    event: Type.Optional(EventChange),
+  }, { additionalProperties: false });
   const registry = dependencies.registry ?? turnTrust;
   registerTool(
     api,

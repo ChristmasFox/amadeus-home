@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -7,7 +7,8 @@ import type { AnyAgentTool, OpenClawPluginToolContext } from 'openclaw/plugin-sd
 import { LabEvents } from '../src/lab-events.js';
 import { registerLabLifeStatePrompt } from '../src/lab-life-state.js';
 import { registerRemember, TurnTrustRegistry } from '../src/remember.js';
-import { LabChatterController, LAB_SPEAKERS } from '../src/lab-chatter.js';
+import { TEST_GROUP_IDS } from '../src/thinking-level.js';
+import { LabChatterController, LabChatterStateStore, registerLabChatterService, LAB_SPEAKERS } from '../src/lab-chatter.js';
 
 const group = '120363000000000000@g.us';
 const main = 'agent:main:whatsapp:secondary:group:' + group;
@@ -42,15 +43,15 @@ test('parallel events expire separately and archived outcomes remain available w
   assert.equal(new LabEvents(pluginConfig.labLifeStateFile, 'other').render('泡面机'), '');
 });
 
-test('only trusted main group writes and only main group receives event context', async t => {
+test('trusted main and test group writes and prompt context stay isolated', async t => {
   const { dir, pluginConfig, events } = setup(t);
   const registry = new TurnTrustRegistry();
   let create!: (context: OpenClawPluginToolContext) => AnyAgentTool;
   registerRemember({
     pluginConfig, config: {}, on() {}, registerTool(factory: typeof create) { create = factory; },
   } as never, { registry });
-  const write = async (sessionKey: string) => {
-    const result = await create({ sessionKey, workspaceDir: dir }).execute('call', { scope: 'public', text: '泡面机冒烟了', event: start });
+  const write = async (sessionKey: string, text = '泡面机冒烟了') => {
+    const result = await create({ sessionKey, workspaceDir: dir }).execute('call', { scope: 'public', text, event: start });
     return (result.details as { ok: boolean }).ok;
   };
   assert.equal(await write(main), false);
@@ -63,7 +64,13 @@ test('only trusted main group writes and only main group receives event context'
   let hook!: (event: object, context: object) => { prependContext?: string } | undefined;
   registerLabLifeStatePrompt({ pluginConfig, config: {}, on(_: string, fn: typeof hook) { hook = fn; } } as never);
   const prompt = (sessionKey: string) => hook({ prompt: '' }, { sessionKey, channel: 'whatsapp' })?.prependContext;
+  const testKey = main.replace(group, [...TEST_GROUP_IDS][0]!);
+  registry.begin(testKey, true);
+  assert.ok(await write(testKey, '机器在唱歌'));
+  assert.match(prompt(testKey)!, /唱歌/u);
+  assert.doesNotMatch(prompt(testKey)!, /泡面机/u);
   assert.match(prompt(companion)!, /泡面机/u);
+  assert.doesNotMatch(prompt(companion)!, /唱歌/u);
   assert.equal(prompt(other), undefined);
   assert.equal(prompt('agent:main:whatsapp:secondary:direct:123'), undefined);
 });
@@ -99,4 +106,35 @@ test('an exact archived title outranks newer events with the same participant', 
   }
   const result = events.render('真由理，泡面机怎么样了', 75 * hour);
   assert.equal(JSON.parse(result.split('\n')[0]!).title, '泡面机');
+});
+
+test('one chatter poll schedules main and test separately and isolates activity', async t => {
+  const { pluginConfig, dir } = setup(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-07T04:00:00Z') });
+  let service!: { start(): Promise<void>; stop(): void };
+  let dispatch!: (event: object, context: object) => void;
+  const labChatterStateFile = join(dir, 'schedule');
+  const target = [...TEST_GROUP_IDS][0]!;
+  registerLabChatterService({
+    pluginConfig: { ...pluginConfig, labChatterStateFile, labChatterMode: 'deliver' },
+    config: {}, logger: { info() {}, warn: assert.fail },
+    on(_: string, fn: typeof dispatch) { dispatch = fn; },
+    registerService(value: typeof service) { service = value; },
+  } as never);
+  await service.start();
+  try {
+    dispatch({}, { conversationId: target });
+    t.mock.timers.tick(60_000);
+    await new Promise(resolve => setImmediate(resolve));
+    const files = readdirSync(dir).filter(f => f.startsWith('schedule.test-'));
+    assert.equal(files.length, TEST_GROUP_IDS.size);
+    const primary = new LabChatterStateStore(labChatterStateFile).read();
+    assert.equal(primary.lastActivityAt, 0);
+    assert.ok(primary.nextEligibleAt > Date.now());
+    const tests = files.map(f => new LabChatterStateStore(join(dir, f)).read());
+    assert.ok(tests.every(state => state.nextEligibleAt > Date.now()));
+    assert.equal(tests.filter(state => state.lastActivityAt > 0).length, 1);
+  } finally {
+    service.stop();
+  }
 });

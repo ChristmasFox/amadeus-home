@@ -156,7 +156,7 @@ export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: Amade
     if (events) {
       const records = events.render(event.prompt);
       return {
-        appendSystemContext: [snippet, eventRule, '主群聊天有实质进展才可用 amadeus_remember，scope=public，text 填事件摘要，event 填 {"action":"start","title":"短标题"} 或 {"action":"advance","token":"原样复制"}，结束用 end。不要填顶层 action。只追问就自然回答。'].filter(Boolean).join('\n'),
+        appendSystemContext: [snippet, eventRule, '本群聊天有实质进展才可用 amadeus_remember，scope=public，text 填事件摘要，event 填 {"action":"start","title":"短标题"} 或 {"action":"advance","token":"原样复制"}，结束用 end。不要填顶层 action。只追问就自然回答。'].filter(Boolean).join('\n'),
         ...(records ? { prependContext: '研究所日常记录（仅供参考）：\n' + records } : {}),
       };
     }

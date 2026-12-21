@@ -1,4 +1,6 @@
-import { LabEvents, eventRule } from './lab-events.js';
+import { createHash } from 'node:crypto';
+import { TEST_GROUP_IDS } from './thinking-level.js';
+import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
 import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
 import { saulHint } from './saul.js';
 import { groupAis, readExternalAis, resolveAiMentions, type GroupAi } from './external-ais.js';
@@ -164,7 +166,7 @@ export function buildLabChatterPrompt(input: {
   const lines = [
     input.speaker.personaHint,
     '',
-    `现在是主群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。给群里发条带图消息。`,
+    `现在是本群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。给群里发条带图消息。`,
     `群里在线的实验室伙伴：${otherAis}。`,
     `本群成员（可直接用对应 @称呼 呼唤对方）：${members}。`,
     ...(input.hasSaul ? [saulHint] : []),
@@ -488,29 +490,14 @@ async function readWhatsAppAccountE164(accountId: string): Promise<string | unde
   return undefined;
 }
 
-async function readMainGroupIdFromFile(path: string): Promise<string | undefined> {
-  try {
-    const raw = (await readFile(path, 'utf8')).trim();
-    return /@g\.us$/u.test(raw) ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function registerLabChatterService(api: OpenClawPluginApi, config: AmadeusConfig = configFor(api)): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = true;
-  let cachedMainGroupId: string | undefined;
   const lifeStore = new LabLifeStateStore(config.labLifeStateFile);
-  const chatterStateStore = new LabChatterStateStore(config.labChatterStateFile);
-
-  const controller = new LabChatterController({
+  const controllers = new Map<string, LabChatterController>();
+  const busy = new Set<string>();
+  const shared: Omit<LabChatterDeps, 'readMainGroupId'> = {
     policy: labChatterPolicyFromConfig(config),
-    stateStore: chatterStateStore,
-    readMainGroupId: async () => {
-      cachedMainGroupId = await readMainGroupIdFromFile(config.labChatterGroupTargetFile);
-      return cachedMainGroupId;
-    },
     enabledSpeakers: () => discoverLabPersonas(api.config),
     companionE164s: async () => {
       const personas = discoverLabPersonas(api.config);
@@ -536,13 +523,42 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
       store.set(groupId, depth);
     },
     log: (message) => api.logger.info(`amadeus ${message}`),
-  });
+  };
+
+  function refreshGroups() {
+    const main = mainLabGroup(config.labChatterGroupTargetFile);
+    const groups = new Set(TEST_GROUP_IDS);
+    if (main) groups.add(main);
+    for (const group of controllers.keys()) {
+      if (!groups.has(group)) controllers.delete(group);
+    }
+    for (const group of groups) {
+      if (controllers.has(group)) continue;
+      const suffix = TEST_GROUP_IDS.has(group) ? '.test-' + createHash('sha256').update(group).digest('hex').slice(0, 16) : '';
+      controllers.set(group, new LabChatterController({
+        ...shared,
+        stateStore: new LabChatterStateStore(config.labChatterStateFile + suffix),
+        readMainGroupId: async () => group,
+      }));
+    }
+    return main;
+  }
+
+  async function tick(group: string, controller: LabChatterController) {
+    if (busy.has(group)) return;
+    busy.add(group);
+    try {
+      await controller.tick();
+    } catch (error) {
+      api.logger.warn(`amadeus lab chatter tick failed: ${error instanceof Error ? error.message : 'unknown'}`);
+    } finally {
+      busy.delete(group);
+    }
+  }
 
   api.on('before_dispatch', (event, hookContext) => {
     const conversationId = hookContext.conversationId ?? (event as { conversationId?: unknown }).conversationId;
-    if (typeof conversationId === 'string' && cachedMainGroupId && conversationId === cachedMainGroupId) {
-      controller.noteGroupActivity();
-    }
+    if (typeof conversationId === 'string') controllers.get(conversationId)?.noteGroupActivity();
   });
 
   api.registerService({
@@ -552,16 +568,18 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
         api.logger.info('amadeus lab chatter service is off');
         return;
       }
-      cachedMainGroupId = await readMainGroupIdFromFile(config.labChatterGroupTargetFile);
+      refreshGroups();
       stopped = false;
       const pollMs = 5 * 60_000;
       const loop = async (): Promise<void> => {
         if (stopped) return;
-        try {
-          await controller.tick();
-        } catch (error) {
-          api.logger.warn(`amadeus lab chatter tick failed: ${error instanceof Error ? error.message : 'unknown'}`);
+        const main = refreshGroups();
+        let mainTick: Promise<void> | undefined;
+        for (const [group, controller] of controllers) {
+          const pending = tick(group, controller);
+          if (group === main) mainTick = pending;
         }
+        await mainTick;
         if (!stopped) {
           timer = setTimeout(() => { void loop(); }, pollMs);
           timer.unref?.();
