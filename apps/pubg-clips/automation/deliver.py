@@ -16,7 +16,8 @@ from clips.home import Home
 
 HERE = Path(__file__).resolve().parent
 SEND_TIME = time(9, 30)
-LIMIT = 16_000_000
+LIMIT = 96_000_000
+PROFILE = "1080p60-6m-v1"
 
 
 def due(d, now):
@@ -65,7 +66,8 @@ def comment(work, d, movie, machine):
 def prepare(h, movie, cache, stamp):
     if stamp.is_file() and cache.is_file():
         data = ingest_wire.read_json(stamp)
-        if (data["id"] == movie["id"] and data["bytes"] == cache.stat().st_size < LIMIT
+        if (data.get("profile") == PROFILE and data["id"] == movie["id"]
+                and 0 < data["bytes"] == cache.stat().st_size < LIMIT
                 and source.digest(cache) == data["sha256"]):
             return True
     frames = movie["edit"]["frames"]
@@ -76,12 +78,16 @@ def prepare(h, movie, cache, stamp):
             return False
         with tempfile.TemporaryDirectory(dir=cache.parent) as td:
             path = Path(td) / "movie.mp4"
-            mobile._encode(Path(movie["path"]), path, min(3490, int(116000 * 60 / frames) - 240))
-            info = render.check(path, frames, size=(1280, 720))
+            kbps = min(6000, int(750000 * 60 / frames) - 256)
+            mobile.encode_hd(Path(movie["path"]), path, kbps)
+            if path.stat().st_size >= LIMIT:
+                path.unlink()
+                mobile.encode_hd(Path(movie["path"]), path, int(kbps * 0.90))
+            info = render.check(path, frames, size=(1920, 1080))
             size = path.stat().st_size
             if not 0 < size < LIMIT:
                 raise ValueError("mobile_size")
-            meta = dict(id=movie["id"], sha256=source.digest(path), bytes=size, **info)
+            meta = dict(profile=PROFILE, id=movie["id"], sha256=source.digest(path), bytes=size, **info)
             path.replace(cache)
             ingest_wire.publish(stamp, meta)
     return True
@@ -112,7 +118,7 @@ def deliver(h, d, machine, now):
     cmd = ["orb", "-m", machine, "-u", "root", "docker", "exec", "-i", "-w", "/app",
            "openclaw", "node", "--input-type=module", "-e", (HERE / "send.mjs").read_text()]
     ingest_wire.publish(uncertain, meta)
-    result = subprocess.run(cmd, input=header + b"\n" + raw, capture_output=True, timeout=180)
+    result = subprocess.run(cmd, input=header + b"\n" + raw, capture_output=True, timeout=300)
     reply = json.loads(result.stdout)
     if reply.get("phase") == "preflight":
         uncertain.unlink()

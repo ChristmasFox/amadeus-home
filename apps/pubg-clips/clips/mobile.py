@@ -19,6 +19,17 @@ def bitrate(frames: int, limit_mib: int) -> int:
     return min(3490, kbps)
 
 
+def encode_hd(movie: Path, output: Path, kbps: int):
+    """Preserve the daily 1080p60 master dimensions and original AAC mix."""
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+        "-f", "mov", "-threads", "3", "-i", str(movie), "-map", "0:v:0", "-map", "0:a:0",
+        "-map_metadata", "-1", "-c:v", "libx264", "-threads", "5", "-preset", "fast",
+        "-b:v", f"{kbps}k", "-maxrate", "9600k", "-bufsize", "12000k", "-pix_fmt", "yuv420p",
+        "-g", "120", "-c:a", "copy", "-movflags", "+faststart", str(output),
+    ], check=True, timeout=1200, stderr=subprocess.DEVNULL)
+
+
 def _encode(movie: Path, output: Path, kbps: int):
     args = ["ffmpeg", "-hide_banner", "-nostdin", "-xerror", "-v", "error",
             "-protocol_whitelist", "file", "-f", "mov", "-threads", "3", "-i", str(movie),

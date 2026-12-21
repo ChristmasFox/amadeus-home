@@ -28,7 +28,7 @@ class AutomationTests(unittest.TestCase):
         self.current = self.enterContext(patch.object(deliver, "current", return_value=self.movie))
         self.enterContext(patch.object(deliver, "comment", return_value="测试留言"))
         self.enterContext(patch.object(deliver.render, "check", return_value={}))
-        self.encode = self.enterContext(patch.object(deliver.mobile, "_encode",
+        self.encode = self.enterContext(patch.object(deliver.mobile, "encode_hd",
                                           side_effect=lambda _, p, b: p.write_bytes(b"fixture")))
         self.send = self.enterContext(patch.object(subprocess, "run"))
         self.send.return_value = subprocess.CompletedProcess([], 0, json.dumps(
@@ -36,6 +36,23 @@ class AutomationTests(unittest.TestCase):
 
     def tick(self, stamp):
         deliver.deliver(self.home, self.d, "fixture", datetime.fromisoformat("2025-01-02T" + stamp + "+00:00"))
+
+    def test_hd_replaces_legacy_cache_and_retries_oversize(self):
+        self.movie["edit"]["frames"] = 7200
+        cache = self.work / (self.d + ".mobile")
+        stamp = self.work / (self.d + ".mobile.json")
+        cache.write_bytes(b"old")
+        stamp.write_text(json.dumps(dict(id="first", bytes=3, sha256=hashlib.sha256(b"old").hexdigest())))
+
+        def encode(_, path, kbps):
+            with path.open("xb") as f:
+                f.truncate(deliver.LIMIT if kbps == 5994 else 10)
+
+        self.encode.side_effect = encode
+        self.tick("01:00")
+        self.assertEqual([c.args[2] for c in self.encode.call_args_list], [5994, 5394])
+        self.assertEqual(json.loads(stamp.read_text())["profile"], deliver.PROFILE)
+        self.send.assert_not_called()
 
     def test_prepare_early_and_send_current_version_once(self):
         self.tick("01:00")

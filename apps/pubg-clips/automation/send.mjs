@@ -33,7 +33,7 @@ try {
   check(split > 0 && split < 8192);
   const header = JSON.parse(input.subarray(0, split).toString());
   const raw = input.subarray(split + 1);
-  check(pin === header.pin && raw.length === header.size && raw.length < 16_000_000 &&
+  check(pin === header.pin && raw.length === header.size && raw.length < 96_000_000 &&
     raw.subarray(4, 8).toString() === "ftyp" && hash(raw) === header.digest);
   check(typeof header.text === "string" && header.text.length <= 680);
   const sessions = await call("sessions.list", { limit: 400, includeLastMessage: false });
@@ -52,7 +52,7 @@ try {
   const idempotencyKey = "amadeus-clips-daily-" + header.digest.slice(0, 26);
   phase = "send";
   const result = await callGateway({
-    method: "send", mode: "cli", clientName: "cli", timeoutMs: 120000,
+    method: "send", mode: "cli", clientName: "cli", timeoutMs: 240000,
     params: {
       agentId: "main", to, accountId, channel: "whatsapp", sessionKey: matches[0].key,
       idempotencyKey, mediaUrl: filename, contentType: "video/mp4", filename: "Daily-PUBG.mp4",
