@@ -96,13 +96,16 @@ export class LabEvents {
     const active = entries.filter(e => e.state === 'active');
     const past = entries.filter(e => e.state !== 'active');
     const recent = past.filter(e => now - e.updated < 48 * hour).slice(0, 2);
-    const words = Array.from(query.slice(-1200).toLowerCase().matchAll(/(?=([\p{L}\p{N}]{2,3}))/gu), m => m[1]!);
-    const matches = past.filter(e => {
-      if (!query || recent.includes(e)) return false;
-      if (query.includes(e.title)) return true;
-      const subject = [e.title, e.origin, e.text].join(' ').toLowerCase();
-      return words.some(word => subject.includes(word) || e.title.toLowerCase().includes(word.slice(0, 2)));
-    }).slice(0, 2);
+    const question = query.slice(-1200).toLowerCase();
+    const words = [...new Set(Array.from(question.matchAll(/(?=([\p{L}\p{N}]{2,3}))/gu), m => m[1]!))];
+    const matches = past.filter(e => question && !recent.includes(e)).map(entry => {
+      const name = entry.title.toLowerCase();
+      const subject = [name, entry.origin, entry.text].join(' ').toLowerCase();
+      const hits = words.filter(word => subject.includes(word) || name.includes(word.slice(0, 2))).length;
+      return { entry, exact: question.includes(name), hits };
+    }).filter(m => m.exact || m.hits)
+      .sort((a, b) => Number(b.exact) - Number(a.exact) || b.hits - a.hits)
+      .slice(0, 2).map(m => m.entry);
     return [...active, ...recent, ...matches].map(e => JSON.stringify({
       title: e.title, state: e.state, origin: e.origin === e.text ? undefined : e.origin, text: e.text,
       updated: new Date(e.updated).toISOString(),

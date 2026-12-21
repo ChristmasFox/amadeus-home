@@ -88,3 +88,15 @@ test('accepted photo draft progresses silently even when no image can be sent', 
   assert.equal((await controller.tick()).reason, 'image_unavailable');
   assert.match(events.render('', now), /泡面机/u);
 });
+
+test('an exact archived title outranks newer events with the same participant', t => {
+  const { events } = setup(t);
+  for (const [i, title] of ['泡面机', '天线', '微波炉'].entries()) {
+    const now = i * hour;
+    assert.ok(events.apply({ ...start, title }, '真由理帮忙组装', now));
+    const token = JSON.parse(events.render('', now).split('\n')[0]!).token;
+    assert.ok(events.apply({ action: 'end', token }, '真由理试用成功', now + 1));
+  }
+  const result = events.render('真由理，泡面机怎么样了', 75 * hour);
+  assert.equal(JSON.parse(result.split('\n')[0]!).title, '泡面机');
+});
