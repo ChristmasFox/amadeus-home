@@ -364,7 +364,7 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
       sendText: async (text, _progress, theater) => {
         if (!sends.length && local) {
           assert.ok(theater?.first.includes(delegated ? library.mayuri.clock : library.main.clock));
-          assert.ok((delegated ? library.main.delegate : library.main.accept).includes(text));
+          assert.equal(text,scenario === 'offline' ? theater?.first : delegated ? '真由理来画这只猫。' : '😼 我来画这只猫。');
           ack = text;
         }
         sends.push({ kind: 'text', text });
@@ -379,6 +379,7 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
     plan.replyOptions.onAgentRunStart(turn1RunId);
     await boundary.acceptImageGeneration({
       deliverAs: scenario === 'explicit' ? 'self' : 'mayuri',
+      receiptText: scenario === 'explicit' ? '我来画这只猫。' : '真由理来画这只猫。', receiptEmoji: '😼',
       taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId,
     });
     for (const hook of hooks.get('after_tool_call') ?? []) {
@@ -395,7 +396,7 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
 
     if (scenario === 'failure') {
       await boundary.failImageGeneration({ taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId });
-      assert.deepEqual(reactions, ['mayuri:🎨', 'creator:😏', 'mayuri:❌']);
+      assert.deepEqual(reactions, ['mayuri:🎨', 'creator:😼', 'mayuri:❌']);
       assert.match(sends[1]?.text ?? '', /没有生成成功/);
       assert.equal(modelCalls, 0);
       return;
@@ -421,8 +422,8 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
     await boundary.finishImageGeneration({
       taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId,
     });
-    assert.deepEqual(reactions, handoff ? ['mayuri:🎨', 'creator:😏', 'mayuri:✅'] :
-      scenario === 'disconnected' ? ['mayuri:🎨', 'creator:😏', 'creator:🎨', 'creator:✅'] : ['creator:🎨', 'creator:✅']);
+    assert.deepEqual(reactions, handoff ? ['mayuri:🎨', 'creator:😼', 'mayuri:✅'] :
+      scenario === 'disconnected' ? ['mayuri:🎨', 'creator:😼', 'creator:🎨', 'creator:✅'] : ['creator:🎨', 'creator:✅']);
     assert.deepEqual(sends, [
       { kind: 'text', text: ack },
       { kind: handoff ? 'mayuri' : 'image', caption: '画好了，看看这张。' },

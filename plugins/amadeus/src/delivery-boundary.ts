@@ -21,13 +21,14 @@ import { deliverySettlementState, settleDelivery, type DeliveryReceipt } from '.
 import { createDeliverySpeech } from './delivery-speech.js';
 import { speakerVoiceForSessionKey } from './speech-profile.js';
 import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
-import { extractReactTag, reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
+import { taskIntro, type TaskIntro } from './task-intro.js';
+import { reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { detectImageRequestLanguage, type ImageRequestLanguage } from './image-generation-context.js';
 
 export const DELIVERY_BOUNDARY_GLOBAL = '__amadeusDeliveryBoundaryV2_20260930';
-export type ImageGenerationLifecycleInput = Readonly<{
+export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
   taskId: string;
   sessionKey: string;
   requesterAgentId: string;
@@ -298,7 +299,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       if (envelope.silent || !envelope.parts.every(part => part.kind === 'text')) return;
       return envelope.parts.map(part => part.text).join('\n\n');
     },
-    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string, animationStatus?: AnimationStatus, queue?: Promise<void>): Promise<string> {
+    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string, animationStatus?: AnimationStatus, queue?: Promise<void>, intro: TaskIntro = {}): Promise<string> {
       const agentId = animationAgent(sessionKey);
       const port = completionPorts.get(sessionKey);
       const active = () => deliveryRuns.runIdFor(sessionKey) === runId && !deliveryRuns.agentFailed(runId)
@@ -312,8 +313,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       if (!active()) return '';
       const actor = boundary.groupRoundsEnabled(port.conversationId) && labArtist(sessionKey, port.accountId, port.conversationId);
       if (actor && kind === 'failed') return animationStatus && animationStatus !== 'queued' ? animationFailures[animationStatus] : '';
-      const theater = actor ? drawingTheater(actor, actor, 'animation', event => api.logger.info('amadeus theater ' + event), queue) : undefined;
-      const message = theater?.ack ?? await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation', ...(animationStatus ? { animationStatus } : {}) });
+      const theater = actor ? drawingTheater(taskIntro(intro, false).ack, actor, 'animation', event => api.logger.info('amadeus theater ' + event), queue) : undefined;
+      const message = theater ? theater.ack || theater.first : await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation', ...(animationStatus ? { animationStatus } : {}) });
       if (!message || !active()) return '';
       if (kind === 'accepted') await port.send(lifecycleEnvelope(input, kind, message), undefined, theater);
       return message;
@@ -354,20 +355,21 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           const task = imageStatusPorts.get(input.taskId);
           const actor = task && boundary.groupRoundsEnabled(task.conversationId) &&
             labArtist(task.sessionKey, task.accountId, task.conversationId);
+          const intro = taskIntro(input, !!task?.delegate);
           if (task && actor && actor === input.requesterAgentId) {
-            task.theater = drawingTheater(actor, task.delegate ? 'mayuri' : actor, 'image',
+            const unavailable = input.deliverAs === 'mayuri' && !task.delegate && actor !== 'mayuri';
+            task.theater = drawingTheater(unavailable ? '' : intro.ack, task.delegate ? 'mayuri' : actor, 'image',
               event => api.logger.info('amadeus theater ' + event));
           }
           const theater = task?.theater;
-          const message = theater?.ack ?? await lifecycleMessageEnricher({
+          const message = theater ? theater.ack || theater.first : await lifecycleMessageEnricher({
             ...lifecycleSemanticInput(input, 'accepted'),
             ...(task?.delegate ? { delegated: true } : {}),
           });
-          if (task?.delegate) {
-            const ack = extractReactTag(message);
-            try { await task.endImageStatus?.(ack.emoji ?? (actor === 'main' ? '😏' : '👌')); } catch { /* keep the receipt */ }
-            await sendLifecycleNotice(input, 'accepted', ack.text.replace(/@mayuri/giu, '真由理') || '交给真由理啦。', theater);
-          } else await sendLifecycleNotice(input, 'accepted', message, theater);
+          if (task?.delegate && intro.reaction) {
+            try { await task.endImageStatus?.(intro.reaction); } catch { /* keep the receipt */ }
+          }
+          await sendLifecycleNotice(input, 'accepted', message, theater);
         });
       } catch {
         api.logger.warn(`amadeus image lifecycle ${JSON.stringify({ task_id: input.taskId, stage: 'accepted', final_status: 'notification_failed' })}`);

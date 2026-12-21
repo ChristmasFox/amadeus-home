@@ -145,7 +145,9 @@ export function patchImageGenerationToolSource(original) {
     'agent-visible image model hint');
   output = replaceOnce(output,
 `image: Type.Optional(Type.String({ description: "Reference image path/URL for edit." })),`,
-`deliverAs: optionalStringEnum(["self", "mayuri"], { description: "WhatsApp Lab groups: use mayuri for unassigned artwork, self when addressed personally or taking your own selfie. Does not change the chat." }),
+`receiptText: Type.Optional(Type.String({ description: "Lab group: one original in-character Chinese line acknowledging this particular image request. Mention 真由理 if handing off." })),
+        receiptEmoji: Type.Optional(Type.String({ description: "One contextual reaction emoji for this request." })),
+        deliverAs: optionalStringEnum(["self", "mayuri"], { description: "WhatsApp Lab groups: use mayuri for unassigned artwork, self when addressed personally or taking your own selfie. Does not change the chat." }),
         image: Type.Optional(Type.String({ description: "Reference image path/URL for edit; the amadeus-image route accepts a PNG/JPEG/WebP reference up to 10 MiB." })),`,
     'agent-visible reference limit');
   output = replaceOnce(output,
@@ -204,12 +206,12 @@ export function patchImageGenerationToolSource(original) {
 
   output = replaceOnce(output,
 `generationLabel: "image",\n\t\t\t\t\t\tsessionKey: options?.agentSessionKey,`,
-`generationLabel: "image",\n\t\t\t\t\t\tdeliverAs: params.deliverAs,\n\t\t\t\t\t\timageRouteDiagnostic: {\n\t\t\t\t\t\t\tconfiguredLogicalModel: routeAuthority.configuredLogicalModel,\n\t\t\t\t\t\t\ttoolCallId: _toolCallId\n\t\t\t\t\t\t},\n\t\t\t\t\t\tsessionKey: options?.agentSessionKey,`,
+`generationLabel: "image",\n\t\t\t\t\t\tdeliverAs: params.deliverAs, receiptText: params.receiptText, receiptEmoji: params.receiptEmoji,\n\t\t\t\t\t\timageRouteDiagnostic: {\n\t\t\t\t\t\t\tconfiguredLogicalModel: routeAuthority.configuredLogicalModel,\n\t\t\t\t\t\t\ttoolCallId: _toolCallId\n\t\t\t\t\t\t},\n\t\t\t\t\t\tsessionKey: options?.agentSessionKey,`,
     'image task route correlation');
 
   output = replaceOnce(output,
     'await notifyMediaGenerationAsyncTaskStarted({',
-    'await notifyMediaGenerationAsyncTaskStarted({\n\t\t\t\tdeliverAs: params.deliverAs,',
+    'await notifyMediaGenerationAsyncTaskStarted({\n\t\t\t\tdeliverAs: params.deliverAs, receiptText: params.receiptText, receiptEmoji: params.receiptEmoji,',
     'delivery preference for the accepted task');
 
   output = replaceOnce(output,

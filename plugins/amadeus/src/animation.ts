@@ -10,8 +10,11 @@ import { animationFailure, animationFailures, type AnimationStatus } from './ani
 import { deliveryRuns } from './delivery-runs.js';
 import { animationReferencePaths } from './image-assets.js';
 
+import { introFields, type TaskIntro } from './task-intro.js';
+
 const name = 'amadeus_animation';
 const parameters = Type.Object({
+  ...introFields,
   prompt: Type.String({ minLength: 1, maxLength: 1600, description: 'Subject, motion and seamless loop for a native animated GIF.' }),
   useReference: Type.Optional(Type.Boolean({ description: 'Use the reference images attached to this request.' })),
   seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10, default: 5 })),
@@ -21,7 +24,7 @@ type Animation = Static<typeof parameters>;
 function valid(input: Animation): boolean {
   return typeof input?.prompt === 'string' && Boolean(input.prompt.trim()) && input.prompt.length <= 1600
     && !/\p{C}/u.test(input.prompt)
-    && Object.keys(input).every(key => ['prompt', 'useReference', 'seconds'].includes(key))
+    && Object.keys(input).every(key => Object.hasOwn(parameters.properties, key))
     && (input.useReference === undefined || typeof input.useReference === 'boolean')
     && (input.seconds === undefined || (Number.isInteger(input.seconds) && input.seconds >= 3 && input.seconds <= 10));
 }
@@ -38,7 +41,7 @@ async function render(input: Animation, signal: AbortSignal, gif: Buffer): Promi
   }
 }
 
-type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string, status?: AnimationStatus, queue?: Promise<void>) => Promise<string>;
+type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string, status?: AnimationStatus, queue?: Promise<void>, intro?: TaskIntro) => Promise<string>;
 
 export function registerAnimation(api: OpenClawPluginApi, renderClip = render, notice?: AnimationNotice): void {
   api.registerTool(context => {
@@ -82,7 +85,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
     const subject = input.prompt;
     const prior = tail;
     const notify = async (kind: 'accepted' | 'failed', status?: AnimationStatus) => {
-      try { return await notice?.(runId, session, kind, subject, status, kind === 'accepted' ? prior : undefined); }
+      try { return await notice?.(runId, session, kind, subject, status, kind === 'accepted' ? prior : undefined, input); }
       catch { api.logger.warn('amadeus animation notification failed stage=' + kind); return undefined; }
     };
     const deadline = AbortSignal.timeout(480_000);

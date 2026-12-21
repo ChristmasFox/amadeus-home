@@ -1,3 +1,4 @@
+import { taskIntro } from '../src/task-intro.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { drawingTheater, labArtist } from '../src/drawing-theater.js';
@@ -17,8 +18,8 @@ test('each artist has six timed pools and four continuous stories for either med
     assert.equal(labArtist('agent:' + actor + ':whatsapp:group:lab', account, 'lab'), actor);
     assert.equal(labArtist('agent:' + actor + ':whatsapp:direct:lab', account, 'lab'), undefined);
     for (const medium of ['image','animation'] as const) {
-      const theater = drawingTheater(actor, actor, medium, () => {});
-      assert.ok(book[medium === 'image' ? 'accept' : 'animate'].includes(theater.ack));
+      const theater = drawingTheater('接个梗', actor, medium, () => {});
+      assert.equal(theater.ack,'接个梗');
       assert.match(theater.first, /^`🎨 [^`\n]+……「[^`\n]+ 00:00」`$/u);
     }
   }
@@ -28,10 +29,10 @@ test('delegation uses the actual artist, refreshes elapsed time and closes only 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let ms = 0;
   const edits: string[] = [];
-  const job = drawingTheater('main','mayuri','image', () => {}, undefined, () => ms, 0);
+  const job = drawingTheater('交接台词','mayuri','image', () => {}, undefined, () => ms, 0);
   const story = library.mayuri.stories.find(s => job.first.includes(s[0].replace(/^\S+ /u, '')))!;
   assert.ok(story);
-  assert.ok(library.main.delegate.includes(job.ack));
+  assert.equal(job.ack,'交接台词');
   job.play(async s => { edits.push(s); });
   for (const elapsed of [20,40,60,92,120]) {
     ms = elapsed * 1000;
@@ -83,8 +84,8 @@ test('rejected edits are never replayed and the edit window is bounded', async t
 test('sticker receipts use the requester voice and Mayuri scenes for every speaker', async () => {
   for (const speaker of ['main', 'mayuri', 'okabe'] as const) {
     for (const success of [true, false]) {
-      const job = drawingTheater(speaker, 'mayuri', 'sticker', () => {});
-      assert.match(job.ack, /真由理|嘟嘟噜/);
+      const job = drawingTheater(speaker + '剪纸', 'mayuri', 'sticker', () => {});
+      assert.equal(job.ack,speaker + '剪纸');
       assert.match(job.first, /^`✂️ 真由理[^\n]+……「剪剪贴贴～ 00:00」`$/u);
       const edits: string[] = [];
       job.play(async body => { edits.push(body); });
@@ -92,5 +93,14 @@ test('sticker receipts use the requester voice and Mayuri scenes for every speak
       assert.equal(edits.length, 1);
       assert.match(edits[0]!, success ? /完成啦/ : /这次没成/);
     }
+  }
+});
+
+test('task intros keep a single reaction separate from handoff prose and reject control text', () => {
+  const intro = {receiptText:'  猫又跑了？我来。 ',receiptEmoji:'🤦🏻‍♀️'};
+  assert.deepEqual(taskIntro(intro,true),{ack:'猫又跑了？我来。',reaction:intro.receiptEmoji});
+  assert.equal(taskIntro(intro,false).ack,'🤦🏻‍♀️ 猫又跑了？我来。');
+  for (const receiptText of ['@mayuri','[react:🤔]','NO_REPLY','MEDIA:/file','a\nb','x'.repeat(121),null]) {
+    assert.deepEqual(taskIntro({receiptText,receiptEmoji:'🙄🙄'},true),{ack:'',reaction:''});
   }
 });

@@ -22,15 +22,12 @@ const clocks = [0, 20, 40, 80, 120, 180];
 const names = { main: '红莉栖', mayuri: '真由理', okabe: '冈部' };
 export type DrawingTheater = AsyncReceipt;
 
-export function drawingTheater(speaker: Artist, artist: Artist, medium: 'image' | 'animation' | 'sticker',
+export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'animation' | 'sticker',
   log: (event: string) => void, queue?: Promise<void>, now = Date.now, storyRoll = Math.random()) {
   const sticker = medium === 'sticker';
   const owner = sticker ? 'mayuri' : artist;
   const book = library[owner];
-  const voice = library[speaker];
   const video = medium === 'animation';
-  const ack = sticker ? pick(stickerAcks[speaker])
-    : pick(speaker !== artist ? voice.delegate : video ? voice.animate : voice.accept);
   const story = !sticker && storyRoll < 0.2 ? pick(book.stories) : undefined;
   const scenes = sticker ? stickerScenes : book.phases;
   const icon = sticker ? '✂️' : '🎨';
@@ -67,12 +64,6 @@ const videoEndings = {
   main: ['🎬 红莉栖把播放键让给了你，手却还舍不得离开鼠标', '🎞️ 红莉栖悄悄把成片又看了一遍'],
   mayuri: ['🎬 真由理抱着乌帕，给你留了第一排正中间的位置', '🍿 真由理把爆米花推到你手边，放映开始啦'],
   okabe: ['🎬 冈部大手一挥，研究所首映式开场了', '📽️ 冈部关了灯，等你按下播放键'],
-};
-
-const stickerAcks = {
-  main: ['贴纸啊，这个真由理最拿手了。', '好，已经交给真由理剪了。'],
-  mayuri: ['嘟嘟噜♪ 交给真由理剪剪贴贴吧～', '好呀，真由理这就去拿小剪刀～'],
-  okabe: ['特派贴纸制作员真由理，出动！', '贴纸作战启动！这次由真由理主刀！'],
 };
 
 const stickerScenes = [

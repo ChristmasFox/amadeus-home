@@ -1,5 +1,6 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
+import { introFields, taskIntro, type TaskIntro } from './task-intro.js';
 import { Type } from 'typebox';
 import type { WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { deliveryRuns } from './delivery-runs.js';
@@ -10,7 +11,7 @@ import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
 
 const name = 'amadeus_sticker';
-type MakeSticker = { description?: string; text?: string; keepBackground?: boolean } & (
+type MakeSticker = TaskIntro & { description?: string; text?: string; keepBackground?: boolean } & (
   | { action: 'convert' }
   | { action: 'create' | 'edit'; prompt: string }
 );
@@ -19,6 +20,7 @@ export type StickerRequest = MakeSticker | { action: 'save'; description: string
 type StickerCommand = StickerRequest | { action: 'list' };
 
 const parameters = Type.Object({
+  ...introFields,
   action: Type.Union([Type.Literal('convert'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list')]),
   id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$', description: 'Only for send. Use the exact ID returned by list.' })),
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
@@ -137,14 +139,16 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     } else if (active()) await port.sendText('没能确认贴纸送达，先看看群里有没有收到吧。');
     return;
   }
+  const intro = taskIntro(input, actor !== 'mayuri');
   const theater = actor === 'mayuri' && input.action === 'convert' ? undefined :
-    drawingTheater(actor, 'mayuri', 'sticker', event => api.logger.info('amadeus theater ' + event));
+    drawingTheater(intro.ack, 'mayuri', 'sticker', event => api.logger.info('amadeus theater ' + event));
   let finishStatus = async (emoji: string) => port.endImageStatus?.(emoji);
   let success = false;
   let failure = '真由理现在连不上，等她回来再做贴纸吧。';
   try {
     if (!active()) return;
-    await port.beginImageStatus?.(actor === 'mayuri' ? '✂️' : actor === 'main' ? '😏' : '👌').catch(() => undefined);
+    const status = actor === 'mayuri' ? '✂️' : intro.reaction;
+    if (status) await port.beginImageStatus?.(status).catch(() => undefined);
     if (input.action !== 'create' && (!port.referenceImages?.[0] || port.referenceImages.length !== 1)) {
       failure = '请发来或引用一张静态图片，我才能做贴纸哦。';
       throw Error('missing_reference');
@@ -158,7 +162,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       if (!active()) return;
     }
     failure = '这次贴纸没做成，稍后再试一下吧。';
-    if (theater) await port.sendText(theater.ack, true, theater);
+    if (theater) await port.sendText(theater.ack || theater.first, true, theater);
     if (!active()) return;
     const signal = AbortSignal.timeout(330_000);
     const source = await stickerSource(api, input, port, runId);

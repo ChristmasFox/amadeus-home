@@ -58,7 +58,8 @@ const completionHandler=vm.runInNewContext(`${corePatched.slice(completionNode.s
 const trustedAttachment={type:'image',path:'/tmp/openclaw-generated/image.png',mimeType:'image/png'};
 const handle={taskId:'00000000-0000-4000-8000-000000000001',runId:'run-1',requesterSessionKey:'owner-session',requesterAgentId:'main',taskLabel:'a bounded image request',requesterOrigin:{channel:'whatsapp',accountId:'secondary',to:'owner-chat',threadId:9}};
 const startedHandler=vm.runInNewContext(`${corePatched.slice(acceptedNode.start,acceptedNode.end)}; notifyMediaGenerationAsyncTaskStarted`,completionScope);
-await startedHandler({toolName:'image_generate',handle,message:'OpenClaw internal started receipt',callback:async message=>{callbackText=message;},onFailure(){}});
+await startedHandler({toolName:'image_generate',handle,receiptText:'纸飞机交给真由理。',receiptEmoji:'🛩️',message:'OpenClaw internal started receipt',callback:async message=>{callbackText=message;},onFailure(){}});
+assert.equal(accepted[0].receiptText,'纸飞机交给真由理。');assert.equal(accepted[0].receiptEmoji,'🛩️');
 assert.equal(accepted.length,1);assert.equal(accepted[0].taskId,handle.taskId);assert.equal(accepted[0].requestContext,handle.taskLabel);
 assert.equal(callbackText,'OpenClaw internal started receipt','the integration does not parse or reuse started prose');
 const failedNotification=vm.runInNewContext(`${corePatched.slice(acceptedNode.start,acceptedNode.end)}; notifyMediaGenerationAsyncTaskStarted`,{globalThis:{__amadeusDeliveryBoundaryV2_20260930:{version:2,acceptImageGeneration:async()=>{throw new Error('notice failure');}}}});

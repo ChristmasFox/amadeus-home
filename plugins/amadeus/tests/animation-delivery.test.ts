@@ -1,5 +1,4 @@
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
-import { library } from '../src/theater-library.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -131,7 +130,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
     async sendText(text, progress, theater) {
       assert.equal(progress, true);
       if (chat === 'lab') {
-        assert.ok(library[agent as keyof typeof library].animate.includes(text));
+        assert.equal(text,'🐟 让小鱼先游三秒。');
         assert.ok(theater?.first.includes('00:00'));
         theater?.play(async line => { edits.push(line); });
         ack = text;
@@ -151,7 +150,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   let finish!: (value: Buffer) => void;
   const render = new Promise<Buffer>(resolve => { finish = resolve; });
   registerAnimation(api, async () => render, boundary.animationNotice);
-  const event = { runId, toolName: 'amadeus_animation', params: { prompt: '橘猫追鱼' } };
+  const event = { runId, toolName: 'amadeus_animation', params: { prompt: '橘猫追鱼', receiptText:'让小鱼先游三秒。', receiptEmoji:'🐟' } };
   const after = hooks.get('after_tool_call')!;
   const job = after(event, { runId, sessionKey });
   after(event, { runId, sessionKey });

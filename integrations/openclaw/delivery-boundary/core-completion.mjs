@@ -20,7 +20,7 @@ const accepted = `
     if (boundary && boundary.version === 2 && typeof boundary.acceptImageGeneration === "function") {
       try {
         await boundary.acceptImageGeneration({
-          deliverAs: params.deliverAs,
+          deliverAs: params.deliverAs, receiptText: params.receiptText, receiptEmoji: params.receiptEmoji,
           taskId: params.handle.taskId,
           sessionKey: params.handle.requesterSessionKey,
           requesterAgentId: params.handle.requesterAgentId,

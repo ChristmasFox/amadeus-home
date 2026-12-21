@@ -126,7 +126,7 @@ function createWhatsAppReplyPlan(params) {
     const chunks = markdownToWhatsAppChunks(text, params.maxMediaTextChunkLimit ?? resolveTextChunkLimit(params.cfg, 'whatsapp'), resolveMarkdownTableMode$1({ cfg: params.cfg, channel: 'whatsapp', accountId: params.route.accountId }), resolveChunkMode(params.cfg, 'whatsapp', params.route.accountId));
     let sent;
     if (progress && theater && chunks.length === 1 && !text.includes('@')) {
-      const render = body => chunks[0] + '\n\n' + body;
+      const render = body => theater.ack === '' ? body : chunks[0] + '\n\n' + body;
       sent = receipt(await transport.reply(render(theater.first), quote(), edit => {
         void theater.play(line => edit(render(line)));
       }));
