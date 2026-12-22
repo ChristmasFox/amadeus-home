@@ -375,3 +375,13 @@ test('mostly-Chinese speechText has its Japanese subtitle normalized from speech
   assert.equal(decoded.status, 'structured');
   assert.equal(decoded.envelope.parts[0]?.kind, 'voice');
 });
+
+test('embedded media directives and internal paths never become a reply or attachment', () => {
+  for (const value of ['已经发了\nMEDIA:/tmp/stale.png', '/home/node/.openclaw/media/tool-image-generation/old.png']) {
+    for (const raw of [value, wire([{ kind: 'text', text: value }]), wire([{ ...voice, speechText: value }])]) {
+      const reply = decodeAgentReply(context, raw);
+      assert.equal(reply.status, 'malformed');
+      assert.doesNotMatch(JSON.stringify(reply.envelope), /已经发了|MEDIA:|\.png/);
+    }
+  }
+});

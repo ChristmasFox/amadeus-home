@@ -897,7 +897,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   };
   const testScope = {
     ...scope,
-    amadeusTurnJournal: () => ({registerHandoff}),
+    amadeusTurnJournal: () => ({registerHandoff, artOrders: (chat, human, id) => [chat, human, id]}),
     resolveComparableIdentity: ({ jid }) => ({ lid: jid }),
     resolveWhatsAppAccount: ({ accountId }) => ({ authDir: accountId }),
     readWebSelfId: id => ({ lid: id + '@lid' }),
@@ -910,6 +910,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     inbound: { ...params.inbound, conversation: { id: group }, message: { rawBody: '做成贴纸' } },
     transport: { ...params.transport, chatJid: group, conversationKind: 'group', senderJid: participant },
   };
+  testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930.groupRoundsEnabled = chat => chat === group;
   make(params);
   assert.equal(await port.openMayuri(), undefined);
   make({ ...input, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });
@@ -917,6 +918,8 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' } });
   assert.equal(await port.openMayuri(), undefined);
   make(input);
+  assert.deepEqual(port.artOrders, [group, participant, input.inbound.event.id]);
+  await assert.rejects(port.sendText('给你\nMEDIA:/home/node/.openclaw/media/tool-image-generation/test.png'), /media_text_rejected/);
   make({...input,amadeusQuoteSender:{jid:'mayuri@lid'}});
   assert.equal(port.preferredArtist,'mayuri');
   make({...input,amadeusQuoteSender:{jid:'mayuri@lid'},inbound:{...input.inbound,identityMentions:[{platformUserId:'secondary@lid'}]}});

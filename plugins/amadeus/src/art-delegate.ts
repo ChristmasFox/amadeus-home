@@ -12,7 +12,7 @@ import { renderAnimation } from './animation.js';
 import { normalizeAmadeusImageGeometry } from './image-generation-policy.js';
 import { IMAGE_EDIT_PRESERVATION_CONSTRAINT } from './image-assets.js';
 import { taskIntro } from './task-intro.js';
-import type { ArtBrief, Delegation } from './mayuri-art.js';
+import type { ArtBrief, ArtOrderState, Delegation } from './mayuri-art.js';
 
 const name = 'amadeus_delegate';
 const parameters = Type.Object(
@@ -42,6 +42,7 @@ function order(params: Record<string, unknown>): Delegation | undefined {
 
 // All accounts observe the same provider message ID, even with distinct agent runs.
 const turns = new Map<string, { actors: Set<string>; owner?: string }>();
+const stickerOnly = new WeakSet<ArtBrief>();
 const duplicates = new Set<string>();
 export function duplicateArtwork(id: string) {
   return duplicates.has(id);
@@ -87,7 +88,8 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
   api.on(
     'before_tool_call',
     (event, ctx) => {
-      if (!mediaTools.includes(event.toolName)) return;
+      const wrapped = event.toolName === 'tool_call' && ['image_generate', 'amadeus_animation'].includes(String(event.params.id));
+      if (!wrapped && !mediaTools.includes(event.toolName)) return;
       if (event.toolName === 'image_generate' && event.params.action && event.params.action !== 'generate') return;
       const id = event.runId ?? ctx.runId;
       const session = ctx.sessionKey;
@@ -99,7 +101,12 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       if (deliveryRuns.runIdFor(session) !== id) return block('这次请求已结束。');
       const sticker = event.toolName === 'amadeus_sticker';
       if (sticker && ['save', 'send', 'list'].includes(String(event.params.action))) return;
-      if (allowed(session) && (sticker || event.params.deliverAs === 'mayuri'))
+      if (allowed(session) && sticker) stickerOnly.add(brief);
+      if (stickerOnly.has(brief) && (event.toolName !== name || event.params.task !== 'sticker'))
+        return block('群内贴纸只由真由理制作，请调用 amadeus_delegate，task 填 sticker，不能改用普通生图或动画。');
+      // The nested tool hook owns the actual claim.
+      if (wrapped) return;
+      if (allowed(session) && event.params.deliverAs === 'mayuri')
         return block('请只调用 amadeus_delegate 委托真由理。');
       const turn = observeArtwork(brief);
       if (turn.owner || (brief.preferred && brief.preferred !== brief.sender && turn.actors.has(brief.preferred))) {
@@ -111,7 +118,7 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       }
       turn.owner = id;
     },
-    { priority: 100, matcher: mediaTools },
+    { priority: 100, matcher: [...mediaTools, 'tool_call'] },
   );
   api.on(
     'after_tool_call',
@@ -137,6 +144,13 @@ export async function deliverDelegation(
   const brief = deliveryRuns.artBrief(runId, session);
   const active = () => deliveryRuns.delegationFor(runId, session) === request;
   if (!brief || !active()) return;
+  const record = (status: ArtOrderState) => {
+    try { brief.orders?.record(request.task, status); }
+    catch { api.logger.warn('amadeus art order history unavailable'); }
+    api.logger.info('amadeus delegation ' + request.task + ' ' + status);
+  };
+  record('working');
+  let outcome: ArtOrderState = 'failed';
   let sender: ImageDelegate | undefined;
   let theater: ReturnType<typeof drawingTheater> | undefined;
   let success = false;
@@ -162,6 +176,7 @@ export async function deliverDelegation(
     const { work, aside } = await askMayuri(api, brief, request.task, refs, signal);
     if (!active()) return;
     if (work.action === 'clarify') {
+      outcome = 'clarify';
       failure = '';
       await port.sendText(work.question, false, undefined, 'art_handoff');
       port.delivered?.();
@@ -178,6 +193,7 @@ export async function deliverDelegation(
     if (work.action === 'sticker') {
       await deliverSticker(api, port, runId, work.input, options.stickerRenderer, options.stickerCaption, 'chinese', {
         sender,
+        sending: () => { outcome = 'unknown'; },
         reference: refs[0]?.buffer,
         active,
       }).catch((error) => {
@@ -232,10 +248,12 @@ export async function deliverDelegation(
           );
       if (!active()) return;
       failure = '没能确认作品送达，先看看群里有没有收到吧。';
+      outcome = 'unknown';
       const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption);
       if (!sent?.messageId) throw Error();
     }
     if (!active()) return;
+    outcome = 'sent';
     success = true;
     port.delivered?.();
   } catch {
@@ -244,6 +262,7 @@ export async function deliverDelegation(
       port.delivered?.();
     }
   } finally {
+    record(active() ? outcome : 'unknown');
     if (active()) {
       await theater?.finish(success);
       await sender?.react(success ? '✅' : '❌')?.catch(() => undefined);

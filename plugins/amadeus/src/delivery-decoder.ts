@@ -226,6 +226,20 @@ export function assistantHistoryParts(raw: string, sessionKey: string): string[]
 
 /** Sole Agent protocol decoder. The wire object cannot supply asset ids/paths. */
 export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentReplyDecode {
+  const decoded = decodeWire(context, raw);
+  const unsafe = /MEDIA\s*[:：]\s*\S|\/\.openclaw\/media\/|\/var\/lib\/amadeus\/image-assets\//iu;
+  if (decoded.envelope.parts.some(part => Object.values(part).some(value => typeof value === 'string' && unsafe.test(value)))) {
+    return {
+      envelope: createTextDelivery(context, '这条消息没有附上作品，请引用原请求再确认一下。', {
+        source: 'agent_structured_output', fallbackReason: 'invalid_structured_output',
+      }),
+      status: 'malformed',
+    };
+  }
+  return decoded;
+}
+
+function decodeWire(context: DeliveryContext, raw: unknown): AgentReplyDecode {
   // External turns must receive a typed response even when the model violates
   // the wire contract. Keep the message bounded and deterministic; never echo
   // or stringify the malformed model output. Trusted internal turns are

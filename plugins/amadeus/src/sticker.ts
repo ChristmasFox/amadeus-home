@@ -170,7 +170,7 @@ export function selectSticker(variants: Buffer[], answer?: string) {
 
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
   render = renderStickerProofs, describe = artworkCaption, language: 'chinese' | 'japanese' = 'chinese',
-  assignment?: { sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
+  assignment?: { sending?: () => void; sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
   const direct = directArtist(port.sessionKey, port.accountId);
   const actor = direct ?? labArtist(port.sessionKey, port.accountId, port.conversationId);
   if (!actor) return;
@@ -285,6 +285,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const bytes = animated ? await renderSticker(source, finalOptions, signal) : poster;
     failure = '贴纸没能确认送达，先看看有没有收到吧。';
     if (!active()) return;
+    assignment?.sending?.();
     const receipt = await sender.sendSticker(bytes, caption);
     if (!receipt?.messageId) throw Error('missing_sticker_receipt');
     success = true;

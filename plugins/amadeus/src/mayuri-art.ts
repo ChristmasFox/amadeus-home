@@ -14,7 +14,13 @@ export function artQuality(value: unknown) {
 
 export type ArtMedium = 'image' | 'animation' | 'sticker';
 export type Delegation = { task: ArtMedium; receiptText: string };
+export type ArtOrderState = 'working' | 'clarify' | 'failed' | 'unknown' | 'sent';
+export type ArtOrders = {
+  recent(): { medium: ArtMedium; status: ArtOrderState }[];
+  record(medium: ArtMedium, status: ArtOrderState): void;
+};
 export type ArtBrief = {
+  orders?: ArtOrders;
   group: string;
   messageId: string;
   sender: 'main' | 'okabe' | 'mayuri';

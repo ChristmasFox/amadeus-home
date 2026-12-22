@@ -207,3 +207,17 @@ test('Lab handoff separates the requester reaction from Mayuri’s creative choi
     assert.doesNotMatch(context, /别指导她怎么画|自然提到真由理/u);
   }
 });
+
+test('only the associated human run sees recent delegation outcomes across all three roles', () => {
+  const hook = setup().get('before_prompt_build')!;
+  const group = [...TEST_GROUP_IDS][0]!;
+  for (const sender of ['main', 'mayuri', 'okabe'] as const) {
+    const ctx = { runId: 'order-' + sender, sessionKey: 'agent:' + sender + ':whatsapp:group:' + group, channel: 'whatsapp' };
+    deliveryRuns.start({ ...ctx, origin: 'external_user' }, { brief: {
+      group, sender, messageId: 'ask', request: '我的画呢',
+      orders: { recent: () => [{ medium: 'sticker', status: 'clarify' }], record() {} },
+    } });
+    assert.match(hook({}, ctx).appendSystemContext, /贴纸·待补充信息，未制作/);
+    assert.doesNotMatch(hook({}, { ...ctx, runId: ctx.runId + '-other' }).appendSystemContext, /贴纸·待补充信息/);
+  }
+});

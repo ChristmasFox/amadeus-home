@@ -111,7 +111,9 @@ for (const agent of ['main', 'okabe'])
         errors.push('unexpected');
         throw Error();
       };
+      const states: string[] = [];
       const plan = boundary.createWhatsAppPlan({
+        artOrders: { recent: () => [], record: (_, state) => states.push(state) },
         sessionKey,
         accountId,
         conversationId: group,
@@ -169,6 +171,12 @@ for (const agent of ['main', 'okabe'])
       assert.equal(tools.get('amadeus_workshop')!(ctx), null);
       assert.equal(before({ ...event, params: { ...params, prompt: '偷换' } }, ctx)?.block, true);
       assert.equal(before(event, { sessionKey: sessionKey + 'x' })?.block, true);
+      if (task === 'sticker') {
+        for (const toolName of ['amadeus_sticker', 'image_generate', 'amadeus_animation'])
+          assert.equal(before({ toolName, runId, params: { deliverAs: 'self' } }, ctx)?.block, true);
+        assert.equal(before({ toolName: 'tool_call', runId, params: { id: 'image_generate', args: { action: 'generate' } } }, ctx)?.block, true);
+        assert.equal(before({ ...event, params: { ...params, task: 'image' } }, ctx)?.block, true);
+      }
       assert.equal(before(event, ctx), undefined);
       assert.equal((await tools.get('amadeus_delegate')!(ctx)!.execute('t', params)).details.status, 'queued');
       hooks.get('after_tool_call')!(event, ctx);
@@ -185,6 +193,7 @@ for (const agent of ['main', 'okabe'])
       assert.equal(plan.finalize({}), true);
       assert.equal(plan.finalize({}), true);
       await Promise.all(jobs);
+      assert.deepEqual(states, ['working', task === 'clarify' ? 'clarify' : task === 'timeout' ? 'failed' : 'sent']);
       assert.equal(jobs.length, 1);
       assert.deepEqual(errors, []);
       const reaction = task === 'sticker' ? '✂️' : '🎨';

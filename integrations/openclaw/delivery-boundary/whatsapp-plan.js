@@ -43,6 +43,7 @@ function createWhatsAppReplyPlan(params) {
     const id = listWhatsAppSendResultMessageIds(result)[0];
     return id ? { messageId: id } : {};
   };
+  const unsafeMedia = /MEDIA\s*[:：]\s*\S|\/\.openclaw\/media\/|\/var\/lib\/amadeus\/image-assets\//iu;
   const controlToken = /\[\[[^\]\r\n]+\]\]/u;
   const statusReactionController = params.statusReactionController ?? null;
   const directReaction = (emoji) => sendReactionWhatsApp(params.transport.chatJid, messageId, emoji, {
@@ -133,6 +134,7 @@ function createWhatsAppReplyPlan(params) {
   // A progress notice must leave the journal's final-delivery lease in 'running'.
   const progressTransport = params.transport;
   const prepareMentions = async (text) => {
+    if (unsafeMedia.test(text)) throw Error('whatsapp_media_text_rejected');
     const members = peers.length && text.includes('@')
       ? await boundary.groupAis(peers, params.route.accountId, params.transport.chatJid) : peers;
     return resolveCompanionMentions(text, members);
@@ -204,6 +206,9 @@ function createWhatsAppReplyPlan(params) {
   })();
   const plan = boundary.createWhatsAppPlan({
     preferredArtist,
+    artOrders: humanGroup && messageId && boundary.groupRoundsEnabled?.(companionTurn.chatJid) ? amadeusTurnJournal().artOrders?.(
+      companionTurn.chatJid, companionTurn.sender.lid || companionTurn.sender.e164, messageId,
+    ) : undefined,
     artRequest: humanGroup ? params.inbound.message?.rawBody?.trim().slice(0, 2000) : undefined,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
@@ -247,6 +252,7 @@ function createWhatsAppReplyPlan(params) {
         sendIntro: ready.sendArtworkIntro ? async (text, theater) => {
           const sender = listener();
           if (!sender) throw Error('artist_offline');
+          if (unsafeMedia.test(text)) throw Error('whatsapp_media_text_rejected');
           const render = body => text + '\n\n' + body;
           return receipt(await sender.sendArtworkIntro(group, render(theater.first), handoffOptions('mayuri'), edit => {
             void theater.play(line => edit(render(line)));
@@ -263,7 +269,7 @@ function createWhatsAppReplyPlan(params) {
           const sender = listener();
           if (!sender) return;
           markSending();
-          return amadeusStickerDelivery(group, bytes, caption,
+          return amadeusStickerDelivery(group, bytes, unsafeMedia.test(caption) ? undefined : caption,
             async options => receipt(await sender.sendSticker(group, bytes, { ...stickerQuote(), ...options }, animatedSticker(bytes))),
             async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
@@ -274,7 +280,7 @@ function createWhatsAppReplyPlan(params) {
           const sender = listener();
           if (!sender) return;
           markSending();
-          return receipt(await sender.sendMessage(group, caption ?? '', prepared.buffer, prepared.contentType ?? asset.mimeType, {
+          return receipt(await sender.sendMessage(group, unsafeMedia.test(caption) ? '' : caption ?? '', prepared.buffer, prepared.contentType ?? asset.mimeType, {
             accountId: 'mayuri',
             quotedMessageKey: { id: messageId, remoteJid: group, fromMe: false, participant, messageText: '' },
           }));
@@ -424,6 +430,9 @@ function amadeusTurnJournal() {
     CREATE TABLE IF NOT EXISTS turns (
       id TEXT PRIMARY KEY, account TEXT NOT NULL, owner TEXT NOT NULL,
       state TEXT NOT NULL, updated INTEGER NOT NULL, payload TEXT, intent TEXT);
+    CREATE TABLE IF NOT EXISTS art_orders (
+      scope TEXT NOT NULL, request TEXT NOT NULL, owner TEXT NOT NULL, medium TEXT NOT NULL,
+      status TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(scope, request));
     CREATE TABLE IF NOT EXISTS art_handoffs (
       id TEXT PRIMARY KEY, chat TEXT NOT NULL, account TEXT NOT NULL, created INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS art_handoff_age ON art_handoffs(created);
@@ -434,6 +443,7 @@ function amadeusTurnJournal() {
   const crypto = process.getBuiltinModule('node:crypto');
   const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
   const prune = () => {
+    db.prepare("DELETE FROM art_orders WHERE created < ?").run(Date.now() - horizon);
     db.prepare("DELETE FROM art_handoffs WHERE created < ?").run(Date.now() - 86400000);
     db.prepare("DELETE FROM sticker_pairs WHERE created < ?").run(Date.now() - 86400000);
     for (const [id, item] of captions) if (Date.now() - item.at > horizon) captions.delete(id);
@@ -472,6 +482,28 @@ function amadeusTurnJournal() {
     };
   }
   return globalThis.__amadeusTurnJournal = {
+    artOrders(group, human, id) {
+      if (!group?.endsWith('@g.us') || !human || !id) return;
+      // Share only order metadata across accounts. Never persist prompts, paths or media here.
+      const scope = digest(JSON.stringify([group, human]));
+      const request = digest(id);
+      return {
+        recent() {
+          return db.prepare(`SELECT medium, CASE WHEN status='working' AND owner<>? THEN 'unknown'
+            ELSE status END AS status FROM art_orders WHERE scope=? AND request<>? AND created>=?
+            ORDER BY created DESC, rowid DESC LIMIT 3`).all(owner, scope, request, Date.now() - horizon);
+        },
+        record(medium, status) {
+          if (status === 'working') {
+            db.prepare('INSERT OR IGNORE INTO art_orders VALUES(?,?,?,?,?,?)')
+              .run(scope, request, owner, medium, status, Date.now());
+          } else {
+            db.prepare("UPDATE art_orders SET status=? WHERE scope=? AND request=? AND owner=? AND medium=? AND status='working'")
+              .run(status, scope, request, owner, medium);
+          }
+        },
+      };
+    },
     registerHandoff(group, account) {
       if (!group?.endsWith('@g.us') || !['secondary','okabe','mayuri'].includes(account)) throw Error('invalid_art_handoff');
       const id = crypto.randomBytes(16).toString('hex').toUpperCase();

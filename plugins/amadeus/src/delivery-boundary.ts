@@ -56,6 +56,7 @@ export type ImageDelegate = {
 export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
+  artOrders?: import('./mayuri-art.js').ArtOrders;
   artRequest?: string;
   preferredArtist?: string;
   inboundSticker?: string;
@@ -703,7 +704,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             const actor = !port.inboundVoice && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
               ...(port.artRequest && port.messageId && port.conversationId.endsWith('@g.us') && actor
-                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request: port.artRequest, ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
+                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request: port.artRequest, ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
               ...(actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor) } : {}),
             });
