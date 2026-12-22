@@ -76,6 +76,8 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     } };
   }\n`;
   for (const [anchor, replacement] of [
+    ['const stream = await downloadMediaMessage(msg, "stream", {}, {',
+      'const stream = await amadeusInboundStream(msg, message.stickerMessage, {'],
     ['const replyContext = getReplyContext(params.msg, params.authDir);',
       `const replyContext = getReplyContext(params.msg, params.authDir);
       const artRecipient = !shouldBypassMention && amadeusArtworkRecipient(params, conversationId, replyContext, sender);

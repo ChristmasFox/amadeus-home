@@ -35,3 +35,12 @@ test('duel expires on inactivity, respects enabled actors and ends after twelve 
   }
   assert.equal(duel.route('room', 'last', '', true, seats), undefined);
 });
+
+test('worker plugin registration does not reset the in-flight WhatsApp game', async () => {
+  const { registerDeliveryBoundary } = await import('../src/delivery-boundary.js');
+  const api = { on() {}, config: {}, pluginConfig: {}, logger: { warn() {}, info() {} } } as never;
+  const first = registerDeliveryBoundary(api).stickerDuel;
+  assert.equal(first.route('reload@g.us', 'open', '来斗图吧', false, [...actors]), 'secondary');
+  const next = registerDeliveryBoundary(api).stickerDuel;
+  assert.equal(next.route('reload@g.us', 'reply', '', true, [...actors]), 'okabe');
+});

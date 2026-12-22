@@ -74,7 +74,8 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
     const enabled=[];
     for(const accountId of accounts) {
       const msg={admission:{accountId,conversation:{id:group}},platform:{senderJid:sender},sender:{jid:sender},
-        self:{jid:accountId},event:{id:'new'},mentions:mentions.map(jid=>({jid})),payload:{body,...(sticker ? {media:{kind:'sticker'}} : {})},
+        self:{jid:accountId},event:{id:'new'},mentions:mentions.map(jid=>({jid})),payload:{body,...(sticker ? {media:{kind:'sticker',path:sticker==='missing'?undefined:'/inbound/one.webp'},
+          ...(sticker==='quoted'?{}:{channelStructuredContext:[{type:'media',payload:{kind:'sticker'}}]})} : {})},
         quote:{id:'original',sender:{jid:author,label:'Mayuri'},media:{kind}}};
       if((await gate({cfg,msg,replyLogger:{debug(){}}})).shouldProcess) enabled.push(accountId);
     }
@@ -90,9 +91,50 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '来斗图吧'), ['okabe']);
   assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '', true), ['okabe']);
   assert.deepEqual(await recipients(undefined, ['mayuri'], 'someone', 'human', 'lab', '', true), ['mayuri']);
+  assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '', 'missing'), ['secondary']);
+  assert.deepEqual(await recipients('sticker', [], 'mayuri', 'human', 'lab', '加字', 'quoted'), ['mayuri']);
   assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'other', '来斗图吧'), ['secondary']);
   assert.deepEqual(await recipients(undefined, [], 'someone', 'mayuri', 'lab', '来斗图吧'), ['secondary']);
   console.log('WHATSAPP_QUOTED_ARTWORK_SINGLE_RECIPIENT=passed');
+}
+{
+  const source = ['amadeusInboundStream','downloadInboundMedia'].map(name => {
+    const n = functionNode(name,transformed);
+    return transformed.slice(n.start,n.end);
+  }).join('\n');
+  const directPath = '/v/test';
+  for (const scenario of ['success','network','persistent','http','image','no-path','invalid-path','save']) {
+    const msg = { key: { id: 'fixture' } };
+    const stickerMessage = {directPath:scenario==='no-path'?null:scenario==='invalid-path'?'//other':directPath};
+    const media = scenario === 'image' ? {imageMessage:{}} : {stickerMessage};
+    let downloads = 0, saves = 0;
+    const download = vm.runInNewContext(source+'\ndownloadInboundMedia', {
+      resolveInboundMediaMimetype:()=> 'image/webp',console:{warn(){}},setTimeout:cb=>cb(),
+      async downloadMediaMessage(original, mode, opts, ctx) {
+        assert.equal(original,msg);
+        assert.equal(mode,'stream');
+        assert.equal(ctx.logger,'fixture');
+        downloads++;
+        assert.equal(opts.host,downloads===1 ? undefined : 'mmg.whatsapp.net');
+        if (scenario==='http') throw Error('403');
+        if (scenario==='persistent'||(downloads===1 && !['success','save'].includes(scenario))) throw TypeError('fetch failed');
+        return 'body';
+      },
+      async saveMediaStream(data,mime,scope,limit) {
+        saves++;
+        assert.equal(limit,500000);
+        assert.equal(data,'body');
+        if(scenario==='save') throw Error('oversize');
+        return {path:'fixture.webp'};
+      },
+    });
+    const call = download(msg,{logger:'fixture'},500000,media);
+    if (['success','network'].includes(scenario)) assert.equal((await call).saved.path,'fixture.webp');
+    else await assert.rejects(call,/fetch failed|403|oversize/);
+    assert.equal(downloads,['network','persistent'].includes(scenario)?2:1);
+    assert.equal(saves,['network','success','save'].includes(scenario)?1:0);
+  }
+  console.log('WHATSAPP_STICKER_RECOVERY=passed');
 }
 const completionNode=functionNode('wakeMediaGenerationTaskCompletion');
 const acceptedNode=functionNode('notifyMediaGenerationAsyncTaskStarted');

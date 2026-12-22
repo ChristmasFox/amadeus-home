@@ -321,7 +321,9 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     });
   };
 
-  const stickerDuel = new StickerDuel();
+  // Starting the artist worker may register a fresh plugin instance in this gateway.
+  const gateway = globalThis as typeof globalThis & { __amadeusStickerDuelV1?: StickerDuel };
+  const stickerDuel = gateway.__amadeusStickerDuelV1 ??= new StickerDuel();
   const boundary = {
     stickerDuel,
     setReplyLinkBlocked(runId: string, blocked: boolean): void {

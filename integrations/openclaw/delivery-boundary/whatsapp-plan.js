@@ -13,12 +13,35 @@ function amadeusArtworkRecipient(params, group, reply, sender) {
   return mentioned.find(account => ['secondary', 'mayuri', 'okabe'].includes(account)) ?? 'mayuri';
 }
 
+// Baileys normally uses the host from the stanza. On a transport error only,
+// let Baileys retry the same media through its canonical WhatsApp media host.
+// Never replace the attachment, bypass the configured proxy or retry a send.
+async function amadeusInboundStream(msg, sticker, context) {
+  try {
+    return await downloadMediaMessage(msg, 'stream', {}, context);
+  } catch (error) {
+    if (!sticker || error?.message !== 'fetch failed' || typeof sticker.directPath !== 'string' ||
+        !/^\/[^/\\\s]/u.test(sticker.directPath)) throw error;
+    const code = error.cause?.code;
+    const reason = typeof code === 'string' && /^[A-Z0-9_]{1,48}$/u.test(code) ? code : 'NETWORK';
+    console.warn('AMADEUS_STICKER_DOWNLOAD=retry cause=' + reason);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return downloadMediaMessage(msg, 'stream', {host:'mmg.whatsapp.net'}, context);
+  }
+}
+
 // Only a human invitation or subsequent human play may select a single Lab actor.
 function amadeusDuelRecipient(params, group, sender) {
   const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
   const { platform, event, payload } = params.msg;
   if (!boundary?.stickerDuel || !boundary.groupRoundsEnabled(group) || !event?.id ||
       !platform.senderJid || platform.fromMe || !sender || params.mentionText !== undefined) return;
+  // Enrichment also exposes quoted media as payload.media. A reply about a
+  // sticker, or an unavailable attachment, is not a new play.
+  const sticker = payload.media?.kind === 'sticker';
+  if (sticker && (!payload.media.path || payload.mediaList?.length > 1 ||
+      (params.msg.quote && !payload.channelStructuredContext?.some(item =>
+        item.type === 'media' && item.payload?.kind === 'sticker')))) return;
   const accounts = ['secondary', 'okabe', 'mayuri'].filter(accountId =>
     params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled === true);
   // Never classify an unknown companion as a human.
@@ -33,7 +56,7 @@ function amadeusDuelRecipient(params, group, sender) {
   if (mentions.length && !target) return;
   const text = String(payload.commandBody ?? payload.body ?? '');
   return boundary.stickerDuel.route(group, event.id, target ? text.replace(/@\d+\b/gu, '').trim() : text,
-    payload.media?.kind === 'sticker' && !(payload.mediaList?.length > 1), accounts, target);
+    sticker, accounts, target);
 }
 
 function createWhatsAppReplyPlan(params) {
