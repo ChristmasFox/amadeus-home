@@ -107,11 +107,13 @@ def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
 
     events = {}
 
-    def add(at, kind, actor, target=None):
+    def add(at, kind, actor, target=None, special=False):
         key = json.dumps([match_id, at.isoformat(), kind, actor, target])
         uid = hashlib.sha256(key.encode()).hexdigest()
         events[uid] = {"id": uid, "at": at.isoformat(), "kind": kind,
                        "actor": role(actor) if actor else "squad"}
+        if special:
+            events[uid]["special"] = True
         if target:
             events[uid]["target"] = role(target)
         if actor == player_id and kind == "knock":
@@ -121,6 +123,11 @@ def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
 
     knocks = {}
     for item in logs:
+        if item["_T"] == "LogPlayerCreate" and (item.get("character") or {}).get("accountId") == player_id:
+            at = instant(item["_D"])
+            if start < at < end:
+                add(at, "respawn", player_id)
+            continue
         if item["_T"] not in _ACTIONS:
             continue
         at = instant(item["_D"])
@@ -136,12 +143,27 @@ def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
         elif victim in squad:
             add(at, loss, victim)
         elif actor in squad and victim:
-            add(at, kind, actor, victim)
+            damage = item.get("killerDamageInfo") or item.get("finishDamageInfo") or item
+            category = str(damage.get("damageTypeCategory", "")) if isinstance(damage, dict) else ""
+            add(at, kind, actor, victim, special=category.startswith(("Damage_Explosion", "Damage_Vehicle", "Damage_Groggy")))
     results = (ending.get("gameResultOnFinished") or {}).get("results", [])
     if any(r.get("teamId") == team and r.get("rank") == 1 for r in results):
         add(end, "win", None)
+    timeline = sorted(events.values(), key=lambda e: instant(e["at"]))
+    # Start alive. A knock is not a death. Include earlier life transitions even
+    # when the OBS replay starts long after the player switched to spectating.
+    dead_since = None
+    for event in timeline:
+        if event["actor"] == "self" and event["kind"] == "death":
+            dead_since = instant(event["at"])
+        elif ((event["actor"] == "self" and event["kind"] in ("respawn", "down"))
+              or (event["kind"] == "revive" and event.get("target") == "self")):
+            dead_since = None
+        elif (event["actor"] == "squad" and event["kind"] in ("kill", "knock")
+              and dead_since is not None and instant(event["at"]) > dead_since):
+            event["after_death"] = True
     return {"match_id": match_id, "start": start.isoformat(), "end": end.isoformat(),
-            "events": sorted(events.values(), key=lambda e: instant(e["at"]))}
+            "events": timeline}
 
 
 def read_match(archive: Path, match_id: str, player_id: str) -> dict:

@@ -52,6 +52,22 @@ class TelemetryTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
+    def test_squad_eligibility_across_respawn(self):
+        events = logs("lives")
+        for i, victim in enumerate([ENEMY, ME, ENEMY, ME, ENEMY, None, ENEMY, ME, ENEMY]):
+            data = dict(_D=f"2026-01-01T16:00:0{i}Z")
+            if victim is None:
+                data.update(_T="LogPlayerCreate", character=ME)
+            elif i == 1:
+                data.update(_T="LogPlayerMakeGroggy", attacker=ENEMY, victim=ME)
+            else:
+                data.update(_T="LogPlayerKillV2", killer=ALLY if victim is ENEMY else ENEMY, victim=victim)
+            events.append(data)
+        archive_match(self.root, "lives", events)
+        match = read_match(self.root, "lives", "pilot")
+        self.assertEqual([e.get("after_death", False) for e in match["events"] if e["actor"] == "squad"],
+                         [False, False, True, False, True])
+
     def test_link_knock_to_confirmed_kill(self):
         events = logs("paired")
         events[2:2] = [

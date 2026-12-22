@@ -25,13 +25,15 @@ class Home:
     encoder: str = "auto"
     notifications: str = "all"
     hype_from: str | None = None
+    vision_from: str | None = None
+    vision_machine: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Home":
         data = json.loads(path.read_bytes())
         keys = ("state", "inbox", "library", "exports", "archive")
         if not isinstance(data, dict) or data.keys() - {
-                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications", "hype_from"}:
+                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications", "hype_from", "vision_from", "vision_machine"}:
             raise ValueError("invalid_settings")
         for key in keys:
             data[key] = Path(data[key])
@@ -44,6 +46,11 @@ class Home:
             data["music"] = Path(music)
         player = os.environ.get("PUBG_CLIPS_PLAYER_ID", "").strip()
         home = cls(**data, player_id=player)
+        if home.vision_from is not None:
+            import re
+            if (not home.hype_from or date.fromisoformat(home.vision_from).isoformat() != home.vision_from
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}", home.vision_machine or "")):
+                raise ValueError("invalid_vision_settings")
         if home.hype_from is not None and (
                 not isinstance(home.hype_from, str) or date.fromisoformat(home.hype_from).isoformat() != home.hype_from
                 or music not in ("rotate", "rejoin")):

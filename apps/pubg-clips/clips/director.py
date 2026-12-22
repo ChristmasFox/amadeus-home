@@ -23,6 +23,8 @@ class Mark:
     kind: str
     knock_id: str | None = None
     conversion: str | None = None
+    teammate: bool = False
+    score: int = 0
 
 
 @dataclass(frozen=True)
@@ -256,12 +258,19 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
     if source.get("match_id") and source["match_id"] != mid:
         return "wrong_match"
     marks = []
+    review = source.get("review", {}) if multi else {}
     for event in sorted(match["events"], key=lambda e: _time(e["at"])):
         kind = _action(event)
+        decision = review.get(event["id"])
+        if (decision and event.get("after_death") and event["actor"] == "squad"
+                and event["kind"] in ("knock", "kill")):
+            kind = event["kind"]
         if event["kind"] == "win" and event["actor"] == "squad" and (marks or multi):
             kind = "win"
         if kind:
-            marks.append(Mark(event["id"], _time(event["at"]) - origin, kind, event.get("knock_id")))
+            marks.append(Mark(event["id"], _time(event["at"]) - origin, kind, event.get("knock_id"),
+                              teammate=event["actor"] == "squad" and kind in ("kill", "knock"),
+                              score=decision[0] if decision else 0))
             if kind == "death" and not multi:
                 break
     correction = _aligned(marks, anchors, frames) if anchors else None
@@ -273,6 +282,10 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
         points = tuple(replace(m, frame=m.frame + (correction or 0), conversion=conversions.get(m.uid)) for m in marks
                        if m.kind not in ("down", "death")
                        and margin <= m.frame + (correction or 0) < frames - margin)
+        # Hide an off-screen settlement only if its personal knock remains in this very recording.
+        knocks = {m.uid for m in points if m.kind == "knock" and not m.teammate}
+        points = tuple(m for m in points if not (m.kind == "kill" and m.knock_id in knocks
+                       and review.get(m.uid, True) is None))
         if not points:
             return "no_personal_event"
         return Candidate(origin, mid, Cut(source, max(0, _time(match["start"]) - origin), frames,
@@ -342,9 +355,10 @@ def _order(chosen: list[Candidate], hook_frames: int) -> tuple[list[Cut], str]:
 
 def _weight(c: Candidate) -> tuple:
     kinds = [m.kind for m in c.cut.marks]
-    return ("win" in kinds, len({m.uid if m.kind == "kill" else m.conversion
+    personal = any(not m.teammate and m.kind in ("knock", "kill") for m in c.cut.marks)
+    return ("win" in kinds, personal if "review" in c.cut.source else False, len({m.uid if m.kind == "kill" else m.conversion
                               for m in c.cut.marks if m.kind == "kill" or m.conversion}),
-            kinds.count("knock"), len(kinds))
+            kinds.count("knock"), len(kinds), max(m.score for m in c.cut.marks))
 
 
 def _encounters(pool: list[Candidate], gap: int = 9) -> list[Candidate]:
@@ -468,7 +482,14 @@ def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected
                 options.append((clipped, abs(a - start) + abs(b - end), start, end))
         if options:
             a, b = min(options)[-2:]
-        cuts.append(replace(cut, first=a, stop=b, role=role))
+        accent = cut.accent
+        if accent is None:
+            for mark in sorted(cut.marks, key=lambda m: -m.score):
+                decision = cut.source.get("review", {}).get(mark.uid)
+                if decision and a <= decision[1] < b and abs(decision[1] - mark.frame) <= 2 * FPS:
+                    accent = decision[1]
+                    break
+        cuts.append(replace(cut, first=a, stop=b, role=role, accent=accent))
         at += b - a
     expected = {m.uid for m in marks if m.kind == "kill"}
     missing = expected - {m.uid for cut in cuts for m in cut.marks}

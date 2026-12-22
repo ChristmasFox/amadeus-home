@@ -69,11 +69,14 @@ def _reason(report: dict) -> str:
     return "coverage_unknown"
 
 
-def _edit(home: Home, report: dict, catalog: list[dict], choices: dict) -> tuple[list[dict], dict]:
+def _edit(home: Home, report: dict, catalog: list[dict], choices: dict, *, generate=False) -> tuple[list[dict], dict]:
     materials = [source.analyse(home.state, m) for m in catalog]
     if home.hype_from and report["day"] >= home.hype_from:
         from .visual import recover_clocks
         materials = recover_clocks(materials)
+        if home.vision_from and report["day"] >= home.vision_from and not choices:
+            from . import vision
+            materials = vision.apply(home, report, materials, generate=generate)
     edit = director.plan(materials, report, overrides=choices, bpm=home.bpm,
                          beat_offset=home.beat_offset, player_id=home.player_id,
                          hype=bool(home.hype_from and report["day"] >= home.hype_from))
@@ -144,7 +147,7 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
                 prior_movie = jobs.latest(home.exports, date)
                 if prior_movie and prior_movie["id"] == completed["job"]:
                     return {**summary, "status": "reused", "id": prior_movie["id"], "path": prior_movie["path"]}
-        materials, edit = _edit(home, report, catalog, choices)
+        materials, edit = _edit(home, report, catalog, choices, generate=automatic)
         if not edit["shots"]:
             reason = "no_trusted_shots" if materials else "no_footage"
             _notice(home, date, "edit_skipped", revision + reason, reason=reason)

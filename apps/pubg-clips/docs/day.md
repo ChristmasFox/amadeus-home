@@ -51,4 +51,4 @@ python3.11 -m clips.day stored  --state "$STATE" --day "$DAY"
 
 `clips.telemetry.read_match(archive, match_id, player_id)` 按 `RawTelemetryArchive` v1 格式只读最新版本，校验 gzip 和原文的长度与 SHA-256。压缩包上限 32 MiB，原文上限 96 MiB。校验比赛定义、唯一开局与结束事件，以及开局名单中的本人账号。日结另要求原始开局落在快照开局时刻后的首秒内。单场失败抛出 `TelemetryError`，日结保留其他通过的场次。
 
-返回的 `start`、`end` 和事件的 `at` 均为 UTC。只保留本人及同队的击倒、淘汰、倒地、阵亡、扶人和夺冠。以开局名单确定队友。事件的 `actor` 为 `self` 或 `squad`，倒地和阵亡时表示当事人，夺冠表示队伍。扶人另含 `target`。无关队伍的事件、昵称、原始账号和原始事件正文不会进入事件清单。
+返回的 `start`、`end` 和事件的 `at` 均为 UTC。只保留本人及同队的击倒、淘汰、倒地、阵亡、扶人、本人重生和夺冠。以开局名单确定队友。事件的 `actor` 为 `self` 或 `squad`，倒地和阵亡时表示当事人，夺冠表示队伍。扶人另含 `target`。无关队伍的事件、昵称、原始账号和原始事件正文不会进入事件清单。
