@@ -54,7 +54,7 @@ function valid(input: unknown): input is StickerCommand {
   if (p.style !== undefined && !stickerStyles.some(value => value === p.style)) return false;
   if (p.layout !== undefined && !stickerLayouts.some(value => value === p.layout)) return false;
   if (p.keepBackground !== undefined && typeof p.keepBackground !== 'boolean') return false;
-  if (p.prompt !== undefined && (typeof p.prompt !== 'string' || !p.prompt.trim() || p.prompt.length > 1600 || /\p{C}/u.test(p.prompt))) return false;
+  if (p.prompt !== undefined && (typeof p.prompt !== 'string' || (p.action !== 'revise' && !p.prompt.trim()) || p.prompt.length > 1600 || /\p{C}/u.test(p.prompt))) return false;
   switch (p.action) {
     case 'list':
     case 'convert': return true;

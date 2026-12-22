@@ -308,7 +308,7 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   assert.equal(new StickerAlbum(join(state, 'life.json'), 'other').draft(webp), undefined);
   for (const text of ['晚安', '']) {
     const local = turn('mayuri', [path], state, false, path);
-    const request = { action: 'revise', text, id: '00000000', prompt: '仅替换配字',
+    const request = { action: 'revise', text, id: '00000000', prompt: text ? ' ' : '仅替换配字',
       style: 'auto', layout: 'auto', keepBackground: true };
     const tool = local.factory({sessionKey:local.sessionKey})!;
     assert.equal((await tool.execute('call', request)).details.status, 'queued');
