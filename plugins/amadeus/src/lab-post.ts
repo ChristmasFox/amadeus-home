@@ -5,6 +5,8 @@ export const POST_IMAGE_TIMEOUT_MS = 600_000;
 
 export const POST_VOICE = '想说什么、怎么说都由你。只分享适合公开的内容，不引用私聊或编造群友的发言。';
 
+export const POST_IMAGE_STYLE = '配图画风：2011 年命运石之门 TV 动画画风，低饱和色彩，柔和的过曝光线，带有生活气息的日式动画背景。若场景在秋叶原未来道具研究所（略显陈旧的出租屋），按当前画面需要自然带入相关细节（如橄榄绿色沙发、浅色矮桌、白色冰箱、米色折帘、昏暗的实验区），不要硬塞无关家具；外出场景按实际地点描写。自由构图与机位，无文字和水印。';
+
 function compact(text: string): string {
   return text.toLowerCase().replace(/@[\p{L}\p{N}_+]+/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
 }

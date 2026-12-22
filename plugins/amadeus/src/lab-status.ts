@@ -1,6 +1,6 @@
 import { mainLabGroup } from './lab-events.js';
 import { registerStatusPhoto } from './status-photo-tool.js';
-import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
+import { draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE } from './lab-post.js';
 import { prunePhotos } from './status-photo.js';
 import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -88,12 +88,13 @@ export function buildStatusPostPrompt(input: {
     `今天的心情是「${input.daily.mood}」，原本在忙「${input.daily.currentActivity}」，这些只作背景。`,
     POST_VOICE,
     `发一条 WhatsApp 动态，配图与文案相符。视角：${visualDirection}。`,
+    POST_IMAGE_STYLE,
     ...(recentPosts.length ? [
       `近期已发动态（仅作为避重参考）：${JSON.stringify(recentPosts)}`,
     ] : []),
     '',
     '只输出 JSON。',
-    '{"caption":"中文动态","imageSummary":"简短中文图片摘要","imagePrompt":"English anime visual novel illustration prompt, no text or watermark"}',
+    '{"caption":"中文动态","imageSummary":"简短中文图片摘要","imagePrompt":"English 2011 Steins;Gate TV anime style illustration prompt matching the moment, low-saturation colors, soft slightly overexposed lighting, no text or watermark"}',
   ].join('\n');
 }
 

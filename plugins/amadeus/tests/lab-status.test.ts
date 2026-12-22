@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { discoverLabPersonas } from '../src/lab-personas.js';
 import { LabLifeStateStore, renderLifeStatePromptContext, STATUS_TTL_MS } from '../src/lab-life-state.js';
-import { buildStatusJidList, LabStatusController } from '../src/lab-status.js';
-import { LabChatterController } from '../src/lab-chatter.js';
+import { buildStatusJidList, buildStatusPostPrompt, LabStatusController } from '../src/lab-status.js';
+import { buildLabChatterPrompt, LabChatterController, localClockParts } from '../src/lab-chatter.js';
 
 test('discoverLabPersonas automatically picks up built-in and future WhatsApp agents from OpenClaw config', () => {
   const personas = discoverLabPersonas({
@@ -235,4 +235,28 @@ test('LabChatterController attaches generated photo on every successful send', a
   assert.equal(sent[0]!.hasImage, true);
   assert.match(sent[0]!.message, /@\+8613800138000/u);
   assert.equal(sent[0]!.nameCaption, '嘟嘟噜♪ 真由理刚缝好的新裙子，@Arthur 觉得好看吗～');
+});
+
+test('status and chatter image prompts specify 2011 Steins;Gate TV anime style with on-demand lab visual anchors', () => {
+  const [kurisu] = discoverLabPersonas({ channels: { whatsapp: { defaultAccount: 'secondary', accounts: { secondary: { enabled: true } } } } });
+  const clock = localClockParts(Date.parse('2026-12-22T07:00:00Z'));
+  const statusPrompt = buildStatusPostPrompt({
+    persona: kurisu!,
+    daily: { dayKey: '2026-12-22', mood: '专注', currentActivity: '整理实验数据', plannedPosts: 2, updatedAt: Date.now() },
+    clock,
+    perspective: 'character',
+    recentPosts: [],
+  });
+  const chatterPrompt = buildLabChatterPrompt({
+    speaker: kurisu!,
+    clock,
+    otherSpeakers: [],
+    memberNames: ['Arthur'],
+    withPhoto: 'pov',
+  });
+  for (const prompt of [statusPrompt, chatterPrompt]) {
+    assert.match(prompt, /2011 年命运石之门 TV 动画画风/u);
+    assert.match(prompt, /橄榄绿色沙发.*米色折帘.*昏暗的实验区/u);
+    assert.match(prompt, /2011 Steins;Gate TV anime style/u);
+  }
 });

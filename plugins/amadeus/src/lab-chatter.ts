@@ -1,7 +1,7 @@
 import { StickerJokes, publicJoke } from './sticker-jokes.js';
 import { allowsLabAutomation } from '@agent/identity';
 import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
-import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
+import { draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE } from './lab-post.js';
 import { StickerAlbum } from './sticker-album.js';
 import { renderSticker, stickerStyles } from './sticker-render.js';
 import { saulHint } from './saul.js';
@@ -180,7 +180,8 @@ export function buildLabChatterPrompt(input: {
     '按需 @，最多一人。',
     ...(input.recentChatter?.length ? ['近期冒泡（仅供避重）：' + JSON.stringify(input.recentChatter)] : []),
     '图文说同一件事，图片视角：' + view + '。只输出 JSON。',
-    '{"text":"中文群消息","imagePrompt":"English anime visual novel illustration prompt matching the moment, character, place and time, no text or watermark"}',
+    POST_IMAGE_STYLE,
+    '{"text":"中文群消息","imagePrompt":"English 2011 Steins;Gate TV anime style illustration prompt matching the moment, character, place and time, low-saturation colors, soft slightly overexposed lighting, no text or watermark"}',
   );
   return lines.join('\n');
 }
