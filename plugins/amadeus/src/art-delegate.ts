@@ -102,8 +102,17 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       if (!brief || !id || !session) return;
       if (deliveryRuns.runIdFor(session) !== id) return block('这次请求已结束。');
       const sticker = event.toolName === 'amadeus_sticker';
-      if (sticker && ['save', 'send', 'list'].includes(String(event.params.action))) return;
-      if (allowed(session) && sticker) stickerOnly.add(brief);
+      if (brief.duel !== undefined) {
+        if (!brief.duel) return block('斗图已结束。');
+        if (sticker && event.params.action === 'send') {
+          if (!deliveryRuns.stickerChoice(id, session)?.canPlay(event.params.id))
+            return block('请只发本轮候选。没有合适的贴纸就由真由理现做。');
+        } else if (!(sticker && brief.sender === 'mayuri' && event.params.action === 'create') &&
+                   !(event.toolName === name && event.params.task === 'sticker')) {
+          return block('本轮只能发一张候选贴纸，或由真由理原创一张贴纸接招。');
+        }
+      } else if (sticker && ['save', 'send', 'list'].includes(String(event.params.action))) return;
+      if (!brief.duel && allowed(session) && sticker) stickerOnly.add(brief);
       if (stickerOnly.has(brief) && (event.toolName !== name || event.params.task !== 'sticker'))
         return block('群内贴纸只由真由理制作，请调用 amadeus_delegate，task 填 sticker，不能改用普通生图或动画。');
       // The nested tool hook owns the actual claim.

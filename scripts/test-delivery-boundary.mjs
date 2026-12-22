@@ -48,12 +48,14 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
 {
   // Execute the deployed group admission function, before model or tool selection.
   const source = installCompanionMentions(transformed);
-  const parts = ['applyGroupGating','amadeusArtworkRecipient','amadeusOkabeNativeMentionAllowed','amadeusGroupBot']
+  const parts = ['applyGroupGating','amadeusDuelRecipient','amadeusArtworkRecipient','amadeusOkabeNativeMentionAllowed','amadeusGroupBot']
     .map(name => { const node = functionNode(name,source); return source.slice(node.start,node.end); });
   const accounts = ['secondary','okabe','mayuri'];
   const cfg = {channels:{whatsapp:{accounts:Object.fromEntries(accounts.map(a=>[a,{enabled:true}]))}}};
   const gate = vm.runInNewContext(parts.join('\n')+'\napplyGroupGating',{
-    __amadeusDeliveryBoundaryV2_20260930:{ groupRoundsEnabled: group => group==='lab' },
+    __amadeusDeliveryBoundaryV2_20260930:{ groupRoundsEnabled: group => group==='lab',
+      stickerDuel: { route: (_group, _id, text, sticker, _accounts, target) =>
+        text === '来斗图吧' || sticker ? target ?? 'okabe' : undefined } },
     getSenderIdentity: msg=>msg.sender, getSelfIdentity: msg=>msg.self,
     requireWhatsAppInboundAdmission: msg=>msg.admission,
     resolveWhatsAppInboundPolicy: ({accountId})=>({account:{accountId},resolveConversationGroupPolicy:()=>({})}),
@@ -68,11 +70,11 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
     resolveInboundMentionDecision:({facts,policy})=>({shouldSkip:policy.requireMention&&!facts.wasMentioned&&!facts.implicitMentionKinds.length}),
     shouldWarnForGroupDrop:()=>false,skipGroupMessageAndStoreHistory:()=>({shouldProcess:false}),
   });
-  async function recipients(kind, mentions=[], author='mayuri', sender='human',group='lab') {
+  async function recipients(kind, mentions=[], author='mayuri', sender='human',group='lab',body='继续',sticker=false) {
     const enabled=[];
     for(const accountId of accounts) {
       const msg={admission:{accountId,conversation:{id:group}},platform:{senderJid:sender},sender:{jid:sender},
-        self:{jid:accountId},event:{id:'new'},mentions:mentions.map(jid=>({jid})),payload:{body:'继续'},
+        self:{jid:accountId},event:{id:'new'},mentions:mentions.map(jid=>({jid})),payload:{body,...(sticker ? {media:{kind:'sticker'}} : {})},
         quote:{id:'original',sender:{jid:author,label:'Mayuri'},media:{kind}}};
       if((await gate({cfg,msg,replyLogger:{debug(){}}})).shouldProcess) enabled.push(accountId);
     }
@@ -85,6 +87,11 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   }
   assert.deepEqual(await recipients(undefined),['secondary','mayuri']);
   assert.deepEqual(await recipients('image',[],'mayuri','human','elsewhere'),['secondary','mayuri']);
+  assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '来斗图吧'), ['okabe']);
+  assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '', true), ['okabe']);
+  assert.deepEqual(await recipients(undefined, ['mayuri'], 'someone', 'human', 'lab', '', true), ['mayuri']);
+  assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'other', '来斗图吧'), ['secondary']);
+  assert.deepEqual(await recipients(undefined, [], 'someone', 'mayuri', 'lab', '来斗图吧'), ['secondary']);
   console.log('WHATSAPP_QUOTED_ARTWORK_SINGLE_RECIPIENT=passed');
 }
 const completionNode=functionNode('wakeMediaGenerationTaskCompletion');
@@ -1025,6 +1032,16 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   } });
   assert.equal((await port.sendSticker(motion)).messageId, 'motion');
   assert.equal((await port.sendSavedSticker(motion)).messageId, 'motion');
+  const duelBoundary = testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930;
+  duelBoundary.stickerDuel = {turn: () => ({ account: 'mayuri', number: 2 })};
+  make({...input, route: {...input.route, accountId:'mayuri'}, transport: {...input.transport,
+    sendMedia: async (payload, options) => {
+      assert.match(options.messageId, /^handoff-/);
+      return {providerAccepted:true, messageId:options.messageId};
+    }}});
+  await port.sendSavedSticker(motion);
+  await port.sendSticker(bytes, '出招');
+  delete duelBoundary.stickerDuel;
   const sticker = { kind: 'sticker', path: '/inbound/saved.webp', contentType: 'image/webp' };
   for (const accountId of ['secondary', 'mayuri', 'okabe']) {
     make({ ...input, route: { ...input.route, accountId },

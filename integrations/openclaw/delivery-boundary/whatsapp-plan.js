@@ -13,6 +13,29 @@ function amadeusArtworkRecipient(params, group, reply, sender) {
   return mentioned.find(account => ['secondary', 'mayuri', 'okabe'].includes(account)) ?? 'mayuri';
 }
 
+// Only a human invitation or subsequent human play may select a single Lab actor.
+function amadeusDuelRecipient(params, group, sender) {
+  const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
+  const { platform, event, payload } = params.msg;
+  if (!boundary?.stickerDuel || !boundary.groupRoundsEnabled(group) || !event?.id ||
+      !platform.senderJid || platform.fromMe || !sender || params.mentionText !== undefined) return;
+  const accounts = ['secondary', 'okabe', 'mayuri'].filter(accountId =>
+    params.cfg.channels?.whatsapp?.accounts?.[accountId]?.enabled === true);
+  // Never classify an unknown companion as a human.
+  for (const accountId of accounts) {
+    const peer = readWebSelfId(resolveWhatsAppAccount({ cfg:params.cfg, accountId }).authDir);
+    if (!peer?.jid && !peer?.lid && !peer?.e164) return;
+  }
+  const bot = identity => amadeusGroupBot(params.cfg, group, identity);
+  if (bot(sender)) return;
+  const mentions = getMentionIdentities(params.msg, params.authDir);
+  const target = mentions.map(bot).find(account => accounts.includes(account));
+  if (mentions.length && !target) return;
+  const text = String(payload.commandBody ?? payload.body ?? '');
+  return boundary.stickerDuel.route(group, event.id, target ? text.replace(/@\d+\b/gu, '').trim() : text,
+    payload.media?.kind === 'sticker' && !(payload.mediaList?.length > 1), accounts, target);
+}
+
 function createWhatsAppReplyPlan(params) {
   const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
   if (!boundary || boundary.version !== 2) throw new Error('amadeus_delivery_boundary_unavailable');
@@ -191,6 +214,11 @@ function createWhatsAppReplyPlan(params) {
   }
   const direct = params.transport.conversationKind === 'direct' && sessionKey?.includes(':direct:');
   const humanGroup = companionTurn?.human && companionTurn.chatJid === params.inbound.conversation.id;
+  const round = humanGroup && boundary.stickerDuel?.turn(companionTurn.chatJid, messageId);
+  const duel = round && round.account === params.route.accountId && round.number > 0;
+  const duelQuote = account => duel
+    ? { ...stickerQuote(), messageId: amadeusTurnJournal().registerHandoff(companionTurn.chatJid, account) }
+    : stickerQuote();
   const attachment = params.inbound.media?.length === 1 ? params.inbound.media[0] : undefined;
   const preferredArtist = (() => {
     if (!humanGroup) return;
@@ -212,7 +240,7 @@ function createWhatsAppReplyPlan(params) {
     artRequest: humanGroup ? params.inbound.message?.rawBody?.trim().slice(0, 2000) : undefined,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
-      ? async bytes => receipt(await params.transport.sendMedia(stickerPayload(bytes), stickerQuote()))
+      ? async bytes => receipt(await params.transport.sendMedia(stickerPayload(bytes), duelQuote(params.route.accountId)))
       : undefined,
     deferAnimation: (job) => { if (turn) turn.animation = job; },
     checkpoint: (envelope, intent, video, delegatedVideo) => {
@@ -228,8 +256,8 @@ function createWhatsAppReplyPlan(params) {
     delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
     sendSticker: direct || params.route.accountId === 'mayuri'
-      ? (bytes, caption) => amadeusStickerDelivery(params.transport.chatJid, bytes, caption,
-          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...stickerQuote(), ...options })),
+      ? (bytes, caption) => amadeusStickerDelivery(params.transport.chatJid, bytes, duel ? undefined : caption,
+          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...duelQuote('mayuri'), ...options })),
           async (text, messageId) => receipt(await params.transport.reply(text, { messageId })))
       : undefined,
     openMayuri: async purpose => {
@@ -269,8 +297,8 @@ function createWhatsAppReplyPlan(params) {
           const sender = listener();
           if (!sender) return;
           markSending();
-          return amadeusStickerDelivery(group, bytes, unsafeMedia.test(caption) ? undefined : caption,
-            async options => receipt(await sender.sendSticker(group, bytes, { ...stickerQuote(), ...options }, animatedSticker(bytes))),
+          return amadeusStickerDelivery(group, bytes, duel || unsafeMedia.test(caption) ? undefined : caption,
+            async options => receipt(await sender.sendSticker(group, bytes, { ...duelQuote('mayuri'), ...options }, animatedSticker(bytes))),
             async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
         sendImage: async (asset, caption) => {

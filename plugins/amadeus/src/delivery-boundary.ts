@@ -1,3 +1,4 @@
+import { StickerDuel } from './sticker-duel.js';
 import { StickerChoice } from './sticker-choice.js';
 import { deliverSticker, type StickerRequest } from './sticker.js';
 import { readFileSync } from 'node:fs';
@@ -320,7 +321,9 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     });
   };
 
+  const stickerDuel = new StickerDuel();
   const boundary = {
+    stickerDuel,
     setReplyLinkBlocked(runId: string, blocked: boolean): void {
       deliveryRuns.setReplyLinkBlocked(runId, blocked);
     },
@@ -702,11 +705,15 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           onAgentRunStart: (id: string) => {
             runId = id;
             const actor = !port.inboundVoice && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
+            const round = actor && port.sendSavedSticker && port.conversationId.endsWith('@g.us')
+              ? stickerDuel.turn(port.conversationId, port.messageId) : undefined;
+            const duel = round?.account === port.accountId ? round.number : undefined;
+            const request = duel ? '斗图第' + duel + '回合。请用一张贴纸接招，自由发挥。对方本轮消息：' + (port.artRequest ?? '') : port.artRequest;
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
-              ...(port.artRequest && port.messageId && port.conversationId.endsWith('@g.us') && actor
-                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request: port.artRequest, ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
+              ...(request && port.messageId && port.conversationId.endsWith('@g.us') && actor
+                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request, ...(duel !== undefined ? { duel } : {}), ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
-              ...(actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor) } : {}),
+              ...(actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor, duel) } : {}),
             });
             const brief = deliveryRuns.artBrief(runId,port.sessionKey);
             if (brief) observeArtwork(brief);

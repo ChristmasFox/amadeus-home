@@ -8,6 +8,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { registerArtDelegate } from '../src/art-delegate.js';
+import { StickerAlbum } from '../src/sticker-album.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 
 const group = [...TEST_GROUP_IDS][0]!;
@@ -18,9 +19,9 @@ type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 for (const agent of ['main', 'okabe'])
-  for (const task of ['sticker', 'caption', 'image', 'animation', 'clarify', 'timeout'])
+  for (const task of ['sticker', 'caption', 'duel', 'image', 'animation', 'clarify', 'timeout'])
     test(agent + ' private delegation ' + task, async (t) => {
-      const medium = task === 'caption' ? 'sticker' : task;
+      const medium = task === 'duel' || task === 'caption' ? 'sticker' : task;
       const state = await realpath(await mkdtemp(join(tmpdir(), 'art-test-')));
       t.after(() => rm(state, { recursive: true, force: true }));
       const dir = join(state, 'media/inbound');
@@ -67,7 +68,10 @@ for (const agent of ['main', 'okabe'])
                   assert.match(job.extraSystemPrompt, /动态贴纸新增文案用 caption/);
                   assert.equal(JSON.parse(job.message).hasDraft, false);
                 }
-                assert.equal(JSON.parse(job.message).request, '保留这把伞');
+                if (task === 'duel') {
+                  assert.match(job.extraSystemPrompt, /这是斗图/);
+                  assert.match(JSON.parse(job.message).request, /贴纸接招/);
+                } else assert.equal(JSON.parse(job.message).request, '保留这把伞');
                 assert.equal(job.artworkAttachments[0]?.content, png.toString('base64'));
                 assert.equal(tools.get('amadeus_delegate')!(job), null);
                 const workshop = tools.get('amadeus_workshop')!(job)!;
@@ -77,7 +81,8 @@ for (const agent of ['main', 'okabe'])
                     task === 'clarify'
                       ? { action: task, question: '想保留哪一把呀？' }
                       : {
-                          action: task === 'sticker' ? 'edit' : task,
+                          action: task === 'duel' ? 'create' : task === 'sticker' ? 'edit' : task,
+                          ...(task === 'duel' ? { description: '下雨时用来接招' } : {}),
                           ...(task === 'caption' ? { text: '下雨啦' } : { prompt: '雨伞上的水珠' }),
                           quality: 'high',
                           ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
@@ -100,7 +105,7 @@ for (const agent of ['main', 'okabe'])
           imageGeneration: {
             async generate(input: { prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
               sent.push(input.quality);
-              if (!input.prompt.includes('雨伞上的水珠') || !png.equals(input.inputImages[0]!.buffer))
+              if (!input.prompt.includes('雨伞上的水珠') || (task === 'duel' ? !!input.inputImages : !png.equals(input.inputImages[0]!.buffer)))
                 errors.push('wrong artwork');
               return { images: [{ buffer: task === 'animation' ? Buffer.from('GIF89a') : png }] };
             },
@@ -116,7 +121,8 @@ for (const agent of ['main', 'okabe'])
             assert.equal(options.text, '下雨啦');
             assert.equal(options.keepBackground, true);
           }
-          return { variants: [png], preview: png };
+          const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
+          return { variants: [webp], preview: webp };
         },
         animationRenderer: async () => Buffer.from('video'),
       });
@@ -125,6 +131,9 @@ for (const agent of ['main', 'okabe'])
         errors.push('unexpected');
         throw Error();
       };
+      if (task === 'duel') {
+        boundary.stickerDuel.route(group, runId, '来斗图吧', true, ['secondary', 'okabe', 'mayuri'], agent === 'main' ? 'secondary' : 'okabe');
+      }
       const states: string[] = [];
       const plan = boundary.createWhatsAppPlan({
         artOrders: { recent: () => [], record: (_, state) => states.push(state) },
@@ -132,7 +141,7 @@ for (const agent of ['main', 'okabe'])
         accountId,
         conversationId: group,
         messageId: runId,
-        artRequest: '保留这把伞',
+        ...(task === 'duel' ? { sendSavedSticker: unexpected } : { artRequest: '保留这把伞' }),
         referenceImages: [path],
         inboundVoice: false,
         start() {},
@@ -185,6 +194,13 @@ for (const agent of ['main', 'okabe'])
       assert.equal(tools.get('amadeus_workshop')!(ctx), null);
       assert.equal(before({ ...event, params: { ...params, prompt: '偷换' } }, ctx)?.block, true);
       assert.equal(before(event, { sessionKey: sessionKey + 'x' })?.block, true);
+      if (task === 'duel') {
+        const choice = deliveryRuns.stickerChoice(runId, sessionKey)!;
+        assert.match(choice.prompt()!, /没有可用收藏.*委托真由理现做/);
+        assert.match(choice.remind()!, /委托真由理现做/);
+        assert.equal(choice.remind(), undefined);
+        assert.equal(before({toolName:'amadeus_sticker',runId,params:{action:'send',id:'deadbeef'}},ctx)?.block,true);
+      }
       if (task === 'sticker') {
         for (const toolName of ['amadeus_sticker', 'image_generate', 'amadeus_animation'])
           assert.equal(before({ toolName, runId, params: { deliverAs: 'self' } }, ctx)?.block, true);
@@ -208,6 +224,12 @@ for (const agent of ['main', 'okabe'])
       assert.equal(plan.finalize({}), true);
       await Promise.all(jobs);
       assert.deepEqual(states, ['working', task === 'clarify' ? 'clarify' : task === 'timeout' ? 'failed' : 'sent']);
+      if (task === 'duel') {
+        const saved = new StickerAlbum(join(state,'life.json'),group).list();
+        assert.equal(saved.length,1);
+        assert.equal(saved[0]?.uses,1);
+        assert.equal(saved[0]?.description,'下雨时用来接招');
+      }
       assert.equal(jobs.length, 1);
       assert.deepEqual(errors, []);
       const reaction = medium === 'sticker' ? '✂️' : '🎨';

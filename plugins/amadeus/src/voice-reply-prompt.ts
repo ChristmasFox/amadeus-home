@@ -186,6 +186,10 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       let origins: string[] = [];
       try { origins = configFor(api).replyLinkOrigins; } catch { /* no link restoration without readable config */ }
       deliveryRuns.setReplyLink(event.runId, turnReplyLink(event.messages, origins));
+      if (event.sessionKey && deliveryRuns.runIdFor(event.sessionKey) === event.runId) {
+        const instruction = deliveryRuns.stickerChoice(event.runId, event.sessionKey)?.remind();
+        if (instruction) return { action: 'revise' as const, reason: 'missing_duel_play', retry: { instruction, maxAttempts: 1 } };
+      }
     }
   });
   api.on('agent_end', (event) => {

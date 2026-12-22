@@ -191,7 +191,15 @@ function patchOkabe(source) {
     return source;
   }
   if (source.split(ANCHOR).length !== 2 || source.split('async function applyGroupGating(params) {').length !== 2) throw new Error('pinned WhatsApp group gating anchor mismatch');
-  const insertion = `${ANCHOR}\n\tif (!amadeusOkabeNativeMentionAllowed(admission.accountId, self, getMentionIdentities(params.msg, params.authDir), identitiesOverlap, shouldBypassMention)) {\n\t\treturn skipGroupMessageAndStoreHistory(params, "Okabe: no native WhatsApp mention");\n\t}`;
+  const insertion = `${ANCHOR}
+  if (!shouldBypassMention && typeof amadeusDuelRecipient === "function" && !activationCommand.hasCommand) {
+    const duel = amadeusDuelRecipient(params, conversationId, sender);
+    if (duel) {
+      if (duel !== admission.accountId) return { shouldProcess: false };
+      params.msg.groupMention = { wasMentioned: true, requireMention: true };
+      return { shouldProcess: true };
+    }
+  }\n\tif (!amadeusOkabeNativeMentionAllowed(admission.accountId, self, getMentionIdentities(params.msg, params.authDir), identitiesOverlap, shouldBypassMention)) {\n\t\treturn skipGroupMessageAndStoreHistory(params, "Okabe: no native WhatsApp mention");\n\t}`;
   return source.replace('async function applyGroupGating(params) {', `${HELPER}async function applyGroupGating(params) {`).replace(ANCHOR, insertion);
 }
 async function locate(root, matches = []) {

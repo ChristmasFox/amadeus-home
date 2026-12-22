@@ -22,6 +22,7 @@ export type ArtOrders = {
   record(medium: ArtMedium, status: ArtOrderState): void;
 };
 export type ArtBrief = {
+  duel?: number;
   orders?: ArtOrders;
   group: string;
   messageId: string;

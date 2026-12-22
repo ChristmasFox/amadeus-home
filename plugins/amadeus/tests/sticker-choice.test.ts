@@ -30,8 +30,10 @@ function fixture(t: TestContext) {
   registerVoiceReplyPrompt(api);
   const boundary = registerDeliveryBoundary(api);
   const messages: string[] = [];
-  async function turn(actor: string, options: { bot?: boolean; account?: string; fail?: boolean; inboundVoice?: boolean } = {}) {
+  async function turn(actor: string, options: { play?: string; bot?: boolean; account?: string; fail?: boolean; inboundVoice?: boolean } = {}) {
     const runId = randomUUID();
+    if (options.play !== undefined)
+      boundary.stickerDuel.route(group, runId, options.play, !options.play, ['secondary', 'okabe', 'mayuri']);
     const sessionKey = 'agent:' + actor + ':whatsapp:group:' + group;
     const unexpected = async () => { throw Error('unexpected'); };
     const plan = boundary.createWhatsAppPlan({
@@ -103,4 +105,21 @@ test('subtitle normalization retains the text choice while stripping speech tags
   assert.equal(clean.sticker, '1234abcd');
   assert.equal(clean.emoji, '😂');
   assert.ok(!JSON.stringify(clean.envelope.parts).includes('sticker'));
+});
+
+test('duels offer scoped album sends despite casual cooldown, then fresh creation when none remain', async t => {
+  const { id, album, turn } = fixture(t);
+  assert.ok(album.reserve(id));
+  assert.equal((await turn('main')).hint.includes(id), false);
+  const first = await turn('main', {play:'来斗图吧'});
+  assert.ok(first.hint.includes(id));
+  assert.match(first.hint, /本轮正在斗图.*委托真由理现做/);
+  album.markUsed(id);
+  const second = await turn('okabe', {play:''});
+  assert.ok(!second.hint.includes(id));
+  assert.match(second.hint, /没有可用收藏.*委托真由理现做/);
+  const third = await turn('mayuri', {play:''});
+  assert.match(third.hint, /没有可用收藏.*自己现做/);
+  assert.doesNotMatch((await turn('main')).hint, /本轮正在斗图/);
+  assert.match((await turn('main', {play:'不斗了'})).hint,/对方已结束斗图/);
 });

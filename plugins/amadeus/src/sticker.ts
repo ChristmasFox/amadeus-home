@@ -299,8 +299,9 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       try {
         const info = { source: direct ?? 'mayuri', description: input.description || options.text || draft?.description || '原创贴纸' } as const;
         const original = { source, options: finalOptions };
-        if (animated) await album.saveAnimated(bytes, info, Date.now(), original);
-        else album.save(bytes, info, Date.now(), original);
+        const saved = animated ? await album.saveAnimated(bytes, info, Date.now(), original)
+          : album.save(bytes, info, Date.now(), original);
+        if (deliveryRuns.artBrief(runId, port.sessionKey)?.duel) album.markUsed(saved);
       } catch { api.logger.warn('amadeus sticker archive unavailable'); }
     }
     api.logger.info('amadeus sticker delivered');
