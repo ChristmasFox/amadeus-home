@@ -13,7 +13,7 @@ for (const agent of ['main', 'okabe']) test(agent + ' delegates only the creativ
   type Params = Record<string, unknown>;
   let hook!: (event: Params, context: Params) => Promise<{params: Params} | undefined>;
   let hookTimeout: number | undefined;
-  const calls: {agentId: string; message: string; timeoutMs: number}[] = [];
+  const calls: {agentId: string; message: string; timeoutMs: number; extraSystemPrompt: string}[] = [];
   const api = {
     registerTool() {}, config: { agents: { defaults: { mediaModels: { image: 'openai/amadeus-image' } } } }, pluginConfig: {}, logger: { info() {}, warn() {} },
     on(name: string, fn: typeof hook, options?: { timeoutMs?: number }) {
@@ -56,6 +56,8 @@ for (const agent of ['main', 'okabe']) test(agent + ' delegates only the creativ
   assert.equal(design.size, '1536x1024');
   assert.equal((await invoke({...params, quality:'xhigh'}))?.params.quality, 'xhigh');
   assert.equal(calls[0]?.agentId, 'mayuri');
+  assert.match(calls[0]!.extraSystemPrompt, /按你自己的性格和喜好自由设计/u);
+  assert.match(calls[0]!.extraSystemPrompt, /以群友原话为准/u);
   assert.equal(calls[0]?.timeoutMs, 30_000);
   assert.ok(hookTimeout && hookTimeout > calls[0]!.timeoutMs);
   assert.equal(JSON.parse(calls[0]!.message).request, '画一把小雨伞');

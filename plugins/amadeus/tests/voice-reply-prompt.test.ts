@@ -186,3 +186,21 @@ test('Kurisu keeps sticker tools in both contexts but delegates only in the Lab 
   assert.match(group, /deliverAs="mayuri"/);
   assert.doesNotMatch(group, /公众人物|已有版权角色|受版权保护的角色|露骨内容/u);
 });
+
+test('Lab handoff separates the requester reaction from Mayuri’s creative choices', async () => {
+  const hook = setup().get('before_prompt_build')!;
+  const prompt = async (agent: string, route: string) => (await hook({}, {
+    runId: 'art-role-' + agent + route, channel: 'whatsapp', sessionKey: 'agent:' + agent + ':whatsapp:' + route,
+  })).appendSystemContext;
+  const group = 'group:' + [...TEST_GROUP_IDS][0];
+  for (const agent of ['main', 'okabe']) {
+    const context = await prompt(agent, group);
+    assert.match(context, /receiptText 只说你自己的反应或期待/u);
+    assert.match(context, /prompt 尽量照用群友原话/u);
+  }
+  for (const route of [group, 'mayuri:direct:peer']) {
+    const context = await prompt('mayuri', route);
+    assert.match(context, /按你自己的性格和喜好自由设计/u);
+    assert.doesNotMatch(context, /别指导她怎么画/u);
+  }
+});
