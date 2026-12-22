@@ -242,7 +242,7 @@ test('status and chatter image prompts specify 2011 Steins;Gate TV anime style w
   const clock = localClockParts(Date.parse('2026-12-22T07:00:00Z'));
   const statusPrompt = buildStatusPostPrompt({
     persona: kurisu!,
-    daily: { dayKey: '2026-12-22', mood: '专注', currentActivity: '整理实验数据', plannedPosts: 2, updatedAt: Date.now() },
+    daily: { dateKey: '2026-12-22', mood: '专注', currentActivity: '整理实验数据', scheduleHint: '下午在研究所写论文' },
     clock,
     perspective: 'character',
     recentPosts: [],
