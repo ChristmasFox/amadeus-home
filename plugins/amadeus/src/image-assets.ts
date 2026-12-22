@@ -1,5 +1,5 @@
 import { imageGenerationPolicy } from './image-generation-policy.js';
-import { artQuality, mayuriDesign, type ArtQuality } from './mayuri-art.js';
+import { artQuality, mayuriDesign, MAYURI_DESIGN_TIMEOUT_MS, type ArtQuality } from './mayuri-art.js';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { Type, type Static } from 'typebox';
@@ -588,7 +588,7 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
     if (!brief || !prompt?.trim()) return finish(prompt);
     return mayuriDesign(api, brief, 'image', prompt, artQuality(event.params.quality), hookContext.abortSignal)
       .then(design => finish(design.prompt, design.quality));
-  }, { matcher: ['image_generate'], timeoutMs: 25_000 });
+  }, { matcher: ['image_generate'], timeoutMs: MAYURI_DESIGN_TIMEOUT_MS + 5_000 });
   api.on('after_tool_call', (event, hookContext) => {
     if (event.error || (event.toolName !== 'image_generate' && event.toolName !== 'amadeus_image_upscale' && event.toolName !== 'amadeus_web_image' && event.toolName !== 'luckin_confirm_order')) return;
     const runId = event.runId ?? hookContext.runId ?? (hookContext.sessionKey ? deliveryRuns.runIdFor(hookContext.sessionKey) : undefined);

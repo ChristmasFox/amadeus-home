@@ -3,6 +3,7 @@ import { readRecentUserAssistantTextForSession } from 'openclaw/plugin-sdk/sessi
 import { normalizeImageCaption, resolveKurisuPersona } from './image-caption.js';
 import { Type } from 'typebox';
 
+export const MAYURI_DESIGN_TIMEOUT_MS = 30_000;
 const qualities = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type ArtQuality = typeof qualities[number];
 export const qualityField = Type.Optional(Type.Union(qualities.map(value => Type.Literal(value)), {
@@ -29,7 +30,7 @@ export function recentSketch(group: string) {
 
 export async function mayuriDesign(api: OpenClawPluginApi, brief: ArtBrief, medium: Medium, subject: string,
   requested: ArtQuality | undefined, signal?: AbortSignal) {
-  const timeout = AbortSignal.timeout(20_000);
+  const timeout = AbortSignal.timeout(MAYURI_DESIGN_TIMEOUT_MS);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
     const sessionKey = 'agent:mayuri:whatsapp:group:' + brief.group + ':thread:whatsapp-account-mayuri';
@@ -39,7 +40,7 @@ export async function mayuriDesign(api: OpenClawPluginApi, brief: ArtBrief, medi
     }).catch(() => []);
     stop.throwIfAborted();
     const result = await api.runtime.subagent.complete({
-      agentId: 'mayuri', timeoutMs: 20_000, signal: stop,
+      agentId: 'mayuri', timeoutMs: MAYURI_DESIGN_TIMEOUT_MS, signal: stop,
       extraSystemPrompt: [
         '你是椎名真由理。研究所的同伴请你创作。只交给绘图模型一段可直接使用的画面描述，不写回复、解释、文件名或操作指令。',
         persona?.slice(0, 3000),

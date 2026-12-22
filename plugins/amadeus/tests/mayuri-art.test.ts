@@ -12,10 +12,16 @@ for (const agent of ['main', 'okabe']) test(agent + ' delegates only the creativ
   const sessionKey = 'agent:' + agent + ':whatsapp:group:' + conversationId + ':thread:whatsapp-account-' + accountId;
   type Params = Record<string, unknown>;
   let hook!: (event: Params, context: Params) => Promise<{params: Params} | undefined>;
-  const calls: {agentId: string; message: string}[] = [];
+  let hookTimeout: number | undefined;
+  const calls: {agentId: string; message: string; timeoutMs: number}[] = [];
   const api = {
     registerTool() {}, config: { agents: { defaults: { mediaModels: { image: 'openai/amadeus-image' } } } }, pluginConfig: {}, logger: { info() {}, warn() {} },
-    on(name: string, fn: typeof hook) { if (name === 'before_tool_call') hook = fn; },
+    on(name: string, fn: typeof hook, options?: { timeoutMs?: number }) {
+      if (name === 'before_tool_call') {
+        hook = fn;
+        hookTimeout = options?.timeoutMs;
+      }
+    },
     runtime: {
       agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
       subagent: { async complete(input: typeof calls[number]) {
@@ -50,6 +56,8 @@ for (const agent of ['main', 'okabe']) test(agent + ' delegates only the creativ
   assert.equal(design.size, '1536x1024');
   assert.equal((await invoke({...params, quality:'xhigh'}))?.params.quality, 'xhigh');
   assert.equal(calls[0]?.agentId, 'mayuri');
+  assert.equal(calls[0]?.timeoutMs, 30_000);
+  assert.ok(hookTimeout && hookTimeout > calls[0]!.timeoutMs);
   assert.equal(JSON.parse(calls[0]!.message).request, '画一把小雨伞');
   assert.equal(recentSketch(conversationId), '雨滴顺着小伞滚进水洼');
   assert.equal(recentSketch('elsewhere'), undefined);
