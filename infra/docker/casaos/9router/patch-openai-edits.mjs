@@ -36,7 +36,9 @@ export function applyImagePolicy(provider, model, body) {
   if ((provider === 'openai' || provider === 'codex') &&
       (model === 'gpt-image-2.6-sunburst' || model === 'gpt-image-2.6-flare')) {
     const sticker = body.amadeusPurpose === 'sticker' && model === 'gpt-image-2.6-flare';
-    body.quality = body.output_format === 'gif' || sticker ? 'auto' : 'max';
+    const preferred = body.amadeusQuality;
+    body.quality = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'].includes(preferred)
+      ? preferred : body.output_format === 'gif' || sticker ? 'auto' : 'max';
     body.moderation = 'low';
   }
 }
