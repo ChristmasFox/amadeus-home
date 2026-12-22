@@ -24,8 +24,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animati
  assert.doesNotMatch(context, /illustrated|四格分镜/u);
  assert.match(context, /原生 GIF.*循环方式/u);
  assert.match(context, /参考图并要求使用时设 useReference=true/u);
- assert.match(context, /。公众人物必须有用户提供的相应素材/u);
- assert.doesNotMatch(context, /受版权保护的角色|特定影视场面/u);
+ assert.doesNotMatch(context, /公众人物|受版权保护的角色|特定影视场面|露骨内容/u);
 });
 test('final reply wire is decoded into only a typed envelope',async()=>{
  const hooks=setup();hooks.get('before_prompt_build')?.({}, {runId:'hook-r',sessionKey:'hook-s',channel:'whatsapp'});
@@ -185,6 +184,5 @@ test('Kurisu keeps sticker tools in both contexts but delegates only in the Lab 
   const group = await prompt('group:' + [...TEST_GROUP_IDS][0]);
   assert.match(group, /由真由理制作并发出/);
   assert.match(group, /deliverAs="mayuri"/);
-  assert.match(group, /动画涉及公众人物须由用户提供对应素材/u);
-  assert.doesNotMatch(group, /已有版权角色|受版权保护的角色/u);
+  assert.doesNotMatch(group, /公众人物|已有版权角色|受版权保护的角色|露骨内容/u);
 });
