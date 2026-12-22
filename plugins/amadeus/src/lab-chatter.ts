@@ -453,7 +453,7 @@ export class LabChatterController {
     const context = events?.render('', nowMs);
     const names = this.deps.groupMemberNames(groupId);
     const jokes = this.jokes.recent(groupId, names, nowMs);
-    if (speaker.id === 'mayuri' && (context || jokes.length) && this.deps.stickerAlbum && this.random() < 0.2) {
+    if (speaker.id === 'mayuri' && (context || jokes.length) && this.deps.stickerAlbum && this.random() < 0.4) {
       const album = claimStickerSlot(this.deps.stickerAlbum, groupId, nowMs);
       if (album !== 'cooldown') {
         this.sentCountToday += 1;

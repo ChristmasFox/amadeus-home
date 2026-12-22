@@ -69,8 +69,10 @@ test('reservations gate all accounts and only delivered uses advance counters', 
   assert.equal(open().reserve(b, 23 * hour), undefined);
   assert.ok(open().reserve(b, 24 * hour));
   assert.ok(open().claimCreation(24 * hour));
-  assert.equal(open().claimCreation(47 * hour), false);
+  assert.equal(open().claimCreation(36 * hour - 1), false);
   assert.ok(open('another').claimCreation(47 * hour));
+  assert.ok(open().claimCreation(36 * hour));
+  assert.equal(open().claimCreation(48 * hour - 1), false);
   assert.ok(open().claimCreation(48 * hour));
 });
 

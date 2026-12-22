@@ -346,7 +346,7 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
     const controller = new LabChatterController({
       policy: { minGapMs: 1000, maxGapMs: 1000, maxPerDay: 1 },
       now: () => now,
-      random: () => scenario === 'ordinary' ? 0.2 : 0.19,
+      random: () => scenario === 'ordinary' ? 0.4 : 0.39,
       readMainGroupId: async () => group,
       enabledSpeakers: () => LAB_SPEAKERS.filter(s => s.id === (scenario === 'other' ? 'okabe' : 'mayuri')),
       companionE164s: async () => ({}),

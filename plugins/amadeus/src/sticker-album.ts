@@ -217,7 +217,7 @@ export class StickerAlbum {
   claimCreation(now = Date.now()): boolean {
     return this.write((db) => {
       db.prepare('DELETE FROM reservations WHERE at<=?').run(now - 24 * hour);
-      if (db.prepare("SELECT 1 FROM reservations WHERE kind='create'").get()) return false;
+      if (db.prepare("SELECT 1 FROM reservations WHERE kind='create' AND at>?").get(now - 12 * hour)) return false;
       db.prepare("INSERT INTO reservations VALUES('create',NULL,?)").run(now);
       return true;
     });
