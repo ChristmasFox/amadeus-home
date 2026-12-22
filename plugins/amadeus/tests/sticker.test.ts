@@ -23,6 +23,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   let after!: (event: object, ctx: object) => void;
   let factory!: Factory;
   const messages: string[] = [];
+  const designs: unknown[] = [];
   const captions: (string | undefined)[] = [];
   const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
@@ -42,6 +43,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     assert.deepEqual(bytes,webp);
     return '这只猫还不肯睡呢～';
   }, stickerRenderer: async (bytes, input) => {
+    designs.push([input.style, input.layout]);
     assert.deepEqual(bytes, png);
     if (original) return webp;
     return Buffer.from(input.text || 'sticker');
@@ -73,7 +75,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {plan,jobs,submit,messages,captions,reactions,requests,factory,sessionKey,runId};
+  return {plan,jobs,submit,messages,designs,captions,reactions,requests,factory,sessionKey,runId};
 }
 
 test('sticker command accepts only scoped inputs, never paths or targets', async () => {
@@ -83,7 +85,7 @@ test('sticker command accepts only scoped inputs, never paths or targets', async
     submit({action:'convert'},bad);
   }
   const tool = factory({sessionKey})!;
-  for (const params of [{action:'send'}, {action:'save'}, {action:'list',path:'bad'}, {action:'create',prompt:'cat',id:'bad'}, {action:'convert',prompt:'x'.repeat(1601)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
+  for (const params of [{action:'convert',style:'bad'}, {action:'convert',layout:'bad'}, {action:'send'}, {action:'save'}, {action:'list',path:'bad'}, {action:'create',prompt:'cat',id:'bad'}, {action:'convert',prompt:'x'.repeat(1601)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
     assert.equal((await tool.execute('call',params)).details.status,'invalid');
     submit(params);
   }
@@ -236,4 +238,14 @@ test('only the sticker maker reacts with scissors and settles the same reaction'
   failed.plan.finalize({});
   await Promise.all(failed.jobs);
   assert.deepEqual(failed.reactions,['main❌']);
+});
+
+test('delegated sticker keeps Mayuri’s chosen style and caption position', async () => {
+  const {factory,sessionKey,submit,plan,jobs,designs} = turn('main');
+  const request = {action:'create',prompt:'cat',text:'晚安',style:'cute',layout:'top'};
+  assert.equal((await factory({sessionKey})!.execute('call',request)).details.status,'queued');
+  submit(request);
+  plan.finalize({});
+  await Promise.all(jobs);
+  assert.deepEqual(designs, [['cute','top']]);
 });

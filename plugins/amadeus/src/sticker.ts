@@ -12,12 +12,12 @@ import type { WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist } from './drawing-theater.js';
 import { readReference } from './native-gif.js';
-import { renderSticker } from './sticker-render.js';
+import { renderSticker, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
 
 const name = 'amadeus_sticker';
-type MakeSticker = TaskIntro & { description?: string; text?: string; keepBackground?: boolean } & (
+type MakeSticker = TaskIntro & StickerOptions & { description?: string } & (
   | { action: 'convert' }
   | { action: 'create' | 'edit'; prompt: string }
 );
@@ -33,6 +33,12 @@ const parameters = Type.Object({
   prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1600 })),
   text: Type.Optional(Type.String({ maxLength: 32, description: 'Exact single-line caption, rendered locally.' })),
   keepBackground: Type.Optional(Type.Boolean()),
+  style: Type.Optional(Type.Union(stickerStyles.map(value => Type.Literal(value)), {
+    description: '真由理选贴纸风格，可爱圆润 cute、醒目漫画 bold、手写水墨 ink，或 auto。',
+  })),
+  layout: Type.Optional(Type.Union(stickerLayouts.map(value => Type.Literal(value)), {
+    description: '配字位置。通常 auto，按构图或群友要求选顶部 top 或底部 bottom。',
+  })),
 }, { additionalProperties: false });
 
 function valid(input: unknown): input is StickerCommand {
@@ -43,6 +49,8 @@ function valid(input: unknown): input is StickerCommand {
   if (p.description !== undefined && (typeof p.description !== 'string' || !p.description.trim()
     || p.description.length > 100 || /\p{C}/u.test(p.description))) return false;
   if (p.text !== undefined && (typeof p.text !== 'string' || [...p.text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(p.text))) return false;
+  if (p.style !== undefined && !stickerStyles.some(value => value === p.style)) return false;
+  if (p.layout !== undefined && !stickerLayouts.some(value => value === p.layout)) return false;
   if (p.keepBackground !== undefined && typeof p.keepBackground !== 'boolean') return false;
   if (p.prompt !== undefined && (typeof p.prompt !== 'string' || !p.prompt.trim() || p.prompt.length > 1600 || /\p{C}/u.test(p.prompt))) return false;
   switch (p.action) {

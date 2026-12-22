@@ -42,6 +42,29 @@ class StickerTest(unittest.TestCase):
         self.assertNotEqual(first.crop((0, 420, 512, 500)).tobytes(), second.crop((0, 420, 512, 500)).tobytes())
         self.sticker(data, text="真由理呀" * 8)
 
+    def test_styles_and_long_captions(self):
+        data = encode(Image.new("RGBA", (400, 400), "orange"))
+        variants = []
+        for style in ("cute", "bold", "ink"):
+            result = self.sticker(data, text="真由理呀" * 8, style=style)
+            bounds = result.getchannel("A").getbbox()
+            self.assertGreater(min(bounds[:2]), 0)
+            self.assertLess(max(bounds[2:]), 512)
+            variants.append(result.crop((0, 428, 512, 512)).tobytes())
+        self.assertEqual(len(set(variants)), 3)
+
+    def test_position_follows_silhouette_or_explicit_choice(self):
+        source = Image.new("RGBA", (240, 240))
+        ImageDraw.Draw(source).polygon([(120, 0), (0, 239), (239, 239)], fill="red")
+        for expected in ("top", "bottom"):
+            data = encode(source)
+            auto = self.sticker(data, text="晚安")
+            top = self.sticker(data, text="晚安", layout="top")
+            bottom = self.sticker(data, text="晚安", layout="bottom")
+            self.assertNotEqual(top.tobytes(), bottom.tobytes())
+            self.assertEqual(auto.tobytes(), (top if expected == "top" else bottom).tobytes())
+            source = source.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
     def test_static_only(self):
         data = encode(Image.new("RGB", (80, 80)), "WEBP", save_all=True,
                       append_images=[Image.new("RGB", (80, 80), "blue")], duration=100)

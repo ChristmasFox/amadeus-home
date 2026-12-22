@@ -1,10 +1,24 @@
 import io
 import json
 import sys
+from typing import NamedTuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-FONT = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
+
+class Style(NamedTuple):
+    font: str
+    fill: str
+    stroke: str
+    weight: float
+    radius: int
+
+
+STYLES = {
+    "cute": Style("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", "#fff2ed", "#852c58", .013, 9),
+    "bold": Style("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "#ffda55", "#241636", .018, 10),
+    "ink": Style("/usr/share/fonts/truetype/arphic/ukai.ttc", "#24324b", "#adc9e2", .009, 7),
+}
 SIZE = (512, 512)
 
 
@@ -28,23 +42,105 @@ def cutout(image):
     return image
 
 
-def add_text(canvas, text):
-    draw = ImageDraw.Draw(canvas)
-    for size in range(62, 21, -2):
-        font = ImageFont.truetype(FONT, size)
-        rows = [""]
-        for char in text:
-            if draw.textlength(rows[-1] + char, font) > 460:
-                rows.append("")
-            rows[-1] += char
-        if len(rows) <= 2:
-            break
-    else:
-        raise ValueError("text too wide")
-    label = "\n".join(rows)
-    left, _, right, bottom = draw.multiline_textbbox((0, 0), label, font, align="center")
-    draw.multiline_text(((512 - right - left) // 2, 486 - bottom), label, font=font,
-                        align="center", fill="white", stroke_width=4, stroke_fill="#211d2d")
+def choose_rows(font, text, limit):
+    total = font.getlength(text)
+    if total > limit * 2:
+        return None
+    if total <= limit:
+        return text
+    best = None
+    for i in range(1, len(text)):
+        first, second = text[:i], text[i:]
+        left, right = font.getlength(first), font.getlength(second)
+        if max(left, right) > limit:
+            continue
+        penalty = int(second[0] in "，。！？、…～,.!?)]）」" or first[-1] in "([（「")
+        split_word = first[-1].isascii() and first[-1].isalnum() and second[0].isalnum()
+        score = (penalty, split_word, abs(left - right))
+        if best is None or score < best[0]:
+            best = score, first + "\n" + second
+    return best[1] if best else None
+
+
+def lettering(text, style):
+    scale = 3
+    measure = ImageDraw.Draw(Image.new("L", (1, 1)))
+    for size in range(72, 19, -2):
+        font = ImageFont.truetype(style.font, size * scale)
+        rows = choose_rows(font, text, 452 * scale)
+        if rows is None or ("\n" in rows and size > 54):
+            continue
+        stroke = round(size * scale * 0.09)
+        spacing = stroke * 2 + 5 * scale
+        left, top, right, bottom = measure.multiline_textbbox(
+            (0, 0), rows, font=font, align="center", spacing=spacing, stroke_width=stroke)
+        width, height = round(right - left), round(bottom - top)
+        if not width or not height:
+            raise ValueError("empty lettering")
+        if width > 476 * scale or height > 140 * scale:
+            continue
+        label = Image.new("RGBA", (width, height))
+        draw = ImageDraw.Draw(label)
+        for radius, color in ((stroke, "white"), (round(stroke * .58), style.stroke),
+                              (round(size * scale * style.weight), style.fill)):
+            draw.multiline_text((-left, -top), rows, font=font, align="center", spacing=spacing,
+                                fill=color, stroke_width=radius, stroke_fill=color)
+        return label.resize((round(width / scale), round(height / scale)), Image.Resampling.LANCZOS)
+    raise ValueError("text too wide")
+
+
+def outline(image, radius):
+    # Grow the high resolution silhouette with a soft, rounded edge.
+    pad = 2 * (radius + 6)
+    padded = ImageOps.expand(image, pad)
+    alpha = padded.getchannel("A")
+    blur = alpha.filter(ImageFilter.GaussianBlur(radius * 1.35))
+    rim = blur.point(lambda v: max(0, min(255, (v - 12) * 30)))
+    shadow = Image.new("RGBA", padded.size, "#241834")
+    shadow.putalpha(ImageChops.offset(rim.filter(ImageFilter.GaussianBlur(4)), 0, 5).point(lambda v: v * .19))
+    border = Image.new("RGBA", padded.size, "white")
+    border.putalpha(rim)
+    shadow.alpha_composite(border)
+    shadow.alpha_composite(padded)
+    return shadow
+
+
+def compose(image, options):
+    keep = options.get("keepBackground", False)
+    name = options.get("style", "auto")
+    layout = options.get("layout", "auto")
+    text = options.get("text", "").strip()
+    if layout not in ("auto", "top", "bottom") or len(text) > 32:
+        raise ValueError("invalid sticker layout")
+    style = STYLES["cute" if name == "auto" else name]
+    label = lettering(text, style) if text else None
+    if layout == "auto" and label:
+        # Prefer the less occupied end of the silhouette for lettering.
+        alpha = image.getchannel("A").resize((16, 8), Image.Resampling.BOX)
+        top = sum(alpha.crop((0, 0, 16, 2)).getdata())
+        bottom = sum(alpha.crop((0, 6, 16, 8)).getdata())
+        layout = "top" if top < bottom * .8 else "bottom"
+    aspect = min(image.size) / max(image.size)
+    radius = 0 if keep else round(style.radius * (.65 + .35 * aspect))
+    reserved = label.height + radius + 4 if label else 0
+    edge = 18 + radius
+    width = 512 - 2 * edge
+    height = width - reserved
+    scale = min(width / image.width, height / image.height)
+    subject = image.resize(tuple(2 * max(1, round(v * scale)) for v in image.size), Image.Resampling.LANCZOS)
+    if not keep:
+        subject = outline(subject, radius)
+    subject = subject.resize((subject.width // 2, subject.height // 2), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", SIZE)
+    y = (512 - reserved - subject.height) // 2
+    if label and layout == "top":
+        y += reserved
+    canvas.alpha_composite(subject, ((512 - subject.width) // 2, y))
+    if label:
+        gap = 6 if keep else 2
+        anchor = y - gap - label.height if layout == "top" else y + subject.height + gap
+        canvas.alpha_composite(label, ((512 - label.width) // 2, anchor))
+    return canvas
 
 
 def render(data, options):
@@ -60,17 +156,7 @@ def render(data, options):
         if not box:
             raise ValueError("empty sticker")
         image = image.crop(box)
-    text = options.get("text", "").strip()
-    height = 398 if text and not keep else 456
-    image = ImageOps.contain(image, (456, height), Image.Resampling.LANCZOS)
-    canvas = Image.new("RGBA", SIZE)
-    canvas.paste(image, ((512 - image.width) // 2, 28 + (height - image.height) // 2))
-    if not keep:
-        border = Image.new("RGBA", SIZE, "white")
-        border.putalpha(canvas.getchannel("A").filter(ImageFilter.MaxFilter(17)).filter(ImageFilter.GaussianBlur(1)))
-        canvas = Image.alpha_composite(border, canvas)
-    if text:
-        add_text(canvas, text)
+    canvas = compose(image, options)
     for quality in (92, 76, 55, 35, 18):
         out = io.BytesIO()
         canvas.save(out, "WEBP", quality=quality)

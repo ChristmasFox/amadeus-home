@@ -373,15 +373,16 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
         assert.match(prompt, /茶壶实验/);
         assert.doesNotMatch(prompt, /privateName/);
         if (scenario === 'decline') return '{}';
-        return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject });
+        return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject, style: 'ink' });
       },
       generateImage: async (prompt, _signal, purpose) => {
         assert.equal(purpose, ordinary ? undefined : 'sticker');
-        if (!ordinary) assert.ok(prompt.includes(subject) && prompt.includes('纯白'));
+        if (!ordinary) assert.ok(prompt.includes(subject) && prompt.includes('纯白') && prompt.includes('水墨'));
         calls.push('image');
         return Buffer.from('image');
       },
-      renderSticker: async image => {
+      renderSticker: async (image, options) => {
+        assert.equal(options.style, 'ink');
         assert.equal(image.toString(), 'image');
         calls.push('render');
         if (scenario === 'failure') throw Error('render');

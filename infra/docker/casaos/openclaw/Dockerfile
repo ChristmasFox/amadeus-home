@@ -145,7 +145,7 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
 RUN set -eu; \
     apt-get -o Acquire::Retries=3 update; \
     for attempt in 1 2 3; do \
-        apt-get install -y --no-install-recommends python3-pil fonts-wqy-zenhei && break; \
+        apt-get install -y --no-install-recommends python3-pil fonts-wqy-zenhei fonts-wqy-microhei fonts-arphic-ukai && break; \
         [ "$attempt" -lt 3 ] || exit 1; \
         sleep 3; \
     done; \
