@@ -1,9 +1,11 @@
 import io
 import unittest
+import subprocess
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from render import render
+from render import cutout, render
 
 
 def encode(image, fmt="PNG", **kwargs):
@@ -64,6 +66,40 @@ class StickerTest(unittest.TestCase):
             self.assertNotEqual(top.tobytes(), bottom.tobytes())
             self.assertEqual(auto.tobytes(), (top if expected == "top" else bottom).tobytes())
             source = source.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+    def test_simple_inputs_keep_decorations_without_inference(self):
+        source = Image.new("RGBA", (200, 200), "white")
+        draw = ImageDraw.Draw(source)
+        draw.ellipse((60, 50, 140, 150), "blue")
+        draw.ellipse((25, 25, 35, 35), "orange")
+        with patch("render.subprocess.run", side_effect=AssertionError("unexpected inference")):
+            result = cutout(source.copy())
+            self.assertEqual(result.getpixel((30, 30))[3], 255)
+            self.assertEqual(result.getpixel((0, 0))[3], 0)
+            source.putalpha(128)
+            self.assertEqual(cutout(source.copy()).tobytes(), source.tobytes())
+            self.sticker(encode(Image.linear_gradient("L")), keepBackground=True)
+
+    def test_complex_background_uses_mask_without_repainting(self):
+        gradient = Image.linear_gradient("L").convert("RGBA")
+        framed = Image.new("RGBA", (256, 256), "white")
+        framed.paste(gradient.crop((6, 6, 250, 250)), (6, 6))
+        mask = Image.new("L", (1024, 1024))
+        ImageDraw.Draw(mask).rectangle((256, 256, 768, 768), fill=255)
+        for source in (gradient, framed):
+            with patch("render.subprocess.run") as run:
+                run.return_value.stdout = mask.tobytes()
+                result = cutout(source.copy())
+            self.assertEqual(result.getpixel((128, 128)), source.getpixel((128, 128)))
+            self.assertEqual(result.getpixel((0, 0))[3], 0)
+            self.assertEqual(result.getpixel((80, 80))[3], 255)
+
+    def test_unavailable_or_inconclusive_mask_keeps_original(self):
+        source = Image.linear_gradient("L").convert("RGBA")
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired("mask", 10), None):
+            with patch("render.subprocess.run", side_effect=error) as run:
+                run.return_value.stdout = b""
+                self.assertEqual(cutout(source.copy()).tobytes(), source.tobytes())
 
     def test_static_only(self):
         data = encode(Image.new("RGB", (80, 80)), "WEBP", save_all=True,

@@ -71,7 +71,7 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
   }
   api.registerTool(ctx => !allowed(ctx.sessionKey) ? null : {
     name, label: '真由理贴纸工坊', parameters, catalogMode: 'direct-only',
-    description: 'Ask Mayuri for a native static WhatsApp sticker. convert one attached or quoted image locally. create with prompt. edit one attached or quoted image with prompt for AI redraw or complex cutout. Include description for create. Only on explicit request: save a native sticker with description, list group album, send by listed id as yourself. Do not supply paths. Never retry.',
+    description: 'Ask Mayuri for a native static WhatsApp sticker. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. edit one attached or quoted image with prompt for AI redraw. Include description for create. Only on explicit request: save a native sticker with description, list group album, send by listed id as yourself. Do not supply paths. Never retry.',
     async execute(_id, raw) {
       if (!valid(raw)) return textResult('贴纸参数不正确。', { status: 'invalid' });
       if (raw.action === 'list') {

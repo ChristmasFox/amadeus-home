@@ -1,6 +1,8 @@
 import io
 import json
+import subprocess
 import sys
+from pathlib import Path
 from typing import NamedTuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
@@ -22,6 +24,34 @@ STYLES = {
 SIZE = (512, 512)
 
 
+def anime_cutout(image):
+    size = (1024, 1024)
+    pixels = image.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    try:
+        result = subprocess.run(
+            ["/opt/amadeus/isnet/bin/python", "-I", str(Path(__file__).with_name("anime_mask.py"))],
+            input=pixels.tobytes(), stdout=subprocess.PIPE, timeout=10, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return image
+    if len(result.stdout) == 1024 * 1024:
+        alpha = Image.frombytes("L", size, result.stdout)
+        image.putalpha(alpha.resize(image.size, Image.Resampling.LANCZOS))
+    return image
+
+
+def plain_border(distance):
+    sample = distance.resize((64, 64), Image.Resampling.BOX)
+    for inset, minimum in ((0, .90), (4, .72)):
+        end = 64 - inset
+        strips = [(inset, inset, end, inset+1), (inset, end-1, end, end),
+                  (inset, inset, inset+1, end), (end-1, inset, end, end)]
+        matches = sum(sum(sample.crop(box).histogram()[:25]) for box in strips)
+        if matches < minimum * 4 * (end - inset):
+            return False
+    return True
+
+
 def cutout(image):
     if image.getchannel("A").getextrema()[0] < 255:
         return image
@@ -31,14 +61,17 @@ def cutout(image):
     color = tuple(sorted(values)[1] for values in zip(*corners))
     r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, color)).split()
     distance = ImageChops.lighter(r, ImageChops.lighter(g, b))
-    if sum(distance.getpixel((x, y)) <= 32 for x in (0, w - 1) for y in (0, h - 1)) < 3:
-        return image
+    if sum(distance.getpixel((x, y)) <= 32 for x in (0, w - 1) for y in (0, h - 1)) < 3 or not plain_border(distance):
+        return anime_cutout(image)
     # A padded border lets one flood fill reach all edges but not interior highlights.
     mask = ImageOps.expand(distance.point(lambda p: 255 if p > 32 else 0), 1)
     ImageDraw.floodfill(mask, (0, 0), 128)
     alpha = ImageOps.crop(mask, 1).point(lambda p: 0 if p == 128 else 255)
-    if alpha.getbbox():
-        image.putalpha(alpha)
+    if not alpha.getbbox():
+        return image if distance.getextrema()[1] == 0 else anime_cutout(image)
+    if alpha.histogram()[255] > .90 * w * h:
+        return anime_cutout(image)
+    image.putalpha(alpha)
     return image
 
 

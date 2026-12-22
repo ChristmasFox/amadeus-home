@@ -145,7 +145,7 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
 RUN set -eu; \
     apt-get -o Acquire::Retries=3 update; \
     for attempt in 1 2 3; do \
-        apt-get install -y --no-install-recommends python3-pil fonts-wqy-zenhei fonts-wqy-microhei fonts-arphic-ukai && break; \
+        apt-get install -y --no-install-recommends python3-pil python3-venv fonts-wqy-zenhei fonts-wqy-microhei fonts-arphic-ukai && break; \
         [ "$attempt" -lt 3 ] || exit 1; \
         sleep 3; \
     done; \
@@ -155,8 +155,14 @@ RUN cd /opt/amadeus/hyperframes \
     && ln -s /usr/libexec/amadeus/ffmpeg.real bin/ffmpeg \
     && ln -s /usr/libexec/amadeus/ffprobe.real bin/ffprobe
 COPY integrations/openclaw/hyperframes/render.mjs integrations/openclaw/hyperframes/validate-gif.py integrations/openclaw/hyperframes/loop.test.mjs /opt/amadeus/hyperframes/
+COPY integrations/openclaw/stickers/requirements.txt /opt/amadeus/stickers/requirements.txt
+RUN /usr/bin/python3 -m venv /opt/amadeus/isnet \
+    && /opt/amadeus/isnet/bin/pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/amadeus/stickers/requirements.txt \
+    && curl -fsSL --retry 3 --max-time 240 https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx -o /opt/amadeus/stickers/isnet-anime.onnx \
+    && echo 'f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99  /opt/amadeus/stickers/isnet-anime.onnx' | sha256sum -c -
 COPY integrations/openclaw/stickers /opt/amadeus/stickers
 USER node
+RUN --network=none /opt/amadeus/isnet/bin/python -I -c 'import onnxruntime as ort; ort.InferenceSession("/opt/amadeus/stickers/isnet-anime.onnx", providers=["CPUExecutionProvider"])'
 RUN --network=none /usr/bin/python3 -E /opt/amadeus/stickers/test_render.py
 RUN --network=none /opt/amadeus/hyperframes/bin/node /opt/amadeus/hyperframes/loop.test.mjs
 USER root
