@@ -1169,6 +1169,21 @@ else
   printf '%s\n' 'WEB_SEARCH_PLUGIN=present'
 fi
 
+deploy_stage sticker-workshop-preflight
+orb -m "$MACHINE" -u root bash -lc "cd '$OPENCLAW_APP_DIR' && docker compose run --rm -T --no-deps --entrypoint node openclaw -" <<'JS'
+const token = require('node:fs').readFileSync('/run/secrets/amadeus_sticker_token', 'utf8').trim();
+require('node:http').get('http://host.docker.internal:18796/v1/health', {
+  agent: false, headers: {Authorization: 'Bearer ' + token}, signal: AbortSignal.timeout(55000),
+}, res => {
+  let body = '';
+  res.on('data', chunk => body += chunk);
+  res.on('end', () => {
+    if (res.statusCode !== 200 || body !== 'ready') process.exit(1);
+    console.log('STICKER_WORKSHOP=ready');
+  });
+}).on('error', () => process.exit(1));
+JS
+
 deploy_stage openclaw-cli-preflight
 # Rebuild the pinned host's persisted plugin index from the candidate image
 # after a consistent state SQLite backup, but before any plugin/Skill preflight

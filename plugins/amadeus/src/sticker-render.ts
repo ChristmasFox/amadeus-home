@@ -1,5 +1,6 @@
 import { validateAnimatedSticker } from './animated-sticker.js';
-import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { request } from 'node:http';
 
 export const stickerStyles = ['auto', 'cute', 'bold', 'ink'] as const;
 export const stickerLayouts = ['auto', 'top', 'bottom'] as const;
@@ -12,25 +13,43 @@ export type StickerOptions = {
   layout?: typeof stickerLayouts[number];
 };
 
-function runRenderer(source: Buffer, options: StickerOptions, proofs: boolean,
+async function runRenderer(source: Buffer, options: StickerOptions, proofs: boolean,
   signal: AbortSignal): Promise<Buffer> {
+  signal.throwIfAborted();
+  const { text, color, keepBackground, style, layout } = options;
+  if (!source.length || source.length > 16 * 1024 * 1024 ||
+      (text !== undefined && (typeof text !== 'string' || [...text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(text))) ||
+      (keepBackground !== undefined && typeof keepBackground !== 'boolean')) {
+    throw Error('invalid_sticker_input');
+  }
+  const token = (await readFile('/run/secrets/amadeus_sticker_token', 'utf8')).trim();
+  if (!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid_sticker_credential');
+  const header = Buffer.from(JSON.stringify({ text, color, keepBackground, style, layout, proofs, animated: options.animated }) + '\n');
+  const limit = proofs ? 3_000_000 : options.animated ? 500_000 : 100_000;
   return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const { text, color, keepBackground, style, layout } = options;
-    if (!source.length || source.length > 16 * 1024 * 1024 ||
-        (text !== undefined && (typeof text !== 'string' || [...text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(text))) ||
-        (keepBackground !== undefined && typeof keepBackground !== 'boolean')) {
-      throw Error('invalid_sticker_input');
-    }
-    const child = execFile('/usr/bin/python3', ['-I', '/opt/amadeus/stickers/render.py'], {
-      signal, timeout: options.animated ? 45_000 : 15_000, maxBuffer: proofs ? 3_000_000 : options.animated ? 500_000 : 100_000, encoding: 'buffer', env: { PATH: '/usr/bin:/bin' },
-    }, (error, data) => {
-      if (error || !data.length) reject(Error('sticker_render_failed'));
-      else resolve(data);
+    const req = request({
+      agent: false, hostname: 'host.docker.internal', port: 18796, path: '/v1/render', method: 'POST',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(options.animated ? 45_000 : 15_000)]),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Length': header.length + source.length },
+    }, res => {
+      const size = Number(res.headers['content-length']);
+      if (res.statusCode !== 200 || !Number.isInteger(size) || size < 1 || size > limit) {
+        res.destroy();
+        reject(Error('sticker_render_failed'));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('error', () => reject(Error('sticker_render_failed')));
+      res.on('end', () => {
+        const data = Buffer.concat(chunks);
+        if (data.length !== size) reject(Error('sticker_render_failed'));
+        else resolve(data);
+      });
     });
-    child.stdin!.on('error', () => reject(Error('sticker_render_failed')));
-    child.stdin!.write(JSON.stringify({ text, color, keepBackground, style, layout, proofs, animated: options.animated }) + '\n');
-    child.stdin!.end(source);
+    req.on('error', () => reject(signal.aborted ? signal.reason : Error('sticker_render_failed')));
+    req.write(header);
+    req.end(source);
   });
 }
 

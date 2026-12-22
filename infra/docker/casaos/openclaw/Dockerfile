@@ -50,28 +50,10 @@ RUN set -eux; \
     chmod 755 /usr/local/bin/node /usr/local/bin/node.glibc; \
     rm -f /tmp/libc6.deb
 
-# Keep the static launcher independent of the large cached codec layer.
+# Keep the launcher and GIF/animated WebP validation independent of the codec layer.
 RUN apt-get -o Acquire::Retries=3 update \
-    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends busybox-static \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends busybox-static python3-pil \
     && rm -rf /var/lib/apt/lists/*
-
-# Cache the pinned model independently of Python requirements and Lab releases.
-RUN mkdir -p /opt/amadeus/stickers
-RUN curl -fsSL --retry 3 --max-time 240 https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx -o /opt/amadeus/stickers/isnet-anime.onnx \
-    && echo 'f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99  /opt/amadeus/stickers/isnet-anime.onnx' | sha256sum -c -
-
-# Validate and transcode native GIFs offline using stock Debian libraries.
-RUN set -eu; \
-    apt-get -o Acquire::Retries=3 update; \
-    for attempt in 1 2 3; do \
-        apt-get install -y --no-install-recommends python3-pil python3-venv fonts-wqy-zenhei fonts-wqy-microhei fonts-arphic-ukai && break; \
-        [ "$attempt" -lt 3 ] || exit 1; \
-        sleep 3; \
-    done; \
-    rm -rf /var/lib/apt/lists/*
-COPY integrations/openclaw/stickers/requirements.txt /opt/amadeus/stickers/requirements.txt
-RUN /usr/bin/python3 -m venv /opt/amadeus/isnet \
-    && /opt/amadeus/isnet/bin/pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/amadeus/stickers/requirements.txt
 
 FROM lab-deps AS lab-runtime
 COPY infra/docker/casaos/openclaw/ffmpeg-clean-env.sh /opt/amadeus/ffmpeg-clean-env.sh
@@ -165,10 +147,7 @@ RUN cd /opt/amadeus/hyperframes \
     && ln -s /usr/libexec/amadeus/ffmpeg.real bin/ffmpeg \
     && ln -s /usr/libexec/amadeus/ffprobe.real bin/ffprobe
 COPY integrations/openclaw/hyperframes/render.mjs integrations/openclaw/hyperframes/validate-gif.py integrations/openclaw/hyperframes/loop.test.mjs /opt/amadeus/hyperframes/
-COPY integrations/openclaw/stickers /opt/amadeus/stickers
 USER node
-RUN --network=none /opt/amadeus/isnet/bin/python -I -c 'import onnxruntime as ort; ort.InferenceSession("/opt/amadeus/stickers/isnet-anime.onnx", providers=["CPUExecutionProvider"])'
-RUN --network=none /usr/bin/python3 -E /opt/amadeus/stickers/test_render.py
 RUN --network=none /opt/amadeus/hyperframes/bin/node /opt/amadeus/hyperframes/loop.test.mjs
 USER root
 

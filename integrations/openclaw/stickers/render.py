@@ -17,10 +17,11 @@ class Style(NamedTuple):
     radius: int
 
 
+ASSETS = Path(__file__).resolve().parent / "assets"
 STYLES = {
-    "cute": Style("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", "#fff2ed", "#852c58", .013, 9),
-    "bold": Style("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "#ffda55", "#241636", .018, 10),
-    "ink": Style("/usr/share/fonts/truetype/arphic/ukai.ttc", "#24324b", "#adc9e2", .009, 7),
+    "cute": Style(str(ASSETS / "wqy-microhei.ttc"), "#fff2ed", "#852c58", .013, 9),
+    "bold": Style(str(ASSETS / "wqy-zenhei.ttc"), "#ffda55", "#241636", .018, 10),
+    "ink": Style(str(ASSETS / "ukai.ttc"), "#24324b", "#adc9e2", .009, 7),
 }
 SIZE = (512, 512)
 
@@ -30,7 +31,7 @@ def anime_cutout(image):
     pixels = image.convert("RGB").resize(size, Image.Resampling.LANCZOS)
     try:
         result = subprocess.run(
-            ["/opt/amadeus/isnet/bin/python", "-I", str(Path(__file__).with_name("anime_mask.py"))],
+            [sys.executable, "-I", str(Path(__file__).with_name("anime_mask.py"))],
             input=pixels.tobytes(), stdout=subprocess.PIPE, timeout=10, check=True,
         )
     except (OSError, subprocess.SubprocessError):
@@ -141,8 +142,8 @@ def outline(image, radius):
 
 def preferred_layout(image):
     alpha = image.getchannel("A").resize((16, 8), Image.Resampling.BOX)
-    top = sum(alpha.crop((0, 0, 16, 2)).getdata())
-    bottom = sum(alpha.crop((0, 6, 16, 8)).getdata())
+    top = sum(alpha.crop((0, 0, 16, 2)).get_flattened_data())
+    bottom = sum(alpha.crop((0, 6, 16, 8)).get_flattened_data())
     return "top" if top < bottom * .8 else "bottom"
 
 

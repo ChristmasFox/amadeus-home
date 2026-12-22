@@ -25,3 +25,6 @@ coverage
 docs/archive
 .local/
 **/.DS_Store
+
+# M204 workshop has its own release cycle.
+integrations/openclaw/stickers/

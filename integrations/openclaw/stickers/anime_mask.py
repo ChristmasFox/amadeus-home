@@ -27,7 +27,7 @@ def segment(model):
 
 
 if __name__ == "__main__":
-    model = Path(__file__).with_name("isnet-anime.onnx")
+    model = Path(__file__).resolve().parent / "assets" / "isnet-anime.onnx"
     # Lock the read-only model inode before importing the runtime, across all group workers.
     with model.open("rb") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
