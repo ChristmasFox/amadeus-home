@@ -58,7 +58,7 @@ function valid(input: unknown): input is StickerCommand {
   switch (p.action) {
     case 'list':
     case 'convert': return true;
-    case 'revise': return !p.prompt && (p.text !== undefined || !!p.color || !!p.style || !!p.layout || p.keepBackground !== undefined);
+    case 'revise': return p.text !== undefined || !!p.color || (!!p.style && p.style !== 'auto') || (!!p.layout && p.layout !== 'auto');
     case 'send': return !!p.id;
     case 'save': return !!p.description;
     case 'create':
@@ -75,7 +75,7 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
   }
   api.registerTool(ctx => !allowed(ctx.sessionKey) ? null : {
     name, label: directArtist(ctx.sessionKey) ? '贴纸工坊' : '真由理贴纸工坊', parameters, catalogMode: 'direct-only',
-    description: 'Make a native static WhatsApp sticker. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. edit one attached or quoted image with prompt for AI redraw. Include description for create. Only on explicit request: save a native sticker with description, list this chat album, send by listed id as yourself. Do not supply paths. Never retry.',
+    description: 'Make a native static WhatsApp sticker. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create. Only on explicit request: save a native sticker with description, list this chat album, send by listed id as yourself. Do not supply paths. Never retry.',
     async execute(_id, raw) {
       if (!valid(raw)) return textResult('贴纸参数不正确。', { status: 'invalid' });
       if (raw.action === 'list') {
@@ -214,7 +214,15 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       }
       if (draft) {
         reference = draft.source;
-        options = { ...draft.options, ...input };
+        // Some providers populate every optional tool field. Local revisions only
+        // apply lettering overrides and never use a generated prompt or album ID.
+        options = input.action === 'revise' ? {
+          ...draft.options,
+          ...(input.text !== undefined ? { text: input.text } : {}),
+          ...(input.color ? { color: input.color } : {}),
+          ...(input.style && input.style !== 'auto' ? { style: input.style } : {}),
+          ...(input.layout && input.layout !== 'auto' ? { layout: input.layout } : {}),
+        } : { ...draft.options, ...input };
       }
     }
     const sender = delegate ? await port.openMayuri?.('sticker') : port;

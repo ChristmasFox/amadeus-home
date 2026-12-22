@@ -24,6 +24,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   let factory!: Factory;
   const messages: string[] = [];
   const designs: unknown[] = [];
+  const backgrounds: unknown[] = [];
   const captions: (string | undefined)[] = [];
   const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
@@ -45,6 +46,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     return '2|这只猫还不肯睡呢～';
   }, stickerRenderer: async (bytes, input) => {
     designs.push([input.style, input.layout]);
+    backgrounds.push(input.keepBackground);
     assert.deepEqual(bytes, png);
     if (original) return { variants: [Buffer.from('default'), webp], choices: [{style:'cute'},{style:'ink',layout:'top'}], preview: Buffer.from('preview') };
     const result = Buffer.from(input.text || 'sticker');
@@ -77,7 +79,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {plan,jobs,submit,messages,designs,captions,reactions,requests,factory,sessionKey,runId};
+  return {plan,jobs,submit,messages,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
 }
 
 test('sticker command accepts only scoped inputs, never paths or targets', async () => {
@@ -306,10 +308,15 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   assert.equal(new StickerAlbum(join(state, 'life.json'), 'other').draft(webp), undefined);
   for (const text of ['晚安', '']) {
     const local = turn('mayuri', [path], state, false, path);
-    local.submit({ action: 'revise', text });
+    const request = { action: 'revise', text, id: '00000000', prompt: '仅替换配字',
+      style: 'auto', layout: 'auto', keepBackground: true };
+    const tool = local.factory({sessionKey:local.sessionKey})!;
+    assert.equal((await tool.execute('call', request)).details.status, 'queued');
+    local.submit(request);
     local.plan.finalize({});
     await Promise.all(local.jobs);
     assert.deepEqual(local.designs, [['ink', 'top']]);
+    assert.deepEqual(local.backgrounds, [undefined]);
     assert.deepEqual(local.messages, ['mayuri:' + (text || 'sticker')]);
     assert.equal(local.requests.length, 0);
   }
