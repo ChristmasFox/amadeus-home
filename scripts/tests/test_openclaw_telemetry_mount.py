@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from scripts.openclaw_telemetry_mount import STICKER_VOLUME, ensure_sticker_mount
 from scripts.openclaw_telemetry_mount import ARCHIVE_TARGET, ARCHIVE_VOLUME, ensure_archive_env, ensure_archive_mount, ensure_env_proxy, install
 
 
@@ -22,6 +23,18 @@ COMPOSE = """services:
 
 
 class OpenClawTelemetryMountTests(unittest.TestCase):
+    def test_sticker_mount_matches_full_deploy_and_is_idempotent(self):
+        template = Path("infra/docker/casaos/openclaw/docker-compose.example.yml").read_text()
+        self.assertIn("- " + STICKER_VOLUME, template)
+        scoped = ensure_archive_mount(COMPOSE, "local/openclaw:next")
+        updated = ensure_sticker_mount(scoped)
+        self.assertEqual(updated.count(STICKER_VOLUME), 1)
+        self.assertIn(STICKER_VOLUME, updated.split("  9router:")[0])
+        self.assertEqual(ensure_sticker_mount(updated), updated)
+        for invalid in (STICKER_VOLUME[:-3], STICKER_VOLUME + "\n      - " + STICKER_VOLUME):
+            with self.assertRaisesRegex(ValueError, "sticker_mount_conflict"):
+                ensure_sticker_mount(updated.replace(STICKER_VOLUME, invalid))
+
     def test_node_env_proxy_is_added_once_to_openclaw_only(self):
         with_proxy = COMPOSE.replace("    environment:\n", "    environment:\n      HTTPS_PROXY: http://proxy.invalid:7897\n      NO_PROXY: 9router\n")
         updated = ensure_env_proxy(with_proxy)
@@ -73,6 +86,7 @@ class OpenClawTelemetryMountTests(unittest.TestCase):
                 install(compose, env, "local/openclaw:git-abc123", str(archive))
             updated = compose.read_text(encoding="utf-8")
             self.assertEqual(updated.count(ARCHIVE_TARGET), 1)
+            self.assertEqual(updated.count(STICKER_VOLUME), 1)
             self.assertIn("local/9router:unchanged", updated)
             self.assertIn("OPENCLAW_HTTP_PROXY=http://proxy.invalid:7897\n", env.read_text(encoding="utf-8"))
             self.assertIn(f"PUBG_TELEMETRY_ARCHIVE_HOST_DIR={archive}\n", env.read_text(encoding="utf-8"))

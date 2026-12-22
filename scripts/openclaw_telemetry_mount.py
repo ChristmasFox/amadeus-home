@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the durable PUBG telemetry bind mount for an OpenClaw-only candidate."""
+"""Update runtime mounts and proxy settings for an OpenClaw-only candidate."""
 from __future__ import annotations
 
 import os
@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+STICKER_TARGET = "/run/secrets/amadeus_sticker_token"
+STICKER_VOLUME = "/DATA/AppData/openclaw/secrets/amadeus-sticker-token:" + STICKER_TARGET + ":ro"
 ARCHIVE_TARGET = "/var/lib/amadeus/pubg-telemetry-archive"
 ARCHIVE_VOLUME = (
     "${PUBG_TELEMETRY_ARCHIVE_HOST_DIR:-/DATA/AppData/openclaw/data/"
@@ -89,6 +91,21 @@ def ensure_archive_mount(compose: str, image: str) -> str:
     return "".join(lines)
 
 
+def ensure_sticker_mount(compose: str) -> str:
+    """Apply after ensure_archive_mount has established the volumes block."""
+    lines = compose.splitlines(keepends=True)
+    start, end = _service_bounds(lines)
+    mounts = [line.strip() for line in lines[start:end]
+              if STICKER_TARGET in line and not line.lstrip().startswith("#")]
+    if mounts:
+        if mounts != ["- " + STICKER_VOLUME]:
+            raise ValueError("openclaw_sticker_mount_conflict")
+        return compose
+    archive = next(i for i in range(start, end) if lines[i].strip() == "- " + ARCHIVE_VOLUME)
+    lines.insert(archive, lines[archive].replace(ARCHIVE_VOLUME, STICKER_VOLUME))
+    return "".join(lines)
+
+
 PROXY_KEY = "NODE_USE_ENV_PROXY"
 PROXY_LINE = '      NODE_USE_ENV_PROXY: "1"'
 
@@ -161,7 +178,8 @@ def install(compose_path: Path, env_path: Path, image: str, archive_dir: str) ->
             raise ValueError("openclaw_runtime_config_path_invalid")
     compose_text = compose_path.read_text(encoding="utf-8")
     env_text = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
-    updated_compose = ensure_env_proxy(ensure_archive_mount(compose_text, image))
+    updated_compose = ensure_sticker_mount(ensure_archive_mount(compose_text, image))
+    updated_compose = ensure_env_proxy(updated_compose)
     updated_env = ensure_archive_env(env_text, archive_dir)
 
     archive_path.mkdir(parents=True, exist_ok=True, mode=0o700)
