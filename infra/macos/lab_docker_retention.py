@@ -1,6 +1,6 @@
 """Daily M204 housekeeping. Only generated Lab tags and cold BuildKit cache."""
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -15,8 +15,8 @@ HOST = ["docker", "--context", "orbstack"]
 GUEST = ["orb", "-m", "nyannyan", "-u", "root", "docker", "--context", "default"]
 REPO = "local/openclaw-amadeus"
 TAG = re.compile(REPO + r":git-([a-f0-9]{12})-([0-9]{14})")
-KEEP = 10
-AGE = 24
+KEEP = 3
+CACHE_HOURS = 24
 
 
 def docker(engine, *args):
@@ -48,7 +48,7 @@ def select(images, used, pins, now):
     rows.sort(reverse=True)
     keep = set(list(dict.fromkeys(row[1] for row in rows))[:KEEP]) | pins
     return [tag for created, sha, tag, image in reversed(rows)
-            if sha not in keep and image not in used and created < now - timedelta(hours=AGE)]
+            if sha not in keep and image not in used and created <= now]
 
 
 def inventory(engine):
@@ -82,10 +82,10 @@ def cleanup(apply):
         images, used = inventory(engine)
         if name == "nyannyan" and not pins <= {m[1] for tag in images if (m := TAG.fullmatch(tag))}:
             raise RuntimeError("missing protected runtime images")
-        tags = select(images, used, pins, now)
+        tags = select(images, used, pins if name == "nyannyan" else set(), now)
         plans[name] = {tag: images[tag] for tag in tags}
         print(name, "total", len(images), "remove", len(tags), "keep", len(images)-len(tags))
-    print("protected", sorted(pins), "cache idle hours", AGE, "apply", apply)
+    print("protected", sorted(pins), "cache idle hours", CACHE_HOURS, "apply", apply)
     if not apply:
         return
     manifest = ROOT / now.strftime("%Y%m%dT%H%M%SZ.json")
@@ -103,7 +103,7 @@ def cleanup(apply):
             print(name, "removed", i+len(batch))
         protected()
         output = docker(engine, "buildx", "prune", "--builder", builder, "--force",
-                        "--filter", f"until={AGE}h")
+                        "--filter", f"until={CACHE_HOURS}h")
         print(name, "cache", output.splitlines()[-1:] or "empty")
     print("healthy", live(), "host free delta GiB", round((shutil.disk_usage(Path.home()).free-before)/2**30, 2))
 

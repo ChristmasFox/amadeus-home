@@ -136,7 +136,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.amadeus.qwen3-tts.pl
 从仓库根目录运行 `python3 infra/macos/lab_docker_retention.py` 预览数量，加 `--apply` 执行。
 `bash infra/macos/install-lab-docker-retention.sh` 将脚本副本和用户级 LaunchAgent 装到本机，每天本地时间 04:35 执行一次。更新脚本后重新安装。任务按时启动，无监听端口。
 
-- 只匹配构建端 orbstack 和运行端 nyannyan 上的 `local/openclaw-amadeus:git-<12 位 SHA>-<14 位 UTC 时间>`。两端各保留最近 10 个不同提交、近 24 小时的新镜像、容器引用、当前运行版本、最近候选和正式版。仅按标签非强制删除。更早的恢复记录可能需要从对应源码通过受管流程重新构建。
+- 只匹配构建端 orbstack 和运行端 nyannyan 上的 `local/openclaw-amadeus:git-<12 位 SHA>-<14 位 UTC 时间>`。两端各保留最近 3 个不同提交，不设镜像年龄下限。两端都保护容器引用，运行端额外保护当前运行版本、最近候选和正式版。仅按标签非强制删除。更早的恢复记录可能需要从对应源码通过受管流程重新构建。
 - 两端默认构建器仅回收至少 24 小时未使用的可回收缓存，包含其他项目的冷缓存。后续构建可能需要重新下载依赖。保留其他镜像、容器、卷及业务数据。
 - 清理任务独占自己的文件锁。每批前短暂获取发布共享锁读取状态，发布忙或 pending 时跳过剩余工作。运行服务不健康、版本保护信息缺失或镜像 ID 改变时中止。中断后可重新预览再执行。
 - 日志在 `~/Library/Logs/Amadeus/docker-retention.log`，执行计划在 `~/.local/state/amadeus/docker-retention/`，计划只记录标签和 ID，不含镜像内容。宿主机实际释放空间以 OrbStack 回收后的 `df -h /System/Volumes/Data` 为准。

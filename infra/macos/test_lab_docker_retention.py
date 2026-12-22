@@ -18,15 +18,19 @@ class RetentionTest(unittest.TestCase):
     def test_protect_in_use_pins_recent_and_manual_tags(self):
         images = {tag(i, f"202612{i:02}000000"): str(i) for i in range(1, 22)}
         images.update({"other:latest": "a", job.REPO + ":manual": "b",
-                       tag(22, "20261221235959"): "c", tag(23, "20270101000000"): "d"})
+                       tag(22, "20261221235959"): "c", tag(23, "20261221235958"): "d"})
         pins = {"000000000002", "000000000003"}
         self.assertEqual(job.select(images, {"1"}, pins, self.now),
-                         [tag(i, f"202612{i:02}000000") for i in range(4, 14)])
+                         [tag(i, f"202612{i:02}000000") for i in range(4, 21)])
 
     def test_keep_distinct_revisions_even_after_retries(self):
         images = {tag(1, f"202612{i:02}000000"): str(i) for i in range(1, 20)}
         images[tag(2)] = "old"
         self.assertEqual(job.select(images, set(), set(), self.now), [])
+
+    def test_four_builds_in_one_hour_keep_only_latest_three(self):
+        builds = {tag(i, f"2026122123590{i}"): str(i) for i in range(4)}
+        self.assertEqual(job.select(builds, set(), set(), self.now), [tag(0, "20261221235900")])
 
     def test_bad_timestamp_fails_closed(self):
         with self.assertRaises(ValueError):
@@ -58,7 +62,7 @@ class RetentionTest(unittest.TestCase):
             self.assertEqual(docker.call_count, 1)
 
     def run_job(self, apply, changed=False):
-        images = {tag(i, f"202612{i:02}000000"): str(i) for i in range(1, 13)}
+        images = {tag(i, f"202612{i:02}000000"): str(i) for i in range(1, 6)}
 
         def docker(engine, *args):
             if args[0] == "info":
@@ -68,8 +72,8 @@ class RetentionTest(unittest.TestCase):
             return ""
 
         with patch.object(job, "docker", side_effect=docker) as mock, \
-                patch.object(job, "live", return_value=tag(12)), \
-                patch.object(job, "protected", return_value={"00000000000c"}), \
+                patch.object(job, "live", return_value=tag(5)), \
+                patch.object(job, "protected", return_value={"000000000005"}), \
                 patch.object(job, "inventory", return_value=(images, set())), \
                 patch.object(job, "datetime", wraps=datetime) as clock, \
                 patch.object(job.Path, "write_text"):
