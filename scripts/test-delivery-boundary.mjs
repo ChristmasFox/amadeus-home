@@ -925,8 +925,8 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   });
   const messages = [];
   const { reply } = makeTransport('chat', { resolveOutboundMentions: async (_, text) => ({ text }) },
-    async (jid, content, quote) => {
-      messages.push({ jid, content, quote });
+    async (jid, content, quote, wrapped) => {
+      messages.push({ jid, content, quote, wrapped });
       return { key: { id: 'receipt-' + messages.length, remoteJid: jid, fromMe: true } };
     });
   scope.globalThis.createPlan({ ...params, transport: { ...params.transport, reply } });
@@ -943,7 +943,53 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   for (const row of messages.slice(1)) {
     assert.deepEqual({ ...row.content.edit }, { remoteJid: 'chat', fromMe: true, id: 'receipt-1' });
     assert.equal(row.quote.messageId, 'm');
+    assert.equal(row.wrapped, false);
   }
+  const boundary = scope.globalThis.__amadeusDeliveryBoundaryV2_20260930;
+  boundary.wrappedReceiptEdit = (session, account) => session === 'owner' && account === 'secondary';
+  for (const [conversationKind, agentId, sessionKey, enabled] of [
+    ['direct','main','owner',true], ['direct','main','other',false],
+    ['direct','mayuri','owner',false], ['group','main','owner',false],
+  ]) {
+    scope.globalThis.createPlan({ ...params, route: { ...params.route, agentId, sessionKey, accountId: 'secondary' },
+      transport: { ...params.transport, conversationKind, reply } });
+    const first = await port.sendText('接单', true, {
+      first: '00:00', play(edit) { playback = edit('00:20'); },
+    });
+    await playback;
+    assert.equal(messages.at(-2).wrapped, undefined);
+    assert.equal(messages.at(-1).content.edit.id, first.messageId);
+    assert.equal(messages.at(-1).wrapped, enabled);
+  }
+  delete boundary.wrappedReceiptEdit;
+}
+{
+  const node = functionNode('amadeusWrappedEdit', transformed);
+  const source = transformed.slice(node.start, node.end).replace("await import('baileys')", 'lib');
+  const wrap = vm.runInNewContext(source + '\namadeusWrappedEdit', { lib: {
+    generateMessageIDV2: () => 'edit-id',
+    generateWAMessage: async (jid, body, opts) => ({ key: { id: opts.messageId },
+      message: { protocolMessage: { key: body.edit, editedMessage: { conversation: body.text } }, messageContextInfo: { sample: true } } }),
+  }});
+  const jid = 'peer@s.whatsapp.net';
+  const content = { text: '00:20', edit: { remoteJid: jid, id: 'first', fromMe: true } };
+  let calls = 0;
+  const sock = { user: { id: 'bot' }, async relayMessage(to, message, opts) {
+    calls++;
+    assert.equal(to, jid);
+    assert.equal(opts.additionalAttributes.edit, '1');
+    assert.equal(message.protocolMessage, undefined);
+    assert.equal(message.messageContextInfo.sample, true);
+    assert.equal(message.editedMessage.message.protocolMessage.key.id, 'first');
+    assert.equal(message.editedMessage.message.protocolMessage.editedMessage.conversation, '00:20');
+    return opts.messageId;
+  }};
+  assert.equal((await wrap(sock, jid, content)).key.id, 'edit-id');
+  await assert.rejects(wrap(sock, 'group@g.us', content), /invalid_wrapped_edit/);
+  await assert.rejects(wrap(sock, jid, { ...content, edit: { ...content.edit, fromMe: false } }), /invalid_wrapped_edit/);
+  await assert.rejects(wrap({ ...sock, relayMessage: async () => undefined }, jid, content), /missing_receipt/);
+  assert.equal(calls, 1);
+  console.log('WHATSAPP_WRAPPED_OWNER_EDIT=passed');
 }
 const plan=scope.globalThis.createPlan(params);
 // Without a status-reaction controller the text turn keeps the native composing dots.
