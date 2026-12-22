@@ -242,9 +242,12 @@ function createWhatsAppReplyPlan(params) {
       imageStatusTerminal = false;
       if (imageStatusStart) return imageStatusStart;
       statusReactionController?.cancelPending();
-      imageStatusStart = statusReactionController?.finishWithContextual
-        ? statusReactionController.finishWithContextual(emoji)
-        : directReaction(emoji);
+      // An empty icon hands the job to another account. Remove this account's transient reaction.
+      imageStatusStart = emoji === ''
+        ? (statusReactionController?.clear?.() ?? Promise.resolve())
+        : statusReactionController?.finishWithContextual
+          ? statusReactionController.finishWithContextual(emoji)
+          : directReaction(emoji);
       statusFinal = imageStatusStart.catch(() => undefined);
       await imageStatusStart;
     },

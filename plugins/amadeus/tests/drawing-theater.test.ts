@@ -98,9 +98,9 @@ test('sticker receipts use the requester voice and Mayuri scenes for every speak
 
 test('task intros keep a single reaction separate from handoff prose and reject control text', () => {
   const intro = {receiptText:'  猫又跑了？我来。 ',receiptEmoji:'🤦🏻‍♀️'};
-  assert.deepEqual(taskIntro(intro,true),{ack:'猫又跑了？我来。',reaction:intro.receiptEmoji});
-  assert.equal(taskIntro(intro,false).ack,'🤦🏻‍♀️ 猫又跑了？我来。');
+  assert.equal(taskIntro(intro),'猫又跑了？我来。');
+  assert.equal(taskIntro({receiptText:'🤦🏻‍♀️ ✂️ 猫又跑了？我来。'}),'猫又跑了？我来。');
   for (const receiptText of ['@mayuri','[react:🤔]','NO_REPLY','MEDIA:/file','a\nb','x'.repeat(121),null]) {
-    assert.deepEqual(taskIntro({receiptText,receiptEmoji:'🙄🙄'},true),{ack:'',reaction:''});
+    assert.equal(taskIntro({receiptText,receiptEmoji:'🙄🙄'}),'');
   }
 });

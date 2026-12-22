@@ -1062,6 +1062,17 @@ await port.sendReaction('😂');assert.deepEqual(reactions.at(-1).slice(0,3),['c
   assert.equal(seen.includes('😡'),false,'contextual model reactions cannot override image status');
   if(terminalEmoji==='❌') assert.equal(seen.slice(start+1).includes('✅'),false,'failed image generation never shows success');
  }
+ {
+  wire.length=0;
+  const ctl=await createStatus(statusArgs);
+  const plan=scope.globalThis.createPlan({...params,statusReactionController:ctl});
+  const creator=port;
+  await ctl.setQueued();
+  await creator.beginImageStatus('');
+  plan.finalize({});
+  await creator.sendReaction('😼');
+  assert.equal(wire.at(-1)?.emoji,'','delegator clears its own status without another reaction');
+ }
  scope.sendReactionWhatsApp=planReaction;
  console.log('WHATSAPP_STATUS_REACTION_CONTEXTUAL_TERMINAL=passed');
 }

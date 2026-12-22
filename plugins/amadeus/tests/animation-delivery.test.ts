@@ -130,7 +130,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
     async sendText(text, progress, theater) {
       assert.equal(progress, true);
       if (chat !== 'group') {
-        assert.equal(text,'🐟 让小鱼先游三秒。');
+        assert.equal(text,'让小鱼先游三秒。');
         assert.ok(theater?.first.includes('00:00'));
         theater?.play(async line => { edits.push(line); });
         ack = text;

@@ -187,16 +187,15 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     return;
   }
   const delegate = !direct && actor !== 'mayuri';
-  const intro = taskIntro(input, delegate);
+  const intro = taskIntro(input);
   const theater = !delegate && (input.action === 'convert' || input.action === 'revise') ? undefined :
-    drawingTheater(intro.ack, direct ?? 'mayuri', 'sticker', event => api.logger.info('amadeus theater ' + event));
+    drawingTheater(intro, direct ?? 'mayuri', 'sticker', event => api.logger.info('amadeus theater ' + event));
   let finishStatus = async (emoji: string) => port.endImageStatus?.(emoji);
   let success = false;
   let failure = !delegate ? '这次贴纸没做成，稍后再试一下吧。' : '真由理现在连不上，等她回来再做贴纸吧。';
   try {
     if (!active()) return;
-    const status = !delegate ? '✂️' : intro.reaction;
-    if (status) await port.beginImageStatus?.(status).catch(() => undefined);
+    await port.beginImageStatus?.(delegate ? '' : '✂️').catch(() => undefined);
     let reference: Buffer | undefined;
     let draft: ReturnType<StickerAlbum['draft']>;
     let options: StickerOptions = input;

@@ -232,15 +232,15 @@ test('only the sticker maker reacts with scissors and settles the same reaction'
     job.submit({action:'create',prompt:'sleepy cat',receiptText:'猫还没睡呢。',receiptEmoji:'😽'});
     job.plan.finalize({});
     await Promise.all(job.jobs);
-    const handoff = actor === 'main' ? ['main😽'] : actor === 'okabe' ? ['okabe😽'] : [];
-    assert.equal(job.messages[0],actor === 'mayuri' ? '😽 猫还没睡呢。' : '猫还没睡呢。');
+    const handoff = actor === 'main' ? ['main'] : actor === 'okabe' ? ['okabe'] : [];
+    assert.equal(job.messages[0],'猫还没睡呢。');
     assert.deepEqual(job.reactions,[...handoff,'mayuri✂️','mayuri✅']);
   }
   const failed = turn('main');
   failed.submit({action:'edit',prompt:'cat'});
   failed.plan.finalize({});
   await Promise.all(failed.jobs);
-  assert.deepEqual(failed.reactions,['main❌']);
+  assert.deepEqual(failed.reactions,['main','main❌']);
 });
 
 test('delegated sticker keeps Mayuri’s chosen style and caption position', async () => {

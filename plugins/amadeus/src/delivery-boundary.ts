@@ -319,7 +319,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       if (!active()) return '';
       const actor = mediaArtist(sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
       if (actor && kind === 'failed') return animationStatus && animationStatus !== 'queued' ? animationFailures[animationStatus] : '';
-      const theater = actor ? drawingTheater(taskIntro(intro, false).ack, actor, 'animation', event => api.logger.info('amadeus theater ' + event), queue) : undefined;
+      const theater = actor ? drawingTheater(taskIntro(intro), actor, 'animation', event => api.logger.info('amadeus theater ' + event), queue) : undefined;
       const message = theater ? theater.ack || theater.first : await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation', ...(animationStatus ? { animationStatus } : {}) });
       if (!message || !active()) return '';
       if (kind === 'accepted') await port.send(lifecycleEnvelope(input, kind, message), undefined, theater);
@@ -353,17 +353,20 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
                 }
               }
               try {
-                if (task.delegate) await task.delegate.react('🎨');
-                else await port.beginImageStatus?.();
+                if (task.delegate) {
+                  // Clear the delegator's transient tool reaction through the serialized status controller.
+                  await port.beginImageStatus?.('').catch(() => undefined);
+                  await task.delegate.react('🎨');
+                } else await port.beginImageStatus?.();
               } catch { /* reaction failure does not cancel generation */ }
             }
           }
           const task = imageStatusPorts.get(input.taskId);
           const actor = task && mediaArtist(task.sessionKey, task.accountId, task.conversationId, boundary.groupRoundsEnabled);
-          const intro = taskIntro(input, !!task?.delegate);
+          const intro = taskIntro(input);
           if (task && actor && actor === input.requesterAgentId) {
             const unavailable = input.deliverAs === 'mayuri' && !task.delegate && actor !== 'mayuri';
-            task.theater = drawingTheater(unavailable ? '' : intro.ack, task.delegate ? 'mayuri' : actor, 'image',
+            task.theater = drawingTheater(unavailable ? '' : intro, task.delegate ? 'mayuri' : actor, 'image',
               event => api.logger.info('amadeus theater ' + event));
           }
           const theater = task?.theater;
@@ -371,9 +374,6 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             ...lifecycleSemanticInput(input, 'accepted'),
             ...(task?.delegate ? { delegated: true } : {}),
           });
-          if (task?.delegate && intro.reaction) {
-            try { await task.endImageStatus?.(intro.reaction); } catch { /* keep the receipt */ }
-          }
           await sendLifecycleNotice(input, 'accepted', message, theater);
         });
       } catch {
