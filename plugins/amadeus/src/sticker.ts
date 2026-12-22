@@ -12,7 +12,7 @@ import type { WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist } from './drawing-theater.js';
 import { readReference } from './native-gif.js';
-import { renderSticker, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
+import { renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
 
@@ -34,10 +34,10 @@ const parameters = Type.Object({
   text: Type.Optional(Type.String({ maxLength: 32, description: 'Exact single-line caption, rendered locally.' })),
   keepBackground: Type.Optional(Type.Boolean()),
   style: Type.Optional(Type.Union(stickerStyles.map(value => Type.Literal(value)), {
-    description: '真由理选贴纸风格，可爱圆润 cute、醒目漫画 bold、手写水墨 ink，或 auto。',
+    description: '仅当群友明确指定风格时填 cute 可爱、bold 漫画或 ink 手写，否则填 auto 让真由理看图选稿。',
   })),
   layout: Type.Optional(Type.Union(stickerLayouts.map(value => Type.Literal(value)), {
-    description: '配字位置。通常 auto，按构图或群友要求选顶部 top 或底部 bottom。',
+    description: '仅按群友明确要求固定顶部 top 或底部 bottom，否则填 auto。',
   })),
 }, { additionalProperties: false });
 
@@ -114,25 +114,36 @@ async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, port: W
   return bytes;
 }
 
-async function stickerCaption(api: OpenClawPluginApi, group: string, runId: string, bytes: Buffer) {
+async function stickerCaption(api: OpenClawPluginApi, group: string, runId: string, bytes: Buffer, count: number) {
   const dir = await mkdtemp(join(tmpdir(), 'lab-sticker-'));
   try {
-    const filePath = join(dir, 'final.webp');
+    const filePath = join(dir, 'preview.webp');
     await writeFile(filePath, bytes, { mode: 0o600 });
     const describe = createImageCaptionEnricher(api, undefined, { timeoutMs: 35_000, maxAttempts: 1 });
     const { caption } = await describe({
-      taskId: runId, medium: 'sticker', filePath, mimeType: 'image/webp', agentId: 'mayuri',
+      taskId: runId, medium: 'sticker', ...(count > 1 ? { stickerChoices: count } : {}), filePath, mimeType: 'image/webp', agentId: 'mayuri',
       sessionKey: 'agent:mayuri:whatsapp:group:' + group + ':thread:whatsapp-account-mayuri',
       channel: 'whatsapp', requestLanguage: 'chinese',
     });
-    if (caption && !/[@＠<>\[\]`{}]|https?:|NO_REPLY|HEARTBEAT_OK/iu.test(caption)) return caption;
+    return caption;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
 
+export function selectSticker(variants: Buffer[], answer?: string) {
+  const fallback = { bytes: variants[0]!, caption: undefined };
+  if (!answer) return fallback;
+  const choice = /^([1-6])\s*[|｜]\s*(.+)$/u.exec(answer.trim());
+  if (variants.length > 1 && !choice) return fallback;
+  const bytes = variants[choice ? Number(choice[1]) - 1 : 0];
+  const caption = (choice ? choice[2]! : answer).trim();
+  if (!bytes || !/\p{Script=Han}/u.test(caption) || /[@＠<>\[\]`{}|｜]|https?:|NO_REPLY|HEARTBEAT_OK/iu.test(caption)) return fallback;
+  return { bytes, caption };
+}
+
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
-  render = renderSticker, describe = stickerCaption, language: 'chinese' | 'japanese' = 'chinese') {
+  render = renderStickerProofs, describe = stickerCaption, language: 'chinese' | 'japanese' = 'chinese') {
   const actor = labArtist(port.sessionKey, port.accountId, port.conversationId);
   if (!actor) return;
   const active = () => deliveryRuns.stickerFor(runId, port.sessionKey) === input;
@@ -206,10 +217,11 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       throw error;
     });
     if (!active()) return;
-    const bytes = await render(source, input, signal);
+    const { variants, preview } = await render(source, input, signal);
     if (!active()) return;
     failure = '贴纸没能确认送达，先看看群里有没有收到吧。';
-    const caption = await describe(api, port.conversationId, runId, bytes).catch(() => undefined);
+    const answer = await describe(api, port.conversationId, runId, preview, variants.length).catch(() => undefined);
+    const { bytes, caption } = selectSticker(variants, answer);
     if (!active()) return;
     const receipt = await sender.sendSticker(bytes, caption);
     if (!receipt?.messageId) throw Error('missing_sticker_receipt');

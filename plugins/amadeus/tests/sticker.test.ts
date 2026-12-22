@@ -8,7 +8,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { StickerAlbum } from '../src/sticker-album.js';
-import { registerSticker } from '../src/sticker.js';
+import { registerSticker, selectSticker } from '../src/sticker.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 
 const group = Array.from(TEST_GROUP_IDS)[0]!;
@@ -36,17 +36,19 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     on(event: string, cb: typeof after) { if (event === 'after_tool_call') after = cb; },
     registerTool(value: Factory) { factory = value; },
   } as unknown as OpenClawPluginApi;
-  const boundary = registerDeliveryBoundary(api, { stickerCaption: async (_api, scope, run, bytes) => {
+  const boundary = registerDeliveryBoundary(api, { stickerCaption: async (_api, scope, run, bytes, count) => {
     assert.equal(scope,group);
     assert.equal(run,runId);
     if (!original) return;
-    assert.deepEqual(bytes,webp);
-    return '这只猫还不肯睡呢～';
+    assert.equal(count,2);
+    assert.equal(bytes.toString(),'preview');
+    return '2|这只猫还不肯睡呢～';
   }, stickerRenderer: async (bytes, input) => {
     designs.push([input.style, input.layout]);
     assert.deepEqual(bytes, png);
-    if (original) return webp;
-    return Buffer.from(input.text || 'sticker');
+    if (original) return { variants: [Buffer.from('default'), webp], preview: Buffer.from('preview') };
+    const result = Buffer.from(input.text || 'sticker');
+    return { variants: [result], preview: result };
   }});
   registerSticker(api, boundary.groupRoundsEnabled);
   const unexpected = async () => { messages.push('wrong sender'); throw Error('unexpected'); };
@@ -217,6 +219,7 @@ test('only delivered original stickers are archived with a short description', a
     job.plan.finalize({});
     await Promise.all(job.jobs);
     assert.equal(album.list().length,offline ? 0 : 1);
+    if (!offline) assert.ok(job.messages.includes('mayuri:' + webp.toString()));
     assert.deepEqual(job.captions,offline ? [] : ['这只猫还不肯睡呢～']);
   }
   assert.equal(album.list()[0]?.description,'小猫偷笑');
@@ -248,4 +251,14 @@ test('delegated sticker keeps Mayuri’s chosen style and caption position', asy
   plan.finalize({});
   await Promise.all(jobs);
   assert.deepEqual(designs, [['cute','top']]);
+});
+
+test('Mayuri binds her caption to a valid proof or silently falls back to the automatic design', () => {
+  const first = Buffer.from('auto');
+  const second = Buffer.from('other');
+  for (const answer of [undefined, '很喜欢这张', '3|这只猫', '2|NO_REPLY 小猫', '2|贴纸|第二张', '2|@群友']) {
+    assert.deepEqual(selectSticker([first, second], answer), { bytes: first, caption: undefined });
+  }
+  assert.deepEqual(selectSticker([first, second], '2｜好困呀'), { bytes: second, caption: '好困呀' });
+  assert.deepEqual(selectSticker([first], '好困呀'), { bytes: first, caption: '好困呀' });
 });

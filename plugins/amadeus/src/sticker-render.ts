@@ -9,7 +9,7 @@ export type StickerOptions = {
   layout?: typeof stickerLayouts[number];
 };
 
-export function renderSticker(source: Buffer, options: StickerOptions,
+function runRenderer(source: Buffer, options: StickerOptions, proofs: boolean,
   signal: AbortSignal): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
@@ -20,13 +20,26 @@ export function renderSticker(source: Buffer, options: StickerOptions,
       throw Error('invalid_sticker_input');
     }
     const child = execFile('/usr/bin/python3', ['-I', '/opt/amadeus/stickers/render.py'], {
-      signal, timeout: 15_000, maxBuffer: 100_000, encoding: 'buffer', env: { PATH: '/usr/bin:/bin' },
+      signal, timeout: 15_000, maxBuffer: proofs ? 3_000_000 : 100_000, encoding: 'buffer', env: { PATH: '/usr/bin:/bin' },
     }, (error, data) => {
       if (error || !data.length) reject(Error('sticker_render_failed'));
       else resolve(data);
     });
     child.stdin!.on('error', () => reject(Error('sticker_render_failed')));
-    child.stdin!.write(JSON.stringify({ text, keepBackground, style, layout }) + '\n');
+    child.stdin!.write(JSON.stringify({ text, keepBackground, style, layout, proofs }) + '\n');
     child.stdin!.end(source);
   });
+}
+
+export function renderSticker(source: Buffer, options: StickerOptions, signal: AbortSignal) {
+  return runRenderer(source, options, false, signal);
+}
+
+export async function renderStickerProofs(source: Buffer, options: StickerOptions, signal: AbortSignal) {
+  const data = await runRenderer(source, options, true, signal);
+  const { items, sheet } = JSON.parse(data.toString()) as { items: string[]; sheet?: string };
+  if (items.length < 1 || items.length > 6 || (items.length > 1 && !sheet)) throw Error('invalid_sticker_proofs');
+  const variants = items.map(item => Buffer.from(item, 'base64'));
+  if (variants.some(item => !item.length || item.length > 100_000)) throw Error('invalid_sticker_size');
+  return { variants, preview: sheet ? Buffer.from(sheet, 'base64') : variants[0]! };
 }

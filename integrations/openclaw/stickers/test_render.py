@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from render import cutout, render
+from render import contact_sheet, cutout, designs, render
 
 
 def encode(image, fmt="PNG", **kwargs):
@@ -100,6 +100,23 @@ class StickerTest(unittest.TestCase):
             with patch("render.subprocess.run", side_effect=error) as run:
                 run.return_value.stdout = b""
                 self.assertEqual(cutout(source.copy()).tobytes(), source.tobytes())
+
+    def test_choices_respect_locks_and_share_one_cutout(self):
+        data = encode(Image.new("RGB", (256, 256), "orange"))
+        options = {"text": "再开一局！"}
+        with patch("render.cutout", wraps=cutout) as segment:
+            variants = designs(data, options)
+            segment.assert_called_once()
+        self.assertEqual(len(variants), 6)
+        self.assertEqual(variants[0], render(data, options))
+        self.assertEqual(Image.open(io.BytesIO(contact_sheet(variants))).size, (1152, 840))
+        for constraints, count in [({"style": "ink"}, 2), ({"layout": "top"}, 3),
+                                   ({"style": "bold", "layout": "top"}, 1)]:
+            locked = designs(data, {**options, **constraints})
+            self.assertEqual(len(locked), count)
+            self.assertTrue(set(locked).issubset(variants))
+            self.assertEqual(locked[0], render(data, {**options, **constraints}))
+        self.assertEqual(len(designs(data, {"keepBackground": True})), 1)
 
     def test_static_only(self):
         data = encode(Image.new("RGB", (80, 80)), "WEBP", save_all=True,

@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import subprocess
@@ -138,21 +139,14 @@ def outline(image, radius):
     return shadow
 
 
-def compose(image, options):
-    keep = options.get("keepBackground", False)
-    name = options.get("style", "auto")
-    layout = options.get("layout", "auto")
-    text = options.get("text", "").strip()
-    if layout not in ("auto", "top", "bottom") or len(text) > 32:
-        raise ValueError("invalid sticker layout")
-    style = STYLES["cute" if name == "auto" else name]
-    label = lettering(text, style) if text else None
-    if layout == "auto" and label:
-        # Prefer the less occupied end of the silhouette for lettering.
-        alpha = image.getchannel("A").resize((16, 8), Image.Resampling.BOX)
-        top = sum(alpha.crop((0, 0, 16, 2)).getdata())
-        bottom = sum(alpha.crop((0, 6, 16, 8)).getdata())
-        layout = "top" if top < bottom * .8 else "bottom"
+def preferred_layout(image):
+    alpha = image.getchannel("A").resize((16, 8), Image.Resampling.BOX)
+    top = sum(alpha.crop((0, 0, 16, 2)).getdata())
+    bottom = sum(alpha.crop((0, 6, 16, 8)).getdata())
+    return "top" if top < bottom * .8 else "bottom"
+
+
+def compose(image, keep, style, label, layout):
     aspect = min(image.size) / max(image.size)
     radius = 0 if keep else round(style.radius * (.65 + .35 * aspect))
     reserved = label.height + radius + 4 if label else 0
@@ -176,7 +170,7 @@ def compose(image, options):
     return canvas
 
 
-def render(data, options):
+def prepare(data, options):
     with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as source:
         if source.width * source.height > 20_000_000 or getattr(source, "is_animated", False):
             raise ValueError("unsupported sticker source")
@@ -189,7 +183,10 @@ def render(data, options):
         if not box:
             raise ValueError("empty sticker")
         image = image.crop(box)
-    canvas = compose(image, options)
+    return image
+
+
+def encode(canvas):
     for quality in (92, 76, 55, 35, 18):
         out = io.BytesIO()
         canvas.save(out, "WEBP", quality=quality)
@@ -198,6 +195,67 @@ def render(data, options):
     raise ValueError("sticker too large")
 
 
+def designs(data, options, multiple=True):
+    image = prepare(data, options)
+    keep = options.get("keepBackground", False)
+    text = options.get("text", "").strip()
+    layout = options.get("layout", "auto")
+    name = options.get("style", "auto")
+    if layout not in ("auto", "top", "bottom") or len(text) > 32:
+        raise ValueError("invalid sticker layout")
+    styles = list(STYLES) if name == "auto" else [name]
+    layouts = [layout]
+    if text and layout == "auto":
+        first = preferred_layout(image)
+        layouts = [first, "bottom" if first == "top" else "top"]
+    variants = []
+    for key in styles:
+        style = STYLES[key]
+        label = lettering(text, style) if text else None
+        for position in layouts:
+            try:
+                blob = encode(compose(image, keep, style, label, position))
+            except ValueError:
+                if not multiple:
+                    raise
+                continue
+            if blob not in variants:
+                variants.append(blob)
+            if not multiple or (keep and not text):
+                return variants
+    if not variants:
+        raise ValueError("no usable sticker design")
+    return variants
+
+
+def render(data, options):
+    return designs(data, options, multiple=False)[0]
+
+
+def contact_sheet(variants):
+    columns = 3 if len(variants) in (3, 5, 6) else 2
+    rows = (len(variants) + columns - 1) // columns
+    sheet = Image.new("RGB", (columns * 384, rows * 420), "#212634")
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.truetype(STYLES["cute"].font, 28)
+    for index, blob in enumerate(variants):
+        x, y = index % columns * 384, index // columns * 420
+        art = Image.open(io.BytesIO(blob)).convert("RGBA").resize((366, 366), Image.Resampling.LANCZOS)
+        sheet.paste(art, (x + 9, y + 45), art)
+        draw.text((x + 192, y + 22), str(index + 1), font=font, anchor="mm", fill="white")
+    out = io.BytesIO()
+    sheet.save(out, "WEBP", quality=88)
+    return out.getvalue()
+
+
 if __name__ == "__main__":
     options = json.loads(sys.stdin.buffer.readline(4096))
-    sys.stdout.buffer.write(render(sys.stdin.buffer.read(), options))
+    data = sys.stdin.buffer.read()
+    if options.get("proofs"):
+        items = designs(data, options)
+        payload = {"items": [base64.b64encode(item).decode() for item in items]}
+        if len(items) > 1:
+            payload["sheet"] = base64.b64encode(contact_sheet(items)).decode()
+        json.dump(payload, sys.stdout)
+    else:
+        sys.stdout.buffer.write(render(data, options))
