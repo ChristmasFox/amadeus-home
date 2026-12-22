@@ -185,4 +185,6 @@ test('Kurisu keeps sticker tools in both contexts but delegates only in the Lab 
   const group = await prompt('group:' + [...TEST_GROUP_IDS][0]);
   assert.match(group, /由真由理制作并发出/);
   assert.match(group, /deliverAs="mayuri"/);
+  assert.match(group, /动画涉及公众人物须由用户提供对应素材/u);
+  assert.doesNotMatch(group, /已有版权角色|受版权保护的角色/u);
 });
