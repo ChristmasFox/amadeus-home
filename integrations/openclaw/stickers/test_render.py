@@ -105,10 +105,14 @@ class StickerTest(unittest.TestCase):
         data = encode(Image.new("RGB", (256, 256), "orange"))
         options = {"text": "再开一局！"}
         with patch("render.cutout", wraps=cutout) as segment:
-            variants = designs(data, options)
+            choices = []
+            variants = designs(data, options, choices=choices)
             segment.assert_called_once()
         self.assertEqual(len(variants), 6)
+        self.assertEqual(len(choices), len(variants))
+        self.assertEqual(variants[-1], render(data, {**options, **choices[-1]}))
         self.assertEqual(variants[0], render(data, options))
+        self.assertNotEqual(variants[0], render(data, {**options, "color": "#ff0000"}))
         self.assertEqual(Image.open(io.BytesIO(contact_sheet(variants))).size, (1152, 840))
         for constraints, count in [({"style": "ink"}, 2), ({"layout": "top"}, 3),
                                    ({"style": "bold", "layout": "top"}, 1)]:

@@ -195,7 +195,7 @@ def encode(canvas):
     raise ValueError("sticker too large")
 
 
-def designs(data, options, multiple=True):
+def designs(data, options, multiple=True, choices=None):
     image = prepare(data, options)
     keep = options.get("keepBackground", False)
     text = options.get("text", "").strip()
@@ -211,6 +211,13 @@ def designs(data, options, multiple=True):
     variants = []
     for key in styles:
         style = STYLES[key]
+        if options.get("color"):
+            color = options["color"]
+            if len(color) != 7 or not color.startswith("#"):
+                raise ValueError("invalid text color")
+            r, g, b = bytes.fromhex(color[1:])
+            dark = (r * 299 + g * 587 + b * 114) < 145000
+            style = style._replace(fill=color, stroke="#ffffff" if dark else "#241636")
         label = lettering(text, style) if text else None
         for position in layouts:
             try:
@@ -221,6 +228,8 @@ def designs(data, options, multiple=True):
                 continue
             if blob not in variants:
                 variants.append(blob)
+                if choices is not None:
+                    choices.append({"style": key, "layout": position})
             if not multiple or (keep and not text):
                 return variants
     if not variants:
@@ -252,8 +261,9 @@ if __name__ == "__main__":
     options = json.loads(sys.stdin.buffer.readline(4096))
     data = sys.stdin.buffer.read()
     if options.get("proofs"):
-        items = designs(data, options)
-        payload = {"items": [base64.b64encode(item).decode() for item in items]}
+        choices = []
+        items = designs(data, options, choices=choices)
+        payload = {"choices": choices, "items": [base64.b64encode(item).decode() for item in items]}
         if len(items) > 1:
             payload["sheet"] = base64.b64encode(contact_sheet(items)).decode()
         json.dump(payload, sys.stdout)

@@ -1,9 +1,11 @@
+import type { StickerOptions } from './sticker-render.js';
 import { sanitizeEntry } from './memory-store.js';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+type Draft = { source: Buffer; options: StickerOptions };
 type StickerInfo = { description: string; source: 'member' | 'main' | 'okabe' | 'mayuri' | 'spontaneous' };
 type Entry = StickerInfo & { id: string; uses: number; lastUsed: number };
 const capacity = 120;
@@ -67,10 +69,15 @@ export class StickerAlbum {
     try {
       db.exec(`
         PRAGMA busy_timeout=500;
+        PRAGMA foreign_keys=ON;
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS stickers(
           id TEXT PRIMARY KEY, bytes BLOB NOT NULL, description TEXT NOT NULL, source TEXT NOT NULL,
           added INTEGER NOT NULL, uses INTEGER DEFAULT 0, lastUsed INTEGER DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS drafts(
+          id TEXT PRIMARY KEY REFERENCES stickers(id) ON DELETE CASCADE,
+          source BLOB NOT NULL, options TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS reservations(kind TEXT, id TEXT, at INTEGER);
       `);
@@ -82,7 +89,7 @@ export class StickerAlbum {
     }
   }
 
-  save(bytes: Buffer, info: StickerInfo, now = Date.now()): string {
+  save(bytes: Buffer, info: StickerInfo, now = Date.now(), draft?: Draft): string {
     if (!staticWebP(bytes)) throw Error('invalid_static_sticker');
     const safe = sanitizeEntry(info.description, 'public');
     if (!('text' in safe)) throw Error('invalid_sticker_description');
@@ -91,6 +98,12 @@ export class StickerAlbum {
       throw Error('invalid_sticker_info');
     const id = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
     return this.write((db) => {
+      const storeDraft = () => {
+        if (!draft || info.source === 'member' || !draft.source.length || draft.source.length > 16 * 1024 * 1024) return;
+        const { text, color, style, layout, keepBackground } = draft.options;
+        db.prepare('INSERT OR IGNORE INTO drafts(id,source,options) VALUES(?,?,?)')
+          .run(id, draft.source, JSON.stringify({ text, color, style, layout, keepBackground }));
+      };
       const old = db.prepare('SELECT bytes FROM stickers WHERE id=?').get(id);
       if (old) {
         if (!bytes.equals(old.bytes as Uint8Array)) throw Error('sticker_id_collision');
@@ -101,6 +114,7 @@ export class StickerAlbum {
             id,
           );
         }
+        storeDraft();
         return id;
       }
       const count = db.prepare('SELECT count(*) AS n FROM stickers').get()!;
@@ -121,7 +135,19 @@ export class StickerAlbum {
         info.source,
         now,
       );
+      storeDraft();
       return id;
+    });
+  }
+
+  draft(bytes: Buffer): (Draft & { description: string }) | undefined {
+    const id = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+    return this.query(db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='drafts'").get()) return;
+      const row = db.prepare(`SELECT d.source,d.options,s.description FROM drafts d JOIN stickers s USING(id)
+        WHERE d.id=? AND s.bytes=?`).get(id, bytes);
+      if (row) return { source: Buffer.from(row.source as Uint8Array), description: String(row.description),
+        options: JSON.parse(String(row.options)) as StickerOptions };
     });
   }
 

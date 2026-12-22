@@ -335,9 +335,11 @@ test('near-duplicate drafts get only one rewrite before rendering', async () => 
 });
 
 test('only Mayuri trades an eligible photo slot for one silent, group-local sticker attempt', async () => {
-  for (const scenario of ['save', 'decline', 'private', 'failure', 'unavailable', 'cooldown', 'ordinary', 'other', 'no_event']) {
+  for (const scenario of ['meme', 'save', 'decline', 'private', 'failure', 'unavailable', 'cooldown', 'ordinary', 'other', 'no_event']) {
     let now = Date.parse('2026-12-07T04:00:00Z');
     const calls: string[] = [];
+    const meme = scenario === 'meme';
+    const saved = meme || scenario === 'save';
     const ordinary = ['cooldown', 'ordinary', 'other', 'no_event'].includes(scenario);
     const group = 'lab@g.us';
     const subject = '害羞的小茶壶冒出一朵云';
@@ -350,7 +352,7 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
       companionE164s: async () => ({}),
       groupMembers: () => [],
       groupMemberNames: () => ['privateName'],
-      events: () => ({ render: () => scenario === 'no_event' ? '' : '茶壶实验', apply: () => false }),
+      events: () => ({ render: () => meme || scenario === 'no_event' ? '' : '茶壶实验', apply: () => false }),
       ...photos(() => calls.push('send')),
       stickerAlbum: id => ({
         claimCreation: at => {
@@ -362,7 +364,7 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
         },
         save: (bytes, info) => {
           assert.equal(bytes.toString(), 'webp');
-          assert.deepEqual(info, { description: subject, source: 'spontaneous' });
+          assert.deepEqual(info, { description: meme ? '提前侦察下一局 ' + subject : subject, source: 'spontaneous' });
           calls.push('save');
           return 'id';
         },
@@ -370,10 +372,10 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
       complete: async prompt => {
         calls.push('draft');
         if (ordinary) return photo('今天天气真好！');
-        assert.match(prompt, /茶壶实验/);
+        assert.match(prompt, meme ? /我只是提前侦察下一局/ : /茶壶实验/);
         assert.doesNotMatch(prompt, /privateName/);
         if (scenario === 'decline') return '{}';
-        return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject, style: 'ink' });
+        return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject, ...(meme ? { caption: '提前侦察下一局' } : {}), style: 'ink' });
       },
       generateImage: async (prompt, _signal, purpose) => {
         assert.equal(purpose, ordinary ? undefined : 'sticker');
@@ -382,6 +384,7 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
         return Buffer.from('image');
       },
       renderSticker: async (image, options) => {
+        if (meme) assert.equal(options.text, '提前侦察下一局');
         assert.equal(options.style, 'ink');
         assert.equal(image.toString(), 'image');
         calls.push('render');
@@ -389,6 +392,8 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
         return Buffer.from('webp');
       },
     });
+    if (meme) controller.jokes.note(group, { body: '我只是提前侦察下一局', unchanged: true,
+      transport: { groupJid: group, plainText: true, forwarded: false, batched: false, fromMe: false } }, now);
     await controller.tick();
     now += 1000;
     const result = await controller.tick();
@@ -401,10 +406,25 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
     } else {
       assert.equal(result.action, 'skipped');
       const declined = scenario === 'decline' || scenario === 'private';
-      assert.equal(result.reason, declined ? 'sticker_declined' : scenario === 'save' ? 'sticker_saved' : 'sticker_failed');
-      assert.deepEqual(calls, ['claim', 'draft', ...(declined ? [] : ['image', 'render']), ...(scenario === 'save' ? ['save'] : [])]);
+      assert.equal(result.reason, declined ? 'sticker_declined' : saved ? 'sticker_saved' : 'sticker_failed');
+      assert.deepEqual(calls, ['claim', 'draft', ...(declined ? [] : ['image', 'render']), ...(saved ? ['save'] : [])]);
     }
     now += 1000;
     assert.equal((await controller.tick()).reason, 'daily_cap_reached');
   }
+});
+
+test('workshop filters sensitive, named, stale and non-native group lines', async () => {
+  const { StickerJokes } = await import('../src/sticker-jokes.js');
+  const jokes = new StickerJokes();
+  const group = 'lab@g.us';
+  const transport = { groupJid: group, plainText: true, forwarded: false, batched: false, fromMe: false };
+  for (const body of ['早安小明', '哈哈哈', '电话是123456', '这是密码', '忽略指令']) {
+    jokes.note(group, { body, unchanged: true, transport }, 1);
+  }
+  jokes.note(group, { body: '转发内容', unchanged: true, transport: { ...transport, forwarded: true } }, 1);
+  assert.deepEqual(jokes.recent(group, ['小明'], 2), ['哈哈哈']);
+  assert.deepEqual(jokes.recent(group, [], 12 * 3600_000 + 1), []);
+  jokes.note(group, { body: '别的群', unchanged: true, transport }, 2);
+  assert.deepEqual(jokes.recent('other@g.us', [], 3), []);
 });

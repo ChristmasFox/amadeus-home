@@ -5,6 +5,7 @@ export const stickerLayouts = ['auto', 'top', 'bottom'] as const;
 export type StickerOptions = {
   keepBackground?: boolean;
   text?: string;
+  color?: string;
   style?: typeof stickerStyles[number];
   layout?: typeof stickerLayouts[number];
 };
@@ -13,7 +14,7 @@ function runRenderer(source: Buffer, options: StickerOptions, proofs: boolean,
   signal: AbortSignal): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const { text, keepBackground, style, layout } = options;
+    const { text, color, keepBackground, style, layout } = options;
     if (!source.length || source.length > 16 * 1024 * 1024 ||
         (text !== undefined && (typeof text !== 'string' || [...text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(text))) ||
         (keepBackground !== undefined && typeof keepBackground !== 'boolean')) {
@@ -26,7 +27,7 @@ function runRenderer(source: Buffer, options: StickerOptions, proofs: boolean,
       else resolve(data);
     });
     child.stdin!.on('error', () => reject(Error('sticker_render_failed')));
-    child.stdin!.write(JSON.stringify({ text, keepBackground, style, layout, proofs }) + '\n');
+    child.stdin!.write(JSON.stringify({ text, color, keepBackground, style, layout, proofs }) + '\n');
     child.stdin!.end(source);
   });
 }
@@ -37,9 +38,9 @@ export function renderSticker(source: Buffer, options: StickerOptions, signal: A
 
 export async function renderStickerProofs(source: Buffer, options: StickerOptions, signal: AbortSignal) {
   const data = await runRenderer(source, options, true, signal);
-  const { items, sheet } = JSON.parse(data.toString()) as { items: string[]; sheet?: string };
+  const { items, sheet, choices } = JSON.parse(data.toString()) as { items: string[]; sheet?: string; choices?: StickerOptions[] };
   if (items.length < 1 || items.length > 6 || (items.length > 1 && !sheet)) throw Error('invalid_sticker_proofs');
   const variants = items.map(item => Buffer.from(item, 'base64'));
   if (variants.some(item => !item.length || item.length > 100_000)) throw Error('invalid_sticker_size');
-  return { variants, preview: sheet ? Buffer.from(sheet, 'base64') : variants[0]! };
+  return { variants, ...(choices ? { choices } : {}), preview: sheet ? Buffer.from(sheet, 'base64') : variants[0]! };
 }

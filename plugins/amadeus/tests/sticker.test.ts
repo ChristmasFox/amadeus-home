@@ -46,7 +46,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   }, stickerRenderer: async (bytes, input) => {
     designs.push([input.style, input.layout]);
     assert.deepEqual(bytes, png);
-    if (original) return { variants: [Buffer.from('default'), webp], preview: Buffer.from('preview') };
+    if (original) return { variants: [Buffer.from('default'), webp], choices: [{style:'cute'},{style:'ink',layout:'top'}], preview: Buffer.from('preview') };
     const result = Buffer.from(input.text || 'sticker');
     return { variants: [result], preview: result };
   }});
@@ -289,4 +289,41 @@ test('direct sticker creation and reuse stay with each account and peer even wit
     assert.deepEqual(new StickerAlbum(join(state, 'life.json'), job.sessionKey + '2').list(), []);
   }
   assert.deepEqual(new StickerAlbum(join(state, 'life.json'), group).list(), []);
+});
+
+test('quoted original reuses the selected draft locally or as clean AI input, scoped to the chat', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'revise-')));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  await mkdir(join(state, 'media/inbound'), { recursive: true });
+  const path = join(state, 'media/inbound/quoted.webp');
+  await writeFile(path, webp);
+  const create = turn('main', [], state, false, undefined, true);
+  create.submit({ action: 'create', prompt: 'cat', text: '早安' });
+  create.plan.finalize({});
+  await Promise.all(create.jobs);
+  const album = new StickerAlbum(join(state, 'life.json'), group);
+  assert.deepEqual(album.draft(webp)?.options, { text: '早安', style: 'ink', layout: 'top' });
+  assert.equal(new StickerAlbum(join(state, 'life.json'), 'other').draft(webp), undefined);
+  for (const text of ['晚安', '']) {
+    const local = turn('mayuri', [path], state, false, path);
+    local.submit({ action: 'revise', text });
+    local.plan.finalize({});
+    await Promise.all(local.jobs);
+    assert.deepEqual(local.designs, [['ink', 'top']]);
+    assert.deepEqual(local.messages, ['mayuri:' + (text || 'sticker')]);
+    assert.equal(local.requests.length, 0);
+  }
+  const edit = turn('main', [], state, false, path);
+  edit.submit({ action: 'edit', prompt: 'laughing' });
+  edit.plan.finalize({});
+  await Promise.all(edit.jobs);
+  assert.deepEqual(edit.requests[0]?.inputImages?.[0]?.buffer, png);
+  assert.ok(edit.messages.includes('mayuri:早安'));
+  await writeFile(path, png);
+  const missing = turn('mayuri', [path], state);
+  missing.submit({ action: 'revise', text: '晚安' });
+  missing.plan.finalize({});
+  await Promise.all(missing.jobs);
+  assert.match(missing.messages[0]!, /无字底稿/);
+  assert.equal(missing.requests.length, 0);
 });
