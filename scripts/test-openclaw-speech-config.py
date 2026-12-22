@@ -58,7 +58,7 @@ assert "tool_search = config.get('tools', {}).get('toolSearch', {})" in deploy_s
 assert "wait_for_image_generation_tasks" in deploy_script
 assert "tasks list --json --status running" in deploy_script
 assert c["tools"].get("deny") == ["tts", "message"]
-assert c["tools"]["toolsBySender"]["*"].get("allow") == ["web_search", "web_fetch", "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation"]
+assert c["tools"]["toolsBySender"]["*"].get("allow") == ["web_search", "web_fetch", "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation", "amadeus_sticker"]
 assert c["agents"]["defaults"]["typingMode"] == "instant"
 # Group chats never get the NO_REPLY prompt guidance; only internal runs (cron/heartbeat) may stay silent.
 assert c["agents"]["defaults"]["silentReply"] == {"group": "disallow", "internal": "allow"}
@@ -94,7 +94,7 @@ for channel in ("whatsapp", "telegram"):
     ]}
     assert "toolsBySender" not in group
 assert c["agents"]["defaults"]["heartbeat"] == {"every": "0m"}
-assert c["tools"]["toolsBySender"]["*"]["allow"] == ["web_search", "web_fetch", "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation"]
+assert c["tools"]["toolsBySender"]["*"]["allow"] == ["web_search", "web_fetch", "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation", "amadeus_sticker"]
 voice_skill = (ROOT / "plugins/amadeus/skills/voice-reply/SKILL.md").read_text()
 assert "DeliveryEnvelope v2" in voice_skill and '"kind": "voice"' in voice_skill
 assert '"speechText"' in voice_skill and '"emotion"' in voice_skill

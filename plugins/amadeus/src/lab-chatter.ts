@@ -1,4 +1,4 @@
-import { TEST_GROUP_IDS } from './thinking-level.js';
+import { allowsLabAutomation } from '@agent/identity';
 import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
 import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
 import { StickerAlbum } from './sticker-album.js';
@@ -426,7 +426,7 @@ export class LabChatterController {
       return { action: 'skipped', reason: 'group_recently_active' };
     }
     const groupId = await this.deps.readMainGroupId();
-    if (!groupId || !/@g\.us$/u.test(groupId)) {
+    if (!groupId || !allowsLabAutomation(groupId) || !/@g\.us$/u.test(groupId)) {
       return { action: 'skipped', reason: 'main_group_unavailable' };
     }
     const enabled = this.deps.enabledSpeakers();
@@ -504,6 +504,9 @@ export class LabChatterController {
       peers: await this.deps.peers?.(groupId, speaker.accountId) ?? [],
       members,
     });
+    if (groupId !== await this.deps.readMainGroupId() || !allowsLabAutomation(groupId)) {
+      return { action: 'skipped', reason: 'main_group_unavailable' };
+    }
     await sender.sendGroupImage(groupId, image, message, text);
     if (wokeCompanion) this.deps.markCompanionChain?.(groupId, 1);
     this.recent = [...this.recent, { text: text.replace(/@[^\s，。！？、]+/gu, '@群友') }].slice(-10);
@@ -573,8 +576,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
   };
 
   function refreshMain() {
-    const group = mainLabGroup(config.labChatterGroupTargetFile);
-    main = group && !TEST_GROUP_IDS.has(group) ? group : undefined;
+    main = mainLabGroup(config.labChatterGroupTargetFile);
   }
 
   api.on('before_dispatch', (event, hookContext) => {

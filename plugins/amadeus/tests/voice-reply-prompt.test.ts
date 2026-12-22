@@ -1,3 +1,4 @@
+import { TEST_GROUP_IDS } from '@agent/identity';
 import test from 'node:test';import assert from 'node:assert/strict';
 import { hasActiveWhatsAppVoiceLease,WHATSAPP_VOICE_RUNS_GLOBAL,registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
 import { INVALID_STRUCTURED_OUTPUT_MESSAGE } from '../src/delivery-decoder.js';
@@ -170,4 +171,18 @@ test('animation follow-ups get only the verified reason for the current chat, fo
   assert.doesNotMatch(prompt('different-chat', sessionKey + '-other'), /GIF 转换为 WhatsApp 视频时出错/u);
   t.mock.timers.tick(15 * 60_000);
   assert.doesNotMatch(prompt('later'), /GIF 转换为 WhatsApp 视频时出错/u);
+});
+
+test('Kurisu keeps sticker tools in both contexts but delegates only in the Lab group', async () => {
+  const hook = setup().get('before_prompt_build')!;
+  const prompt = async (route: string) => (await hook({}, {
+    runId: 'sticker-route-' + route, channel: 'whatsapp', sessionKey: 'agent:main:whatsapp:' + route,
+  })).appendSystemContext;
+  const dm = await prompt('secondary:direct:peer');
+  assert.match(dm, /amadeus_sticker/);
+  assert.match(dm, /deliverAs="self"/);
+  assert.doesNotMatch(dm, /由真由理制作并发出/);
+  const group = await prompt('group:' + [...TEST_GROUP_IDS][0]);
+  assert.match(group, /由真由理制作并发出/);
+  assert.match(group, /deliverAs="mayuri"/);
 });

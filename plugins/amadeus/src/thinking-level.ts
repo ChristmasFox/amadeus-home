@@ -1,3 +1,5 @@
+import { TEST_GROUP_IDS } from '@agent/identity';
+export { TEST_GROUP_IDS };
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { getSessionEntry, patchSessionEntry } from 'openclaw/plugin-sdk/session-store-runtime';
 import { isOwnerDirectSession, ownerDigits } from './dm-digest.js';
@@ -7,10 +9,6 @@ export const CHAT_THINKING_LEVEL = 'low';
 export const OWNER_DM_THINKING_LEVEL = CHAT_THINKING_LEVEL;
 export const GROUP_CHAT_THINKING_LEVEL = CHAT_THINKING_LEVEL;
 export const OWNER_DM_MODEL = 'kurisu-private-combo';
-export const TEST_GROUP_IDS = new Set([
-  '120363434530752817@g.us',
-]);
-
 export function isTestWhatsAppGroup(key: unknown): boolean {
   if (typeof key !== 'string') return false;
   const match = /^agent:[^:]+:whatsapp:group:([^:\s]+@g\.us)(?::|$)/u.exec(key);

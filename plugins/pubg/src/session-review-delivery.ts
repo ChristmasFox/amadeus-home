@@ -1,3 +1,4 @@
+import { allowsLabAutomation } from '@agent/identity';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -33,7 +34,7 @@ export async function loadReviewSubscription(input: {
   squadId: string;
 }): Promise<ReportSubscription> {
   const target = (await readFile(input.targetFile, 'utf8')).trim();
-  if (!WHATSAPP_GROUP_JID.test(target)) throw new Error('review group target must be a WhatsApp group JID (…@g.us)');
+  if (!allowsLabAutomation(target) || !WHATSAPP_GROUP_JID.test(target)) throw new Error('review group target must be a WhatsApp group JID (…@g.us)');
   if (!input.expectedName.trim()) throw new Error('review group expected name is required');
   return {
     id: `whatsapp:${input.accountId}:${target}`,
@@ -72,7 +73,7 @@ export function groupSlug(value: string): string {
  */
 export async function checkReviewTarget(gateway: ReportGateway, subscription: ReportSubscription, squadTenantId: string, agentId = 'main'): Promise<TargetCheck> {
   if (subscription.tenantId !== squadTenantId) return { ok: false, reason: 'tenant_mismatch' };
-  if (!WHATSAPP_GROUP_JID.test(subscription.target)) return { ok: false, reason: 'target_not_group' };
+  if (!allowsLabAutomation(subscription.target) || !WHATSAPP_GROUP_JID.test(subscription.target)) return { ok: false, reason: 'target_not_group' };
   let rows: ConversationRow[];
   try {
     // OpenClaw gates conversations.list behind operator.admin; a plugin call without explicit scopes only gets operator.write.
@@ -95,6 +96,7 @@ export function reviewIdempotencyKey(sessionKey: string, subscription: ReportSub
 }
 
 export async function sendReview(gateway: ReportGateway, subscription: ReportSubscription, message: string, idempotencyKey: string): Promise<void> {
+  if (!allowsLabAutomation(subscription.target)) throw new Error('review_automatic_target_blocked');
   await gateway.request('send', {
     channel: subscription.channel,
     agentId: 'main',

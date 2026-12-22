@@ -160,11 +160,12 @@ function createWhatsAppReplyPlan(params) {
     };
     params = { ...params, transport: { ...transport, reply: dispatch(transport.reply), sendMedia: dispatch(transport.sendMedia) } };
   }
+  const direct = params.transport.conversationKind === 'direct' && sessionKey?.includes(':direct:');
   const humanGroup = companionTurn?.human && companionTurn.chatJid === params.inbound.conversation.id;
   const attachment = params.inbound.media?.length === 1 ? params.inbound.media[0] : undefined;
   const plan = boundary.createWhatsAppPlan({
-    inboundSticker: humanGroup && attachment?.kind === 'sticker' ? attachment.path : undefined,
-    sendSavedSticker: humanGroup && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
+    inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
+    sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
       ? async bytes => receipt(await params.transport.sendMedia({ sticker: bytes, mimetype: 'image/webp' }, stickerQuote()))
       : undefined,
     deferAnimation: (job) => { if (turn) turn.animation = job; },
@@ -180,7 +181,7 @@ function createWhatsAppReplyPlan(params) {
     },
     delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
-    sendSticker: params.route.accountId === 'mayuri'
+    sendSticker: direct || params.route.accountId === 'mayuri'
       ? (bytes, caption) => amadeusStickerDelivery(params.transport.chatJid, bytes, caption,
           async options => receipt(await params.transport.sendMedia({ sticker: bytes, mimetype: 'image/webp' }, { ...stickerQuote(), ...options })),
           async (text, messageId) => receipt(await params.transport.reply(text, { messageId })))

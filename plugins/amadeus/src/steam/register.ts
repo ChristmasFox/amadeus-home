@@ -1,3 +1,4 @@
+import { allowsLabAutomation } from '@agent/identity';
 import { Type, type Static } from 'typebox';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { configFor, type AmadeusConfig } from '../config.js';
@@ -207,6 +208,7 @@ export function registerSteamPresenceService(api: OpenClawPluginApi): void {
       if (config.steamBroadcastMode !== 'deliver') { api.logger.info('amadeus steam presence is off'); return; }
       const { store, client } = steamRuntime(config);
       const sendToGroup = async (groupId: string, message: string, idempotencyKey: string): Promise<void> => {
+        if (!allowsLabAutomation(groupId)) throw Error('steam_automatic_target_blocked');
         await (api.runtime.gateway as unknown as { request(method: string, params: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown> })
           .request('send', { channel: 'whatsapp', agentId: 'main', to: groupId, accountId: config.steamWhatsappAccountId, message, idempotencyKey }, { timeoutMs: 20_000 });
       };

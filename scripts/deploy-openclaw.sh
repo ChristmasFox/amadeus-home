@@ -1307,7 +1307,7 @@ if 'searxng' not in config.get('plugins', {}).get('allow', []):
 if (config.get('tools', {}).get('web') or {}).get('search', {}).get('provider') != 'searxng':
     raise SystemExit('tools.web.search.provider must be searxng for Lab realtime web_search')
 sender_policies = config.get('tools', {}).get('toolsBySender', {})
-if sender_policies.get('*', {}).get('allow') != ['web_search', 'web_fetch', 'luckin_auth_status', 'luckin_search_shops', 'luckin_search_products', 'luckin_product_detail', 'luckin_switch_product', 'luckin_draft_order', 'luckin_confirm_order', 'luckin_order_status', 'luckin_cancel_order', 'amadeus_animation']:
+if sender_policies.get('*', {}).get('allow') != ['web_search', 'web_fetch', 'luckin_auth_status', 'luckin_search_shops', 'luckin_search_products', 'luckin_product_detail', 'luckin_switch_product', 'luckin_draft_order', 'luckin_confirm_order', 'luckin_order_status', 'luckin_cancel_order', 'amadeus_animation', 'amadeus_sticker']:
     raise SystemExit('unexpected non-owner sender tool policy')
 owner_targets = config.get('commands', {}).get('ownerAllowFrom', [])
 if len(owner_targets) != 1 or not str(owner_targets[0]).startswith('whatsapp:+'):

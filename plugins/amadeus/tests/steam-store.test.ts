@@ -1,3 +1,4 @@
+import { TEST_GROUP_IDS } from '@agent/identity';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -30,4 +31,15 @@ test('an old one-account-per-sender database is backed up, upgraded in place and
   assert.equal(readdirSync(join(dir, 'backups')).filter((name) => name.includes('before-multi-account')).length, 1);
   new SteamStore(file).close(); // already upgraded: no second backup
   assert.equal(readdirSync(join(dir, 'backups')).length, 1);
+});
+
+test('release test groups never receive Steam presence or daily reports', () => {
+  const store = new SteamStore();
+  const group = [...TEST_GROUP_IDS][0]!;
+  store.enroll(group, 'fixture');
+  assert.equal(store.groupEnabled(group), false);
+  store.setGroup(group, true);
+  assert.equal(store.groupEnabled(group), false);
+  assert.deepEqual(store.activeGroups(), []);
+  store.close();
 });

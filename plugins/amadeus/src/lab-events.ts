@@ -1,4 +1,4 @@
-import { TEST_GROUP_IDS } from './thinking-level.js';
+import { allowsLabAutomation } from '@agent/identity';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -26,7 +26,7 @@ type Entry = Static<typeof Entry>;
 export function mainLabGroup(path: string): string | undefined {
   try {
     const raw = readFileSync(path, 'utf8').trim();
-    return /@g\.us$/u.test(raw) ? raw : undefined;
+    return allowsLabAutomation(raw) && /@g\.us$/u.test(raw) ? raw : undefined;
   } catch {
     return;
   }
@@ -35,7 +35,7 @@ export function mainLabGroup(path: string): string | undefined {
 export function sessionEvents(config: AmadeusConfig, sessionKey?: string): LabEvents | undefined {
   const group = /^agent:(?:main|okabe|mayuri):whatsapp:(?:[^:]+:)?group:(\d+(?:-\d+)?@g\.us)(?::thread:whatsapp-account-[a-z0-9_-]+)?$/u.exec(sessionKey ?? '')?.[1];
   if (!group) return;
-  if (TEST_GROUP_IDS.has(group) || mainLabGroup(config.labChatterGroupTargetFile) === group) {
+  if (mainLabGroup(config.labChatterGroupTargetFile) === group) {
     return new LabEvents(config.labLifeStateFile, group);
   }
 }

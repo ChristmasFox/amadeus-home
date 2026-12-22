@@ -466,12 +466,13 @@ def ensure_arthur_combo_thinking_levels(config: dict, existing: dict | None = No
 
 
 def ensure_non_owner_tools(config: dict) -> None:
-    """Private chats: every non-owner sender gets web access plus animation and Luckin tools (each call runs with that sender's own authorization)."""
+    """Private chats: every non-owner sender gets web access plus animation, sticker and Luckin tools (each call runs with that sender's own authorization)."""
     senders = config.setdefault("tools", {}).setdefault("toolsBySender", {})
     legacy = [*NON_OWNER_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]
-    wanted = {"allow": [*legacy, "amadeus_animation"]}
+    previous = [*legacy, "amadeus_animation"]
+    wanted = {"allow": [*previous, "amadeus_sticker"]}
     current = senders.get("*")
-    if current not in (None, {"allow": NON_OWNER_TOOL_ALLOWLIST}, {"allow": legacy}, wanted):
+    if current not in (None, {"allow": NON_OWNER_TOOL_ALLOWLIST}, {"allow": legacy}, {"allow": previous}, wanted):
         raise SystemExit("unexpected non-owner sender tool policy; refuse to replace unrelated restrictions")
     senders["*"] = wanted
 

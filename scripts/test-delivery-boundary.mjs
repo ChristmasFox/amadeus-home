@@ -899,6 +899,22 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' }, inbound: { ...input.inbound, media: [sticker] } });
   assert.equal(port.inboundSticker, undefined);
   assert.equal(port.sendSavedSticker, undefined);
+  for (const accountId of ['secondary', 'mayuri', 'okabe']) {
+    const agent = accountId === 'secondary' ? 'main' : accountId;
+    const sessionKey = 'agent:' + agent + ':whatsapp:' + accountId + ':direct:peer';
+    make({ ...input, route: { ...input.route, sessionKey, accountId },
+      inbound: { ...input.inbound, conversation: { id: 'peer' }, media: [sticker] },
+      transport: { ...input.transport, conversationKind: 'direct', chatJid: 'peer@s.whatsapp.net',
+        sendMedia: async payload => {
+          assert.equal(payload.sticker, bytes);
+          return { providerAccepted: true, messageId: 'direct' };
+        } },
+    });
+    assert.equal(await port.openMayuri('sticker'), undefined);
+    assert.equal(port.inboundSticker, sticker.path);
+    assert.equal((await port.sendSavedSticker(bytes)).messageId, 'direct');
+    assert.equal((await port.sendSticker(bytes)).messageId, 'direct');
+  }
   console.log('WHATSAPP_NATIVE_STICKER_SELF_AND_DELEGATE=passed');
 }
 {

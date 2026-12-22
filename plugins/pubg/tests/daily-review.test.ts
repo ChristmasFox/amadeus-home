@@ -1,3 +1,4 @@
+import { TEST_GROUP_IDS } from '@agent/identity';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -318,4 +319,12 @@ test('the CLI never hands the image-private LD_LIBRARY_PATH to the gateway comma
   const { childEnvironment } = await import('../src/session-review-cli.js');
   const child = childEnvironment({ PATH: '/usr/bin', LD_LIBRARY_PATH: '/opt/amadeus-glibc/usr/lib', HOME: '/home/node' });
   assert.deepEqual(child, { PATH: '/usr/bin', HOME: '/home/node' });
+});
+
+test('automatic reviews reject the release test group even with an explicit target', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'review-target-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const targetFile = join(dir, 'target');
+  writeFileSync(targetFile, [...TEST_GROUP_IDS][0]!);
+  await assert.rejects(loadReviewSubscription({ targetFile, expectedName: 'test', accountId: 'secondary', squadId: 'fixture' }), /review group target/);
 });

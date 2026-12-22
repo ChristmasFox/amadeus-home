@@ -43,7 +43,7 @@ test('parallel events expire separately and archived outcomes remain available w
   assert.equal(new LabEvents(pluginConfig.labLifeStateFile, 'other').render('泡面机'), '');
 });
 
-test('trusted main and test group writes and prompt context stay isolated', async t => {
+test('only main can read and update events, even if test is configured as main', async t => {
   const { dir, pluginConfig, events } = setup(t);
   const registry = new TurnTrustRegistry();
   let create!: (context: OpenClawPluginToolContext) => AnyAgentTool;
@@ -66,9 +66,12 @@ test('trusted main and test group writes and prompt context stay isolated', asyn
   const prompt = (sessionKey: string) => hook({ prompt: '' }, { sessionKey, channel: 'whatsapp' })?.prependContext;
   const testKey = main.replace(group, [...TEST_GROUP_IDS][0]!);
   registry.begin(testKey, true);
-  assert.ok(await write(testKey, '机器在唱歌'));
-  assert.match(prompt(testKey)!, /唱歌/u);
-  assert.doesNotMatch(prompt(testKey)!, /泡面机/u);
+  assert.equal(await write(testKey, '机器在唱歌'), false);
+  assert.equal(prompt(testKey), undefined);
+  writeFileSync(pluginConfig.labChatterGroupTargetFile, [...TEST_GROUP_IDS][0]!);
+  assert.equal(await write(testKey), false);
+  assert.equal(prompt(testKey), undefined);
+  writeFileSync(pluginConfig.labChatterGroupTargetFile, group);
   assert.match(prompt(companion)!, /泡面机/u);
   assert.doesNotMatch(prompt(companion)!, /唱歌/u);
   assert.equal(prompt(other), undefined);

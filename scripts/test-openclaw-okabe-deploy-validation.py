@@ -13,7 +13,7 @@ prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
 config = json.loads(Path('integrations/openclaw/openclaw.json.example').read_text())
 config.setdefault('commands', {})['ownerAllowFrom'] = ['whatsapp:+15550100000']
-config['tools']['toolsBySender'] = {'*': {'allow': [*prepare.NON_OWNER_TOOL_ALLOWLIST, *prepare.LUCKIN_TOOL_ALLOWLIST, "amadeus_animation"]}, 'e164:+15550100000': {'allow': ['*']}}
+config['tools']['toolsBySender'] = {'*': {'allow': [*prepare.NON_OWNER_TOOL_ALLOWLIST, *prepare.LUCKIN_TOOL_ALLOWLIST, "amadeus_animation", "amadeus_sticker"]}, 'e164:+15550100000': {'allow': ['*']}}
 config['channels']['whatsapp']['allowFrom'] = ['+15550100000', '*']
 config['channels']['whatsapp']['accounts']['secondary'].update({'dmPolicy': 'open', 'allowFrom': ['+15550100000', '*']})
 config = prepare.configure_okabe(config)

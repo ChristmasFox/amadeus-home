@@ -3,7 +3,7 @@ import { deliverSticker } from './sticker.js';
 import { readFileSync } from 'node:fs';
 import { photoPrefix, resolvePhoto } from './status-photo.js';
 import { LabLifeStateStore } from './lab-life-state.js';
-import { labArtist, drawingTheater, type DrawingTheater } from './drawing-theater.js';
+import { mediaArtist, albumScope, drawingTheater, type DrawingTheater } from './drawing-theater.js';
 import { TEST_GROUP_IDS } from './thinking-level.js';
 import { matchesAi, readExternalAis, groupAis, resetExternalInvitations, resolveAiMentions } from './external-ais.js';
 import { animationFailures, type AnimationStatus } from './animation-status.js';
@@ -317,7 +317,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       };
       if (kind === 'accepted') await port.beginAnimationStatus?.(runId);
       if (!active()) return '';
-      const actor = boundary.groupRoundsEnabled(port.conversationId) && labArtist(sessionKey, port.accountId, port.conversationId);
+      const actor = mediaArtist(sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
       if (actor && kind === 'failed') return animationStatus && animationStatus !== 'queued' ? animationFailures[animationStatus] : '';
       const theater = actor ? drawingTheater(taskIntro(intro, false).ack, actor, 'animation', event => api.logger.info('amadeus theater ' + event), queue) : undefined;
       const message = theater ? theater.ack || theater.first : await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation', ...(animationStatus ? { animationStatus } : {}) });
@@ -359,8 +359,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             }
           }
           const task = imageStatusPorts.get(input.taskId);
-          const actor = task && boundary.groupRoundsEnabled(task.conversationId) &&
-            labArtist(task.sessionKey, task.accountId, task.conversationId);
+          const actor = task && mediaArtist(task.sessionKey, task.accountId, task.conversationId, boundary.groupRoundsEnabled);
           const intro = taskIntro(input, !!task?.delegate);
           if (task && actor && actor === input.requesterAgentId) {
             const unavailable = input.deliverAs === 'mayuri' && !task.delegate && actor !== 'mayuri';
@@ -585,7 +584,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           void reactAfterDelivery(envelope.runId, port.sendReaction, api.logger);
           if (envelope.runId === runId && envelope.origin === 'external_user' && port.sendSavedSticker) {
             const choice = deliveryRuns.stickerChoice(runId, port.sessionKey);
-            if (choice && choice.group === port.conversationId && boundary.groupRoundsEnabled(choice.group)) {
+            if (choice && choice.group === albumScope(port.sessionKey, port.conversationId) && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled)) {
               try {
                 if (await choice.send(port.sendSavedSticker)) visible = true;
               } catch { api.logger.warn('amadeus optional sticker unavailable'); }
@@ -643,11 +642,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           disableBlockStreaming: true,
           onAgentRunStart: (id: string) => {
             runId = id;
-            const actor = port.sendSavedSticker && !port.inboundVoice && boundary.groupRoundsEnabled(port.conversationId)
-              && labArtist(port.sessionKey, port.accountId, port.conversationId);
+            const actor = port.sendSavedSticker && !port.inboundVoice && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
-              ...(actor ? { choice: new StickerChoice(configFor(api).labLifeStateFile, port.conversationId, actor) } : {}),
+              ...(actor ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor) } : {}),
             });
             if (port.referenceImages?.length) deliveryRuns.bindAnimationImages(runId, port.sessionKey, port.referenceImages);
           },
@@ -657,7 +655,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         finalize: (result: { observedReplyDelivery?: boolean }) => {
           if (deferred) return true;
           const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
-          if (sticker && port.deferAnimation && boundary.groupRoundsEnabled(port.conversationId)) {
+          if (sticker && port.deferAnimation && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled)) {
             deferred = true;
             const request = inboundRequest({ channel: 'whatsapp', sessionKey: port.sessionKey,
               accountId: port.accountId, conversationId: port.conversationId }, Date.now());

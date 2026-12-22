@@ -297,7 +297,7 @@ test('image lifecycle recovers original request language from account-scoped con
  assert.equal(captured[1]?.requestLanguage, 'japanese');
 });
 
-for (const [index, scenario] of ['original', 'handoff', 'offline', 'disconnected', 'explicit', 'other-group', 'failure'].entries()) {
+for (const [index, scenario] of ['original', 'handoff', 'offline', 'disconnected', 'explicit', 'other-group', 'failure', 'direct'].entries()) {
 test('detached image receipt, caption and duplicate guard: ' + scenario, async () => {
   const root = await mkdtemp(join(tmpdir(), 'delivery-runtime-dup-'));
   await mkdir(join(root, 'derived'));
@@ -346,8 +346,8 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
       finishImageGeneration(input: any): Promise<void>;
       createWhatsAppPlan(port: WhatsAppDeliveryPort): any;
     };
-    const conversationId = scenario === 'other-group' ? '123456@g.us' : [...TEST_GROUP_IDS][0]!;
-    const sessionKey = scenario === 'original' ? 'whatsapp:dup-guard-session' : `agent:main:whatsapp:group:${conversationId}:thread:whatsapp-account-secondary`;
+    const conversationId = scenario === 'direct' ? 'peer' : scenario === 'other-group' ? '123456@g.us' : [...TEST_GROUP_IDS][0]!;
+    const sessionKey = scenario === 'direct' ? 'agent:main:whatsapp:secondary:direct:peer' : scenario === 'original' ? 'whatsapp:dup-guard-session' : `agent:main:whatsapp:group:${conversationId}:thread:whatsapp-account-secondary`;
     const taskId = '00000000-0000-4000-8000-00000000078' + index;
     const plan = boundary.createWhatsAppPlan({
       sessionKey, accountId: 'secondary', conversationId, messageId: 'msg-dup', inboundVoice: false,
@@ -378,8 +378,8 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
     const turn1RunId = 'turn1-run-dup-guard-' + index;
     plan.replyOptions.onAgentRunStart(turn1RunId);
     await boundary.acceptImageGeneration({
-      deliverAs: scenario === 'explicit' ? 'self' : 'mayuri',
-      receiptText: scenario === 'explicit' ? '我来画这只猫。' : '真由理来画这只猫。', receiptEmoji: '😼',
+      deliverAs: ['explicit', 'direct'].includes(scenario) ? 'self' : 'mayuri',
+      receiptText: ['explicit', 'direct'].includes(scenario) ? '我来画这只猫。' : '真由理来画这只猫。', receiptEmoji: '😼',
       taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId,
     });
     for (const hook of hooks.get('after_tool_call') ?? []) {

@@ -18,6 +18,24 @@ export function labArtist(session: string, account: string, group: string): Arti
   if (session === base || session === base + ':thread:whatsapp-account-' + account) return actor;
 }
 
+// The complete DM key scopes the album to a single account and peer.
+export function directArtist(session?: string, account?: string): Artist | undefined {
+  const match = /^agent:(main|mayuri|okabe):whatsapp:(secondary|mayuri|okabe):direct:([^:\s]+)$/u.exec(session ?? '');
+  if (!match || match[3]!.endsWith('@g.us') || (account !== undefined && match[2] !== account)) return;
+  const actor = match[1] as Artist;
+  return match[2] === (actor === 'main' ? 'secondary' : actor) ? actor : undefined;
+}
+
+export function mediaArtist(session: string, account: string, conversation: string, enabled: (group: string) => boolean) {
+  const direct = directArtist(session, account);
+  if (direct) return conversation.endsWith('@g.us') ? undefined : direct;
+  return enabled(conversation) ? labArtist(session, account, conversation) : undefined;
+}
+
+export function albumScope(session: string, conversation: string) {
+  return directArtist(session) ? session : conversation;
+}
+
 const clocks = [0, 20, 40, 80, 120, 180];
 const names = { main: '红莉栖', mayuri: '真由理', okabe: '冈部' };
 export type DrawingTheater = AsyncReceipt;
@@ -25,13 +43,13 @@ export type DrawingTheater = AsyncReceipt;
 export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'animation' | 'sticker',
   log: (event: string) => void, queue?: Promise<void>, now = Date.now, storyRoll = Math.random()) {
   const sticker = medium === 'sticker';
-  const owner = sticker ? 'mayuri' : artist;
+  const owner = artist;
   const book = library[owner];
   const video = medium === 'animation';
   const story = !sticker && storyRoll < 0.2 ? pick(book.stories) : undefined;
-  const scenes = sticker ? stickerScenes : book.phases;
+  const scenes = sticker ? paperScenes[artist] : book.phases;
   const icon = sticker ? '✂️' : '🎨';
-  const status = sticker ? '剪剪贴贴～' : video && artist === 'mayuri' ? '动呀动呀～' : book.clock;
+  const status = sticker ? (artist === 'mayuri' ? '剪剪贴贴～' : '贴纸制作中') : video && artist === 'mayuri' ? '动呀动呀～' : book.clock;
   let phase = -1;
   let line = '';
 
@@ -39,13 +57,13 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
     let clock = status;
     if (outcome !== undefined) {
       clock = outcome ? '完成啦' : '这次没成';
-      if (sticker) line = outcome ? '真由理把新贴纸捧到了你面前' : '真由理放下剪刀，决定换张纸再试试';
+      if (sticker) line = names[artist] + (outcome ? '把新贴纸捧到了你面前' : '放下剪刀，决定换张纸再试试');
       else line = !outcome ? pick(book.failures)
         : video ? pick(videoEndings[artist])
         : story && phase >= 4 ? story[5] : pick(book.endings);
     } else if (activeMs === undefined) {
       clock = '排队中';
-      line = sticker ? '真由理把你的贴纸委托夹进了手账' : '🎟️ ' + names[artist] + '把动图排在了上一份委托后面';
+      line = sticker ? names[artist] + '把你的贴纸委托夹进了手账' : '🎟️ ' + names[artist] + '把动图排在了上一份委托后面';
     } else {
       const next = clocks.filter(t => activeMs >= t * 1000).length - 1;
       if (next !== phase || phase === 5) {
@@ -74,3 +92,17 @@ const stickerScenes = [
   ['真由理把贴纸举到窗边，眯起一只眼睛检查', '真由理悄悄给乌帕看了一眼'],
   ['真由理一边哼着歌，一边做最后的修整', '真由理用指尖把翘起的边角压平了'],
 ];
+
+const paperScenes = {
+  mayuri: stickerScenes,
+  main: [
+    ['红莉栖在实验记录背面勾出贴纸轮廓'], ['红莉栖拿尺子量了两次留白'],
+    ['红莉栖屏住呼吸剪过一个小弯'], ['红莉栖用指尖拂掉纸屑'],
+    ['红莉栖把贴纸贴在笔记本角上试了试'], ['红莉栖又把边缘修细了一点'],
+  ],
+  okabe: [
+    ['冈部展开了机密贴纸设计图'], ['冈部在草稿上标出裁切路线'],
+    ['冈部郑重地拿起实验室专用剪刀'], ['冈部正在消灭最后几处毛边'],
+    ['冈部举起贴纸检查透光效果'], ['冈部还在调整贴纸的封印边界'],
+  ],
+};

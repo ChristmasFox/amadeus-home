@@ -188,7 +188,7 @@
     },
     "toolsBySender": {
       "*": {
-        "allow": ["web_search", "web_fetch", "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation"]
+        "allow": ["web_search", "web_fetch", "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation", "amadeus_sticker"]
       }
     },
     "media": {

@@ -790,3 +790,12 @@ export class IdentityStore {
     }
   }
 }
+
+export const TEST_GROUP_IDS = new Set([
+  '120363434530752817@g.us',
+]);
+
+// Manual release checks may reply in this group. Unsolicited Lab activity must never target it.
+export function allowsLabAutomation(group: string): boolean {
+  return !TEST_GROUP_IDS.has(group.replace(/^whatsapp:/iu, '').trim());
+}

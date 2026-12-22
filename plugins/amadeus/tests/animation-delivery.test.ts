@@ -110,7 +110,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   } as unknown as OpenClawPluginApi;
   const boundary = registerDeliveryBoundary(api, {
     async lifecycleMessageEnricher(input) {
-      assert.notEqual(chat, 'lab');
+      assert.equal(chat, 'group');
       assert.equal(input.agentId, agent);
       assert.equal(input.medium, 'animation');
       assert.ok(input.requestContext?.includes('请做猫咪追鱼动画'));
@@ -129,7 +129,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
     async endImageStatus(emoji) { sent.push(emoji); },
     async sendText(text, progress, theater) {
       assert.equal(progress, true);
-      if (chat === 'lab') {
+      if (chat !== 'group') {
         assert.equal(text,'🐟 让小鱼先游三秒。');
         assert.ok(theater?.first.includes('00:00'));
         theater?.play(async line => { edits.push(line); });
@@ -175,7 +175,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   assert.deepEqual(sent, ['🎨', ack, '在呢']);
   finish(bytes);
   await pending;
-  if (chat === 'lab') {
+  if (chat !== 'group') {
     assert.equal(edits.length, 1);
     assert.match(edits[0]!, /完成啦/u);
   }
@@ -215,5 +215,6 @@ test('animation failure ends painting even when the start notice has no text', a
   deliveryRuns.failAnimation(runId, '动画失败');
   await plan.delivery.deliver({ text: '猫追上啦！' }, { kind: 'final' });
   plan.finalize({});
-  assert.deepEqual(sent, ['🎨', '动画失败', '❌']);
+  assert.match(sent[1]!, /00:00/);
+  assert.deepEqual(sent.slice(2), ['动画失败', '❌']);
 });

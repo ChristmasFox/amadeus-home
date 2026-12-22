@@ -17,9 +17,9 @@ const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
 
-function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false, generationError?: Error) {
+function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false, generationError?: Error, peer?: string) {
   const runId = randomUUID();
-  const sessionKey = 'agent:' + actor + ':whatsapp:group:' + group;
+  const sessionKey = peer ? 'agent:' + actor + ':whatsapp:' + (actor === 'main' ? 'secondary' : actor) + ':direct:' + peer : 'agent:' + actor + ':whatsapp:group:' + group;
   let after!: (event: object, ctx: object) => void;
   let factory!: Factory;
   const messages: string[] = [];
@@ -37,7 +37,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     registerTool(value: Factory) { factory = value; },
   } as unknown as OpenClawPluginApi;
   const boundary = registerDeliveryBoundary(api, { stickerCaption: async (_api, scope, run, bytes, count) => {
-    assert.equal(scope,group);
+    assert.equal(scope,peer ? sessionKey : group);
     assert.equal(run,runId);
     if (!original) return;
     assert.equal(count,2);
@@ -52,9 +52,9 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   }});
   registerSticker(api, boundary.groupRoundsEnabled);
   const unexpected = async () => { messages.push('wrong sender'); throw Error('unexpected'); };
-  const sendSticker = async (bytes: Buffer, caption?: string) => { captions.push(caption); messages.push('mayuri:' + bytes.toString()); return {messageId:'sent'}; };
+  const sendSticker = async (bytes: Buffer, caption?: string) => { captions.push(caption); messages.push((peer ? actor : 'mayuri') + ':' + bytes.toString()); return {messageId:'sent'}; };
   const plan = boundary.createWhatsAppPlan({
-    sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: group, messageId: 'source',
+    sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: peer ?? group, messageId: 'source',
     inboundVoice: false, start() {}, stop() {}, sendVoice: unexpected, sendDocument: unexpected, sendImage: unexpected,
     ...(inboundSticker ? {inboundSticker} : {}), async sendSavedSticker(bytes) {
       assert.deepEqual(bytes, webp);
@@ -64,7 +64,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     async beginImageStatus(emoji = '🎨') { reactions.push(actor + emoji); },
     async endImageStatus(emoji) { reactions.push(actor + emoji); },
     referenceImages: references, deferAnimation: job => jobs.push(job),
-    sendSticker: actor === 'mayuri' ? sendSticker : unexpected,
+    sendSticker: peer || actor === 'mayuri' ? sendSticker : unexpected,
     openMayuri: async purpose => purpose !== 'sticker' || offline ? undefined : {
       online: () => true, sendImage: unexpected, async react(emoji) { reactions.push('mayuri' + emoji); }, sendSticker,
     },
@@ -261,4 +261,32 @@ test('Mayuri binds her caption to a valid proof or silently falls back to the au
   }
   assert.deepEqual(selectSticker([first, second], '2｜好困呀'), { bytes: second, caption: '好困呀' });
   assert.deepEqual(selectSticker([first], '好困呀'), { bytes: first, caption: '好困呀' });
+});
+
+test('direct sticker creation and reuse stay with each account and peer even with no Mayuri listener', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'direct-sticker-')));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  for (const actor of ['main', 'okabe', 'mayuri']) {
+    const dm = () => turn(actor, [], state, true, undefined, true, undefined, 'peer');
+    const job = dm();
+    const album = new StickerAlbum(join(state, 'life.json'), job.sessionKey);
+    assert.deepEqual(album.list(), []);
+    assert.ok(job.factory({ sessionKey: job.sessionKey }));
+    assert.equal(job.factory({ sessionKey: 'agent:main:whatsapp:mayuri:direct:peer' }), null);
+    job.submit({ action: 'create', prompt: 'cat', description: '困猫' });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.ok(job.messages[0]?.includes('00:00'));
+    assert.ok(job.messages.includes(actor + ':' + webp.toString()));
+    assert.deepEqual(job.captions, ['这只猫还不肯睡呢～']);
+    const [entry] = album.list();
+    assert.equal(entry?.source, actor);
+    const next = dm();
+    next.submit({ action: 'send', id: entry!.id });
+    next.plan.finalize({});
+    await Promise.all(next.jobs);
+    assert.deepEqual(next.messages, [actor + ':saved']);
+    assert.deepEqual(new StickerAlbum(join(state, 'life.json'), job.sessionKey + '2').list(), []);
+  }
+  assert.deepEqual(new StickerAlbum(join(state, 'life.json'), group).list(), []);
 });

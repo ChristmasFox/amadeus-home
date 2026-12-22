@@ -1,3 +1,4 @@
+import { allowsLabAutomation } from '@agent/identity';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -215,7 +216,7 @@ export class SteamStore {
 
   groupEnabled(groupId: string): boolean {
     // No row means the default: announcements are on until the owner switches the group off.
-    return this.db.prepare('SELECT enabled FROM steam_group_settings WHERE group_id = ?').get(groupId)?.enabled !== 0;
+    return allowsLabAutomation(groupId) && this.db.prepare('SELECT enabled FROM steam_group_settings WHERE group_id = ?').get(groupId)?.enabled !== 0;
   }
 
   /**
@@ -239,12 +240,12 @@ export class SteamStore {
   }
 
   enabledGroups(): GroupSettings[] {
-    return this.db.prepare('SELECT group_id, enabled FROM steam_group_settings WHERE enabled = 1 ORDER BY group_id').all().map((row) => ({ groupId: String(row.group_id), enabled: true }));
+    return this.db.prepare('SELECT group_id, enabled FROM steam_group_settings WHERE enabled = 1 ORDER BY group_id').all().filter(row => allowsLabAutomation(String(row.group_id))).map((row) => ({ groupId: String(row.group_id), enabled: true }));
   }
 
   /** Groups with at least one enrolled member whose announcements are on (a group the owner switched off is left out). */
   activeGroups(): string[] {
-    return this.db.prepare(`SELECT DISTINCT m.group_id FROM steam_group_members m LEFT JOIN steam_group_settings g ON g.group_id = m.group_id WHERE COALESCE(g.enabled, 1) = 1 ORDER BY m.group_id`).all().map((row) => String(row.group_id));
+    return this.db.prepare(`SELECT DISTINCT m.group_id FROM steam_group_members m LEFT JOIN steam_group_settings g ON g.group_id = m.group_id WHERE COALESCE(g.enabled, 1) = 1 ORDER BY m.group_id`).all().map((row) => String(row.group_id)).filter(allowsLabAutomation);
   }
 
   /** Links announced in a group: enrolled in it and not switched off by their owner. */

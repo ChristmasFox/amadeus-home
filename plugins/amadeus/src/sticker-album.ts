@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-type StickerInfo = { description: string; source: 'member' | 'mayuri' | 'spontaneous' };
+type StickerInfo = { description: string; source: 'member' | 'main' | 'okabe' | 'mayuri' | 'spontaneous' };
 type Entry = StickerInfo & { id: string; uses: number; lastUsed: number };
 const capacity = 120;
 const hour = 3_600_000;
@@ -87,7 +87,7 @@ export class StickerAlbum {
     const safe = sanitizeEntry(info.description, 'public');
     if (!('text' in safe)) throw Error('invalid_sticker_description');
     const description = [...safe.text.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 100).join('');
-    if (!description || !['member', 'mayuri', 'spontaneous'].includes(info.source))
+    if (!description || !['member', 'main', 'okabe', 'mayuri', 'spontaneous'].includes(info.source))
       throw Error('invalid_sticker_info');
     const id = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
     return this.write((db) => {

@@ -1,3 +1,4 @@
+import { mainLabGroup } from './lab-events.js';
 import { registerStatusPhoto } from './status-photo-tool.js';
 import { draftPhotoPost, generatePostImage, POST_VOICE } from './lab-post.js';
 import { prunePhotos } from './status-photo.js';
@@ -271,10 +272,7 @@ export function registerLabStatusService(api: OpenClawPluginApi, config: Amadeus
   const controller = new LabStatusController({
     store,
     discoverPersonas: () => discoverLabPersonas(api.config),
-    readMainGroupId: async () => {
-      const raw = await readTrimmedFile(config.labChatterGroupTargetFile);
-      return raw && /@g\.us$/u.test(raw) ? raw : undefined;
-    },
+    readMainGroupId: async () => mainLabGroup(config.labChatterGroupTargetFile),
     readOwnerTarget: () => readTrimmedFile(config.ownerTargetFile),
     groupMembers: (groupId) => {
       try { return groupMemberWhatsAppMentions(config, groupId); } catch { return []; }
