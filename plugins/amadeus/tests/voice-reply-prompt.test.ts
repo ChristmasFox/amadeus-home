@@ -195,12 +195,15 @@ test('Lab handoff separates the requester reaction from Mayuri’s creative choi
   const group = 'group:' + [...TEST_GROUP_IDS][0];
   for (const agent of ['main', 'okabe']) {
     const context = await prompt(agent, group);
-    assert.match(context, /receiptText 只说你自己的反应或期待/u);
+    assert.match(context, /委托真由理做贴纸、图片或动画时，在 receiptText 里自然提到真由理/u);
+    assert.match(context, /由她来创作/u);
+    assert.match(context, /自由发挥，不套固定句式/u);
+    assert.match(context, /不要另发交接消息或 @ 同伴/u);
     assert.match(context, /prompt 只转述群友的要求/u);
   }
   for (const route of [group, 'mayuri:direct:peer']) {
     const context = await prompt('mayuri', route);
     assert.match(context, /按你自己的性格和喜好自由设计/u);
-    assert.doesNotMatch(context, /别指导她怎么画/u);
+    assert.doesNotMatch(context, /别指导她怎么画|自然提到真由理/u);
   }
 });
