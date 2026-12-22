@@ -811,6 +811,10 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     normalizeWhatsAppSendResult: (result, kind) => ({ providerAccepted: kind === 'sticker', messageId: result.key.id }),
   });
   assert.equal(stickerSender('secondary'), undefined);
+  await stickerSender('mayuri')(group, Buffer.of(1), { messageId: 'animated' }, true);
+  const animated = calls.pop();
+  assert.deepEqual({ ...animated[1] }, { sticker: Buffer.of(1), mimetype: 'image/webp', isAnimated: true, width: 512, height: 512 });
+  assert.equal(animated[2].messageId, 'animated');
   const listener = {
     assertSendReady: async jid => assert.equal(jid, group),
     sendSticker: stickerSender('mayuri'),

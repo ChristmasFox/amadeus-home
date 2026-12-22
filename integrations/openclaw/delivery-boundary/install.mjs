@@ -97,8 +97,8 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
           const result = await socketSession.sendTrackedMessage(group, { text }, { messageId });
           return normalizeWhatsAppSendResult(result, "text");
         } : undefined,
-        sendSticker: options.accountId === "mayuri" ? async (group, bytes, quote) => {
-          const result = await socketSession.sendTrackedMessage(group, { sticker: bytes, mimetype: "image/webp" }, quote);
+        sendSticker: options.accountId === "mayuri" ? async (group, bytes, quote, animated = false) => {
+          const result = await socketSession.sendTrackedMessage(group, { sticker: bytes, mimetype: "image/webp", ...(animated ? { isAnimated: true, width: 512, height: 512 } : {}) }, quote);
           return normalizeWhatsAppSendResult(result, "sticker");
         } : undefined`],
     ['groupMetadata.start();', 'groupMetadata.start();\n\tvoid recoverAmadeusReplies(options, socketSession, groupMetadata).catch(() => console.error("AMADEUS_WHATSAPP_RESTART=failed"));'],

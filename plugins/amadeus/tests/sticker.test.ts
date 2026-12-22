@@ -35,6 +35,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
       async generate(req: typeof requests[number]) { requests.push(req); if (generationError) throw generationError; return {images:[{buffer: png}]}; },
     }},
     on(event: string, cb: typeof after) { if (event === 'after_tool_call') after = cb; },
+    registerGatewayMethod() {},
     registerTool(value: Factory) { factory = value; },
   } as unknown as OpenClawPluginApi;
   const boundary = registerDeliveryBoundary(api, { stickerCaption: async (_api, scope, run, bytes, count) => {

@@ -1,3 +1,4 @@
+import { registerAnimatedSticker } from './animated-sticker.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -68,6 +69,7 @@ function valid(input: unknown): input is StickerCommand {
 }
 
 export function registerSticker(api: OpenClawPluginApi, enabled: (group: string) => boolean) {
+  registerAnimatedSticker(api);
   function allowed(session?: string) {
     if (directArtist(session)) return true;
     const match = session?.match(/^agent:(main|mayuri|okabe):whatsapp:group:([^:]+)/u);
