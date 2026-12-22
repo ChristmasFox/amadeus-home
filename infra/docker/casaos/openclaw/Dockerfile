@@ -55,6 +55,24 @@ RUN apt-get -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install -y --no-install-recommends busybox-static \
     && rm -rf /var/lib/apt/lists/*
 
+# Cache the pinned model independently of Python requirements and Lab releases.
+RUN mkdir -p /opt/amadeus/stickers
+RUN curl -fsSL --retry 3 --max-time 240 https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx -o /opt/amadeus/stickers/isnet-anime.onnx \
+    && echo 'f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99  /opt/amadeus/stickers/isnet-anime.onnx' | sha256sum -c -
+
+# Validate and transcode native GIFs offline using stock Debian libraries.
+RUN set -eu; \
+    apt-get -o Acquire::Retries=3 update; \
+    for attempt in 1 2 3; do \
+        apt-get install -y --no-install-recommends python3-pil python3-venv fonts-wqy-zenhei fonts-wqy-microhei fonts-arphic-ukai && break; \
+        [ "$attempt" -lt 3 ] || exit 1; \
+        sleep 3; \
+    done; \
+    rm -rf /var/lib/apt/lists/*
+COPY integrations/openclaw/stickers/requirements.txt /opt/amadeus/stickers/requirements.txt
+RUN /usr/bin/python3 -m venv /opt/amadeus/isnet \
+    && /opt/amadeus/isnet/bin/pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/amadeus/stickers/requirements.txt
+
 COPY infra/docker/casaos/openclaw/ffmpeg-clean-env.sh /opt/amadeus/ffmpeg-clean-env.sh
 # Bake the canonical product identity into the immutable runtime for direct post-switch verification.
 COPY VERSION /opt/amadeus/VERSION
@@ -141,25 +159,11 @@ RUN node /tmp/patch-openclaw-channel-identity.mjs --core-root /app/dist \
     && for backfill_bundle in /app/dist/session-backfill-*.mjs; do [ -f "$backfill_bundle" ] || continue; node --check "$backfill_bundle"; done \
     && rm /tmp/patch-openclaw-channel-identity.mjs /tmp/patch-openclaw-whatsapp-voice-lifecycle.mjs /tmp/patch-openclaw-group-image-policy.mjs /tmp/patch-openclaw-heartbeat-silence.mjs /tmp/patch-openclaw-direct-tools.mjs /tmp/patch-openclaw-memory-core.mjs /tmp/patch-openclaw-memory-provenance.mjs /tmp/patch-openclaw-memory-corpus.mjs /tmp/patch-openclaw-session-history-projection.mjs /tmp/patch-openclaw-whatsapp-account-session.mjs /tmp/openclaw-voice-*.mjs
 
-# Validate and transcode native GIFs offline using stock Debian libraries.
-RUN set -eu; \
-    apt-get -o Acquire::Retries=3 update; \
-    for attempt in 1 2 3; do \
-        apt-get install -y --no-install-recommends python3-pil python3-venv fonts-wqy-zenhei fonts-wqy-microhei fonts-arphic-ukai && break; \
-        [ "$attempt" -lt 3 ] || exit 1; \
-        sleep 3; \
-    done; \
-    rm -rf /var/lib/apt/lists/*
 COPY --from=openclaw-base /usr/local/bin/node /opt/amadeus/hyperframes/bin/node
 RUN cd /opt/amadeus/hyperframes \
     && ln -s /usr/libexec/amadeus/ffmpeg.real bin/ffmpeg \
     && ln -s /usr/libexec/amadeus/ffprobe.real bin/ffprobe
 COPY integrations/openclaw/hyperframes/render.mjs integrations/openclaw/hyperframes/validate-gif.py integrations/openclaw/hyperframes/loop.test.mjs /opt/amadeus/hyperframes/
-COPY integrations/openclaw/stickers/requirements.txt /opt/amadeus/stickers/requirements.txt
-RUN /usr/bin/python3 -m venv /opt/amadeus/isnet \
-    && /opt/amadeus/isnet/bin/pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/amadeus/stickers/requirements.txt \
-    && curl -fsSL --retry 3 --max-time 240 https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx -o /opt/amadeus/stickers/isnet-anime.onnx \
-    && echo 'f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99  /opt/amadeus/stickers/isnet-anime.onnx' | sha256sum -c -
 COPY integrations/openclaw/stickers /opt/amadeus/stickers
 USER node
 RUN --network=none /opt/amadeus/isnet/bin/python -I -c 'import onnxruntime as ort; ort.InferenceSession("/opt/amadeus/stickers/isnet-anime.onnx", providers=["CPUExecutionProvider"])'
