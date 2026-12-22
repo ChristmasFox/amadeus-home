@@ -19,6 +19,11 @@ function createWhatsAppReplyPlan(params) {
     messageId, remoteJid: params.transport.chatJid, fromMe: false,
     participant: params.transport.senderJid, messageText,
   });
+  const animatedSticker = bytes => bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20] & 2) !== 0;
+  const stickerPayload = bytes => ({
+    sticker: bytes, mimetype: 'image/webp',
+    ...(animatedSticker(bytes) ? { isAnimated: true, width: 512, height: 512 } : {}),
+  });
   const stickerQuote = () => quote(params.inbound.message?.rawBody?.trim().slice(0, 256) || '[图片]');
   const receipt = (result) => {
     if (!result?.providerAccepted) throw new Error('whatsapp_provider_not_accepted');
@@ -168,7 +173,7 @@ function createWhatsAppReplyPlan(params) {
   const plan = boundary.createWhatsAppPlan({
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
-      ? async bytes => receipt(await params.transport.sendMedia({ sticker: bytes, mimetype: 'image/webp' }, stickerQuote()))
+      ? async bytes => receipt(await params.transport.sendMedia(stickerPayload(bytes), stickerQuote()))
       : undefined,
     deferAnimation: (job) => { if (turn) turn.animation = job; },
     checkpoint: (envelope, intent, video) => {
@@ -185,7 +190,7 @@ function createWhatsAppReplyPlan(params) {
     sessionKey, messageId, inboundVoice,
     sendSticker: direct || params.route.accountId === 'mayuri'
       ? (bytes, caption) => amadeusStickerDelivery(params.transport.chatJid, bytes, caption,
-          async options => receipt(await params.transport.sendMedia({ sticker: bytes, mimetype: 'image/webp' }, { ...stickerQuote(), ...options })),
+          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...stickerQuote(), ...options })),
           async (text, messageId) => receipt(await params.transport.reply(text, { messageId })))
       : undefined,
     openMayuri: async purpose => {
@@ -210,7 +215,7 @@ function createWhatsAppReplyPlan(params) {
           if (!sender) return;
           markSending();
           return amadeusStickerDelivery(group, bytes, caption,
-            async options => receipt(await sender.sendSticker(group, bytes, { ...stickerQuote(), ...options })),
+            async options => receipt(await sender.sendSticker(group, bytes, { ...stickerQuote(), ...options }, animatedSticker(bytes))),
             async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
         sendImage: async (asset, caption) => {

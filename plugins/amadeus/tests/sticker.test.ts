@@ -90,7 +90,7 @@ test('sticker command accepts only scoped inputs, never paths or targets', async
     submit({action:'convert'},bad);
   }
   const tool = factory({sessionKey})!;
-  for (const params of [{action:'convert',style:'bad'}, {action:'convert',layout:'bad'}, {action:'send'}, {action:'save'}, {action:'list',path:'bad'}, {action:'create',prompt:'cat',id:'bad'}, {action:'convert',prompt:'x'.repeat(1601)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
+  for (const params of [{action:'animate'}, {action:'animate',prompt:'cat',useReference:'yes'}, {action:'convert',style:'bad'}, {action:'convert',layout:'bad'}, {action:'send'}, {action:'save'}, {action:'list',path:'bad'}, {action:'create',prompt:'cat',id:'bad'}, {action:'convert',prompt:'x'.repeat(1601)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
     assert.equal((await tool.execute('call',params)).details.status,'invalid');
     submit(params);
   }
@@ -119,6 +119,23 @@ test('sticker safety refusal uses the image failure notice once', async () => {
   assert.deepEqual(messages.filter(m => m.includes('安全限制')), ['这个请求触发了图像安全限制，换成不涉及敏感内容的描述再试试。']);
   assert.doesNotMatch(messages.join(''), /HTTP|amadeus_image|mayuri:/);
   assert.equal(reactions.at(-1), 'mayuri❌');
+});
+
+test('animated sticker uses the GIF route and refuses a still response or missing reference', async () => {
+  for (const useReference of [false, true]) {
+    const {plan,jobs,submit,messages,requests,reactions} = turn('main');
+    submit({action:'animate',prompt:'waving cat',useReference,receiptText:'交给真由理。'});
+    plan.finalize({});
+    await Promise.all(jobs);
+    assert.equal(requests.length, useReference ? 0 : 1);
+    if (!useReference) {
+      assert.match(requests[0]!.prompt, /looping animated GIF.*\nwaving cat/su);
+      assert.equal('nativeGif' in requests[0]!.imageRouteContext, true);
+      assert.equal('sticker' in requests[0]!.imageRouteContext, false);
+      assert.equal(reactions.at(-1), 'mayuri❌');
+    }
+    assert.equal(messages.some(message => message.startsWith('mayuri:')), false);
+  }
 });
 
 test('delegate once, suppress model echoes and finish independently of the next turn', async () => {

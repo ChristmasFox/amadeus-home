@@ -13,12 +13,13 @@ import type { WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist, directArtist, albumScope } from './drawing-theater.js';
 import { imageType, readReference } from './native-gif.js';
-import { renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
+import { renderSticker, renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
 
 const name = 'amadeus_sticker';
 type MakeSticker = TaskIntro & StickerOptions & { description?: string } & (
+  | { action: 'animate'; prompt: string; useReference?: boolean }
   | { action: 'convert' } | { action: 'revise' }
   | { action: 'create' | 'edit'; prompt: string }
 );
@@ -28,12 +29,13 @@ type StickerCommand = StickerRequest | { action: 'list' };
 
 const parameters = Type.Object({
   ...introFields,
-  action: Type.Union([Type.Literal('convert'), Type.Literal('revise'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list')]),
+  action: Type.Union([Type.Literal('animate'), Type.Literal('convert'), Type.Literal('revise'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list')]),
   id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$', description: 'Only for send. Use the exact ID returned by list.' })),
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
   prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1600 })),
   text: Type.Optional(Type.String({ maxLength: 32, description: 'Exact single-line caption, rendered locally.' })),
   color: Type.Optional(Type.String({ pattern: '^#[0-9a-fA-F]{6}$', description: '仅按明确要求指定配字颜色，如 #ff0000。' })),
+  useReference: Type.Optional(Type.Boolean({ description: 'For animate with an attached or quoted still.' })),
   keepBackground: Type.Optional(Type.Boolean()),
   style: Type.Optional(Type.Union(stickerStyles.map(value => Type.Literal(value)), {
     description: '仅当群友明确指定风格时填 cute 可爱、bold 漫画或 ink 手写，否则填 auto 让真由理看图选稿。',
@@ -54,6 +56,7 @@ function valid(input: unknown): input is StickerCommand {
   if (p.color !== undefined && (typeof p.color !== 'string' || !/^#[0-9a-fA-F]{6}$/u.test(p.color))) return false;
   if (p.style !== undefined && !stickerStyles.some(value => value === p.style)) return false;
   if (p.layout !== undefined && !stickerLayouts.some(value => value === p.layout)) return false;
+  if (p.useReference !== undefined && typeof p.useReference !== 'boolean') return false;
   if (p.keepBackground !== undefined && typeof p.keepBackground !== 'boolean') return false;
   if (p.prompt !== undefined && (typeof p.prompt !== 'string' || (p.action !== 'revise' && !p.prompt.trim()) || p.prompt.length > 1600 || /\p{C}/u.test(p.prompt))) return false;
   switch (p.action) {
@@ -62,6 +65,7 @@ function valid(input: unknown): input is StickerCommand {
     case 'revise': return p.text !== undefined || !!p.color || (!!p.style && p.style !== 'auto') || (!!p.layout && p.layout !== 'auto');
     case 'send': return !!p.id;
     case 'save': return !!p.description;
+    case 'animate':
     case 'create':
     case 'edit': return !!p.prompt;
     default: return false;
@@ -77,7 +81,7 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
   }
   api.registerTool(ctx => !allowed(ctx.sessionKey) ? null : {
     name, label: directArtist(ctx.sessionKey) ? '贴纸工坊' : '真由理贴纸工坊', parameters, catalogMode: 'direct-only',
-    description: 'Make a native static WhatsApp sticker. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create. Only on explicit request: save a native sticker with description, list this chat album, send by listed id as yourself. Do not supply paths. Never retry.',
+    description: 'Make a native WhatsApp sticker. animate for looping animated stickers with motion prompt, useReference=true for one supplied still. Other creation actions are static. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create. Only on explicit request: save a native sticker with description, list this chat album, send by listed id as yourself. Do not supply paths. Never retry.',
     async execute(_id, raw) {
       if (!valid(raw)) return textResult('贴纸参数不正确。', { status: 'invalid' });
       if (raw.action === 'list') {
@@ -95,19 +99,31 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
   }, { matcher: [name] });
 }
 
+function isGif(bytes: Buffer) {
+  return /^GIF8[79]a$/u.test(bytes.toString('latin1', 0, 6));
+}
+
+function animatedWebP(bytes: Buffer) {
+  return bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20]! & 2) !== 0;
+}
+
 async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: string, reference?: Buffer) {
   if (input.action === 'convert' || input.action === 'revise') {
     if (!reference) throw Error('missing_reference');
     return reference;
   }
+  if (reference && (animatedWebP(reference) || isGif(reference))) throw Error('still_reference_required');
+  const motion = input.action === 'animate';
   const source = reference ? { buffer: reference, mimeType: imageType(reference) } : undefined;
   const model = api.config.agents?.defaults?.mediaModels?.image;
   const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
   if (!configuredLogicalModel) throw Error('missing_image_model');
   const request = {
-    cfg: api.config, imageRouteContext: { configuredLogicalModel, runId, sticker: true },
-    count: 1, size: '1024x1024', autoProviderFallback: false, timeoutMs: 300_000,
-    prompt: ['Make one square static sticker, no text or border.',
+    cfg: api.config, imageRouteContext: { configuredLogicalModel, runId, ...(motion ? { nativeGif: true } : { sticker: true }) },
+    count: 1, size: motion ? 'auto' : '1024x1024', autoProviderFallback: false, timeoutMs: 300_000,
+    prompt: [motion
+      ? 'Generate one square seamless looping animated GIF, about two seconds, smooth motion returning to the first pose, fixed camera, full subject inside margins throughout. No text or border.'
+      : 'Make one square static sticker, no text or border.',
       input.keepBackground ? 'Keep the full background.' : 'Center one isolated subject with a little padding on pure white, no shadow.',
       input.prompt].join('\n'),
     ...(source ? { inputImages: [source] } : {}),
@@ -115,6 +131,7 @@ async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: 
   const { images } = await api.runtime.imageGeneration.generate(request);
   const bytes = images[0]?.buffer;
   if (images.length !== 1 || !Buffer.isBuffer(bytes)) throw Error('invalid_sticker_image');
+  if (motion && !isGif(bytes)) throw Error('animation_gif_invalid');
   return bytes;
 }
 
@@ -157,18 +174,20 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   const album = new StickerAlbum(configFor(api).labLifeStateFile, scope);
   if (!active()) return;
   if (input.action === 'save') {
-    let reply = '请引用一张原生静态贴纸，我才能收进收藏册。';
+    let reply = '请引用一张原生贴纸，我才能收进收藏册。';
     if (port.inboundSticker) {
       try {
         const { buffer } = await readReference(api.runtime.state.resolveStateDir(), port.inboundSticker, port.sessionKey);
         if (!active()) return;
-        album.save(buffer, { source: 'member', description: input.description });
+        const info = { source: 'member', description: input.description } as const;
+        if (animatedWebP(buffer)) await album.saveAnimated(buffer, info);
+        else album.save(buffer, info);
         reply = actor === 'mayuri' ? '嘟嘟噜♪ 已经贴进收藏册啦～'
           : actor === 'okabe' ? '哼哼，已收录进本研究所的收藏册！' : '收好了，下次就能直接用了。';
       } catch (error) {
         reply = error instanceof Error && error.message === 'sticker_album_full'
           ? '收藏册装满啦，大家特意收藏的贴纸都保留着。'
-          : '这张没能收进收藏册，暂时只能收藏静态贴纸。';
+          : '这张没能收进收藏册，请检查贴纸格式和大小。';
       }
     }
     if (active()) await port.sendText(reply);
@@ -201,7 +220,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     let reference: Buffer | undefined;
     let draft: ReturnType<StickerAlbum['draft']>;
     let options: StickerOptions = input;
-    if (input.action !== 'create') {
+    if (input.action !== 'create' && (input.action !== 'animate' || input.useReference || port.referenceImages?.length || port.inboundSticker)) {
       failure = '请发来或引用一张静态图片，我才能做贴纸哦。';
       const paths = new Set(port.referenceImages);
       if (port.inboundSticker) paths.add(port.inboundSticker);
@@ -218,7 +237,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         reference = draft.source;
         // Some providers populate every optional tool field. Local revisions only
         // apply lettering overrides and never use a generated prompt or album ID.
-        options = input.action === 'revise' ? {
+        options = input.action === 'revise' || input.action === 'animate' ? {
           ...draft.options,
           ...(input.text !== undefined ? { text: input.text } : {}),
           ...(input.color ? { color: input.color } : {}),
@@ -227,6 +246,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         } : { ...draft.options, ...input };
       }
     }
+    const animated = input.action === 'animate' || (input.action === 'revise' && !!reference && isGif(reference));
+    if (animated) options = { ...options, animated: true };
     const sender = delegate ? await port.openMayuri?.('sticker') : port;
     if (!sender?.sendSticker) throw Error('mayuri_unavailable');
     if (!active()) return;
@@ -251,18 +272,23 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (!active()) return;
     const { variants, preview, choices } = await render(source, options, signal);
     if (!active()) return;
-    failure = '贴纸没能确认送达，先看看有没有收到吧。';
     const answer = await describe(api, scope, runId, preview, variants.length).catch(() => undefined);
-    const { bytes, caption } = selectSticker(variants, answer);
+    const { bytes: poster, caption } = selectSticker(variants, answer);
+    const selected = choices?.[variants.findIndex(item => item === poster)];
+    const finalOptions = { ...options, ...selected };
+    if (!active()) return;
+    const bytes = animated ? await renderSticker(source, finalOptions, signal) : poster;
+    failure = '贴纸没能确认送达，先看看有没有收到吧。';
     if (!active()) return;
     const receipt = await sender.sendSticker(bytes, caption);
     if (!receipt?.messageId) throw Error('missing_sticker_receipt');
     success = true;
-    if (input.action === 'create' || draft) {
+    if (input.action === 'create' || (input.action === 'animate' && !reference) || draft) {
       try {
-        const selected = choices?.[variants.findIndex(item => item === bytes)];
-        album.save(bytes, { source: direct ?? 'mayuri', description: input.description || options.text || draft?.description || '原创贴纸' },
-          Date.now(), { source, options: { ...options, ...selected } });
+        const info = { source: direct ?? 'mayuri', description: input.description || options.text || draft?.description || '原创贴纸' } as const;
+        const original = { source, options: finalOptions };
+        if (animated) await album.saveAnimated(bytes, info, Date.now(), original);
+        else album.save(bytes, info, Date.now(), original);
       } catch { api.logger.warn('amadeus sticker archive unavailable'); }
     }
     api.logger.info('amadeus sticker delivered');

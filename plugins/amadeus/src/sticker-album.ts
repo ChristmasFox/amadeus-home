@@ -1,3 +1,4 @@
+import { validateAnimatedSticker } from './animated-sticker.js';
 import type { StickerOptions } from './sticker-render.js';
 import { sanitizeEntry } from './memory-store.js';
 import { createHash } from 'node:crypto';
@@ -91,6 +92,15 @@ export class StickerAlbum {
 
   save(bytes: Buffer, info: StickerInfo, now = Date.now(), draft?: Draft): string {
     if (!staticWebP(bytes)) throw Error('invalid_static_sticker');
+    return this.store(bytes, info, now, draft);
+  }
+
+  async saveAnimated(bytes: Buffer, info: StickerInfo, now = Date.now(), draft?: Draft) {
+    await validateAnimatedSticker(bytes);
+    return this.store(bytes, info, now, draft);
+  }
+
+  private store(bytes: Buffer, info: StickerInfo, now: number, draft?: Draft) {
     const safe = sanitizeEntry(info.description, 'public');
     if (!('text' in safe)) throw Error('invalid_sticker_description');
     const description = [...safe.text.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 100).join('');

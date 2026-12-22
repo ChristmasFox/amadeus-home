@@ -1,8 +1,10 @@
+import { validateAnimatedSticker } from './animated-sticker.js';
 import { execFile } from 'node:child_process';
 
 export const stickerStyles = ['auto', 'cute', 'bold', 'ink'] as const;
 export const stickerLayouts = ['auto', 'top', 'bottom'] as const;
 export type StickerOptions = {
+  animated?: boolean;
   keepBackground?: boolean;
   text?: string;
   color?: string;
@@ -21,19 +23,21 @@ function runRenderer(source: Buffer, options: StickerOptions, proofs: boolean,
       throw Error('invalid_sticker_input');
     }
     const child = execFile('/usr/bin/python3', ['-I', '/opt/amadeus/stickers/render.py'], {
-      signal, timeout: 15_000, maxBuffer: proofs ? 3_000_000 : 100_000, encoding: 'buffer', env: { PATH: '/usr/bin:/bin' },
+      signal, timeout: options.animated ? 45_000 : 15_000, maxBuffer: proofs ? 3_000_000 : options.animated ? 500_000 : 100_000, encoding: 'buffer', env: { PATH: '/usr/bin:/bin' },
     }, (error, data) => {
       if (error || !data.length) reject(Error('sticker_render_failed'));
       else resolve(data);
     });
     child.stdin!.on('error', () => reject(Error('sticker_render_failed')));
-    child.stdin!.write(JSON.stringify({ text, color, keepBackground, style, layout, proofs }) + '\n');
+    child.stdin!.write(JSON.stringify({ text, color, keepBackground, style, layout, proofs, animated: options.animated }) + '\n');
     child.stdin!.end(source);
   });
 }
 
-export function renderSticker(source: Buffer, options: StickerOptions, signal: AbortSignal) {
-  return runRenderer(source, options, false, signal);
+export async function renderSticker(source: Buffer, options: StickerOptions, signal: AbortSignal) {
+  const result = await runRenderer(source, options, false, signal);
+  if (options.animated) await validateAnimatedSticker(result);
+  return result;
 }
 
 export async function renderStickerProofs(source: Buffer, options: StickerOptions, signal: AbortSignal) {

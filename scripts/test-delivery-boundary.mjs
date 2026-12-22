@@ -854,6 +854,10 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   assert.equal(delegate.sendSticker, undefined);
   assert.equal(port.sendSticker, undefined);
   const quoted = { messageId: 'm', remoteJid: group, fromMe: false, participant, messageText: '做成贴纸' };
+  const motion = Buffer.alloc(30);
+  motion.write('VP8X', 12);
+  motion[20] = 2;
+  const motionPayload = { sticker: motion, mimetype: 'image/webp', isAnimated: true, width: 512, height: 512 };
   for (const accountId of ['secondary', 'okabe']) {
     const states = [];
     const amadeusTurn = { active: true, sending: () => states.push('sending'), delivered: () => states.push('sent') };
@@ -870,6 +874,8 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal(to, group);
     assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
     assert.deepEqual({ ...quote }, quoted);
+    await handoff.sendSticker(motion);
+    assert.deepEqual({ ...calls.pop()[1] }, motionPayload);
   }
   make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' } });
   assert.equal(await port.openMayuri('sticker'), undefined);
@@ -883,6 +889,14 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   } });
   assert.equal(await port.openMayuri('sticker'), undefined);
   assert.equal((await port.sendSticker(bytes)).messageId, 'self-sticker');
+  make({ ...input, route: { ...input.route, accountId: 'mayuri' }, transport: {
+    ...input.transport, sendMedia: async payload => {
+      assert.deepEqual({ ...payload }, motionPayload);
+      return { providerAccepted: true, messageId: 'motion' };
+    },
+  } });
+  assert.equal((await port.sendSticker(motion)).messageId, 'motion');
+  assert.equal((await port.sendSavedSticker(motion)).messageId, 'motion');
   const sticker = { kind: 'sticker', path: '/inbound/saved.webp', contentType: 'image/webp' };
   for (const accountId of ['secondary', 'mayuri', 'okabe']) {
     make({ ...input, route: { ...input.route, accountId },

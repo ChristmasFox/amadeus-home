@@ -15,6 +15,31 @@ def encode(image, fmt="PNG", **kwargs):
 
 
 class StickerTest(unittest.TestCase):
+    def test_motion(self):
+        frames = []
+        for x in (10, 30, 50):
+            frame = Image.new("RGB", (100, 100), "white")
+            ImageDraw.Draw(frame).ellipse((x, 20, x + 40, 60), fill="orange")
+            frames.append(frame)
+        data = encode(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=[100, 200, 300])
+        choices = []
+        options = dict(animated=True, text="抱一下", layout="bottom")
+        designs(data, options, choices=choices)
+        blob = render(data, {**options, **choices[0]})
+        self.assertLessEqual(len(blob), 500000)
+        im = Image.open(io.BytesIO(blob))
+        self.assertEqual((im.format, im.size, im.n_frames, im.info["loop"]), ("WEBP", (512, 512), 3, 0))
+        positions = []
+        for i in range(3):
+            im.seek(i)
+            alpha = im.convert("RGBA").getchannel("A")
+            self.assertEqual(im.info["duration"], 100 * (i + 1))
+            self.assertEqual(alpha.getpixel((0, 0)), 0)
+            positions.append(alpha.crop((0, 0, 512, 325)).getbbox()[0])
+        self.assertLess(positions[0], positions[-1])
+        with self.assertRaises(ValueError):
+            render(encode(frames[0], "GIF"), {**options, **choices[0]})
+
     def sticker(self, data, **options):
         blob = render(data, options)
         self.assertLessEqual(len(blob), 100_000)

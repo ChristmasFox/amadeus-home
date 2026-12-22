@@ -195,8 +195,69 @@ def encode(canvas):
     raise ValueError("sticker too large")
 
 
+def typography(key, text, options):
+    style = STYLES[key]
+    if options.get("color"):
+        color = options["color"]
+        if len(color) != 7 or not color.startswith("#"):
+            raise ValueError("invalid text color")
+        r, g, b = bytes.fromhex(color[1:])
+        dark = (r * 299 + g * 587 + b * 114) < 145000
+        style = style._replace(fill=color, stroke="#ffffff" if dark else "#241636")
+    label = lettering(text, style) if text else None
+    return style, label
+
+
+def motion_frames(data, options):
+    frames, durations = [], []
+    with Image.open(io.BytesIO(data), formats=("GIF",)) as source:
+        if source.width * source.height > 1048576 or not 2 <= source.n_frames <= 40:
+            raise ValueError("unsupported motion source")
+        for i in range(source.n_frames):
+            source.seek(i)
+            if source.width * source.height > 1048576:
+                raise ValueError("oversized frame")
+            durations.append(max(40, source.info.get("duration", 120)))
+            if sum(durations) > 10000:
+                raise ValueError("motion too long")
+            frame = source.convert("RGBA")
+            frame.thumbnail(SIZE, Image.Resampling.LANCZOS)
+            if not options.get("keepBackground") and frame.getchannel("A").getextrema()[0] == 255:
+                # Only remove white connected to the outside, preserving white markings.
+                r, g, b, _ = frame.split()
+                white = ImageChops.darker(r, ImageChops.darker(g, b))
+                mask = ImageOps.expand(white.point(lambda v: 0 if v > 224 else 255), 1)
+                ImageDraw.floodfill(mask, (0, 0), 128)
+                frame.putalpha(ImageOps.crop(mask, 1).point(lambda v: 0 if v == 128 else 255))
+            frames.append(frame)
+    if not options.get("keepBackground"):
+        # A single bounding box preserves translation and keeps lettering steady.
+        bounds = Image.new("L", frames[0].size)
+        for frame in frames:
+            bounds = ImageChops.lighter(bounds, frame.getchannel("A"))
+        box = bounds.getbbox()
+        if not box:
+            raise ValueError("empty motion")
+        frames = [frame.crop(box) for frame in frames]
+    return frames, durations
+
+
+def render_motion(data, options):
+    frames, durations = motion_frames(data, options)
+    style, label = typography(options["style"], options.get("text", "").strip(), options)
+    canvases = [compose(frame, options.get("keepBackground", False), style, label, options["layout"])
+                for frame in frames]
+    for quality in (84, 65, 42, 25):
+        out = io.BytesIO()
+        canvases[0].save(out, "WEBP", save_all=True, append_images=canvases[1:],
+                         duration=durations, loop=0, quality=quality, method=4, minimize_size=True)
+        if out.tell() <= 500000 and Image.open(out).n_frames > 1:
+            return out.getvalue()
+    raise ValueError("invalid animated sticker")
+
+
 def designs(data, options, multiple=True, choices=None):
-    image = prepare(data, options)
+    image = motion_frames(data, options)[0][0] if options.get("animated") else prepare(data, options)
     keep = options.get("keepBackground", False)
     text = options.get("text", "").strip()
     layout = options.get("layout", "auto")
@@ -210,15 +271,7 @@ def designs(data, options, multiple=True, choices=None):
         layouts = [first, "bottom" if first == "top" else "top"]
     variants = []
     for key in styles:
-        style = STYLES[key]
-        if options.get("color"):
-            color = options["color"]
-            if len(color) != 7 or not color.startswith("#"):
-                raise ValueError("invalid text color")
-            r, g, b = bytes.fromhex(color[1:])
-            dark = (r * 299 + g * 587 + b * 114) < 145000
-            style = style._replace(fill=color, stroke="#ffffff" if dark else "#241636")
-        label = lettering(text, style) if text else None
+        style, label = typography(key, text, options)
         for position in layouts:
             try:
                 blob = encode(compose(image, keep, style, label, position))
@@ -238,6 +291,8 @@ def designs(data, options, multiple=True, choices=None):
 
 
 def render(data, options):
+    if options.get("animated"):
+        return render_motion(data, options)
     return designs(data, options, multiple=False)[0]
 
 
