@@ -8,6 +8,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .grooves import ARRANGEMENTS, arrange
+
 RATE = 24000
 BPM = 144
 VERSION = "rejoin-2"
@@ -85,6 +87,8 @@ def _kit():
     snap = np.sin(TAU * (174 * t + .7 * (1 - np.exp(-63 * t))))
     tom = np.sin(TAU * (92 * t + 1.32 * (1 - np.exp(-40 * t))))
     return {
+        "floor": (np.sin(TAU * (67*t + 1.7*(1-np.exp(-31*t)))) * np.exp(-6*t))[:RATE],
+        "clap": (high * (np.exp(-25*t) + .6*np.exp(-140*np.abs(t-.024))))[:RATE//3],
         "kick": (kick + .31 * noise * np.exp(-175 * t))[:RATE // 2],
         "snare": (.62 * noise * np.exp(-13.8 * t) + snap * np.exp(-22 * t))[:RATE // 2],
         "tom": (tom * np.exp(-8 * t) + noise * .2 * np.exp(-56 * t))[:RATE],
@@ -112,11 +116,12 @@ THEMES = {
     "undertow-1": Theme((35, 31, 33, 30), (71, 78, 74, 73),
                         (0, 1.75, 2.5, 3.25), (0, 1.5, 2.75), (2,), "lead"),
 }
-ROTATION = (*THEMES, VERSION)
+ROTATION = tuple(ARRANGEMENTS)
+BUILTIN = (*ROTATION, *THEMES, VERSION)
 
 
 def compose(path: Path, frames: int, *, climax_frame: int | None = None, track: str = VERSION) -> None:
-    theme = None if track == VERSION else THEMES[track]
+    theme = None if track in ARRANGEMENTS or track == VERSION else THEMES[track]
     if type(frames) is not int or not 1 <= frames <= 240 * 60:
         raise ValueError("invalid_score_length")
     length = frames * RATE // 60
@@ -144,6 +149,9 @@ def compose(path: Path, frames: int, *, climax_frame: int | None = None, track: 
 
     for bar in range(math.ceil(length / (4 * BEAT))):
         start = bar * 4
+        if track in ARRANGEMENTS:
+            arrange(track, bar, end, drop, opening, kit, play, voice)
+            continue
         if theme:
             root = theme.roots[bar % 4]
             if bar >= end:

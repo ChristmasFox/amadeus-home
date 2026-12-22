@@ -26,7 +26,7 @@ def rotate_music(state: Path, key: str) -> str:
         if previous:
             return previous[0]
         last = db.execute("SELECT track FROM rotation ORDER BY rowid DESC LIMIT 1").fetchone()
-        index = score.ROTATION.index(last[0]) + 1 if last else 0
+        index = score.ROTATION.index(last[0]) + 1 if last and last[0] in score.ROTATION else 0
         music = score.ROTATION[index % len(score.ROTATION)]
         db.execute("INSERT INTO rotation VALUES (?, ?)", (key, music))
         return music
@@ -59,7 +59,7 @@ def _music(home: Home, key: str) -> str | None:
 def _music_path(home: Home, music: str | None, edit: dict, folder: Path) -> Path | None:
     if music is None:
         return None
-    if music in score.ROTATION:
+    if music in score.BUILTIN:
         track = folder / "rejoin.wav"
         climax = next((shot for shot in reversed(edit["shots"])
                        if shot["role"] in ("climax", "payoff")), None)

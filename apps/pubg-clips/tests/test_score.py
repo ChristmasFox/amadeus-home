@@ -75,3 +75,28 @@ class OriginalMusic(unittest.TestCase):
                 self.assertGreater(np.std(samples), 500)
                 renders.add(samples.tobytes())
             self.assertEqual(len(renders), 4)
+
+    def test_old_reservations_and_new_grooves(self):
+        import sqlite3
+        from clips.editions import rotate_music
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with sqlite3.connect(root / "music.sqlite") as db:
+                db.execute("CREATE TABLE rotation (revision TEXT PRIMARY KEY, track TEXT NOT NULL)")
+                db.execute("INSERT INTO rotation VALUES ('old', 'rejoin-2')")
+            self.assertEqual(rotate_music(root, "old"), "rejoin-2")
+            self.assertEqual(rotate_music(root, "next"), score.ROTATION[0])
+            for track in score.ROTATION:
+                path = root / "preview.wav"
+                score.compose(path, 5400, climax_frame=4000, track=track)
+                first = path.read_bytes()
+                score.compose(path, 5400, climax_frame=4000, track=track)
+                self.assertEqual(first, path.read_bytes())
+                with wave.open(str(path)) as wav:
+                    pcm = np.frombuffer(wav.readframes(wav.getnframes()), "<i2").astype("f4")
+                bars = pcm.reshape(54, -1)
+                self.assertLess(np.std(bars[39]), np.std(bars[40]) * .6)
+                self.assertLess(np.std(bars[8]), np.std(bars[7]))
+                self.assertLess(np.abs(pcm).max(), 24000)
+                self.assertEqual(pcm[-1], 0)

@@ -71,7 +71,7 @@ python -m clips --config "$CFG" latest --day "$DAY"
 
 - `plan` 显示事件依据、被放弃的素材和原因。它不发布成片。核验未完成时返回等待原因。只有 `plan --manual` 输出非空的 `shots` 才能直接作为草稿输入。没有 Telemetry 时可按 `catalog` 和[分镜示例](docs/director.md)手写清单。帧号以 60 fps 表示，从零起算，含入点、不含出点。
 - 手动调整后先用 `draft` 试剪。要应用到日结，在本机状态目录的 `cuts/<日期>.json` 原子放入决定文件。可以保留自动选段并给出校准点、排除项和趣事结尾。使用完整手动镜头清单时不再自动选段，手动镜头无自动解说依据。移出决定文件后重新运行即可恢复自动选段。
-- 设置 `"music": "rotate"` 后，新剪辑依次使用 Redline、Afterglow、Undertow 和《合流》，每分钟 144 拍，每拍 25 帧。日期和剪辑决定相同的重试沿用原曲，解说版沿用原声版配乐。选曲记录保存在私有状态目录的 `music.sqlite`。`"rejoin"` 固定使用《合流》。对使用权明确的本机歌曲，先运行 `python -m clips beats "$SONG"`，人工核实起、中、尾的拍点。在配置中将 `music` 改为该音频绝对路径，并填入 `bpm`、`beat_offset`。自选音乐需覆盖片长，最大 256 MiB。参见[拍点](docs/beats.md)、[混音](docs/sound.md)和[成片质检](docs/render.md)。
+- 设置 `"music": "rotate"` 后，新剪辑依次使用 Overdrive、Eclipse、Relay 和 Tempest，每分钟 144 拍，每拍 25 帧。日期和剪辑决定相同的重试沿用原曲，解说版沿用原声版配乐。选曲记录保存在私有状态目录的 `music.sqlite`。`"rejoin"` 固定使用《合流》。对使用权明确的本机歌曲，先运行 `python -m clips beats "$SONG"`，人工核实起、中、尾的拍点。在配置中将 `music` 改为该音频绝对路径，并填入 `bpm`、`beat_offset`。自选音乐需覆盖片长，最大 256 MiB。参见[拍点](docs/beats.md)、[混音](docs/sound.md)和[成片质检](docs/render.md)。
 - 需要设计新节奏时参考[剪辑技能](../../skills/pubg-highlight-editing/SKILL.md)。默认原声剪辑使用本机规则，可选用[云端视觉审核](docs/director.md#可选的云端视觉审核)筛选观战高光。保留说话留白，避免把遥测的估计时刻当成逐帧画面证据。
 
 ## 选版本、做解说和取片
