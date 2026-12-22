@@ -25,7 +25,9 @@ class Protocol(unittest.TestCase):
     def test_auth_and_bounds(self):
         self.assertEqual(self.post(b"", Authorization="").status, 401)
         self.assertEqual(self.post(b"", **{"Content-Length": str(MAX_SOURCE + 4097)}).status, 413)
-        for header in ({"path": "/tmp"}, {"text": "字" * 33}, {"animated": 1}, {"style": "other"}):
+        for header in ({"path": "/tmp"}, {"text": "字" * 33}, {"animated": 1}, {"style": "other"},
+                       {"font": "../font"}, {"fontSize": 500}, {"tilt": True}, {"shadow": 1},
+                       {"outlineColor": "red"}, {"curve": -100}):
             self.assertEqual(self.post(json.dumps(header).encode() + b"\nx").status, 400)
         self.assertEqual(self.post(b"{}\ninvalid").status, 422)
 

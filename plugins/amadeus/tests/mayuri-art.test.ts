@@ -83,7 +83,7 @@ for (const agent of ['main', 'okabe'])
                       : {
                           action: task === 'duel' ? 'create' : task === 'sticker' ? 'edit' : task,
                           ...(task === 'duel' ? { description: '下雨时用来接招' } : {}),
-                          ...(task === 'caption' ? { text: '下雨啦' } : { prompt: '雨伞上的水珠' }),
+                          ...(task === 'caption' ? { text: '下雨啦', font: 'brush', fontSize: 68, outlineColor: '#663344', outlineWidth: 5, tilt: -8, curve: 12, shadow: true, layout: 'right' } : { prompt: '雨伞上的水珠' }),
                           quality: 'high',
                           ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
                         },
@@ -119,6 +119,8 @@ for (const agent of ['main', 'okabe'])
           if (task === 'caption') {
             assert.deepEqual(source, png);
             assert.equal(options.text, '下雨啦');
+            assert.deepEqual([options.font, options.fontSize, options.outlineColor, options.outlineWidth,
+              options.tilt, options.curve, options.shadow, options.layout], ['brush', 68, '#663344', 5, -8, 12, true, 'right']);
             assert.equal(options.keepBackground, true);
           }
           const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');

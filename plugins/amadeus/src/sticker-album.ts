@@ -1,5 +1,5 @@
 import { validateAnimatedSticker } from './animated-sticker.js';
-import type { StickerOptions } from './sticker-render.js';
+import { lettering, type StickerOptions } from './sticker-design.js';
 import { sanitizeEntry } from './memory-store.js';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
@@ -110,9 +110,8 @@ export class StickerAlbum {
     return this.write((db) => {
       const storeDraft = () => {
         if (!draft || info.source === 'member' || !draft.source.length || draft.source.length > 16 * 1024 * 1024) return;
-        const { text, color, style, layout, keepBackground } = draft.options;
         db.prepare('INSERT OR IGNORE INTO drafts(id,source,options) VALUES(?,?,?)')
-          .run(id, draft.source, JSON.stringify({ text, color, style, layout, keepBackground }));
+          .run(id, draft.source, JSON.stringify({ ...lettering(draft.options), keepBackground: draft.options.keepBackground }));
       };
       const old = db.prepare('SELECT bytes FROM stickers WHERE id=?').get(id);
       if (old) {

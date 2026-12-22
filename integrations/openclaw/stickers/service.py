@@ -1,5 +1,6 @@
 import hmac
 import json
+import re
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -47,12 +48,20 @@ class Workshop(BaseHTTPRequestHandler):
             if len(body) != size or not sep or len(header) >= 4096 or not 0 < len(source) <= MAX_SOURCE:
                 return self.reply(400)
             opts = json.loads(header.decode())
-            flags = {"proofs", "animated", "keepBackground"}
-            if (not isinstance(opts, dict) or opts.keys() - flags - {"text", "color", "style", "layout"}
+            flags = {"proofs", "animated", "keepBackground", "shadow"}
+            colors = {"color", "outlineColor"}
+            ranges = {"fontSize": (24, 100), "outlineWidth": (0, 10), "tilt": (-25, 25), "curve": (-48, 48)}
+            if (not isinstance(opts, dict) or opts.keys() - flags - colors - ranges.keys() - {"text", "font", "style", "layout"}
+                    or any(type(opts[k]) is not int or not lo <= opts[k] <= hi
+                           for k, (lo, hi) in ranges.items() if k in opts)
+                    or any(not isinstance(opts[k], str) or not re.fullmatch("#[0-9a-fA-F]{6}", opts[k])
+                           for k in colors & opts.keys())
+                    or not isinstance(opts.get("font", "auto"), str)
+                    or not re.fullmatch("[a-z]{1,16}", opts.get("font", "auto"))
                     or any(type(opts[k]) is not bool for k in flags & opts.keys())
                     or not isinstance(opts.get("text", ""), str) or len(opts.get("text", "")) > 32
                     or opts.get("style", "auto") not in ("auto", "cute", "bold", "ink")
-                    or opts.get("layout", "auto") not in ("auto", "top", "bottom")):
+                    or opts.get("layout", "auto") not in ("auto", "top", "bottom", "left", "right")):
                 return self.reply(400)
         except (ValueError, RecursionError):
             return self.reply(400)

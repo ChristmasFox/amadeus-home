@@ -19,3 +19,9 @@ python3 manage.py status
 ## 故障处理
 
 用 `python3 manage.py stop` 和 `python3 manage.py start` 停启，`python3 manage.py rollback` 交换 current 与 previous。工坊离线时新渲染会失败，已收藏的贴纸仍可直接使用。首次迁移也可通过 Lab 原有候选版回滚流程恢复内置渲染的旧镜像。
+
+## 字体和选稿
+
+原有三套字体与七套新增字体放在 assets 下。新增资源取自 Google Fonts 的 ofl 目录，按下列规则恢复，最终以 assets.sha256 校验为准。对 DotGothic16、LiuJianMaoCao、MaShanZheng、YuseiMagic、ZCOOLKuaiLe、ZCOOLQingKeHuangYou、ZhiMangXing，将字体名转小写作为目录名，从该目录取原名加 `-Regular.ttf` 和 `OFL.txt`，分别保存为原名加 `.ttf` 与 `.txt`。另五款直接读取 macOS 系统字体，不复制。Lab 构建和工坊启动都不下载字体。
+
+静态和动态使用同一套排版。创作者可以独立指定字体、颜色、描边、阴影、字号、倾角、弧度和位置。左右排版按从上到下、从右到左分列。自动选稿最多六张，先检查字体覆盖，再记录选中稿件的实际字体与位置。只改字时沿用已有设计。字号随版面缩小，动图所有帧共用同一张文字图层。

@@ -43,7 +43,7 @@ function schema(medium: ArtMedium) {
     question: Type.Optional(Type.String({ maxLength: 120, description: '确实缺少信息才提一个具体问题。' })),
   };
   const choices = medium === 'sticker' ? ['create', 'edit', 'convert', 'caption', 'revise', 'animate'] : [medium];
-  const { prompt, description, text, color, keepBackground, style, layout } = stickerParameters.properties;
+  const { prompt, description, text, color, keepBackground, style, layout, font, fontSize, outlineColor, outlineWidth, shadow, tilt, curve } = stickerParameters.properties;
   return Type.Object(
     {
       action: Type.Union([...choices, 'clarify'].map((value) => Type.Literal(value))),
@@ -51,7 +51,7 @@ function schema(medium: ArtMedium) {
       prompt,
       quality: qualityField,
       ...(medium === 'sticker'
-        ? { description, text, color, keepBackground, style, layout }
+        ? { description, text, color, keepBackground, style, layout, font, fontSize, outlineColor, outlineWidth, shadow, tilt, curve }
         : medium === 'animation'
           ? { seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10 })) }
           : {

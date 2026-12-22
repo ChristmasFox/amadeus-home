@@ -8,7 +8,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { StickerAlbum } from '../src/sticker-album.js';
-import { registerSticker, selectSticker } from '../src/sticker.js';
+import { registerSticker, selectSticker, validSticker } from '../src/sticker.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 
 const group = Array.from(TEST_GROUP_IDS)[0]!;
@@ -368,11 +368,12 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   const path = join(state, 'media/inbound/quoted.webp');
   await writeFile(path, webp);
   const create = turn('main', [], state, false, undefined, true);
-  create.submit({ action: 'create', prompt: 'cat', text: '早安' });
+  const design = { font: 'marker', fontSize: 60, outlineColor: '#cc5577', outlineWidth: 6, tilt: 8, curve: 30, shadow: true };
+  create.submit({ action: 'create', prompt: 'cat', text: '早安', ...design });
   create.plan.finalize({});
   await Promise.all(create.jobs);
   const album = new StickerAlbum(join(state, 'life.json'), group);
-  assert.deepEqual(album.draft(webp)?.options, { text: '早安', style: 'ink', layout: 'top' });
+  assert.deepEqual(album.draft(webp)?.options, { text: '早安', style: 'ink', layout: 'top', ...design });
   assert.equal(new StickerAlbum(join(state, 'life.json'), 'other').draft(webp), undefined);
   const order = (actor: string, id: string) => {
     const job = turn(actor, [path], state, false, path, false, undefined, undefined, id);
@@ -445,4 +446,13 @@ test('direct caption has its own source, theater and reaction without a generati
   assert.deepEqual(draft?.source, png);
   assert.equal(draft?.options.text, '快下班啦');
   assert.equal(draft?.options.keepBackground, true);
+});
+
+test('allow independent lettering changes including resets without accepting font paths', () => {
+  for (const fields of [{ font: 'happy' }, { tilt: 0 }, { curve: 0 }, { outlineWidth: 0 }, { shadow: false }, { layout: 'right' }]) {
+    assert.equal(validSticker({ action: 'revise', ...fields }), true);
+  }
+  for (const fields of [{ font: '/tmp/font' }, { fontSize: 0 }, { curve: 49 }, { tilt: 0.5 }, { shadow: 'yes' }, { outlineColor: 'pink' }]) {
+    assert.equal(validSticker({ action: 'animate', prompt: '跳舞', ...fields }), false);
+  }
 });

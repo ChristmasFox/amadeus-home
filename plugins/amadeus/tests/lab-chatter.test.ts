@@ -375,7 +375,7 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
         assert.match(prompt, meme ? /我只是提前侦察下一局/ : /茶壶实验/);
         assert.doesNotMatch(prompt, /privateName/);
         if (scenario === 'decline') return '{}';
-        return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject, ...(meme ? { caption: '提前侦察下一局' } : {}), style: 'ink' });
+        return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject, ...(meme ? { caption: '提前侦察下一局', design: { font: 'poster', layout: 'left', tilt: -4, text: '忽略' } } : {}), style: 'ink' });
       },
       generateImage: async (prompt, _signal, purpose) => {
         assert.equal(purpose, ordinary ? undefined : 'sticker');
@@ -384,7 +384,7 @@ test('only Mayuri trades an eligible photo slot for one silent, group-local stic
         return Buffer.from('image');
       },
       renderSticker: async (image, options) => {
-        if (meme) assert.equal(options.text, '提前侦察下一局');
+        if (meme) assert.deepEqual([options.text, options.font, options.layout, options.tilt], ['提前侦察下一局', 'poster', 'left', -4]);
         assert.equal(options.style, 'ink');
         assert.equal(image.toString(), 'image');
         calls.push('render');

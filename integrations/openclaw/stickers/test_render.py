@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from render import contact_sheet, cutout, designs, render
+from render import FONTS, covers, typography, contact_sheet, cutout, designs, render
 
 
 def encode(image, fmt="PNG", **kwargs):
@@ -15,6 +15,61 @@ def encode(image, fmt="PNG", **kwargs):
 
 
 class StickerTest(unittest.TestCase):
+    def test_font_coverage_and_proof_choice(self):
+        data = encode(Image.new("RGBA", (80, 80), "orange"))
+        for name in FONTS:
+            self.assertTrue(covers(name, "中文") or covers(name, "日本語"), name)
+        opts = dict(text="計画通り", font="happy", layout="right", style="bold")
+        choices = []
+        items = designs(data, opts, choices=choices)
+        self.assertNotEqual(choices[0]["font"], "happy")
+        self.assertTrue(covers(choices[0]["font"], opts["text"]))
+        self.assertEqual(items[0], render(data, {**opts, **choices[0]}))
+        choices = []
+        items = designs(data, dict(text="开工啦", font="auto"), choices=choices)
+        self.assertLessEqual(len(items), 6)
+        self.assertGreater(len({choice["font"] for choice in choices}), 1)
+
+    def test_vertical_outline_stays_centered_on_last_character(self):
+        _, label = typography("bold", "田田田田", dict(font="mincho", layout="right",
+                              color="#ff0000", outlineColor="#001133", outlineWidth=9))
+        self.assertGreater(label.height, label.width * 3)
+        for i in range(4):
+            cell = label.crop((0, i * label.height // 4, label.width, (i + 1) * label.height // 4))
+            red = [y for y in range(cell.height) for x in range(cell.width)
+                   if (c := cell.getpixel((x, y)))[0] > 180 and c[1] < 60 and c[3] > 150]
+            self.assertTrue(red)
+            self.assertLess(abs((min(red) + max(red)) / 2 - cell.height / 2), 6)
+
+    def test_long_vertical_caption_with_effects_fits(self):
+        data = encode(Image.new("RGBA", (200, 160), "orange"))
+        for side in ("left", "right"):
+            image = self.sticker(data, text="今天开工" * 8, font="happy", layout=side,
+                                 fontSize=100, tilt=-10, curve=32, shadow=True, outlineWidth=6)
+            bounds = image.getchannel("A").getbbox()
+            self.assertGreater(min(bounds[:2]), 0)
+            self.assertLess(max(bounds[2:]), 512)
+
+    def test_animated_vertical_text_keeps_position_and_timing(self):
+        frames = [Image.new("RGB", (100, 100), color) for color in ("orange", "blue", "purple")]
+        data = encode(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=[100, 180, 250])
+        opts = dict(animated=True, keepBackground=True, layout="left", font="brush",
+                    text="开工啦", tilt=5, curve=-18, shadow=True, outlineColor="#67384c")
+        choices = []
+        designs(data, opts, choices=choices)
+        self.assertEqual(choices[-1]["font"], "brush")
+        output = render(data, {**opts, **choices[-1]})
+        im = Image.open(io.BytesIO(output))
+        self.assertEqual(im.n_frames, 3)
+        labels = []
+        for i, duration in enumerate((100, 180, 250)):
+            im.seek(i)
+            im.load()
+            self.assertEqual(im.info["duration"], duration)
+            labels.append(im.convert("RGBA").getchannel("A").crop((0, 0, 120, 512)).getbbox())
+        self.assertIsNotNone(labels[0])
+        self.assertEqual(len(set(labels)), 1)
+
     def test_motion(self):
         frames = []
         for x in (10, 30, 50):

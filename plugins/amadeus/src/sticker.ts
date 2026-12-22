@@ -15,6 +15,7 @@ import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist, directArtist, albumScope } from './drawing-theater.js';
 import { imageType, readReference } from './native-gif.js';
 import { renderSticker, renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
+import { lettering, letteringRanges, stickerFonts, validLettering, fontGuide } from './sticker-design.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
 
@@ -28,6 +29,11 @@ export type MakeSticker = TaskIntro & StickerOptions & { quality?: ArtQuality; d
 export type StickerRequest = MakeSticker | { action: 'save'; description: string } | { action: 'send'; id: string };
 type StickerCommand = StickerRequest | { action: 'list' };
 
+function measurement(key: keyof typeof letteringRanges, description: string) {
+  const [minimum, maximum] = letteringRanges[key];
+  return Type.Optional(Type.Integer({ minimum, maximum, description }));
+}
+
 export const stickerParameters = Type.Object({
   ...introFields,
   quality: qualityField,
@@ -36,14 +42,23 @@ export const stickerParameters = Type.Object({
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
   prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1600 })),
   text: Type.Optional(Type.String({ maxLength: 32, description: 'Exact single-line caption, rendered locally.' })),
-  color: Type.Optional(Type.String({ pattern: '^#[0-9a-fA-F]{6}$', description: '仅按明确要求指定配字颜色，如 #ff0000。' })),
+  color: Type.Optional(Type.String({ pattern: '^#[0-9a-fA-F]{6}$', description: '配字颜色 #RRGGBB，按画面自由选色。' })),
+  font: Type.Optional(Type.Union(stickerFonts.map(value => Type.Literal(value)), {
+    description: 'auto 看稿选。' + fontGuide,
+  })),
+  fontSize: measurement('fontSize', '目标字号，长句会自适应缩小。'),
+  outlineColor: Type.Optional(Type.String({ pattern: '^#[0-9a-fA-F]{6}$', description: '文字描边色 #RRGGBB。' })),
+  outlineWidth: measurement('outlineWidth', '描边粗细，0 关闭。'),
+  shadow: Type.Optional(Type.Boolean({ description: '是否加文字投影。' })),
+  tilt: measurement('tilt', '倾斜角度，正值逆时针。'),
+  curve: measurement('curve', '弯曲幅度，正值向上拱，负值下弯。'),
   useReference: Type.Optional(Type.Boolean({ description: 'For animate with an attached or quoted still.' })),
   keepBackground: Type.Optional(Type.Boolean()),
   style: Type.Optional(Type.Union(stickerStyles.map(value => Type.Literal(value)), {
-    description: '仅当群友明确指定风格时填 cute 可爱、bold 漫画或 ink 手写，否则填 auto 让真由理看图选稿。',
+    description: '自由选择配色与轮廓基调，cute、bold、ink 均可搭配任意字体，auto 看稿再选。',
   })),
   layout: Type.Optional(Type.Union(stickerLayouts.map(value => Type.Literal(value)), {
-    description: '仅按群友明确要求固定顶部 top 或底部 bottom，否则填 auto。',
+    description: 'top / bottom 上下横排，left / right 左右竖排，auto 看留白选稿。',
   })),
 }, { additionalProperties: false });
 
@@ -56,9 +71,7 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (p.description !== undefined && (typeof p.description !== 'string' || !p.description.trim()
     || p.description.length > 100 || /\p{C}/u.test(p.description))) return false;
   if (p.text !== undefined && (typeof p.text !== 'string' || [...p.text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(p.text))) return false;
-  if (p.color !== undefined && (typeof p.color !== 'string' || !/^#[0-9a-fA-F]{6}$/u.test(p.color))) return false;
-  if (p.style !== undefined && !stickerStyles.some(value => value === p.style)) return false;
-  if (p.layout !== undefined && !stickerLayouts.some(value => value === p.layout)) return false;
+  if (!validLettering(p)) return false;
   if (p.useReference !== undefined && typeof p.useReference !== 'boolean') return false;
   if (p.keepBackground !== undefined && typeof p.keepBackground !== 'boolean') return false;
   if (p.prompt !== undefined && (typeof p.prompt !== 'string' || (p.action !== 'revise' && p.action !== 'caption' && !p.prompt.trim()) || p.prompt.length > 1600 || /\p{C}/u.test(p.prompt))) return false;
@@ -66,7 +79,7 @@ export function validSticker(input: unknown): input is StickerCommand {
     case 'list':
     case 'convert': return true;
     case 'caption': return typeof p.text === 'string' && !!p.text.trim();
-    case 'revise': return p.text !== undefined || !!p.color || (!!p.style && p.style !== 'auto') || (!!p.layout && p.layout !== 'auto');
+    case 'revise': return Object.keys(lettering(p, true)).length > 0;
     case 'send': return !!p.id;
     case 'save': return !!p.description;
     case 'animate':
@@ -245,13 +258,12 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         reference = draft.source;
         // Some providers populate every optional tool field. Local revisions only
         // apply lettering overrides and never use a generated prompt or album ID.
-        options = input.action === 'revise' || input.action === 'animate' ? {
-          ...draft.options,
-          ...(input.text !== undefined ? { text: input.text } : {}),
-          ...(input.color ? { color: input.color } : {}),
-          ...(input.style && input.style !== 'auto' ? { style: input.style } : {}),
-          ...(input.layout && input.layout !== 'auto' ? { layout: input.layout } : {}),
-        } : { ...draft.options, ...input };
+        // Before font selection was available each style used a single typeface.
+        const previousStyle = draft.options.style;
+        const legacy = !draft.options.font && previousStyle && previousStyle !== 'auto'
+          ? { font: ({ cute: 'micro', bold: 'zen', ink: 'kai' } as const)[previousStyle] } : {};
+        options = { ...legacy, ...draft.options, ...lettering(input, true) };
+        if (input.action === 'edit' && input.keepBackground !== undefined) options.keepBackground = input.keepBackground;
       }
     }
     const animated = input.action === 'animate' ||

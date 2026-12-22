@@ -1,22 +1,13 @@
 import { validateAnimatedSticker } from './animated-sticker.js';
 import { readFile } from 'node:fs/promises';
 import { request } from 'node:http';
-
-export const stickerStyles = ['auto', 'cute', 'bold', 'ink'] as const;
-export const stickerLayouts = ['auto', 'top', 'bottom'] as const;
-export type StickerOptions = {
-  animated?: boolean;
-  keepBackground?: boolean;
-  text?: string;
-  color?: string;
-  style?: typeof stickerStyles[number];
-  layout?: typeof stickerLayouts[number];
-};
+import { lettering, type StickerOptions } from './sticker-design.js';
+export { stickerStyles, stickerLayouts, type StickerOptions } from './sticker-design.js';
 
 async function runRenderer(source: Buffer, options: StickerOptions, proofs: boolean,
   signal: AbortSignal): Promise<Buffer> {
   signal.throwIfAborted();
-  const { text, color, keepBackground, style, layout } = options;
+  const { text, keepBackground } = options;
   if (!source.length || source.length > 16 * 1024 * 1024 ||
       (text !== undefined && (typeof text !== 'string' || [...text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(text))) ||
       (keepBackground !== undefined && typeof keepBackground !== 'boolean')) {
@@ -24,7 +15,9 @@ async function runRenderer(source: Buffer, options: StickerOptions, proofs: bool
   }
   const token = (await readFile('/run/secrets/amadeus_sticker_token', 'utf8')).trim();
   if (!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid_sticker_credential');
-  const header = Buffer.from(JSON.stringify({ text, color, keepBackground, style, layout, proofs, animated: options.animated }) + '\n');
+  const header = Buffer.from(JSON.stringify({
+    ...lettering(options), font: options.font ?? 'auto', keepBackground, proofs, animated: options.animated,
+  }) + '\n');
   const limit = proofs ? 3_000_000 : options.animated ? 500_000 : 100_000;
   return new Promise((resolve, reject) => {
     const req = request({
