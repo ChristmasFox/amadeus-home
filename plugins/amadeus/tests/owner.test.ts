@@ -37,6 +37,22 @@ test('owner delivery standardizes titles and keeps the structured body', () => {
   assert.equal(event.headline, 'Amadeus • D-Mail · ☁️ VPS\n晨间报告');
 });
 
+test('only versioned formal release notices open directly with the changelog', () => {
+  const release = notification({
+    source: 'amadeus-release', eventType: 'amadeus-release', eventKey: 'amadeus-release:2.3.4',
+    headline: 'Lab 2.3.4 正式发布成功', severity: 'success', theme: 'worldline_convergence',
+    summary: '✨ **新功能**\n- 更新贴纸工坊', facts: [{ label: '版本', value: '2.3.4', evidenceRefs: [] }],
+    worldLineClosing: true,
+  });
+  assert.equal(renderOwnerMessage(ownerEvent(release)),
+    'Amadeus ✓ Lab 2.3.4 正式发布成功\n\n✨ **新功能**\n- 更新贴纸工坊\n\n- 版本：2.3.4\n\nEl Psy Kongroo.');
+  const parts = notificationParts(ownerEvent({ ...release, summary: '更新内容\n'.repeat(700) }));
+  assert.ok(parts.length > 1);
+  for (const part of parts) assert.doesNotMatch(renderOwnerMessage(part), /世界线收束/u);
+  const recovery = ownerEvent({ ...release, eventKey: 'lab-guardian:ci-123-1:recovered', headline: '发布恢复' });
+  assert.match(renderOwnerMessage(recovery), /\*「世界线收束」\*/u);
+});
+
 test('D-Mail uses one envelope regardless of status and preserves multiline summaries', () => {
   for (const severity of ['success', 'warning', 'error'] as const) {
     const event = ownerEvent(notification({

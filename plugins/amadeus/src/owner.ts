@@ -171,7 +171,7 @@ async function markSent(event: OwnerEvent, outboxDir: string): Promise<void> {
   }
 }
 
-function ownerHeader(event: OwnerEvent): string {
+function ownerHeader(event: OwnerEvent, formalRelease: boolean): string {
   const title = event.headline.replace(/\s+/gu, ' ').trim();
   const part = event.eventKey.match(/:part:(\d+\/\d+)$/u);
   const suffix = part ? ` (${part[1]})` : '';
@@ -195,12 +195,16 @@ function ownerHeader(event: OwnerEvent): string {
     if (subject.endsWith(end)) subject = subject.slice(0, -end.length);
   }
   subject = subject.replace(/^[🖥☁🔧⚠🔔🟢🟠🔴]\uFE0F? /u, '');
-  return notificationHeader((subject || event.source) + suffix, WORLDLINE_THEME_LABELS[event.theme], event.severity);
+  return notificationHeader((subject || event.source) + suffix, formalRelease ? undefined : WORLDLINE_THEME_LABELS[event.theme], event.severity);
 }
 
 export function renderOwnerMessage(event: OwnerEvent): string {
-  const header = ownerHeader(event);
+  // Recovery alerts share the release source but have separate event keys.
+  const formalRelease = event.source === 'amadeus-release' && event.theme === 'worldline_convergence'
+    && /^amadeus-release:\d+\.\d+\.\d+(?::part:\d+\/\d+)?$/u.test(event.eventKey);
+  const header = ownerHeader(event, formalRelease);
   const rendered = renderOwnerNotification({ ...event, headline: header }, { now: event.occurredAt });
+  if (formalRelease) return rendered;
   const body = rendered.slice(header.length).trimStart();
   return withNotificationBody(header, event.summary ? body : body.replace(/^- /u, ''));
 }

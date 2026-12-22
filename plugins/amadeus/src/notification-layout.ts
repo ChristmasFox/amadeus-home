@@ -5,11 +5,11 @@ const marks: Record<Status, string> = {
   info: '', success: '✓', warning: '△', error: '✕', reminder: '↻', drill: '◇',
 };
 
-export function notificationHeader(subject: string, theme: string, status: Status = 'info'): string {
+export function notificationHeader(subject: string, theme: string | undefined, status: Status = 'info'): string {
   const mark = theme === 'D-Mail' ? '✉' : marks[status];
   const text = subject.trim().replace(/^✉\uFE0F?\s+/u, '').replace(/\s+/gu, ' ');
   const title = ['Amadeus', mark, text].filter(Boolean).join(' ');
-  return `${title}\n\n*「${theme}」*`;
+  return theme === undefined ? title : `${title}\n\n*「${theme}」*`;
 }
 
 export function withNotificationBody(header: string, body: string): string {
