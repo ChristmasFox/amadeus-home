@@ -17,7 +17,7 @@ const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
 
-function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false, generationError?: Error, peer?: string) {
+function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false, generationError?: Error, peer?: string, messageId: string = randomUUID()) {
   const runId = randomUUID();
   const sessionKey = peer ? 'agent:' + actor + ':whatsapp:' + (actor === 'main' ? 'secondary' : actor) + ':direct:' + peer : 'agent:' + actor + ':whatsapp:group:' + group;
   let after!: (event: object, ctx: object) => void;
@@ -57,7 +57,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const unexpected = async () => { messages.push('wrong sender'); throw Error('unexpected'); };
   const sendSticker = async (bytes: Buffer, caption?: string) => { captions.push(caption); messages.push((peer ? actor : 'mayuri') + ':' + bytes.toString()); return {messageId:'sent'}; };
   const plan = boundary.createWhatsAppPlan({
-    sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: peer ?? group, messageId: 'source',
+    sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: peer ?? group, messageId,
     inboundVoice: false, start() {}, stop() {}, sendVoice: unexpected, sendDocument: unexpected, sendImage: unexpected,
     ...(inboundSticker ? {inboundSticker} : {}), async sendSavedSticker(bytes) {
       assert.deepEqual(bytes, webp);
@@ -324,6 +324,26 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   const album = new StickerAlbum(join(state, 'life.json'), group);
   assert.deepEqual(album.draft(webp)?.options, { text: '早安', style: 'ink', layout: 'top' });
   assert.equal(new StickerAlbum(join(state, 'life.json'), 'other').draft(webp), undefined);
+  const order = (actor: string, id: string) => {
+    const job = turn(actor, [path], state, false, path, false, undefined, undefined, id);
+    job.submit({ action: 'revise', text: '计划通' });
+    assert.equal(job.plan.finalize({}), true);
+    return job;
+  };
+  const id = randomUUID();
+  const delegate = order('main', id);
+  const artist = order('mayuri', id);
+  await Promise.all([...delegate.jobs, ...artist.jobs]);
+  assert.deepEqual(artist.messages, ['mayuri:计划通']);
+  for (const duplicate of [delegate, order('okabe', id)]) {
+    await Promise.all(duplicate.jobs);
+    assert.deepEqual(duplicate.messages, []);
+    assert.deepEqual(duplicate.reactions, []);
+    assert.deepEqual(duplicate.designs, []);
+  }
+  const solo = order('main', randomUUID());
+  await Promise.all(solo.jobs);
+  assert.ok(solo.messages.includes('mayuri:计划通'));
   for (const text of ['晚安', '']) {
     const local = turn('mayuri', [path], state, false, path);
     const request = { action: 'revise', text, id: '00000000', prompt: text ? ' ' : '仅替换配字',

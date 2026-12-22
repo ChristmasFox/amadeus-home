@@ -1,5 +1,5 @@
 import { StickerChoice } from './sticker-choice.js';
-import { deliverSticker } from './sticker.js';
+import { deliverSticker, type StickerRequest } from './sticker.js';
 import { readFileSync } from 'node:fs';
 import { photoPrefix, resolvePhoto } from './status-photo.js';
 import { LabLifeStateStore } from './lab-life-state.js';
@@ -148,6 +148,26 @@ type ImageTaskPort = CompletionPort & {
 function imageTaskId(runId: string) {
   return deliveryRuns.mediaCompletionFor(runId)?.taskId ?? /^image_generate:([a-f0-9-]{36}):/iu.exec(runId)?.[1];
 }
+
+// Group accounts have independent runs but share the inbound WhatsApp message.
+const stickerOrders = new Set<string>();
+async function runStickerOrder(port: WhatsAppDeliveryPort, action: StickerRequest['action'], deliver: () => Promise<void>) {
+  if (action !== 'save' && action !== 'send' && port.conversationId.endsWith('@g.us') && port.messageId) {
+    const key = JSON.stringify([port.conversationId, port.messageId]);
+    if (stickerOrders.has(key)) return;
+    // Let Mayuri handle quick lettering changes herself when both accounts respond.
+    if (action === 'revise' && port.accountId !== 'mayuri') {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      if (stickerOrders.has(key)) return;
+    }
+    stickerOrders.add(key);
+    // Keep the claim after completion for late runs, including uncertain sends.
+    setTimeout(() => stickerOrders.delete(key), 30 * 60_000).unref();
+  }
+  await deliver();
+  port.delivered?.();
+}
+
 const IMAGE_STATUS_PORTS_GLOBAL = '__amadeusImageStatusPorts20261120';
 const imageStatusRegistry = globalThis as Record<string, unknown>;
 const imageStatusPorts: Map<string, ImageTaskPort> = imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] instanceof Map
@@ -660,8 +680,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             deferred = true;
             const request = inboundRequest({ channel: 'whatsapp', sessionKey: port.sessionKey,
               accountId: port.accountId, conversationId: port.conversationId }, Date.now());
-            port.deferAnimation(deliverSticker(api, port, runId, sticker, options.stickerRenderer, options.stickerCaption,
-              request?.language === 'japanese' ? 'japanese' : 'chinese').then(() => port.delivered?.())
+            const id = runId;
+            port.deferAnimation(runStickerOrder(port, sticker.action, () =>
+              deliverSticker(api, port, id, sticker, options.stickerRenderer, options.stickerCaption,
+                request?.language === 'japanese' ? 'japanese' : 'chinese'))
               .catch(() => api.logger.warn('amadeus sticker receipt failed')));
             return true;
           }
