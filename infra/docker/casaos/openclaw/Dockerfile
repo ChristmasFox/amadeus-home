@@ -1,6 +1,6 @@
 FROM ghcr.io/openclaw/openclaw:2026.9.4@sha256:cc596b846506a5f4cfcee111394a2725f375f01cca2ebb492a161fd1b747f101 AS openclaw-base
 
-FROM openclaw-base
+FROM openclaw-base AS lab-deps
 
 WORKDIR /app
 
@@ -73,6 +73,7 @@ COPY integrations/openclaw/stickers/requirements.txt /opt/amadeus/stickers/requi
 RUN /usr/bin/python3 -m venv /opt/amadeus/isnet \
     && /opt/amadeus/isnet/bin/pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/amadeus/stickers/requirements.txt
 
+FROM lab-deps AS lab-runtime
 COPY infra/docker/casaos/openclaw/ffmpeg-clean-env.sh /opt/amadeus/ffmpeg-clean-env.sh
 # Bake the canonical product identity into the immutable runtime for direct post-switch verification.
 COPY VERSION /opt/amadeus/VERSION

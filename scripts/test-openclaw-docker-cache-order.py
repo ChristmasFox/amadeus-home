@@ -2,6 +2,7 @@ from pathlib import Path
 
 source = Path('infra/docker/casaos/openclaw/Dockerfile').read_text()
 markers = [
+    'FROM openclaw-base AS lab-deps',
     'RUN apt-get update',
     'ARG TARGETARCH',
     'https://github.com/danielgatis/rembg/releases/download/',
@@ -9,6 +10,7 @@ markers = [
     'python3-pil python3-venv fonts-wqy-zenhei',
     'COPY integrations/openclaw/stickers/requirements.txt',
     '/opt/amadeus/isnet/bin/pip install',
+    'FROM lab-deps AS lab-runtime',
     'COPY infra/docker/casaos/openclaw/ffmpeg-clean-env.sh',
     'COPY VERSION',
     'COPY plugins/amadeus/package.json',

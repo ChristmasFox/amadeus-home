@@ -471,12 +471,18 @@ build_images_and_preflight() {
 if ((BUILD_OPENCLAW)); then
   deploy_stage image-build
   self_manifest="$(python3 "$ROOT_DIR/infra/docker/casaos/openclaw/self_manifest.py" "$SOURCE_REVISION" "$BUILD_TIMESTAMP")"
-  docker buildx build --platform linux/arm64 --load --progress=plain ${DOCKER_BUILD_PROXY_ARGS[@]+"${DOCKER_BUILD_PROXY_ARGS[@]}"} \
+  # Keep one local dependency image. Both targets share the same BuildKit layers.
+  local deps_image=local/openclaw-amadeus-deps:arm64
+  local -a build=(docker buildx build --platform linux/arm64 --load --progress=plain
+    ${DOCKER_BUILD_PROXY_ARGS[@]+"${DOCKER_BUILD_PROXY_ARGS[@]}"}
+    --file "$ROOT_DIR/infra/docker/casaos/openclaw/Dockerfile")
+  "${build[@]}" --target lab-deps --tag "$deps_image" "$ROOT_DIR"
+  "${build[@]}" --target lab-runtime \
     --build-arg "OCI_SOURCE_REVISION=$SOURCE_REVISION" \
     --build-arg "OCI_PRODUCT_VERSION=$AMADEUS_VERSION" \
     --build-arg "OCI_BUILD_TIMESTAMP=$BUILD_TIMESTAMP" \
     --build-arg "AMADEUS_SELF=$self_manifest" \
-    --file "$ROOT_DIR/infra/docker/casaos/openclaw/Dockerfile" --tag "$IMAGE" "$ROOT_DIR"
+    --tag "$IMAGE" "$ROOT_DIR"
   docker image inspect --format '{{json .Config.Labels}}' "$IMAGE" | python3 "$ROOT_DIR/scripts/verify-image-provenance.py" \
     --revision "$SOURCE_REVISION" --version "$AMADEUS_VERSION" --build-time "$BUILD_TIMESTAMP"
   deploy_stage image-transfer
