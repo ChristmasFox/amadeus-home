@@ -58,6 +58,24 @@ const makeCombo = (responseFor, fallbackDecision) => {
   };
 };
 
+const models = Object.freeze(['openai/gpt-image-2.6-sunburst', 'openai/gpt-image-2.6-flare',
+  'cx/gpt-image-2.6-sunburst', 'cx/gpt-image-2.6-flare']);
+for (const [body, order] of [
+  [{ output_format: 'gif' }, [1, 3, 0, 2]],
+  [{ output_format: 'gif', images: ['fixture'] }, [1, 3, 0, 2]],
+  [{ amadeusPurpose: 'sticker' }, [1, 3]],
+  [{ output_format: 'png' }, [0, 1, 2, 3]],
+]) {
+  const attempts = [];
+  const route = makeCombo(model => {
+    attempts.push(model);
+    return new Response('{}', { status: attempts.length === order.length ? 200 : 503 });
+  }, () => ({ shouldFallback: true, cooldownMs: 0 }));
+  await route.combo({ body, models, handleSingleModel: route.handle, log: { info() {}, warn() {} },
+    comboName: 'amadeus-image', autoSwitch: false });
+  assert.deepEqual(attempts, order.map(i => models[i]));
+}
+
 const safety = makeCombo(
   () => new Response(JSON.stringify({ error: { message: 'content policy violation' } }), { status: 400 }),
   () => ({ shouldFallback: true, cooldownMs: 1 }),

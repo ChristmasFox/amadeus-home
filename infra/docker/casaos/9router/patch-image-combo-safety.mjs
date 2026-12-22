@@ -88,6 +88,8 @@ export function patchImageComboSource(source) {
   let output = source;
   output = replaceOne(output, shape.comboStart, shape.comboStart + diagnostics +
     'if(amadeusImageCombo&&a?.amadeusPurpose==="sticker")b=b.filter(model=>model==="openai/gpt-image-2.6-flare"||model==="cx/gpt-image-2.6-flare");' +
+    // Prefer both Flare providers for GIFs without reordering the shared model list.
+    'else if(amadeusImageCombo&&a?.output_format==="gif"){const flare=m=>m==="openai/gpt-image-2.6-flare"||m==="cx/gpt-image-2.6-flare";b=b.slice().sort((x,y)=>Number(flare(y))-Number(flare(x)))}' +
     // Only the packaged CLI has the Images API edit adapter.
     (shape.name === 'app' ?
     'if(amadeusImageCombo&&amadeusImageOperation==="edit")b=b.filter(model=>!model.startsWith("openai/"));' : ''), 'image_combo_diagnostics_start');
