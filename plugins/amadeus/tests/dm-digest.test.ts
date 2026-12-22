@@ -314,13 +314,18 @@ test('digest is injected only into the owner DM, never groups, other DMs or cron
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('reset hook writes per-session isolated digests without cross-session leakage', async () => {
+test('reset hook writes per-session isolated digests without cross-session leakage', async (t) => {
   const dir = await workspace();
   try {
-    const hooks = setup(dir, async (prompt) => (prompt.includes('群聊') ? '- (2026-10-31) 群聊约定今晚四排吃鸡' : good));
+    const logs: string[] = [];
+    const waitForWrites = (count: number) => t.waitFor(
+      () => assert.equal(logs.filter(line => line.endsWith(' updated')).length, count),
+      { timeout: 10_000 },
+    );
+    const hooks = setup(dir, async (prompt) => (prompt.includes('群聊') ? '- (2026-10-31) 群聊约定今晚四排吃鸡' : good), logs);
     hooks.get('before_reset')!({ messages: [{ role: 'user', content: '今晚群聊八点钟一起四排吃鸡吗？记得提前上线准备。' }, { role: 'assistant', content: '没问题，八点准时在语音频道集合发车。' }] }, { sessionKey: GROUP, workspaceDir: dir });
     hooks.get('before_reset')!({ messages }, { sessionKey: OTHER_DM, workspaceDir: dir });
-    await settle();
+    await waitForWrites(2);
     await assert.rejects(readFile(digestPath(dir)));
     const groupDigest = await readFile(sessionDigestFile(dir, GROUP, false), 'utf8');
     assert.match(groupDigest, /四排吃鸡/u);
@@ -328,7 +333,7 @@ test('reset hook writes per-session isolated digests without cross-session leaka
     assert.match(await readFile(sessionDigestFile(dir, OTHER_DM, false), 'utf8'), /NAS 硬盘休眠/u);
 
     hooks.get('before_reset')!({ messages }, { sessionKey: DM, workspaceDir: dir });
-    await settle();
+    await waitForWrites(3);
     assert.equal(await stampedBody(digestPath(dir)), `${good}\n`);
     assert.equal((await stat(digestPath(dir))).mode & 0o777, 0o600);
 
@@ -927,15 +932,18 @@ for (const [name, rotateBack] of [
     }, logs, {}, { ownerDigitsSync: () => owner, ownerDigits: async () => owner });
     const refresh = (sessionKey: string) => hooks.get('before_reset')!({ messages }, { workspaceDir, sessionKey });
     refresh(DM);
-    await t.waitFor(() => assert.ok(release));
-    owner = '15550100999';
-    if (rotateBack) {
-      refresh(OTHER_DM);
-      await t.waitFor(() => assert.ok(logs.some((line) => line.endsWith('updated'))));
-      owner = OWNER;
+    await t.waitFor(() => assert.ok(release), { timeout: 10_000 });
+    try {
+      owner = '15550100999';
+      if (rotateBack) {
+        refresh(OTHER_DM);
+        await t.waitFor(() => assert.ok(logs.some((line) => line.endsWith('updated'))), { timeout: 10_000 });
+        owner = OWNER;
+      }
+    } finally {
+      release('- 旧摘要');
     }
-    release('- 旧摘要');
-    await t.waitFor(() => assert.equal(logs.length, rotateBack ? 2 : 1));
+    await t.waitFor(() => assert.equal(logs.length, rotateBack ? 2 : 1), { timeout: 10_000 });
     if (rotateBack) assert.equal(await stampedBody(digestPath(workspaceDir)), good + '\n');
     else await assert.rejects(readFile(digestPath(workspaceDir)), { code: 'ENOENT' });
   });
