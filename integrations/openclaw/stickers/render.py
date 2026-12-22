@@ -210,14 +210,20 @@ def typography(key, text, options):
 
 def motion_frames(data, options):
     frames, durations = [], []
-    with Image.open(io.BytesIO(data), formats=("GIF",)) as source:
-        if source.width * source.height > 1048576 or not 2 <= source.n_frames <= 40:
+    with Image.open(io.BytesIO(data), formats=("GIF", "WEBP")) as source:
+        webp = source.format == "WEBP"
+        limit = 150 if webp else 40
+        if webp and (source.width > 512 or source.height > 512):
+            raise ValueError("oversized sticker")
+        if source.width * source.height > 1048576 or not 2 <= source.n_frames <= limit:
             raise ValueError("unsupported motion source")
         for i in range(source.n_frames):
             source.seek(i)
             if source.width * source.height > 1048576:
                 raise ValueError("oversized frame")
-            durations.append(max(40, source.info.get("duration", 120)))
+            # Pillow populates WebP duration only after decoding the current frame.
+            source.load()
+            durations.append(max(20 if webp else 40, source.info.get("duration", 120)))
             if sum(durations) > 10000:
                 raise ValueError("motion too long")
             frame = source.convert("RGBA")

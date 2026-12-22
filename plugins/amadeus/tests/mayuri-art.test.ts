@@ -18,8 +18,9 @@ type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 for (const agent of ['main', 'okabe'])
-  for (const task of ['sticker', 'image', 'animation', 'clarify', 'timeout'])
+  for (const task of ['sticker', 'caption', 'image', 'animation', 'clarify', 'timeout'])
     test(agent + ' private delegation ' + task, async (t) => {
+      const medium = task === 'caption' ? 'sticker' : task;
       const state = await realpath(await mkdtemp(join(tmpdir(), 'art-test-')));
       t.after(() => rm(state, { recursive: true, force: true }));
       const dir = join(state, 'media/inbound');
@@ -52,6 +53,7 @@ for (const agent of ['main', 'okabe'])
             async run(job: {
               sessionKey: string;
               message: string;
+              extraSystemPrompt: string;
               deliver: boolean;
               toolsAlsoAllow: string[];
               artworkAttachments: { content: string }[];
@@ -60,6 +62,11 @@ for (const agent of ['main', 'okabe'])
                 assert.match(job.sessionKey, /^agent:mayuri:amadeus-art:/);
                 assert.deepEqual(job.toolsAlsoAllow, ['amadeus_workshop']);
                 assert.equal(job.deliver, false);
+                assert.match(job.extraSystemPrompt, /纯文字可以创作/);
+                if (task === 'caption') {
+                  assert.match(job.extraSystemPrompt, /动态贴纸新增文案用 caption/);
+                  assert.equal(JSON.parse(job.message).hasDraft, false);
+                }
                 assert.equal(JSON.parse(job.message).request, '保留这把伞');
                 assert.equal(job.artworkAttachments[0]?.content, png.toString('base64'));
                 assert.equal(tools.get('amadeus_delegate')!(job), null);
@@ -71,7 +78,7 @@ for (const agent of ['main', 'okabe'])
                       ? { action: task, question: '想保留哪一把呀？' }
                       : {
                           action: task === 'sticker' ? 'edit' : task,
-                          prompt: '雨伞上的水珠',
+                          ...(task === 'caption' ? { text: '下雨啦' } : { prompt: '雨伞上的水珠' }),
                           quality: 'high',
                           ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
                         },
@@ -103,7 +110,14 @@ for (const agent of ['main', 'okabe'])
       const boundary = registerDeliveryBoundary(api, {
         captionEnricher: async () => ({ caption: '小雨伞' }),
         stickerCaption: async () => undefined,
-        stickerRenderer: async () => ({ variants: [png], preview: png }),
+        stickerRenderer: async (source, options) => {
+          if (task === 'caption') {
+            assert.deepEqual(source, png);
+            assert.equal(options.text, '下雨啦');
+            assert.equal(options.keepBackground, true);
+          }
+          return { variants: [png], preview: png };
+        },
         animationRenderer: async () => Buffer.from('video'),
       });
       registerArtDelegate(api, boundary.groupRoundsEnabled);
@@ -162,7 +176,7 @@ for (const agent of ['main', 'okabe'])
       deliveryRuns.start({ runId, sessionKey, channel: 'whatsapp', origin: 'external_user' });
       const params = {
         to: 'mayuri',
-        task: ['timeout', 'clarify'].includes(task) ? 'image' : task,
+        task: ['timeout', 'clarify'].includes(task) ? 'image' : medium,
         receiptText: '真由理来啦',
       };
       const event = { toolName: 'amadeus_delegate', runId, params };
@@ -196,7 +210,7 @@ for (const agent of ['main', 'okabe'])
       assert.deepEqual(states, ['working', task === 'clarify' ? 'clarify' : task === 'timeout' ? 'failed' : 'sent']);
       assert.equal(jobs.length, 1);
       assert.deepEqual(errors, []);
-      const reaction = task === 'sticker' ? '✂️' : '🎨';
+      const reaction = medium === 'sticker' ? '✂️' : '🎨';
       if (task === 'clarify' || task === 'timeout')
         assert.deepEqual(sent, [
           reaction,
@@ -207,8 +221,8 @@ for (const agent of ['main', 'okabe'])
         assert.deepEqual(sent, [
           reaction,
           ...(agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story']),
-          'high',
-          task,
+          ...(task === 'caption' ? [] : ['high']),
+          medium,
           '✅',
         ]);
     });

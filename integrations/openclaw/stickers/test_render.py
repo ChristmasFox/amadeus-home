@@ -40,6 +40,30 @@ class StickerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             render(encode(frames[0], "GIF"), {**options, **choices[0]})
 
+    def test_caption_existing_animated_webp(self):
+        frames = []
+        for x in (10, 35, 60):
+            frame = Image.new("RGBA", (128, 128))
+            ImageDraw.Draw(frame).rectangle((x, 18, x + 30, 85), fill="blue")
+            frames.append(frame)
+        delays = [30, 120, 240]
+        data = encode(frames[0], "WEBP", save_all=True, append_images=frames[1:], duration=delays, loop=0)
+        choices = []
+        opts = dict(animated=True, keepBackground=True, text="开工啦", layout="bottom")
+        designs(data, opts, choices=choices)
+        out = render(data, {**opts, **choices[0]})
+        self.assertLessEqual(len(out), 500000)
+        im = Image.open(io.BytesIO(out))
+        self.assertEqual((im.size, im.n_frames, im.info["loop"]), ((512, 512), 3, 0))
+        positions = []
+        for i, delay in enumerate(delays):
+            im.seek(i)
+            alpha = im.convert("RGBA").getchannel("A")
+            self.assertEqual(im.info["duration"], delay)
+            self.assertTrue(alpha.crop((0, 405, 512, 512)).getbbox())
+            positions.append(alpha.crop((0, 0, 512, 340)).getbbox()[0])
+        self.assertLess(positions[0], positions[-1])
+
     def sticker(self, data, **options):
         blob = render(data, options)
         self.assertLessEqual(len(blob), 100_000)

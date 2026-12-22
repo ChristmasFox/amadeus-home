@@ -422,3 +422,27 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   assert.match(missing.messages[0]!, /无字底稿/);
   assert.equal(missing.requests.length, 0);
 });
+
+test('direct caption has its own source, theater and reaction without a generation call', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'caption-')));
+  t.after(() => rm(state, {recursive: true, force: true}));
+  const path = join(state, 'media/inbound/quoted.png');
+  await mkdir(join(state, 'media/inbound'), {recursive:true});
+  await writeFile(path, png);
+  const job = turn('mayuri', [path], state, false, path, true);
+  const tool = job.factory({sessionKey: job.sessionKey})!;
+  for (const text of ['', '   ']) {
+    assert.equal((await tool.execute('call', {action:'caption', text})).details.status, 'invalid');
+  }
+  job.submit({action: 'caption', text: '快下班啦', receiptText: '剪一剪～'});
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.deepEqual(job.reactions, ['mayuri✂️','mayuri✅']);
+  assert.ok(job.messages.length > 1);
+  assert.deepEqual(job.backgrounds, [true]);
+  assert.equal(job.requests.length, 0);
+  const draft = new StickerAlbum(join(state, 'life.json'), group).draft(webp);
+  assert.deepEqual(draft?.source, png);
+  assert.equal(draft?.options.text, '快下班啦');
+  assert.equal(draft?.options.keepBackground, true);
+});

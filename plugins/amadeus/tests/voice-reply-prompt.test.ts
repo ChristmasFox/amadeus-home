@@ -221,3 +221,14 @@ test('only the associated human run sees recent delegation outcomes across all t
     assert.doesNotMatch(hook({}, { ...ctx, runId: ctx.runId + '-other' }).appendSystemContext, /贴纸·待补充信息/);
   }
 });
+
+test('Lab treats text-only new art separately from editing a specific attachment', () => {
+  const hook = setup().get('before_prompt_build')!;
+  for (const agent of ['main', 'okabe', 'mayuri']) {
+    const sessionKey = 'agent:' + agent + ':whatsapp:group:' + [...TEST_GROUP_IDS][0];
+    const prompt = hook({}, {runId:'new-art-' + agent, sessionKey, channel:'whatsapp'}).appendSystemContext;
+    assert.match(prompt, /纯文字可以创作，不要索要参考图/);
+    assert.match(prompt, /同一角色不代表要改上一张/);
+    assert.match(prompt, agent === 'mayuri' ? /动态贴纸新增文案用 caption/ : /新作直接委托/);
+  }
+});

@@ -163,7 +163,7 @@ async function runStickerOrder(port: WhatsAppDeliveryPort, action: StickerReques
     const key = JSON.stringify([port.conversationId, port.messageId]);
     if (stickerOrders.has(key)) return;
     // Let Mayuri handle quick lettering changes herself when both accounts respond.
-    if (action === 'revise' && port.accountId !== 'mayuri') {
+    if ((action === 'revise' || action === 'caption') && port.accountId !== 'mayuri') {
       await new Promise(resolve => setTimeout(resolve, 2000));
       if (stickerOrders.has(key)) return;
     }

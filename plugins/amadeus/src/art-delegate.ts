@@ -6,6 +6,8 @@ import { askMayuri, registerArtWorker, type ArtReference } from './art-worker.js
 import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
+import { configFor } from './config.js';
+import { StickerAlbum } from './sticker-album.js';
 import { deliverSticker, artworkCaption } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
@@ -76,7 +78,7 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
             parameters,
             catalogMode: 'direct-only',
             description:
-              '群聊内部委托。贴纸含动态贴纸、改字和转换选 sticker，图片选 image，动画选 animation。自动传递本条原话和附件。只调用一次。',
+              '群聊内部委托。新作只需文字描述即可委托，不必索图。贴纸含动态贴图、配文、改字和转换选 sticker，图片选 image，动画选 animation。自动传递本条原话和附件。只调用一次。',
             async execute(_id, raw) {
               if (!order(raw as Record<string, unknown>)) throw Error('invalid_art_order');
               return textResult('已委托，系统负责回执。静默结束本轮。', { status: 'queued' });
@@ -173,7 +175,12 @@ export async function deliverDelegation(
     if (!active()) return;
     failure = '真由理这次没接上，稍后再试吧。';
     const signal = AbortSignal.timeout(360000);
-    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal);
+    let hasDraft: boolean | undefined;
+    if (request.task === 'sticker' && refs.length === 1) {
+      try { hasDraft = !!new StickerAlbum(configFor(api).labLifeStateFile, brief.group).draft(refs[0]!.buffer); }
+      catch { api.logger.warn('amadeus optional sticker draft lookup unavailable'); }
+    }
+    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft);
     if (!active()) return;
     if (work.action === 'clarify') {
       outcome = 'clarify';
