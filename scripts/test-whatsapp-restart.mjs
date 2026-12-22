@@ -111,6 +111,30 @@ try {
     route: {accountId:'secondary',sessionKey:'main'},
     msg: {event:{id}, platform:{chatJid:group,sender:'mayuri'},payload:{media,body}},
   });
+  // The sender and both peers can race delivery or receive a replay after restart.
+  for (const author of ['secondary','okabe','mayuri']) {
+    const intro = first.registerHandoff(group, author);
+    for (const accountId of ['secondary','okabe','mayuri']) {
+      const event = packet(intro);
+      event.msg.platform.sender = author;
+      event.route.accountId = accountId;
+      assert.equal(await receive(event),false);
+      assert.equal(await receive(event),false);
+    }
+    assert.equal(boot().isHandoff(packet(intro).msg),author === 'mayuri');
+    const human = packet(intro);
+    human.msg.platform.sender = 'human';
+    assert.equal(second.isHandoff(human.msg),false);
+    const elsewhere = packet(intro);
+    elsewhere.msg.platform.chatJid = 'other@g.us';
+    assert.equal(second.isHandoff(elsewhere.msg),false);
+    const followup = packet('followup-'+author);
+    followup.msg.platform.sender = 'human';
+    followup.msg.quote = {id:intro};
+    assert.equal(await receive(followup),true);
+  }
+  assert.equal(inputs.length,3);
+  inputs.length = 0;
   const calls = [];
   let stickerPending, stickerId, captionId;
   const sentPair = await sendPair(group, bytes, '抱紧小锅！', async ({messageId}) => {

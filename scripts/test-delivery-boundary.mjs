@@ -810,6 +810,12 @@ vm.runInNewContext(body+'\nglobalThis.createPlan=createWhatsAppReplyPlan;',scope
 const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event:{id:'m'},conversation:{id:'chat'},media:[]},transport:{chatJid:'chat',reply:async text=>{provider.push({text});return{providerAccepted:true,messageId:'t'};},sendMedia:async payload=>{provider.push(payload);return{providerAccepted:true,messageId:'a'};}}};
 {
   const group = '123456@g.us', participant = 'human@lid', calls = [];
+  const handoffs = [];
+  const registerHandoff = (chat, account) => {
+    assert.equal(chat,group);
+    handoffs.push(account);
+    return 'handoff-' + handoffs.length;
+  };
   const introStart = transformed.indexOf('sendArtworkIntro: options.accountId');
   const introEnd = transformed.indexOf('} : undefined', introStart) + '} : undefined'.length;
   const introSender = accountId => vm.runInNewContext('({' + transformed.slice(introStart, introEnd) + '}).sendArtworkIntro', {
@@ -848,6 +854,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   };
   const testScope = {
     ...scope,
+    amadeusTurnJournal: () => ({registerHandoff}),
     resolveComparableIdentity: ({ jid }) => ({ lid: jid }),
     resolveWhatsAppAccount: ({ accountId }) => ({ authDir: accountId }),
     readWebSelfId: id => ({ lid: id + '@lid' }),
@@ -875,9 +882,14 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   const delegate = await port.openMayuri();
   let editIntro;
   await delegate.sendIntro('小伞～',{first:'开场',play:edit=>{editIntro=edit;}});
-  assert.equal(calls.pop()[1].text,'小伞～\n\n开场');
+  const started = calls.pop();
+  assert.equal(started[1].text,'小伞～\n\n开场');
+  assert.equal(started[2].messageId,'handoff-1');
   await editIntro('落幕');
-  const edited = calls.pop()[1];
+  const update = calls.pop();
+  assert.equal(update[2].messageId,'handoff-2');
+  assert.deepEqual(handoffs,['mayuri','mayuri']);
+  const edited = update[1];
   assert.deepEqual({...edited.edit},{fromMe:true,id:'intro',remoteJid:group});
   assert.equal(edited.text,'小伞～\n\n落幕');
   await delegate.react('🎨');
@@ -896,6 +908,24 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   motion[20] = 2;
   const motionPayload = { sticker: motion, mimetype: 'image/webp', isAnimated: true, width: 512, height: 512 };
   for (const accountId of ['secondary', 'okabe']) {
+    const sender = functionNode('amadeusReplyTransport', transformed);
+    const createTransport = vm.runInNewContext(transformed.slice(sender.start,sender.end)+'\namadeusReplyTransport', {
+      addWhatsAppOutboundMentionsToContent: content => content,
+      normalizeWhatsAppSendResult: result => ({providerAccepted:true,keys:[result.key],messageId:result.key.id}),
+    });
+    const intros = [];
+    const {reply} = createTransport(group, {resolveOutboundMentions:async (_,text)=>({text})},async(jid,content,options)=>{
+      assert.equal(handoffs.at(-1),accountId);
+      intros.push([content,options.messageId]);
+      return {key:{id:options.messageId,remoteJid:jid,fromMe:true}};
+    });
+    make({...input,route:{...input.route,accountId},transport:{...input.transport,reply}});
+    let playback;
+    await port.sendText('这张给真由理。',true,undefined,'art_handoff');
+    await port.sendText('请真由理来吧。',true,{first:'开始',play(edit){playback=edit('继续');}},'art_handoff');
+    await playback;
+    assert.equal(new Set(intros.map(row=>row[1])).size,3);
+    assert.equal(intros[2][0].edit.id,intros[1][1]);
     const states = [];
     const amadeusTurn = { active: true, sending: () => states.push('sending'), delivered: () => states.push('sent') };
     make({ ...input, amadeusTurn, route: { ...input.route, accountId }, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });

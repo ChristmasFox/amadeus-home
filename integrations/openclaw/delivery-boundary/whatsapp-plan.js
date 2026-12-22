@@ -124,7 +124,14 @@ function createWhatsAppReplyPlan(params) {
       ? await boundary.groupAis(peers, params.route.accountId, params.transport.chatJid) : peers;
     return resolveCompanionMentions(text, members);
   };
-  const sendText = async (text, progress = false, theater) => {
+  // Reserve before relay. A peer can observe the stanza before the sender gets its receipt.
+  const handoffOptions = account => () => ({
+    ...quote(),
+    messageId: amadeusTurnJournal().registerHandoff(params.transport.chatJid, account),
+  });
+  const sendText = async (text, progress = false, theater, purpose) => {
+    const handoff = progress && purpose === 'art_handoff' && humanGroup;
+    const options = handoff ? handoffOptions(params.route.accountId) : quote();
     const transport = progress ? progressTransport : params.transport;
     if (controlToken.test(text)) throw new Error('whatsapp_protocol_text_rejected');
     text = await prepareMentions(text);
@@ -134,10 +141,10 @@ function createWhatsAppReplyPlan(params) {
       const render = body => theater.ack === '' ? body : chunks[0] + '\n\n' + body;
       const wrapped = transport.conversationKind === 'direct' && params.route.agentId === 'main' &&
         boundary.wrappedReceiptEdit?.(sessionKey, params.route.accountId) === true;
-      sent = receipt(await transport.reply(render(theater.first), quote(), edit => {
+      sent = receipt(await transport.reply(render(theater.first), options, edit => {
         void theater.play(line => edit(render(line), wrapped));
       }));
-    } else for (const chunk of chunks) sent = receipt(await transport.reply(chunk, quote()));
+    } else for (const chunk of chunks) sent = receipt(await transport.reply(chunk, options));
     if (!sent) throw new Error('whatsapp_text_not_sent');
     return sent;
   };
@@ -228,7 +235,7 @@ function createWhatsAppReplyPlan(params) {
           const sender = listener();
           if (!sender) throw Error('artist_offline');
           const render = body => text + '\n\n' + body;
-          return receipt(await sender.sendArtworkIntro(group, render(theater.first), quote(), edit => {
+          return receipt(await sender.sendArtworkIntro(group, render(theater.first), handoffOptions('mayuri'), edit => {
             void theater.play(line => edit(render(line)));
           }));
         } : undefined,
@@ -404,6 +411,9 @@ function amadeusTurnJournal() {
     CREATE TABLE IF NOT EXISTS turns (
       id TEXT PRIMARY KEY, account TEXT NOT NULL, owner TEXT NOT NULL,
       state TEXT NOT NULL, updated INTEGER NOT NULL, payload TEXT, intent TEXT);
+    CREATE TABLE IF NOT EXISTS art_handoffs (
+      id TEXT PRIMARY KEY, chat TEXT NOT NULL, account TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS art_handoff_age ON art_handoffs(created);
     CREATE TABLE IF NOT EXISTS sticker_pairs (
       sticker TEXT PRIMARY KEY, line TEXT UNIQUE, chat TEXT, digest TEXT, created INTEGER);
     CREATE INDEX IF NOT EXISTS turn_age ON turns(updated)`);
@@ -411,6 +421,7 @@ function amadeusTurnJournal() {
   const crypto = process.getBuiltinModule('node:crypto');
   const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
   const prune = () => {
+    db.prepare("DELETE FROM art_handoffs WHERE created < ?").run(Date.now() - 86400000);
     db.prepare("DELETE FROM sticker_pairs WHERE created < ?").run(Date.now() - 86400000);
     for (const [id, item] of captions) if (Date.now() - item.at > horizon) captions.delete(id);
     db.prepare("DELETE FROM turns WHERE updated < ?").run(Date.now() - 86400000);
@@ -448,6 +459,17 @@ function amadeusTurnJournal() {
     };
   }
   return globalThis.__amadeusTurnJournal = {
+    registerHandoff(group, account) {
+      if (!group?.endsWith('@g.us') || !['secondary','okabe','mayuri'].includes(account)) throw Error('invalid_art_handoff');
+      const id = crypto.randomBytes(16).toString('hex').toUpperCase();
+      db.prepare('INSERT INTO art_handoffs VALUES(?,?,?,?)').run(id, group, account, Date.now());
+      return id;
+    },
+    isHandoff(msg, cfg) {
+      const { chatJid, sender } = msg.platform;
+      const row = db.prepare('SELECT account FROM art_handoffs WHERE id=? AND chat=?').get(msg.event.id, chatJid);
+      return Boolean(row && row.account === amadeusGroupBot(cfg, chatJid, sender));
+    },
     registerSticker(group, bytes) {
       const id = () => crypto.randomBytes(16).toString('hex').toUpperCase();
       const sticker = id(), line = id();
@@ -510,6 +532,8 @@ async function processMessage(params) {
   if (!params.msg.event.id || requireWhatsAppInboundAdmission(params.msg).ingress.admission !== 'dispatch') return processNativeWhatsAppMessage(params);
   const journal = amadeusTurnJournal();
   const { platform } = params.msg;
+  // Only the actual handoff stanza is terminal. Never match the quoted target of a new turn.
+  if (platform.chatJid?.endsWith('@g.us') && journal.isHandoff(params.msg, params.cfg)) return false;
   if (params.route.accountId === 'secondary' && platform.chatJid?.endsWith('@g.us')) {
     const msg = await journal.stickerInput(params.msg, params.cfg);
     if (!msg) return false;

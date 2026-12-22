@@ -64,7 +64,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   deferAnimation?(job: Promise<void>): void;
   checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string, delegatedVideo?: boolean): void;
   delivered?(): void;
-  sendText(text: string, progress?: boolean, theater?: DrawingTheater): Promise<DeliveryReceipt>;
+  sendText(text: string, progress?: boolean, theater?: DrawingTheater, purpose?: 'art_handoff'): Promise<DeliveryReceipt>;
   sendVoice(audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;

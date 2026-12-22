@@ -125,7 +125,8 @@ for (const agent of ['main', 'okabe'])
         sendImage: unexpected,
         sendDocument: unexpected,
         deferAnimation: (job) => jobs.push(job),
-        async sendText(line, _progress, theater) {
+        async sendText(line, progress, theater, purpose) {
+          assert.equal(purpose, progress ? 'art_handoff' : undefined);
           sent.push(line + (theater ? '+story' : ''));
           return receipt;
         },

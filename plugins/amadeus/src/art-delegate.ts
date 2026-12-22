@@ -171,7 +171,7 @@ export async function deliverDelegation(
     theater = drawingTheater(intro ? aside : request.receiptText, 'mayuri', request.task, (event) =>
       api.logger.info('amadeus theater ' + event),
     );
-    await port.sendText(request.receiptText, true, intro ? undefined : theater);
+    await port.sendText(request.receiptText, true, intro ? undefined : theater, 'art_handoff');
     if (intro && active()) await intro(aside, theater).catch(() => api.logger.warn('amadeus artist intro unavailable'));
     if (!active()) return;
     failure = '这次没能做完，稍后再试一下吧。';

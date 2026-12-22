@@ -60,14 +60,15 @@ async function amadeusWrappedEdit(sock, jid, content) {
 function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ${sender}
     return { sendMedia, reply: async (text, options, onAccepted) => {
-      const sent = await reply(text, options);
+      const nextOptions = typeof options === 'function' ? options : () => options;
+      const sent = await reply(text, nextOptions());
       const key = sent.keys?.[0];
       if (typeof onAccepted === 'function' && sent.providerAccepted && sent.keys?.length === 1 &&
           key?.fromMe && key.id && key.id === sent.messageId && key.remoteJid === chatJid) {
         onAccepted(async (nextText, wrapped = false) => {
           const result = await sendTrackedMessage(chatJid, {
             text: nextText, edit: { remoteJid: chatJid, fromMe: true, id: key.id }
-          }, options, wrapped);
+          }, nextOptions(), wrapped);
           if (!result?.key?.id) throw Error('drawing_edit_missing_receipt');
         });
       }
@@ -93,13 +94,13 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,
-        sendArtworkIntro: options.accountId === "mayuri" ? async (group, text, quote, accepted) => {
-          const result = await socketSession.sendTrackedMessage(group, { text }, quote);
+        sendArtworkIntro: options.accountId === "mayuri" ? async (group, text, nextOptions, accepted) => {
+          const result = await socketSession.sendTrackedMessage(group, { text }, nextOptions());
           const key = result?.key;
           if (key?.fromMe && key.id && key.remoteJid === group) {
             accepted(async next => {
               const edit = { remoteJid: group, fromMe: true, id: key.id };
-              const sent = await socketSession.sendTrackedMessage(group, { text: next, edit }, quote);
+              const sent = await socketSession.sendTrackedMessage(group, { text: next, edit }, nextOptions());
               if (!sent?.key?.id) throw Error("drawing_edit_missing_receipt");
             });
           }
