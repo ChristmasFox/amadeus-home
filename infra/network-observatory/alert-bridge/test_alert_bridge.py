@@ -586,6 +586,16 @@ class ProvisioningAndComposeContractTests(unittest.TestCase):
         ):
             self.assertIn(expected, text)
 
+    def test_m204_disk_alert(self):
+        labels = dict(alertname="M204CriticalAnomaly", severity="critical", reason="内置 SSD 剩余空间低于 10%", cause="storage_critical:internal", unit="%")
+        alert = dict(labels=labels, values={"B": 0})
+        event = alert_bridge.build_outbox_events(dict(status="firing", alerts=[alert]))[0]
+        self.assertIn(labels["reason"], event["headline"])
+        self.assertIn("当前剩余 0.0%", event["summary"])
+        event = alert_bridge.build_outbox_events(dict(status="resolved", alerts=[alert]))[0]
+        self.assertIn(labels["reason"], event["headline"])
+        self.assertNotIn("当前剩余", event["summary"])
+
     def test_rules_yaml_contract(self):
         path = OBS_DIR / "grafana" / "provisioning" / "alerting" / "rules.yaml"
         text = path.read_text(encoding="utf-8")
@@ -596,7 +606,7 @@ class ProvisioningAndComposeContractTests(unittest.TestCase):
                 "M204AvalonDiskLow",
                 'm204_disk_bytes{mount="avalon",type="free"} / ignoring(type) m204_disk_bytes{mount="avalon",type="total"} < 0.10',
             ),
-            ("M204CriticalAnomaly", 'm204_active_anomalies{severity="critical"} > 0'),
+            ("M204CriticalAnomaly", 'm204_anomaly_value{severity="critical"}'),
             (
                 "TtsBusyOrErrorBurst",
                 'sum(rate(tts_requests_total{status=~"tts_busy|synthesis_failed"}[5m])) > 0.05',

@@ -62,7 +62,9 @@ groups:
           severity: critical
           service: m204
         annotations:
-          summary: M204 reported one or more critical active anomalies
+          __dashboardUid__: m204-host-status
+          __panelId__: "7"
+          summary: 'M204 · {{ $labels.reason }}{{ if $labels.unit }}，当前 {{ printf "%.1f" $values.B.Value }}{{ $labels.unit }}{{ end }}'
         data:
           - refId: A
             relativeTimeRange:
@@ -70,7 +72,7 @@ groups:
               to: 0
             datasourceUid: ano-vm
             model:
-              expr: m204_active_anomalies{severity="critical"} > 0
+              expr: m204_anomaly_value{severity="critical"}
               instant: true
               range: false
               refId: A

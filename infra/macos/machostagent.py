@@ -526,9 +526,42 @@ def _prom_labels(labels: dict[str, str]) -> str:
     return "{" + pairs + "}"
 
 
+def anomaly_samples_for_metrics(connection: sqlite3.Connection) -> list[tuple[dict[str, str], float]]:
+    # Keep changing readings out of labels so alerts retain their identity.
+    samples = []
+    for row in connection.execute(
+        "SELECT kind, severity, metric, threshold FROM anomaly_events WHERE status = 'active'"
+    ):
+        kind, _, target = row["kind"].partition(":")
+        severity = row["severity"]
+        value, threshold = row["metric"], row["threshold"]
+        unit = ""
+        if kind in ("storage_critical", "storage_warning"):
+            disk = {"internal": "内置 SSD", "avalon": "Avalon"}.get(target, target)
+            reason = f"{disk} 剩余空间低于 {threshold:g}%"
+            unit = "%"
+        elif kind == "cpu_high":
+            reason, unit = f"CPU 使用率达到 {threshold:g}% 或以上", "%"
+        elif kind == "swap_growth":
+            reason, unit = f"5 分钟 Swap 增长达到 {threshold / 2**20:g} MiB 或以上", " MiB"
+            value /= 2**20
+        elif kind == "service_unhealthy":
+            reason = f"{target} 连续 3 次健康检查失败"
+        elif kind == "memory_pressure":
+            reason = "内存压力严重" if severity == "critical" else "内存压力偏高"
+        elif kind == "avalon_unmounted":
+            reason = "Avalon 未挂载"
+        else:
+            reason = "未分类主机异常"
+        labels = {"severity": severity, "cause": row["kind"], "reason": reason, "unit": unit}
+        samples.append((labels, float(value) if unit else 1.0))
+    return samples
+
+
 def format_prometheus_metrics(
     snapshot: dict[str, Any],
     active_anomalies: dict[str, int] | None = None,
+    details: list[tuple[dict[str, str], float]] | None = None,
 ) -> str:
     lines: list[str] = []
 
@@ -643,6 +676,7 @@ def format_prometheus_metrics(
         sev for sev in anomaly_counts if sev not in ("warning", "critical")
     )
     anomaly_samples = [({"severity": sev}, float(anomaly_counts[sev])) for sev in ordered_severities]
+    emit_family("m204_anomaly_value", "Active anomaly reading in indicated unit, or 1 for state.", details or [])
     emit_family("m204_active_anomalies", "Count of active host anomalies by severity.", anomaly_samples)
 
     return "\n".join(lines) + ("\n" if lines else "")
@@ -776,7 +810,7 @@ def evaluate_anomalies(connection: sqlite3.Connection, snapshot: dict[str, Any],
     for kind, severity, text, value, threshold, required_seconds in checks:
         active = connection.execute("SELECT * FROM anomaly_events WHERE event_key = ? AND status = 'active' ORDER BY id DESC LIMIT 1", (kind,)).fetchone()
         if active:
-            connection.execute("UPDATE anomaly_events SET last_seen_at = ?, metric = ?, duration_seconds = ? WHERE id = ?", (observed_at, value, max(float(active["duration_seconds"] or 0), required_seconds), active["id"]))
+            connection.execute("UPDATE anomaly_events SET last_seen_at = ?, metric = ?, severity = ?, summary = ?, duration_seconds = ? WHERE id = ?", (observed_at, value, severity, text, max(float(active["duration_seconds"] or 0), required_seconds), active["id"]))
             continue
         if required_seconds > 0 and kind == "cpu_high":
             recent = connection.execute("SELECT MIN(observed_epoch) AS first_epoch FROM host_samples WHERE observed_epoch >= ? AND cpu_utilization >= ?", (epoch - required_seconds, CPU_HIGH_PERCENT)).fetchone()
@@ -965,7 +999,9 @@ class Handler(BaseHTTPRequestHandler):
                     snapshot = self.sampler.cached
                 else:
                     snapshot = current_status()
-                self.send_prometheus(format_prometheus_metrics(snapshot, active_anomaly_counts(connection)))
+                self.send_prometheus(format_prometheus_metrics(
+                    snapshot, active_anomaly_counts(connection), anomaly_samples_for_metrics(connection)
+                ))
             elif parsed.path == "/v1/status":
                 start, end = day_window()
                 if query.get("from") and query.get("to"):

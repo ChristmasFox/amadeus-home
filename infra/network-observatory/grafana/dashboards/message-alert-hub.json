@@ -306,6 +306,160 @@
       }
     },
     {
+      "id": 12,
+      "title": "M204 · 当前异常",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "description": "主机采样器当前检测到的异常。状态类异常以 1 表示发生。严重异常持续 1 分钟后通知。采集状态见下方。",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "expr": "m204_anomaly_value",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "instance": true,
+              "job": true,
+              "__name__": true,
+              "cause": true
+            },
+            "indexByName": {
+              "severity": 0,
+              "reason": 1,
+              "Value": 2,
+              "unit": 3
+            },
+            "renameByName": {
+              "severity": "级别",
+              "reason": "异常原因与触发条件",
+              "Value": "当前值",
+              "unit": "单位"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "级别"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "critical": {
+                        "text": "严重",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "warning": {
+                        "text": "预警",
+                        "color": "orange",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "当前值"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "单位"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "异常原因与触发条件"
+            },
+            "properties": [
+              {
+                "id": "custom.wrapText",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "级别",
+            "desc": false
+          }
+        ]
+      },
+      "links": [
+        {
+          "title": "查看 M204 主机状态",
+          "url": "/d/m204-host-status"
+        }
+      ]
+    },
+    {
       "id": 3,
       "title": "告警状态趋势",
       "description": "显示触发、等待、查询错误和缺数据的实例数量。",
@@ -316,7 +470,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -458,7 +612,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 4,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -547,7 +701,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 18,
         "w": 8,
         "h": 5
       },
@@ -628,7 +782,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 12,
+        "y": 18,
         "w": 8,
         "h": 5
       },
@@ -717,7 +871,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 12,
+        "y": 18,
         "w": 8,
         "h": 5
       },
@@ -806,7 +960,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 23,
         "w": 12,
         "h": 10
       },
@@ -942,7 +1096,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 17,
+        "y": 23,
         "w": 12,
         "h": 10
       },

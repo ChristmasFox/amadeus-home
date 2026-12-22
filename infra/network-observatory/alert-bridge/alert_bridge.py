@@ -303,6 +303,17 @@ def notification_copy(alertname: str, labels: dict, alert: dict, status: str, se
         target += " " + display_target(labels["service"], "服务")
     signal = SIGNAL_DISPLAY_NAMES.get(str(labels.get("signal")), "数据")
 
+    if alertname == "M204CriticalAnomaly" and labels.get("reason"):
+        reason = _clean(redact_secrets(str(labels["reason"])), 96)
+        if resolved:
+            return f"{NOTIFICATION_BRAND}世界线收束 · 🟢 M204 告警解除 · {reason}", ""
+        values = alert.get("values")
+        reading = values.get("B") if isinstance(values, dict) else None
+        detail = ""
+        if labels.get("unit") == "%" and type(reading) in (float, int) and 0 <= reading <= 100:
+            detail = f"当前剩余 {reading:.1f}%。" if str(labels.get("cause")).startswith("storage_") else f"当前 {reading:.1f}%。"
+        return f"{NOTIFICATION_BRAND}世界线偏移 · 🔴 M204 · {reason}", detail
+
     if resolved:
         subject = copy.resolved.format(target=target, signal=signal)
         return f"{NOTIFICATION_BRAND}世界线收束 · 🟢 {subject}", ""

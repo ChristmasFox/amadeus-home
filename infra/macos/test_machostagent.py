@@ -335,6 +335,8 @@ class MacHostAgentContractTest(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
                     self.assertIn("text/plain; version=0.0.4", resp.headers.get("Content-Type", ""))
                     body = resp.read().decode("utf-8")
+                self.assertIn('reason="Avalon 未挂载"', body)
+                self.assertNotIn("cpu_high", body)
                 self.assertIn("m204_cpu_utilization_ratio 0.25\n", body)
                 self.assertIn("m204_soc_power_watts 3.5\n", body)
                 self.assertIn('m204_active_anomalies{severity="critical"} 1\n', body)
@@ -346,6 +348,29 @@ class MacHostAgentContractTest(unittest.TestCase):
                 connection.close()
                 machostagent.TOKEN_FILE = old_token_file
 
+    def test_anomaly_readings_keep_identity_and_follow_severity(self):
+        db = machostagent.db_connect(":memory:")
+        self.addCleanup(db.close)
+        machostagent.init_db(db)
+        now = time.time()
+        for index, (free, pressure) in enumerate([(9.5, "warning"), (0.0, "critical")]):
+            snapshot = {
+                "disks": {"internal": {"freePercent": free, "mounted": True}},
+                "memory": {"pressure": pressure},
+            }
+            machostagent.evaluate_anomalies(db, snapshot, now + index * 40)
+            samples = machostagent.anomaly_samples_for_metrics(db)
+            disk, reading = next(item for item in samples if item[0]["cause"] == "storage_critical:internal")
+            self.assertEqual(reading, free)
+            self.assertEqual(disk["reason"], "内置 SSD 剩余空间低于 10%")
+            if index == 0:
+                initial = disk
+            else:
+                self.assertEqual(disk, initial)
+            self.assertEqual(next(labels["severity"] for labels, _ in samples if labels["cause"] == "memory_pressure"), pressure)
+        machostagent.evaluate_anomalies(db, {"memory": {"pressure": "normal"}, "disks": {"internal": {"freePercent": 25}}}, now + 90)
+        self.assertEqual(machostagent.anomaly_samples_for_metrics(db), [])
+
     def test_m204_host_status_dashboard_contract(self):
         dashboard_path = SOURCE.resolve().parents[1] / "network-observatory" / "grafana" / "dashboards" / "m204-host-status.json"
         dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
@@ -355,7 +380,8 @@ class MacHostAgentContractTest(unittest.TestCase):
         self.assertFalse(dashboard["editable"])
         self.assertEqual(dashboard["tags"], ["ANO", "m204", "host"])
         panels = dashboard["panels"]
-        self.assertEqual(len(panels), 6)
+        self.assertEqual(len(panels), 8)
+        self.assertEqual(panels[0]["targets"][0]["expr"], "m204_anomaly_value")
         exprs = []
         for panel in panels:
             self.assertEqual(panel["datasource"]["uid"], "ano-vm")
