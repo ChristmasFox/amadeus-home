@@ -249,6 +249,7 @@ export class DeliveryRuns {
     run.animation = 'queued';
     return context.sessionKey;
   }
+  animationFailed(runId: string): boolean { return this.runs.get(runId)?.animation === 'failed'; }
   failAnimation(runId: string, message?: string, reason?: AnimationFailure): void {
     const run = this.runs.get(runId);
     if (run?.animation === 'queued') {

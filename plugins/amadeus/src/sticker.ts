@@ -288,7 +288,9 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const receipt = await sender.sendSticker(bytes, caption);
     if (!receipt?.messageId) throw Error('missing_sticker_receipt');
     success = true;
-    if (input.action === 'create' || (input.action === 'animate' && !reference) || draft) {
+    // Archive the generated clean source only after confirmed delivery. A local
+    // conversion still belongs to the user and requires an explicit save.
+    if (input.action !== 'convert') {
       try {
         const info = { source: direct ?? 'mayuri', description: input.description || options.text || draft?.description || '原创贴纸' } as const;
         const original = { source, options: finalOptions };
@@ -300,7 +302,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   } catch {
     api.logger.warn('amadeus sticker job failed');
     if (assignment) throw Error(failure);
-    if (active()) await port.sendText(failure);
+    if (active()) await port.sendText(failure, false, undefined, 'art_handoff');
   } finally {
     if (!assignment && active()) {
       await theater?.finish(success);

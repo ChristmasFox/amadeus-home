@@ -163,7 +163,7 @@ export async function deliverDelegation(
     if (!active()) return;
     if (work.action === 'clarify') {
       failure = '';
-      await port.sendText(work.question);
+      await port.sendText(work.question, false, undefined, 'art_handoff');
       port.delivered?.();
       return;
     }
@@ -240,7 +240,7 @@ export async function deliverDelegation(
     port.delivered?.();
   } catch {
     if (active() && !success && failure) {
-      await port.sendText(failure);
+      await port.sendText(failure, false, undefined, 'art_handoff');
       port.delivered?.();
     }
   } finally {

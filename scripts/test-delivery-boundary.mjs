@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import vm from 'node:vm';
 import { mock } from 'node:test';
+import { patch as installCompanionMentions } from './patch-openclaw-okabe-mention.mjs';
 import { patchCompactionStatus, pins as compactionPins } from '../integrations/openclaw/delivery-boundary/compaction-status.mjs';
 import { patchCoreSource, patchWhatsAppSource, patchWhatsAppIngressQueueSource, patchWhatsAppConversationBatchingSource, patchWhatsAppNativeBatchingSource } from './patch-openclaw-whatsapp-voice-lifecycle.mjs';
 import { patchWhatsAppMonitorSource } from './patch-openclaw-whatsapp-image-burst.mjs';
@@ -44,6 +45,48 @@ assert.throws(()=>installCoreCompletionSource(coreOriginal+'\n',host),/digest_mi
 assert.throws(()=>installCoreCompletionSource(coreOriginal.replace('async function wakeMediaGenerationTaskCompletion(params)','async function wakeMediaGenerationTaskCompletionChanged(params)'),host),/anchor_mismatch/u);
 const coreAst=acornParse(corePatched);
 const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=>node.type==='FunctionDeclaration'&&node.id?.name===name);
+{
+  // Execute the deployed group admission function, before model or tool selection.
+  const source = installCompanionMentions(transformed);
+  const parts = ['applyGroupGating','amadeusArtworkRecipient','amadeusOkabeNativeMentionAllowed','amadeusGroupBot']
+    .map(name => { const node = functionNode(name,source); return source.slice(node.start,node.end); });
+  const accounts = ['secondary','okabe','mayuri'];
+  const cfg = {channels:{whatsapp:{accounts:Object.fromEntries(accounts.map(a=>[a,{enabled:true}]))}}};
+  const gate = vm.runInNewContext(parts.join('\n')+'\napplyGroupGating',{
+    __amadeusDeliveryBoundaryV2_20260930:{ groupRoundsEnabled: group => group==='lab' },
+    getSenderIdentity: msg=>msg.sender, getSelfIdentity: msg=>msg.self,
+    requireWhatsAppInboundAdmission: msg=>msg.admission,
+    resolveWhatsAppInboundPolicy: ({accountId})=>({account:{accountId},resolveConversationGroupPolicy:()=>({})}),
+    resolveWhatsAppAccount: ({accountId})=>({authDir:accountId}),readWebSelfId:id=>({jid:id}),
+    identitiesOverlap:(a,b)=>Boolean(a?.jid && a.jid===b?.jid),
+    getMentionIdentities:msg=>msg.mentions, getReplyContext:msg=>msg.quote,
+    amadeusGroupVoicePaired:()=>false, noteGroupMember(){}, buildMentionConfig:()=>({}),
+    stripMentionsForCommand:s=>s, parseActivationCommand:()=>({}),isOwnerSender:()=>false,
+    debugMention:msg=>({wasMentioned:msg.mentions.some(m=>m.jid===msg.self.jid)}),
+    resolveGroupActivationFor:({accountId})=>accountId==='secondary'?'always':'mention',
+    implicitMentionKindWhen:(_,yes)=>yes?['quoted_bot']:[],
+    resolveInboundMentionDecision:({facts,policy})=>({shouldSkip:policy.requireMention&&!facts.wasMentioned&&!facts.implicitMentionKinds.length}),
+    shouldWarnForGroupDrop:()=>false,skipGroupMessageAndStoreHistory:()=>({shouldProcess:false}),
+  });
+  async function recipients(kind, mentions=[], author='mayuri', sender='human',group='lab') {
+    const enabled=[];
+    for(const accountId of accounts) {
+      const msg={admission:{accountId,conversation:{id:group}},platform:{senderJid:sender},sender:{jid:sender},
+        self:{jid:accountId},event:{id:'new'},mentions:mentions.map(jid=>({jid})),payload:{body:'继续'},
+        quote:{id:'original',sender:{jid:author,label:'Mayuri'},media:{kind}}};
+      if((await gate({cfg,msg,replyLogger:{debug(){}}})).shouldProcess) enabled.push(accountId);
+    }
+    return enabled;
+  }
+  for(const kind of ['sticker','image','video']){
+    assert.deepEqual(await recipients(kind),['mayuri']);
+    for(const target of accounts) assert.deepEqual(await recipients(kind,[target]),[target]);
+    assert.deepEqual(await recipients(kind,[],'someone'),['secondary']);
+  }
+  assert.deepEqual(await recipients(undefined),['secondary','mayuri']);
+  assert.deepEqual(await recipients('image',[],'mayuri','human','elsewhere'),['secondary','mayuri']);
+  console.log('WHATSAPP_QUOTED_ARTWORK_SINGLE_RECIPIENT=passed');
+}
 const completionNode=functionNode('wakeMediaGenerationTaskCompletion');
 const acceptedNode=functionNode('notifyMediaGenerationAsyncTaskStarted');
 assert.ok(completionNode&&acceptedNode,'pinned lifecycle functions must remain uniquely anchored');
@@ -926,6 +969,9 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     await playback;
     assert.equal(new Set(intros.map(row=>row[1])).size,3);
     assert.equal(intros[2][0].edit.id,intros[1][1]);
+    const failure = await port.sendText('能再发一次原图吗？',false,undefined,'art_handoff');
+    assert.equal(failure.messageId,'handoff-'+handoffs.length);
+    assert.equal(intros.length,4);
     const states = [];
     const amadeusTurn = { active: true, sending: () => states.push('sending'), delivered: () => states.push('sent') };
     make({ ...input, amadeusTurn, route: { ...input.route, accountId }, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });

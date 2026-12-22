@@ -603,7 +603,13 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           return photo.read();
         }, provider, envelope.runId);
         const result = await settleDelivery(envelope, {
-          sendText: async (part) => { const receipt = await port.sendText(part.text, envelope.source === 'image_generation_lifecycle', theater); visible = true; return receipt; },
+          sendText: async (part) => {
+            const lifecycle = envelope.source === 'image_generation_lifecycle';
+            const internal = lifecycle || deliveryRuns.animationFailed(envelope.runId);
+            const receipt = await port.sendText(part.text, lifecycle, theater, internal ? 'art_handoff' : undefined);
+            visible = true;
+            return receipt;
+          },
           synthesize: (input) => speech({ ...input, speakerVoice: speakerVoiceForSessionKey(envelope.sessionKey) }),
           sendVoice: async (_part, audio) => { const receipt = await port.sendVoice(audio); visible = true; return receipt; },
           sendAttachment: async (part: AttachmentPart) => {

@@ -76,6 +76,10 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     } };
   }\n`;
   for (const [anchor, replacement] of [
+    ['const replyContext = getReplyContext(params.msg, params.authDir);',
+      `const replyContext = getReplyContext(params.msg, params.authDir);
+      const artRecipient = !shouldBypassMention && amadeusArtworkRecipient(params, conversationId, replyContext, sender);
+      if (artRecipient && artRecipient !== admission.accountId) return { shouldProcess: false };`],
     ['const sendTrackedMessage = async (jid, content, sendOptions) => {',
       'const sendTrackedMessage = async (jid, content, sendOptions, wrappedEdit = false) => {'],
     ['const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:',

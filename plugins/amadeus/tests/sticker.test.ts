@@ -23,6 +23,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   let after!: (event: object, ctx: object) => void;
   let factory!: Factory;
   const messages: string[] = [];
+  const purposes: (string | undefined)[] = [];
   const designs: unknown[] = [];
   const backgrounds: unknown[] = [];
   const captions: (string | undefined)[] = [];
@@ -79,7 +80,8 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     openMayuri: async purpose => purpose !== 'sticker' || offline ? undefined : {
       online: () => true, sendImage: unexpected, async react(emoji) { reactions.push('mayuri' + emoji); }, sendSticker,
     },
-    async sendText(text, _progress, theater) {
+    async sendText(text, _progress, theater, purpose) {
+      purposes.push(purpose);
       messages.push(text);
       theater?.play(async s => {messages.push(s);});
       return { messageId:'ack' };
@@ -88,7 +90,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {designsBy,plan,jobs,submit,messages,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
+  return {designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
 }
 
 test('Legacy queued stickers finish without requesting a second design', async () => {
@@ -198,6 +200,34 @@ test('local conversion is silent and AI edits only use the current trusted image
   assert.equal(edit.requests[0]?.imageRouteContext.sticker, true);
   assert.deepEqual(edit.requests[0]?.inputImages?.[0]?.buffer,png);
   assert.equal(edit.messages[1],'mayuri:sticker');
+});
+
+test('a delivered redraw from a new reference keeps its clean source for local lettering', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(),'redraw-')));
+  t.after(() => rm(state,{recursive:true,force:true}));
+  await mkdir(join(state,'media/inbound'),{recursive:true});
+  const input = join(state,'media/inbound/reference.png');
+  const quoted = join(state,'media/inbound/quoted.webp');
+  await writeFile(input,png);
+  const album = new StickerAlbum(join(state,'life.json'),group);
+  const redraw = turn('main',[input],state,false,undefined,true);
+  redraw.submit({action:'edit',prompt:'cat under a hat',description:'戴帽子的小猫'});
+  redraw.plan.finalize({});
+  await Promise.all(redraw.jobs);
+  assert.deepEqual(album.draft(webp)?.source,png);
+  assert.equal(album.draft(webp)?.options.layout,'top');
+  await writeFile(quoted,webp);
+  const revise = turn('mayuri',[quoted],state,false,quoted);
+  revise.submit({action:'revise',text:'接着画'});
+  revise.plan.finalize({});
+  await Promise.all(revise.jobs);
+  assert.deepEqual(revise.messages,['mayuri:接着画']);
+  assert.equal(revise.requests.length,0);
+  const missing = turn('mayuri',[input],state);
+  missing.submit({action:'revise',text:'无底稿'});
+  missing.plan.finalize({});
+  await Promise.all(missing.jobs);
+  assert.deepEqual(missing.purposes,['art_handoff']);
 });
 
 test('offline delegate, missing reference and reset never fall back to another sender', async () => {

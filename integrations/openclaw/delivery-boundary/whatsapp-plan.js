@@ -1,5 +1,18 @@
 // Canonical typed integration boundary, OpenClaw/@openclaw/whatsapp 2026.9.4.
 // This replaces the entire native reply-plan function, not media/TTS bundles.
+// Route replies to Mayuri's work before a second agent can react or start a run.
+// Use the provider's quote and native mentions, never text or display names.
+function amadeusArtworkRecipient(params, group, reply, sender) {
+  const kind = reply?.media?.kind;
+  if (!reply?.id || !['image', 'sticker', 'video'].includes(kind) ||
+      !globalThis.__amadeusDeliveryBoundaryV2_20260930?.groupRoundsEnabled?.(group) ||
+      !params.msg.platform.senderJid || params.msg.platform.fromMe) return;
+  const bot = identity => amadeusGroupBot(params.cfg, group, identity);
+  if (bot(reply.sender) !== 'mayuri' || bot(sender)) return;
+  const mentioned = getMentionIdentities(params.msg, params.authDir).map(bot);
+  return mentioned.find(account => ['secondary', 'mayuri', 'okabe'].includes(account)) ?? 'mayuri';
+}
+
 function createWhatsAppReplyPlan(params) {
   const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
   if (!boundary || boundary.version !== 2) throw new Error('amadeus_delivery_boundary_unavailable');
@@ -130,7 +143,7 @@ function createWhatsAppReplyPlan(params) {
     messageId: amadeusTurnJournal().registerHandoff(params.transport.chatJid, account),
   });
   const sendText = async (text, progress = false, theater, purpose) => {
-    const handoff = progress && purpose === 'art_handoff' && humanGroup;
+    const handoff = purpose === 'art_handoff' && humanGroup;
     const options = handoff ? handoffOptions(params.route.accountId) : quote();
     const transport = progress ? progressTransport : params.transport;
     if (controlToken.test(text)) throw new Error('whatsapp_protocol_text_rejected');
