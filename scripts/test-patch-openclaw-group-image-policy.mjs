@@ -74,6 +74,25 @@ try {
     assert.equal(check.status, 0, check.stderr);
   }
 const runtime = await import(pathToFileURL(temporaryEsm).href);
+  const { t: resolveProfile } = await import(pathToFileURL(path.join(runtimeRoot,'conversation-capability-profile-DG5QcKjD.mjs')).href);
+  const workshop = 'amadeus_workshop';
+  const key = 'agent:mayuri:amadeus-art:' + crypto.randomUUID();
+  const createProfile = (overrides = {}, sender = { allow: ['web_search'] }) => resolveProfile({
+    config: { tools: { toolsBySender: { '*': sender } } },
+    agentId: 'mayuri', sessionKey: key, runSessionKey: key, runId: key, promptMode: 'minimal',
+    inheritRuntimeToolAllowlist: true, runtimeToolAllowlist: [workshop],
+    runtimePluginToolGrant: { pluginId: 'amadeus', toolNames: [workshop] }, ...overrides,
+  });
+  const visible = capabilityProfile => runtime.n({ capabilityProfile, toolNames: [workshop,'web_search','message'], warn() {} });
+  assert.deepEqual(createProfile().policy.senderPolicy.allow, ['web_search']);
+  assert.deepEqual(visible(createProfile()), [workshop]);
+  for (const override of [
+    { agentId: 'main', sessionKey:'agent:main:main' }, { runSessionKey: 'agent:mayuri:whatsapp:group:lab@g.us' },
+    { runtimeToolAllowlist: [] }, { runtimePluginToolGrant: undefined },
+    { runtimePluginToolGrant: { pluginId:'other', toolNames:[workshop] } },
+    { runtimePluginToolGrant: { pluginId:'amadeus', toolNames:[workshop,'message'] } },
+  ]) assert.ok(!visible(createProfile(override)).includes(workshop));
+  assert.ok(!visible(createProfile({}, {allow:['web_search'],deny:[workshop]})).includes(workshop));
   const matchModule = path.join(runtimeRoot, fs.readdirSync(runtimeRoot).find((name) => /^tool-policy-match-.*\.mjs$/.test(name) &&
     fs.readFileSync(path.join(runtimeRoot, name), 'utf8').includes('function filterToolsByPolicy(')));
   const { r: filterToolsByPolicy } = await import(pathToFileURL(matchModule).href);

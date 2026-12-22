@@ -69,6 +69,14 @@ export function extendSenderPolicyForGroupImage(capabilityProfile) {
   const trustedGroup = policy?.trustedGroup;
   if (!senderPolicy || !Array.isArray(senderPolicy.allow) || senderPolicy.allow.length === 0 ||
       senderPolicy.allow.includes('*')) return senderPolicy;
+  // The private art run has no human sender. The wildcard sender policy would
+  // otherwise remove the only tool granted by the gateway for this one run.
+  const grant = policy.runtimePluginToolGrant;
+  if (grant?.pluginId === 'amadeus' && grant.toolNames?.length === 1 && grant.toolNames[0] === 'amadeus_workshop' &&
+      policy.agentId === 'mayuri' && /^agent:mayuri:amadeus-art:[0-9a-f-]{36}$/u.test(context?.sessionKey ?? '') &&
+      policy.runtimeToolPolicyForInheritance?.allow?.includes('amadeus_workshop')) {
+    return { ...senderPolicy, allow: ['amadeus_workshop'] };
+  }
   if (policy.delegated !== false || trustedGroup?.dropped === true ||
       context?.chatType !== 'group') return senderPolicy;
   const channel = String(context.messageProvider || context.messageChannel || '').trim().toLowerCase();
