@@ -127,8 +127,10 @@ function createWhatsAppReplyPlan(params) {
     let sent;
     if (progress && theater && chunks.length === 1 && !text.includes('@')) {
       const render = body => theater.ack === '' ? body : chunks[0] + '\n\n' + body;
+      const wrapped = transport.conversationKind === 'direct' && params.route.agentId === 'main' &&
+        boundary.wrappedReceiptEdit?.(sessionKey, params.route.accountId) === true;
       sent = receipt(await transport.reply(render(theater.first), quote(), edit => {
-        void theater.play(line => edit(render(line)));
+        void theater.play(line => edit(render(line), wrapped));
       }));
     } else for (const chunk of chunks) sent = receipt(await transport.reply(chunk, quote()));
     if (!sent) throw new Error('whatsapp_text_not_sent');

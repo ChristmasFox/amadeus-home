@@ -10,7 +10,8 @@ import { animationFailures, type AnimationStatus } from './animation-status.js';
 import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { groupAddressing, groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
-import { configFor } from './config.js';
+import { isOwnerDirectSession, ownerLookups } from './dm-digest.js';
+import { configFor, ownerRouting } from './config.js';
 import { bindImageDelivery, resolveRegisteredImageAsset, resolveRegisteredImageModelInput, importGeneratedCompletionAssets, type CompletionImageInput, type GeneratedCompletionAttachment } from './image-assets.js';
 import { createImageCaptionEnricher, type ImageCaptionEnricher } from './image-caption.js';
 import { fallbackMessage, createImageGenerationMessageEnricher, type ImageGenerationFailureReason, type ImageGenerationMessageEnricher, type ImageGenerationMessageKind, type ImageLifecycleMessageInput } from './image-generation-messages.js';
@@ -699,6 +700,11 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       });
     },
     matchesAi, groupAis, resetExternalInvitations, resolveAiMentions,
+    wrappedReceiptEdit(session: string, account: string) {
+      return account === ownerRouting(api).ownerWhatsappAccountId &&
+        session.startsWith('agent:main:whatsapp:' + account + ':direct:') &&
+        isOwnerDirectSession(session, ownerLookups(api, {}).getSync());
+    },
     groupRoundsEnabled: (groupId: string) => labGroupEnabled(api, groupId),
     externalAis: () => readExternalAis(configFor(api).externalAisFile),
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {

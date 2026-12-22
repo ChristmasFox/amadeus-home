@@ -37,17 +37,37 @@ export function installSource(original, template, hostRoot, statusTemplate) {
   if (start < 0 || end < start) throw Error('whatsapp_transport_anchor');
   const sender = output.slice(start, end);
   output = output.slice(0, start) + 'const { reply, sendMedia } = amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage);\n' + output.slice(end);
-  output += `\nfunction amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
+  output += `
+// Keep the stanza edit flag and original key. Only the body of the owner DM
+// progress edit changes. A failed relay must never become a new text message.
+async function amadeusWrappedEdit(sock, jid, content) {
+  if (!content?.edit?.id || !content.edit.fromMe || content.edit.remoteJid !== jid ||
+      !/@(s\\.whatsapp\\.net|lid)$/u.test(jid) || typeof content.text !== 'string') {
+    throw Error('invalid_wrapped_edit');
+  }
+  const { generateWAMessage, generateMessageIDV2 } = await import('baileys');
+  const full = await generateWAMessage(jid, content, {
+    userJid: sock.user.id, messageId: generateMessageIDV2(sock.user.id)
+  });
+  const { protocolMessage, messageContextInfo } = full.message;
+  if (protocolMessage?.key?.id !== content.edit.id || !protocolMessage.editedMessage) throw Error('invalid_edit_payload');
+  full.message = { editedMessage: { message: { protocolMessage } }, messageContextInfo };
+  const id = await sock.relayMessage(jid, full.message, { messageId: full.key.id, additionalAttributes: { edit: '1' } });
+  if (!id || id !== full.key.id) throw Error('wrapped_edit_missing_receipt');
+  console.info('AMADEUS_WRAPPED_RECEIPT_EDIT=relayed');
+  return full;
+}
+function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ${sender}
     return { sendMedia, reply: async (text, options, onAccepted) => {
       const sent = await reply(text, options);
       const key = sent.keys?.[0];
       if (typeof onAccepted === 'function' && sent.providerAccepted && sent.keys?.length === 1 &&
           key?.fromMe && key.id && key.id === sent.messageId && key.remoteJid === chatJid) {
-        onAccepted(async nextText => {
+        onAccepted(async (nextText, wrapped = false) => {
           const result = await sendTrackedMessage(chatJid, {
             text: nextText, edit: { remoteJid: chatJid, fromMe: true, id: key.id }
-          }, options);
+          }, options, wrapped);
           if (!result?.key?.id) throw Error('drawing_edit_missing_receipt');
         });
       }
@@ -55,6 +75,19 @@ export function installSource(original, template, hostRoot, statusTemplate) {
     } };
   }\n`;
   for (const [anchor, replacement] of [
+    ['const sendTrackedMessage = async (jid, content, sendOptions) => {',
+      'const sendTrackedMessage = async (jid, content, sendOptions, wrappedEdit = false) => {'],
+    ['const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:',
+      `if (wrappedEdit === true) {
+          const send = amadeusWrappedEdit(currentSock, jid, content);
+          const sent = await withWhatsAppSocketOperationTimeout("sendMessage", send, sendOperationTimeoutMs,
+            () => trackLateAcceptedSend(jid, send));
+          rememberOutboundMessage(jid, sent);
+          return sent;
+        }
+        const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:`],
+    ['if (!shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;',
+      'if (wrappedEdit === true || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
     ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
     ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',

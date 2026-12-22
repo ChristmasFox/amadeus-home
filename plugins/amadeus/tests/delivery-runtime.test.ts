@@ -3,7 +3,7 @@ import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createServer} from 'node:http';import {mkdtemp,mkdir,writeFile,rm,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';
 import type {OpenClawPluginApi,OpenClawPluginToolContext} from 'openclaw/plugin-sdk/core';
-import {registerImageAssets,explicitUpscaleScale,explicitUpscaleResolution} from '../src/image-assets.js';import {registerVoiceReplyPrompt} from '../src/voice-reply-prompt.js';import {DELIVERY_BOUNDARY_GLOBAL,type WhatsAppDeliveryPort} from '../src/delivery-boundary.js';import {settleTelegramDelivery} from '../src/telegram-runtime.js';import {createAttachmentPart,createDeliveryEnvelope} from '../src/delivery-envelope.js';import {INVALID_STRUCTURED_OUTPUT_MESSAGE} from '../src/delivery-decoder.js';
+import {registerImageAssets,explicitUpscaleScale,explicitUpscaleResolution} from '../src/image-assets.js';import {registerVoiceReplyPrompt} from '../src/voice-reply-prompt.js';import {DELIVERY_BOUNDARY_GLOBAL,registerDeliveryBoundary,type WhatsAppDeliveryPort} from '../src/delivery-boundary.js';import {settleTelegramDelivery} from '../src/telegram-runtime.js';import {createAttachmentPart,createDeliveryEnvelope} from '../src/delivery-envelope.js';import {INVALID_STRUCTURED_OUTPUT_MESSAGE} from '../src/delivery-decoder.js';
 
 test('explicit multiplier is a bounded parameter constraint, not a 4K resolution guess',()=>{
  assert.equal(explicitUpscaleScale('把刚才私聊的图超分 4x'),4);
@@ -536,4 +536,20 @@ test('WhatsApp restart settles a persisted envelope only on the original session
   await assert.rejects(plan.resumeWhatsAppDelivery({ ...envelope, sessionKey: 'other' }));
   await plan.resumeWhatsAppDelivery(envelope);
   assert.deepEqual(events.slice(3), ['恢复测试', 'confirmed']);
+});
+
+
+test('wrapped edits require the configured owner and main WhatsApp account on a direct route', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'edit-scope-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ownerTargetFile = join(dir, 'owner');
+  const boundary = registerDeliveryBoundary({ config: {}, pluginConfig: { ownerTargetFile }, on() {} } as never);
+  const route = 'agent:main:whatsapp:secondary:direct:+15550100000';
+  assert.equal(boundary.wrappedReceiptEdit(route, 'secondary'), false);
+  await writeFile(ownerTargetFile, 'whatsapp:+15550100000');
+  assert.equal(boundary.wrappedReceiptEdit(route, 'secondary'), true);
+  assert.equal(boundary.wrappedReceiptEdit(route + '1', 'secondary'), false);
+  assert.equal(boundary.wrappedReceiptEdit(route, 'mayuri'), false);
+  assert.equal(boundary.wrappedReceiptEdit(route.replace('direct', 'group'), 'secondary'), false);
+  assert.equal(boundary.wrappedReceiptEdit(route.replace('main', 'okabe'), 'secondary'), false);
 });
