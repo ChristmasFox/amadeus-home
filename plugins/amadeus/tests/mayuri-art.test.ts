@@ -26,7 +26,7 @@ for (const agent of ['main', 'okabe']) test(agent + ' delegates only the creativ
       agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
       subagent: { async complete(input: typeof calls[number]) {
         calls.push(input);
-        return { text: calls.length <= 2 ? 'medium|雨滴顺着小伞滚进水洼' : '{"deliverAs":"self"}' };
+        return { text: calls.length <= 3 ? 'medium|雨滴顺着小伞滚进水洼' : '{"deliverAs":"self"}' };
       } },
     },
   } as unknown as OpenClawPluginApi;
@@ -47,14 +47,20 @@ for (const agent of ['main', 'okabe']) test(agent + ' delegates only the creativ
   assert.equal(await invoke({action:'status'}), undefined);
   assert.equal((await invoke(params, sessionKey + '-other'))?.params.quality, 'auto');
   assert.equal(calls.length, 0);
-  const design = (await invoke({...params, model:'untrusted', aspectRatio:'16:9'}))!.params;
+  const design = (await invoke({...params, quality:'auto', model:'untrusted', aspectRatio:'16:9'}))!.params;
   assert.match(String(design.prompt), /^雨滴顺着小伞滚进水洼.*编辑范围约束/su);
   assert.equal(design.image, 'reference');
   assert.equal(design.model, '');
   assert.equal(design.quality, 'medium');
   assert.equal((await invoke({...params, deliverAs:'self', quality:'low'}))?.params.quality, 'low');
   assert.equal(design.size, '1536x1024');
-  assert.equal((await invoke({...params, quality:'xhigh'}))?.params.quality, 'xhigh');
+  assert.equal((await invoke({...params, quality:'xhigh'}))?.params.quality, 'medium');
+  assert.equal(JSON.parse(calls[0]!.message).brief, undefined);
+  assert.equal(JSON.parse(calls[0]!.message).requestedQuality, undefined);
+  const explicit = runId + '-explicit';
+  start(explicit, '画一把小雨伞，画质 xhigh');
+  const result = await hook({toolName:'image_generate', params:{...params, quality:'auto'}, runId:explicit}, {sessionKey});
+  assert.equal(result?.params.quality, 'xhigh');
   assert.equal(calls[0]?.agentId, 'mayuri');
   assert.match(calls[0]!.extraSystemPrompt, /按你自己的性格和喜好自由设计/u);
   assert.match(calls[0]!.extraSystemPrompt, /以群友原话为准/u);

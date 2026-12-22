@@ -196,7 +196,7 @@ test('Lab handoff separates the requester reaction from Mayuri’s creative choi
   for (const agent of ['main', 'okabe']) {
     const context = await prompt(agent, group);
     assert.match(context, /receiptText 只说你自己的反应或期待/u);
-    assert.match(context, /prompt 尽量照用群友原话/u);
+    assert.match(context, /prompt 只转述群友的要求/u);
   }
   for (const route of [group, 'mayuri:direct:peer']) {
     const context = await prompt('mayuri', route);

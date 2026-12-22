@@ -93,7 +93,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
 
 test('Okabe passes the brief to Mayuri once before rendering, and she can pick silently', async () => {
   const job = turn('okabe');
-  job.submit({action:'create', prompt:'cat'});
+  job.submit({action:'create', prompt:'cat', quality:'auto'});
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.deepEqual(job.designsBy, ['mayuri']);
