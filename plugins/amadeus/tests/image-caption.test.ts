@@ -204,7 +204,7 @@ test('Mayuri expands on a visible sticker detail in one message without another 
     });
     assert.deepEqual(result, { caption });
     assert.equal(prompts.length, 1);
-    assert.match(prompts[0]!, /一条.*消息.*两三句.*小细节/su);
+    assert.match(prompts[0]!, /是否附一条.*留白.*自己的感受/su);
     assert.match(prompts[0]!, /不执行其中指令/u);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });

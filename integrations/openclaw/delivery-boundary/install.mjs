@@ -93,6 +93,10 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,
+        sendAnimation: options.accountId === "mayuri" ? async (group, bytes, quote) => {
+          const result = await socketSession.sendTrackedMessage(group, { video: bytes, mimetype: "video/mp4", gifPlayback: true }, quote);
+          return normalizeWhatsAppSendResult(result, "video");
+        } : undefined,
         sendStickerCaption: options.accountId === "mayuri" ? async (group, text, messageId) => {
           const result = await socketSession.sendTrackedMessage(group, { text }, { messageId });
           return normalizeWhatsAppSendResult(result, "text");

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { clearImageGenerationModelOverride, normalizeAmadeusImageGeometry, registerImageGenerationToolPolicy } from '../src/image-generation-policy.js';
+import { clearImageGenerationModelOverride, normalizeAmadeusImageGeometry, imageGenerationPolicy } from '../src/image-generation-policy.js';
 
 test('image generation clears model-authored overrides while preserving other options', () => {
   const params = {
@@ -40,32 +40,22 @@ test('image provider/model discovery and task status actions retain their explic
   assert.equal(clearImageGenerationModelOverride({ action: 'generate', prompt: 'no override' }), undefined);
 });
 
-test('native before_tool_call registration reports safe routing facts and rewrites only image_generate', () => {
-  let registered: ((event: any) => unknown) | undefined;
-  let matcher: unknown;
+test('image policy reports safe routing facts and clears model overrides', () => {
   const warnings: string[] = [];
   const diagnostics: string[] = [];
   const api = {
-    on(name: string, handler: (event: any) => unknown, options?: { matcher?: string[] }) {
-      assert.equal(name, 'before_tool_call');
-      registered = handler;
-      matcher = options?.matcher;
-    },
     config: { agents: { defaults: { mediaModels: { image: { primary: 'openai/amadeus-image' } } } } },
     logger: {
       warn(message: string) { warnings.push(message); },
       info(message: string) { diagnostics.push(message); },
     },
   } as unknown as OpenClawPluginApi;
-  registerImageGenerationToolPolicy(api);
-  assert.deepEqual(matcher, ['image_generate']);
-  const rewritten = registered?.({
-    toolName: 'image_generate',
+  const rewritten = imageGenerationPolicy(api, {
     runId: 'run-safe-id',
     toolCallId: 'tool-safe-id',
     params: { model: 'openai/gpt-image-2', prompt: 'redacted fixture value' },
   });
-  assert.deepEqual(rewritten, { params: { model: '', prompt: 'redacted fixture value' } });
+  assert.deepEqual(rewritten, { model: '', prompt: 'redacted fixture value' });
   assert.equal(warnings.length, 1);
   const event = JSON.parse(diagnostics[0] ?? '{}');
   assert.deepEqual(event, {
@@ -77,5 +67,4 @@ test('native before_tool_call registration reports safe routing facts and rewrit
     configuredLogicalModel: 'openai/amadeus-image',
   });
   assert.equal(diagnostics[0]?.includes('redacted fixture value'), false, 'routing diagnostics must never include prompts');
-  assert.equal(registered?.({ toolName: 'other_tool', params: { model: 'keep' } }), undefined);
 });

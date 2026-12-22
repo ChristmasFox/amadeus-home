@@ -1,7 +1,7 @@
 import { Type } from 'typebox';
 
 export const introFields = {
-  receiptText: Type.Optional(Type.String({ description: '本轮接单时说的一句中文，结合委托内容和角色口吻，转交时自然提及真由理。' })),
+  receiptText: Type.Optional(Type.String({ description: '本轮接单时说的一句中文，结合委托内容和角色口吻，委托时不必反复介绍分工。' })),
   receiptEmoji: Type.Optional(Type.String({ description: '兼容旧版，留空。任务反应由系统管理。' })),
 };
 

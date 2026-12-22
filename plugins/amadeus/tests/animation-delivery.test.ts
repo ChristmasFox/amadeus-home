@@ -91,10 +91,12 @@ test('restart restores unsent animation bytes and rejects tampering before the f
   assert.deepEqual(sent, ['video:看！']);
 });
 
-for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', 'group', 'lab']) test(`${agent} ${chat} answers new text before the original captioned video even on repeated hooks`, async () => {
+for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', 'group', 'lab', 'delegated']) test(`${agent} ${chat} answers new text before the original captioned video even on repeated hooks`, async () => {
   const { registerAnimation } = await import('../src/animation.js');
   const accountId = agent === 'main' ? 'secondary' : agent;
-  const conversationId = chat === 'lab' ? [...TEST_GROUP_IDS][0]! : 'notice';
+  const delegated = chat === 'delegated' && agent !== 'mayuri';
+  const conversationId = chat === 'lab' || chat === 'delegated' ? [...TEST_GROUP_IDS][0]! : 'notice';
+  const prompts: string[] = [];
   let ack = agent + ' 来画猫了';
   const edits: string[] = [];
   const route = chat === 'direct' ? `${accountId}:direct:fixture` : `group:${conversationId}:thread:whatsapp-account-${accountId}`;
@@ -104,7 +106,15 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   const hooks = new Map<string, (...args: any[]) => any>();
   const api = {
     config: { agents: { defaults: { mediaModels: { image: 'fixture/image' } } } },
-    runtime: { imageGeneration: { generate: async () => ({ images: [{buffer: Buffer.from('GIF89a')}] }) } },
+    runtime: {
+      agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
+      subagent: { complete: async () => ({ text: 'low|小猫把鱼尾当成钟摆' }) },
+      imageGeneration: { generate: async ({prompt, quality}: {prompt:string; quality:string}) => {
+        assert.equal(quality, delegated ? 'low' : 'auto');
+        prompts.push(prompt);
+        return { images: [{buffer: Buffer.from('GIF89a')}] };
+      } },
+    },
     pluginConfig: {}, logger: { info() {}, warn() {} }, registerTool() {},
     on(name: string, fn: (...args: any[]) => any) { hooks.set(name, fn); },
   } as unknown as OpenClawPluginApi;
@@ -123,9 +133,24 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   const plan = boundary.createWhatsAppPlan({
     deferAnimation(job) { assert.equal(pending, undefined); pending = job; },
     sessionKey, accountId, conversationId, messageId: runId, inboundVoice: false,
+    artRequest: '请做猫咪追鱼动画', sendSavedSticker: unexpected,
     referenceImages: ['/media/inbound/' + agent + '.png'],
     start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendDocument: unexpected,
-    async beginImageStatus() { sent.push('🎨'); },
+    async openMayuri(purpose) {
+      assert.ok(delegated);
+      assert.equal(purpose, 'animation');
+      return {
+        online: () => true, sendImage: unexpected,
+        async react(icon) { sent.push('mayuri:' + icon); },
+        async sendVideo(asset, caption?: string) {
+          assert.equal(caption, undefined);
+          assert.deepEqual(asset.bytes, bytes);
+          sent.push('mayuri:video');
+          return { messageId: 'clip' };
+        },
+      };
+    },
+    async beginImageStatus(emoji) { sent.push(emoji ?? '🎨'); },
     async endImageStatus(emoji) { sent.push(emoji); },
     async sendText(text, progress, theater) {
       assert.equal(progress, true);
@@ -150,12 +175,13 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   let finish!: (value: Buffer) => void;
   const render = new Promise<Buffer>(resolve => { finish = resolve; });
   registerAnimation(api, async () => render, boundary.animationNotice);
-  const event = { runId, toolName: 'amadeus_animation', params: { prompt: '橘猫追鱼', receiptText:'让小鱼先游三秒。', receiptEmoji:'🐟' } };
+  const event = { runId, toolName: 'amadeus_animation', params: { deliverAs: chat === 'delegated' ? 'mayuri' : 'self', prompt: '橘猫追鱼', receiptText:'让小鱼先游三秒。', receiptEmoji:'🐟' } };
   const after = hooks.get('after_tool_call')!;
   const job = after(event, { runId, sessionKey });
   after(event, { runId, sessionKey });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent, ['🎨', ack]);
+  const start = delegated ? ['', 'mayuri:🎨', ack] : ['🎨', ack];
+  assert.deepEqual(sent, start);
   assert.equal(job, undefined);
   const payload = { text: (chat === 'direct' ? '猫追上啦！' : '') + JSON.stringify({ version: 2, silent: false, parts: [{kind:'text',text:'猫追上啦！'}] }) };
   await plan.delivery.deliver(payload, { kind: 'final' });
@@ -172,14 +198,16 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   await deliveryRuns.afterWhatsAppCaption(sessionKey, () => next.delivery.deliver({
     text: JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '在呢' }] }),
   }, { kind: 'final' }));
-  assert.deepEqual(sent, ['🎨', ack, '在呢']);
+  assert.deepEqual(sent, [...start, '在呢']);
   finish(bytes);
   await pending;
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, delegated ? /小猫把鱼尾当成钟摆/u : /橘猫追鱼/u);
   if (chat !== 'group') {
     assert.equal(edits.length, 1);
     assert.match(edits[0]!, /完成啦/u);
   }
-  assert.deepEqual(sent, ['🎨', ack, '在呢', 'video:猫追上啦！', '✅']);
+  assert.deepEqual(sent, [...start, '在呢', ...(delegated ? ['mayuri:video', 'mayuri:✅'] : ['video:猫追上啦！', '✅'])]);
 });
 
 test('a different prefix cannot smuggle a caption into a malformed animation reply', async () => {

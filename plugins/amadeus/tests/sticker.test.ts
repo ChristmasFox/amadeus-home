@@ -28,10 +28,17 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const captions: (string | undefined)[] = [];
   const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
-  const requests: {imageRouteContext: {sticker: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
+  const designsBy: string[] = [];
+  const requests: {quality?: string; imageRouteContext: {sticker: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
     config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)}, logger: {info() {}, warn() {}},
-    runtime: { state: {resolveStateDir: () => state}, imageGeneration: {
+    runtime: { state: {resolveStateDir: () => state},
+      agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
+      subagent: { complete: async ({agentId}: {agentId: string}) => {
+        designsBy.push(agentId);
+        return { text: 'high|sleepy cat hiding in a hat' };
+      } },
+      imageGeneration: {
       async generate(req: typeof requests[number]) { requests.push(req); if (generationError) throw generationError; return {images:[{buffer: png}]}; },
     }},
     on(event: string, cb: typeof after) { if (event === 'after_tool_call') after = cb; },
@@ -58,6 +65,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const sendSticker = async (bytes: Buffer, caption?: string) => { captions.push(caption); messages.push((peer ? actor : 'mayuri') + ':' + bytes.toString()); return {messageId:'sent'}; };
   const plan = boundary.createWhatsAppPlan({
     sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: peer ?? group, messageId,
+    ...(actor === 'okabe' ? { artRequest: '画猫' } : {}),
     inboundVoice: false, start() {}, stop() {}, sendVoice: unexpected, sendDocument: unexpected, sendImage: unexpected,
     ...(inboundSticker ? {inboundSticker} : {}), async sendSavedSticker(bytes) {
       assert.deepEqual(bytes, webp);
@@ -80,8 +88,20 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {plan,jobs,submit,messages,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
+  return {designsBy,plan,jobs,submit,messages,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
 }
+
+test('Okabe passes the brief to Mayuri once before rendering, and she can pick silently', async () => {
+  const job = turn('okabe');
+  job.submit({action:'create', prompt:'cat'});
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.deepEqual(job.designsBy, ['mayuri']);
+  assert.match(job.requests[0]!.prompt, /hiding in a hat/);
+  assert.equal(job.requests[0]!.quality, 'high');
+  assert.ok(job.reactions.includes('mayuri✂️'));
+  assert.deepEqual(selectSticker([png, webp], '2|留白'), { bytes: webp, caption: undefined });
+});
 
 test('sticker command accepts only scoped inputs, never paths or targets', async () => {
   const {factory,sessionKey,submit,runId} = turn('main');

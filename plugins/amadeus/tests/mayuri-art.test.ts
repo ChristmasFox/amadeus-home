@@ -1,0 +1,57 @@
+import { registerImageAssets } from '../src/image-assets.js';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
+import { recentSketch } from '../src/mayuri-art.js';
+import { TEST_GROUP_IDS } from '../src/thinking-level.js';
+
+for (const agent of ['main', 'okabe']) test(agent + ' delegates only the creative prompt of a human group image request', async () => {
+  const conversationId = [...TEST_GROUP_IDS][0]!;
+  const accountId = agent === 'main' ? 'secondary' : agent;
+  const sessionKey = 'agent:' + agent + ':whatsapp:group:' + conversationId + ':thread:whatsapp-account-' + accountId;
+  type Params = Record<string, unknown>;
+  let hook!: (event: Params, context: Params) => Promise<{params: Params} | undefined>;
+  const calls: {agentId: string; message: string}[] = [];
+  const api = {
+    registerTool() {}, config: { agents: { defaults: { mediaModels: { image: 'openai/amadeus-image' } } } }, pluginConfig: {}, logger: { info() {}, warn() {} },
+    on(name: string, fn: typeof hook) { if (name === 'before_tool_call') hook = fn; },
+    runtime: {
+      agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
+      subagent: { async complete(input: typeof calls[number]) {
+        calls.push(input);
+        return { text: calls.length <= 2 ? 'medium|雨滴顺着小伞滚进水洼' : '{"deliverAs":"self"}' };
+      } },
+    },
+  } as unknown as OpenClawPluginApi;
+  const boundary = registerDeliveryBoundary(api);
+  registerImageAssets(api);
+  const unexpected = async () => { throw Error('unexpected delivery'); };
+  const start = (id: string, request: string) => boundary.createWhatsAppPlan({
+    sessionKey, accountId, conversationId, messageId: id, artRequest: request, inboundVoice: false,
+    start() {}, stop() {}, sendImage: unexpected, sendDocument: unexpected, sendVoice: unexpected,
+    sendSavedSticker: unexpected, sendText: unexpected,
+  }).replyOptions.onAgentRunStart(id);
+  const runId = 'image-' + agent;
+  start(runId, '画一把小雨伞');
+  start(runId + '-next', '另一条新消息');
+  const params = { prompt: '雨伞', deliverAs: 'mayuri', image: 'reference' };
+  const invoke = (data: Params, session = sessionKey) => hook({toolName:'image_generate', params:data, runId}, {sessionKey:session});
+  assert.equal((await invoke({...params, deliverAs:'self'}))?.params.prompt?.toString().startsWith('雨伞'), true);
+  assert.equal(await invoke({action:'status'}), undefined);
+  assert.equal((await invoke(params, sessionKey + '-other'))?.params.quality, 'auto');
+  assert.equal(calls.length, 0);
+  const design = (await invoke({...params, model:'untrusted', aspectRatio:'16:9'}))!.params;
+  assert.match(String(design.prompt), /^雨滴顺着小伞滚进水洼.*编辑范围约束/su);
+  assert.equal(design.image, 'reference');
+  assert.equal(design.model, '');
+  assert.equal(design.quality, 'medium');
+  assert.equal((await invoke({...params, deliverAs:'self', quality:'low'}))?.params.quality, 'low');
+  assert.equal(design.size, '1536x1024');
+  assert.equal((await invoke({...params, quality:'xhigh'}))?.params.quality, 'xhigh');
+  assert.equal(calls[0]?.agentId, 'mayuri');
+  assert.equal(JSON.parse(calls[0]!.message).request, '画一把小雨伞');
+  assert.equal(recentSketch(conversationId), '雨滴顺着小伞滚进水洼');
+  assert.equal(recentSketch('elsewhere'), undefined);
+  assert.match(String((await invoke(params))?.params.prompt), /^雨伞.*编辑范围约束/su);
+});

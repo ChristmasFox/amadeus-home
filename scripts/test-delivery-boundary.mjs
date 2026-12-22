@@ -803,6 +803,14 @@ vm.runInNewContext(body+'\nglobalThis.createPlan=createWhatsAppReplyPlan;',scope
 const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event:{id:'m'},conversation:{id:'chat'},media:[]},transport:{chatJid:'chat',reply:async text=>{provider.push({text});return{providerAccepted:true,messageId:'t'};},sendMedia:async payload=>{provider.push(payload);return{providerAccepted:true,messageId:'a'};}}};
 {
   const group = '123456@g.us', participant = 'human@lid', calls = [];
+  const animationStart = transformed.indexOf('sendAnimation: options.accountId');
+  const animationEnd = transformed.indexOf('} : undefined', animationStart) + '} : undefined'.length;
+  const animationSender = accountId => vm.runInNewContext('({' + transformed.slice(animationStart, animationEnd) + '}).sendAnimation', {
+    options: { accountId },
+    socketSession: { sendTrackedMessage: async (...args) => { calls.push(args); return { key: { id: 'clip' } }; } },
+    normalizeWhatsAppSendResult: (result, kind) => ({ providerAccepted: kind === 'video', messageId: result.key.id }),
+  });
+  assert.equal(animationSender('secondary'), undefined);
   const stickerStart = transformed.indexOf('sendSticker: options.accountId');
   const stickerEnd = transformed.indexOf('} : undefined', stickerStart) + '} : undefined'.length;
   const stickerSender = accountId => vm.runInNewContext('({' + transformed.slice(stickerStart, stickerEnd) + '}).sendSticker', {
@@ -817,6 +825,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   assert.equal(animated[2].messageId, 'animated');
   const listener = {
     assertSendReady: async jid => assert.equal(jid, group),
+    sendAnimation: animationSender('mayuri'),
     sendSticker: stickerSender('mayuri'),
     sendReaction: async (...args) => calls.push(args),
     sendMessage: async (...args) => { calls.push(args); return { providerAccepted: true, messageId: 'delivered' }; },
@@ -861,6 +870,18 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   for (const accountId of ['secondary', 'okabe']) {
     const states = [];
     const amadeusTurn = { active: true, sending: () => states.push('sending'), delivered: () => states.push('sent') };
+    make({ ...input, amadeusTurn, route: { ...input.route, accountId }, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });
+    assert.equal(port.artRequest, '做成贴纸');
+    assert.ok(await port.openMayuri('image'));
+    const video = await port.openMayuri('animation');
+    assert.equal(video.sendSticker, undefined);
+    assert.equal((await video.sendVideo({ bytes }, 'should not appear')).messageId, 'clip');
+    const clip = calls.pop();
+    assert.equal(clip[0], group);
+    assert.deepEqual({ ...clip[1] }, { video: bytes, mimetype: 'video/mp4', gifPlayback: true });
+    port.delivered();
+    assert.deepEqual(states, ['sending', 'sent']);
+    states.length = 0;
     make({ ...input, amadeusTurn, route: { ...input.route, accountId }, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });
     const handoff = await port.openMayuri('sticker');
     await assert.rejects(handoff.sendImage({ bytes }), /sticker_delegate_image_rejected/);

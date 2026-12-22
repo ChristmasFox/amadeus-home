@@ -86,32 +86,31 @@ function safeImageRouteLabel(value: string | undefined): string | null {
   return value;
 }
 
-export function registerImageGenerationToolPolicy(api: OpenClawPluginApi): void {
-  api.on('before_tool_call', (event) => {
-    if (event.toolName !== 'image_generate') return;
-    const params = event.params;
-    const action = typeof params.action === 'string' ? params.action.trim().toLowerCase() : '';
-    if (action === 'list' || action === 'status') return;
+export function imageGenerationPolicy(api: OpenClawPluginApi, event: {
+  params: Record<string, unknown>; runId?: string | undefined; toolCallId?: string | undefined;
+}) {
+  const params = event.params;
+  const action = typeof params.action === 'string' ? params.action.trim().toLowerCase() : '';
+  if (action === 'list' || action === 'status') return;
 
-    const authoredModel = typeof params.model === 'string' ? params.model.trim() : '';
-    const overridePresent = authoredModel.length > 0;
-    api.logger.info(JSON.stringify({
-      event: 'image_route_tool_override_observed',
-      runId: event.runId,
-      toolCallId: event.toolCallId,
-      overridePresent,
-      overrideIgnored: overridePresent,
-      configuredLogicalModel: safeImageRouteLabel(configuredImageModel(api)),
-    }));
+  const authoredModel = typeof params.model === 'string' ? params.model.trim() : '';
+  const overridePresent = authoredModel.length > 0;
+  api.logger.info(JSON.stringify({
+    event: 'image_route_tool_override_observed',
+    runId: event.runId,
+    toolCallId: event.toolCallId,
+    overridePresent,
+    overrideIgnored: overridePresent,
+    configuredLogicalModel: safeImageRouteLabel(configuredImageModel(api)),
+  }));
 
-    const modelRewrite = clearImageGenerationModelOverride(params);
-    const geometryRewrite = configuredImageModel(api)?.toLowerCase() === CONFIGURED_AMADEUS_IMAGE_MODEL
-      ? normalizeAmadeusImageGeometry(params)
-      : undefined;
-    if (!modelRewrite && !geometryRewrite) return;
+  const modelRewrite = clearImageGenerationModelOverride(params);
+  const geometryRewrite = configuredImageModel(api)?.toLowerCase() === CONFIGURED_AMADEUS_IMAGE_MODEL
+    ? normalizeAmadeusImageGeometry(params)
+    : undefined;
+  if (!modelRewrite && !geometryRewrite) return;
 
-    if (modelRewrite) api.logger.warn('amadeus ignored model override for image_generate; using configured image capability');
-    if (geometryRewrite) api.logger.warn(`amadeus normalized image geometry to ${String(geometryRewrite.size)}`);
-    return { params: { ...params, ...modelRewrite, ...geometryRewrite } };
-  }, { matcher: ['image_generate'] });
+  if (modelRewrite) api.logger.warn('amadeus ignored model override for image_generate; using configured image capability');
+  if (geometryRewrite) api.logger.warn(`amadeus normalized image geometry to ${String(geometryRewrite.size)}`);
+  return { ...params, ...modelRewrite, ...geometryRewrite };
 }

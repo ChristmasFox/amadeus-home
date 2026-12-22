@@ -1,3 +1,5 @@
+import { imageGenerationPolicy } from './image-generation-policy.js';
+import { artQuality, mayuriDesign, type ArtQuality } from './mayuri-art.js';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { Type, type Static } from 'typebox';
@@ -546,12 +548,12 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
   api.on('before_tool_call', (event, hookContext) => {
     if (event.toolName !== 'image_generate') return;
     const current = currentContextFor(hookContext.sessionKey);
-    let params = event.params;
-    let changed = false;
+    let params = imageGenerationPolicy(api, event) ?? event.params;
+    let changed = params !== event.params;
     let rebound = false;
     const generationAction = params.action === undefined || params.action === 'generate';
     if (generationAction && params.quality === undefined && !text(params.model)) {
-      params = { ...params, quality: 'max' };
+      params = { ...params, quality: 'auto' };
       changed = true;
     }
     if (current?.referenceImagePaths?.length) {
@@ -563,15 +565,6 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
       }
     }
     const hasReference = Boolean(text(params.image)) || (Array.isArray(params.images) && params.images.length > 0);
-    const prompt = typeof params.prompt === 'string' ? params.prompt : undefined;
-    if (hasReference && prompt?.trim() && !prompt.includes(IMAGE_EDIT_PRESERVATION_CONSTRAINT)) {
-      params = {
-        ...params,
-        prompt: `${prompt.trim()}\n\n${IMAGE_EDIT_PRESERVATION_CONSTRAINT}`,
-      };
-      changed = true;
-    }
-    if (!changed) return;
     if (rebound && current?.referenceImagePaths) {
       api.logger.info(JSON.stringify({
         event: 'image_reference_path_rebound',
@@ -581,8 +574,21 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
         referenceCount: current.referenceImagePaths.length,
       }));
     }
-    return { params };
-  }, { matcher: ['image_generate'] });
+    const finish = (prompt: string | undefined, quality?: ArtQuality) => {
+      if (hasReference && prompt?.trim() && !prompt.includes(IMAGE_EDIT_PRESERVATION_CONSTRAINT)) {
+        prompt = prompt.trim() + '\n\n' + IMAGE_EDIT_PRESERVATION_CONSTRAINT;
+      }
+      if (quality || (prompt && prompt !== params.prompt)) return { params: { ...params, prompt, ...(quality ? { quality } : {}) } };
+      if (changed) return { params };
+    };
+    const prompt = typeof params.prompt === 'string' ? params.prompt : undefined;
+    const runId = event.runId ?? hookContext.runId;
+    const session = hookContext.sessionKey;
+    const brief = generationAction && params.deliverAs === 'mayuri' && runId && session && deliveryRuns.artBrief(runId, session);
+    if (!brief || !prompt?.trim()) return finish(prompt);
+    return mayuriDesign(api, brief, 'image', prompt, artQuality(event.params.quality), hookContext.abortSignal)
+      .then(design => finish(design.prompt, design.quality));
+  }, { matcher: ['image_generate'], timeoutMs: 25_000 });
   api.on('after_tool_call', (event, hookContext) => {
     if (event.error || (event.toolName !== 'image_generate' && event.toolName !== 'amadeus_image_upscale' && event.toolName !== 'amadeus_web_image' && event.toolName !== 'luckin_confirm_order')) return;
     const runId = event.runId ?? hookContext.runId ?? (hookContext.sessionKey ? deliveryRuns.runIdFor(hookContext.sessionKey) : undefined);

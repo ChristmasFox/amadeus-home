@@ -1,3 +1,4 @@
+import type { ArtBrief } from './mayuri-art.js';
 import type { StickerChoice } from './sticker-choice.js';
 import type { StickerRequest } from './sticker.js';
 import { animationFailures, type AnimationFailure } from './animation-status.js';
@@ -18,7 +19,7 @@ export type MediaCompletion = Readonly<{
 
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; brief?: ArtBrief; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -121,14 +122,19 @@ export class DeliveryRuns {
     while (this.mediaCompletions.size > 1024) this.mediaCompletions.delete(this.mediaCompletions.keys().next().value!);
   }
 
-  start(context: DeliveryContext, options: { bindSession?: boolean; backgroundAnimation?: boolean; choice?: StickerChoice } = {}): void {
+  start(context: DeliveryContext, options: { brief?: ArtBrief; bindSession?: boolean; backgroundAnimation?: boolean; choice?: StickerChoice } = {}): void {
     const existing = this.runs.get(context.runId);
     if (!existing) this.runs.set(context.runId, { context, jobs: [] });
     else if (context.origin === 'media_completion' && !existing.envelope && !existing.prepared && !existing.preparing) existing.context = { ...existing.context, ...context, origin: 'media_completion' };
+    if (options.brief && this.runs.get(context.runId)?.context.sessionKey === context.sessionKey) this.runs.get(context.runId)!.brief = options.brief;
     if (options.choice && (!existing || existing.context.sessionKey === context.sessionKey)) this.runs.get(context.runId)!.choice = options.choice;
     if (options.backgroundAnimation) this.runs.get(context.runId)!.backgroundAnimation = true;
     if (options.bindSession !== false) this.sessions.set(context.sessionKey, context.runId);
     if (this.runs.size > 1024) this.runs.delete(this.runs.keys().next().value!);
+  }
+  artBrief(runId: string, session: string) {
+    const run = this.runs.get(runId);
+    if (run?.context.sessionKey === session && !run.agentFailed && run.context.origin === 'external_user') return run.brief;
   }
   stickerChoice(runId: string, session: string): StickerChoice | undefined {
     const run = this.runs.get(runId);

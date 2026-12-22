@@ -564,7 +564,9 @@ ${snippet}`);
     assert.equal(gif.body.amadeusPurpose, undefined);
     const sticker = await capture({ ...req, inputImages, imageRouteContext: { ...req.imageRouteContext, sticker: true } });
     assert.equal(sticker.body.amadeusPurpose, 'sticker');
-    assert.equal(sticker.body.quality, 'auto');
+    assert.equal(sticker.body.quality, 'high');
+    assert.equal(sticker.body.amadeusQuality, 'high');
+    assert.equal(gif.body.amadeusQuality, 'high');
   }
   const ref = await capture(referenceReq());
   assert.equal(ref.url, 'http://router.invalid/v1/images/generations');
@@ -572,6 +574,7 @@ ${snippet}`);
   assert.equal(ref.body.model, 'amadeus-image');
   assert.equal(ref.body.output_format, 'png');
   assert.equal(ref.body.quality, 'high');
+  assert.equal(ref.body.amadeusQuality, 'high');
   assert.equal(ref.body.background, 'opaque');
   assert.equal(ref.body.response_format, 'b64_json', 'the image route must return inline image data');
   assert.deepEqual(Buffer.from(ref.body.image.split(',')[1], 'base64'), referencePng);

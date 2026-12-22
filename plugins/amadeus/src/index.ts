@@ -13,7 +13,6 @@ import { registerNas } from './capabilities/nas/register.js';
 import { registerNotification } from './capabilities/notification/register.js';
 import { registerVps } from './capabilities/vps/register.js';
 import { registerVoiceReplyPrompt } from './voice-reply-prompt.js';
-import { registerImageGenerationToolPolicy } from './image-generation-policy.js';
 import { registerAnimation } from './animation.js';
 import { registerImageAssets } from './image-assets.js';
 import { registerIdentityLifecycle, registerOwnerNotificationWorker } from './shared/lifecycle.js';
@@ -41,7 +40,6 @@ const entry = definePluginEntry({
     const config = configFor(api);
     registerIdentityLifecycle(api);
     const animationNotice = registerVoiceReplyPrompt(api);
-    registerImageGenerationToolPolicy(api);
     registerImageAssets(api);
     registerAnimation(api, undefined, animationNotice);
     registerSticker(api, group => labGroupEnabled(api, group));

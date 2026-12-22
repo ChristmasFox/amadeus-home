@@ -45,6 +45,7 @@ export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
   modelId?: string;
 }>;
 type ImageDelegate = {
+  sendVideo?(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt | undefined>;
   online(): boolean;
   react(emoji: string): Promise<unknown> | undefined;
@@ -53,11 +54,12 @@ type ImageDelegate = {
 export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
+  artRequest?: string;
   inboundSticker?: string;
   sendSavedSticker?(bytes: Buffer): Promise<DeliveryReceipt>;
   referenceImages?: readonly string[];
   deferAnimation?(job: Promise<void>): void;
-  checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string): void;
+  checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string, delegatedVideo?: boolean): void;
   delivered?(): void;
   sendText(text: string, progress?: boolean, theater?: DrawingTheater): Promise<DeliveryReceipt>;
   sendVoice(audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
@@ -67,7 +69,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   /** Reacts on the inbound message (replaces the ack 👀). */
   sendReaction?(emoji: string): Promise<unknown>;
   sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt>;
-  openMayuri?(purpose?: 'sticker'): Promise<ImageDelegate | undefined>;
+  openMayuri?(purpose?: 'sticker' | 'image' | 'animation'): Promise<ImageDelegate | undefined>;
   beginImageStatus?(emoji?: string): Promise<unknown>;
   endImageStatus?(emoji: string): Promise<unknown>;
   start(): void; stop(): void;
@@ -130,7 +132,7 @@ function readRequestContext(contexts: Map<string, TimedRequestContext>, key: str
 
 export const COMPLETION_PORTS_GLOBAL = '__amadeusCompletionPorts20261021';
 type CompletionPort = {
-  beginAnimationStatus?: (runId: string) => Promise<void>;
+  beginAnimationStatus?: (runId: string, delegate?: ImageDelegate) => Promise<void>;
   accountId: string;
   conversationId: string;
   send: (envelope: DeliveryEnvelope, delegate?: ImageDelegate, theater?: DrawingTheater) => Promise<void>;
@@ -326,7 +328,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       if (envelope.silent || !envelope.parts.every(part => part.kind === 'text')) return;
       return envelope.parts.map(part => part.text).join('\n\n');
     },
-    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string, animationStatus?: AnimationStatus, queue?: Promise<void>, intro: TaskIntro = {}): Promise<string> {
+    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string, animationStatus?: AnimationStatus, queue?: Promise<void>, intro: TaskIntro & { deliverAs?: 'self' | 'mayuri' } = {}): Promise<string> {
       const agentId = animationAgent(sessionKey);
       const port = completionPorts.get(sessionKey);
       const active = () => deliveryRuns.runIdFor(sessionKey) === runId && !deliveryRuns.agentFailed(runId)
@@ -336,11 +338,16 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         taskId: 'animation-' + runId, requesterAgentId: agentId, channel: 'whatsapp', sessionKey,
         accountId: port.accountId, conversationId: port.conversationId, requestContext: subject,
       };
-      if (kind === 'accepted') await port.beginAnimationStatus?.(runId);
-      if (!active()) return '';
       const actor = mediaArtist(sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
+      let delegate: ImageDelegate | undefined;
+      if (kind === 'accepted' && intro.deliverAs === 'mayuri' && (actor === 'main' || actor === 'okabe') && port.conversationId.endsWith('@g.us')) {
+        const candidate = await port.openMayuri?.('animation').catch(() => undefined);
+        if (candidate?.online() && candidate.sendVideo) delegate = candidate;
+      }
+      if (kind === 'accepted') await port.beginAnimationStatus?.(runId, delegate);
+      if (!active()) return '';
       if (actor && kind === 'failed') return animationStatus && animationStatus !== 'queued' ? animationFailures[animationStatus] : '';
-      const theater = actor ? drawingTheater(taskIntro(intro), actor, 'animation', event => api.logger.info('amadeus theater ' + event), queue) : undefined;
+      const theater = actor ? drawingTheater(taskIntro(intro), delegate ? 'mayuri' : actor, 'animation', event => api.logger.info('amadeus theater ' + event), queue) : undefined;
       const message = theater ? theater.ack || theater.first : await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation', ...(animationStatus ? { animationStatus } : {}) });
       if (!message || !active()) return '';
       if (kind === 'accepted') await port.send(lifecycleEnvelope(input, kind, message), undefined, theater);
@@ -367,7 +374,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
               if (input.deliverAs === 'mayuri' && account && port.accountId === account &&
                   (input.sessionKey === base || input.sessionKey === base + ':thread:whatsapp-account-' + account) &&
                   boundary.groupRoundsEnabled(port.conversationId)) {
-                const delegate = await port.openMayuri?.().catch(() => undefined);
+                const delegate = await port.openMayuri?.('image').catch(() => undefined);
                 if (delegate?.online()) {
                   task.delegate = delegate;
                   task.mayuriSessionKey = `agent:mayuri:whatsapp:group:${port.conversationId}:thread:whatsapp-account-mayuri`;
@@ -512,16 +519,27 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       let deferred = false;
       let animationRun: string | undefined;
       let animationTheater: DrawingTheater | undefined;
-      const beginAnimationStatus = async (id: string) => {
+      let animationDelegate: ImageDelegate | undefined;
+      const beginAnimationStatus = async (id: string, delegate?: ImageDelegate) => {
         if (animationRun) return;
         animationRun = id;
-        try { await port.beginImageStatus?.(); } catch { /* progress is best effort */ }
+        animationDelegate = delegate;
+        try {
+          if (delegate) {
+            await port.beginImageStatus?.('').catch(() => undefined);
+            await delegate.react('🎨');
+          } else await port.beginImageStatus?.();
+        } catch { /* progress is best effort */ }
       };
       const finishAnimation = async (success: boolean) => {
         if (!animationRun) return;
         animationRun = undefined;
         void animationTheater?.finish(success);
-        try { await port.endImageStatus?.(success ? '✅' : '❌'); } catch { /* keep delivery outcome */ }
+        try {
+          const emoji = success ? '✅' : '❌';
+          if (animationDelegate) await animationDelegate.react(emoji);
+          else await port.endImageStatus?.(emoji);
+        } catch { /* keep delivery outcome */ }
       };
       let resetReacted = false;
       const ackResetByReaction = (): void => {
@@ -561,7 +579,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       const settleTyped = async (envelope: DeliveryEnvelope, delegate?: ImageDelegate, theater?: DrawingTheater): Promise<void> => {
         const config = configFor(api);
         if (animationRun && envelope.runId === 'image-generation:animation-' + animationRun + ':accepted') animationTheater = theater;
-        const provider = delegate ? {
+        const sendAnimation = animationRun === envelope.runId && animationDelegate?.sendVideo;
+        const provider = sendAnimation ? {
+          ...port, sendVideo: (asset: ResolvedDeliveryAsset) => sendAnimation(asset),
+        } : delegate ? {
           ...port,
           sendImage: async (asset: ResolvedDeliveryAsset, caption?: string) => {
             const receipt = await delegate.sendImage(asset, caption);
@@ -584,7 +605,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           sendAttachment: async (part: AttachmentPart) => {
             const receipt = await sendAttachment(part); visible = true;
             if (receipt.providerPrimitive === 'video') {
-              api.logger.info('amadeus animation sent caption_present=' + Boolean(part.caption));
+              api.logger.info('amadeus animation sent caption_present=' + Boolean(!sendAnimation && part.caption));
             } else if (receipt.messageId && !part.assetId.startsWith(photoPrefix)) {
               try { await bindImageDelivery(config, part.assetId, receipt.messageId, { channel: 'whatsapp', conversationId: port.conversationId, runId: envelope.runId }); }
               catch { api.logger.warn('amadeus asset delivery correlation failed'); }
@@ -624,8 +645,14 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       completionPorts.set(port.sessionKey, { openMayuri: port.openMayuri, beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
       if (completionPorts.size > 1024) completionPorts.delete(completionPorts.keys().next().value!);
       return {
-        async resumeWhatsAppDelivery(envelope: DeliveryEnvelope, video?: string) {
+        async resumeWhatsAppDelivery(envelope: DeliveryEnvelope, video?: string, delegatedVideo = false) {
           if (!validateDeliveryEnvelope(envelope) || envelope.channel !== 'whatsapp' || envelope.sessionKey !== port.sessionKey || envelope.origin === 'media_completion') throw new Error('invalid_recovery_envelope');
+          if (delegatedVideo) {
+            const delegate = await port.openMayuri?.('animation');
+            if (!delegate?.sendVideo || !delegate.online()) throw Error('animation_delegate_unavailable');
+            animationDelegate = delegate;
+            animationRun = envelope.runId;
+          }
           await settleTyped(restoreAnimation(envelope, video));
           port.delivered?.();
         },
@@ -663,10 +690,12 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           disableBlockStreaming: true,
           onAgentRunStart: (id: string) => {
             runId = id;
-            const actor = port.sendSavedSticker && !port.inboundVoice && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
+            const actor = !port.inboundVoice && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
+              ...(port.artRequest && port.conversationId.endsWith('@g.us') && (actor === 'main' || actor === 'okabe')
+                ? { brief: { group: port.conversationId, sender: actor, request: port.artRequest } } : {}),
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
-              ...(actor ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor) } : {}),
+              ...(actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor) } : {}),
             });
             if (port.referenceImages?.length) deliveryRuns.bindAnimationImages(runId, port.sessionKey, port.referenceImages);
           },
@@ -694,7 +723,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
               try {
                 const envelope = await deliveryRuns.prepare(id);
                 if (!deliveryRuns.animationActive(id, port.sessionKey) || envelope.silent) return;
-                port.checkpoint?.(envelope, undefined, animationCheckpoint(envelope));
+                port.checkpoint?.(envelope, undefined, animationCheckpoint(envelope), Boolean(animationDelegate));
                 await settleTyped(envelope);
                 port.delivered?.();
               } catch {

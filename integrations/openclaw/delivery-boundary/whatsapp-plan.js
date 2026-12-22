@@ -171,19 +171,20 @@ function createWhatsAppReplyPlan(params) {
   const humanGroup = companionTurn?.human && companionTurn.chatJid === params.inbound.conversation.id;
   const attachment = params.inbound.media?.length === 1 ? params.inbound.media[0] : undefined;
   const plan = boundary.createWhatsAppPlan({
+    artRequest: humanGroup ? params.inbound.message?.rawBody?.trim().slice(0, 2000) : undefined,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
       ? async bytes => receipt(await params.transport.sendMedia(stickerPayload(bytes), stickerQuote()))
       : undefined,
     deferAnimation: (job) => { if (turn) turn.animation = job; },
-    checkpoint: (envelope, intent, video) => {
+    checkpoint: (envelope, intent, video, delegatedVideo) => {
       const { accountId, agentId } = params.route;
       const { conversationId, conversationKind, chatJid, senderJid, recipientJid } = params.transport;
       turn?.checkpoint({
         route: { accountId, agentId, sessionKey },
         address: { conversationId, conversationKind, chatJid, senderJid, recipientJid },
         inbound: { event: { id: messageId }, conversation: { id: conversationId } },
-        envelope, video,
+        envelope, video, delegatedVideo,
       }, intent);
     },
     delivered: () => turn?.delivered(),
@@ -195,21 +196,28 @@ function createWhatsAppReplyPlan(params) {
       : undefined,
     openMayuri: async purpose => {
       const sticker = purpose === 'sticker';
-      if (sticker && !['secondary', 'okabe'].includes(params.route.accountId)) return;
+      const animation = purpose === 'animation';
+      if (!['secondary', 'okabe'].includes(params.route.accountId)) return;
       const group = companionTurn?.chatJid;
       const participant = params.transport.senderJid;
       if (!companionTurn?.human || !group || group !== params.inbound.conversation.id ||
           !participant || !messageId ||
-          (!sticker && (params.inbound.mentions?.wasMentioned || params.inbound.identityMentions?.length)) ||
+          (!purpose && (params.inbound.mentions?.wasMentioned || params.inbound.identityMentions?.length)) ||
           !companionTurn.locals.some(entry => entry.accountId === 'mayuri')) return;
       const { getActiveWebListener } = await import('./light-runtime-api.js');
       const listener = () => getActiveWebListener('mayuri');
       const ready = listener();
-      if (!ready || (sticker && !ready.sendSticker)) return;
+      if (!ready || (sticker && !ready.sendSticker) || (animation && !ready.sendAnimation)) return;
       await ready.assertSendReady(group);
       return {
         online: () => Boolean(listener()),
         react: emoji => listener()?.sendReaction(group, messageId, emoji, false, participant),
+        sendVideo: animation ? async asset => {
+          const sender = listener();
+          if (!sender?.sendAnimation) throw Error('animation_delegate_unavailable');
+          markSending();
+          return receipt(await sender.sendAnimation(group, asset.bytes, quote()));
+        } : undefined,
         sendSticker: sticker ? async (bytes, caption) => {
           const sender = listener();
           if (!sender) return;
@@ -219,6 +227,7 @@ function createWhatsAppReplyPlan(params) {
             async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
         sendImage: async (asset, caption) => {
+          if (animation) throw Error('animation_delegate_image_rejected');
           if (sticker) throw Error('sticker_delegate_image_rejected');
           const prepared = await prepareWhatsAppOutboundMedia({ buffer: asset.bytes, contentType: asset.mimeType });
           const sender = listener();
@@ -514,6 +523,6 @@ async function recoverAmadeusReplies(options, socketSession, groupMetadata) {
     }
     const transport = { ...address, ...amadeusReplyTransport(address.chatJid, groupMetadata, socketSession.sendTrackedMessage) };
     const plan = createWhatsAppReplyPlan({ route, inbound, transport, cfg: options.loadConfig?.() ?? options.cfg, context: {}, amadeusTurn: turn });
-    await plan.resumeWhatsAppDelivery(envelope, snapshot.video);
+    await plan.resumeWhatsAppDelivery(envelope, snapshot.video, snapshot.delegatedVideo);
   });
 }

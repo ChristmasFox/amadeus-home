@@ -1,3 +1,4 @@
+import { artQuality, mayuriDesign, qualityField, type ArtQuality } from './mayuri-art.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
@@ -18,7 +19,7 @@ import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
 
 const name = 'amadeus_sticker';
-type MakeSticker = TaskIntro & StickerOptions & { description?: string } & (
+type MakeSticker = TaskIntro & StickerOptions & { quality?: ArtQuality; description?: string } & (
   | { action: 'animate'; prompt: string; useReference?: boolean }
   | { action: 'convert' } | { action: 'revise' }
   | { action: 'create' | 'edit'; prompt: string }
@@ -29,6 +30,7 @@ type StickerCommand = StickerRequest | { action: 'list' };
 
 const parameters = Type.Object({
   ...introFields,
+  quality: qualityField,
   action: Type.Union([Type.Literal('animate'), Type.Literal('convert'), Type.Literal('revise'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list')]),
   id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$', description: 'Only for send. Use the exact ID returned by list.' })),
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
@@ -49,6 +51,7 @@ function valid(input: unknown): input is StickerCommand {
   if (!input || typeof input !== 'object') return false;
   const p = input as Record<string, unknown>;
   if (!Object.keys(p).every(k => Object.hasOwn(parameters.properties, k))) return false;
+  if (p.quality !== undefined && !artQuality(p.quality)) return false;
   if (p.id !== undefined && (typeof p.id !== 'string' || !/^[0-9a-f]{8}$/u.test(p.id))) return false;
   if (p.description !== undefined && (typeof p.description !== 'string' || !p.description.trim()
     || p.description.length > 100 || /\p{C}/u.test(p.description))) return false;
@@ -120,7 +123,7 @@ async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: 
   if (!configuredLogicalModel) throw Error('missing_image_model');
   const request = {
     cfg: api.config, imageRouteContext: { configuredLogicalModel, runId, ...(motion ? { nativeGif: true } : { sticker: true }) },
-    count: 1, size: motion ? 'auto' : '1024x1024', autoProviderFallback: false, timeoutMs: 300_000,
+    quality: input.quality ?? 'auto', count: 1, size: motion ? 'auto' : '1024x1024', autoProviderFallback: false, timeoutMs: 300_000,
     prompt: [motion
       ? 'Generate one square seamless looping animated GIF, about two seconds, smooth motion returning to the first pose, fixed camera, full subject inside margins throughout. No text or border.'
       : 'Make one square static sticker, no text or border.',
@@ -135,7 +138,7 @@ async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: 
   return bytes;
 }
 
-async function stickerCaption(api: OpenClawPluginApi, scope: string, runId: string, bytes: Buffer, count: number) {
+async function stickerCaption(api: OpenClawPluginApi, scope: string, runId: string, bytes: Buffer, count: number, requestContext?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'lab-sticker-'));
   try {
     const filePath = join(dir, 'preview.webp');
@@ -143,7 +146,7 @@ async function stickerCaption(api: OpenClawPluginApi, scope: string, runId: stri
     const describe = createImageCaptionEnricher(api, undefined, { timeoutMs: 35_000, maxAttempts: 1 });
     const direct = directArtist(scope);
     const { caption } = await describe({
-      taskId: runId, medium: 'sticker', ...(count > 1 ? { stickerChoices: count } : {}), filePath, mimeType: 'image/webp', agentId: direct ?? 'mayuri',
+      taskId: runId, medium: 'sticker', ...(requestContext ? { requestContext } : {}), ...(count > 1 ? { stickerChoices: count } : {}), filePath, mimeType: 'image/webp', agentId: direct ?? 'mayuri',
       sessionKey: direct ? scope : 'agent:mayuri:whatsapp:group:' + scope + ':thread:whatsapp-account-mayuri',
       channel: 'whatsapp', requestLanguage: 'chinese',
     });
@@ -160,6 +163,7 @@ export function selectSticker(variants: Buffer[], answer?: string) {
   if (variants.length > 1 && !choice) return fallback;
   const bytes = variants[choice ? Number(choice[1]) - 1 : 0];
   const caption = (choice ? choice[2]! : answer).trim();
+  if (bytes && caption === '留白') return { bytes, caption: undefined };
   if (!bytes || !/\p{Script=Han}/u.test(caption) || /[@＠<>\[\]`{}|｜]|https?:|NO_REPLY|HEARTBEAT_OK/iu.test(caption)) return fallback;
   return { bytes, caption };
 }
@@ -260,7 +264,11 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (theater) await port.sendText(theater.ack || theater.first, true, theater);
     if (!active()) return;
     const signal = AbortSignal.timeout(330_000);
-    const source = await stickerSource(api, { ...input, ...options }, runId, reference).catch(error => {
+    const brief = delegate && deliveryRuns.artBrief(runId, port.sessionKey);
+    const design = brief && input.action !== 'convert' && input.action !== 'revise'
+      ? await mayuriDesign(api, brief, animated ? 'animated sticker' : 'sticker', input.prompt, input.quality, signal) : undefined;
+    if (!active()) return;
+    const source = await stickerSource(api, { ...input, ...options, ...design }, runId, reference).catch(error => {
       if (input.action !== 'convert') {
         failure = fallbackMessage(language, {
           kind: 'failed', taskId: runId, agentId: actor, channel: 'whatsapp', sessionKey: port.sessionKey,
@@ -272,7 +280,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (!active()) return;
     const { variants, preview, choices } = await render(source, options, signal);
     if (!active()) return;
-    const answer = await describe(api, scope, runId, preview, variants.length).catch(() => undefined);
+    const answer = await describe(api, scope, runId, preview, variants.length, design?.prompt || port.artRequest).catch(() => undefined);
     const { bytes: poster, caption } = selectSticker(variants, answer);
     const selected = choices?.[variants.findIndex(item => item === poster)];
     const finalOptions = { ...options, ...selected };

@@ -1,3 +1,4 @@
+import type { ArtQuality } from './mayuri-art.js';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { open, realpath, writeFile } from 'node:fs/promises';
@@ -7,6 +8,7 @@ import { deliveryRuns } from './delivery-runs.js';
 import { animationReferencePaths } from './image-assets.js';
 
 type Gif = {
+  quality?: ArtQuality | undefined;
   prompt: string;
   useReference?: boolean;
 };
@@ -61,7 +63,7 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   // The pinned OpenClaw transport checks the configured logical model before it selects a backend.
   const request = {
     cfg: api.config, imageRouteContext: { configuredLogicalModel, runId: turn.runId, nativeGif: true },
-    prompt, count: 1, size: 'auto', autoProviderFallback: false, timeoutMs: 300_000,
+    prompt, quality: input.quality ?? 'auto', count: 1, size: 'auto', autoProviderFallback: false, timeoutMs: 300_000,
     ...(inputImages.length ? { inputImages } : {}),
   };
   signal.throwIfAborted();
