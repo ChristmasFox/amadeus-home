@@ -18,6 +18,13 @@ const template = await readFile(new URL('../integrations/openclaw/delivery-bound
 const statusTemplate = await readFile(new URL('../integrations/openclaw/delivery-boundary/whatsapp-status-reaction.js', import.meta.url),'utf8');
 const acorn=createRequire(host+'/package.json')('acorn');
 function acornParse(source){return acorn.parse(source,{ecmaVersion:'latest',sourceType:'module'});}
+import { patchArtWorker, workerModule } from '../integrations/openclaw/delivery-boundary/art-worker.mjs';
+const workerSource = await readFile(host+'/dist/'+workerModule,'utf8');
+const workerPatch = patchArtWorker(workerSource);
+acornParse(workerPatch);
+assert.ok(workerPatch.includes('pluginSubagentToolsAllow: ["amadeus_workshop"]'));
+assert.ok(workerPatch.includes('attachments: params.artworkAttachments'));
+assert.throws(()=>patchArtWorker(workerSource+' '), /upstream_changed/);
 const transformed=installSource(original,template,host,statusTemplate);
 // Live-module verification: the installed module carries every template hook;
 // a stale boundary (e.g. without sendReaction) must fail the deploy.
@@ -803,6 +810,14 @@ vm.runInNewContext(body+'\nglobalThis.createPlan=createWhatsAppReplyPlan;',scope
 const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event:{id:'m'},conversation:{id:'chat'},media:[]},transport:{chatJid:'chat',reply:async text=>{provider.push({text});return{providerAccepted:true,messageId:'t'};},sendMedia:async payload=>{provider.push(payload);return{providerAccepted:true,messageId:'a'};}}};
 {
   const group = '123456@g.us', participant = 'human@lid', calls = [];
+  const introStart = transformed.indexOf('sendArtworkIntro: options.accountId');
+  const introEnd = transformed.indexOf('} : undefined', introStart) + '} : undefined'.length;
+  const introSender = accountId => vm.runInNewContext('({' + transformed.slice(introStart, introEnd) + '}).sendArtworkIntro', {
+    options: { accountId },
+    socketSession: { sendTrackedMessage: async (...args) => { calls.push(args); return { key: { id: 'intro', fromMe:true, remoteJid:group } }; } },
+    normalizeWhatsAppSendResult: result => ({providerAccepted:true,messageId:result.key.id}),
+  });
+  assert.equal(introSender('secondary'), undefined);
   const animationStart = transformed.indexOf('sendAnimation: options.accountId');
   const animationEnd = transformed.indexOf('} : undefined', animationStart) + '} : undefined'.length;
   const animationSender = accountId => vm.runInNewContext('({' + transformed.slice(animationStart, animationEnd) + '}).sendAnimation', {
@@ -826,6 +841,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   const listener = {
     assertSendReady: async jid => assert.equal(jid, group),
     sendAnimation: animationSender('mayuri'),
+    sendArtworkIntro: introSender('mayuri'),
     sendSticker: stickerSender('mayuri'),
     sendReaction: async (...args) => calls.push(args),
     sendMessage: async (...args) => { calls.push(args); return { providerAccepted: true, messageId: 'delivered' }; },
@@ -851,7 +867,19 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' } });
   assert.equal(await port.openMayuri(), undefined);
   make(input);
+  make({...input,amadeusQuoteSender:{jid:'mayuri@lid'}});
+  assert.equal(port.preferredArtist,'mayuri');
+  make({...input,amadeusQuoteSender:{jid:'mayuri@lid'},inbound:{...input.inbound,identityMentions:[{platformUserId:'secondary@lid'}]}});
+  assert.equal(port.preferredArtist,'main');
+  make(input);
   const delegate = await port.openMayuri();
+  let editIntro;
+  await delegate.sendIntro('小伞～',{first:'开场',play:edit=>{editIntro=edit;}});
+  assert.equal(calls.pop()[1].text,'小伞～\n\n开场');
+  await editIntro('落幕');
+  const edited = calls.pop()[1];
+  assert.deepEqual({...edited.edit},{fromMe:true,id:'intro',remoteJid:group});
+  assert.equal(edited.text,'小伞～\n\n落幕');
   await delegate.react('🎨');
   const bytes = Buffer.from('fixture');
   const receipt = await delegate.sendImage({ bytes, mimeType: 'image/png' }, '完成啦');

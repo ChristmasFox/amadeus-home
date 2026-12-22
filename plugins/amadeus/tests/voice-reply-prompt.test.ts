@@ -182,8 +182,8 @@ test('Kurisu keeps sticker tools in both contexts but delegates only in the Lab 
   assert.match(dm, /deliverAs="self"/);
   assert.doesNotMatch(dm, /由真由理制作并发出/);
   const group = await prompt('group:' + [...TEST_GROUP_IDS][0]);
-  assert.match(group, /由真由理制作并发出/);
-  assert.match(group, /deliverAs="mayuri"/);
+  assert.match(group, /to 填 mayuri/);
+  assert.match(group, /amadeus_delegate/);
   assert.doesNotMatch(group, /公众人物|已有版权角色|受版权保护的角色|露骨内容/u);
 });
 
@@ -195,11 +195,11 @@ test('Lab handoff separates the requester reaction from Mayuri’s creative choi
   const group = 'group:' + [...TEST_GROUP_IDS][0];
   for (const agent of ['main', 'okabe']) {
     const context = await prompt(agent, group);
-    assert.match(context, /委托真由理做贴纸、图片或动画时，在 receiptText 里自然提到真由理/u);
-    assert.match(context, /由她来创作/u);
+    assert.match(context, /委托时在 receiptText 里自然提到真由理/u);
+    assert.match(context, /to 填 mayuri/u);
     assert.match(context, /自由发挥，不套固定句式/u);
-    assert.match(context, /不要另发交接消息或 @ 同伴/u);
-    assert.match(context, /prompt 只转述群友的要求/u);
+    assert.match(context, /不要真的 @ 或另发交接消息/u);
+    assert.match(context, /自动带上用户原话和附件/u);
   }
   for (const route of [group, 'mayuri:direct:peer']) {
     const context = await prompt('mayuri', route);

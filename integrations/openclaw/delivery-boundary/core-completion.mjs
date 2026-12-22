@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { installArtWorker } from "./art-worker.mjs";
 // Version-pinned native image route authority plus accepted/success/failure
 // lifecycle integration for OpenClaw 2026.9.4 task boundaries.
 import { createHash } from 'node:crypto';
@@ -171,6 +172,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (!argv.includes('--apply')) { console.log('IMAGE_GENERATION_LIFECYCLE=plan'); return; }
   const routeModules = await installImageRouteAuthorityModules(root);
   const completionModule = await installCompletionCaptionModule(root);
+  await installArtWorker(root);
   const mode = (await stat(path)).mode & 0o777;
   const temporary = `${path}.lifecycle-tmp`;
   await writeFile(temporary, output); await chmod(temporary, mode); await rename(temporary, path);

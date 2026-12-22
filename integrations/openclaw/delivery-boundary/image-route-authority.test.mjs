@@ -1,3 +1,4 @@
+import { workerModule } from './art-worker.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -490,7 +491,7 @@ test('pinned installer patches all OpenClaw runtime modules as a build-time unit
     await mkdir(join(root, 'dist'), { recursive: true });
     await symlink(dirname(openclawRoot), join(root, 'node_modules'), 'dir');
     await writeFile(join(root, 'package.json'), JSON.stringify({ version: '2026.9.4', name: 'openclaw-fixture' }));
-    for (const name of [CORE_PIN.module, IMAGE_ROUTE_AUTHORITY_PIN.runtimeModule, IMAGE_ROUTE_AUTHORITY_PIN.openaiProviderModule, COMPLETION_CAPTION_PIN.module]) {
+    for (const name of [workerModule, CORE_PIN.module, IMAGE_ROUTE_AUTHORITY_PIN.runtimeModule, IMAGE_ROUTE_AUTHORITY_PIN.openaiProviderModule, COMPLETION_CAPTION_PIN.module]) {
       await copyFile(join(openclawDist, name), join(root, 'dist', name));
     }
 
@@ -499,6 +500,9 @@ test('pinned installer patches all OpenClaw runtime modules as a build-time unit
     const runtime = await readFile(join(root, 'dist', IMAGE_ROUTE_AUTHORITY_PIN.runtimeModule), 'utf8');
     const provider = await readFile(join(root, 'dist', IMAGE_ROUTE_AUTHORITY_PIN.openaiProviderModule), 'utf8');
     const completion = await readFile(join(root, 'dist', COMPLETION_CAPTION_PIN.module), 'utf8');
+    const artist = await readFile(join(root,'dist',workerModule),'utf8');
+    parseModule(artist);
+    assert.match(artist,/art_worker_scope/);
     parseModule(tool);
     parseModule(runtime);
     parseModule(provider);

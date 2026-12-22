@@ -25,7 +25,7 @@ for name in ('okabe', 'mayuri'):
 for _ in range(2):
     prepare.ensure_companion_animation(config['channels']['whatsapp'])
     for name in ('okabe', 'mayuri'):
-        assert accounts[name]['groups']['*']['tools']['allow'] == [*prepare.LEGACY_COMPANION_TOOLS, 'amadeus_animation', 'amadeus_sticker', 'amadeus_status_photo']
+        assert accounts[name]['groups']['*']['tools']['allow'] == [*prepare.LEGACY_COMPANION_TOOLS, 'amadeus_animation', 'amadeus_sticker', 'amadeus_status_photo', 'amadeus_delegate']
 source = Path('scripts/deploy-openclaw.sh').read_text()
 anchor = 'orb -m "$MACHINE" -u root python3 - "$OPENCLAW_DATA_DIR/config/openclaw.json" "$ROOT_DIR/integrations/openclaw/openclaw.json.example" <<\'PY\'\n'
 assert source.count(anchor) == 1

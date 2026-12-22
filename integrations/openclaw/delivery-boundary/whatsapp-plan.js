@@ -170,7 +170,20 @@ function createWhatsAppReplyPlan(params) {
   const direct = params.transport.conversationKind === 'direct' && sessionKey?.includes(':direct:');
   const humanGroup = companionTurn?.human && companionTurn.chatJid === params.inbound.conversation.id;
   const attachment = params.inbound.media?.length === 1 ? params.inbound.media[0] : undefined;
+  const preferredArtist = (() => {
+    if (!humanGroup) return;
+    const targets = (params.inbound.identityMentions ?? []).map(item => ({ jid: item.platformUserId }));
+    if (params.amadeusQuoteSender) targets.push(params.amadeusQuoteSender);
+    for (const target of targets) {
+      try {
+        const identity = resolveComparableIdentity(target, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
+        const peer = companionTurn.locals.find(entry => identitiesMatch(identity, entry.peer));
+        if (peer) return peer.accountId === 'secondary' ? 'main' : peer.accountId;
+      } catch { /* Only verified account identifiers can select a preferred artist. */ }
+    }
+  })();
   const plan = boundary.createWhatsAppPlan({
+    preferredArtist,
     artRequest: humanGroup ? params.inbound.message?.rawBody?.trim().slice(0, 2000) : undefined,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
@@ -211,6 +224,14 @@ function createWhatsAppReplyPlan(params) {
       await ready.assertSendReady(group);
       return {
         online: () => Boolean(listener()),
+        sendIntro: ready.sendArtworkIntro ? async (text, theater) => {
+          const sender = listener();
+          if (!sender) throw Error('artist_offline');
+          const render = body => text + '\n\n' + body;
+          return receipt(await sender.sendArtworkIntro(group, render(theater.first), quote(), edit => {
+            void theater.play(line => edit(render(line)));
+          }));
+        } : undefined,
         react: emoji => listener()?.sendReaction(group, messageId, emoji, false, participant),
         sendVideo: animation ? async asset => {
           const sender = listener();
@@ -232,6 +253,7 @@ function createWhatsAppReplyPlan(params) {
           const prepared = await prepareWhatsAppOutboundMedia({ buffer: asset.bytes, contentType: asset.mimeType });
           const sender = listener();
           if (!sender) return;
+          markSending();
           return receipt(await sender.sendMessage(group, caption ?? '', prepared.buffer, prepared.contentType ?? asset.mimeType, {
             accountId: 'mayuri',
             quotedMessageKey: { id: messageId, remoteJid: group, fromMe: false, participant, messageText: '' },

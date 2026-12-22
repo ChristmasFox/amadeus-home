@@ -1,4 +1,4 @@
-import { artQuality, mayuriDesign, qualityField } from './mayuri-art.js';
+import { artQuality, qualityField } from './mayuri-art.js';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ const name = 'amadeus_animation';
 const parameters = Type.Object({
   ...introFields,
   quality: qualityField,
-  deliverAs: Type.Optional(Type.Union([Type.Literal('self'), Type.Literal('mayuri')], { description: '群里默认委托真由理填 mayuri，指定本人或私聊填 self。' })),
+  deliverAs: Type.Optional(Type.Union([Type.Literal('self'), Type.Literal('mayuri')], { description: '自己制作填 self，群内委托改用 amadeus_delegate。' })),
   prompt: Type.String({ minLength: 1, maxLength: 1600, description: 'Subject, motion and seamless loop for a native animated GIF.' }),
   useReference: Type.Optional(Type.Boolean({ description: 'Use the reference images attached to this request.' })),
   seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10, default: 5 })),
@@ -34,7 +34,7 @@ function valid(input: Animation): boolean {
     && (input.seconds === undefined || (Number.isInteger(input.seconds) && input.seconds >= 3 && input.seconds <= 10));
 }
 
-async function render(input: Animation, signal: AbortSignal, gif: Buffer): Promise<Buffer> {
+export async function renderAnimation(input: Pick<Animation, 'seconds'>, signal: AbortSignal, gif: Buffer): Promise<Buffer> {
   const dir = await mkdtemp(join(tmpdir(), 'amadeus-animation-'));
   const file = join(dir, 'clip.mp4');
   try {
@@ -48,7 +48,7 @@ async function render(input: Animation, signal: AbortSignal, gif: Buffer): Promi
 
 type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string, status?: AnimationStatus, queue?: Promise<void>, intro?: TaskIntro) => Promise<string>;
 
-export function registerAnimation(api: OpenClawPluginApi, renderClip = render, notice?: AnimationNotice): void {
+export function registerAnimation(api: OpenClawPluginApi, renderClip: (input: Animation, signal: AbortSignal, gif: Buffer) => Promise<Buffer> = renderAnimation, notice?: AnimationNotice): void {
   api.registerTool(context => {
     if (!animationAgent(context.sessionKey)) return null;
     return {
@@ -109,10 +109,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip = render, n
       if (prior) await prior;
       check();
       stage = 'image';
-      const brief = input.deliverAs === 'mayuri' && deliveryRuns.artBrief(runId, session);
-      const design = brief ? await mayuriDesign(api, brief, 'animation', input.prompt, input.quality, signal) : undefined;
-      check();
-      const gif = await generateGif(api, { ...input, ...design }, { session, runId, references }, signal);
+      const gif = await generateGif(api, input, { session, runId, references }, signal);
       check();
       stage = 'render';
       const bytes = await renderClip(input, signal, gif);

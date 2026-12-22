@@ -1,4 +1,4 @@
-import type { ArtBrief } from './mayuri-art.js';
+import type { ArtBrief, Delegation } from './mayuri-art.js';
 import type { StickerChoice } from './sticker-choice.js';
 import type { StickerRequest } from './sticker.js';
 import { animationFailures, type AnimationFailure } from './animation-status.js';
@@ -19,7 +19,7 @@ export type MediaCompletion = Readonly<{
 
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; brief?: ArtBrief; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; brief?: ArtBrief; delegation?: Delegation; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -139,7 +139,7 @@ export class DeliveryRuns {
   stickerChoice(runId: string, session: string): StickerChoice | undefined {
     const run = this.runs.get(runId);
     if (run?.context.sessionKey === session && run.context.channel === 'whatsapp' && run.context.origin === 'external_user'
-      && !run.agentFailed && !run.statusPhoto && !run.animation && !run.sticker && !run.jobs.length) return run.choice;
+      && !run.agentFailed && !run.statusPhoto && !run.animation && !run.sticker && !run.delegation && !run.jobs.length) return run.choice;
   }
   setOrigin(runId: string, origin: DeliveryContext['origin']): void {
     const run = this.runs.get(runId);
@@ -172,7 +172,7 @@ export class DeliveryRuns {
   clearSession(sessionKey: string): void {
     this.sessions.delete(sessionKey);
     for (const run of this.runs.values()) {
-      if (run.context.sessionKey === sessionKey && run.backgroundAnimation && (run.animation || run.sticker)) run.agentFailed = true;
+      if (run.context.sessionKey === sessionKey && run.backgroundAnimation && (run.animation || run.sticker || run.delegation)) run.agentFailed = true;
     }
   }
   backgroundAnimation(runId: string): boolean {
@@ -182,7 +182,7 @@ export class DeliveryRuns {
   animationActive(runId: string, session: string): boolean {
     const run = this.runs.get(runId);
     return run?.context.sessionKey === session && !run.agentFailed
-      && (this.backgroundAnimation(runId) || this.runIdFor(session) === runId);
+      && ((run.delegation && run.backgroundAnimation) || this.backgroundAnimation(runId) || this.runIdFor(session) === runId);
   }
   channelFor(runId: string): string | undefined { return this.runs.get(runId)?.context.channel; }
   originFor(runId: string): DeliveryContext['origin'] | undefined { return this.runs.get(runId)?.context.origin; }
@@ -214,6 +214,16 @@ export class DeliveryRuns {
     const run = this.claimMediaJob(runId, session);
     if (run && !run.jobs.length) run.statusPhoto = part;
   }
+  delegate(runId: string, session: string, order: Delegation) {
+    const run = this.claimMediaJob(runId, session);
+    const brief = this.artBrief(runId, session);
+    if (!run?.backgroundAnimation || !brief || brief.sender === 'mayuri' || run.jobs.length) return;
+    run.delegation = order;
+  }
+  delegationFor(runId: string, session?: string) {
+    const run = this.runs.get(runId);
+    if (run && !run.agentFailed && (!session || run.context.sessionKey === session)) return run.delegation;
+  }
   claimSticker(runId: string, session: string, input: StickerRequest): void {
     const run = this.claimMediaJob(runId, session);
     if (run?.backgroundAnimation) run.sticker = { ...input };
@@ -225,7 +235,7 @@ export class DeliveryRuns {
   }
   private claimMediaJob(runId: string, sessionKey?: string) {
     const run = this.runs.get(runId);
-    if (!run || run.statusPhoto || run.sticker || run.animation || run.prepared || run.preparing || run.agentFailed) return;
+    if (!run || run.statusPhoto || run.sticker || run.delegation || run.animation || run.prepared || run.preparing || run.agentFailed) return;
     const context = run.context;
     if (context.channel !== 'whatsapp' || (context.origin !== 'external_user' && context.origin !== 'inbound_voice')
       || (sessionKey && sessionKey !== context.sessionKey) || this.runIdFor(context.sessionKey) !== runId) return;

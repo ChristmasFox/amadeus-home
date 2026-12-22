@@ -121,7 +121,7 @@ export function patchImageGenerationToolSource(original) {
 `image: Type.Optional(Type.String({ description: "Reference image path/URL for edit." })),`,
 `receiptText: Type.Optional(Type.String({ description: "Lab group: one original in-character Chinese line acknowledging this particular image request. When delegating, share your reaction and leave the design to the artist." })),
         receiptEmoji: Type.Optional(Type.String({ description: "Leave empty. Task reactions are managed automatically." })),
-        deliverAs: optionalStringEnum(["self", "mayuri"], { description: "WhatsApp Lab groups: use mayuri for unassigned artwork, self when explicitly asked to draw it yourself or taking your own selfie. A mention alone does not specify the artist. Does not change the chat." }),
+        deliverAs: optionalStringEnum(["self", "mayuri"], { description: "WhatsApp Lab groups: use amadeus_delegate for unassigned artwork, self when explicitly asked to draw it yourself or taking your own selfie. A mention alone does not specify the artist. Does not change the chat." }),
         image: Type.Optional(Type.String({ description: "Reference image path/URL for edit; the amadeus-image route accepts a PNG/JPEG/WebP reference up to 10 MiB." })),`,
     'agent-visible reference limit');
   output = replaceOnce(output,

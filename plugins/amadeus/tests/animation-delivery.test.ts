@@ -110,7 +110,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
       agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
       subagent: { complete: async () => ({ text: 'low|小猫把鱼尾当成钟摆' }) },
       imageGeneration: { generate: async ({prompt, quality}: {prompt:string; quality:string}) => {
-        assert.equal(quality, delegated ? 'low' : 'auto');
+        assert.equal(quality, 'auto');
         prompts.push(prompt);
         return { images: [{buffer: Buffer.from('GIF89a')}] };
       } },
@@ -202,7 +202,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   finish(bytes);
   await pending;
   assert.equal(prompts.length, 1);
-  assert.match(prompts[0]!, delegated ? /小猫把鱼尾当成钟摆/u : /橘猫追鱼/u);
+  assert.match(prompts[0]!, /橘猫追鱼/u);
   if (chat !== 'group') {
     assert.equal(edits.length, 1);
     assert.match(edits[0]!, /完成啦/u);

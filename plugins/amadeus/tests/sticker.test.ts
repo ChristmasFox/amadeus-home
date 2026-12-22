@@ -91,14 +91,14 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   return {designsBy,plan,jobs,submit,messages,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
 }
 
-test('Okabe passes the brief to Mayuri once before rendering, and she can pick silently', async () => {
+test('Legacy queued stickers finish without requesting a second design', async () => {
   const job = turn('okabe');
   job.submit({action:'create', prompt:'cat', quality:'auto'});
   job.plan.finalize({});
   await Promise.all(job.jobs);
-  assert.deepEqual(job.designsBy, ['mayuri']);
-  assert.match(job.requests[0]!.prompt, /hiding in a hat/);
-  assert.equal(job.requests[0]!.quality, 'high');
+  assert.deepEqual(job.designsBy, []);
+  assert.match(job.requests[0]!.prompt, /cat/);
+  assert.equal(job.requests[0]!.quality, 'auto');
   assert.ok(job.reactions.includes('mayuri✂️'));
   assert.deepEqual(selectSticker([png, webp], '2|留白'), { bytes: webp, caption: undefined });
 });

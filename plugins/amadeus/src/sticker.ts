@@ -1,4 +1,4 @@
-import { artQuality, mayuriDesign, qualityField, type ArtQuality } from './mayuri-art.js';
+import { artQuality, qualityField, type ArtQuality } from './mayuri-art.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
@@ -10,7 +10,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { introFields, taskIntro, type TaskIntro } from './task-intro.js';
 import { Type } from 'typebox';
-import type { WhatsAppDeliveryPort } from './delivery-boundary.js';
+import type { ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist, directArtist, albumScope } from './drawing-theater.js';
 import { imageType, readReference } from './native-gif.js';
@@ -19,7 +19,7 @@ import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
 
 const name = 'amadeus_sticker';
-type MakeSticker = TaskIntro & StickerOptions & { quality?: ArtQuality; description?: string } & (
+export type MakeSticker = TaskIntro & StickerOptions & { quality?: ArtQuality; description?: string } & (
   | { action: 'animate'; prompt: string; useReference?: boolean }
   | { action: 'convert' } | { action: 'revise' }
   | { action: 'create' | 'edit'; prompt: string }
@@ -28,7 +28,7 @@ type MakeSticker = TaskIntro & StickerOptions & { quality?: ArtQuality; descript
 export type StickerRequest = MakeSticker | { action: 'save'; description: string } | { action: 'send'; id: string };
 type StickerCommand = StickerRequest | { action: 'list' };
 
-const parameters = Type.Object({
+export const stickerParameters = Type.Object({
   ...introFields,
   quality: qualityField,
   action: Type.Union([Type.Literal('animate'), Type.Literal('convert'), Type.Literal('revise'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list')]),
@@ -47,10 +47,10 @@ const parameters = Type.Object({
   })),
 }, { additionalProperties: false });
 
-function valid(input: unknown): input is StickerCommand {
+export function validSticker(input: unknown): input is StickerCommand {
   if (!input || typeof input !== 'object') return false;
   const p = input as Record<string, unknown>;
-  if (!Object.keys(p).every(k => Object.hasOwn(parameters.properties, k))) return false;
+  if (!Object.keys(p).every(k => Object.hasOwn(stickerParameters.properties, k))) return false;
   if (p.quality !== undefined && !artQuality(p.quality)) return false;
   if (p.id !== undefined && (typeof p.id !== 'string' || !/^[0-9a-f]{8}$/u.test(p.id))) return false;
   if (p.description !== undefined && (typeof p.description !== 'string' || !p.description.trim()
@@ -83,10 +83,10 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
     return session && match && labArtist(session, match[1] === 'main' ? 'secondary' : match[1]!, match[2]!) && enabled(match[2]!);
   }
   api.registerTool(ctx => !allowed(ctx.sessionKey) ? null : {
-    name, label: directArtist(ctx.sessionKey) ? '贴纸工坊' : '真由理贴纸工坊', parameters, catalogMode: 'direct-only',
+    name, label: directArtist(ctx.sessionKey) ? '贴纸工坊' : '真由理贴纸工坊', parameters: stickerParameters, catalogMode: 'direct-only',
     description: 'Make a native WhatsApp sticker. animate for looping animated stickers with motion prompt, useReference=true for one supplied still. Other creation actions are static. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create. Only on explicit request: save a native sticker with description, list this chat album, send by listed id as yourself. Do not supply paths. Never retry.',
     async execute(_id, raw) {
-      if (!valid(raw)) return textResult('贴纸参数不正确。', { status: 'invalid' });
+      if (!validSticker(raw)) return textResult('贴纸参数不正确。', { status: 'invalid' });
       if (raw.action === 'list') {
         const group = directArtist(ctx.sessionKey) ? ctx.sessionKey! : ctx.sessionKey!.split(':')[4]!;
         const entries = new StickerAlbum(configFor(api).labLifeStateFile, group).list();
@@ -97,7 +97,7 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
   }, { name });
   api.on('after_tool_call', (event, ctx) => {
     const id = event.runId ?? ctx.runId;
-    if (event.toolName !== name || event.error || !id || !ctx.sessionKey || !allowed(ctx.sessionKey) || !valid(event.params) || event.params.action === 'list') return;
+    if (event.toolName !== name || event.error || !id || !ctx.sessionKey || !allowed(ctx.sessionKey) || !validSticker(event.params) || event.params.action === 'list') return;
     deliveryRuns.claimSticker(id, ctx.sessionKey, event.params);
   }, { matcher: [name] });
 }
@@ -138,15 +138,15 @@ async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: 
   return bytes;
 }
 
-async function stickerCaption(api: OpenClawPluginApi, scope: string, runId: string, bytes: Buffer, count: number, requestContext?: string) {
+export async function artworkCaption(api: OpenClawPluginApi, scope: string, runId: string, bytes: Buffer, count: number, requestContext?: string, imageMime?: string, captioner?: ReturnType<typeof createImageCaptionEnricher>) {
   const dir = await mkdtemp(join(tmpdir(), 'lab-sticker-'));
   try {
-    const filePath = join(dir, 'preview.webp');
+    const filePath = join(dir, 'preview.' + (imageMime?.split('/')[1] ?? 'webp'));
     await writeFile(filePath, bytes, { mode: 0o600 });
-    const describe = createImageCaptionEnricher(api, undefined, { timeoutMs: 35_000, maxAttempts: 1 });
+    const describe = captioner ?? createImageCaptionEnricher(api, undefined, { timeoutMs: 35_000, maxAttempts: 1 });
     const direct = directArtist(scope);
     const { caption } = await describe({
-      taskId: runId, medium: 'sticker', ...(requestContext ? { requestContext } : {}), ...(count > 1 ? { stickerChoices: count } : {}), filePath, mimeType: 'image/webp', agentId: direct ?? 'mayuri',
+      taskId: runId, ...(!imageMime ? {medium: 'sticker' as const} : {}), ...(requestContext ? { requestContext } : {}), ...(count > 1 ? { stickerChoices: count } : {}), filePath, mimeType: imageMime ?? 'image/webp', agentId: direct ?? 'mayuri',
       sessionKey: direct ? scope : 'agent:mayuri:whatsapp:group:' + scope + ':thread:whatsapp-account-mayuri',
       channel: 'whatsapp', requestLanguage: 'chinese',
     });
@@ -169,11 +169,12 @@ export function selectSticker(variants: Buffer[], answer?: string) {
 }
 
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
-  render = renderStickerProofs, describe = stickerCaption, language: 'chinese' | 'japanese' = 'chinese') {
+  render = renderStickerProofs, describe = artworkCaption, language: 'chinese' | 'japanese' = 'chinese',
+  assignment?: { sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
   const direct = directArtist(port.sessionKey, port.accountId);
   const actor = direct ?? labArtist(port.sessionKey, port.accountId, port.conversationId);
   if (!actor) return;
-  const active = () => deliveryRuns.stickerFor(runId, port.sessionKey) === input;
+  const active = assignment?.active ?? (() => deliveryRuns.stickerFor(runId, port.sessionKey) === input);
   const scope = albumScope(port.sessionKey, port.conversationId);
   const album = new StickerAlbum(configFor(api).labLifeStateFile, scope);
   if (!active()) return;
@@ -213,14 +214,14 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   }
   const delegate = !direct && actor !== 'mayuri';
   const intro = taskIntro(input);
-  const theater = !delegate && (input.action === 'convert' || input.action === 'revise') ? undefined :
+  const theater = assignment || !delegate && (input.action === 'convert' || input.action === 'revise') ? undefined :
     drawingTheater(intro, direct ?? 'mayuri', 'sticker', event => api.logger.info('amadeus theater ' + event));
   let finishStatus = async (emoji: string) => port.endImageStatus?.(emoji);
   let success = false;
   let failure = !delegate ? '这次贴纸没做成，稍后再试一下吧。' : '真由理现在连不上，等她回来再做贴纸吧。';
   try {
     if (!active()) return;
-    await port.beginImageStatus?.(delegate ? '' : '✂️').catch(() => undefined);
+    if (!assignment) await port.beginImageStatus?.(delegate ? '' : '✂️').catch(() => undefined);
     let reference: Buffer | undefined;
     let draft: ReturnType<StickerAlbum['draft']>;
     let options: StickerOptions = input;
@@ -230,7 +231,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       if (port.inboundSticker) paths.add(port.inboundSticker);
       const [path] = paths;
       if (!path || paths.size !== 1) throw Error('missing_reference');
-      reference = (await readReference(api.runtime.state.resolveStateDir(), path, port.sessionKey)).buffer;
+      reference = assignment?.reference ?? (await readReference(api.runtime.state.resolveStateDir(), path, port.sessionKey)).buffer;
       if (!active()) return;
       if (input.action !== 'convert') draft = album.draft(reference);
       if (input.action === 'revise' && !draft) {
@@ -252,10 +253,10 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     }
     const animated = input.action === 'animate' || (input.action === 'revise' && !!reference && isGif(reference));
     if (animated) options = { ...options, animated: true };
-    const sender = delegate ? await port.openMayuri?.('sticker') : port;
+    const sender = assignment?.sender ?? (delegate ? await port.openMayuri?.('sticker') : port);
     if (!sender?.sendSticker) throw Error('mayuri_unavailable');
     if (!active()) return;
-    if ('react' in sender) {
+    if (!assignment && 'react' in sender) {
       finishStatus = async emoji => sender.react(emoji);
       await finishStatus('✂️').catch(() => undefined);
       if (!active()) return;
@@ -264,11 +265,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (theater) await port.sendText(theater.ack || theater.first, true, theater);
     if (!active()) return;
     const signal = AbortSignal.timeout(330_000);
-    const brief = delegate && deliveryRuns.artBrief(runId, port.sessionKey);
-    const design = brief && input.action !== 'convert' && input.action !== 'revise'
-      ? await mayuriDesign(api, brief, animated ? 'animated sticker' : 'sticker', input.prompt, input.quality, signal) : undefined;
-    if (!active()) return;
-    const source = await stickerSource(api, { ...input, ...options, ...design }, runId, reference).catch(error => {
+    const source = await stickerSource(api, { ...input, ...options }, runId, reference).catch(error => {
       if (input.action !== 'convert') {
         failure = fallbackMessage(language, {
           kind: 'failed', taskId: runId, agentId: actor, channel: 'whatsapp', sessionKey: port.sessionKey,
@@ -280,7 +277,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (!active()) return;
     const { variants, preview, choices } = await render(source, options, signal);
     if (!active()) return;
-    const answer = await describe(api, scope, runId, preview, variants.length, design?.prompt || port.artRequest).catch(() => undefined);
+    const answer = await describe(api, scope, runId, preview, variants.length, port.artRequest).catch(() => undefined);
     const { bytes: poster, caption } = selectSticker(variants, answer);
     const selected = choices?.[variants.findIndex(item => item === poster)];
     const finalOptions = { ...options, ...selected };
@@ -302,9 +299,10 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     api.logger.info('amadeus sticker delivered');
   } catch {
     api.logger.warn('amadeus sticker job failed');
+    if (assignment) throw Error(failure);
     if (active()) await port.sendText(failure);
   } finally {
-    if (active()) {
+    if (!assignment && active()) {
       await theater?.finish(success);
       await finishStatus(success ? '✅' : '❌').catch(() => undefined);
     } else theater?.cancel();

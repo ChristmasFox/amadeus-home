@@ -1,0 +1,252 @@
+import { createHash } from 'node:crypto';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { textResult } from 'openclaw/plugin-sdk/tool-results';
+import { Type } from 'typebox';
+import { askMayuri, registerArtWorker, type ArtReference } from './art-worker.js';
+import { deliveryRuns } from './delivery-runs.js';
+import { drawingTheater, labArtist } from './drawing-theater.js';
+import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
+import { deliverSticker, artworkCaption } from './sticker.js';
+import { generateGif, imageType, readReference } from './native-gif.js';
+import { renderAnimation } from './animation.js';
+import { normalizeAmadeusImageGeometry } from './image-generation-policy.js';
+import { IMAGE_EDIT_PRESERVATION_CONSTRAINT } from './image-assets.js';
+import { taskIntro } from './task-intro.js';
+import type { ArtBrief, Delegation } from './mayuri-art.js';
+
+const name = 'amadeus_delegate';
+const parameters = Type.Object(
+  {
+    to: Type.Literal('mayuri'),
+    task: Type.Union([Type.Literal('image'), Type.Literal('animation'), Type.Literal('sticker')]),
+    receiptText: Type.String({
+      minLength: 1,
+      maxLength: 120,
+      description: '按你的性格自然提到真由理接手，别 @，别替她设计。',
+    }),
+  },
+  { additionalProperties: false },
+);
+
+function order(params: Record<string, unknown>): Delegation | undefined {
+  const { to, task } = params;
+  const receiptText = taskIntro(params);
+  if (
+    to === 'mayuri' &&
+    (task === 'image' || task === 'animation' || task === 'sticker') &&
+    receiptText &&
+    Object.keys(params).every((key) => Object.hasOwn(parameters.properties, key))
+  )
+    return { task, receiptText };
+}
+
+// All accounts observe the same provider message ID, even with distinct agent runs.
+const turns = new Map<string, { actors: Set<string>; owner?: string }>();
+const duplicates = new Set<string>();
+export function duplicateArtwork(id: string) {
+  return duplicates.has(id);
+}
+export function observeArtwork(brief: ArtBrief) {
+  const key = JSON.stringify([brief.group, brief.messageId]);
+  const current = turns.get(key);
+  if (current) {
+    current.actors.add(brief.sender);
+    return current;
+  }
+  const turn: NonNullable<ReturnType<typeof turns.get>> = { actors: new Set([brief.sender]) };
+  turns.set(key, turn);
+  setTimeout(() => turns.delete(key), 1800000).unref();
+  return turn;
+}
+
+export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: string) => boolean) {
+  registerArtWorker(api);
+  function allowed(session: string) {
+    const match = /^agent:(main|okabe):whatsapp:group:([0-9-]+@g\.us)(?::|$)/u.exec(session);
+    return match && labArtist(session, match[1] === 'main' ? 'secondary' : 'okabe', match[2]!) && enabled(match[2]!);
+  }
+  api.registerTool(
+    (ctx) =>
+      !ctx.sessionKey || !allowed(ctx.sessionKey)
+        ? null
+        : {
+            name,
+            label: '委托真由理',
+            parameters,
+            catalogMode: 'direct-only',
+            description:
+              '群聊内部委托。贴纸含动态贴纸、改字和转换选 sticker，图片选 image，动画选 animation。自动传递本条原话和附件。只调用一次。',
+            async execute(_id, raw) {
+              if (!order(raw as Record<string, unknown>)) throw Error('invalid_art_order');
+              return textResult('已委托，系统负责回执。静默结束本轮。', { status: 'queued' });
+            },
+          },
+    { name },
+  );
+  const mediaTools: [string, ...string[]] = [name, 'amadeus_sticker', 'image_generate', 'amadeus_animation'];
+  api.on(
+    'before_tool_call',
+    (event, ctx) => {
+      if (!mediaTools.includes(event.toolName)) return;
+      if (event.toolName === 'image_generate' && event.params.action && event.params.action !== 'generate') return;
+      const id = event.runId ?? ctx.runId;
+      const session = ctx.sessionKey;
+      const brief = id && session ? deliveryRuns.artBrief(id, session) : undefined;
+      const block = (blockReason: string) => ({ block: true, blockReason });
+      if (event.toolName === name && (!session || !allowed(session) || !brief || !order(event.params)))
+        return block('需要本群用户的原始消息和有效的委托参数。');
+      if (!brief || !id || !session) return;
+      if (deliveryRuns.runIdFor(session) !== id) return block('这次请求已结束。');
+      const sticker = event.toolName === 'amadeus_sticker';
+      if (sticker && ['save', 'send', 'list'].includes(String(event.params.action))) return;
+      if (allowed(session) && (sticker || event.params.deliverAs === 'mayuri'))
+        return block('请只调用 amadeus_delegate 委托真由理。');
+      const turn = observeArtwork(brief);
+      if (turn.owner || (brief.preferred && brief.preferred !== brief.sender && turn.actors.has(brief.preferred))) {
+        if (turn.owner !== id) {
+          duplicates.add(id);
+          setTimeout(() => duplicates.delete(id), 1800000).unref();
+        }
+        return block('同伴已在处理，静默结束，不重试。');
+      }
+      turn.owner = id;
+    },
+    { priority: 100, matcher: mediaTools },
+  );
+  api.on(
+    'after_tool_call',
+    (event, ctx) => {
+      const id = event.runId ?? ctx.runId;
+      if (event.toolName !== name || event.error || !id || !ctx.sessionKey || !allowed(ctx.sessionKey)) return;
+      const brief = deliveryRuns.artBrief(id, ctx.sessionKey);
+      const request = order(event.params);
+      if (brief && request && observeArtwork(brief).owner === id) deliveryRuns.delegate(id, ctx.sessionKey, request);
+    },
+    { matcher: [name] },
+  );
+}
+
+export async function deliverDelegation(
+  api: OpenClawPluginApi,
+  port: WhatsAppDeliveryPort,
+  runId: string,
+  request: Delegation,
+  options: DeliveryBoundaryOptions,
+) {
+  const session = port.sessionKey;
+  const brief = deliveryRuns.artBrief(runId, session);
+  const active = () => deliveryRuns.delegationFor(runId, session) === request;
+  if (!brief || !active()) return;
+  let sender: ImageDelegate | undefined;
+  let theater: ReturnType<typeof drawingTheater> | undefined;
+  let success = false;
+  let failure = '真由理现在连不上，稍后再试吧。';
+  try {
+    sender = await port.openMayuri?.(request.task);
+    if (!sender?.online() || !active()) throw Error();
+    await port.beginImageStatus?.('').catch(() => undefined);
+    await sender.react(request.task === 'sticker' ? '✂️' : '🎨')?.catch(() => undefined);
+    const paths = [...new Set([...(port.referenceImages ?? []), ...(port.inboundSticker ? [port.inboundSticker] : [])])];
+    const refs: ArtReference[] = [];
+    failure = '这次没能读到素材，请重新附图或引用原图吧。';
+    let total = 0;
+    for (const path of paths) {
+      const ref = await readReference(api.runtime.state.resolveStateDir(), path, session);
+      total += ref.buffer.length;
+      if (total > 20 * 1024 * 1024 || refs.length >= 5) throw Error();
+      refs.push(ref);
+    }
+    if (!active()) return;
+    failure = '真由理这次没接上，稍后再试吧。';
+    const signal = AbortSignal.timeout(360000);
+    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal);
+    if (!active()) return;
+    if (work.action === 'clarify') {
+      failure = '';
+      await port.sendText(work.question);
+      port.delivered?.();
+      return;
+    }
+    const intro = aside && sender.sendIntro;
+    theater = drawingTheater(intro ? aside : request.receiptText, 'mayuri', request.task, (event) =>
+      api.logger.info('amadeus theater ' + event),
+    );
+    await port.sendText(request.receiptText, true, intro ? undefined : theater);
+    if (intro && active()) await intro(aside, theater).catch(() => api.logger.warn('amadeus artist intro unavailable'));
+    if (!active()) return;
+    failure = '这次没能做完，稍后再试一下吧。';
+    if (work.action === 'sticker') {
+      await deliverSticker(api, port, runId, work.input, options.stickerRenderer, options.stickerCaption, 'chinese', {
+        sender,
+        reference: refs[0]?.buffer,
+        active,
+      }).catch((error) => {
+        if (error instanceof Error && /^[\u4e00-\u9fff]/u.test(error.message)) failure = error.message;
+        throw error;
+      });
+    } else {
+      let bytes: Buffer;
+      const video = work.action === 'animation';
+      if (video) {
+        const gif = await generateGif(
+          api,
+          { prompt: work.prompt, quality: work.quality, useReference: !!refs.length },
+          { session, runId, references: paths },
+          signal,
+        );
+        if (!active()) return;
+        bytes = await (options.animationRenderer ?? renderAnimation)(work, signal, gif);
+      } else {
+        const model = api.config.agents?.defaults?.mediaModels?.image;
+        const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
+        if (!configuredLogicalModel) throw Error();
+        const geometry = normalizeAmadeusImageGeometry({ ...work });
+        const params = {
+          cfg: api.config,
+          imageRouteContext: { configuredLogicalModel, runId },
+          quality: work.quality,
+          count: 1,
+          size: String(geometry?.size ?? 'auto'),
+          autoProviderFallback: false,
+          timeoutMs: 300000,
+          prompt: work.prompt + (refs.length ? '\n' + IMAGE_EDIT_PRESERVATION_CONSTRAINT : ''),
+          ...(refs.length ? { inputImages: refs } : {}),
+        };
+        const { images } = await api.runtime.imageGeneration.generate(params);
+        if (images.length !== 1 || !images[0]?.buffer) throw Error();
+        bytes = images[0].buffer;
+      }
+      if (!active()) return;
+      const mimeType = video ? 'video/mp4' : imageType(bytes);
+      const asset = {
+        bytes,
+        mimeType,
+        byteSize: bytes.length,
+        fileName: video ? 'animation.mp4' : 'image.' + mimeType.split('/')[1],
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      };
+      const caption = video
+        ? undefined
+        : await artworkCaption(api, brief.group, runId, bytes, 1, brief.request, mimeType, options.captionEnricher).catch(
+            () => undefined,
+          );
+      if (!active()) return;
+      failure = '没能确认作品送达，先看看群里有没有收到吧。';
+      const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption);
+      if (!sent?.messageId) throw Error();
+    }
+    if (!active()) return;
+    success = true;
+    port.delivered?.();
+  } catch {
+    if (active() && !success && failure) {
+      await port.sendText(failure);
+      port.delivered?.();
+    }
+  } finally {
+    if (active()) {
+      await theater?.finish(success);
+      await sender?.react(success ? '✅' : '❌')?.catch(() => undefined);
+    } else theater?.cancel();
+  }
+}

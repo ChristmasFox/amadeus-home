@@ -27,6 +27,7 @@ import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
 import { taskIntro, type TaskIntro } from './task-intro.js';
 import { reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
+import { deliverDelegation, duplicateArtwork, observeArtwork } from './art-delegate.js';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { detectImageRequestLanguage, type ImageRequestLanguage } from './image-generation-context.js';
 
@@ -44,7 +45,8 @@ export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
   failureReason?: ImageGenerationFailureReason;
   modelId?: string;
 }>;
-type ImageDelegate = {
+export type ImageDelegate = {
+  sendIntro?(text: string, theater: DrawingTheater): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt | undefined>;
   online(): boolean;
@@ -55,6 +57,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
   artRequest?: string;
+  preferredArtist?: string;
   inboundSticker?: string;
   sendSavedSticker?(bytes: Buffer): Promise<DeliveryReceipt>;
   referenceImages?: readonly string[];
@@ -75,6 +78,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   start(): void; stop(): void;
 }>;
 export type DeliveryBoundaryOptions = Readonly<{
+  animationRenderer?: typeof import("./animation.js").renderAnimation;
   stickerCaption?: Parameters<typeof deliverSticker>[5];
   stickerRenderer?: Parameters<typeof deliverSticker>[4];
   captionEnricher?: ImageCaptionEnricher;
@@ -552,7 +556,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       let runId = `whatsapp:${port.accountId}:${port.conversationId}:${port.messageId}`;
       deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
       const prepare = async (payload: unknown, info: { kind: string }) => {
-        if (info.kind !== 'final' || deliveryRuns.stickerFor(runId, port.sessionKey)) return null;
+        if (info.kind !== 'final' || duplicateArtwork(runId) || deliveryRuns.delegationFor(runId,port.sessionKey) || deliveryRuns.stickerFor(runId, port.sessionKey)) return null;
         if (isResetStatusNotice(payload)) {
           ackResetByReaction();
           return null;
@@ -674,7 +678,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             // bypass preparePayload. Re-run the exact same typed preparation
             // here rather than letting raw model text reach a native sender.
             const candidate = await prepare(payload, info);
-            if (candidate === null && (deliveryRuns.backgroundAnimation(runId) || deliveryRuns.stickerFor(runId, port.sessionKey))) return { visibleReplySent: false };
+            if (candidate === null && (deliveryRuns.backgroundAnimation(runId) || duplicateArtwork(runId) || deliveryRuns.delegationFor(runId,port.sessionKey) || deliveryRuns.stickerFor(runId, port.sessionKey))) return { visibleReplySent: false };
             if (candidate === null && isWhatsAppDirectFallbackNotice('whatsapp', port.sessionKey, payload)) return { visibleReplySent: false };
             const row = candidate && typeof candidate === 'object' ? candidate as Record<string, unknown> : {};
             const envelope = (row.channelData as Record<string, unknown> | undefined)?.amadeusDelivery;
@@ -692,11 +696,13 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             runId = id;
             const actor = !port.inboundVoice && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
-              ...(port.artRequest && port.conversationId.endsWith('@g.us') && (actor === 'main' || actor === 'okabe')
-                ? { brief: { group: port.conversationId, sender: actor, request: port.artRequest } } : {}),
+              ...(port.artRequest && port.messageId && port.conversationId.endsWith('@g.us') && actor
+                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request: port.artRequest, ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
               ...(actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor) } : {}),
             });
+            const brief = deliveryRuns.artBrief(runId,port.sessionKey);
+            if (brief) observeArtwork(brief);
             if (port.referenceImages?.length) deliveryRuns.bindAnimationImages(runId, port.sessionKey, port.referenceImages);
           },
         },
@@ -704,6 +710,14 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         // not a missing reply: the host must not answer it with its canned "didn't catch that" fallback.
         finalize: (result: { observedReplyDelivery?: boolean }) => {
           if (deferred) return true;
+          if (duplicateArtwork(runId)) return true;
+          const delegation = deliveryRuns.delegationFor(runId,port.sessionKey);
+          if (delegation && port.deferAnimation) {
+            deferred = true;
+            port.deferAnimation(deliverDelegation(api,port,runId,delegation,options)
+              .catch(() => api.logger.warn('amadeus delegation receipt failed')));
+            return true;
+          }
           const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
           if (sticker && port.deferAnimation && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled)) {
             deferred = true;

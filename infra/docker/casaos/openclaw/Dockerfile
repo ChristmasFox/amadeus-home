@@ -178,6 +178,7 @@ RUN node /opt/amadeus/delivery-boundary/compaction-status.mjs \
     && node --check /app/dist/commands-handlers.runtime-D9Kkm_k0.mjs
 RUN node /opt/amadeus/delivery-boundary/restart-core.mjs && node --check /app/dist/lifecycle-Cs7SsTjA.mjs
 RUN node /opt/amadeus/delivery-boundary/core-completion.mjs --host-root /app --apply \
+    && node --check /app/dist/server-plugins-BgRb-rux.mjs \
     && node --check /app/dist/openclaw-tools-Bo9W_tg_.mjs \
     && node --check /app/dist/runtime-DlMtF4kc.mjs \
     && node --check /app/dist/image-generation-provider-Dq32DoC6.mjs \
@@ -187,6 +188,7 @@ RUN node /opt/amadeus/delivery-boundary/core-completion.mjs --host-root /app --a
 # Habitat adds trusted turn metadata after that installer succeeds.
 COPY scripts/patch-openclaw-habitat-context.mjs /tmp/patch-openclaw-habitat-context.mjs
 RUN node /tmp/patch-openclaw-habitat-context.mjs --core-root /app/dist --apply \
+    && node --check /app/dist/server-plugins-BgRb-rux.mjs \
     && node --check /app/dist/openclaw-tools-Bo9W_tg_.mjs \
     && node --check /app/dist/agent-tools-DXxcrXNI.mjs \
     && node --check /app/dist/dispatch-from-config-CmAXENud.mjs \

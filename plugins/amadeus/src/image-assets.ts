@@ -1,5 +1,4 @@
 import { imageGenerationPolicy } from './image-generation-policy.js';
-import { artQuality, mayuriDesign, MAYURI_DESIGN_TIMEOUT_MS, type ArtQuality } from './mayuri-art.js';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { Type, type Static } from 'typebox';
@@ -63,7 +62,7 @@ type CurrentImageContext = ImageAssetOrigin & {
 type PendingInboundImages = Readonly<{ paths: readonly string[]; expiresAt: number }>;
 
 const IMAGE_CONTEXT_TTL_MS = 10 * 60 * 1000;
-const IMAGE_EDIT_PRESERVATION_CONSTRAINT = '【编辑范围约束】只改用户明确要求改变的内容。其余均保持参考图原样，尤其是服装及配饰、人物身份与脸部、发型、体型比例、背景、光线、取景和画风。不得自行替换或重设计。若用户明确要求修改上述某项，只修改所指定的部分。';
+export const IMAGE_EDIT_PRESERVATION_CONSTRAINT = '【编辑范围约束】只改用户明确要求改变的内容。其余均保持参考图原样，尤其是服装及配饰、人物身份与脸部、发型、体型比例、背景、光线、取景和画风。不得自行替换或重设计。若用户明确要求修改上述某项，只修改所指定的部分。';
 const currentImageContexts = new Map<string, CurrentImageContext>();
 const pendingInboundImages = new Map<string, PendingInboundImages>();
 
@@ -574,21 +573,12 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
         referenceCount: current.referenceImagePaths.length,
       }));
     }
-    const finish = (prompt: string | undefined, quality?: ArtQuality) => {
-      if (hasReference && prompt?.trim() && !prompt.includes(IMAGE_EDIT_PRESERVATION_CONSTRAINT)) {
-        prompt = prompt.trim() + '\n\n' + IMAGE_EDIT_PRESERVATION_CONSTRAINT;
-      }
-      if (quality || (prompt && prompt !== params.prompt)) return { params: { ...params, prompt, ...(quality ? { quality } : {}) } };
-      if (changed) return { params };
-    };
-    const prompt = typeof params.prompt === 'string' ? params.prompt : undefined;
-    const runId = event.runId ?? hookContext.runId;
-    const session = hookContext.sessionKey;
-    const brief = generationAction && params.deliverAs === 'mayuri' && runId && session && deliveryRuns.artBrief(runId, session);
-    if (!brief || !prompt?.trim()) return finish(prompt);
-    return mayuriDesign(api, brief, 'image', prompt, artQuality(event.params.quality), hookContext.abortSignal)
-      .then(design => finish(design.prompt, design.quality));
-  }, { matcher: ['image_generate'], timeoutMs: MAYURI_DESIGN_TIMEOUT_MS + 5_000 });
+    const prompt = typeof params.prompt === 'string' ? params.prompt.trim() : '';
+    if (hasReference && prompt && !prompt.includes(IMAGE_EDIT_PRESERVATION_CONSTRAINT)) {
+      return { params: { ...params, prompt: prompt + '\n\n' + IMAGE_EDIT_PRESERVATION_CONSTRAINT } };
+    }
+    if (changed) return { params };
+  }, { matcher: ['image_generate'] });
   api.on('after_tool_call', (event, hookContext) => {
     if (event.error || (event.toolName !== 'image_generate' && event.toolName !== 'amadeus_image_upscale' && event.toolName !== 'amadeus_web_image' && event.toolName !== 'luckin_confirm_order')) return;
     const runId = event.runId ?? hookContext.runId ?? (hookContext.sessionKey ? deliveryRuns.runIdFor(hookContext.sessionKey) : undefined);

@@ -89,10 +89,22 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['if (!shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;',
       'if (wrappedEdit === true || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
     ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
-    ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn,'],
+    ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn, amadeusQuoteSender: visibleReplyTo?.sender,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,
+        sendArtworkIntro: options.accountId === "mayuri" ? async (group, text, quote, accepted) => {
+          const result = await socketSession.sendTrackedMessage(group, { text }, quote);
+          const key = result?.key;
+          if (key?.fromMe && key.id && key.remoteJid === group) {
+            accepted(async next => {
+              const edit = { remoteJid: group, fromMe: true, id: key.id };
+              const sent = await socketSession.sendTrackedMessage(group, { text: next, edit }, quote);
+              if (!sent?.key?.id) throw Error("drawing_edit_missing_receipt");
+            });
+          }
+          return normalizeWhatsAppSendResult(result, "text");
+        } : undefined,
         sendAnimation: options.accountId === "mayuri" ? async (group, bytes, quote) => {
           const result = await socketSession.sendTrackedMessage(group, { video: bytes, mimetype: "video/mp4", gifPlayback: true }, quote);
           return normalizeWhatsAppSendResult(result, "video");

@@ -38,9 +38,10 @@ class GroupImagePolicyTest(unittest.TestCase):
             allow = group["tools"]["allow"]
             self.assertNotIn("*", allow)
             self.assertIn("amadeus_animation", allow)
+            self.assertIn("amadeus_delegate", allow)
             self.assertIn("amadeus_sticker", allow)
             self.assertIn("amadeus_status_photo", allow)
-            self.assertEqual(len(allow), 49)
+            self.assertEqual(len(allow), 50)
             self.assertEqual(len(allow), len(set(allow)), "no duplicates")
             self.assertTrue(set(prepare.GROUP_BASE_TOOL_ALLOWLIST) <= set(allow))
             self.assertTrue(set(prepare.GROUP_EXTRA_TOOL_ALLOWLIST) <= set(allow))

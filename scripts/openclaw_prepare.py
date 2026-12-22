@@ -88,7 +88,8 @@ LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST = [*GROUP_BASE_TOOL_ALLOWLIST, *GROUP_EXT
 LEGACY_GROUP_PRE_ANIMATION = [*LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]
 LEGACY_GROUP_PRE_STICKER = [*LEGACY_GROUP_PRE_ANIMATION, "amadeus_animation"]
 LEGACY_GROUP_PRE_STATUS_PHOTO = [*LEGACY_GROUP_PRE_STICKER, "amadeus_sticker"]
-GROUP_IMAGE_TOOL_ALLOWLIST = [*LEGACY_GROUP_PRE_STATUS_PHOTO, "amadeus_status_photo"]
+LEGACY_GROUP_PRE_DELEGATE = [*LEGACY_GROUP_PRE_STATUS_PHOTO, "amadeus_status_photo"]
+GROUP_IMAGE_TOOL_ALLOWLIST = [*LEGACY_GROUP_PRE_DELEGATE, "amadeus_delegate"]
 # What the per-sender owner rule used to hold; only recognised so prepare can remove it.
 GROUP_OWNER_TOOL_ALLOWLIST = list(LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST)
 LEGACY_GROUP_IMAGE_TOOL_ALLOWLIST = [*NON_OWNER_TOOL_ALLOWLIST, "image_generate"]
@@ -534,7 +535,8 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
             if not isinstance(group, dict):
                 raise SystemExit("group config must be an object")
             old_tools = group.get("tools")
-            legacy_tools = ({"allow": LEGACY_GROUP_PRE_STATUS_PHOTO},
+            legacy_tools = ({"allow": LEGACY_GROUP_PRE_DELEGATE},
+                            {"allow": LEGACY_GROUP_PRE_STATUS_PHOTO},
                             {"allow": LEGACY_GROUP_PRE_STICKER},
                             {"allow": LEGACY_GROUP_PRE_ANIMATION},
                             {"allow": GROUP_BASE_TOOL_ALLOWLIST},
@@ -561,7 +563,8 @@ OKABE_AGENT_DIR = '/home/node/.openclaw/agents/okabe/agent'
 LEGACY_COMPANION_TOOLS = ['memory_search', 'memory_get', 'amadeus_remember', 'image_generate']
 COMPANION_PRE_STICKER = [*LEGACY_COMPANION_TOOLS, 'amadeus_animation']
 COMPANION_PRE_STATUS_PHOTO = [*COMPANION_PRE_STICKER, 'amadeus_sticker']
-COMPANION_TOOLS = [*COMPANION_PRE_STATUS_PHOTO, 'amadeus_status_photo']
+COMPANION_PRE_DELEGATE = [*COMPANION_PRE_STATUS_PHOTO, 'amadeus_status_photo']
+COMPANION_TOOLS = [*COMPANION_PRE_DELEGATE, 'amadeus_delegate']
 
 
 def ensure_companion_animation(whatsapp: dict) -> None:
@@ -571,7 +574,7 @@ def ensure_companion_animation(whatsapp: dict) -> None:
             continue
         groups = account.get('groups')
         if any(groups == {'*': {'requireMention': True, 'tools': {'allow': tools}}}
-               for tools in (LEGACY_COMPANION_TOOLS, COMPANION_PRE_STICKER, COMPANION_PRE_STATUS_PHOTO)):
+               for tools in (LEGACY_COMPANION_TOOLS, COMPANION_PRE_STICKER, COMPANION_PRE_STATUS_PHOTO, COMPANION_PRE_DELEGATE)):
             groups['*']['tools']['allow'] = list(COMPANION_TOOLS)
         elif groups != {'*': {'requireMention': True, 'tools': {'allow': COMPANION_TOOLS}}}:
             raise ValueError(f'unexpected {name} group policy; refusing to overwrite')

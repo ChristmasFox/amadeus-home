@@ -1,3 +1,4 @@
+import { registerArtDelegate } from './art-delegate.js';
 import { registerSticker } from './sticker.js';
 import { labGroupEnabled } from './delivery-boundary.js';
 import { definePluginEntry } from 'openclaw/plugin-sdk/core';
@@ -40,6 +41,7 @@ const entry = definePluginEntry({
     const config = configFor(api);
     registerIdentityLifecycle(api);
     const animationNotice = registerVoiceReplyPrompt(api);
+    registerArtDelegate(api, group => labGroupEnabled(api, group));
     registerImageAssets(api);
     registerAnimation(api, undefined, animationNotice);
     registerSticker(api, group => labGroupEnabled(api, group));

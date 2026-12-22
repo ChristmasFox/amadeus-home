@@ -1,73 +1,203 @@
-import { registerImageAssets } from '../src/image-assets.js';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, rm, writeFile, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
-import { recentSketch } from '../src/mayuri-art.js';
+import { deliveryRuns } from '../src/delivery-runs.js';
+import { registerArtDelegate } from '../src/art-delegate.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 
-for (const agent of ['main', 'okabe']) test(agent + ' delegates only the creative prompt of a human group image request', async () => {
-  const conversationId = [...TEST_GROUP_IDS][0]!;
-  const accountId = agent === 'main' ? 'secondary' : agent;
-  const sessionKey = 'agent:' + agent + ':whatsapp:group:' + conversationId + ':thread:whatsapp-account-' + accountId;
-  type Params = Record<string, unknown>;
-  let hook!: (event: Params, context: Params) => Promise<{params: Params} | undefined>;
-  let hookTimeout: number | undefined;
-  const calls: {agentId: string; message: string; timeoutMs: number; extraSystemPrompt: string}[] = [];
-  const api = {
-    registerTool() {}, config: { agents: { defaults: { mediaModels: { image: 'openai/amadeus-image' } } } }, pluginConfig: {}, logger: { info() {}, warn() {} },
-    on(name: string, fn: typeof hook, options?: { timeoutMs?: number }) {
-      if (name === 'before_tool_call') {
-        hook = fn;
-        hookTimeout = options?.timeoutMs;
-      }
-    },
-    runtime: {
-      agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
-      subagent: { async complete(input: typeof calls[number]) {
-        calls.push(input);
-        return { text: calls.length <= 3 ? 'medium|雨滴顺着小伞滚进水洼' : '{"deliverAs":"self"}' };
-      } },
-    },
-  } as unknown as OpenClawPluginApi;
-  const boundary = registerDeliveryBoundary(api);
-  registerImageAssets(api);
-  const unexpected = async () => { throw Error('unexpected delivery'); };
-  const start = (id: string, request: string) => boundary.createWhatsAppPlan({
-    sessionKey, accountId, conversationId, messageId: id, artRequest: request, inboundVoice: false,
-    start() {}, stop() {}, sendImage: unexpected, sendDocument: unexpected, sendVoice: unexpected,
-    sendSavedSticker: unexpected, sendText: unexpected,
-  }).replyOptions.onAgentRunStart(id);
-  const runId = 'image-' + agent;
-  start(runId, '画一把小雨伞');
-  start(runId + '-next', '另一条新消息');
-  const params = { prompt: '雨伞', deliverAs: 'mayuri', image: 'reference' };
-  const invoke = (data: Params, session = sessionKey) => hook({toolName:'image_generate', params:data, runId}, {sessionKey:session});
-  assert.equal((await invoke({...params, deliverAs:'self'}))?.params.prompt?.toString().startsWith('雨伞'), true);
-  assert.equal(await invoke({action:'status'}), undefined);
-  assert.equal((await invoke(params, sessionKey + '-other'))?.params.quality, 'auto');
-  assert.equal(calls.length, 0);
-  const design = (await invoke({...params, quality:'auto', model:'untrusted', aspectRatio:'16:9'}))!.params;
-  assert.match(String(design.prompt), /^雨滴顺着小伞滚进水洼.*编辑范围约束/su);
-  assert.equal(design.image, 'reference');
-  assert.equal(design.model, '');
-  assert.equal(design.quality, 'medium');
-  assert.equal((await invoke({...params, deliverAs:'self', quality:'low'}))?.params.quality, 'low');
-  assert.equal(design.size, '1536x1024');
-  assert.equal((await invoke({...params, quality:'xhigh'}))?.params.quality, 'medium');
-  assert.equal(JSON.parse(calls[0]!.message).brief, undefined);
-  assert.equal(JSON.parse(calls[0]!.message).requestedQuality, undefined);
-  const explicit = runId + '-explicit';
-  start(explicit, '画一把小雨伞，画质 xhigh');
-  const result = await hook({toolName:'image_generate', params:{...params, quality:'auto'}, runId:explicit}, {sessionKey});
-  assert.equal(result?.params.quality, 'xhigh');
-  assert.equal(calls[0]?.agentId, 'mayuri');
-  assert.match(calls[0]!.extraSystemPrompt, /按你自己的性格和喜好自由设计/u);
-  assert.match(calls[0]!.extraSystemPrompt, /以群友原话为准/u);
-  assert.equal(calls[0]?.timeoutMs, 30_000);
-  assert.ok(hookTimeout && hookTimeout > calls[0]!.timeoutMs);
-  assert.equal(JSON.parse(calls[0]!.message).request, '画一把小雨伞');
-  assert.equal(recentSketch(conversationId), '雨滴顺着小伞滚进水洼');
-  assert.equal(recentSketch('elsewhere'), undefined);
-  assert.match(String((await invoke(params))?.params.prompt), /^雨伞.*编辑范围约束/su);
-});
+const group = [...TEST_GROUP_IDS][0]!;
+type Factory = (ctx: {
+  sessionKey: string;
+}) => null | { execute(id: string, params: object): Promise<{ details: { status: string } }> };
+type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
+const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+for (const agent of ['main', 'okabe'])
+  for (const task of ['sticker', 'image', 'animation', 'clarify', 'timeout'])
+    test(agent + ' private delegation ' + task, async (t) => {
+      const state = await realpath(await mkdtemp(join(tmpdir(), 'art-test-')));
+      t.after(() => rm(state, { recursive: true, force: true }));
+      const dir = join(state, 'media/inbound');
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, 'original.png');
+      await writeFile(path, png);
+      const runId = randomUUID();
+      const accountId = agent === 'main' ? 'secondary' : agent;
+      const sessionKey = 'agent:' + agent + ':whatsapp:group:' + group + ':thread:whatsapp-account-' + accountId;
+      const tools = new Map<string, Factory>();
+      const hooks = new Map<string, Hook>();
+      const sent: string[] = [];
+      const jobs: Promise<void>[] = [];
+      const errors: unknown[] = [];
+      const receipt = { messageId: 'sent' };
+      const api = {
+        config: { agents: { defaults: { mediaModels: { image: 'configured/image' } } } },
+        pluginConfig: { labLifeStateFile: join(state, 'life.json') },
+        logger: { info() {}, warn() {} },
+        registerTool(factory: Factory, opts: { name: string }) {
+          tools.set(opts.name, factory);
+        },
+        on(key: string, hook: Hook) {
+          hooks.set(key, hook);
+        },
+        runtime: {
+          state: { resolveStateDir: () => state },
+          agent: { resolveAgentDir: () => state, resolveAgentWorkspaceDir: () => state },
+          subagent: {
+            async run(job: {
+              sessionKey: string;
+              message: string;
+              deliver: boolean;
+              toolsAlsoAllow: string[];
+              artworkAttachments: { content: string }[];
+            }) {
+              try {
+                assert.match(job.sessionKey, /^agent:mayuri:amadeus-art:/);
+                assert.deepEqual(job.toolsAlsoAllow, ['amadeus_workshop']);
+                assert.equal(job.deliver, false);
+                assert.equal(JSON.parse(job.message).request, '保留这把伞');
+                assert.equal(job.artworkAttachments[0]?.content, png.toString('base64'));
+                assert.equal(tools.get('amadeus_delegate')!(job), null);
+                const workshop = tools.get('amadeus_workshop')!(job)!;
+                if (task !== 'timeout') {
+                  const result = await workshop.execute(
+                    'w',
+                    task === 'clarify'
+                      ? { action: task, question: '想保留哪一把呀？' }
+                      : {
+                          action: task === 'sticker' ? 'edit' : task,
+                          prompt: '雨伞上的水珠',
+                          quality: 'high',
+                          ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
+                        },
+                  );
+                  assert.equal(result.details.status, 'accepted');
+                  assert.equal(tools.get('amadeus_workshop')!(job), null);
+                  await assert.rejects(workshop.execute('w2', {}), /expired/);
+                }
+              } catch (error) {
+                errors.push(error);
+              }
+              return { sessionKey: job.sessionKey, runId: 'worker' };
+            },
+            async waitForRun() {
+              return { status: task === 'timeout' ? 'timeout' : 'ok' };
+            },
+            async deleteSession() {},
+          },
+          imageGeneration: {
+            async generate(input: { prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
+              sent.push(input.quality);
+              if (!input.prompt.includes('雨伞上的水珠') || !png.equals(input.inputImages[0]!.buffer))
+                errors.push('wrong artwork');
+              return { images: [{ buffer: task === 'animation' ? Buffer.from('GIF89a') : png }] };
+            },
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+      const boundary = registerDeliveryBoundary(api, {
+        captionEnricher: async () => ({ caption: '小雨伞' }),
+        stickerCaption: async () => undefined,
+        stickerRenderer: async () => ({ variants: [png], preview: png }),
+        animationRenderer: async () => Buffer.from('video'),
+      });
+      registerArtDelegate(api, boundary.groupRoundsEnabled);
+      const unexpected = async () => {
+        errors.push('unexpected');
+        throw Error();
+      };
+      const plan = boundary.createWhatsAppPlan({
+        sessionKey,
+        accountId,
+        conversationId: group,
+        messageId: runId,
+        artRequest: '保留这把伞',
+        referenceImages: [path],
+        inboundVoice: false,
+        start() {},
+        stop() {},
+        sendVoice: unexpected,
+        sendImage: unexpected,
+        sendDocument: unexpected,
+        deferAnimation: (job) => jobs.push(job),
+        async sendText(line, _progress, theater) {
+          sent.push(line + (theater ? '+story' : ''));
+          return receipt;
+        },
+        async openMayuri() {
+          return {
+            online: () => true,
+            async react(icon) {
+              sent.push(icon);
+            },
+            async sendIntro(line, theater) {
+              sent.push(line + (theater ? '+story' : ''));
+              return receipt;
+            },
+            async sendSticker() {
+              sent.push('sticker');
+              return receipt;
+            },
+            async sendVideo() {
+              sent.push('animation');
+              return receipt;
+            },
+            async sendImage() {
+              sent.push('image');
+              return receipt;
+            },
+          };
+        },
+      });
+      plan.replyOptions.onAgentRunStart(runId);
+      deliveryRuns.start({ runId, sessionKey, channel: 'whatsapp', origin: 'external_user' });
+      const params = {
+        to: 'mayuri',
+        task: ['timeout', 'clarify'].includes(task) ? 'image' : task,
+        receiptText: '真由理来啦',
+      };
+      const event = { toolName: 'amadeus_delegate', runId, params };
+      const ctx = { sessionKey };
+      const before = hooks.get('before_tool_call')!;
+      assert.equal(tools.get('amadeus_workshop')!(ctx), null);
+      assert.equal(before({ ...event, params: { ...params, prompt: '偷换' } }, ctx)?.block, true);
+      assert.equal(before(event, { sessionKey: sessionKey + 'x' })?.block, true);
+      assert.equal(before(event, ctx), undefined);
+      assert.equal((await tools.get('amadeus_delegate')!(ctx)!.execute('t', params)).details.status, 'queued');
+      hooks.get('after_tool_call')!(event, ctx);
+      const other = 'agent:mayuri:whatsapp:group:' + group;
+      deliveryRuns.start(
+        { runId: runId + 'b', sessionKey: other, channel: 'whatsapp', origin: 'external_user' },
+        { brief: { group, messageId: runId, sender: 'mayuri', request: '保留这把伞' } },
+      );
+      assert.equal(
+        before({ toolName: 'amadeus_sticker', params: { action: 'edit' }, runId: runId + 'b' }, { sessionKey: other })
+          ?.block,
+        true,
+      );
+      assert.equal(plan.finalize({}), true);
+      assert.equal(plan.finalize({}), true);
+      await Promise.all(jobs);
+      assert.equal(jobs.length, 1);
+      assert.deepEqual(errors, []);
+      const reaction = task === 'sticker' ? '✂️' : '🎨';
+      if (task === 'clarify' || task === 'timeout')
+        assert.deepEqual(sent, [
+          reaction,
+          task === 'clarify' ? '想保留哪一把呀？' : '真由理这次没接上，稍后再试吧。',
+          '❌',
+        ]);
+      else
+        assert.deepEqual(sent, [
+          reaction,
+          ...(agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story']),
+          'high',
+          task,
+          '✅',
+        ]);
+    });

@@ -13,7 +13,7 @@ export const PIN = Object.freeze({
   module: 'session-key-PQkfotIJ.mjs',
   moduleSha256: 'e3087bc0c612c52d1530883abc6bee9cc6dc17b8f06fd8ac139902f559fae054',
   workerModule: 'worker/worker.mjs',
-  workerModuleSha256: 'b1655ef629d2c9b4bff216d142fdb42013d8f8d875454ccec1a805593860c324',
+  workerModuleSha256: 'd9482655290aa29ab01f3726b3ae5649b9005d5d0fd553c0f3ca4fbe57e8644d',
 });
 
 const PARSE_THREAD_ANCHOR = [
