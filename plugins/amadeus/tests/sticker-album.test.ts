@@ -95,12 +95,42 @@ test('eviction keeps member annotations and prefers less-used stickers', (t) => 
   const popular = album.save(image(2), info, 2);
   album.markUsed(popular, 3);
   const cold = album.save(image(3), info, 4);
-  for (let n = 4; n <= 1001; n++) album.save(image(n), info, n + 2);
+  for (let n = 4; n < 1000; n++) album.save(image(n), info, n + 2);
+  const stock = album.save(image(1000), { ...info, source: 'spontaneous' });
+  album.markUsed(stock);
+  album.save(image(1001), info);
+  assert.equal(album.take(stock), undefined);
+  assert.ok(album.take(cold));
+  album.save(image(1002), info);
   assert.equal(album.list().length, 1000);
   assert.ok(album.take(member));
   assert.ok(album.take(popular));
   assert.equal(album.take(cold), undefined);
 });
+
+for (const members of [5, 994]) {
+  test(`full album with ${members} member stickers keeps fresh packs editable`, (t) => {
+    const album = fixture(t).open();
+    for (let n = 1; n <= members; n++) album.save(image(n), { ...info, source: 'member' }, 1);
+    const popular = [];
+    for (let n = members + 1; n <= 1000; n++) popular.push(album.save(image(n), info, 1));
+    album.markUsed(popular, 2);
+
+    const sources = Array.from({ length: 6 }, (_, i) => Buffer.from([i]));
+    for (const start of [1001, 1007]) {
+      sources.forEach((source, i) => {
+        album.save(image(start + i), info, 3, { source, options: { text: String(start) } });
+      });
+      assert.deepEqual(sources.map((_, i) => album.draft(image(start + i))?.source), sources);
+    }
+    if (members === 5) {
+      assert.deepEqual(sources.map((_, i) => album.draft(image(1001 + i))?.source), sources);
+    }
+    const entries = album.list();
+    assert.equal(entries.length, 1000);
+    assert.equal(entries.filter(entry => entry.source === 'member').length, members);
+  });
+}
 
 test('daily stock tiers count image calls across restarts and allow at most two replacements', t => {
   const { open } = fixture(t);
