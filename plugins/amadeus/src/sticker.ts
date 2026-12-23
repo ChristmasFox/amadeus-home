@@ -1,4 +1,4 @@
-import { STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
+import { stickerLimit, STICKER_CAPACITY, STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
 import { randomBytes } from 'node:crypto';
 import { rememberArtBatch } from './art-history.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
@@ -96,9 +96,6 @@ const idField = Type.String({ pattern: idPattern.source, description: 'Use the e
 const generated = ['animate', 'create', 'edit'] as const;
 const local = ['convert', 'caption', 'revise'] as const;
 const actions = [...generated, ...local];
-export function stickerLimit(animated: boolean) {
-  return animated ? 3 : 6;
-}
 
 const batchFields = {
   requestedCount: Type.Optional(Type.Integer({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER,
@@ -124,7 +121,7 @@ export function stickerWorkCommands(metadata: Record<string, TSchema>) {
       }),
       ...(fields === localFields ? { requestedCount: batchFields.requestedCount } : batchFields),
       ...metadata,
-    }, { ...closed, description: '明确要多张时提交一次。静态最多 6 张，动态最多 3 张。' });
+    }, { ...closed, description: '一套或多张只提交一次，最多' + STICKER_CAPACITY + '。超额时按上限提交并在回执说明。' });
   return [
     single(generated, designFields), single(local, localFields),
     batch(['create', 'edit'], designFields),
@@ -222,6 +219,7 @@ export function stickerPayload(raw: unknown, animatedReference?: boolean): Recor
   const p = raw as Record<string, unknown>;
   if (p.action === 'batch') return normalizeBatch(p, animatedReference);
   const { extras: _ignored, ...single } = p;
+  if (single.requestedCount === 1 && actions.some(action => action === single.action)) delete single.requestedCount;
   if (local.some(value => value === single.action)) {
     // Legacy providers also sent unused generation fields. Preserve malformed
     // values for rejection instead of letting a bad call through validation.
@@ -253,8 +251,7 @@ function normalizeBatch(command: Record<string, unknown>, animatedReference?: bo
   const animated = operation === 'animate' || (animatedReference && (operation === 'caption' || operation === 'revise'));
   const limit = stickerLimit(!!animated);
   const original = requestedCount === undefined ? items.length : requestedCount;
-  if (typeof original !== 'number' || original < items.length ||
-      !matchesCount(operation, Math.min(limit, items.length), original, animatedReference)) return;
+  if (!matchesCount(operation, Math.min(limit, items.length), original, animatedReference)) return;
   return items.length > limit ? { ...command, requestedCount: original, items: items.slice(0, limit) } : command;
 }
 
@@ -297,7 +294,7 @@ function stickerCommand(p: Record<string, unknown> | undefined, duel?: number): 
 export function resolveSticker(raw: unknown, session: string, runId?: string) {
   const brief = runId ? deliveryRuns.artBrief(runId, session) : undefined;
   const input = stickerCommand(stickerPayload(raw), brief?.duel);
-  if (!input) return { error: '贴纸参数不正确。多张请按要求写足 items，静态最多 6 张、动态最多 3 张，animate 每项都要 prompt。' };
+  if (!input) return { error: '贴纸参数不正确。多张请写足 items，最多' + STICKER_CAPACITY + '，animate 每项都要 prompt。' };
   if (!runId || brief?.duel === undefined) return { input };
   if (!brief.duel) return { error: '斗图已结束。' };
   if (input.action === 'list' || (brief.sender === 'mayuri' && input.action === 'create')) return { input };

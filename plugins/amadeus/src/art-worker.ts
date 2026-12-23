@@ -18,6 +18,8 @@ import {
   MAYURI_CREATIVE_DIRECTION,
   STICKER_LETTERING,
   MAYURI_SUBMISSION_TIMEOUT_MS,
+  stickerLimit,
+  STICKER_CAPACITY,
   submissionFailures,
   qualityField,
   type ArtBrief,
@@ -26,7 +28,7 @@ import {
   type StickerQuantity,
 } from './mayuri-art.js';
 import {
-  designFields, duelDesignFields, stickerBatch, stickerPayload, stickerLimit, isAnimatedSticker, stickerWorkCommands, stickerReferences, validSticker, type MakeSticker,
+  designFields, duelDesignFields, stickerBatch, stickerPayload, isAnimatedSticker, stickerWorkCommands, stickerReferences, validSticker, type MakeSticker,
 } from './sticker.js';
 
 export type ArtReference = { buffer: Buffer; mimeType: string };
@@ -177,7 +179,7 @@ export function registerArtWorker(api: OpenClawPluginApi) {
           if (!decision) {
             ticket.rejected = true;
             const hint = ticket.medium === 'sticker'
-              ? '核对 stickerKind 和张数，最多静态 6 张、动态 3 张，animate 每张都需要 prompt。' : '';
+              ? '核对 stickerKind 和张数，最多' + STICKER_CAPACITY + '，animate 每张都需要 prompt。' : '';
             return textResult(ticket.duel ? '斗图无需原图，用 create 填写你的原创 prompt 和 description。'
               : '尚未提交。请在本单内修正操作、素材数量或参数后再提交。' + hint + '只有缺少必需素材时才用 clarify。', { status: 'invalid' });
           }

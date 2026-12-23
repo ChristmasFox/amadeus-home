@@ -14,13 +14,13 @@ import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
-import { deliverSticker, artworkCaption, listStickers, resolveSticker, startStickerReceipt, stickerArtist, stickerLimit, StickerFailure } from './sticker.js';
+import { deliverSticker, artworkCaption, listStickers, resolveSticker, startStickerReceipt, stickerArtist, StickerFailure } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
 import { imageReferencePrompt } from './image-assets.js';
 import { taskIntro } from './task-intro.js';
-import type { ArtBrief, ArtOrderState, Delegation } from './mayuri-art.js';
+import { stickerLimit, type ArtBrief, type ArtOrderState, type Delegation } from './mayuri-art.js';
 
 const name = 'amadeus_delegate';
 const parameters = Type.Object(

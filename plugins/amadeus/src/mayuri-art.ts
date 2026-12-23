@@ -3,8 +3,14 @@ import { Type } from 'typebox';
 export const MAYURI_CREATIVE_DIRECTION = '这是你的作品。尊重对方明确提出的要求，其余部分按你自己的性格、审美和想法自由创作。';
 export const ART_REFERENCE_GUIDANCE = '以用户本条要求为准。新做贴纸（含动态贴图）、图片或动画，主体说清就直接接单，纯文字可以创作，不要索要参考图。角色名、昵称、Q版、原作神情或画风都能作为文字要求。刚聊过同一角色不代表要改上一张，用户排除的旧梗或造型别再沿用。只有明确要处理某份具体素材且确实没收到时才请对方补发或引用。';
 export const STICKER_COMPOSITION = '静态和动态贴纸都由你决定是否配字、怎样表现。想让文字融入画面或参与动作时选 image，在画面描述里设计文字和画面的关系。选 local 时，工坊会在画面外排字，画面描述只写你想画的内容，无需为后期配字预留位置或画空框。';
-export const STICKER_LIMITS = '制作贴纸一单最多静态 6 张、动态 3 张，给动图加字或改字也算动态。要 7 张及以上静态或 4 张及以上动态时，直接按上限提交一次，尊重指定的优先项，其余按原顺序。不因数量拒绝、追问或拆单。';
-export const STICKER_LETTERING = STICKER_LIMITS + '给现有图片、静态或动态贴纸新增文案用 caption，谁发的都可以，不需要底稿。text 填要加的字，没指定就看图按你的性格自由配一句。保留原画、已有文字和动画，不重绘。改动或去掉已有配字才用 revise。没有底稿要替换或去掉图里原有的字，静图可用 edit 清除旧字再用 text 配新字；不确定是否接受重绘就先问。动图不要改成静图。静态和动态贴纸都由你自由设计，结合画面留白、台词和你自己的感觉选字体、字号、颜色、描边、投影和排版，可横排、竖排、倾斜或弯曲，也可以简单留白。尊重指定内容，没把握的留给看稿时再选。改稿只填要变的项。默认做一张。明确要多张时，command 选 action=batch，operation 填制作方式，items 按顺序写足本次张数，每项各做一张，整组用一个 WhatsApp 贴纸包发出。用户指定数量时用 requestedCount 保留原数，超限必填。每张的画面、动作、配字、排版、画质和参考方式都由你设计。共性可在 sharedPrompt 写一次，每张的 prompt 自由写具体差异。动态原创用 animate，每张都要独立写 prompt 描述动作和循环。新作的排字方式填 letteringMode，具体文案填 text。image 的字随画面一起生成，local 保留可改字底稿。只有明确要同一静态底图换字时才可在首张之后省略 prompt，单做本地配字只填各自 text。斗图每轮只出一张。';
+export function stickerLimit(animated: boolean) {
+  return animated ? 3 : 6;
+}
+export const STICKER_CAPACITY = `静态 ${stickerLimit(false)} 张、动态 ${stickerLimit(true)} 张`;
+export const STICKER_LIMITS = '制作贴纸一单最多' + STICKER_CAPACITY + '，给动图加字或改字也算动态。'
+  + `要 ${stickerLimit(false) + 1} 张及以上静态或 ${stickerLimit(true) + 1} 张及以上动态时，直接按上限提交一次，尊重指定的优先项，其余按原顺序。不因数量拒绝、追问或拆单。`
+  + '结合原话理解张数，包括用个、款计数或列出不同设计。只说一套时由创作者在上限内决定多张设计，套数不当作张数。';
+export const STICKER_LETTERING = STICKER_LIMITS + '给现有图片、静态或动态贴纸新增文案用 caption，谁发的都可以，不需要底稿。text 填要加的字，没指定就看图按你的性格自由配一句。保留原画、已有文字和动画，不重绘。改动或去掉已有配字才用 revise。没有底稿要替换或去掉图里原有的字，静图可用 edit 清除旧字再用 text 配新字；不确定是否接受重绘就先问。动图不要改成静图。静态和动态贴纸都由你自由设计，结合画面留白、台词和你自己的感觉选字体、字号、颜色、描边、投影和排版，可横排、竖排、倾斜或弯曲，也可以简单留白。尊重指定内容，没把握的留给看稿时再选。改稿只填要变的项。默认做一张。明确要多张时，command 选 action=batch，operation 填制作方式，items 按顺序写足本次张数，每项各做一张，整组用一个 WhatsApp 贴纸包发出。只在 batch 里用 requestedCount 保留用户指定的原张数，超限必填。每张的画面、动作、配字、排版、画质和参考方式都由你设计。共性可在 sharedPrompt 写一次，每张的 prompt 自由写具体差异。动态原创用 animate，每张都要独立写 prompt 描述动作和循环。新作的排字方式填 letteringMode，具体文案填 text。image 的字随画面一起生成，local 保留可改字底稿。只有明确要同一静态底图换字时才可在首张之后省略 prompt，单做本地配字只填各自 text。斗图每轮只出一张。';
 export const MAYURI_SUBMISSION_TIMEOUT_MS = 60_000;
 export const MAX_ART_PROMPT = 16_000;
 export function validArtPrompt(value: unknown): value is string {

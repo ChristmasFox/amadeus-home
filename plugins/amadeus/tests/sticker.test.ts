@@ -1084,6 +1084,21 @@ test('Mayuri can create after an empty draw, keeping the primary design, receipt
 const scenes = (count: number) => Array.from({ length: count }, (_, i) =>
   ({ prompt: '画面' + i, text: '后期字' + i, description: '作品简述' + i, quality: 'high' }));
 
+test('a single stays single and an overfilled proposal never changes the user count', async () => {
+  const single = turn('mayuri');
+  assert.equal((await single.submit({ command: { action: 'create', requestedCount: 1, prompt: '猫' } }))?.details.status, 'queued');
+  assert.deepEqual(deliveryRuns.stickerFor(single.runId), { action: 'create', prompt: '猫' });
+  for (const [operation, requestedCount] of [['create', 7], ['animate', 4]] as const) {
+    const job = turn('mayuri');
+    const command = { action: 'batch', operation, requestedCount, items: scenes(requestedCount + 2) };
+    assert.equal((await job.submit({ command }))?.details.status, 'queued');
+    const input = deliveryRuns.stickerFor(job.runId);
+    assert.ok(input && 'extras' in input);
+    assert.equal(input.requestedCount, requestedCount);
+    assert.equal(input.extras?.length, operation === 'animate' ? 2 : 5);
+  }
+});
+
 for (const operation of ['create', 'animate']) {
   for (const requested of operation === 'create' ? [2, 3, 4, 5, 6, 7] : [2, 3, 4]) {
     test(operation + ' delivers the ordered ' + requested + '-design request in one capped pack', async () => {

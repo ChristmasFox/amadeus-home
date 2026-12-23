@@ -84,7 +84,7 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
     if (outcome !== undefined) {
       const success = outcome === 'sent';
       clock = success ? '完成啦' : '这次没成';
-      if (sticker) line = artistNames[artist] + (success ? '把新贴纸捧到了你面前' : '放下剪刀，决定换张纸再试试');
+      if (sticker) line = artistNames[artist] + (success ? '把新贴纸捧到了你面前' : '把没剪好的彩纸放到了一旁');
       else line = !success ? pick(book.failures)
         : video ? pick(videoEndings[artist])
         : story && phase >= 4 ? story[5] : pick(book.endings);

@@ -241,9 +241,17 @@ test('Lab treats text-only new art separately from editing a specific attachment
     assert.match(prompt, /纯文字可以创作，不要索要参考图/);
     assert.match(prompt, /同一角色不代表要改上一张/);
     assert.match(prompt, agent === 'mayuri' ? /动态贴纸新增文案用 caption/ : /新作直接委托/);
-    assert.match(prompt, /静态 6 张、动态 3 张/);
-    assert.match(prompt, /receiptText.*实际会做几张/);
-    assert.match(prompt, /requestedCount/);
     assert.match(prompt, agent === 'mayuri' ? /sharedPrompt/ : /stickerKind/);
+    const account = agent === 'main' ? 'secondary' : agent;
+    const dm = hook({}, { runId: 'pack-dm-' + agent, channel: 'whatsapp',
+      sessionKey: 'agent:' + agent + ':whatsapp:' + account + ':direct:peer' }).appendSystemContext;
+    for (const context of [prompt, dm]) {
+      assert.match(context, /静态 6 张、动态 3 张/);
+      assert.match(context, /7 张及以上静态或 4 张及以上动态.*按上限提交一次/);
+      assert.match(context, /不因数量拒绝、追问或拆单/);
+      assert.match(context, /套数不当作张数/);
+      assert.match(context, /receiptText.*实际会做几张/);
+      assert.match(context, /requestedCount/);
+    }
   }
 });
