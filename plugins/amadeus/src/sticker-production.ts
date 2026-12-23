@@ -202,12 +202,11 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
       return;
     }
     const rejected = count - cells.filter(Boolean).length;
-    const damaged = rejected > count / 2;
-    if (damaged) {
+    if (rejected) {
       trace?.({ stage: 'sheet_invalid', reason: 'damaged_cells', count, width, height, rejected,
         ...(rejectedBy && { rejectedBy }) });
     }
-    return { cells, damaged };
+    return { cells, damaged: rejected > count / 2 };
   }
 
   let retained: (Buffer | undefined)[] = [];

@@ -10,7 +10,7 @@ type SheetSize = { width: number; height: number };
 type RejectedCells = { rejectedBy?: Partial<Record<'empty' | 'edge' | 'small' | 'duplicate', number>> };
 export type StickerSheetDetail =
   | { reason: 'invalid_bytes' | 'decode' | 'splitter' }
-  | (SheetSize & { reason: 'low_resolution' | 'wrong_aspect' | 'extra_cell' | 'unsupported' })
+  | (SheetSize & { reason: 'low_resolution' | 'wrong_aspect' | 'extra_cell' | 'ambiguous_grid' | 'unsupported' })
   | (SheetSize & { reason: 'cell_count'; count: number })
   | (SheetSize & RejectedCells & { reason: 'damaged_cells'; count: number; rejected: number });
 
@@ -29,12 +29,14 @@ def reject(image, reason):
     print(json.dumps(dict(reason=reason, width=image.width, height=image.height)))
     raise SystemExit
 
-def supported_ink(mask):
-    # A continuous stroke reaches the perimeter of a 7x7 window, even at one pixel wide.
-    # An isolated 3x3 speck never does.
+def ink_with_perimeter_neighbor(mask):
+    radius = 3
+    offsets = range(-radius, radius + 1)
     neighbors = Image.new("L", mask.size)
-    for i in range(-3, 4):
-        for x, y in ((i, -3), (i, 3), (-3, i), (3, i)):
+    for x in offsets:
+        for y in offsets:
+            if max(abs(x), abs(y)) != radius:
+                continue
             shifted = mask.crop((x, y, mask.width + x, mask.height + y))
             neighbors = ImageChops.lighter(neighbors, shifted)
     return ImageChops.darker(mask, neighbors)
@@ -94,13 +96,13 @@ def split(image, columns, rows, count):
     flat.paste(image, mask=image.getchannel("A"))
     red, green, blue = flat.split()
     ink = ImageChops.darker(red, ImageChops.darker(green, blue)).point(lambda p: 255 if p < 223 else 0)
-    mask = supported_ink(ink)
+    mask = ink_with_perimeter_neighbor(ink)
     remaining = mask.copy()
     result, signatures, rejected = [], [], Counter()
     for rect in grid(mask, columns, rows):
         part = mask.crop(rect)
         if ImageChops.difference(part, remaining.crop(rect)).getbbox():
-            reject(image, "extra_cell")
+            reject(image, "ambiguous_grid")
         remaining.paste(0, rect)
         box = part.getbbox()
         if len(result) == count:
@@ -134,7 +136,7 @@ def split(image, columns, rows, count):
         tile.save(out, format="PNG", compress_level=2)
         result[-1] = base64.b64encode(out.getvalue()).decode("ascii")
     if remaining.getbbox():
-        reject(image, "extra_cell")
+        reject(image, "ambiguous_grid")
     return result, rejected
 
 columns, rows, count = map(int, sys.argv[1:])
