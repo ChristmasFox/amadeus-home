@@ -5,6 +5,7 @@ from zlib import crc32
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -64,14 +65,20 @@ def choose_font(text, key, position, requested):
 def anime_cutout(image):
     size = (1024, 1024)
     pixels = image.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    started = time.monotonic()
     try:
         result = subprocess.run(
             [sys.executable, "-I", str(Path(__file__).with_name("anime_mask.py"))],
             input=pixels.tobytes(), stdout=subprocess.PIPE, timeout=10, check=True,
         )
+        outcome = {0: "empty", 1024 * 1024: "ok"}.get(len(result.stdout), "failed")
+    except subprocess.TimeoutExpired:
+        outcome = "timeout"
     except (OSError, subprocess.SubprocessError):
-        return image
-    if len(result.stdout) == 1024 * 1024:
+        outcome = "failed"
+    if __name__ == "__main__":
+        print("isnet", outcome, round((time.monotonic() - started) * 1000), file=sys.stderr, flush=True)
+    if outcome == "ok":
         alpha = Image.frombytes("L", size, result.stdout)
         image.putalpha(alpha.resize(image.size, Image.Resampling.LANCZOS))
     return image

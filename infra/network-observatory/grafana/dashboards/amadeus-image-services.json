@@ -17,7 +17,7 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -72,6 +72,9 @@
             "lastNotNull"
           ],
           "values": false
+        },
+        "text": {
+          "valueSize": 42
         }
       }
     },
@@ -85,9 +88,9 @@
         "uid": "ano-loki"
       },
       "gridPos": {
-        "x": 6,
+        "x": 5,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -142,6 +145,9 @@
             "lastNotNull"
           ],
           "values": false
+        },
+        "text": {
+          "valueSize": 42
         }
       }
     },
@@ -155,9 +161,9 @@
         "uid": "ano-loki"
       },
       "gridPos": {
-        "x": 12,
+        "x": 10,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -216,6 +222,88 @@
             "lastNotNull"
           ],
           "values": false
+        },
+        "text": {
+          "valueSize": 42
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "云端成功率",
+      "description": "上游成功次数 ÷ 全部尝试，含重试。订单级结果请看贴图工坊。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "(sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\" | outcome=~\"success|ok\" [$__range])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range])))) / (sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"runtime\"} | json event=\"event\", model=\"model\", outcome=\"outcome\" | event=\"image_attempt\"  [$__range])) or (0 * sum(count_over_time({device=\"9router\",component=\"gateway-events\",source=\"collector\"}[$__range]))))",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "nan",
+                "result": {
+                  "text": "暂无样本",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 42
         }
       }
     },
@@ -229,9 +317,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 18,
+        "x": 20,
         "y": 0,
-        "w": 6,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -304,6 +392,9 @@
             "lastNotNull"
           ],
           "values": false
+        },
+        "text": {
+          "valueSize": 42
         }
       }
     },
@@ -495,7 +586,7 @@
       "gridPos": {
         "x": 0,
         "y": 12,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -551,22 +642,25 @@
             "lastNotNull"
           ],
           "values": false
+        },
+        "text": {
+          "valueSize": 38
         }
       }
     },
     {
       "id": 11,
       "type": "stat",
-      "title": "本机超分",
+      "title": "Real-ESRGAN · 超分调用",
       "description": "本机资产服务收到的超分请求数，包含失败请求。",
       "datasource": {
         "type": "prometheus",
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 6,
+        "x": 5,
         "y": 12,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -622,6 +716,91 @@
             "lastNotNull"
           ],
           "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "超分成功率",
+      "description": "本机 Real-ESRGAN MLX 超分成功请求占比。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 12,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum(increase(image_requests_total{job=\"amadeus-image\",route=\"/v1/upscale\",status=\"ok\"}[$__range])) or vector(0)) / (sum(increase(image_requests_total{job=\"amadeus-image\",route=\"/v1/upscale\"}[$__range])) > 0)) or (-1 * (max(up{job=\"amadeus-image\"}) == 1))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 42
         }
       }
     },
@@ -635,9 +814,9 @@
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 12,
+        "x": 15,
         "y": 12,
-        "w": 6,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -693,22 +872,25 @@
             "lastNotNull"
           ],
           "values": false
+        },
+        "text": {
+          "valueSize": 38
         }
       }
     },
     {
       "id": 5,
       "type": "stat",
-      "title": "超分输出像素",
+      "title": "累计输出 · 百万像素",
       "description": "所选时段本机超分输出的像素增量。",
       "datasource": {
         "type": "prometheus",
         "uid": "ano-vm"
       },
       "gridPos": {
-        "x": 18,
+        "x": 19,
         "y": 12,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -717,7 +899,7 @@
             "type": "prometheus",
             "uid": "ano-vm"
           },
-          "expr": "sum(increase(image_upscale_pixels_total{job=\"amadeus-image\"}[$__range])) or (0 * (max(up{job=\"amadeus-image\"}) == 1))",
+          "expr": "(sum(increase(image_upscale_pixels_total{job=\"amadeus-image\"}[$__range])) or (0 * (max(up{job=\"amadeus-image\"}) == 1))) / 1000000",
           "refId": "A",
           "instant": true,
           "range": false
@@ -725,7 +907,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: px",
+          "unit": "short",
           "noValue": "未采集",
           "color": {
             "mode": "thresholds"
@@ -749,7 +931,8 @@
                 }
               }
             }
-          ]
+          ],
+          "decimals": 1
         },
         "overrides": []
       },
@@ -764,6 +947,9 @@
             "lastNotNull"
           ],
           "values": false
+        },
+        "text": {
+          "valueSize": 38
         }
       }
     },
@@ -944,10 +1130,16 @@
   },
   "timepicker": {},
   "timezone": "browser",
-  "title": "02 云端生图与资产超分",
+  "title": "02 云端生图与本机超分",
   "uid": "amadeus-image-services",
   "version": 1,
   "links": [
+    {
+      "title": "贴图工坊",
+      "url": "/d/amadeus-sticker-studio",
+      "type": "link",
+      "keepTime": true
+    },
     {
       "title": "9Router 模型网关",
       "url": "/d/9router-llm-gateway",

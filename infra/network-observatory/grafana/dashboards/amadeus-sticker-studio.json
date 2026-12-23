@@ -1,0 +1,2856 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": false,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "工坊成功率",
+      "description": "按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_orders{kind=~\"static|animated|gif|untyped\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_orders{kind=~\"static|animated|gif|untyped\",result=~\"ok|failed\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "成功订单",
+      "description": "按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"static|animated|gif|untyped\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "失败订单",
+      "description": "按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"static|animated|gif|untyped\",result=~\"failed\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "取消或未确认",
+      "description": "按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"static|animated|gif|untyped\",result=~\"unknown\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "贴纸张数",
+      "description": "已成功送达的静态与动态贴纸总张数。独立 GIF 另计。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_pieces{}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "采集状态",
+      "description": "所选结束时间前 4 分钟内有采集记录即为正常。每分钟汇总一次。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max(max_over_time(studio_heartbeat[4m])) or vector(0))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "异常",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "正常",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 29
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "按类型看交付",
+      "collapsed": false,
+      "panels": [],
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "静态贴纸 · 成功率",
+      "description": "包括本地改字及转换。按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_orders{kind=~\"static\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_orders{kind=~\"static\",result=~\"ok|failed\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "静态贴纸",
+      "description": "包括本地改字及转换。按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"static\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "成功",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"static\",result=~\"failed\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_pieces{kind=\"static\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "张数",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "动态贴纸 · 成功率",
+      "description": "包括动态 WebP，制作过程中使用的 GIF 不重复计单。按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_orders{kind=~\"animated\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_orders{kind=~\"animated\",result=~\"ok|failed\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "动态贴纸",
+      "description": "包括动态 WebP，制作过程中使用的 GIF 不重复计单。按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 8,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"animated\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "成功",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"animated\",result=~\"failed\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_pieces{kind=\"animated\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "张数",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "独立 GIF · 成功率",
+      "description": "不计动态贴纸的中间产物。按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_orders{kind=~\"gif\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_orders{kind=~\"gif\",result=~\"ok|failed\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "独立 GIF",
+      "description": "不计动态贴纸的中间产物。按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 8,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"gif\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "成功",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"gif\",result=~\"failed\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"gif\",result=~\"unknown\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "未确认",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "订单走势 · 近 15 分钟滚动",
+      "description": "每个点为此前 15 分钟订单数，相邻点不可累加。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 15,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(sum_over_time(studio_orders{kind=~\"static|animated|gif|untyped\",result=~\"ok\"}[15m])) or (0 * max(max_over_time(studio_heartbeat[15m])))",
+          "legendFormat": "成功",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": false,
+          "range": true,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(sum_over_time(studio_orders{kind=~\"static|animated|gif|untyped\",result=~\"failed\"}[15m])) or (0 * max(max_over_time(studio_heartbeat[15m])))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": false,
+          "range": true,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(sum_over_time(studio_orders{kind=~\"static|animated|gif|untyped\",result=~\"unknown\"}[15m])) or (0 * max(max_over_time(studio_heartbeat[15m])))",
+          "legendFormat": "未确认",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": false,
+          "range": true,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "未采集",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "lineWidth": 2,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "静态贴纸 · 平均交付耗时",
+      "description": "从接单至送达，仅计成功订单。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 11,
+        "w": 9,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_elapsed_seconds{kind=\"static\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_orders{kind=~\"static\",result=~\"ok\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: 秒",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "动态贴纸 · 平均交付耗时",
+      "description": "从接单至送达，仅计成功订单。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 15,
+        "w": 9,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_elapsed_seconds{kind=\"animated\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_orders{kind=~\"animated\",result=~\"ok\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: 秒",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "制作过程 · 次数包含重试",
+      "collapsed": false,
+      "panels": [],
+      "id": 17,
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "贴纸生图请求",
+      "description": "按事件记录，补画与整版重绘已计入生图请求。驳回按每轮被拒格子数统计。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 8,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_steps{stage=\"generate\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "发起",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_steps{stage=\"generation_failed\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_steps{stage=\"repair\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "补画",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "分切与审稿",
+      "description": "按事件记录，补画与整版重绘已计入生图请求。驳回按每轮被拒格子数统计。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 19,
+        "w": 8,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_steps{stage=\"sheet_invalid\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "分切异常",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_steps{stage=\"redraw\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "整版重绘",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_steps{stage=\"proof_rejected\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "审稿驳回",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "本地修复",
+      "description": "按事件记录，补画与整版重绘已计入生图请求。驳回按每轮被拒格子数统计。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 19,
+        "w": 8,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_steps{stage=\"reletter\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "重新排字",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_steps{stage=\"local_failure\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "处理失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "M204 本机 · 渲染与抠图",
+      "collapsed": false,
+      "panels": [],
+      "id": 21,
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 22,
+      "type": "stat",
+      "title": "渲染服务",
+      "description": "最近 4 分钟内本机鉴权健康检查。异常也可能是渲染繁忙导致探测超时。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(last_over_time(studio_ready[4m]))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "异常",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "正常",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 29
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "stat",
+      "title": "排版渲染 · 成功率",
+      "description": "按实际渲染请求计，含选稿与重排。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 24,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_local{kind=\"render\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_local{kind=\"render\",result=~\"ok|empty|failed|timeout\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "排版渲染 · 平均耗时",
+      "description": "按实际渲染请求计，含选稿与重排。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 24,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_local_seconds{kind=\"render\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_local{kind=\"render\",result=~\"ok|empty|failed|timeout\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 25,
+      "type": "stat",
+      "title": "排版渲染",
+      "description": "按实际渲染请求计，含选稿与重排。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_local{kind=\"render\",result=~\"ok|empty|failed|timeout\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "调用",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_local{kind=\"render\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "成功",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_local{kind=\"render\",result=~\"failed|timeout\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "stat",
+      "title": "ISNet Anime 抠图 · 有效率",
+      "description": "仅复杂背景调用。有效率 = 产出有效遮罩的次数 ÷ 全部调用。空遮罩会保留原画，未计为故障。耗时含进程启动。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 24,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_local{kind=\"isnet\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_local{kind=\"isnet\",result=~\"ok|empty|failed|timeout\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "ISNet Anime 抠图 · 平均耗时",
+      "description": "仅复杂背景调用。有效率 = 产出有效遮罩的次数 ÷ 全部调用。空遮罩会保留原画，未计为故障。耗时含进程启动。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 19,
+        "y": 24,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum(sum_over_time(studio_local_seconds{kind=\"isnet\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range])))) / (sum(sum_over_time(studio_local{kind=\"isnet\",result=~\"ok|empty|failed|timeout\"}[$__range])) > 0)) or (-1 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "valueSize": 38
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "ISNet Anime 抠图",
+      "description": "仅复杂背景调用。有效率 = 产出有效遮罩的次数 ÷ 全部调用。空遮罩会保留原画，未计为故障。耗时含进程启动。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_local{kind=\"isnet\",result=~\"ok|empty|failed|timeout\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "调用",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_local{kind=\"isnet\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "有效",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_local{kind=\"isnet\",result=~\"empty\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "空遮罩",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "D",
+          "expr": "(sum(sum_over_time(studio_local{kind=\"isnet\",result=~\"failed|timeout\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "补充明细 · 群聊生图另计，未分类贴纸计入工坊",
+      "collapsed": false,
+      "panels": [],
+      "id": 29,
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 30,
+      "type": "stat",
+      "title": "群聊生图委托",
+      "description": "按结束时间统计，整套算一单，重试不重复计单。成功率 = 成功 ÷（成功 + 失败）。不含取消、结果未知和需澄清。独立 GIF 的群委托按送达，直调按生成。仅统计普通图片群委托，云端模型尝试及重试见生图看板。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 12,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"image\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "成功",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"image\",result=~\"failed\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"image\",result=~\"unknown\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "未确认",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "stat",
+      "title": "缺少类型记录的贴纸",
+      "description": "缺少制作阶段记录时无法识别动静类型，仍计入工坊总量。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ano-vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 33,
+        "w": 12,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"untyped\",result=~\"ok\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "成功",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"untyped\",result=~\"failed\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "失败",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(sum_over_time(studio_orders{kind=~\"untyped\",result=~\"unknown\"}[$__range])) or (0 * max(max_over_time(studio_heartbeat[$__range]))))",
+          "legendFormat": "未确认",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ano-vm"
+          },
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "未采集",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "未采集",
+                  "color": "gray"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "暂无样本",
+                  "color": "gray",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": [
+    "ANO",
+    "Lab",
+    "贴图工坊"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "04 贴图工坊 · 贴纸与 GIF",
+  "uid": "amadeus-sticker-studio",
+  "version": 1,
+  "links": [
+    {
+      "title": "云端生图与本机超分",
+      "url": "/d/amadeus-image-services",
+      "type": "link",
+      "keepTime": true
+    },
+    {
+      "title": "9Router 模型网关",
+      "url": "/d/9router-llm-gateway",
+      "type": "link",
+      "keepTime": true
+    },
+    {
+      "title": "统一排障总览",
+      "url": "/d/unified-incident-timeline",
+      "type": "link",
+      "keepTime": true
+    }
+  ]
+}
