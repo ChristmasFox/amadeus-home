@@ -23,9 +23,10 @@ import {
   type ArtBrief,
   type ArtMedium,
   type ArtQuality,
+  type StickerQuantity,
 } from './mayuri-art.js';
 import {
-  designFields, duelDesignFields, stickerBatch, stickerPayload, stickerWorkCommands, stickerReferences, validSticker, type MakeSticker,
+  designFields, duelDesignFields, stickerBatch, stickerPayload, stickerLimit, isAnimatedSticker, stickerWorkCommands, stickerReferences, validSticker, type MakeSticker,
 } from './sticker.js';
 
 export type ArtReference = { buffer: Buffer; mimeType: string };
@@ -42,7 +43,10 @@ export class SubmissionFailure extends Error {
     super(submissionFailures[status]);
   }
 }
-type Ticket = { duel: boolean; medium: ArtMedium; references: number; rejected?: boolean; submit: (choice: Decision) => void };
+type Ticket = {
+  duel: boolean; medium: ArtMedium; references: number; animatedReference: boolean;
+  requestedCount?: number; rejected?: boolean; submit: (choice: Decision) => void;
+};
 const shared = globalThis as typeof globalThis & { __amadeusArtistTickets?: Map<string, Ticket> };
 const tickets = (shared.__amadeusArtistTickets ??= new Map<string, Ticket>());
 const name = 'amadeus_workshop';
@@ -82,8 +86,8 @@ function schema({ medium, duel }: Ticket) {
   );
 }
 
-function workshopCommand(raw: unknown) {
-  const command = stickerPayload(raw);
+function workshopCommand(raw: unknown, ticket: Ticket) {
+  const command = stickerPayload(raw, ticket.animatedReference);
   // The previous flat form exposed an optional question even for real work.
   if (command && command.action !== 'clarify' && command.question === '') {
     const { question, ...work } = command;
@@ -94,11 +98,11 @@ function workshopCommand(raw: unknown) {
 
 function decide(ticket: Ticket, params: Record<string, unknown>): Decision | undefined {
   if (ticket.medium === 'sticker' && !ticket.duel) {
-    const payload = workshopCommand(params);
+    const payload = workshopCommand(params, ticket);
     if (!payload) return;
     const { aside, ...command } = payload;
     if (command.action === 'batch') {
-      const batch = stickerBatch(command);
+      const batch = stickerBatch(ticket.requestedCount ? { ...command, requestedCount: ticket.requestedCount } : command);
       if (!batch) return;
       params = { ...batch, aside };
     } else {
@@ -123,6 +127,10 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
     if (!validSticker(input) || input.action === 'fresh' || input.action === 'list' || input.action === 'save' || input.action === 'send') return;
     const { needsReference } = stickerReferences(input, ticket.references > 0);
     if (needsReference && (ticket.references !== 1 || ticket.duel)) return;
+    if (ticket.requestedCount) {
+      const motion = action === 'animate' || (ticket.animatedReference && (action === 'caption' || action === 'revise'));
+      if (1 + (input.extras?.length ?? 0) !== Math.min(ticket.requestedCount, stickerLimit(motion))) return;
+    }
     return { work: { action: 'sticker', input }, aside: line };
   }
   if ((action !== 'image' && action !== 'animation') || action !== ticket.medium || !validArtPrompt(prompt)) return;
@@ -161,7 +169,7 @@ export function registerArtWorker(api: OpenClawPluginApi) {
         description: ticket.duel ? '用 create 提交一张原创斗图贴纸，填写 prompt 和 description。' : '完成本次委托，提交一次制作操作。无法判断素材或要求时用 clarify。不能指定收件人。',
         prepareArguments(raw: unknown) {
           if (ticket.medium !== 'sticker' || ticket.duel) return raw;
-          const command = workshopCommand(raw);
+          const command = workshopCommand(raw, ticket);
           return command ? { command } : raw;
         },
         async execute(_id, raw) {
@@ -169,7 +177,10 @@ export function registerArtWorker(api: OpenClawPluginApi) {
           const decision = decide(ticket, raw as Record<string, unknown>);
           if (!decision) {
             ticket.rejected = true;
-            return textResult(ticket.duel ? '斗图无需原图，用 create 填写你的原创 prompt 和 description。' : '尚未提交。请在本单内修正操作、素材数量或参数后再提交。只有缺少必需素材时才用 clarify。', { status: 'invalid' });
+            const hint = ticket.medium === 'sticker'
+              ? '贴纸按原要求写足每项，最多静态 6 张、动态 3 张，animate 每张都需要 prompt。' : '';
+            return textResult(ticket.duel ? '斗图无需原图，用 create 填写你的原创 prompt 和 description。'
+              : '尚未提交。请在本单内修正操作、素材数量或参数后再提交。' + hint + '只有缺少必需素材时才用 clarify。', { status: 'invalid' });
           }
           tickets.delete(key);
           ticket.submit(decision);
@@ -189,6 +200,7 @@ export async function askMayuri(
   signal: AbortSignal,
   hasDraft?: boolean,
   handoff?: string,
+  quantity?: StickerQuantity,
 ) {
   const key = 'agent:mayuri:amadeus-art:' + randomUUID();
   const { persona, inspiration } = await mayuriArtContext(api, brief.group);
@@ -200,7 +212,11 @@ export async function askMayuri(
     submit = resolve;
     reject = fail;
   });
-  const ticket: Ticket = { duel: !!brief.duel, medium, references: refs.length, submit };
+  const requested = medium === 'sticker' && !brief.duel ? quantity?.requestedCount : undefined;
+  const ticket: Ticket = {
+    duel: !!brief.duel, medium, references: refs.length, animatedReference: refs.some(ref => isAnimatedSticker(ref.buffer)),
+    ...(requested ? { requestedCount: requested } : {}), submit,
+  };
   tickets.set(key, ticket);
   const fail = (timeout = false) => {
     if (tickets.get(key) !== ticket) return;
@@ -252,6 +268,11 @@ export async function askMayuri(
       request: brief.request,
       previous,
       handoff,
+      ...(requested ? {
+        requestedCount: requested,
+        stickerKind: quantity?.stickerKind,
+        makeCount: quantity?.stickerKind ? Math.min(requested, stickerLimit(quantity.stickerKind === 'animated')) : undefined,
+      } : {}),
       inspiration,
       attachments: refs.length,
       hasDraft,

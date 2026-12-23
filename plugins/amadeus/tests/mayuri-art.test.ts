@@ -43,6 +43,8 @@ for (const agent of ['main', 'okabe'])
       const offline = task === 'offline' || task === 'sticker-offline';
       const slow = task === 'slow-status' || task === 'late-reset';
       const paused = task === 'sticker' || task === 'sticker-reset';
+      const quota = task === 'sticker-reset' ? { requestedCount: 7, stickerKind: 'static' } :
+        task === 'sticker-clarify' ? { requestedCount: 9, stickerKind: 'animated' } : undefined;
       const frames: string[] = [];
       const submission = task === 'invalid-submit' ? 'submission_rejected' : task === 'no-submit' ? 'not_submitted'
         : task === 'timeout' ? 'submission_timeout' : undefined;
@@ -109,6 +111,10 @@ for (const agent of ['main', 'okabe'])
                 assert.deepEqual(job.toolsAlsoAllow, ['amadeus_workshop']);
                 assert.equal(job.deliver, false);
                 assert.equal(JSON.parse(job.message).handoff, '真由理来啦');
+                if (quota) {
+                  assert.equal(JSON.parse(job.message).requestedCount, quota.requestedCount);
+                  assert.equal(JSON.parse(job.message).makeCount, quota.stickerKind === 'animated' ? 3 : 6);
+                }
                 assert.match(job.extraSystemPrompt, /纯文字可以创作/);
                 assert.ok(job.extraSystemPrompt.includes(persona));
                 assert.match(job.extraSystemPrompt, /真由理身份/);
@@ -298,12 +304,15 @@ for (const agent of ['main', 'okabe'])
         to: 'mayuri',
         task: medium,
         receiptText: '真由理来啦',
+        ...quota,
       };
       const event = { toolName: 'amadeus_delegate', runId, params };
       const ctx = { sessionKey };
       const before = hooks.get('before_tool_call')!;
       assert.equal(tools.get('amadeus_workshop')!(ctx), null);
       assert.equal(before({ ...event, params: { ...params, prompt: '偷换' } }, ctx)?.block, true);
+      assert.equal(before({ ...event, params: { ...params, requestedCount: -1 } }, ctx)?.block, true);
+      assert.equal(before({ ...event, params: { ...params, stickerKind: 'other' } }, ctx)?.block, true);
       assert.equal(before(event, { sessionKey: sessionKey + 'x' })?.block, true);
       if (task === 'duel') {
         assert.equal(before({toolName:'amadeus_sticker',runId,params:{action:'list'}},ctx)?.block,undefined);
@@ -341,6 +350,7 @@ for (const agent of ['main', 'okabe'])
         assert.deepEqual(sent, ['✂️', '真由理来啦+story']);
         assert.equal(frames.length, 1);
         assert.match(frames[0]!, /^`✂️ 真由理.+00:00/u);
+        if (quota) assert.match(frames[0]!, /单次最多 6 张/);
         if (task === 'sticker-reset') deliveryRuns.clearSession(sessionKey);
         design.release();
       }
@@ -367,6 +377,7 @@ for (const agent of ['main', 'okabe'])
       const uncertain = task === 'lost-pack' || task === 'question-lost' || task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording';
       assert.deepEqual(states, ['working', submission ?? (uncertain ? 'unknown' : clarify ? 'clarify' : failed ? 'failed' : 'sent')]);
       if (medium === 'sticker' && !offline) {
+        if (quota?.stickerKind === 'animated') assert.match(frames[0]!, /单次最多 3 张/);
         if (task === 'status-failed' || task === 'edit-failed') assert.ok(sent.includes('sticker'));
         else assert.match(frames.at(-1)!, uncertain ? /送达未确认/ : clarify ? /等待补充/ : failed ? /这次没成/ : /完成啦/);
         if (pack) assert.ok(frames.some(frame => frame.includes('1/2')));
@@ -441,6 +452,9 @@ test('Mayuri only submits multiple designs on an explicit sticker batch from eit
           const tool = factory(job)!;
           const bad = { command: { action: 'batch', operation: 'create', items: [{ prompt: '一张' }] } };
           assert.equal((await tool.execute('bad', bad)).details.status, 'invalid');
+          const short = { command: { action: 'batch', operation: 'animate', requestedCount: 4,
+            items: [{ prompt: '转身' }, { prompt: '伸懒腰' }] } };
+          assert.equal((await tool.execute('missing', short)).details.status, 'invalid');
           const prepared = tool.prepareArguments({ command });
           assert.ok(Value.Check(tool.parameters, prepared));
           await tool.execute('submit', prepared);
@@ -465,6 +479,25 @@ test('Mayuri only submits multiple designs on an explicit sticker batch from eit
     assert.ok(single.work.action === 'sticker');
     assert.deepEqual(single.work.input, { ...conversion, quality: undefined, prompt: undefined });
     for (const action of ['create', 'animate'] as const) {
+      const limit = action === 'animate' ? 3 : 6;
+      const designs = Array.from({ length: limit + 1 }, (_, i) => ({ prompt: '小狗' + i }));
+      command = { action: 'batch', operation: action, items: designs, sharedPrompt: '水彩', aside: '它跑起来啦。' };
+      const capped = await askMayuri(api, { group, sender, messageId: randomUUID(), request: '做一组' },
+        'sticker', [], AbortSignal.timeout(3000));
+      assert.ok(capped.work.action === 'sticker');
+      assert.equal(capped.work.input.requestedCount, limit + 1);
+      assert.deepEqual(capped.work.input.extras, designs.slice(1, limit));
+      assert.equal(capped.work.input.sharedPrompt, '水彩');
+      assert.equal('aside' in capped.work.input, false);
+      assert.equal(capped.aside, '它跑起来啦。');
+      command = { action: 'batch', operation: action, items: designs.slice(0, limit) };
+      const handedOff = await askMayuri(api, { group, sender, messageId: randomUUID(), request: '做一组' },
+        'sticker', [], AbortSignal.timeout(3000), undefined, '真由理来啦', {
+          requestedCount: 15, stickerKind: action === 'animate' ? 'animated' : 'static',
+        });
+      assert.ok(handedOff.work.action === 'sticker');
+      assert.equal(handedOff.work.input.requestedCount, 15);
+      assert.equal(handedOff.work.input.extras?.length, limit - 1);
       for (const multiple of [false, true]) {
         const aside = '它睡着啦～';
         command = multiple ? { action: 'batch', operation: action, items, aside }

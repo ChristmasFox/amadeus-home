@@ -34,7 +34,11 @@ export function imageType(bytes: Buffer) {
   throw Error('animation_image_format');
 }
 
-export async function readReference(state: string, path: string, session: string) {
+export function isGif(bytes: Buffer) {
+  return /^GIF8[79]a$/u.test(bytes.toString('latin1', 0, 6));
+}
+
+export async function readReference(state: string, path: string, session: string, allowGif = false) {
   const canonical = await realpath(path);
   const companion = /^agent:(okabe|mayuri):whatsapp:/u.exec(session)?.[1];
   const roots = companion
@@ -48,6 +52,7 @@ export async function readReference(state: string, path: string, session: string
     const info = await file.stat();
     if (!info.isFile() || info.size < 1 || info.size > 10 * 1024 * 1024) throw Error('animation_reference_size');
     const buffer = await file.readFile();
+    if (allowGif && isGif(buffer)) return { buffer, mimeType: 'image/gif' };
     return { buffer, mimeType: imageType(buffer) };
   } finally {
     await file.close();
@@ -87,7 +92,7 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   const { images } = await api.runtime.imageGeneration.generate(request);
   signal.throwIfAborted();
   const gif = images[0]?.buffer;
-  if (images.length !== 1 || !Buffer.isBuffer(gif) || gif.length > 25 * 1024 * 1024 || !/^GIF8[79]a$/u.test(gif.toString('latin1', 0, 6))) {
+  if (images.length !== 1 || !Buffer.isBuffer(gif) || gif.length > 25 * 1024 * 1024 || !isGif(gif)) {
     throw Error('animation_gif_invalid');
   }
   return gif;

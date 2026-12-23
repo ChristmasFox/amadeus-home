@@ -241,5 +241,9 @@ test('Lab treats text-only new art separately from editing a specific attachment
     assert.match(prompt, /纯文字可以创作，不要索要参考图/);
     assert.match(prompt, /同一角色不代表要改上一张/);
     assert.match(prompt, agent === 'mayuri' ? /动态贴纸新增文案用 caption/ : /新作直接委托/);
+    assert.match(prompt, /静态 6 张、动态 3 张/);
+    assert.match(prompt, /receiptText.*实际会做几张/);
+    assert.match(prompt, /requestedCount/);
+    assert.match(prompt, agent === 'mayuri' ? /sharedPrompt/ : /stickerKind/);
   }
 });

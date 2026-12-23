@@ -13,7 +13,7 @@ import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
-import { deliverSticker, artworkCaption, resolveSticker, startStickerReceipt, StickerFailure } from './sticker.js';
+import { deliverSticker, artworkCaption, resolveSticker, startStickerReceipt, stickerLimit, StickerFailure } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
@@ -26,6 +26,12 @@ const parameters = Type.Object(
   {
     to: Type.Literal('mayuri'),
     task: Type.Union([Type.Literal('image'), Type.Literal('animation'), Type.Literal('sticker')]),
+    stickerKind: Type.Optional(Type.Union([Type.Literal('static'), Type.Literal('animated')], {
+      description: '贴纸委托的动静类型。动态贴纸新增和修改配字也选 animated。',
+    })),
+    requestedCount: Type.Optional(Type.Integer({
+      minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: '只用于贴纸。按用户指定的原始张数填写，超过单次上限也照填并接单。',
+    })),
     receiptText: Type.String({
       minLength: 1,
       maxLength: 120,
@@ -36,7 +42,9 @@ const parameters = Type.Object(
 );
 
 function order(params: Record<string, unknown>): Delegation | undefined {
-  const { to, task } = params;
+  const { to, task, requestedCount, stickerKind } = params;
+  if (stickerKind !== undefined && stickerKind !== 'static' && stickerKind !== 'animated') return;
+  if (requestedCount !== undefined && (typeof requestedCount !== 'number' || !Number.isSafeInteger(requestedCount) || requestedCount < 1)) return;
   const receiptText = taskIntro(params);
   if (
     to === 'mayuri' &&
@@ -44,7 +52,11 @@ function order(params: Record<string, unknown>): Delegation | undefined {
     receiptText &&
     Object.keys(params).every((key) => Object.hasOwn(parameters.properties, key))
   )
-    return { task, receiptText };
+    return {
+      task, receiptText,
+      ...(task === 'sticker' && stickerKind ? { stickerKind } : {}),
+      ...(task === 'sticker' && requestedCount ? { requestedCount } : {}),
+    };
 }
 
 // All accounts observe the same provider message ID, even with distinct agent runs.
@@ -193,7 +205,9 @@ export async function deliverDelegation(
     failure = '接单时中断，制作尚未开始。';
     if (request.task === 'sticker') {
       void port.beginImageStatus?.('').catch(() => undefined);
-      sticker = startStickerReceipt(api, port, request.receiptText, 'mayuri', active, sender);
+      const limit = request.stickerKind && stickerLimit(request.stickerKind === 'animated');
+      sticker = startStickerReceipt(api, port, request.receiptText, 'mayuri', active, sender,
+        limit && request.requestedCount && request.requestedCount > limit ? limit : undefined);
     } else {
       await port.beginImageStatus?.('').catch(() => undefined);
       await sender.react('🎨')?.catch(() => undefined);
@@ -203,7 +217,7 @@ export async function deliverDelegation(
     failure = '这次没能读到素材，请重新附图或引用原图吧。';
     let total = 0;
     for (const path of paths) {
-      const ref = await readReference(api.runtime.state.resolveStateDir(), path, session);
+      const ref = await readReference(api.runtime.state.resolveStateDir(), path, session, request.task === 'sticker');
       total += ref.buffer.length;
       if (total > 20 * 1024 * 1024 || refs.length >= 5) throw Error();
       refs.push(ref);
@@ -216,7 +230,7 @@ export async function deliverDelegation(
       try { hasDraft = !!new StickerAlbum(configFor(api).labLifeStateFile, brief.group).draft(refs[0]!.buffer); }
       catch { api.logger.warn('amadeus optional sticker draft lookup unavailable'); }
     }
-    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft, request.receiptText);
+    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft, request.receiptText, request);
     if (!active()) return;
     if (work.action === 'clarify') {
       failure = '还没开始制作，之前的提问未能确认送达。';

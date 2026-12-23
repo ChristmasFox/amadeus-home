@@ -41,7 +41,7 @@ export const artistNames = { main: '红莉栖', mayuri: '真由理', okabe: '冈
 export type DrawingTheater = AsyncReceipt;
 export type StickerProgress =
   | { stage: 'accepted' | 'packing' | 'sending' }
-  | { stage: 'making'; total: number }
+  | { stage: 'making'; total: number; requested?: number }
   | { stage: 'made'; completed: number; total: number };
 
 function stickerClock(progress: StickerProgress, status: string) {
@@ -56,8 +56,8 @@ function stickerClock(progress: StickerProgress, status: string) {
 
 export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'animation' | 'sticker',
   log: (event: string) => void, queue?: Promise<void>,
-  { now = Date.now, storyRoll = Math.random(), active = () => true }:
-    { now?: () => number; storyRoll?: number; active?: () => boolean } = {}) {
+  { now = Date.now, storyRoll = Math.random(), active = () => true, limit }:
+    { now?: () => number; storyRoll?: number; active?: () => boolean; limit?: number | undefined } = {}) {
   const sticker = medium === 'sticker';
   const owner = artist;
   const book = library[owner];
@@ -72,8 +72,9 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
 
   function frame({ time, activeMs, outcome }: ReceiptFrame) {
     let clock = sticker ? stickerClock(progress, status) : status;
+    const quota = limit ? '单次最多 ' + limit + ' 张 · ' : '';
     if (outcome === 'clarify' || outcome === 'unknown') {
-      return '`' + icon + ' ' + (outcome === 'clarify' ? '等待补充' : '送达未确认') + ' ' + time + '`';
+      return '`' + icon + ' ' + quota + (outcome === 'clarify' ? '等待补充' : '送达未确认') + ' ' + time + '`';
     }
     if (outcome !== undefined) {
       const success = outcome === 'sent';
@@ -93,13 +94,14 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
       }
     }
     const narration = sticker ? line : line.slice(line.indexOf(' ') + 1);
-    return '`' + icon + ' ' + narration + '……「' + clock + ' ' + time + '」`';
+    return '`' + icon + ' ' + narration + '……「' + quota + clock + ' ' + time + '」`';
   }
 
   const receipt = asyncReceipt({ mode: 'theater', ack, queue, now, active, frame, log: stage => log(owner + ' ' + medium + ' ' + stage) });
   return {
     ...receipt,
     progress(event: StickerProgress) {
+      if (event.stage === 'making' && event.requested) limit = event.requested > event.total ? event.total : undefined;
       progress = event;
       receipt.refresh();
     },

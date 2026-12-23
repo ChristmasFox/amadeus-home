@@ -59,7 +59,8 @@ test('local lettering does not change the artwork request or ask for a placehold
     await stickerSource(api, { ...scene, text: '抓到你了', letteringMode: 'local' }, 'local', reference);
     const [plain, local] = prompts.splice(0);
     assert.equal(local, plain);
-    assert.ok(local && local.endsWith(scene.prompt));
+    assert.ok(local);
+    assert.equal(JSON.parse(local).prompt, scene.prompt);
     assert.doesNotMatch(local, /caption|typesetting|placeholder|抓到你了/iu);
   }
 });
@@ -69,7 +70,10 @@ test('both sticker routes respect full composition, creator quality and integrat
     const api = { config: { agents: { defaults: { mediaModels: { image: 'test' } } } }, runtime: { imageGeneration: {
       generate: async (job: { prompt: string; quality: string }) => {
         assert.equal(job.quality, 'high');
-        assert.match(job.prompt, /full composition.*計画通り.*两人/su);
+        const request = JSON.parse(job.prompt);
+        assert.equal(request.background, 'preserve');
+        assert.equal(request.embeddedText, '計画通り');
+        assert.equal(request.prompt, '两人分站左右');
         assert.doesNotMatch(job.prompt, /fixed camera|one isolated|white background|No lettering/iu);
         return { images: [{ buffer: Buffer.from('GIF89a') }] };
       },

@@ -17,18 +17,22 @@ import type { ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js
 import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist, directArtist, albumScope, artistNames, type StickerProgress } from './drawing-theater.js';
 import type { ReceiptOutcome } from './async-receipt.js';
-import { imageType, readReference } from './native-gif.js';
+import { readReference } from './native-gif.js';
+import { animatedWebP, isAnimatedSticker, prepareStickers, stickerPlans } from './sticker-production.js';
+import type { reviewStickerProofs, splitStickerSheet } from './sticker-sheet.js';
 import { renderSticker, renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
 import { lettering, letteringRanges, stickerFonts, validLettering, fontGuide } from './sticker-design.js';
 import { configFor } from './config.js';
 import { StickerAlbum, draftLimit, type FreshRequest } from './sticker-album.js';
+
+export { isAnimatedSticker, stickerSource } from './sticker-production.js';
 
 const name = 'amadeus_sticker';
 type Design = StickerOptions & {
   letteringMode?: 'local' | 'image'; referenceMode?: ReferenceMode; quality?: ArtQuality; description?: string;
 };
 type Extra = Design & { prompt?: string };
-export type MakeSticker = TaskIntro & Design & { extras?: Extra[] } & (
+export type MakeSticker = TaskIntro & Design & { extras?: Extra[]; sharedPrompt?: string; requestedCount?: number } & (
   | { action: 'animate'; prompt: string; useReference?: boolean }
   | { action: 'caption'; text: string } | { action: 'convert' } | { action: 'revise' }
   | { action: 'create' | 'edit'; prompt: string }
@@ -89,28 +93,41 @@ const idField = Type.String({ pattern: idPattern.source, description: 'Use the e
 const generated = ['animate', 'create', 'edit'] as const;
 const local = ['convert', 'caption', 'revise'] as const;
 const actions = [...generated, ...local];
+export function stickerLimit(animated: boolean) {
+  return animated ? 3 : 6;
+}
+
+const batchFields = {
+  requestedCount: Type.Optional(Type.Integer({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER,
+    description: '用户明确要求的原始总张数，超限时必填。items 只提交本次能做的张数。' })),
+  sharedPrompt: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT,
+    description: '各张共用的画面要求可写在这里，每张自己的 prompt 写差异。' })),
+};
 const knownKeys = new Set(['action', 'id', 'extras', ...Object.keys(freshFields), ...Object.keys(makeMetadata), ...Object.keys(designFields)]);
 
 // OpenClaw flattens top-level unions into a single set of optional parameters.
 // Nest the discriminated command so album actions never advertise design fields.
 const closed = { additionalProperties: false };
 export function stickerWorkCommands(metadata: Record<string, TSchema>) {
-  // Local operations work on the supplied pixels. They never need an image
-  // prompt or a model choice, even when the provider fills optional fields.
-  return ([[generated, designFields], [local, localFields]] as const).flatMap(([operations, fields]) => {
-    const operation = Type.Union(operations.map(action => Type.Literal(action)));
-    return [
-      Type.Object({ action: operation, ...metadata, ...fields }, { ...closed, description: '单张创作或改稿。' }),
-      Type.Object({
-        action: Type.Literal('batch'),
-        operation,
-        items: Type.Array(Type.Object(fields, closed), {
-          minItems: 2, maxItems: 6, description: '从第一张起按顺序填写整组设计。每个元素实际制作一张。',
-        }),
-        ...metadata,
-      }, { ...closed, description: '仅在明确要求多张时调用一次。' }),
-    ];
-  });
+  const single = (operations: readonly string[], fields: Record<string, TSchema>) =>
+    Type.Object({ action: Type.Union(operations.map(op => Type.Literal(op))), ...metadata, ...fields },
+      { ...closed, description: '单张创作或改稿。' });
+  const batch = (operations: readonly string[], fields: Record<string, TSchema>, animated = false) =>
+    Type.Object({
+      action: Type.Literal('batch'),
+      operation: Type.Union(operations.map(op => Type.Literal(op))),
+      items: Type.Array(Type.Object(fields, closed), {
+        minItems: 2, maxItems: stickerLimit(animated), description: '按顺序填写本次整组设计，每项制作一张。',
+      }),
+      ...(fields === localFields ? { requestedCount: batchFields.requestedCount } : batchFields),
+      ...metadata,
+    }, { ...closed, description: '明确要多张时提交一次。静态最多 6 张，动态最多 3 张。' });
+  return [
+    single(generated, designFields), single(local, localFields),
+    batch(['create', 'edit'], designFields),
+    batch(['animate'], { ...designFields, prompt: stickerPromptField }, true),
+    batch(local, localFields),
+  ];
 }
 
 const albumCommands = [
@@ -131,7 +148,8 @@ function validId(value: unknown) {
 export function validSticker(input: unknown): input is StickerCommand {
   if (!input || typeof input !== 'object') return false;
   const p = input as Record<string, unknown>;
-  if (!Object.keys(p).every(k => knownKeys.has(k))) return false;
+  if (!Object.keys(p).every(k => knownKeys.has(k) || (p.extras !== undefined && Object.hasOwn(batchFields, k)))) return false;
+  if (p.sharedPrompt !== undefined && (!generated.some(value => value === p.action) || !validArtPrompt(p.sharedPrompt))) return false;
   if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'keyword', 'count', 'animated', 'period'].includes(k))
     && (p.keyword === undefined || typeof p.keyword === 'string' && !!p.keyword.trim() && p.keyword.length <= 32 && !/\p{C}/u.test(p.keyword))
     && (p.count === undefined || typeof p.count === 'number' && Number.isInteger(p.count) && p.count >= 1 && p.count <= 6)
@@ -154,8 +172,9 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (p.prompt !== undefined && !validArtPrompt(p.prompt) &&
       !(typeof p.prompt === 'string' && p.prompt.length <= MAX_ART_PROMPT && /^ *$/u.test(p.prompt) && (p.action === 'revise' || p.action === 'caption'))) return false;
   if (p.extras !== undefined) {
-    if (!Array.isArray(p.extras) || !p.extras.length || p.extras.length > 5 ||
+    if (!Array.isArray(p.extras) || !p.extras.length || p.extras.length >= stickerLimit(p.action === 'animate') ||
         !['create', 'animate', 'edit', 'caption', 'revise', 'convert'].includes(String(p.action))) return false;
+    if (!matchesCount(p.action, p.extras.length + 1, p.requestedCount)) return false;
     const signature = (item: Extra) => JSON.stringify([(item.prompt ?? String(p.prompt ?? '')).trim(), item.text?.trim() ?? '',
       ...Object.keys(designFields).filter(k => !['description','prompt','text'].includes(k))
         .map(k => (item as Record<string, unknown>)[k] ?? p[k])]);
@@ -164,7 +183,7 @@ export function validSticker(input: unknown): input is StickerCommand {
       if (!extra || typeof extra !== 'object' || Array.isArray(extra) ||
           Object.keys(extra).some(k => !Object.hasOwn(designFields, k))) return false;
       if (extra.prompt !== undefined && !['create', 'animate', 'edit'].includes(String(p.action))) return false;
-      if (!extra.prompt && (p.letteringMode === 'image' || extra.referenceMode || extra.quality)) return false;
+      if (!extra.prompt && (p.action === 'animate' || p.letteringMode === 'image' || extra.referenceMode || extra.quality)) return false;
       if (!validSticker({ ...extra, action: extra.prompt !== undefined ? 'create' : 'caption' })) return false;
       const key = signature(extra);
       if (seen.has(key)) return false;
@@ -187,7 +206,7 @@ export function validSticker(input: unknown): input is StickerCommand {
 
 // Keep the wire format distinct from the renderer’s internal extras list.
 // Providers can fill every optional field, even on an explicit single edit.
-export function stickerPayload(raw: unknown): Record<string, unknown> | undefined {
+export function stickerPayload(raw: unknown, animatedReference?: boolean): Record<string, unknown> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
   if ('command' in raw) {
     if (Object.keys(raw).length !== 1) return;
@@ -195,7 +214,7 @@ export function stickerPayload(raw: unknown): Record<string, unknown> | undefine
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
   const p = raw as Record<string, unknown>;
-  if (p.action === 'batch') return p;
+  if (p.action === 'batch') return normalizeBatch(p, animatedReference);
   const { extras: _ignored, ...single } = p;
   if (local.some(value => value === single.action)) {
     // Legacy providers also sent unused generation fields. Preserve malformed
@@ -209,16 +228,37 @@ export function stickerPayload(raw: unknown): Record<string, unknown> | undefine
   return single;
 }
 
-// Only an explicit batch can produce multiple designs. Validate the entire
-// request before the first generation, including metadata and every item.
-export function stickerBatch(command: Record<string, unknown>, metadata: object = {}) {
-  const { action, operation, items, ...common } = command;
+function matchesCount(operation: unknown, count: number, requested: unknown, animatedReference?: boolean) {
+  if (requested === undefined) return true;
+  if (typeof requested !== 'number' || !Number.isSafeInteger(requested) || requested < count) return false;
+  const localMotion = operation === 'caption' || operation === 'revise';
+  if (localMotion && animatedReference === undefined && count === stickerLimit(true)) return true;
+  return count === Math.min(requested, stickerLimit(operation === 'animate' || (localMotion && !!animatedReference)));
+}
+
+function normalizeBatch(command: Record<string, unknown>, animatedReference?: boolean) {
+  const { operation, items, requestedCount } = command;
   const fields = local.some(value => value === operation) ? localFields : designFields;
-  if (action !== 'batch' || !actions.some(value => value === operation) ||
-      Object.keys(common).some(key => !Object.hasOwn(metadata, key)) ||
-      !Array.isArray(items) || items.length < 2 || items.length > 6 ||
-      !items.every(item => item && typeof item === 'object' && !Array.isArray(item) &&
-        Object.keys(item).every(key => Object.hasOwn(fields, key)))) return;
+  if (!actions.some(value => value === operation) || !Array.isArray(items) || items.length < 2) return;
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        Object.keys(item).some(key => !Object.hasOwn(fields, key))) return;
+  }
+  const animated = operation === 'animate' || (animatedReference && (operation === 'caption' || operation === 'revise'));
+  const limit = stickerLimit(!!animated);
+  const original = requestedCount === undefined ? items.length : requestedCount;
+  if (typeof original !== 'number' || original < items.length ||
+      !matchesCount(operation, Math.min(limit, items.length), original, animatedReference)) return;
+  return items.length > limit ? { ...command, requestedCount: original, items: items.slice(0, limit) } : command;
+}
+
+// Only an explicit batch can authorize a second design.
+export function stickerBatch(command: Record<string, unknown>, metadata: object = {}) {
+  const normalized = normalizeBatch(command);
+  if (!normalized) return;
+  const { action, operation, items, ...common } = normalized;
+  if (action !== 'batch' || !Array.isArray(items) ||
+      Object.keys(common).some(key => !Object.hasOwn(metadata, key) && !Object.hasOwn(batchFields, key))) return;
   const [first, ...extras] = items;
   const input: unknown = { ...common, action: operation, ...first, extras };
   return validSticker(input) ? input : undefined;
@@ -251,7 +291,7 @@ function stickerCommand(p: Record<string, unknown> | undefined, duel?: number): 
 export function resolveSticker(raw: unknown, session: string, runId?: string) {
   const brief = runId ? deliveryRuns.artBrief(runId, session) : undefined;
   const input = stickerCommand(stickerPayload(raw), brief?.duel);
-  if (!input) return { error: '贴纸参数不正确。' };
+  if (!input) return { error: '贴纸参数不正确。多张请按要求写足 items，静态最多 6 张、动态最多 3 张，animate 每项都要 prompt。' };
   if (!runId || brief?.duel === undefined) return { input };
   if (!brief.duel) return { error: '斗图已结束。' };
   if (input.action === 'list' || (brief.sender === 'mayuri' && input.action === 'create')) return { input };
@@ -316,14 +356,6 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
   }, { matcher: [name] });
 }
 
-function isGif(bytes: Buffer) {
-  return /^GIF8[79]a$/u.test(bytes.toString('latin1', 0, 6));
-}
-
-function animatedWebP(bytes: Buffer) {
-  return bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20]! & 2) !== 0;
-}
-
 function referenceIntent(input: MakeSticker, attached: boolean): ReferenceMode {
   if (input.action === 'caption' || input.action === 'revise' || input.action === 'convert') return 'edit';
   if (input.referenceMode) return input.referenceMode;
@@ -336,37 +368,6 @@ export function stickerReferences(input: MakeSticker, attached: boolean) {
   const mode = referenceIntent(input, attached);
   const modes = [mode, ...(input.extras ?? []).map(extra => extra.referenceMode ?? mode)];
   return { mode, needsReference: modes.some(value => value !== 'none'), needsDraft: modes.includes('edit') };
-}
-
-export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: string, reference?: Buffer, embedded?: string) {
-  if (input.action === 'convert' || input.action === 'caption' || input.action === 'revise') {
-    if (!reference) throw Error('missing_reference');
-    return reference;
-  }
-  if (reference && (animatedWebP(reference) || isGif(reference))) throw Error('still_reference_required');
-  const motion = input.action === 'animate';
-  const source = reference ? { buffer: reference, mimeType: imageType(reference) } : undefined;
-  const model = api.config.agents?.defaults?.mediaModels?.image;
-  const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
-  if (!configuredLogicalModel) throw Error('missing_image_model');
-  const request = {
-    cfg: api.config, imageRouteContext: { configuredLogicalModel, runId, ...(motion ? { nativeGif: true } : { sticker: true }) },
-    quality: input.quality ?? 'auto', count: 1, size: motion ? 'auto' : '1024x1024', autoProviderFallback: false, timeoutMs: 300_000,
-    prompt: [motion
-      ? 'Generate one square seamless looping animated GIF.'
-      : 'Make one square static sticker.',
-      input.keepBackground ? 'Keep the full composition.' : 'Use a clean white background for cutout. Keep the entire artwork visible.',
-      source && input.referenceMode === 'inspire' ? 'Use the reference only as inspiration for the requested elements.' : '',
-      // Local lettering is composited outside the artwork. Only send lettering the artist wants drawn.
-      embedded ? 'Integrate this exact caption into the artwork: ' + JSON.stringify(embedded) : '',
-      input.prompt].filter(Boolean).join('\n'),
-    ...(source ? { inputImages: [source] } : {}),
-  };
-  const { images } = await api.runtime.imageGeneration.generate(request);
-  const bytes = images[0]?.buffer;
-  if (images.length !== 1 || !Buffer.isBuffer(bytes)) throw Error('invalid_sticker_image');
-  if (motion && !isGif(bytes)) throw Error('animation_gif_invalid');
-  return bytes;
 }
 
 export async function artworkCaption(api: OpenClawPluginApi, scope: string, runId: string, bytes: Buffer, count: number, requestContext?: string, imageMime?: string, captioner?: ReturnType<typeof createImageCaptionEnricher>) {
@@ -406,9 +407,9 @@ export class StickerFailure extends Error {
 }
 
 export function startStickerReceipt(api: OpenClawPluginApi, port: WhatsAppDeliveryPort,
-  ack: string | undefined, artist: keyof typeof artistNames, active: () => boolean, delegate?: ImageDelegate) {
+  ack: string | undefined, artist: keyof typeof artistNames, active: () => boolean, delegate?: ImageDelegate, limit?: number) {
   const theater = ack === undefined ? undefined : drawingTheater(ack, artist, 'sticker',
-    event => api.logger.info('amadeus theater ' + event), undefined, { active });
+    event => api.logger.info('amadeus theater ' + event), undefined, { active, limit });
   async function notify(send: () => Promise<unknown> | undefined) {
     if (!active()) return;
     try { await send(); }
@@ -433,6 +434,8 @@ export type StickerDeliveryOptions = {
   stickerRenderer?: typeof renderStickerProofs;
   stickerMotionRenderer?: typeof renderSticker;
   stickerCaption?: typeof artworkCaption;
+  stickerSheetSplitter?: typeof splitStickerSheet;
+  stickerProofReview?: typeof reviewStickerProofs;
   stickerPackBuilder?: typeof preparePack;
 };
 
@@ -458,10 +461,10 @@ async function sendPack(sender: WhatsAppDeliveryPort | ImageDelegate, pack: Stic
 }
 
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
-  { stickerRenderer: render = renderStickerProofs, stickerCaption: describe = artworkCaption,
-    stickerMotionRenderer: renderMotion = renderSticker, stickerPackBuilder }: StickerDeliveryOptions,
+  delivery: StickerDeliveryOptions,
   language: 'chinese' | 'japanese' = 'chinese',
   assignment?: { progress: (event: StickerProgress) => void; sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
+  const { stickerCaption: describe = artworkCaption, stickerMotionRenderer: renderMotion = renderSticker, stickerPackBuilder } = delivery;
   const direct = directArtist(port.sessionKey, port.accountId);
   const actor = direct ?? labArtist(port.sessionKey, port.accountId, port.conversationId);
   if (!actor) return;
@@ -528,6 +531,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   }
   const delegate = !direct && actor !== 'mayuri';
   const batch = !!input.extras?.length;
+  const submitted = 1 + (input.extras?.length ?? 0);
+  const requested = input.requestedCount ?? submitted;
   const intro = !batch && !delegate && (input.action === 'convert' || input.action === 'revise') ? undefined : taskIntro(input);
   let status: ReturnType<typeof startStickerReceipt> | undefined;
   let outcome: ReceiptOutcome = 'failed';
@@ -535,9 +540,10 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   let failure = !delegate ? '这次贴纸没做成，稍后再试一下吧。' : '真由理现在连不上，等她回来再做贴纸吧。';
   try {
     if (!active()) return;
+    if (!validSticker(input)) throw Error('invalid_sticker_request');
     if (!assignment) {
       if (delegate) void port.beginImageStatus?.('').catch(() => undefined);
-      else status = startStickerReceipt(api, port, intro, actor, active);
+      else status = startStickerReceipt(api, port, intro, actor, active, undefined, requested > submitted ? submitted : undefined);
     }
     let reference: Buffer | undefined;
     let draft: ReturnType<StickerAlbum['draft']>;
@@ -551,7 +557,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       if (port.inboundSticker) paths.add(port.inboundSticker);
       const [path] = paths;
       if (!path || paths.size !== 1) throw Error('missing_reference');
-      reference = assignment?.reference ?? (await readReference(api.runtime.state.resolveStateDir(), path, port.sessionKey)).buffer;
+      reference = assignment?.reference ?? (await readReference(api.runtime.state.resolveStateDir(), path, port.sessionKey,
+        input.action === 'caption' || input.action === 'revise')).buffer;
       if (!active()) return;
       // Adding a caption uses the visible sticker as its base, including any earlier lettering.
       if (input.action === 'caption') options = { ...input, keepBackground: true };
@@ -574,66 +581,47 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       }
     }
     const animated = input.action === 'animate' ||
-      ((input.action === 'revise' || input.action === 'caption') && !!reference && (isGif(reference) || animatedWebP(reference)));
-    if (animated) options = { ...options, animated: true };
+      ((input.action === 'revise' || input.action === 'caption') && !!reference && isAnimatedSticker(reference));
+    const work = animated && input.extras && input.extras.length >= stickerLimit(true)
+      ? { ...input, extras: input.extras.slice(0, stickerLimit(true) - 1) } : input;
+    const total = 1 + (work.extras?.length ?? 0);
+    if (!matchesCount(input.action, total, input.requestedCount, animated)) throw Error('invalid_sticker_count');
     const sender = assignment?.sender ?? (delegate ? await port.openMayuri?.('sticker') : port);
     if (!sender || !(batch ? sender.sendStickerPack : sender.sendSticker)) throw Error('sticker_sender_unavailable');
     if (!active()) return;
     if (!assignment && 'react' in sender) {
       if (!sender.online()) throw Error('artist_offline');
-      status = startStickerReceipt(api, port, intro, 'mayuri', active, sender);
+      status = startStickerReceipt(api, port, intro, 'mayuri', active, sender, requested > total ? total : undefined);
     }
     if (!active()) return;
     const progress = assignment?.progress ?? status?.progress;
-    const total = 1 + (input.extras?.length ?? 0);
-    progress?.({ stage: 'making', total });
-    let firstSource: Buffer | undefined;
-    let firstDesign: StickerOptions | undefined;
-    for (const [index, extra] of [undefined, ...(input.extras ?? [])].entries()) {
-      if (!active()) return;
-      const itemId = index ? runId + '-sticker-' + index : runId;
-      const intent = extra?.referenceMode ?? mode;
-      const base: StickerOptions = extra && !extra.prompt ? firstDesign! : intent === 'edit' ? options : input;
-      const item = { ...input, ...base, ...extra, referenceMode: intent };
-      const keepBackground = extra?.keepBackground ?? base.keepBackground;
-      if (keepBackground === undefined) delete item.keepBackground;
-      const integrated = (extra ?? input).letteringMode === 'image';
-      const text = extra ? extra.text ?? '' : base.text ?? '';
-      const design: StickerOptions = { ...lettering(item), animated, text: integrated ? '' : text };
-      if (item.keepBackground !== undefined) design.keepBackground = item.keepBackground;
-      firstDesign ??= design;
-      const material = intent === 'none' ? undefined : intent === 'inspire' ? visibleReference : reference;
-      failure = '这次贴纸没做成，稍后再试一下吧。';
-      const signal = AbortSignal.timeout(330_000);
-      const source: Buffer = firstSource && !extra?.prompt ? firstSource :
-        await stickerSource(api, item, itemId, material, integrated ? text : '').catch(error => {
-          if (input.action === 'create' || input.action === 'edit' || input.action === 'animate') {
-            failure = fallbackMessage(language, {
-              kind: 'failed', taskId: itemId, agentId: actor, channel: 'whatsapp', sessionKey: port.sessionKey,
-              failureReason: classifyImageGenerationFailure(error),
-            });
-          }
-          throw error;
+    progress?.({ stage: 'making', total, requested });
+    failure = '这次贴纸没做成，稍后再试一下吧。';
+    const plans = stickerPlans(work, runId, mode, options, animated, reference, visibleReference, draft?.description);
+    const prepared = await prepareStickers(api, scope, plans, delivery, active, (error, itemId) => {
+      if (input.action === 'create' || input.action === 'edit' || input.action === 'animate') {
+        failure = fallbackMessage(language, {
+          kind: 'failed', taskId: itemId, agentId: actor, channel: 'whatsapp', sessionKey: port.sessionKey,
+          failureReason: classifyImageGenerationFailure(error),
         });
-      firstSource ??= source;
+      }
+    });
+    for (const { source, design, result, column, itemId, text, description, idea, integrated } of prepared) {
       if (!active()) return;
-      const { variants, preview, choices } = await render(source, design, signal);
-      if (!active()) return;
-      const answer = await describe(api, scope, itemId, preview, variants.length, port.artRequest).catch(() => undefined);
-      const { bytes: poster, caption } = selectSticker(variants, answer);
-      const selected = choices?.[variants.findIndex(item => item === poster)];
+      const { variants, preview, choices } = result;
+      const { bytes: poster, caption } = batch ? { bytes: variants[column - 1]!, caption: undefined } :
+        selectSticker(variants, await describe(api, scope, itemId, preview, variants.length, port.artRequest).catch(() => undefined));
+      const selected = choices?.[batch ? column - 1 : variants.findIndex(value => value === poster)];
       const finalOptions = { ...design, ...selected };
       if (!active()) return;
-      const bytes = animated ? await renderMotion(source, finalOptions, signal) : poster;
+      const bytes = animated ? await renderMotion(source, finalOptions, AbortSignal.timeout(50_000)) : poster;
       if (!active()) return;
       if (finished.some(previous => previous.bytes.equals(bytes))) {
         failure = '有两张贴纸重复了，这一组还没发出。';
         throw Error('duplicate_output');
       }
       finished.push({
-        bytes, caption, text,
-        description: extra?.description || extra?.text || input.description || design.text || draft?.description || '原创贴纸',
-        idea: extra?.prompt ?? ('prompt' in input ? input.prompt : draft?.description ?? input.description ?? input.action),
+        bytes, caption, text, description, idea,
         ...(!integrated && input.action !== 'convert' && source.length <= draftLimit
           ? { original: { source, options: finalOptions } } : {}),
       });
@@ -643,10 +631,12 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     failure = '这次没能把做好的贴纸打包。';
     const artist = direct ?? 'mayuri';
     if (batch) progress?.({ stage: 'packing' });
+    if (!active()) return;
     const pack = batch ? await packFor(artist, finished.map(item => item.bytes), stickerPackBuilder) : undefined;
     if (!active()) return;
     failure = '贴纸没能确认送达，先看看有没有收到吧。';
     progress?.({ stage: 'sending' });
+    if (!active()) return;
     outcome = 'unknown';
     const receipt = pack ? await sendPack(sender, pack) : await sender.sendSticker!(finished[0]!.bytes, finished[0]!.caption);
     if (!receipt?.messageId) throw Error('missing_sticker_receipt');

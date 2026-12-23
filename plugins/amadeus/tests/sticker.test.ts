@@ -12,9 +12,10 @@ import { StickerChoice } from '../src/sticker-choice.js';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { blue, buildTestPack, unpack } from './sticker-pack-fixture.js';
+import { proofChoices } from '../src/sticker-sheet.js';
 import type { StickerPack } from '../src/sticker-pack.js';
 import { StickerAlbum } from '../src/sticker-album.js';
-import { registerSticker, selectSticker, validSticker } from '../src/sticker.js';
+import { registerSticker, selectSticker, validSticker, type StickerDeliveryOptions } from '../src/sticker.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 
 const group = Array.from(TEST_GROUP_IDS)[0]!;
@@ -33,8 +34,13 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   let after!: (event: object, ctx: object) => void;
   let factory!: Factory;
   const messages: string[] = [];
+  const firstFrames: string[] = [];
   const packs: StickerPack[] = [];
   const faults = { pack: '', failAt: 0, returnGif: false };
+  const overrides: StickerDeliveryOptions = {};
+  const reviews: string[][] = [];
+  const sources: Buffer[] = [];
+  let descriptions = 0;
   const purposes: (string | undefined)[] = [];
   let theaters = 0;
   const designs: unknown[] = [];
@@ -43,7 +49,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
   const designsBy: string[] = [];
-  const requests: {quality?: string; imageRouteContext: {sticker: boolean; nativeGif?: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
+  const requests: {quality?: string; count: number; size: string; imageRouteContext: {sticker: boolean; nativeGif?: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
     config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)}, logger: {info() {}, warn() {}},
     runtime: { state: {resolveStateDir: () => state},
@@ -64,12 +70,19 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     registerTool(value: Factory) { factory = value; },
   } as unknown as OpenClawPluginApi;
   const boundary = registerDeliveryBoundary(api, {
+    stickerSheetSplitter: (bytes, count) => overrides.stickerSheetSplitter?.(bytes, count) ??
+      Promise.resolve(Array.from({ length: count }, (_, i) => Buffer.concat([bytes, Buffer.of(i)]))),
+    stickerProofReview: async (runtime, scope, rows) => {
+      reviews.push(rows.map(row => row.intent));
+      return overrides.stickerProofReview?.(runtime, scope, rows) ?? rows.map(row => row.variants.length);
+    },
     stickerPackBuilder: async (...args) => {
       if (faults.pack === 'build') throw Error('invalid_stickers');
       return buildTestPack(...args);
     },
     stickerMotionRenderer: async (_, input) => Buffer.from('motion:' + input.text),
     stickerCaption: async (_api, scope, run, bytes, count) => {
+    descriptions++;
     assert.equal(scope,peer ? sessionKey : group);
     assert.ok(run === runId || run.startsWith(runId + '-sticker-'));
     if (!original) return;
@@ -79,7 +92,8 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   }, stickerRenderer: async (bytes, input) => {
     designs.push([input.style, input.layout]);
     backgrounds.push(input.keepBackground);
-    assert.deepEqual(bytes, input.animated ? Buffer.from('GIF89a') : png);
+    sources.push(bytes);
+    if (faults.pack === 'render' && designs.length === 2) throw Error('invalid_sticker_proofs');
     if (original) return { variants: [Buffer.from('default'), designs.length === 1 ? webp : blue], choices: [{style:'cute'},{style:'ink',layout:'top'}], preview: Buffer.from('preview') };
     const result = Buffer.from(input.text || 'sticker');
     return { variants: [result], preview: result };
@@ -113,7 +127,10 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     async sendText(text, _progress, theater, purpose) {
       purposes.push(purpose);
       messages.push(text);
-      if (theater) theaters++;
+      if (theater) {
+        theaters++;
+        firstFrames.push(theater.first);
+      }
       theater?.play(async s => {messages.push(s);});
       return { messageId:'ack' };
     },
@@ -121,7 +138,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {get theaters() { return theaters; },packs,faults,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
+  return {overrides,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
 }
 
 test('Legacy queued stickers finish without requesting a second design', async () => {
@@ -185,7 +202,9 @@ test('animated sticker uses the GIF route and refuses a still response or missin
     await Promise.all(jobs);
     assert.equal(requests.length, useReference ? 0 : 1);
     if (!useReference) {
-      assert.match(requests[0]!.prompt, /looping animated GIF.*\nwaving cat/su);
+      assert.deepEqual(JSON.parse(requests[0]!.prompt), {
+        format: 'gif', loop: true, aspectRatio: '1:1', background: '#ffffff', prompt: 'waving cat',
+      });
       assert.equal('nativeGif' in requests[0]!.imageRouteContext, true);
       assert.equal('sticker' in requests[0]!.imageRouteContext, false);
       assert.equal(reactions.at(-1), 'mayuri❌');
@@ -525,7 +544,12 @@ test('explicit sticker batches validate every design before taking a job', async
   const designs = Array.from({ length: 7 }, (_, i) => ({ prompt: '猫' + i }));
   const valid = { action: 'batch', operation: 'create', items: designs.slice(0, 6) };
   for (const command of [
-    { ...valid, items: designs.slice(0, 1) }, { ...valid, items: designs },
+    { ...valid, items: designs.slice(0, 1) },
+    { ...valid, items: [...designs, { prompt: '越界', to: 'outside' }] },
+    { ...valid, requestedCount: 5 }, { ...valid, requestedCount: '7' },
+    { ...valid, requestedCount: 8, items: designs.slice(0, 5) },
+    { ...valid, sharedPrompt: ' ' }, { ...valid, operation: 'animate', items: [designs[0], { text: '重复底图' }] },
+    { action: 'create', prompt: '猫', requestedCount: 3 }, { action: 'fresh', requestedCount: 8 },
     { ...valid, items: [designs[0], { prompt: '新图', to: 'outside' }] },
     { ...valid, items: [designs[0], { prompt: '新图', font: 'unknown' }] },
     { ...valid, items: [designs[0], designs[0]] }, { ...valid, operation: 'send' },
@@ -562,7 +586,7 @@ test('one batch shares the first source across captions and generates distinct e
   const job = turn('mayuri');
   const request = { action: 'create', prompt: 'sun', text: '晴', extras: [{ text: '早安' }, { prompt: 'rain', text: '雨' }] };
   assert.ok(validSticker(request));
-  assert.ok(validSticker({ ...request, action: 'animate' }));
+  assert.ok(!validSticker({ ...request, action: 'animate' }));
   assert.ok(!validSticker({ ...request, extras: [{ text: '晴' }] }));
   assert.ok(!validSticker({ ...request, extras: [{ text: '早安', to: 'other' }] }));
   assert.ok(!validSticker({ ...request, extras: Array.from({length: 6}, (_, i) => ({ text: String(i) })) }));
@@ -609,6 +633,7 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
         const album = new StickerAlbum(join(state, 'life.json'), job.sessionKey);
         assert.deepEqual(album.list().map(entry => entry.source), [actor, actor]);
         assert.deepEqual([webp, blue].map(bytes => album.draft(bytes)?.options.text), ['早安', '晚安']);
+        assert.deepEqual([webp, blue].map(bytes => album.draft(bytes)?.source), [Buffer.concat([png, Buffer.of(0)]), Buffer.concat([png, Buffer.of(1)])]);
         assert.deepEqual(new StickerAlbum(join(state, 'life.json'), group).list(), []);
       } else assert.deepEqual(unpack(pack).map(b => b.toString()), ['motion:早安', 'motion:晚安']);
     });
@@ -621,12 +646,11 @@ test('failed batches never leak a partial sticker, retry as singles or archive w
     t.after(() => rm(state, { recursive: true, force: true }));
     const job = turn('mayuri', [], state, false, undefined, fault !== 'duplicate');
     job.faults.pack = fault;
-    if (fault === 'render') job.faults.failAt = 2;
     const items = fault === 'duplicate' ? pair.map(({ prompt }) => ({ prompt })) : pair;
     job.submit({ command: { action: 'batch', operation: 'create', items } });
     job.plan.finalize({});
     await Promise.all(job.jobs);
-    assert.equal(job.requests.length, 2, fault);
+    assert.equal(job.requests.length, 1, fault);
     assert.equal(job.packs.length, Number(fault === 'transport' || fault === 'receipt'), fault);
     assert.deepEqual(job.captions, []);
     assert.equal(job.theaters, 1);
@@ -714,9 +738,9 @@ test('each sticker can change reference, lettering, layout, quality and backgrou
   await Promise.all(job.jobs);
   assert.equal(job.requests.length, 2);
   assert.equal(job.requests[0]?.inputImages, undefined);
-  assert.match(job.requests[0]!.prompt, /Integrate.*☁️/u);
+  assert.equal(JSON.parse(job.requests[0]!.prompt).embeddedText, '☁️');
   assert.deepEqual(job.requests[1]?.inputImages?.[0]?.buffer, png);
-  assert.match(job.requests[1]!.prompt, /inspiration/u);
+  assert.equal(JSON.parse(job.requests[1]!.prompt).referenceMode, 'inspire');
   assert.doesNotMatch(job.requests[1]!.prompt, /caption|typesetting|☁️|雨/iu);
   assert.deepEqual(job.requests.map(r => r.quality), ['high','max']);
   assert.deepEqual(job.backgrounds, [true,false]);
@@ -890,4 +914,173 @@ test('Mayuri can create after an empty draw, keeping the primary design, receipt
   assert.ok(job.messages.some(line => line.includes(primary.receiptText)));
   assert.equal(job.messages.filter(line => line === 'mayuri:接住').length, 1);
   assert.deepEqual(job.reactions, ['mayuri✂️', 'mayuri✅']);
+});
+
+const scenes = (count: number) => Array.from({ length: count }, (_, i) =>
+  ({ prompt: '画面' + i, text: '后期字' + i, description: '作品简述' + i, quality: 'high' }));
+
+for (const operation of ['create', 'animate']) {
+  for (const requested of operation === 'create' ? [2, 3, 4, 5, 6, 7] : [2, 3, 4]) {
+    test(operation + ' delivers the ordered ' + requested + '-design request in one capped pack', async () => {
+      const job = turn('mayuri');
+      job.faults.returnGif = true;
+      const tool = job.factory({ sessionKey: job.sessionKey })!;
+      const count = Math.min(requested, operation === 'create' ? 6 : 3);
+      const items = scenes(requested);
+      const command = { action: 'batch', operation, sharedPrompt: '海边的猫', items, receiptText: '海浪还没退呢。' };
+      const prepared = tool.prepareArguments({ command });
+      assert.ok(Value.Check(tool.parameters, prepared));
+      assert.deepEqual(prepared, { command: { ...command, items: items.slice(0, count),
+        ...(requested > count ? { requestedCount: requested } : {}) } });
+      assert.equal((await tool.execute('make', { command })).details.status, 'queued');
+      job.submit({ command });
+      job.plan.finalize({});
+      await Promise.all(job.jobs);
+      assert.equal(job.descriptions, 0);
+      assert.equal(job.firstFrames.length, 1);
+      assert.equal(job.firstFrames[0]!.includes('单次最多 ' + count + ' 张'), requested > count);
+      assert.equal(job.messages.at(-1)!.includes('单次最多 ' + count + ' 张'), requested > count);
+      assert.equal(job.packs.length, 1);
+      assert.deepEqual(job.captions, []);
+      assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()),
+        items.slice(0, count).map(item => (operation === 'animate' ? 'motion:' : '') + item.text));
+      assert.equal(job.requests.length, operation === 'create' ? 1 : count);
+      for (const [index, request] of job.requests.entries()) {
+        assert.equal(request.count, 1);
+        assert.equal(request.quality, 'high');
+        assert.doesNotMatch(request.prompt, /后期字|作品简述|海浪还没退/);
+        const body = JSON.parse(request.prompt);
+        assert.equal(body.sharedPrompt, '海边的猫');
+        if (operation === 'create') {
+          assert.equal(request.imageRouteContext.sticker, true);
+          assert.equal(request.size, count === 2 ? '1536x768' : count > 4 ? '2304x1536' : '1536x1536');
+          assert.deepEqual(body.cells.flat().slice(0, count), items.slice(0, count).map(({ prompt }) => ({ prompt })));
+          if (count % 2) assert.deepEqual(body.cells.flat().at(-1), { blank: true });
+          assert.deepEqual(job.reviews, [items.slice(0, count).map(({ prompt }) => '海边的猫\n' + prompt)]);
+        } else {
+          assert.equal(request.imageRouteContext.nativeGif, true);
+          assert.equal(body.prompt, items[index]!.prompt);
+          assert.equal(body.loop, true);
+          assert.deepEqual(job.reviews, []);
+        }
+      }
+    });
+  }
+}
+
+for (const defect of ['split', 'review']) {
+  test('only the ' + defect + ' defect gets a replacement with original lettering and position', async () => {
+    const job = turn('mayuri');
+    const items = [pair[0], { prompt: '午饭', text: '煎蛋', letteringMode: 'image' }, pair[1]];
+    if (defect === 'split') job.overrides.stickerSheetSplitter = async () => [png, undefined, png];
+    job.overrides.stickerProofReview = async (_, _scope, rows) =>
+      defect === 'review' && rows.length === 3 ? [1, 0, 1] : rows.map(() => 1);
+    job.submit({ command: { action: 'batch', operation: 'create', items, sharedPrompt: '水彩', receiptText: '厨房开火啦。' } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(job.requests.length, 2);
+    const [sheet, repair] = job.requests.map(request => JSON.parse(request.prompt));
+    assert.deepEqual(sheet.cells.flat()[1], { prompt: '午饭', embeddedText: '煎蛋' });
+    assert.equal(repair.sharedPrompt, '水彩');
+    assert.equal(repair.prompt, '午饭');
+    assert.equal(repair.embeddedText, '煎蛋');
+    assert.doesNotMatch(JSON.stringify(job.requests), /厨房开火|早安|晚安/);
+    assert.deepEqual(job.reviews, [['水彩\n晴空', '水彩\n午饭', '水彩\n夜空'], ...(defect === 'review' ? [['水彩\n午饭']] : [])]);
+    assert.equal(job.packs.length, 1);
+    assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()), ['早安', 'sticker', '晚安']);
+  });
+}
+
+test('invalid or uncertain sheets never scatter, refill the whole grid or retry uncertain calls', async () => {
+  for (const fault of ['shape', 'mostly-empty', 'timeout', 'short', 'range', 'none', 'majority', 'again', 'bad-repair', 'cancel', 'refused']) {
+    const job = turn('mayuri');
+    if (fault === 'refused') job.faults.failAt = 1;
+    if (fault === 'shape') job.overrides.stickerSheetSplitter = async () => [png];
+    if (fault === 'mostly-empty') job.overrides.stickerSheetSplitter = async () => [undefined, png, undefined];
+    if (fault === 'bad-repair') job.overrides.stickerSheetSplitter = async () => [png, undefined, png];
+    job.overrides.stickerProofReview = async () => {
+      if (fault === 'timeout') throw Error('timeout');
+      if (fault === 'short') return [1];
+      if (fault === 'range') return [1, 2, 1];
+      if (fault === 'none') return [0, 0, 0];
+      if (fault === 'majority') return [1, 0, 0];
+      if (fault === 'cancel') deliveryRuns.clearSession(job.sessionKey);
+      return job.reviews.length === 1 ? [1, 0, 1] : [0];
+    };
+    job.submit({ command: { action: 'batch', operation: 'create', items: scenes(3) } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(job.requests.length, fault === 'again' || fault === 'bad-repair' ? 2 : 1, fault);
+    assert.deepEqual(job.packs, [], fault);
+    assert.deepEqual(job.captions, [], fault);
+  }
+});
+
+test('a quoted animated sticker gets at most three new captions and never starts generation', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'sticker-motion-')));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const dir = join(state, 'media/inbound');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, 'quoted.webp');
+  const motion = Buffer.from(webp);
+  motion.write('VP8X', 12);
+  motion[20] = 2;
+  await writeFile(path, motion);
+  const job = turn('mayuri', [path], state);
+  const items = ['一', '二', '三', '四'].map(text => ({ text }));
+  job.submit({ command: { action: 'batch', operation: 'caption', items } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.deepEqual(job.requests, []);
+  assert.deepEqual(job.sources, [motion, motion, motion]);
+  assert.match(job.messages.at(-1)!, /单次最多 3 张/);
+  assert.deepEqual(unpack(job.packs[0]!).map(b => b.toString()), ['motion:一', 'motion:二', 'motion:三']);
+});
+
+test('a GIF reference caps local lettering without enabling GIF input for ordinary image edits', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'sticker-gif-')));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const dir = join(state, 'media/inbound');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, 'quoted.gif');
+  const gif = Buffer.from('GIF89a');
+  await writeFile(path, gif);
+  const job = turn('mayuri', [path], state);
+  const items = ['一', '二', '三', '四'].map(text => ({ text }));
+  job.submit({ command: { action: 'batch', operation: 'caption', items } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.deepEqual(job.sources, [gif, gif, gif]);
+  assert.match(job.messages.at(-1)!, /单次最多 3 张/);
+  assert.equal(job.packs.length, 1);
+  const edit = turn('mayuri', [path], state);
+  edit.submit({ command: { action: 'edit', prompt: '保留原画' } });
+  edit.plan.finalize({});
+  await Promise.all(edit.jobs);
+  assert.deepEqual(edit.requests, []);
+  assert.deepEqual(edit.reactions, ['mayuri✂️', 'mayuri❌']);
+});
+
+test('independent multiple proofs keep their automatic design when unavailable and obey explicit rejections', async () => {
+  for (const offline of [true, false]) {
+    const job = turn('mayuri', [], '', false, undefined, true);
+    job.faults.returnGif = true;
+    job.overrides.stickerProofReview = async () => {
+      if (offline) throw Error('offline');
+      return [0, 1];
+    };
+    job.submit({ command: { action: 'batch', operation: 'animate', items: pair } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(job.packs.length, Number(offline));
+    assert.equal(job.requests.length, 2);
+  }
+});
+
+test('only an unambiguous review selects a valid column in every proof row', () => {
+  const rows = [{ variants: [webp, blue], intent: '早上', text: '早' }, { variants: [blue], intent: '晚上', text: '晚' }];
+  assert.deepEqual(proofChoices('[2,0]', rows), [2, 0]);
+  assert.deepEqual(proofChoices('```json\n[1,1]\n```', rows), [1, 1]);
+  for (const answer of ['1,1', '[1,2]', '[2]', '[1,1,1]', '[1.5,0]', '["1",0]', '[-1,0]', '```[2,1]', '[1,1] 通过'])
+    assert.throws(() => proofChoices(answer, rows));
 });
