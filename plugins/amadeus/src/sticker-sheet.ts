@@ -190,13 +190,13 @@ export function stickerGrid(count: number) {
 
 export type StickerArtwork = { prompt: string; embeddedText?: string };
 
-export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string) {
+export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string, pass: 'original' | 'redraw' = 'original') {
   const { columns, rows, size } = stickerGrid(items.length);
   const cells = Array.from({ length: rows }, (_, row) =>
     Array.from({ length: columns }, (_, col) => items[row * columns + col] ?? { blank: true }));
   const prompt = JSON.stringify({
     format: 'sticker_sheet', rows, columns, background: '#ffffff', cellAspectRatio: '1:1',
-    artworkPerOccupiedCell: 1, clearMarginPercentPerSide: 6, borders: false, cellLabels: false, sharedPrompt, cells,
+    artworkPerOccupiedCell: 1, clearMarginPercentPerSide: pass === 'redraw' ? 9 : 6, borders: false, cellLabels: false, sharedPrompt, cells,
   });
   return { size, prompt };
 }

@@ -40,7 +40,7 @@ const clocks = [0, 20, 40, 80, 120, 180];
 export const artistNames = { main: '红莉栖', mayuri: '真由理', okabe: '冈部' };
 export type DrawingTheater = AsyncReceipt;
 export type StickerProgress =
-  | { stage: 'accepted' | 'review' | 'packing' | 'sending' }
+  | { stage: 'accepted' | 'redraw' | 'review' | 'packing' | 'sending' }
   | { stage: 'making'; total: number; requested?: number }
   | { stage: 'repair'; position: number }
   | { stage: 'proof' | 'made'; completed: number; total: number };
@@ -50,6 +50,7 @@ function stickerClock(progress: StickerProgress, status: string) {
     case 'accepted': return '已接单';
     case 'making': return progress.total > 1 ? status + ' 0/' + progress.total : status;
     case 'proof': return '已出稿 ' + progress.completed + '/' + progress.total;
+    case 'redraw': return '正在重画整版';
     case 'review': return '正在验稿';
     case 'repair': return '补画第 ' + progress.position + ' 张';
     case 'made': return '已制作 ' + progress.completed + '/' + progress.total;

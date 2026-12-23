@@ -84,7 +84,7 @@ export type StickerTrace = (event: StickerProgress |
   { stage: 'sent' | 'unknown' | 'failed' | 'clarify' | 'cancelled' | 'receipt' | 'receipt_failed' } |
   { stage: 'generate' | 'generated'; position: number; sheet: boolean } |
   { stage: 'generation_failed'; reason: ImageGenerationFailureReason } |
-  ({ stage: 'sheet_invalid' } & StickerSheetDetail) |
+  ({ stage: 'sheet_invalid'; count?: number } & StickerSheetDetail) |
   { stage: 'review_rejected' | 'review_unavailable' } |
   { stage: 'retry' | 'local_failure'; reason: StickerLocalFailure['reason'] } |
   { stage: 'archived'; completed: number; total: number }) => void;
@@ -101,19 +101,19 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
   const compatible = plans.length > 1 && first.item.action === 'create' &&
     plans.every(({ item, design, reuse }) => !reuse && item.referenceMode === 'none' && !design.keepBackground &&
       (item.quality ?? 'auto') === (first.item.quality ?? 'auto'));
-  const grid = compatible ? sheetRequest(plans.map(plan => plan.artwork), first.item.sharedPrompt) : undefined;
+  const artwork = plans.map(plan => plan.artwork);
+  const grid = compatible ? sheetRequest(artwork, first.item.sharedPrompt) : undefined;
   const sheet = grid && grid.prompt.length <= MAX_ART_PROMPT ? grid : undefined;
-  async function generate(plan: Plan, grid?: ReturnType<typeof sheetRequest>) {
+  async function generate(plan: Plan, id = plan.itemId, grid?: ReturnType<typeof sheetRequest>) {
     check();
-    const id = sheet && !grid ? plan.itemId + '-repair' : plan.itemId;
-    if (sheet && !grid) progress?.({ stage: 'repair', position: plan.index + 1 });
     const remote = ['create', 'edit', 'animate'].includes(plan.item.action);
     if (remote) trace?.({ stage: 'generate', position: plan.index + 1, sheet: !!grid });
     const bytes = await stickerSource(api, plan.item, id, plan.material, plan.artwork.embeddedText, grid).catch(error => {
       generationFailed(error, id);
       throw error;
     });
-    if (remote && active()) trace?.({ stage: 'generated', position: plan.index + 1, sheet: !!grid });
+    check();
+    if (remote) trace?.({ stage: 'generated', position: plan.index + 1, sheet: !!grid });
     return bytes;
   }
   async function proof(plan: Plan, source: Buffer) {
@@ -121,66 +121,122 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     const result = await localStickerStep(
       () => render(source, plan.design, AbortSignal.timeout(plan.design.animated ? 50_000 : 20_000)),
       active, reason => trace?.({ stage: 'retry', reason }));
+    check();
     const row: StickerProofRow = { variants: result.variants, intent: plan.idea, text: plan.text };
     if (plan.reuse || (plan.index === 0 && plans.some(p => p.reuse))) row.sharedArtwork = true;
     if (!plan.integrated && plan.text && plan.design.layout) row.layout = plan.design.layout;
     return { ...plan, source, result, row, column: 1 };
   }
 
-  let cells: (Buffer | undefined)[] | undefined;
-  let repairs = 0;
-  if (sheet) {
-    const image = await generate(first, sheet);
+  type Prepared = Awaited<ReturnType<typeof proof>>;
+  const repaired = new Set<number>();
+  function repair(plan: Plan) {
     check();
-    const count = plans.length;
-    const { width, height, cells: tiles } = await split(image, count);
-    if (tiles.length !== count) throw new StickerSheetError({ reason: 'cell_count', count, width, height });
-    repairs = count - tiles.filter(Boolean).length;
-    if (repairs > count / 2)
-      throw new StickerSheetError({ reason: 'damaged_cells', count, width, height, rejected: repairs });
-    cells = tiles;
+    repaired.add(plan.index);
+    progress?.({ stage: 'repair', position: plan.index + 1 });
+    return generate(plan, plan.itemId + '-repair');
   }
 
-  const prepared: Awaited<ReturnType<typeof proof>>[] = [];
-  let upcoming: Buffer | undefined;
-  for (const [index, plan] of plans.entries()) {
-    const source = plan.reuse ? prepared[0]!.source : cells?.[index] ?? upcoming ?? await generate(plan);
-    check();
-    const next = plans[index + 1];
-    const overlap = !sheet && next && !next.reuse && ['create', 'edit', 'animate'].includes(next.item.action);
-    const [current, following] = await Promise.all([
-      proof(plan, source).then(value => {
-        if (plans.length > 1 && active()) progress?.({ stage: 'proof', completed: index + 1, total: plans.length });
-        return value;
-      }),
-      overlap ? generate(next) : undefined,
-    ]);
-    prepared.push(current);
-    upcoming = following;
+  async function prepare(cells?: (Buffer | undefined)[]) {
+    const prepared: Prepared[] = [];
+    let upcoming: Buffer | undefined;
+    for (const [index, plan] of plans.entries()) {
+      const source = plan.reuse ? prepared[0]!.source :
+        cells?.[index] ?? upcoming ?? await (cells ? repair(plan) : generate(plan));
+      const next = plans[index + 1];
+      const overlap = !cells && next && !next.reuse && ['create', 'edit', 'animate'].includes(next.item.action);
+      const [current, following] = await Promise.all([
+        proof(plan, source).then(value => {
+          if (plans.length > 1 && active()) progress?.({ stage: 'proof', completed: index + 1, total: plans.length });
+          return value;
+        }),
+        overlap ? generate(next) : undefined,
+      ]);
+      prepared.push(current);
+      upcoming = following;
+    }
+    return prepared;
   }
-  if (prepared.length === 1) return prepared;
 
-  let pending = prepared.filter(p => sheet || p.result.variants.length > 1);
-  for (let attempt = 0; pending.length; attempt++) {
+  async function reviewSet(prepared: Prepared[]) {
+    const pending = sheet ? prepared : prepared.filter(p => p.result.variants.length > 1);
+    if (!pending.length || prepared.length === 1) return [];
     check();
     progress?.({ stage: 'review' });
     const rows = pending.map(p => p.row);
+    check();
     const answers = await review(api, scope, rows, undefined, active).catch(() => {
+      check();
       trace?.({ stage: 'review_unavailable' });
       if (sheet) throw Error('invalid_sticker_review');
       return rows.map(() => 1);
     });
+    check();
     const choices = checkedChoices(answers, rows);
     pending.forEach((p, i) => { p.column = choices[i]!; });
-    const rejected = pending.filter(p => p.column === 0);
-    if (!rejected.length) break;
-    if (!cells || attempt || repairs + rejected.length > plans.length / 2 || rejected.some(p => !cells?.[p.index]))
-      throw Error('sticker_review_failed');
-    for (const { index } of rejected) {
-      const plan = plans[index]!;
-      prepared[index] = await proof(plan, await generate(plan));
-    }
-    pending = prepared;
+    return pending.filter(p => p.column === 0);
   }
-  return prepared;
+
+  if (!sheet) {
+    const prepared = await prepare();
+    if ((await reviewSet(prepared)).length) throw Error('sticker_review_failed');
+    return prepared;
+  }
+
+  const count = plans.length;
+  async function splitPage(image: Buffer) {
+    check();
+    let page: Awaited<ReturnType<typeof split>>;
+    try {
+      page = await split(image, count);
+    } catch (error) {
+      check();
+      if (!(error instanceof StickerSheetError) || error.detail.reason === 'splitter') throw error;
+      trace?.({ stage: 'sheet_invalid', ...error.detail, count });
+      return;
+    }
+    check();
+    const { width, height, cells, rejectedBy } = page;
+    if (cells.length !== count) {
+      trace?.({ stage: 'sheet_invalid', reason: 'cell_count', count, width, height });
+      return;
+    }
+    const rejected = count - cells.filter(Boolean).length;
+    const damaged = rejected > count / 2;
+    if (damaged) {
+      trace?.({ stage: 'sheet_invalid', reason: 'damaged_cells', count, width, height, rejected,
+        ...(rejectedBy && { rejectedBy }) });
+    }
+    return { cells, damaged };
+  }
+
+  let retained: (Buffer | undefined)[] = [];
+  for (const pass of ['original', 'redraw'] as const) {
+    check();
+    const redraw = pass === 'redraw';
+    if (redraw) progress?.({ stage: 'redraw' });
+    const request = redraw ? sheetRequest(artwork, first.item.sharedPrompt, pass) : sheet;
+    const image = await generate(first, redraw ? first.itemId + '-redraw' : first.itemId, request);
+    const page = await splitPage(image);
+    if (!redraw && (!page || page.damaged)) {
+      retained = page?.cells ?? [];
+      continue;
+    }
+    const cells = plans.map((_, i) => page?.cells[i] ?? retained[i]);
+    if (cells.some((cell, i) => !cell && repaired.has(i))) break;
+    const prepared = await prepare(cells);
+    const rejected = await reviewSet(prepared);
+    if (!rejected.length) return prepared;
+    const withinBudget = redraw || repaired.size + rejected.length <= count / 2;
+    if (withinBudget && rejected.every(p => !repaired.has(p.index))) {
+      for (const { index } of rejected) {
+        const plan = plans[index]!;
+        prepared[index] = await proof(plan, await repair(plan));
+      }
+      if (!(await reviewSet(prepared)).length) return prepared;
+    }
+    if (redraw) break;
+    retained = prepared.map(p => p.column ? p.source : undefined);
+  }
+  throw Error('sticker_review_failed');
 }
