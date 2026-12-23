@@ -789,7 +789,8 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
   }
 }
 
-const numericNames = ['202‑555‑0123', '202–555—0123', '202.555.0123', '(202) 555-0123', '（２０２）５５５．０１２３', [1, 2, 3, 4].join('.')];
+const numericNames = ['0000-12-3456', '2024-02-29 123', '2025-02-29', '٠١٢ ٣٤٥ ٦٧٨٩',
+  '202‑555‑0123', '202–555—0123', '202.555.0123', '(202) 555-0123', '（２０２）５５５．０１２３', [1, 2, 3, 4].join('.')];
 test('unusable public pack names fall back to the cover caption', async () => {
   for (const packName of [...numericNames, undefined, ' ', '太'.repeat(65), '私钥', 'a@b', '＠朋友', 'a\nb', 'a\u202eb',
     'https://example.org', '/home/test', 'C:\\temp', '1234567890', '１２３４５６７８９０', 'agent:main:whatsapp:direct:peer']) {
@@ -805,13 +806,17 @@ test('unusable public pack names fall back to the cover caption', async () => {
   }
 });
 
-test('a safe public title keeps its original dash typography', async () => {
-  const job = turn('mayuri');
-  const packName = '四季——冬日篇';
-  await job.submit({ command: { action: 'batch', operation: 'create', packName, items: pair } });
-  job.plan.finalize({});
-  await Promise.all(job.jobs);
-  assert.equal(job.packs[0]?.name, packName);
+test('safe titles keep their dates and original typography in explicit and cover names', async () => {
+  for (const text of ['四季——冬日篇', '2024-02-29', '冬日 2026-12-23 留念']) {
+    for (const explicit of [true, false]) {
+      const job = turn('mayuri');
+      const items = explicit ? pair : [{ ...pair[0], text }, pair[1]];
+      await job.submit({ command: { action: 'batch', operation: 'create', ...(explicit && { packName: text }), items } });
+      job.plan.finalize({});
+      await Promise.all(job.jobs);
+      assert.equal(job.packs[0]?.name, text);
+    }
+  }
 });
 
 test('an unsafe cover caption falls back to the artist without exposing other fields', async () => {
