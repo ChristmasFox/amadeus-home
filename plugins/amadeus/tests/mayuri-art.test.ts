@@ -63,6 +63,7 @@ for (const agent of ['main', 'okabe'])
                 assert.match(job.sessionKey, /^agent:mayuri:amadeus-art:/);
                 assert.deepEqual(job.toolsAlsoAllow, ['amadeus_workshop']);
                 assert.equal(job.deliver, false);
+                assert.equal(JSON.parse(job.message).handoff, '真由理来啦');
                 assert.match(job.extraSystemPrompt, /纯文字可以创作/);
                 if (task === 'caption') {
                   assert.match(job.extraSystemPrompt, /动态贴纸新增文案用 caption/);
@@ -164,6 +165,10 @@ for (const agent of ['main', 'okabe'])
             async react(icon) {
               sent.push(icon);
             },
+            async sendQuestion(line) {
+              sent.push('mayuri:' + line);
+              return receipt;
+            },
             async sendIntro(line, theater) {
               sent.push(line + (theater ? '+story' : ''));
               return receipt;
@@ -197,6 +202,7 @@ for (const agent of ['main', 'okabe'])
       assert.equal(before({ ...event, params: { ...params, prompt: '偷换' } }, ctx)?.block, true);
       assert.equal(before(event, { sessionKey: sessionKey + 'x' })?.block, true);
       if (task === 'duel') {
+        assert.equal(before({toolName:'amadeus_sticker',runId,params:{action:'list'}},ctx)?.block,undefined);
         const choice = deliveryRuns.stickerChoice(runId, sessionKey)!;
         assert.match(choice.prompt()!, /没有可用收藏.*委托真由理现做/);
         assert.match(choice.remind()!, /委托真由理现做/);
@@ -238,8 +244,8 @@ for (const agent of ['main', 'okabe'])
       if (task === 'clarify' || task === 'timeout')
         assert.deepEqual(sent, [
           reaction,
-          task === 'clarify' ? '想保留哪一把呀？' : '真由理这次没接上，稍后再试吧。',
-          '❌',
+          task === 'clarify' ? 'mayuri:想保留哪一把呀？' : '真由理这次没接上，稍后再试吧。',
+          task === 'clarify' ? '❓' : '❌',
         ]);
       else
         assert.deepEqual(sent, [

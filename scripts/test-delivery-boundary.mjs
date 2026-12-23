@@ -987,6 +987,11 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   const edited = update[1];
   assert.deepEqual({...edited.edit},{fromMe:true,id:'intro',remoteJid:group});
   assert.equal(edited.text,'小伞～\n\n落幕');
+  await delegate.sendQuestion('想保留哪一把呀？');
+  const question = calls.pop();
+  assert.equal(question[1].text,'想保留哪一把呀？');
+  assert.equal(question[2].messageId,'handoff-3');
+  assert.equal(handoffs.at(-1),'mayuri');
   await delegate.react('🎨');
   const bytes = Buffer.from('fixture');
   const receipt = await delegate.sendImage({ bytes, mimeType: 'image/png' }, '完成啦');
@@ -1051,6 +1056,11 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal(to, group);
     assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
     assert.deepEqual({ ...quote }, quoted);
+    await handoff.sendSticker(bytes, undefined, true);
+    const batchId = calls.pop()[2].messageId;
+    assert.equal(handoffs.at(-1), 'mayuri');
+    await handoff.sendSticker(bytes, undefined, true);
+    assert.notEqual(calls.pop()[2].messageId, batchId);
     await handoff.sendSticker(motion);
     assert.deepEqual({ ...calls.pop()[1] }, motionPayload);
   }

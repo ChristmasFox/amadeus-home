@@ -47,9 +47,10 @@ export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
   modelId?: string;
 }>;
 export type ImageDelegate = {
+  sendQuestion?(text: string): Promise<DeliveryReceipt | undefined>;
   sendIntro?(text: string, theater: DrawingTheater): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
-  sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt | undefined>;
+  sendSticker?(bytes: Buffer, caption?: string, batch?: boolean): Promise<DeliveryReceipt | undefined>;
   online(): boolean;
   react(emoji: string): Promise<unknown> | undefined;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt | undefined>;
@@ -73,7 +74,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   /** Reacts on the inbound message (replaces the ack 👀). */
   sendReaction?(emoji: string): Promise<unknown>;
-  sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt>;
+  sendSticker?(bytes: Buffer, caption?: string, batch?: boolean): Promise<DeliveryReceipt>;
   openMayuri?(purpose?: 'sticker' | 'image' | 'animation'): Promise<ImageDelegate | undefined>;
   beginImageStatus?(emoji?: string): Promise<unknown>;
   endImageStatus?(emoji: string): Promise<unknown>;

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
+import { StickerChoice } from '../src/sticker-choice.js';
 import { StickerAlbum } from '../src/sticker-album.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 import { registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
@@ -55,7 +56,7 @@ function fixture(t: TestContext) {
     }, { kind: 'final' });
     return { hint, deliver, plan };
   }
-  return { id, album, turn, messages };
+  return { id, album, turn, messages, labLifeStateFile };
 }
 
 for (const actor of ['main', 'okabe', 'mayuri']) test(actor + ' can use one presented sticker as a whole reply', async t => {
@@ -113,6 +114,7 @@ test('duels offer scoped album sends despite casual cooldown, then fresh creatio
   assert.equal((await turn('main')).hint.includes(id), false);
   const first = await turn('main', {play:'来斗图吧'});
   assert.ok(first.hint.includes(id));
+  assert.doesNotMatch(first.hint, /群内贴纸始终交给真由理|偏爱无语猫/);
   assert.match(first.hint, /本轮正在斗图.*委托真由理现做/);
   album.markUsed(id);
   const second = await turn('okabe', {play:''});
@@ -122,4 +124,22 @@ test('duels offer scoped album sends despite casual cooldown, then fresh creatio
   assert.match(third.hint, /没有可用收藏.*自己现做/);
   assert.doesNotMatch((await turn('main')).hint, /本轮正在斗图/);
   assert.match((await turn('main', {play:'不斗了'})).hint,/对方已结束斗图/);
+});
+
+test('all duelists can browse beyond eight, without crossing chat or recent-use boundaries', t => {
+  const { id, album, labLifeStateFile } = fixture(t);
+  const ids = [];
+  for (let i = 1; i <= 12; i++) {
+    const bytes = Buffer.from(image);
+    bytes[bytes.length - 1] = i;
+    ids.push(album.save(bytes, { source: 'member', description: '收藏' + i }));
+  }
+  album.markUsed(id);
+  for (const actor of ['main', 'okabe', 'mayuri'] as const) {
+    const choice = new StickerChoice(labLifeStateFile, group, actor, 2);
+    assert.equal(choice.catalog().length, 12);
+    assert.ok(ids.every(item => choice.canPlay(item)));
+    assert.equal(choice.canPlay(id), false);
+    assert.equal(new StickerChoice(labLifeStateFile, 'elsewhere', actor, 1).catalog().length, 0);
+  }
 });

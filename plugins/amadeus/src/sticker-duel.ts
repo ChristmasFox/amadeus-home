@@ -23,7 +23,8 @@ export class StickerDuel {
     const game = this.games.get(group);
     const active = game && game.expires > now;
     const stop = /^(?:不斗了|不玩了|结束斗图|停止斗图|停战|收手吧|斗图结束)$/u.test(text);
-    if (!start && (!active || (!stop && !sticker && !/^(?:继续斗图|再来一张|接招|换你了)$/u.test(text)))) return;
+    const themed = /^.{1,60}主题(?:的)?[，,、\s]*继续斗图(?:吧)?$/u.test(text);
+    if (!start && (!active || (!stop && !sticker && !themed && !/^(?:继续斗图|再来一张|接招|换你了)$/u.test(text)))) return;
     const previous = active && !start ? accounts.indexOf(game.account) : -1;
     const account = target && accounts.includes(target) ? target : accounts[(previous + 1) % accounts.length]!;
     const number = stop ? 0 : previous < 0 ? 1 : game!.number + 1;

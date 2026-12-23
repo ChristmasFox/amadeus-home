@@ -239,7 +239,7 @@ function createWhatsAppReplyPlan(params) {
   const humanGroup = companionTurn?.human && companionTurn.chatJid === params.inbound.conversation.id;
   const round = humanGroup && boundary.stickerDuel?.turn(companionTurn.chatJid, messageId);
   const duel = round && round.account === params.route.accountId && round.number > 0;
-  const duelQuote = account => duel
+  const duelQuote = (account, batch = false) => duel || (batch && humanGroup)
     ? { ...stickerQuote(), messageId: amadeusTurnJournal().registerHandoff(companionTurn.chatJid, account) }
     : stickerQuote();
   const attachment = params.inbound.media?.length === 1 ? params.inbound.media[0] : undefined;
@@ -279,8 +279,8 @@ function createWhatsAppReplyPlan(params) {
     delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
     sendSticker: direct || params.route.accountId === 'mayuri'
-      ? (bytes, caption) => amadeusStickerDelivery(params.transport.chatJid, bytes, duel ? undefined : caption,
-          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...duelQuote('mayuri'), ...options })),
+      ? (bytes, caption, batch) => amadeusStickerDelivery(params.transport.chatJid, bytes, duel ? undefined : caption,
+          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...duelQuote('mayuri', batch), ...options })),
           async (text, messageId) => receipt(await params.transport.reply(text, { messageId })))
       : undefined,
     openMayuri: async purpose => {
@@ -300,6 +300,11 @@ function createWhatsAppReplyPlan(params) {
       await ready.assertSendReady(group);
       return {
         online: () => Boolean(listener()),
+        sendQuestion: ready.sendArtworkIntro ? async text => {
+          const sender = listener();
+          if (!sender || unsafeMedia.test(text) || controlToken.test(text)) throw Error('invalid_artist_question');
+          return receipt(await sender.sendArtworkIntro(group, text, handoffOptions('mayuri'), () => {}));
+        } : undefined,
         sendIntro: ready.sendArtworkIntro ? async (text, theater) => {
           const sender = listener();
           if (!sender) throw Error('artist_offline');
@@ -316,12 +321,12 @@ function createWhatsAppReplyPlan(params) {
           markSending();
           return receipt(await sender.sendAnimation(group, asset.bytes, quote()));
         } : undefined,
-        sendSticker: sticker ? async (bytes, caption) => {
+        sendSticker: sticker ? async (bytes, caption, batch) => {
           const sender = listener();
           if (!sender) return;
           markSending();
           return amadeusStickerDelivery(group, bytes, duel || unsafeMedia.test(caption) ? undefined : caption,
-            async options => receipt(await sender.sendSticker(group, bytes, { ...duelQuote('mayuri'), ...options }, animatedSticker(bytes))),
+            async options => receipt(await sender.sendSticker(group, bytes, { ...duelQuote('mayuri', batch), ...options }, animatedSticker(bytes))),
             async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
         sendImage: async (asset, caption) => {

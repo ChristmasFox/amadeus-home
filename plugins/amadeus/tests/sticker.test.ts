@@ -48,7 +48,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   } as unknown as OpenClawPluginApi;
   const boundary = registerDeliveryBoundary(api, { stickerCaption: async (_api, scope, run, bytes, count) => {
     assert.equal(scope,peer ? sessionKey : group);
-    assert.equal(run,runId);
+    assert.ok(run === runId || run.startsWith(runId + '-sticker-'));
     if (!original) return;
     assert.equal(count,2);
     assert.equal(bytes.toString(),'preview');
@@ -455,4 +455,21 @@ test('allow independent lettering changes including resets without accepting fon
   for (const fields of [{ font: '/tmp/font' }, { fontSize: 0 }, { curve: 49 }, { tilt: 0.5 }, { shadow: 'yes' }, { outlineColor: 'pink' }]) {
     assert.equal(validSticker({ action: 'animate', prompt: '跳舞', ...fields }), false);
   }
+});
+
+test('one batch shares the first source across captions and generates distinct expressions serially', async () => {
+  const job = turn('mayuri');
+  const request = { action: 'create', prompt: 'sun', text: '晴', extras: [{ text: '早安' }, { prompt: 'rain', text: '雨' }] };
+  assert.ok(validSticker(request));
+  assert.ok(validSticker({ ...request, action: 'animate' }));
+  assert.ok(!validSticker({ ...request, extras: [{ text: '晴' }] }));
+  assert.ok(!validSticker({ ...request, extras: [{ text: '早安', to: 'other' }] }));
+  assert.ok(!validSticker({ ...request, extras: Array.from({length: 6}, (_, i) => ({ text: String(i) })) }));
+  job.submit(request);
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.jobs.length, 1);
+  assert.equal(job.requests.length, 2);
+  assert.deepEqual(job.messages.filter(x => x.startsWith('mayuri:')), ['mayuri:晴','mayuri:早安','mayuri:雨']);
+  assert.deepEqual(job.reactions, ['mayuri✂️','mayuri✅']);
 });

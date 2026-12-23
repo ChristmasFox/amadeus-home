@@ -24,7 +24,7 @@ const parameters = Type.Object(
     receiptText: Type.String({
       minLength: 1,
       maxLength: 120,
-      description: '按你的性格自然提到真由理接手，别 @，别替她设计。',
+      description: '按你的性格自然提到真由理接手。续作时带上已知主题和数量，别 @，别替她设计。',
     }),
   },
   { additionalProperties: false },
@@ -104,6 +104,8 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       const sticker = event.toolName === 'amadeus_sticker';
       if (brief.duel !== undefined) {
         if (!brief.duel) return block('斗图已结束。');
+        if (sticker && event.params.action === 'list') return;
+        if (sticker && event.params.extras !== undefined) return block('斗图每回合只出一张。');
         if (sticker && event.params.action === 'send') {
           if (!deliveryRuns.stickerChoice(id, session)?.canPlay(event.params.id))
             return block('请只发本轮候选。没有合适的贴纸就由真由理现做。');
@@ -189,12 +191,14 @@ export async function deliverDelegation(
       try { hasDraft = !!new StickerAlbum(configFor(api).labLifeStateFile, brief.group).draft(refs[0]!.buffer); }
       catch { api.logger.warn('amadeus optional sticker draft lookup unavailable'); }
     }
-    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft);
+    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft, request.receiptText);
     if (!active()) return;
     if (work.action === 'clarify') {
+      failure = '真由理的追问没能确认送达，先看看群里有没有收到。';
+      outcome = 'unknown';
+      const question = await sender.sendQuestion?.(work.question);
+      if (!question?.messageId) throw Error('artist_question_unconfirmed');
       outcome = 'clarify';
-      failure = '';
-      await port.sendText(work.question, false, undefined, 'art_handoff');
       port.delivered?.();
       return;
     }
@@ -281,7 +285,7 @@ export async function deliverDelegation(
     record(active() ? outcome : 'unknown');
     if (active()) {
       await theater?.finish(success);
-      await sender?.react(success ? '✅' : '❌')?.catch(() => undefined);
+      await sender?.react(outcome === 'clarify' ? '❓' : success ? '✅' : '❌')?.catch(() => undefined);
     } else theater?.cancel();
   }
 }

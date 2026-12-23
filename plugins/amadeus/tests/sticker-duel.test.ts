@@ -44,3 +44,12 @@ test('worker plugin registration does not reset the in-flight WhatsApp game', as
   const next = registerDeliveryBoundary(api).stickerDuel;
   assert.equal(next.route('reload@g.us', 'reply', '', true, [...actors]), 'okabe');
 });
+
+test('a themed continuation stays in the duel while a request for a pack does not', () => {
+  const duel = new StickerDuel();
+  const route = (text: string) => duel.route('room', text, text, false, [...actors]);
+  assert.equal(route('来斗图'), 'secondary');
+  assert.equal(route('动物主题的 继续斗图'), 'okabe');
+  assert.equal(route('我没图了 给我做点儿'), undefined);
+  assert.equal(route('接招'), 'mayuri');
+});
