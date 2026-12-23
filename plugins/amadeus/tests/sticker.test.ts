@@ -1326,7 +1326,8 @@ test('a redraw keeps approved artwork, including a position already repaired onc
     ? [undefined, Buffer.of(2), third] : [Buffer.of(4), replacement, Buffer.of(6)]);
   job.overrides.stickerRenderer = async bytes => {
     rendered.push(bytes);
-    return { variants: [bytes], preview: bytes };
+    const preview = Buffer.from(bytes);
+    return { variants: [preview], preview };
   };
   job.overrides.stickerProofReview = async (_, _scope, rows) =>
     rows.map((row, i) => row.variants[0]!.equals([png, replacement, third][i]!) ? 1 : 0);
