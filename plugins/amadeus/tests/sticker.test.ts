@@ -5,6 +5,10 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import type { TSchema } from 'typebox';
+import { Value } from 'typebox/value';
+import { registerArtDelegate } from '../src/art-delegate.js';
+import { StickerChoice } from '../src/sticker-choice.js';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { StickerAlbum } from '../src/sticker-album.js';
@@ -12,7 +16,11 @@ import { registerSticker, selectSticker, validSticker } from '../src/sticker.js'
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 
 const group = Array.from(TEST_GROUP_IDS)[0]!;
-type Factory = (ctx: { sessionKey: string }) => null | { execute(id: string, input: unknown): Promise<{ details: {status: string} }> };
+type Factory = (ctx: { sessionKey: string }) => null | {
+  parameters: TSchema;
+  prepareArguments(input: unknown): unknown;
+  execute(id: string, input: unknown): Promise<{ content: { text: string }[]; details: {status: string} }>;
+};
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
@@ -125,7 +133,10 @@ test('provider-filled optional fields never select the sticker action or overrid
   for (const action of ['create','edit','convert','save','list','send']) {
     const {factory,sessionKey,submit,runId} = turn('mayuri');
     const command = {action,...extra};
-    const result = await factory({sessionKey})!.execute('call',command);
+    const tool = factory({sessionKey})!;
+    const prepared = tool.prepareArguments(command);
+    assert.ok(Value.Check(tool.parameters, prepared));
+    const result = await tool.execute('call',prepared);
     assert.equal(result.details.status,action === 'list' ? 'listed' : 'queued');
     submit(command);
     assert.equal(deliveryRuns.stickerFor(runId)?.action,action === 'list' ? undefined : action);
@@ -482,7 +493,13 @@ test('fresh goes directly through the requesting account once without creating a
   const message = randomUUID();
   for (const actor of ['main', 'mayuri', 'okabe']) {
     const job = turn(actor, [], state, false, undefined, false, undefined, undefined, message);
-    job.submit({ action: 'fresh', count: 1, keyword: '红莉栖' });
+    const tool = job.factory({ sessionKey: job.sessionKey })!;
+    const query = { action: 'fresh', count: 1, keyword: '红莉栖', animated: false, period: 'recent' };
+    const prepared = tool.prepareArguments({ ...filled, ...query });
+    assert.deepEqual(prepared, { command: query });
+    assert.ok(Value.Check(tool.parameters, prepared));
+    job.submit({ command: query });
+    assert.deepEqual(deliveryRuns.stickerFor(job.runId), query);
     job.plan.finalize({});
     await Promise.all(job.jobs);
     assert.deepEqual(job.messages, actor === 'main' ? ['main:saved'] : []);
@@ -545,4 +562,152 @@ test('integrated lettering is never saved as a blank draft', async t => {
   const album = new StickerAlbum(join(state, 'life.json'), group);
   assert.equal(album.list().length, 1);
   assert.equal(album.draft(webp), undefined);
+});
+
+const design = { quality: 'auto', referenceMode: 'none', letteringMode: 'local', prompt: '贴纸', text: '', layout: 'auto' };
+const filled = { ...design, count: 6, keyword: '猫', period: 'recent', animated: false, extras: [design], id: '00000000', useReference: false };
+
+function duelTurn(actor: 'main' | 'okabe' | 'mayuri', state: string, duel = 1) {
+  let before!: (event: object, ctx: object) => { block: boolean; blockReason: string } | undefined;
+  registerArtDelegate({
+    registerTool() {},
+    on(name: string, handler: typeof before) { if (name === 'before_tool_call') before = handler; },
+  } as unknown as OpenClawPluginApi, () => true);
+  const job = turn(actor, [], state);
+  const { runId, sessionKey } = job;
+  const choice = new StickerChoice(join(state, 'life.json'), group, actor, duel);
+  deliveryRuns.start({ runId, sessionKey, channel: 'whatsapp', origin: 'external_user' }, {
+    brief: { group, messageId: runId, sender: actor, request: '斗图', duel }, choice,
+  });
+  const check = (params: object) => before({ toolName: 'amadeus_sticker', runId, params }, { sessionKey });
+  const tool = job.factory({ sessionKey })!;
+  return { ...job, tool, check, choice, album: new StickerAlbum(join(state, 'life.json'), group) };
+}
+
+for (const actor of ['main', 'okabe', 'mayuri'] as const) {
+  test(actor + ' uses separate album commands and accepts provider-filled legacy calls', async t => {
+    const state = await mkdtemp(join(tmpdir(), 'album-tool-'));
+    t.after(() => rm(state, { recursive: true, force: true }));
+    const job = duelTurn(actor, state);
+    const { check, tool } = job;
+    const id = job.album.save(webp, { source: 'member', description: '猫' });
+    const list = { ...filled, action: 'list' };
+    const lookup = tool.prepareArguments(list);
+    assert.deepEqual(lookup, { command: { action: 'list' } });
+    assert.ok(Value.Check(tool.parameters, lookup));
+    assert.ok(!Value.Check(tool.parameters, { command: list }));
+    assert.ok(!Value.Check(tool.parameters, { command: { action: 'send' } }));
+    assert.ok(!Value.Check(tool.parameters, { command: { action: 'send', id, extras: [design] } }));
+    assert.equal(Value.Check(tool.parameters, { command: { action: 'create', prompt: '猫' } }), actor === 'mayuri');
+    assert.equal(check(list), undefined);
+    assert.equal((await tool.execute('lookup', lookup)).details.status, 'listed');
+    job.submit(list);
+    assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
+    const send = { ...filled, action: 'send', id };
+    const play = { command: { action: 'send', id } };
+    assert.deepEqual(tool.prepareArguments(send), play);
+    assert.ok(Value.Check(tool.parameters, play));
+    for (const bad of [{ ...send, id: 'deadbeef' }, { ...send, path: 'x' }, { ...play, action: 'send' },
+      { command: { ...send, to: 'other' } }, { action: 'create', extras: [design] }]) {
+      assert.equal(check(bad)?.block, true);
+      assert.equal((await tool.execute('bad', bad)).details.status, 'invalid');
+      job.submit(bad);
+      assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
+    }
+    assert.equal(check(send), undefined);
+    assert.equal(check(play)?.block, true);
+    assert.equal((await tool.execute('play', play)).details.status, 'queued');
+    job.submit(send);
+    assert.deepEqual(deliveryRuns.stickerFor(job.runId), play.command);
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.deepEqual(job.messages, [actor + ':saved']);
+    assert.deepEqual(job.requests, []);
+  });
+
+  test(actor + ' draws just one eligible duel sticker even with counts, filters and extras', async t => {
+    const state = await mkdtemp(join(tmpdir(), 'duel-draw-'));
+    t.after(() => rm(state, { recursive: true, force: true }));
+    const job = duelTurn(actor, state);
+    const { check, tool, album, choice } = job;
+    const id = album.save(webp, { source: 'member', description: '接招' });
+    const recent = Buffer.from(webp);
+    recent[recent.length - 1] = 1;
+    const excluded = album.save(recent, { source: 'mayuri', description: '猫' });
+    album.markUsed(excluded);
+    choice.prompt();
+    assert.equal(choice.canPlay(excluded), false);
+    const fresh = { ...filled, action: 'fresh', count: 1 };
+    const prepared = tool.prepareArguments(fresh);
+    assert.deepEqual(prepared, { command: { action: 'fresh' } });
+    assert.ok(Value.Check(tool.parameters, prepared));
+    assert.equal(check(fresh), undefined);
+    assert.equal((await tool.execute('draw', prepared)).details.status, 'queued');
+    job.submit({ command: { ...fresh, count: 6 } });
+    assert.deepEqual(deliveryRuns.stickerFor(job.runId), { action: 'send', id });
+    assert.equal(check(fresh)?.block, true);
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.deepEqual(job.messages, [actor + ':saved']);
+    assert.deepEqual(job.reactions, []);
+    assert.deepEqual(job.requests, []);
+    const next = duelTurn(actor, state);
+    assert.equal(next.check(fresh), undefined);
+    const late = Buffer.from(webp);
+    late[late.length - 1] = 2;
+    next.album.save(late, { source: 'spontaneous', description: '新到收藏' });
+    const result = await next.tool.execute('empty', fresh);
+    assert.equal(result.details.status, 'empty');
+    assert.match(result.content[0]!.text, actor === 'mayuri' ? /自己现做/ : /委托真由理/);
+    next.submit(fresh);
+    assert.equal(deliveryRuns.stickerFor(next.runId), undefined);
+    const ended = duelTurn(actor, state, 0);
+    for (const params of [fresh, { action: 'send', id }, { action: 'list' }, { action: 'create', prompt: '猫' }]) {
+      assert.equal(ended.check(params)?.block, true);
+      ended.submit(params);
+      assert.equal(deliveryRuns.stickerFor(ended.runId), undefined);
+    }
+  });
+}
+
+test('ordinary album filters and explicit static or animated batches survive the command schema', () => {
+  const filter = { action: 'fresh', count: 4, period: 'today', keyword: '猫', animated: true };
+  for (const actor of ['main', 'okabe', 'mayuri']) {
+    for (const command of [filter, ...['create', 'animate'].map(action => ({
+      action, prompt: '猫醒了', quality: 'medium', extras: [{ prompt: '猫伸懒腰', quality: 'high' }],
+    }))]) {
+      const job = turn(actor, [], '', false, undefined, false, undefined, 'peer');
+      const tool = job.factory({ sessionKey: job.sessionKey })!;
+      assert.deepEqual(tool.prepareArguments(command), { command });
+      assert.ok(Value.Check(tool.parameters, { command }));
+      job.submit({ command });
+      assert.deepEqual(deliveryRuns.stickerFor(job.runId), command);
+    }
+  }
+});
+
+test('Mayuri can create after an empty draw, keeping the primary design, receipt and reaction', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'duel-create-'));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const job = duelTurn('mayuri', state);
+  const { check, tool } = job;
+  const fresh = { command: { action: 'fresh' } };
+  assert.equal(check(fresh), undefined);
+  assert.equal((await tool.execute('empty', fresh)).details.status, 'empty');
+  const primary = { action: 'create', prompt: '橘猫伸爪', quality: 'high', layout: 'right', text: '接住', receiptText: '猫爪给我吧～' };
+  const create = { ...filled, ...primary, referenceMode: 'edit', extras: [{ prompt: '另一只猫' }] };
+  const prepared = tool.prepareArguments(create);
+  assert.deepEqual(prepared, { command: { ...primary, letteringMode: 'local' } });
+  assert.ok(Value.Check(tool.parameters, prepared));
+  assert.equal(check(create), undefined);
+  assert.equal((await tool.execute('make', prepared)).details.status, 'queued');
+  job.submit(create);
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.requests.length, 1);
+  assert.equal(job.requests[0]!.quality, 'high');
+  assert.match(job.requests[0]!.prompt, /橘猫伸爪/);
+  assert.ok(job.messages.some(line => line.includes(primary.receiptText)));
+  assert.equal(job.messages.filter(line => line === 'mayuri:接住').length, 1);
+  assert.deepEqual(job.reactions, ['mayuri✂️', 'mayuri✅']);
 });

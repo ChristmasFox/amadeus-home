@@ -15,7 +15,7 @@ import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 const group = [...TEST_GROUP_IDS][0]!;
 type Factory = (ctx: {
   sessionKey: string;
-}) => null | { execute(id: string, params: object): Promise<{ details: { status: string } }> };
+}) => null | { parameters: { properties: Record<string, unknown> }; execute(id: string, params: object): Promise<{ details: { status: string } }> };
 type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -94,6 +94,15 @@ for (const agent of ['main', 'okabe'])
                 assert.equal(job.artworkAttachments[0]?.content, png.toString('base64'));
                 assert.equal(tools.get('amadeus_delegate')!(job), null);
                 const workshop = tools.get('amadeus_workshop')!(job)!;
+                if (task === 'duel') {
+                  assert.doesNotMatch(job.extraSystemPrompt, /extras|referenceMode|clarify/);
+                  for (const field of ['aside', 'prompt', 'description', 'quality', 'text', 'letteringMode', 'layout', 'font'])
+                    assert.ok(Object.hasOwn(workshop.parameters.properties, field), field);
+                  for (const field of ['extras', 'referenceMode', 'question', 'count', 'id'])
+                    assert.ok(!Object.hasOwn(workshop.parameters.properties, field), field);
+                  for (const bad of [{ action: 'create', prompt: '雨', extras: [{prompt: '雪'}] }, { action: 'clarify', question: '哪把伞？' }])
+                    assert.equal((await workshop.execute('bad', bad)).details.status, 'invalid');
+                }
                 if (task !== 'timeout') {
                   const result = await workshop.execute(
                     'w',
@@ -246,6 +255,8 @@ for (const agent of ['main', 'okabe'])
         assert.match(choice.remind()!, /委托真由理现做/);
         assert.equal(choice.remind(), undefined);
         assert.equal(before({toolName:'amadeus_sticker',runId,params:{action:'send',id:'deadbeef'}},ctx)?.block,true);
+        const draw = { action: 'fresh', count: 1, extras: [{ prompt: '贴纸' }] };
+        assert.equal(before({toolName:'amadeus_sticker',runId,params:draw},ctx),undefined);
       }
       if (task === 'sticker') {
         for (const toolName of ['amadeus_sticker', 'image_generate', 'amadeus_animation'])

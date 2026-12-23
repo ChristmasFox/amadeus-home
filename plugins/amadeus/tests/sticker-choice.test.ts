@@ -139,6 +139,9 @@ test('all duelists can browse beyond eight, without crossing chat or recent-use 
     const choice = new StickerChoice(labLifeStateFile, group, actor, 2);
     assert.equal(choice.catalog().length, 12);
     assert.ok(ids.every(item => choice.canPlay(item)));
+    const drawn = choice.draw()!;
+    assert.ok(ids.includes(drawn));
+    assert.equal(choice.draw(), drawn);
     assert.equal(choice.canPlay(id), false);
     assert.equal(new StickerChoice(labLifeStateFile, 'elsewhere', actor, 1).catalog().length, 0);
   }

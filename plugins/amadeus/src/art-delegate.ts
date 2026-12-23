@@ -13,7 +13,7 @@ import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
-import { deliverSticker, artworkCaption, StickerFailure } from './sticker.js';
+import { deliverSticker, artworkCaption, resolveSticker, StickerFailure } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
@@ -107,19 +107,19 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       if (!brief || !id || !session) return;
       if (deliveryRuns.runIdFor(session) !== id) return block('这次请求已结束。');
       const sticker = event.toolName === 'amadeus_sticker';
-      if (brief.duel !== undefined) {
-        if (!brief.duel) return block('斗图已结束。');
-        if (sticker && event.params.action === 'list') return;
-        if (sticker && event.params.extras !== undefined) return block('斗图每回合只出一张。');
-        if (sticker && event.params.action === 'send') {
-          if (!deliveryRuns.stickerChoice(id, session)?.canPlay(event.params.id))
-            return block('请只发本轮候选。没有合适的贴纸就由真由理现做。');
-        } else if (!(sticker && brief.sender === 'mayuri' && event.params.action === 'create') &&
-                   !(event.toolName === name && event.params.task === 'sticker')) {
-          return block('本轮只能发一张候选贴纸，或由真由理原创一张贴纸接招。');
+      if (sticker) {
+        const { input, error, empty } = resolveSticker(event.params, session, id);
+        if (empty !== undefined || input?.action === 'list') return;
+        if (!brief.duel) {
+          if (input?.action === 'save' || input?.action === 'send' || input?.action === 'fresh') return;
+          if (allowed(session)) stickerOnly.add(brief);
         }
-      } else if (sticker && ['save', 'send', 'list', 'fresh'].includes(String(event.params.action))) return;
-      if (!brief.duel && allowed(session) && sticker) stickerOnly.add(brief);
+        if (!input) return block(error);
+      } else if (brief.duel !== undefined) {
+        if (!brief.duel) return block('斗图已结束。');
+        if (event.toolName !== name || event.params.task !== 'sticker')
+          return block('本轮只能发一张候选贴纸，或由真由理原创一张贴纸接招。');
+      }
       if (stickerOnly.has(brief) && (event.toolName !== name || event.params.task !== 'sticker'))
         return block('群内贴纸只由真由理制作，请调用 amadeus_delegate，task 填 sticker，不能改用普通生图或动画。');
       // The nested tool hook owns the actual claim.
