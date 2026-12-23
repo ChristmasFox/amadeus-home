@@ -252,10 +252,10 @@ function matchesCount(operation: unknown, count: number, requested: unknown, ani
 }
 
 function publicPackName(raw: unknown) {
-  if (typeof raw !== 'string' || raw.length > packNameLimit ||
-      /[\p{C}\p{Zl}\p{Zp}@/\\<>`{}]|agent:|media:|NO_REPLY|HEARTBEAT_OK/iu.test(raw.normalize('NFKC'))) return;
-  const safe = sanitizeEntry(raw, 'public');
-  return 'text' in safe ? safe.text : undefined;
+  if (typeof raw !== 'string' || raw.length > packNameLimit) return;
+  const normalized = raw.normalize('NFKC');
+  if (/[\p{C}\p{Zl}\p{Zp}@/\\<>`{}]|agent:|media:|NO_REPLY|HEARTBEAT_OK/iu.test(normalized)) return;
+  return 'text' in sanitizeEntry(normalized, 'public') ? raw.trim() : undefined;
 }
 
 function normalizeBatch(command: Record<string, unknown>, animatedReference?: boolean): Record<string, unknown> | undefined {
