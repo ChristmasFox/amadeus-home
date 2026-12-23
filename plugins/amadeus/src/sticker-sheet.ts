@@ -7,11 +7,12 @@ import { describeImageFile } from 'openclaw/plugin-sdk/media-understanding-runti
 import { directArtist } from './drawing-theater.js';
 
 type SheetSize = { width: number; height: number };
+type RejectedCells = { rejectedBy?: Partial<Record<'empty' | 'edge' | 'small' | 'duplicate', number>> };
 export type StickerSheetDetail =
   | { reason: 'invalid_bytes' | 'decode' | 'splitter' }
   | (SheetSize & { reason: 'low_resolution' | 'wrong_aspect' | 'extra_cell' | 'unsupported' })
   | (SheetSize & { reason: 'cell_count'; count: number })
-  | (SheetSize & { reason: 'damaged_cells'; count: number; rejected: number });
+  | (SheetSize & RejectedCells & { reason: 'damaged_cells'; count: number; rejected: number });
 
 export class StickerSheetError extends Error {
   constructor(readonly detail: StickerSheetDetail) {
@@ -20,26 +21,66 @@ export class StickerSheetError extends Error {
 }
 
 const slice = String.raw`
-import base64, io, json, sys
-from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
+import base64, io, json, re, sys
+from collections import Counter
+from PIL import Image, ImageChops, ImageOps, ImageStat
 
 def reject(image, reason):
     print(json.dumps(dict(reason=reason, width=image.width, height=image.height)))
     raise SystemExit
 
+def supported_ink(mask):
+    # A continuous stroke reaches the perimeter of a 7x7 window, even at one pixel wide.
+    # An isolated 3x3 speck never does.
+    neighbors = Image.new("L", mask.size)
+    for i in range(-3, 4):
+        for x, y in ((i, -3), (i, 3), (-3, i), (3, i)):
+            shifted = mask.crop((x, y, mask.width + x, mask.height + y))
+            neighbors = ImageChops.lighter(neighbors, shifted)
+    return ImageChops.darker(mask, neighbors)
+
 def cuts(projection, count):
     size = len(projection) / count
-    pad = max(4, round(size / 80))
+    radius = round(size / 3)
+    margin = size / 100
     result = [0]
     for i in range(1, count):
         center = round(i * size)
-        for delta in range(round(size / 8)):
-            choices = [center - delta, center + delta]
-            gap = next((x for x in choices if not any(projection[x - pad:x + pad])), None)
-            if gap:
-                break
-        result.append(gap or center)
+        best, cut = 0, center
+        band = bytes(projection[center - radius:center + radius])
+        for gap in re.finditer(b"\x00+", band):
+            width = gap.end() - gap.start()
+            if width < 2 * margin:
+                continue
+            offset = (gap.start() + gap.end()) // 2 - radius
+            score = width / (size + 2 * abs(offset))
+            if score <= best:
+                continue
+            centered = gap.start() + margin <= radius <= gap.end() - margin
+            best, cut = score, center if centered else center + offset
+        result.append(cut)
     return result + [len(projection)]
+
+def shared_spans(boundaries):
+    lines = list(zip(*boundaries))
+    return [(max(a), min(b)) for a, b in zip(lines, lines[1:])]
+
+def grid(mask, columns, rows):
+    def columns_in(y, bottom):
+        strip = mask.crop((0, y, mask.width, bottom))
+        return cuts(strip.getprojection()[0], columns)
+
+    # Start inside each row. Refine both axes using the spans shared across staggered cells.
+    step = mask.height / rows
+    xs = [columns_in(round((i + 1/3) * step), round((i + 2/3) * step)) for i in range(rows)]
+    ys = []
+    for x, right in shared_spans(xs):
+        strip = mask.crop((x, 0, right, mask.height))
+        ys.append(cuts(strip.getprojection()[1], rows))
+    for i, (y, bottom) in enumerate(shared_spans(ys)):
+        row = columns_in(y, bottom)
+        for j, (x, right) in enumerate(zip(row, row[1:])):
+            yield x, ys[j][i], right, ys[j][i + 1]
 
 def split(image, columns, rows, count):
     width, height = image.width / columns, image.height / rows
@@ -50,38 +91,49 @@ def split(image, columns, rows, count):
     flat = Image.new("RGB", image.size, "white")
     flat.paste(image, mask=image.getchannel("A"))
     red, green, blue = flat.split()
-    mask = ImageChops.darker(red, ImageChops.darker(green, blue)).point(lambda p: 255 if p < 223 else 0)
-    mask = mask.filter(ImageFilter.MedianFilter(3))
-    ycuts = cuts(mask.getprojection()[1], rows)
-    result, signatures = [], []
-    for y, bottom in zip(ycuts, ycuts[1:]):
-        row = mask.crop((0, y, image.width, bottom))
-        xcuts = cuts(row.getprojection()[0], columns)
-        for x, right in zip(xcuts, xcuts[1:]):
-            part = row.crop((x, 0, right, row.height))
-            box = part.getbbox()
-            if len(result) == count:
-                if box:
-                    reject(image, "extra_cell")
-                continue
-            result.append(None)
-            if not box:
-                continue
-            left, top, end, base = box
-            if min(left, top, part.width - end, part.height - base) < min(width, height) / 100:
-                continue
-            if min(end - left, base - top) < min(width, height) / 10:
-                continue
-            sig = flat.crop((x + left, y + top, x + end, y + base)).resize((32, 32))
-            if any(max(ImageStat.Stat(ImageChops.difference(sig, prior)).mean) < 1.5 for prior in signatures):
-                continue
-            signatures.append(sig)
-            tile = image.crop((x, y, right, bottom))
-            tile.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-            out = io.BytesIO()
-            tile.save(out, format="PNG", compress_level=2)
-            result[-1] = base64.b64encode(out.getvalue()).decode("ascii")
-    return result
+    ink = ImageChops.darker(red, ImageChops.darker(green, blue)).point(lambda p: 255 if p < 223 else 0)
+    mask = supported_ink(ink)
+    remaining = mask.copy()
+    result, signatures, rejected = [], [], Counter()
+    for rect in grid(mask, columns, rows):
+        part = mask.crop(rect)
+        if ImageChops.difference(part, remaining.crop(rect)).getbbox():
+            reject(image, "extra_cell")
+        remaining.paste(0, rect)
+        box = part.getbbox()
+        if len(result) == count:
+            if box:
+                reject(image, "extra_cell")
+            continue
+        result.append(None)
+        if not box:
+            rejected["empty"] += 1
+            continue
+        left, top, end, base = box
+        if min(left, top, part.width - end, part.height - base) < min(width, height) / 100:
+            rejected["edge"] += 1
+            continue
+        if min(end - left, base - top) < min(width, height) / 10:
+            rejected["small"] += 1
+            continue
+        sig = flat.crop(rect).crop(box).resize((32, 32))
+        if any(max(ImageStat.Stat(ImageChops.difference(sig, prior)).mean) < 1.5 for prior in signatures):
+            rejected["duplicate"] += 1
+            continue
+        signatures.append(sig)
+        tile = image.crop(rect)
+        dust = ink.crop(rect)
+        dust.paste(0, box)
+        if dust.getbbox():
+            background = 0 if tile.getchannel("A").getextrema()[0] < 255 else "white"
+            tile.paste(background, mask=dust)
+        tile.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        tile.save(out, format="PNG", compress_level=2)
+        result[-1] = base64.b64encode(out.getvalue()).decode("ascii")
+    if remaining.getbbox():
+        reject(image, "extra_cell")
+    return result, rejected
 
 columns, rows, count = map(int, sys.argv[1:])
 try:
@@ -92,8 +144,8 @@ try:
 except (OSError, ValueError, Image.DecompressionBombError):
     print(json.dumps(dict(reason="decode")))
 else:
-    cells = split(image, columns, rows, count)
-    print(json.dumps(dict(cells=cells, width=image.width, height=image.height)))
+    cells, rejected = split(image, columns, rows, count)
+    print(json.dumps(dict(cells=cells, rejectedBy=rejected, width=image.width, height=image.height)))
 `;
 
 const proofs = String.raw`
@@ -149,14 +201,14 @@ export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string) {
   return { size, prompt };
 }
 
-export async function splitStickerSheet(bytes: Buffer, count: number): Promise<SheetSize & { cells: (Buffer | undefined)[] }> {
+export async function splitStickerSheet(bytes: Buffer, count: number): Promise<SheetSize & RejectedCells & { cells: (Buffer | undefined)[] }> {
   if (!bytes.length || bytes.length > 16 * 1024 * 1024) throw new StickerSheetError({ reason: 'invalid_bytes' });
   const { columns, rows } = stickerGrid(count);
   const data = await pillow(slice, bytes, [columns, rows, count].map(String));
-  const result: (SheetSize & { cells: (string | null)[] }) | StickerSheetDetail = JSON.parse(data.toString());
+  const result: (SheetSize & RejectedCells & { cells: (string | null)[] }) | StickerSheetDetail = JSON.parse(data.toString());
   if ('reason' in result) throw new StickerSheetError(result);
-  const { width, height, cells } = result;
-  return { width, height, cells: cells.map(cell => cell ? Buffer.from(cell, 'base64') : undefined) };
+  const { cells, ...details } = result;
+  return { ...details, cells: cells.map(cell => cell ? Buffer.from(cell, 'base64') : undefined) };
 }
 
 export type StickerProofRow = { variants: Buffer[]; intent: string; text: string; layout?: string; sharedArtwork?: boolean };

@@ -21,9 +21,12 @@ const fixture = String.raw`
 from PIL import Image, ImageDraw
 import sys
 n, issue = int(sys.argv[1]), sys.argv[2]
+background = "white"
+if issue.startswith("alpha-"):
+    background, issue = (0, 0, 0, 0), issue[6:]
 width = 1 if n == 1 else 2 if n < 5 else 3
 s = 400 if issue == "small" else 627 if issue in ("dust", "clean") else 512
-image = Image.new("RGBA", (s*width, s*((n+width-1)//width)), "white")
+image = Image.new("RGBA", (s*width, s*((n+width-1)//width)), background)
 if issue == "square":
     image = Image.new("RGBA", (s*width, s*width), "white")
 draw = ImageDraw.Draw(image)
@@ -39,9 +42,10 @@ for i in range(n + int(issue == "extra")):
             draw.rectangle((a, b, a+2, b+2), fill=ink)
         continue
     if issue == "stagger":
+        x = (30, 482, 1032, 112, 542, 1080)[i]
         y = (158, 26, 145, 590, 460, 582)[i]
         ink = (40+i*30, 30, 80)
-        draw.rectangle((x+60, y, x+451, y+345), fill=ink)
+        draw.rectangle((x, y, x+391, y+345), fill=ink)
         draw.line((x+100, y+364, x+100, y+391), fill=ink)
         continue
     if issue == "tiny" and i == 1:
@@ -110,11 +114,13 @@ print(*[im.getpixel((x,y))[0] for y,xs in rows[int(sys.argv[1])] for x in xs])
     assert.deepEqual(colors.trim().split(/\s+/u).map(Number), tiles.map((_, i) => 40 + i * 30));
   }
   await t.test('isolated edge specks leave four usable stickers', async () => {
-    const { width, height, cells } = await splitStickerSheet(image(4, 'dust'), 4);
-    assert.deepEqual([width, height], [1254, 1254]);
-    assert.deepEqual(cells.map(Boolean), [true, true, true, true]);
-    const clean = await splitStickerSheet(image(4, 'clean'), 4);
-    assert.ok(cells.every((cell, i) => cell?.equals(clean.cells[i]!)));
+    for (const prefix of ['', 'alpha-']) {
+      const { width, height, cells } = await splitStickerSheet(image(4, prefix + 'dust'), 4);
+      assert.deepEqual([width, height], [1254, 1254]);
+      assert.deepEqual(cells.map(Boolean), [true, true, true, true]);
+      const clean = await splitStickerSheet(image(4, prefix + 'clean'), 4);
+      assert.ok(cells.every((cell, i) => cell?.equals(clean.cells[i]!)), prefix + 'dust');
+    }
   });
   await t.test('staggered gutters keep each detached stroke with its original sticker', async () => {
     const tiles = await split(6, 'stagger');
