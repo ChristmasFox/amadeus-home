@@ -27,6 +27,10 @@ if issue.startswith("alpha-"):
 width = 1 if n == 1 else 2 if n < 5 else 3
 s = 400 if issue == "small" else 627 if issue in ("dust", "clean") else 512
 image = Image.new("RGBA", (s*width, s*((n+width-1)//width)), background)
+if issue.startswith("wide-"):
+    image = Image.new("RGBA", (1774, 887), background)
+if issue == "portrait-cells":
+    image = Image.new("RGBA", (1536, 1024), background)
 if issue == "square":
     image = Image.new("RGBA", (s*width, s*width), "white")
 draw = ImageDraw.Draw(image)
@@ -34,6 +38,15 @@ for i in range(n + int(issue == "extra")):
     if issue == "missing" and i == 1:
         continue
     x, y = i % width * s, i // width * s
+    if issue == "portrait-cells":
+        left = 192 + 768 * i
+        draw.rectangle((left, 260, left+383, 763), fill=(40+i*30, 30, 80))
+        continue
+    if issue.startswith("wide-"):
+        x, y = 295 + i % 3 * 591, 222 + i // 3 * 443
+        radius = 60 if i == 1 and issue == "wide-tiny" else 135
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=(40+i*30, 30, 80))
+        continue
     if issue.startswith("accent") and i == 0:
         draw.rectangle((32, 32, 341, 479), fill=(40, 30, 80))
         draw.rectangle((446, 222, int(issue.split("-")[1]), 255), fill=(40, 30, 80))
@@ -59,6 +72,19 @@ for i in range(n + int(issue == "extra")):
         if issue == "dust" and i:
             a, b = (x+s-3, y+45) if i == 1 else (x+55, y+s-3)
             draw.rectangle((a, b, a+2, b+2), fill=ink)
+        continue
+    if issue in ("elbows", "pale-elbows"):
+        ink = (40+i*30, 30, 80)
+        left, right = (28, 482) if x == 0 else (551, 954)
+        draw.rectangle((left, y+28, right, y+483), fill=ink)
+        if i in (2, 3):
+            elbow = (483, 860, 519, 919) if i == 2 else (512, 680, 550, 739)
+            fill = (230+i, 240, 250) if issue == "pale-elbows" else ink
+            draw.rectangle(elbow, fill=fill, outline=ink, width=4)
+        continue
+    if issue == "tight":
+        top = 40 if y == 0 else y+16
+        draw.rectangle((x+4, top, x+s-5, top+479), fill=(40+i*30, 30, 80))
         continue
     if issue == "stagger":
         x = (30, 482, 1032, 112, 542, 1080)[i]
@@ -155,6 +181,24 @@ print(json.dumps(colors))
 `], { input: JSON.stringify(tiles.map(tile => tile!.toString('base64'))), encoding: 'utf8' });
     assert.deepEqual(JSON.parse(pixels), areas.map((area, i) => [[area, 40 + i * 30]]));
   }
+  await t.test('four pixels of outer padding and narrow offset gutters preserve every sticker without bleed', () =>
+    checkArtwork('tight', Array(6).fill(504 * 480)));
+  await t.test('offset elbows overlap in projection but keep their own pixels on both stickers', () =>
+    checkArtwork('elbows', [455 * 456, 404 * 456, 455 * 456 + 37 * 60, 404 * 456 + 39 * 60]));
+  await t.test('pale fills inside offset outlines stay exclusively with their owner', async () => {
+    for (const prefix of ['', 'alpha-']) {
+      const tiles = await split(4, prefix + 'pale-elbows');
+      assert.ok(tiles.every(Boolean));
+      const results = execFileSync(interpreter, ['-I', '-c', `
+import base64, io, json, sys
+from PIL import Image
+for item in json.load(sys.stdin):
+    pixels = Image.open(io.BytesIO(base64.b64decode(item))).getchannel("R").histogram()
+    print(pixels[232], pixels[233])
+`], { input: JSON.stringify(tiles.slice(2).map(tile => tile!.toString('base64'))), encoding: 'utf8' });
+      assert.deepEqual(results.trim().split(/\s+/u).map(Number), [29 * 52, 0, 0, 31 * 52]);
+    }
+  });
   await t.test('staggered gutters keep each detached stroke with its original sticker', () =>
     checkArtwork('stagger', Array(6).fill(392 * 346 + 28)));
   await t.test('a clear center keeps a detached accent with its subject across a wider internal gap', async () => {
@@ -180,6 +224,17 @@ print(json.dumps(colors))
   assert.deepEqual((await split(4, 'bridge')).map(Boolean), [false, false, true, true]);
   for (const n of [3, 5])
     await assert.rejects(split(n, 'extra'), { detail: { reason: 'extra_cell', width: n === 3 ? 1024 : 1536, height: 1024 } });
+  await t.test('two complete subjects on a 3:2 sheet remain separate', async () => {
+    const pair = await splitStickerSheet(image(2, 'portrait-cells'), 2);
+    assert.deepEqual(pair.cells.map(Boolean), [true, true]);
+  });
+  await t.test('wide sheets with enough pixels still require substantial artwork in each short cell', async () => {
+    const wide = await splitStickerSheet(image(6, 'wide-clear'), 6);
+    assert.deepEqual(wide.cells.map(Boolean), Array(6).fill(true));
+    const tiny = await splitStickerSheet(image(6, 'wide-tiny'), 6);
+    assert.deepEqual(tiny.cells.map(Boolean), [true, false, true, true, true, true]);
+    assert.deepEqual(tiny.rejectedBy, { small: 1 });
+  });
   await assert.rejects(split(4, 'small'), { detail: { reason: 'low_resolution', width: 800, height: 800 } });
   await assert.rejects(split(6, 'square'), { detail: { reason: 'wrong_aspect', width: 1536, height: 1536 } });
   await assert.rejects(splitStickerSheet(Buffer.from('invalid'), 2), { detail: { reason: 'decode' } });
