@@ -41,25 +41,35 @@ def ink_with_perimeter_neighbor(mask):
             neighbors = ImageChops.lighter(neighbors, shifted)
     return ImageChops.darker(mask, neighbors)
 
+def coverage(strip, axis):
+    size = (strip.width, 1) if axis == 0 else (1, strip.height)
+    density = strip.resize(size, Image.Resampling.BOX).tobytes()
+    return bytes(map(max, strip.getprojection()[axis], density))
+
+def narrow_bridge(band, center):
+    before = band[:center].rsplit(b"\x00", 1)[-1]
+    after = band[center:].split(b"\x00", 1)[0]
+    if not before or not after:
+        return False
+    return min(max(before), max(after)) > 4 * max(before[-1], after[0])
+
 def gutter(projection, center, size):
     radius = round(size / 3)
     margin = math.ceil(size / 100)
-    preferred = round(size * 0.06)
     best, limits = 0, (center, center)
     start = center - radius
-    for gap in re.finditer(b"\x00+", bytes(projection[start:center + radius])):
+    band = projection[start:center + radius]
+    if narrow_bridge(band, radius):
+        return limits
+    for gap in re.finditer(b"\x00+", band):
         width = gap.end() - gap.start()
         if width < 2 * margin:
             continue
-        candidate = start + gap.start() + margin, start + gap.end() - margin
-        if gap.start() + preferred <= radius <= gap.end() - preferred:
-            return candidate
-        offset = (gap.start() + gap.end()) // 2 - radius
-        if abs(offset) > size / 4:
-            continue
-        score = width / (size + 2 * abs(offset))
+        left, right = start + gap.start(), start + gap.end()
+        distance = max(left + margin - center, center - right + margin, 0)
+        score = min(width, size / 8) / (size / 10 + distance)
         if score > best:
-            best, limits = score, candidate
+            best, limits = score, (left + margin, right - margin)
     return limits
 
 def cuts(projections, count):
@@ -82,11 +92,11 @@ def shared_spans(boundaries):
 
 def grid(mask, columns, rows):
     def column_cuts(spans):
-        return cuts([mask.crop((0, y, mask.width, end)).getprojection()[0] for y, end in spans], columns)
+        return cuts([coverage(mask.crop((0, y, mask.width, end)), 0) for y, end in spans], columns)
 
     step = mask.height / rows
     xs = column_cuts((round((i + 1/3) * step), round((i + 2/3) * step)) for i in range(rows))
-    ys = cuts([mask.crop((x, 0, end, mask.height)).getprojection()[1] for x, end in shared_spans(xs)], rows)
+    ys = cuts([coverage(mask.crop((x, 0, end, mask.height)), 1) for x, end in shared_spans(xs)], rows)
     for i, row in enumerate(column_cuts(shared_spans(ys))):
         for j, (x, right) in enumerate(zip(row, row[1:])):
             yield x, ys[j][i], right, ys[j][i + 1]
