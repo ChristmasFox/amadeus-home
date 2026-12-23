@@ -137,10 +137,15 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     return generate(plan, plan.itemId + '-repair');
   }
 
-  async function prepare(cells?: (Buffer | undefined)[]) {
+  async function prepare(cells?: (Buffer | undefined)[], approved: (Prepared | undefined)[] = []) {
     const prepared: Prepared[] = [];
     let upcoming: Buffer | undefined;
     for (const [index, plan] of plans.entries()) {
+      const prior = approved[index];
+      if (prior) {
+        prepared.push(prior);
+        continue;
+      }
       const source = plan.reuse ? prepared[0]!.source :
         cells?.[index] ?? upcoming ?? await (cells ? repair(plan) : generate(plan));
       const next = plans[index + 1];
@@ -209,7 +214,8 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     return { cells, damaged: rejected > count / 2 };
   }
 
-  let retained: (Buffer | undefined)[] = [];
+  let unreviewed: (Buffer | undefined)[] = [];
+  let approved: (Prepared | undefined)[] = [];
   for (const pass of ['original', 'redraw'] as const) {
     check();
     const redraw = pass === 'redraw';
@@ -218,12 +224,12 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     const image = await generate(first, redraw ? first.itemId + '-redraw' : first.itemId, request);
     const page = await splitPage(image);
     if (!redraw && (!page || page.damaged)) {
-      retained = page?.cells ?? [];
+      unreviewed = page?.cells ?? [];
       continue;
     }
-    const cells = plans.map((_, i) => page?.cells[i] ?? retained[i]);
-    if (cells.some((cell, i) => !cell && repaired.has(i))) break;
-    const prepared = await prepare(cells);
+    const cells = plans.map((_, i) => page?.cells[i] ?? unreviewed[i]);
+    if (cells.some((cell, i) => !approved[i] && !cell && repaired.has(i))) break;
+    const prepared = await prepare(cells, approved);
     const rejected = await reviewSet(prepared);
     if (!rejected.length) return prepared;
     const withinBudget = redraw || repaired.size + rejected.length <= count / 2;
@@ -235,7 +241,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
       if (!(await reviewSet(prepared)).length) return prepared;
     }
     if (redraw) break;
-    retained = prepared.map(p => p.column ? p.source : undefined);
+    approved = prepared.map(p => p.column ? p : undefined);
   }
   throw Error('sticker_review_failed');
 }

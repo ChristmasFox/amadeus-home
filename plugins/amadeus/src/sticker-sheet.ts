@@ -44,17 +44,22 @@ def ink_with_perimeter_neighbor(mask):
 def gutter(projection, center, size):
     radius = round(size / 3)
     margin = math.ceil(size / 100)
+    preferred = round(size * 0.06)
     best, limits = 0, (center, center)
     start = center - radius
     for gap in re.finditer(b"\x00+", bytes(projection[start:center + radius])):
         width = gap.end() - gap.start()
         if width < 2 * margin:
             continue
+        candidate = start + gap.start() + margin, start + gap.end() - margin
+        if gap.start() + preferred <= radius <= gap.end() - preferred:
+            return candidate
         offset = (gap.start() + gap.end()) // 2 - radius
+        if abs(offset) > size / 4:
+            continue
         score = width / (size + 2 * abs(offset))
         if score > best:
-            best = score
-            limits = start + gap.start() + margin, start + gap.end() - margin
+            best, limits = score, candidate
     return limits
 
 def cuts(projections, count):
