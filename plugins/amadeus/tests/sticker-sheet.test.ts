@@ -24,6 +24,8 @@ n, issue = int(sys.argv[1]), sys.argv[2]
 width = 1 if n == 1 else 2 if n < 5 else 3
 s = 400 if issue == "small" else 512
 image = Image.new("RGBA", (s*width, s*((n+width-1)//width)), "white")
+if issue == "square":
+    image = Image.new("RGBA", (s*width, s*width), "white")
 draw = ImageDraw.Draw(image)
 for i in range(n + int(issue == "extra")):
     if issue == "missing" and i == 1:
@@ -89,9 +91,11 @@ print(*[im.getpixel((x,y))[0] for y,xs in rows[int(sys.argv[1])] for x in xs])
   for (const n of [3, 5]) assert.ok((await split(n, 'noise')).every(Boolean));
   assert.deepEqual((await split(4, 'bridge')).map(Boolean), [false, false, true, true]);
   assert.deepEqual((await split(3, 'edge')).map(Boolean), [false, true, true]);
-  await assert.rejects(split(5, 'extra'));
-  await assert.rejects(split(4, 'small'));
-  await assert.rejects(splitStickerSheet(Buffer.from('invalid'), 2));
+  await assert.rejects(split(5, 'extra'), { detail: { reason: 'extra_cell', width: 1536, height: 1024 } });
+  await assert.rejects(split(4, 'small'), { detail: { reason: 'low_resolution', width: 800, height: 800 } });
+  await assert.rejects(split(6, 'square'), { detail: { reason: 'wrong_aspect', width: 1536, height: 1536 } });
+  await assert.rejects(splitStickerSheet(Buffer.from('invalid'), 2), { detail: { reason: 'decode' } });
+  await assert.rejects(splitStickerSheet(Buffer.alloc(0), 2), { detail: { reason: 'invalid_bytes' } });
   const proof = image(1, 'proof');
   const rows = [{ variants: [proof, proof], intent: '猫跳起来', text: '起飞' }];
   const api = { config: {}, runtime: { agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' } } } as unknown as OpenClawPluginApi;

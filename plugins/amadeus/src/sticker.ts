@@ -22,7 +22,7 @@ import type { ReceiptOutcome } from './async-receipt.js';
 import { readReference } from './native-gif.js';
 import { animatedWebP, isAnimatedSticker, prepareStickers, stickerPlans, type StickerTrace } from './sticker-production.js';
 import { localStickerStep, StickerLocalFailure } from './sticker-local.js';
-import type { reviewStickerProofs, splitStickerSheet } from './sticker-sheet.js';
+import { StickerSheetError, type reviewStickerProofs, type splitStickerSheet } from './sticker-sheet.js';
 import { renderSticker, renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
 import { lettering, letteringRanges, stickerFonts, validLettering, fontGuide } from './sticker-design.js';
 import { configFor } from './config.js';
@@ -694,7 +694,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         : error.reason === 'render_rejected' ? '未能把素材处理成可发送的贴纸，尚未发出。'
         : '贴纸处理暂时不可用，尚未发出。';
     } else if (error instanceof Error && error.message === 'invalid_sticker_sheet') {
-      trace?.({ stage: 'sheet_invalid' });
+      const detail = error instanceof StickerSheetError ? error.detail : { reason: 'splitter' as const };
+      trace?.({ stage: 'sheet_invalid', ...detail });
       failure = '没能从整版图里完整分出指定数量的贴纸，整包尚未发出。';
     } else if (error instanceof Error && error.message === 'sticker_review_failed') {
       trace?.({ stage: 'review_rejected' });

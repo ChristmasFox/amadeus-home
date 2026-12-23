@@ -1239,6 +1239,14 @@ test('invalid or uncertain sheets never scatter, refill the whole grid or retry 
     job.plan.finalize({});
     await Promise.all(job.jobs);
     assert.equal(job.requests.length, fault === 'again' || fault === 'bad-repair' ? 2 : 1, fault);
+    if (fault === 'shape' || fault === 'mostly-empty') {
+      const rejected = job.reports.filter(line => line.includes('"stage":"sheet_invalid"'));
+      assert.equal(rejected.length, 1);
+      const event = JSON.parse(rejected[0]!.slice(rejected[0]!.indexOf('{')));
+      assert.equal(event.reason, fault === 'shape' ? 'cell_count' : 'damaged_cells');
+      assert.equal(event.count, 3);
+      if (fault === 'mostly-empty') assert.equal(event.rejected, 2);
+    }
     assert.deepEqual(job.packs, [], fault);
     assert.deepEqual(job.captions, [], fault);
   }

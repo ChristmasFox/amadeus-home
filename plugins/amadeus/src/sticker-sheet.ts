@@ -6,9 +6,25 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { describeImageFile } from 'openclaw/plugin-sdk/media-understanding-runtime';
 import { directArtist } from './drawing-theater.js';
 
+export type StickerSheetDetail =
+  | { reason: 'invalid_bytes' | 'decode' | 'splitter' }
+  | { reason: 'low_resolution' | 'wrong_aspect' | 'extra_cell' | 'unsupported'; width: number; height: number }
+  | { reason: 'cell_count'; count: number }
+  | { reason: 'damaged_cells'; count: number; rejected: number };
+
+export class StickerSheetError extends Error {
+  constructor(readonly detail: StickerSheetDetail) {
+    super('invalid_sticker_sheet');
+  }
+}
+
 const slice = String.raw`
 import base64, io, json, sys
 from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
+
+def reject(image, reason):
+    print(json.dumps(dict(reason=reason, width=image.width, height=image.height)))
+    raise SystemExit
 
 def cuts(projection, count):
     size = len(projection) / count
@@ -26,8 +42,10 @@ def cuts(projection, count):
 
 def split(image, columns, rows, count):
     width, height = image.width / columns, image.height / rows
-    if min(width, height) < 512 or not 0.85 <= width / height <= 1.18:
-        raise ValueError("size")
+    if min(width, height) < 512:
+        reject(image, "low_resolution")
+    if not 0.85 <= width / height <= 1.18:
+        reject(image, "wrong_aspect")
     flat = Image.new("RGB", image.size, "white")
     flat.paste(image, mask=image.getchannel("A"))
     red, green, blue = flat.split()
@@ -43,7 +61,7 @@ def split(image, columns, rows, count):
             box = part.getbbox()
             if len(result) == count:
                 if box:
-                    raise ValueError("extra")
+                    reject(image, "extra_cell")
                 continue
             result.append(None)
             if not box:
@@ -65,10 +83,15 @@ def split(image, columns, rows, count):
     return result
 
 columns, rows, count = map(int, sys.argv[1:])
-with Image.open(io.BytesIO(sys.stdin.buffer.read()), formats=("PNG","JPEG","WEBP")) as source:
-    if source.width * source.height > 8_000_000 or getattr(source, "is_animated", False):
-        raise ValueError("unsupported")
-    print(json.dumps(split(ImageOps.exif_transpose(source).convert("RGBA"), columns, rows, count)))
+try:
+    with Image.open(io.BytesIO(sys.stdin.buffer.read()), formats=("PNG","JPEG","WEBP")) as source:
+        if source.width * source.height > 8_000_000 or getattr(source, "is_animated", False):
+            reject(source, "unsupported")
+        image = ImageOps.exif_transpose(source).convert("RGBA")
+except (OSError, ValueError, Image.DecompressionBombError):
+    print(json.dumps(dict(reason="decode")))
+else:
+    print(json.dumps(split(image, columns, rows, count)))
 `;
 
 const proofs = String.raw`
@@ -125,11 +148,12 @@ export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string) {
 }
 
 export async function splitStickerSheet(bytes: Buffer, count: number): Promise<(Buffer | undefined)[]> {
-  if (!bytes.length || bytes.length > 16 * 1024 * 1024) throw Error('invalid_sticker_sheet');
+  if (!bytes.length || bytes.length > 16 * 1024 * 1024) throw new StickerSheetError({ reason: 'invalid_bytes' });
   const { columns, rows } = stickerGrid(count);
   const data = await pillow(slice, bytes, [columns, rows, count].map(String));
-  const cells: (string | null)[] = JSON.parse(data.toString());
-  if (cells.length !== count) throw Error('invalid_sticker_sheet');
+  const cells: (string | null)[] | StickerSheetDetail = JSON.parse(data.toString());
+  if (!Array.isArray(cells)) throw new StickerSheetError(cells);
+  if (cells.length !== count) throw new StickerSheetError({ reason: 'cell_count', count });
   return cells.map(cell => cell ? Buffer.from(cell, 'base64') : undefined);
 }
 

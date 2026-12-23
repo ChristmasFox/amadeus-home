@@ -7,7 +7,8 @@ import { imageType, isGif } from './native-gif.js';
 import { lettering, type StickerOptions } from './sticker-design.js';
 import { renderStickerProofs } from './sticker-render.js';
 import { localStickerStep, type StickerLocalFailure } from './sticker-local.js';
-import { checkedChoices, reviewStickerProofs, sheetRequest, splitStickerSheet, type StickerArtwork, type StickerProofRow } from './sticker-sheet.js';
+import { checkedChoices, reviewStickerProofs, sheetRequest, splitStickerSheet, StickerSheetError,
+  type StickerArtwork, type StickerProofRow, type StickerSheetDetail } from './sticker-sheet.js';
 
 export function animatedWebP(bytes: Buffer) {
   return bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20]! & 2) !== 0;
@@ -83,7 +84,8 @@ export type StickerTrace = (event: StickerProgress |
   { stage: 'sent' | 'unknown' | 'failed' | 'clarify' | 'cancelled' | 'receipt' | 'receipt_failed' } |
   { stage: 'generate' | 'generated'; position: number; sheet: boolean } |
   { stage: 'generation_failed'; reason: ImageGenerationFailureReason } |
-  { stage: 'sheet_invalid' | 'review_rejected' | 'review_unavailable' } |
+  ({ stage: 'sheet_invalid' } & StickerSheetDetail) |
+  { stage: 'review_rejected' | 'review_unavailable' } |
   { stage: 'retry' | 'local_failure'; reason: StickerLocalFailure['reason'] } |
   { stage: 'archived'; completed: number; total: number }) => void;
 
@@ -131,8 +133,10 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     const image = await generate(first, sheet);
     check();
     cells = await split(image, plans.length);
+    if (cells.length !== plans.length) throw new StickerSheetError({ reason: 'cell_count', count: plans.length });
     repairs = plans.length - cells.filter(Boolean).length;
-    if (cells.length !== plans.length || repairs > plans.length / 2) throw Error('invalid_sticker_sheet');
+    if (repairs > plans.length / 2)
+      throw new StickerSheetError({ reason: 'damaged_cells', count: plans.length, rejected: repairs });
   }
 
   const prepared: Awaited<ReturnType<typeof proof>>[] = [];
