@@ -17,7 +17,7 @@ export function cappedStickerOrder(requested: number | undefined, animated: bool
 }
 
 function consistentStickerCount(line: string, count: number | undefined) {
-  const quantities = line.normalize('NFKC').matchAll(/(\d+|[零〇一二两兩三四五六七八九十百千万萬亿億]+)\s*[张張款枚幅个個种種]/gu);
+  const quantities = line.normalize('NFKC').matchAll(/(\d+|[零〇一二两兩三四五六七八九十百千万萬亿億]+)\s*[张張款枚幅个個种種份](?!\s*(?:[原底][图圖画畫]|素材|[参參]考[图圖画畫]))/gu);
   for (const [, quantity] of quantities) {
     if (!count || (quantity !== String(count) && quantity !== '零一二三四五六七八九'[count])) return false;
   }

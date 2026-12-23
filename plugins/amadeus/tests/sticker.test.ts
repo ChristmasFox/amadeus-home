@@ -26,6 +26,7 @@ type Factory = (ctx: { sessionKey: string }) => null | {
   execute(id: string, input: unknown, signal?: AbortSignal): Promise<{ content: { text: string }[]; details: {status: string} }>;
 };
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const splitResult = (cells: (Buffer | undefined)[]) => ({ cells, width: 1536, height: 1536 });
 
 const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
 
@@ -77,7 +78,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   } as unknown as OpenClawPluginApi;
   const boundary = registerDeliveryBoundary(api, {
     stickerSheetSplitter: (bytes, count) => overrides.stickerSheetSplitter?.(bytes, count) ??
-      Promise.resolve(Array.from({ length: count }, (_, i) => Buffer.concat([bytes, Buffer.of(i)]))),
+      Promise.resolve(splitResult(Array.from({ length: count }, (_, i) => Buffer.concat([bytes, Buffer.of(i)])))),
     stickerProofReview: async (runtime, scope, rows) => {
       reviews.push(rows.map(row => row.intent));
       return overrides.stickerProofReview?.(runtime, scope, rows) ?? rows.map(row => row.variants.length);
@@ -1088,7 +1089,7 @@ const scenes = (count: number) => Array.from({ length: count }, (_, i) =>
 
 test('a capped sheet failure omits the original request and rejects an invented total', async () => {
   const job = turn('okabe', [], '', false, undefined, false, undefined, 'peer');
-  job.overrides.stickerSheetSplitter = async () => [png];
+  job.overrides.stickerSheetSplitter = async () => splitResult([png]);
   job.faults.wording = '七款贴纸还没分出来。';
   await job.submit({ command: { action: 'batch', operation: 'create', requestedCount: 7, items: scenes(6) } });
   job.plan.finalize({});
@@ -1100,6 +1101,19 @@ test('a capped sheet failure omits the original request and rejects an invented 
   assert.match(notice.fact, /整包尚未发出/);
   assert.ok(job.messages.includes(notice.fact));
   assert.ok(!job.messages.includes(job.faults.wording));
+});
+
+test('a failure notice distinguishes sticker quantities from a request for source material', async () => {
+  const items = ['晴', '雨', '雪', '风'].map(text => ({ text }));
+  for (const wording of ['七份贴纸还没分出来。', '可以再发一张原图给我吗？']) {
+    const job = turn('mayuri');
+    job.faults.wording = wording;
+    await job.submit({ command: { action: 'batch', operation: 'caption', requestedCount: 7, items } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(job.notices.length, 1);
+    assert.equal(job.messages.includes(wording), wording.includes('原图'));
+  }
 });
 
 test('a capped animation with a lost receipt preserves natural wording about the accepted count', async () => {
@@ -1197,7 +1211,7 @@ for (const defect of ['split', 'review']) {
   test('only the ' + defect + ' defect gets a replacement with original lettering and position', async () => {
     const job = turn('mayuri');
     const items = [pair[0], { prompt: '午饭', text: '煎蛋', letteringMode: 'image' }, pair[1]];
-    if (defect === 'split') job.overrides.stickerSheetSplitter = async () => [png, undefined, png];
+    if (defect === 'split') job.overrides.stickerSheetSplitter = async () => splitResult([png, undefined, png]);
     job.overrides.stickerProofReview = async (_, _scope, rows) =>
       defect === 'review' && job.reviews.length === 1 ? [1, 0, 1] : rows.map(() => 1);
     job.submit({ command: { action: 'batch', operation: 'create', items, sharedPrompt: '水彩', receiptText: '厨房开火啦。' } });
@@ -1223,9 +1237,9 @@ test('invalid or uncertain sheets never scatter, refill the whole grid or retry 
   for (const fault of ['shape', 'mostly-empty', 'timeout', 'short', 'range', 'none', 'majority', 'again', 'bad-repair', 'cancel', 'refused']) {
     const job = turn('mayuri');
     if (fault === 'refused') job.faults.failAt = 1;
-    if (fault === 'shape') job.overrides.stickerSheetSplitter = async () => [png];
-    if (fault === 'mostly-empty') job.overrides.stickerSheetSplitter = async () => [undefined, png, undefined];
-    if (fault === 'bad-repair') job.overrides.stickerSheetSplitter = async () => [png, undefined, png];
+    if (fault === 'shape') job.overrides.stickerSheetSplitter = async () => splitResult([png]);
+    if (fault === 'mostly-empty') job.overrides.stickerSheetSplitter = async () => splitResult([undefined, png, undefined]);
+    if (fault === 'bad-repair') job.overrides.stickerSheetSplitter = async () => splitResult([png, undefined, png]);
     job.overrides.stickerProofReview = async () => {
       if (fault === 'timeout') throw Error('timeout');
       if (fault === 'short') return [1];
@@ -1245,6 +1259,8 @@ test('invalid or uncertain sheets never scatter, refill the whole grid or retry 
       const event = JSON.parse(rejected[0]!.slice(rejected[0]!.indexOf('{')));
       assert.equal(event.reason, fault === 'shape' ? 'cell_count' : 'damaged_cells');
       assert.equal(event.count, 3);
+      assert.equal(event.width, 1536);
+      assert.equal(event.height, 1536);
       if (fault === 'mostly-empty') assert.equal(event.rejected, 2);
     }
     assert.deepEqual(job.packs, [], fault);

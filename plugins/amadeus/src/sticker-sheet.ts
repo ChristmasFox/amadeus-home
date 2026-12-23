@@ -6,11 +6,12 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { describeImageFile } from 'openclaw/plugin-sdk/media-understanding-runtime';
 import { directArtist } from './drawing-theater.js';
 
+type SheetSize = { width: number; height: number };
 export type StickerSheetDetail =
   | { reason: 'invalid_bytes' | 'decode' | 'splitter' }
-  | { reason: 'low_resolution' | 'wrong_aspect' | 'extra_cell' | 'unsupported'; width: number; height: number }
-  | { reason: 'cell_count'; count: number }
-  | { reason: 'damaged_cells'; count: number; rejected: number };
+  | (SheetSize & { reason: 'low_resolution' | 'wrong_aspect' | 'extra_cell' | 'unsupported' })
+  | (SheetSize & { reason: 'cell_count'; count: number })
+  | (SheetSize & { reason: 'damaged_cells'; count: number; rejected: number });
 
 export class StickerSheetError extends Error {
   constructor(readonly detail: StickerSheetDetail) {
@@ -91,7 +92,8 @@ try:
 except (OSError, ValueError, Image.DecompressionBombError):
     print(json.dumps(dict(reason="decode")))
 else:
-    print(json.dumps(split(image, columns, rows, count)))
+    cells = split(image, columns, rows, count)
+    print(json.dumps(dict(cells=cells, width=image.width, height=image.height)))
 `;
 
 const proofs = String.raw`
@@ -147,14 +149,14 @@ export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string) {
   return { size, prompt };
 }
 
-export async function splitStickerSheet(bytes: Buffer, count: number): Promise<(Buffer | undefined)[]> {
+export async function splitStickerSheet(bytes: Buffer, count: number): Promise<SheetSize & { cells: (Buffer | undefined)[] }> {
   if (!bytes.length || bytes.length > 16 * 1024 * 1024) throw new StickerSheetError({ reason: 'invalid_bytes' });
   const { columns, rows } = stickerGrid(count);
   const data = await pillow(slice, bytes, [columns, rows, count].map(String));
-  const cells: (string | null)[] | StickerSheetDetail = JSON.parse(data.toString());
-  if (!Array.isArray(cells)) throw new StickerSheetError(cells);
-  if (cells.length !== count) throw new StickerSheetError({ reason: 'cell_count', count });
-  return cells.map(cell => cell ? Buffer.from(cell, 'base64') : undefined);
+  const result: (SheetSize & { cells: (string | null)[] }) | StickerSheetDetail = JSON.parse(data.toString());
+  if ('reason' in result) throw new StickerSheetError(result);
+  const { width, height, cells } = result;
+  return { width, height, cells: cells.map(cell => cell ? Buffer.from(cell, 'base64') : undefined) };
 }
 
 export type StickerProofRow = { variants: Buffer[]; intent: string; text: string; layout?: string; sharedArtwork?: boolean };

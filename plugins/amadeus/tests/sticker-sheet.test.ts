@@ -56,7 +56,12 @@ test('Pillow splits real sheets, previews every packed sticker and isolates bad 
   syncBuiltinESMExports();
   t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
   const image = (n: number, issue = '') => execFileSync(interpreter, ['-I', '-c', fixture, String(n), issue]);
-  function split(n: number, issue = '') { return splitStickerSheet(image(n, issue), n); }
+  async function split(n: number, issue = '') {
+    const { width, height, cells } = await splitStickerSheet(image(n, issue), n);
+    assert.equal(width, n < 5 ? 1024 : 1536);
+    assert.equal(height, n === 2 ? 512 : 1024);
+    return cells;
+  }
   for (const n of [2, 3, 4, 5, 6]) {
     const tiles = await split(n);
     assert.equal(tiles.length, n);

@@ -132,11 +132,13 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
   if (sheet) {
     const image = await generate(first, sheet);
     check();
-    cells = await split(image, plans.length);
-    if (cells.length !== plans.length) throw new StickerSheetError({ reason: 'cell_count', count: plans.length });
-    repairs = plans.length - cells.filter(Boolean).length;
-    if (repairs > plans.length / 2)
-      throw new StickerSheetError({ reason: 'damaged_cells', count: plans.length, rejected: repairs });
+    const count = plans.length;
+    const { width, height, cells: tiles } = await split(image, count);
+    if (tiles.length !== count) throw new StickerSheetError({ reason: 'cell_count', count, width, height });
+    repairs = count - tiles.filter(Boolean).length;
+    if (repairs > count / 2)
+      throw new StickerSheetError({ reason: 'damaged_cells', count, width, height, rejected: repairs });
+    cells = tiles;
   }
 
   const prepared: Awaited<ReturnType<typeof proof>>[] = [];
