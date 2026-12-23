@@ -510,6 +510,15 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   const album = new StickerAlbum(join(state, 'life.json'), group);
   assert.deepEqual(album.draft(webp)?.options, { text: '早安', style: 'ink', layout: 'top', ...design });
   assert.equal(new StickerAlbum(join(state, 'life.json'), 'other').draft(webp), undefined);
+  const variants = turn('mayuri', [path], state);
+  const command = { action: 'batch', operation: 'revise',
+    items: [{ text: '新字', style: 'bold' }, { layout: 'bottom' }, { text: '' }] };
+  assert.equal((await variants.submit({ command }))?.details.status, 'queued');
+  variants.plan.finalize({});
+  await Promise.all(variants.jobs);
+  assert.deepEqual(variants.requests, []);
+  assert.deepEqual(variants.designs, [['bold', 'top'], ['ink', 'bottom'], ['ink', 'top']]);
+  assert.deepEqual(unpack(variants.packs[0]!).map(bytes => bytes.toString()), ['新字', '早安', 'sticker']);
   const order = (actor: string, id: string) => {
     const job = turn(actor, [path], state, false, path, false, undefined, undefined, id);
     const request = { action: 'revise' as const, text: '计划通' };

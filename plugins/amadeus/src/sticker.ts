@@ -176,16 +176,19 @@ export function validSticker(input: unknown): input is StickerCommand {
     if (!Array.isArray(p.extras) || !p.extras.length || p.extras.length >= stickerLimit(p.action === 'animate') ||
         !['create', 'animate', 'edit', 'caption', 'revise', 'convert'].includes(String(p.action))) return false;
     if (!matchesCount(p.action, p.extras.length + 1, p.requestedCount)) return false;
-    const signature = (item: Extra) => JSON.stringify([(item.prompt ?? String(p.prompt ?? '')).trim(), item.text?.trim() ?? '',
+    const signature = (item: Extra) => JSON.stringify([(item.prompt ?? String(p.prompt ?? '')).trim(),
+      item.text?.trim() ?? (p.action === 'revise' ? null : ''),
       ...Object.keys(designFields).filter(k => !['description','prompt','text'].includes(k))
-        .map(k => (item as Record<string, unknown>)[k] ?? p[k])]);
+        .map(k => (item as Record<string, unknown>)[k] ?? (p.action === 'revise' ? undefined : p[k]))]);
     const seen = new Set([signature(p as Extra)]);
     for (const extra of p.extras) {
       if (!extra || typeof extra !== 'object' || Array.isArray(extra) ||
           Object.keys(extra).some(k => !Object.hasOwn(designFields, k))) return false;
       if (extra.prompt !== undefined && !['create', 'animate', 'edit'].includes(String(p.action))) return false;
       if (!extra.prompt && (p.action === 'animate' || p.letteringMode === 'image' || extra.referenceMode || extra.quality)) return false;
-      if (!validSticker({ ...extra, action: extra.prompt !== undefined ? 'create' : 'caption' })) return false;
+      const action = extra.prompt !== undefined ? 'create'
+        : p.action === 'revise' || p.action === 'convert' ? p.action : 'caption';
+      if (!validSticker({ ...extra, action })) return false;
       const key = signature(extra);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -571,7 +574,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         const previousStyle = draft.options.style;
         const legacy = !draft.options.font && previousStyle && previousStyle !== 'auto'
           ? { font: ({ cute: 'micro', bold: 'zen', ink: 'kai' } as const)[previousStyle] } : {};
-        options = { ...legacy, ...draft.options, ...lettering(input, true) };
+        options = { ...legacy, ...draft.options, ...(input.action === 'revise' ? {} : lettering(input, true)) };
         if (['edit','create','animate'].includes(input.action) && input.keepBackground !== undefined) options.keepBackground = input.keepBackground;
       }
     }

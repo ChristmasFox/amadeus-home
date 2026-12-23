@@ -51,13 +51,14 @@ export function stickerPlans(input: MakeSticker, runId: string, mode: ReferenceM
   return [undefined, ...(input.extras ?? [])].map((extra, index) => {
     const intent = extra?.referenceMode ?? mode;
     const reuse = !!extra && !extra.prompt;
-    const base = reuse ? firstDesign : intent === 'edit' ? options : input;
+    const revision = input.action === 'revise' ? { ...options, ...lettering(extra ?? input, true) } : undefined;
+    const base = revision ?? (reuse ? firstDesign : intent === 'edit' ? options : input);
     const item = { ...input, ...base, ...extra, referenceMode: intent };
-    const keep = extra?.keepBackground ?? base.keepBackground;
+    const keep = revision ? revision.keepBackground : extra?.keepBackground ?? base.keepBackground;
     if (keep === undefined) delete item.keepBackground;
     const integrated = (extra ?? input).letteringMode === 'image';
-    const text = extra ? extra.text ?? '' : base.text ?? '';
-    const design: StickerOptions = { ...lettering(item), animated, text: integrated ? '' : text };
+    const text = (revision ?? extra ?? base).text ?? '';
+    const design: StickerOptions = { ...lettering(revision ?? item), animated, text: integrated ? '' : text };
     if (keep !== undefined) design.keepBackground = keep;
     firstDesign ??= design;
     const artwork: StickerArtwork = {
