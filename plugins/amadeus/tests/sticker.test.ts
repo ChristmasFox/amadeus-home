@@ -521,12 +521,13 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   assert.deepEqual(album.draft(webp)?.options, { text: '早安', style: 'ink', layout: 'top', ...design });
   assert.equal(new StickerAlbum(join(state, 'life.json'), 'other').draft(webp), undefined);
   const variants = turn('mayuri', [path], state);
-  const command = { action: 'batch', operation: 'revise',
+  const command = { action: 'batch', operation: 'revise', packName: '猫的早晨',
     items: [{ text: '新字', style: 'bold' }, { layout: 'bottom' }, { text: '' }] };
   assert.equal((await variants.submit({ command }))?.details.status, 'queued');
   variants.plan.finalize({});
   await Promise.all(variants.jobs);
   assert.deepEqual(variants.requests, []);
+  assert.equal(variants.packs[0]?.name, '猫的早晨');
   assert.deepEqual(variants.designs, [['bold', 'top'], ['ink', 'bottom'], ['ink', 'top']]);
   assert.deepEqual(unpack(variants.packs[0]!).map(bytes => bytes.toString()), ['新字', '早安', 'sticker']);
   const order = (actor: string, id: string) => {
@@ -645,6 +646,9 @@ test('explicit sticker batches validate every design before taking a job', async
   const valid = { action: 'batch', operation: 'create', items: designs.slice(0, 6) };
   for (const command of [
     { ...valid, items: designs.slice(0, 1) },
+    { ...valid, items: [{ prompt: '封面', packName: '一张图' }, designs[0]] },
+    { action: 'create', prompt: '猫', packName: '一张图' },
+    { action: 'fresh', count: 2, packName: '旧收藏' },
     { ...valid, items: [...designs, { prompt: '越界', to: 'outside' }] },
     { ...valid, requestedCount: 5 }, { ...valid, requestedCount: '7' },
     { ...valid, requestedCount: 8, items: designs.slice(0, 5) },
@@ -672,7 +676,7 @@ test('local sticker operations do not advertise generation or extra designs', as
     const command = { action, text: '晚安', layout: 'top' };
     assert.ok(Value.Check(tool.parameters, { command }));
     assert.ok(!Value.Check(tool.parameters, { command: { ...command, prompt: '重绘' } }));
-    const batch = { action: 'batch', operation: action, items: [{ text: '早安' }, { text: '晚安' }] };
+    const batch = { action: 'batch', operation: action, packName: '晨昏', items: [{ text: '早安' }, { text: '晚安' }] };
     assert.ok(Value.Check(tool.parameters, { command: batch }));
     assert.equal((await job.submit({ command: batch }))?.details.status, 'queued');
     const bad = { ...batch, items: [batch.items[0], { text: '晚安', prompt: '重绘' }] };
@@ -740,14 +744,17 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
       t.after(() => rm(state, { recursive: true, force: true }));
       const job = turn(actor, [], state, false, undefined, true, undefined, 'peer');
       job.faults.returnGif = true;
-      job.submit({ command: { action: 'batch', operation, items: pair } });
+      const command = { action: 'batch', operation, packName: '晨星与晚风', items: pair };
+      assert.ok(Value.Check(job.tool.parameters, { command }));
+      await job.submit({ command });
       job.plan.finalize({});
       job.plan.finalize({});
       await Promise.all(job.jobs);
       assert.equal(job.packs.length, 1);
       const pack = job.packs[0]!;
       assert.match(pack.stickerPackId, /^[0-9A-F]{32}$/u);
-      assert.doesNotMatch(pack.name, /晴空|夜空|peer/);
+      assert.equal(pack.name, '晨星与晚风');
+      assert.doesNotMatch(JSON.stringify([job.requests, job.reviews, job.messages, job.reports]), /晨星与晚风/);
       assert.equal(job.theaters, 1);
       assert.deepEqual(job.reactions, [actor + '✂️', actor + '✅']);
       if (operation === 'animate') assert.ok(job.messages.some(line => line.includes('已制作 1/2')));
@@ -769,6 +776,29 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
     });
   }
 }
+
+test('unusable public pack names fall back to the cover caption or artist without exposing other fields', async () => {
+  for (const packName of [undefined, ' ', '太'.repeat(65), '私钥', 'a@b', '＠朋友', 'a\nb', 'a\u202eb',
+    'https://example.org', '/home/test', 'C:\\temp', '1234567890', 'agent:main:whatsapp:direct:peer']) {
+    const job = turn('mayuri');
+    const command = { action: 'batch', operation: 'create', ...(packName !== undefined && { packName }),
+      sharedPrompt: '画面细节', receiptText: '接到了。', items: pair };
+    assert.ok(Value.Check(job.tool.parameters, job.tool.prepareArguments({ command })));
+    assert.equal((await job.submit({ command }))?.details.status, 'queued');
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(job.packs[0]?.name, '早安');
+    assert.equal(job.requests.length, 1);
+  }
+  for (const text of ['', '@朋友']) {
+    const job = turn('main', [], '', false, undefined, false, undefined, 'peer');
+    await job.submit({ command: { action: 'batch', operation: 'create', sharedPrompt: '画面细节', receiptText: '接到了。',
+      items: [{ prompt: '隐私构图', description: '内部描述', text }, pair[1]] } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(job.packs[0]?.name, '红莉栖的贴纸');
+  }
+});
 
 test('local retries reuse the finished work and report only anonymous timing and counts', async () => {
   const job = turn('mayuri');
@@ -855,6 +885,7 @@ test('fresh sends one pack from the requesting account and marks all cards only 
     await Promise.all(job.jobs);
     assert.equal(job.packs.length, 1);
     assert.deepEqual(new Set(unpack(job.packs[0]!)), new Set([webp, blue]));
+    assert.match(job.packs[0]!.name, /的贴纸$/);
     assert.deepEqual(job.messages.filter(line => line.includes(':')), [actor + ':pack']);
     assert.deepEqual(job.reactions, []);
     assert.equal(job.theaters, 0);
@@ -1112,6 +1143,7 @@ test('all six sheet members, including an image-mode cover, keep independent dra
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.equal(job.requests.length, 1);
+  assert.equal(job.packs[0]?.name, '街角漫游');
   const album = new StickerAlbum(join(state, 'life.json'), group);
   const cards = unpack(job.packs[0]!);
   assert.deepEqual(cards.map(card => album.draft(card)?.options.text), items.map(item => item.text));

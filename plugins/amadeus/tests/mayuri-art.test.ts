@@ -149,7 +149,7 @@ for (const agent of ['main', 'okabe'])
                   const result = await workshop.execute(
                     'w',
                     pack || workerBatch ? { command: {
-                      action: 'batch', operation: task === 'motion-pack' ? 'animate' : 'edit',
+                      action: 'batch', operation: task === 'motion-pack' ? 'animate' : 'edit', packName: '伞下四季',
                       ...(workerBatch ? { requestedCount: requested } : {}),
                       items: (workerBatch ? ['早', '晚', '晴', '雨', '风', '雪'] : ['早', '晚'])
                         .map(text => ({ prompt: '雨伞上的水珠' + text, quality: 'high', text })),
@@ -193,6 +193,7 @@ for (const agent of ['main', 'okabe'])
                 if (generated.size === 3 && !input.prompt.endsWith('黄昏')) errors.push('evening');
                 if (input.prompt.includes('编辑范围约束')) errors.push('batch references');
               }
+              if (pack && input.prompt.includes('伞下四季')) errors.push('pack title in artwork');
               if (pack && task !== 'motion-pack' && JSON.parse(input.prompt).renderText !== false) errors.push('lettered edit');
               if (task === 'inspire' && (!input.prompt.includes('灵感') || input.prompt.includes('编辑范围约束'))) errors.push('inspire');
               if (task === 'image' && (input.size !== '1280x960' || !input.prompt.includes('编辑范围约束'))) errors.push('strict');
@@ -282,7 +283,7 @@ for (const agent of ['main', 'okabe'])
               return receipt;
             },
             async sendStickerPack(art) {
-              assert.equal(art.name, '真由理的贴纸');
+              assert.equal(art.name, '伞下四季');
               assert.deepEqual(art.stickers.map(item => item.isAnimated), Array(2).fill(task === 'motion-pack'));
               sent.push('pack');
               return task === 'lost-pack' ? undefined : { messageId: art.stickerPackId };
@@ -520,13 +521,14 @@ test('Mayuri only submits multiple designs on an explicit sticker batch from eit
     for (const action of ['create', 'animate'] as const) {
       const limit = action === 'animate' ? 3 : 6;
       const designs = Array.from({ length: limit + 1 }, (_, i) => ({ prompt: '小狗' + i }));
-      command = { action: 'batch', operation: action, items: designs, sharedPrompt: '水彩', aside: '它跑起来啦。' };
+      command = { action: 'batch', operation: action, items: designs, packName: '小狗的日常', sharedPrompt: '水彩', aside: '它跑起来啦。' };
       const capped = await askMayuri(api, { group, sender, messageId: randomUUID(), request: '做一组' },
         'sticker', [], AbortSignal.timeout(3000));
       assert.ok(capped.work.action === 'sticker');
       assert.equal(capped.work.input.requestedCount, limit + 1);
       assert.deepEqual(capped.work.input.extras, designs.slice(1, limit));
       assert.equal(capped.work.input.sharedPrompt, '水彩');
+      assert.equal(capped.work.input.packName, '小狗的日常');
       assert.equal('aside' in capped.work.input, false);
       assert.equal(capped.aside, '它跑起来啦。');
       command = { action: 'batch', operation: action, items: designs.slice(0, limit) };
