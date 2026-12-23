@@ -1,5 +1,6 @@
 import { validateAnimatedSticker } from './animated-sticker.js';
 import { lettering, type StickerOptions } from './sticker-design.js';
+import { stickerLimit } from './mayuri-art.js';
 import { sanitizeEntry } from './memory-store.js';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
@@ -14,6 +15,7 @@ export type FreshRequest = {
 };
 export const draftLimit = 16 * 1024 * 1024;
 const capacity = 1000;
+const packAndRevisions = 2 * stickerLimit(false);
 const hour = 3_600_000;
 
 function staticWebP(bytes: Buffer): boolean {
@@ -143,10 +145,17 @@ export class StickerAlbum {
         const evicted = db
           .prepare(
             `DELETE FROM stickers WHERE id=(
-          SELECT id FROM stickers WHERE source!='member' ORDER BY source!='spontaneous', uses, max(added,lastUsed), rowid LIMIT 1
-        )`,
+              SELECT id FROM stickers WHERE source!='member'
+              ORDER BY source!='spontaneous',
+                CASE WHEN rowid IN (
+                  SELECT rowid FROM stickers WHERE source NOT IN ('member','spontaneous')
+                  ORDER BY rowid DESC LIMIT ?
+                ) THEN rowid ELSE 0 END,
+                uses, max(added,lastUsed), rowid
+              LIMIT 1
+            )`,
           )
-          .run();
+          .run(packAndRevisions);
         if (!evicted.changes) throw Error('sticker_album_full');
       }
       db.prepare('INSERT INTO stickers(id,bytes,description,source,added) VALUES(?,?,?,?,?)').run(
