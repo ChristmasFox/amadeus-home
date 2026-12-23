@@ -779,7 +779,7 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
 
 test('unusable public pack names fall back to the cover caption or artist without exposing other fields', async () => {
   for (const packName of [undefined, ' ', '太'.repeat(65), '私钥', 'a@b', '＠朋友', 'a\nb', 'a\u202eb',
-    'https://example.org', '/home/test', 'C:\\temp', '1234567890', 'agent:main:whatsapp:direct:peer']) {
+    'https://example.org', '/home/test', 'C:\\temp', '1234567890', '１２３４５６７８９０', 'agent:main:whatsapp:direct:peer']) {
     const job = turn('mayuri');
     const command = { action: 'batch', operation: 'create', ...(packName !== undefined && { packName }),
       sharedPrompt: '画面细节', receiptText: '接到了。', items: pair };
