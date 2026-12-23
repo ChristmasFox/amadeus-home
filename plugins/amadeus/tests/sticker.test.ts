@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { TSchema } from 'typebox';
@@ -789,7 +789,7 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
   }
 }
 
-const numericNames = ['202.555.0123', '(202) 555-0123', '（２０２）５５５．０１２３', [1, 2, 3, 4].join('.')];
+const numericNames = ['202‑555‑0123', '202–555—0123', '202.555.0123', '(202) 555-0123', '（２０２）５５５．０１２３', [1, 2, 3, 4].join('.')];
 test('unusable public pack names fall back to the cover caption', async () => {
   for (const packName of [...numericNames, undefined, ' ', '太'.repeat(65), '私钥', 'a@b', '＠朋友', 'a\nb', 'a\u202eb',
     'https://example.org', '/home/test', 'C:\\temp', '1234567890', '１２３４５６７８９０', 'agent:main:whatsapp:direct:peer']) {
@@ -803,6 +803,15 @@ test('unusable public pack names fall back to the cover caption', async () => {
     assert.equal(job.packs[0]?.name, '早安');
     assert.equal(job.requests.length, 1);
   }
+});
+
+test('a safe public title keeps its original dash typography', async () => {
+  const job = turn('mayuri');
+  const packName = '四季——冬日篇';
+  await job.submit({ command: { action: 'batch', operation: 'create', packName, items: pair } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.packs[0]?.name, packName);
 });
 
 test('an unsafe cover caption falls back to the artist without exposing other fields', async () => {
@@ -1140,6 +1149,80 @@ test('Mayuri can create after an empty draw, keeping the primary design, receipt
 const scenes = (count: number) => Array.from({ length: count }, (_, i) =>
   ({ prompt: '画面' + i, text: '后期字' + i, description: '作品简述' + i, quality: 'high' }));
 
+function taggedSticker(tag: number) {
+  const card = Buffer.concat([webp, Buffer.from('4a554e4b020000000000', 'hex')]);
+  card.writeUInt32LE(card.length - 8, 4);
+  card.writeUInt16LE(tag, card.length - 2);
+  return card;
+}
+
+for (const members of [995, 1000]) {
+  test(`with ${members} member stickers a delivered pack and six revisions stay quotable`, async t => {
+    const state = await realpath(await mkdtemp(join(tmpdir(), 'sheet-quotes-')));
+    t.after(() => rm(state, { recursive: true, force: true }));
+    const open = (scope = group) => new StickerAlbum(join(state, 'life.json'), scope);
+    const album = open();
+    for (let i = 1; i <= members; i++) album.save(taggedSticker(i), { source: 'member', description: '收藏' });
+    const items = scenes(6);
+    async function deliver(fault = '') {
+      const job = turn('mayuri', [], state);
+      job.faults.pack = fault;
+      job.overrides.stickerRenderer = async source => {
+        const card = taggedSticker(1001 + source.at(-1)!);
+        return { variants: [card], preview: card };
+      };
+      await job.submit({ command: { action: 'batch', operation: 'create', items } });
+      job.plan.finalize({});
+      await Promise.all(job.jobs);
+      const cards = unpack(job.packs[0]!);
+      const archived = stickerEvents(job.reports).find(e => e.stage === 'archived');
+      return { cards, archived };
+    }
+    const failed = await deliver('receipt');
+    assert.equal(failed.archived, undefined);
+    assert.ok(failed.cards.every(card => !open().draft(card)));
+
+    const { cards, archived } = await deliver();
+    assert.equal(archived?.completed, 6);
+    assert.deepEqual(cards.map(card => open().draft(card)?.options.text), items.map(item => item.text));
+    const cover = cards[0]!;
+    const id = createHash('sha256').update(cover).digest('hex').slice(0, 8);
+    assert.equal(open().take(id), undefined);
+    assert.ok(!open().fresh({ action: 'fresh', count: 6 }).includes(id));
+    assert.equal(open('other').draft(cover), undefined);
+    assert.equal(open().draft(taggedSticker(1013)), undefined);
+
+    await mkdir(join(state, 'media/inbound'), { recursive: true });
+    const path = join(state, 'media/inbound/quoted.webp');
+    for (let i = 5; i >= 0; i--) {
+      await writeFile(path, cards[i]!);
+      const revise = turn('mayuri', [path], state);
+      const revised = taggedSticker(1012 - i);
+      revise.overrides.stickerRenderer = async source => {
+        assert.deepEqual(source, Buffer.concat([png, Buffer.of(i)]));
+        return { variants: [revised], preview: revised };
+      };
+      await revise.submit({ action: 'revise', text: '改字' + i });
+      revise.plan.finalize({});
+      await Promise.all(revise.jobs);
+      assert.deepEqual(revise.requests, []);
+      assert.equal(open().draft(revised)?.options.text, '改字' + i);
+    }
+    for (let i = 1001; i <= 1012; i++) assert.ok(open().draft(taggedSticker(i)));
+    const entries = open().list(1001);
+    assert.equal(entries.length, 1000);
+    assert.equal(entries.filter(entry => entry.source === 'member').length, members);
+    if (members === 1000) assert.throws(() => album.save(cover, { source: 'member', description: '收藏' }), /sticker_album_full/);
+    const next = turn('mayuri', [], state, false, undefined, true);
+    await next.submit({ action: 'create', prompt: '猫', text: '新的一张' });
+    next.plan.finalize({});
+    await Promise.all(next.jobs);
+    assert.ok(open().draft(webp));
+    assert.equal(open().draft(cover), undefined);
+    assert.ok(open().draft(cards[1]!));
+  });
+}
+
 test('all six sheet members, including an image-mode cover, keep independent drafts for local revision', async t => {
   const state = await realpath(await mkdtemp(join(tmpdir(), 'sheet-drafts-')));
   t.after(() => rm(state, { recursive: true, force: true }));
@@ -1151,9 +1234,7 @@ test('all six sheet members, including an image-mode cover, keep independent dra
     return { ...item, letteringMode: 'local' };
   });
   job.overrides.stickerRenderer = async source => {
-    const card = Buffer.concat([webp, Buffer.from('4a554e4b020000000000', 'hex')]);
-    card.writeUInt32LE(card.length - 8, 4);
-    card.writeUInt16LE(source.at(-1)!, card.length - 2);
+    const card = taggedSticker(source.at(-1)!);
     return { variants: [card], preview: card };
   };
   const command = { action: 'batch', operation: 'create', items };

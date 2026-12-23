@@ -108,6 +108,29 @@ test('eviction keeps member annotations and prefers less-used stickers', (t) => 
   assert.equal(album.take(cold), undefined);
 });
 
+test('reissuing a clean sticker protects its original draft without resetting use or member history', t => {
+  const { open } = fixture(t);
+  const album = open();
+  const draft = { source: Buffer.from('original'), options: { text: '早安' } };
+  const cover = album.save(image(1), info, 1, draft);
+  const member = album.save(image(2), { source: 'member', description: '成员收藏' }, 2);
+  const ordinary = album.save(image(3), info, 3, draft);
+  for (let i = 4; i <= 1000; i++) album.save(image(i), info, i);
+  album.markUsed(album.list().map(entry => entry.id), 1001);
+  const reissue = { source: Buffer.from('reissued'), options: { text: '晚安' } };
+  assert.equal(album.save(image(1), info, 1002, reissue), cover);
+  assert.equal(album.save(image(2), info, 1002, reissue), member);
+  assert.equal(album.save(image(3), info, 1002), ordinary);
+  album.save(image(1001), info, 1003, draft);
+
+  assert.deepEqual(open().draft(image(1)), { ...draft, description: info.description });
+  assert.equal(open().take(ordinary), undefined);
+  assert.deepEqual(open().list().find(entry => entry.id === cover),
+    { id: cover, ...info, uses: 1, lastUsed: 1001 });
+  assert.deepEqual(open().list().find(entry => entry.id === member),
+    { id: member, source: 'member', description: '成员收藏', uses: 1, lastUsed: 1001 });
+});
+
 for (const members of [5, 994]) {
   test(`full album with ${members} member stickers keeps fresh packs editable`, (t) => {
     const album = fixture(t).open();
