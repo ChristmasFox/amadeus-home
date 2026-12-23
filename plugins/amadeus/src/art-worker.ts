@@ -43,9 +43,9 @@ export class SubmissionFailure extends Error {
     super(submissionFailures[status]);
   }
 }
-type Ticket = {
+type Ticket = StickerQuantity & {
   duel: boolean; medium: ArtMedium; references: number; animatedReference: boolean;
-  requestedCount?: number; rejected?: boolean; submit: (choice: Decision) => void;
+  rejected?: boolean; submit: (choice: Decision) => void;
 };
 const shared = globalThis as typeof globalThis & { __amadeusArtistTickets?: Map<string, Ticket> };
 const tickets = (shared.__amadeusArtistTickets ??= new Map<string, Ticket>());
@@ -127,10 +127,9 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
     if (!validSticker(input) || input.action === 'fresh' || input.action === 'list' || input.action === 'save' || input.action === 'send') return;
     const { needsReference } = stickerReferences(input, ticket.references > 0);
     if (needsReference && (ticket.references !== 1 || ticket.duel)) return;
-    if (ticket.requestedCount) {
-      const motion = action === 'animate' || (ticket.animatedReference && (action === 'caption' || action === 'revise'));
-      if (1 + (input.extras?.length ?? 0) !== Math.min(ticket.requestedCount, stickerLimit(motion))) return;
-    }
+    const motion = action === 'animate' || (ticket.animatedReference && (action === 'caption' || action === 'revise'));
+    if (ticket.stickerKind && (ticket.stickerKind === 'animated') !== motion) return;
+    if (ticket.requestedCount && 1 + (input.extras?.length ?? 0) !== Math.min(ticket.requestedCount, stickerLimit(motion))) return;
     return { work: { action: 'sticker', input }, aside: line };
   }
   if ((action !== 'image' && action !== 'animation') || action !== ticket.medium || !validArtPrompt(prompt)) return;
@@ -178,7 +177,7 @@ export function registerArtWorker(api: OpenClawPluginApi) {
           if (!decision) {
             ticket.rejected = true;
             const hint = ticket.medium === 'sticker'
-              ? '贴纸按原要求写足每项，最多静态 6 张、动态 3 张，animate 每张都需要 prompt。' : '';
+              ? '核对 stickerKind 和张数，最多静态 6 张、动态 3 张，animate 每张都需要 prompt。' : '';
             return textResult(ticket.duel ? '斗图无需原图，用 create 填写你的原创 prompt 和 description。'
               : '尚未提交。请在本单内修正操作、素材数量或参数后再提交。' + hint + '只有缺少必需素材时才用 clarify。', { status: 'invalid' });
           }
@@ -213,9 +212,10 @@ export async function askMayuri(
     reject = fail;
   });
   const requested = medium === 'sticker' && !brief.duel ? quantity?.requestedCount : undefined;
+  const stickerKind = medium === 'sticker' && !brief.duel ? quantity?.stickerKind : undefined;
   const ticket: Ticket = {
     duel: !!brief.duel, medium, references: refs.length, animatedReference: refs.some(ref => isAnimatedSticker(ref.buffer)),
-    ...(requested ? { requestedCount: requested } : {}), submit,
+    ...(requested ? { requestedCount: requested } : {}), ...(stickerKind ? { stickerKind } : {}), submit,
   };
   tickets.set(key, ticket);
   const fail = (timeout = false) => {
@@ -268,10 +268,10 @@ export async function askMayuri(
       request: brief.request,
       previous,
       handoff,
-      ...(requested ? {
+      ...(requested || stickerKind ? {
         requestedCount: requested,
-        stickerKind: quantity?.stickerKind,
-        makeCount: quantity?.stickerKind ? Math.min(requested, stickerLimit(quantity.stickerKind === 'animated')) : undefined,
+        stickerKind,
+        makeCount: requested && stickerKind ? Math.min(requested, stickerLimit(stickerKind === 'animated')) : undefined,
       } : {}),
       inspiration,
       attachments: refs.length,

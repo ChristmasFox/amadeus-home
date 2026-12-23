@@ -38,6 +38,11 @@ request = json.load(sys.stdin)
 tray = request["id"] + ".png"
 archive = io.BytesIO()
 preview = Image.new("RGBA", (600, 600))
+count = len(request["stickers"])
+columns = 2 if count <= 4 else 3
+pitch = preview.width // columns
+side = 5 * pitch // 6
+rows = (count + columns - 1) // columns
 items = []
 with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as z:
     for index, encoded in enumerate(request["stickers"]):
@@ -79,11 +84,11 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=Fa
         items.append({"fileName": name, "isAnimated": animated, "mimetype": "image/webp"})
         if not index:
             icon = png(first.resize((252, 252), Image.Resampling.LANCZOS))
-        if index < 4:
-            count = len(request["stickers"])
-            x = 175 if count == 3 and index == 2 else 25 + (index % 2) * 300
-            y = 175 if count == 2 else 25 + (index // 2) * 300
-            preview.alpha_composite(first.resize((250, 250), Image.Resampling.LANCZOS), (x, y))
+        row, col = divmod(index, columns)
+        cells = min(columns, count - row * columns)
+        x = (preview.width - (cells - 1) * pitch - side) // 2 + col * pitch
+        y = (preview.height - (rows - 1) * pitch - side) // 2 + row * pitch
+        preview.alpha_composite(first.resize((side, side), Image.Resampling.LANCZOS), (x, y))
     z.writestr(tray, icon)
 print(json.dumps({"stickers": items, "archive": encode(archive.getvalue()), "preview": encode(png(preview))}))
 `;

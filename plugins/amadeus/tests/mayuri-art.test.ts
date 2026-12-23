@@ -463,8 +463,16 @@ test('Mayuri only submits multiple designs on an explicit sticker batch from eit
     runtime: {
       agent: { resolveAgentWorkspaceDir: () => root },
       subagent: {
-        async run(job: { sessionKey: string }) {
+        async run(job: { sessionKey: string; message: string }) {
           const tool = factory(job)!;
+          const brief = JSON.parse(job.message);
+          if (brief.stickerKind) {
+            const motion = brief.stickerKind === 'static';
+            const wrongKind = { command: { action: 'batch', operation: motion ? 'animate' : 'create',
+              items: Array.from({ length: motion ? 3 : 6 }, (_, i) => ({ prompt: '画面' + i })) } };
+            assert.ok(Value.Check(tool.parameters, wrongKind));
+            assert.equal((await tool.execute('wrong-kind', wrongKind)).details.status, 'invalid');
+          }
           const bad = { command: { action: 'batch', operation: 'create', items: [{ prompt: '一张' }] } };
           assert.equal((await tool.execute('bad', bad)).details.status, 'invalid');
           const short = { command: { action: 'batch', operation: 'animate', requestedCount: 4,

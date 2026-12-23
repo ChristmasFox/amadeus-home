@@ -152,13 +152,11 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     if (!rejected.length) break;
     if (!cells || attempt || repairs + rejected.length > plans.length / 2 || rejected.some(p => !cells?.[p.index]))
       throw Error('sticker_review_failed');
-    pending = [];
     for (const { index } of rejected) {
       const plan = plans[index]!;
-      const replacement = await proof(plan, await generate(plan));
-      prepared[index] = replacement;
-      pending.push(replacement);
+      prepared[index] = await proof(plan, await generate(plan));
     }
+    pending = prepared;
   }
   return prepared;
 }

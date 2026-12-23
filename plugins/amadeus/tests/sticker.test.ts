@@ -1074,7 +1074,7 @@ for (const defect of ['split', 'review']) {
     const items = [pair[0], { prompt: '午饭', text: '煎蛋', letteringMode: 'image' }, pair[1]];
     if (defect === 'split') job.overrides.stickerSheetSplitter = async () => [png, undefined, png];
     job.overrides.stickerProofReview = async (_, _scope, rows) =>
-      defect === 'review' && rows.length === 3 ? [1, 0, 1] : rows.map(() => 1);
+      defect === 'review' && job.reviews.length === 1 ? [1, 0, 1] : rows.map(() => 1);
     job.submit({ command: { action: 'batch', operation: 'create', items, sharedPrompt: '水彩', receiptText: '厨房开火啦。' } });
     job.plan.finalize({});
     await Promise.all(job.jobs);
@@ -1087,7 +1087,8 @@ for (const defect of ['split', 'review']) {
     assert.equal(repair.prompt, '午饭');
     assert.equal(repair.embeddedText, '煎蛋');
     assert.doesNotMatch(JSON.stringify(job.requests), /厨房开火|早安|晚安/);
-    assert.deepEqual(job.reviews, [['水彩\n晴空', '水彩\n午饭', '水彩\n夜空'], ...(defect === 'review' ? [['水彩\n午饭']] : [])]);
+    const wholeSet = ['水彩\n晴空', '水彩\n午饭', '水彩\n夜空'];
+    assert.deepEqual(job.reviews, defect === 'review' ? [wholeSet, wholeSet] : [wholeSet]);
     assert.equal(job.packs.length, 1);
     assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()), ['早安', 'sticker', '晚安']);
   });
@@ -1107,7 +1108,7 @@ test('invalid or uncertain sheets never scatter, refill the whole grid or retry 
       if (fault === 'none') return [0, 0, 0];
       if (fault === 'majority') return [1, 0, 0];
       if (fault === 'cancel') deliveryRuns.clearSession(job.sessionKey);
-      return job.reviews.length === 1 ? [1, 0, 1] : [0];
+      return [1, 0, 1];
     };
     job.submit({ command: { action: 'batch', operation: 'create', items: scenes(3) } });
     job.plan.finalize({});

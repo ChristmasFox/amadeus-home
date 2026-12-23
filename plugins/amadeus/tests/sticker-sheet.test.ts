@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { proofChoices, reviewStickerProofs, splitStickerSheet } from '../src/sticker-sheet.js';
+import { preparePack } from '../src/sticker-pack.js';
 
 test('each proof number selects a column of that row, zero alone asks for a correction', () => {
   const row = { variants: [Buffer.of(1)], intent: '雨天', text: '' };
@@ -30,6 +31,10 @@ for i in range(n + int(issue == "extra")):
     x, y = i % width * s, i // width * s
     j = 0 if issue == "duplicate" and i == 1 else i
     draw.ellipse((x+40, y+50, x+s-40, y+s-50), fill=(40+j*30, 30, 80))
+    if issue == "noise":
+        draw.point((x+135, y+2), fill=(222, 222, 222))
+if issue == "noise":
+    draw.point((image.width-200, image.height-120), fill=(222, 222, 222))
 if issue == "bridge":
     draw.rectangle((s-90, s//3, s+90, s//2), fill="black")
 if issue == "edge":
@@ -37,7 +42,7 @@ if issue == "edge":
 image.save(sys.stdout.buffer, "WEBP" if issue == "proof" else "PNG")
 `;
 
-test('Pillow splits actual sheets, isolates bad cells and presents one private proof image', {
+test('Pillow splits real sheets, previews every packed sticker and isolates bad proofs', {
   skip: python.status === 0 ? false : 'requires Pillow in python3',
 }, async t => {
   const interpreter = python.stdout.trim();
@@ -55,9 +60,33 @@ test('Pillow splits actual sheets, isolates bad cells and presents one private p
     assert.equal(tiles.length, n);
     assert.ok(tiles.every(tile => tile?.length));
     assert.equal(new Set(tiles.map(tile => tile?.toString('base64'))).size, n);
+    const cards = JSON.parse(execFileSync(interpreter, ['-I', '-c', `
+import base64, io, json, sys
+from PIL import Image
+items = []
+for tile in json.load(sys.stdin):
+    output = io.BytesIO()
+    Image.open(io.BytesIO(base64.b64decode(tile))).save(output, "WEBP", lossless=True)
+    items.append(base64.b64encode(output.getvalue()).decode())
+print(json.dumps(items))
+`], { input: JSON.stringify(tiles.map(tile => tile!.toString('base64'))), encoding: 'utf8' }));
+    const pack = await preparePack('合成样图', 'A'.repeat(32), cards);
+    assert.equal(pack.stickers.length, n);
+    const colors = execFileSync(interpreter, ['-I', '-c', `
+from PIL import Image
+import io, sys
+im = Image.open(io.BytesIO(sys.stdin.buffer.read()))
+assert im.size == (600, 600)
+rows = {2: [(300, [150,450])], 3: [(150, [150,450]), (450, [300])],
+        4: [(150, [150,450]), (450, [150,450])], 5: [(200, [100,300,500]), (400, [200,400])],
+        6: [(200, [100,300,500]), (400, [100,300,500])]}
+print(*[im.getpixel((x,y))[0] for y,xs in rows[int(sys.argv[1])] for x in xs])
+`, String(n)], { input: pack.preview, encoding: 'utf8' });
+    assert.deepEqual(colors.trim().split(/\s+/u).map(Number), tiles.map((_, i) => 40 + i * 30));
   }
   for (const issue of ['missing', 'duplicate'])
     assert.deepEqual((await split(3, issue)).map(Boolean), [true, false, true]);
+  for (const n of [3, 5]) assert.ok((await split(n, 'noise')).every(Boolean));
   assert.deepEqual((await split(4, 'bridge')).map(Boolean), [false, false, true, true]);
   assert.deepEqual((await split(3, 'edge')).map(Boolean), [false, true, true]);
   await assert.rejects(split(5, 'extra'));

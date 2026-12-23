@@ -8,7 +8,7 @@ import { directArtist } from './drawing-theater.js';
 
 const slice = String.raw`
 import base64, io, json, sys
-from PIL import Image, ImageChops, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 def cuts(projection, count):
     size = len(projection) / count
@@ -32,6 +32,7 @@ def split(image, columns, rows, count):
     flat.paste(image, mask=image.getchannel("A"))
     red, green, blue = flat.split()
     mask = ImageChops.darker(red, ImageChops.darker(green, blue)).point(lambda p: 255 if p < 223 else 0)
+    mask = mask.filter(ImageFilter.MedianFilter(3))
     ycuts = cuts(mask.getprojection()[1], rows)
     result, signatures = [], []
     for y, bottom in zip(ycuts, ycuts[1:]):
