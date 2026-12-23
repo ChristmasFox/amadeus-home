@@ -279,6 +279,8 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
     marks = []
     review = source.get("review", {}) if multi else {}
     for event in sorted(match["events"], key=lambda e: _time(e["at"])):
+        if multi and event["kind"] == "revive":
+            continue
         kind = _action(event)
         decision = review.get(event["id"])
         if (decision and event.get("after_death") and event["actor"] == "squad"
@@ -431,7 +433,6 @@ def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected
     paired = {m.knock_id for m in marks if m.kind == "kill"}
     knocks = sum(m.kind == "knock" and m.uid not in paired and not m.conversion for m in marks)
     seconds = (6 + 4 * len({c.match_id for c in scenes}) + 7 * kills + 4 * knocks
-               + 3 * sum(m.kind in ("revive", "rescued") for m in marks)
                + 8 * sum(m.kind == "win" for m in marks))
     beat = FPS * 60 / bpm
     # Reserve the full span between marks, including their clock error.
@@ -446,8 +447,6 @@ def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected
         if len(personal) >= 2:
             lead = max(lead, round((6 + 3 * scale) * FPS) + margin)
             tail = max(tail, 2 * FPS + margin)
-        elif all(m.kind in ("revive", "rescued") for m in cut.marks):
-            lead, tail = round(1.5 * FPS) + margin, FPS + margin
         return (max(cut.first, cut.marks[0].frame - lead),
                 min(cut.stop, cut.marks[-1].frame + tail))
 
@@ -479,9 +478,6 @@ def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected
         return []
     final = max(selected, key=lambda c: (_weight(c), c.origin)).match_id
     selected.sort(key=lambda c: (c.match_id == final, c.origin + c.cut.marks[0].frame))
-    # Start on action. A standalone revive is a breather, not the hook.
-    if len(selected) > 2 and all(m.kind in ("revive", "rescued") for m in selected[0].cut.marks):
-        selected.insert(1, selected.pop(0))
     budget = min(limit, max(seconds * FPS, reserve))
     scale = min(1, (budget - reserve) / (len(selected) * FPS * 4.5))
     cuts, at = [], 0

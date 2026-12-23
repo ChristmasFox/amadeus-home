@@ -7,6 +7,14 @@ from test_director import material, event, ready, B
 
 
 class HypeTests(unittest.TestCase):
+    def test_revives_neither_create_nor_extend_highlights(self):
+        help_events = [event("help", 12, "revive", target="squad"),
+                       event("saved", 26, "revive", "squad", target="self")]
+        self.assertFalse(director.plan([material()], ready(*help_events), hype=True)["shots"])
+        kill = event("fight", 20, "kill")
+        self.assertEqual(director.plan([material()], ready(kill, *help_events), hype=True),
+                         director.plan([material()], ready(kill), hype=True))
+
     def test_bracketed_clock_and_previous_lobby_wipe(self):
         bad = material(B, timing_trusted=False, clock_offset_ms=1650, clock_uncertainty_ms=1600)
         before = material(requested_at="2026-03-01T11:30:00Z", clock_offset_ms=-1100,
