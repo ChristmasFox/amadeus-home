@@ -36,20 +36,23 @@ function gate() {
 for (const agent of ['main', 'okabe'])
   for (const task of ['sticker', 'sticker-pack', 'motion-pack', 'lost-pack', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout', 'invalid-submit', 'no-submit', 'offline', 'sticker-failed', 'image-failed', 'animation-failed', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial',
     'sticker-reset', 'sticker-clarify', 'question-lost', 'slow-status', 'status-failed', 'edit-failed',
-    'sticker-offline', 'sticker-missing', 'late-reset'])
+    'sticker-offline', 'sticker-missing', 'sticker-batch-failed', 'late-reset'])
     test(agent + ' private delegation ' + task, async (t) => {
       const workshopStarted = gate(), design = gate(), status = gate();
       const clarify = task === 'clarify' || task === 'sticker-clarify' || task === 'question-lost';
       const offline = task === 'offline' || task === 'sticker-offline';
       const slow = task === 'slow-status' || task === 'late-reset';
       const paused = task === 'sticker' || task === 'sticker-reset';
-      const quota = task === 'sticker-reset' ? { requestedCount: 7, stickerKind: 'static' } :
-        task === 'sticker-clarify' ? { requestedCount: 9, stickerKind: 'animated' } : undefined;
+      const quota = ['sticker-reset', 'sticker-offline', 'sticker-missing'].includes(task) ? { requestedCount: 7, stickerKind: 'static' } :
+        ['sticker-clarify', 'invalid-submit'].includes(task) ? { requestedCount: 9, stickerKind: 'animated' } : undefined;
+      const workerBatch = task === 'sticker-batch-failed';
+      const requested = workerBatch ? 8 : quota?.requestedCount;
+      const originalRequest = requested ? '保留这把伞，做' + requested + '款贴纸' : '保留这把伞';
       const frames: string[] = [];
       const submission = task === 'invalid-submit' ? 'submission_rejected' : task === 'no-submit' ? 'not_submitted'
         : task === 'timeout' ? 'submission_timeout' : undefined;
       const pack = task.endsWith('-pack');
-      const generationFailed = ['sticker-failed', 'image-failed', 'animation-failed'].includes(task);
+      const generationFailed = workerBatch || ['sticker-failed', 'image-failed', 'animation-failed'].includes(task);
       const failed = offline || generationFailed || !!submission ||
         ['sticker-missing', 'lost-pack', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'].includes(task);
       const batch = task === 'batch' || task === 'partial';
@@ -125,7 +128,7 @@ for (const agent of ['main', 'okabe'])
                 if (task === 'duel') {
                   assert.match(job.extraSystemPrompt, /这是斗图/);
                   assert.match(JSON.parse(job.message).request, /贴纸接招/);
-                } else assert.equal(JSON.parse(job.message).request, '保留这把伞');
+                } else assert.equal(JSON.parse(job.message).request, originalRequest);
                 assert.equal(JSON.parse(job.message).previous?.[0]?.idea, task === 'duel' ? undefined : '蓝伞');
                 assert.equal(job.artworkAttachments[0]?.content, png.toString('base64'));
                 assert.equal(tools.get('amadeus_delegate')!(job), null);
@@ -145,9 +148,11 @@ for (const agent of ['main', 'okabe'])
                 if (!submission) {
                   const result = await workshop.execute(
                     'w',
-                    pack ? { command: {
+                    pack || workerBatch ? { command: {
                       action: 'batch', operation: task === 'motion-pack' ? 'animate' : 'edit',
-                      items: ['早', '晚'].map(text => ({ prompt: '雨伞上的水珠' + text, quality: 'high', text })),
+                      ...(workerBatch ? { requestedCount: requested } : {}),
+                      items: (workerBatch ? ['早', '晚', '晴', '雨', '风', '雪'] : ['早', '晚'])
+                        .map(text => ({ prompt: '雨伞上的水珠' + text, quality: 'high', text })),
                       ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
                     } } : clarify
                       ? { action: 'clarify', question: '想保留哪一把呀？' }
@@ -233,7 +238,7 @@ for (const agent of ['main', 'okabe'])
         accountId,
         conversationId: group,
         messageId: runId,
-        ...(task === 'duel' ? { sendSavedSticker: unexpected } : { artRequest: '保留这把伞' }),
+        ...(task === 'duel' ? { sendSavedSticker: unexpected } : { artRequest: originalRequest }),
         referenceImages: [task === 'sticker-missing' ? join(dir, 'missing.png') : path],
         inboundVoice: false,
         start() {},
@@ -403,6 +408,12 @@ for (const agent of ['main', 'okabe'])
         assert.equal(notice.agentId, offline ? agent : 'mayuri');
         assert.ok(notice.extraSystemPrompt.includes(persona));
         assert.doesNotMatch(notice.message, /private-provider-detail/);
+        const context = JSON.parse(notice.message);
+        if (quota || workerBatch) {
+          assert.equal(context.makeCount, quota?.stickerKind === 'animated' ? 3 : 6);
+          assert.equal(context.request, undefined);
+          assert.ok(!notice.message.includes(originalRequest));
+        } else assert.equal(context.request, originalRequest);
         if (uncertain) assert.match(notice.message, /送达情况未确认|没能确认送达/);
         if (task === 'partial') assert.match(notice.message, /已有 1 张确认送达/);
         if (task === 'timeout') assert.match(notice.message, /提交超时/);

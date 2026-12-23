@@ -51,13 +51,15 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
   const designsBy: string[] = [];
+  const notices: { fact: string; request?: string; makeCount?: number }[] = [];
   const requests: {quality?: string; count: number; size: string; imageRouteContext: {sticker: boolean; nativeGif?: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
     config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)},
     logger: {info(line: string) { reports.push(line); }, warn() {}},
     runtime: { state: {resolveStateDir: () => state},
       agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
-      subagent: { complete: async ({agentId}: {agentId: string}) => {
+      subagent: { complete: async ({agentId, message}: {agentId: string; message: string}) => {
+        notices.push(JSON.parse(message));
         designsBy.push(agentId);
         return { text: faults.wording || 'high|sleepy cat hiding in a hat' };
       } },
@@ -153,7 +155,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     if (!check(params, id, session)) return tool.execute(id, params);
   };
   const legacyOrder = (request: StickerRequest) => assert.ok(deliveryRuns.claimSticker(runId, sessionKey, request));
-  return {overrides,reports,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId,tool,check,legacyOrder};
+  return {overrides,reports,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,notices,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId,tool,check,legacyOrder};
 }
 
 test('queued owns the order before any after hook, through agent failure and plan reentry', async () => {
@@ -1084,6 +1086,50 @@ test('Mayuri can create after an empty draw, keeping the primary design, receipt
 const scenes = (count: number) => Array.from({ length: count }, (_, i) =>
   ({ prompt: '画面' + i, text: '后期字' + i, description: '作品简述' + i, quality: 'high' }));
 
+test('a capped sheet failure omits the original request and rejects an invented total', async () => {
+  const job = turn('okabe', [], '', false, undefined, false, undefined, 'peer');
+  job.overrides.stickerSheetSplitter = async () => [png];
+  job.faults.wording = '七款贴纸还没分出来。';
+  await job.submit({ command: { action: 'batch', operation: 'create', requestedCount: 7, items: scenes(6) } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.notices.length, 1);
+  const notice = job.notices[0]!;
+  assert.equal(notice.makeCount, 6);
+  assert.equal(notice.request, undefined);
+  assert.match(notice.fact, /整包尚未发出/);
+  assert.ok(job.messages.includes(notice.fact));
+  assert.ok(!job.messages.includes(job.faults.wording));
+});
+
+test('a capped animation with a lost receipt preserves natural wording about the accepted count', async () => {
+  const job = turn('mayuri');
+  job.faults.returnGif = true;
+  job.faults.pack = 'transport';
+  job.faults.wording = '三张贴纸有没有送到，我还不能确定呀。';
+  await job.submit({ command: { action: 'batch', operation: 'animate', items: scenes(4) } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.notices[0]?.makeCount, 3);
+  assert.match(job.notices[0]!.fact, /没能确认送达/);
+  assert.ok(job.messages.includes(job.faults.wording));
+  assert.equal(job.packs.length, 1);
+});
+
+test('lettering without a readable source does not guess the format or repeat a possible overage', async () => {
+  const job = turn('okabe', [], '', false, undefined, false, undefined, 'peer');
+  job.faults.wording = '四张都还缺底图。';
+  const items = ['晴', '雨', '雪', '风'].map(text => ({ text }));
+  await job.submit({ command: { action: 'batch', operation: 'caption', items } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  const notice = job.notices[0]!;
+  assert.equal(notice.makeCount, undefined);
+  assert.equal(notice.request, undefined);
+  assert.match(notice.fact, /需要发来或引用/);
+  assert.ok(job.messages.includes(notice.fact));
+});
+
 test('a single stays single and an overfilled proposal never changes the user count', async () => {
   const single = turn('mayuri');
   assert.equal((await single.submit({ command: { action: 'create', requestedCount: 1, prompt: '猫' } }))?.details.status, 'queued');
@@ -1238,6 +1284,15 @@ test('a GIF reference caps local lettering without enabling GIF input for ordina
   assert.doesNotMatch(job.messages.join(''), /单次最多 6 张/);
   assert.match(job.messages.at(-1)!, /单次最多 3 张/);
   assert.equal(job.packs.length, 1);
+  const lost = turn('mayuri', [path], state);
+  lost.faults.pack = 'receipt';
+  lost.faults.wording = '这 ６ 张还没确认送达。';
+  await lost.submit({ command: { action: 'batch', operation: 'caption', items } });
+  lost.plan.finalize({});
+  await Promise.all(lost.jobs);
+  assert.equal(lost.notices[0]?.makeCount, 3);
+  assert.ok(lost.messages.includes(lost.notices[0]!.fact));
+  assert.ok(!lost.messages.includes(lost.faults.wording));
   const stillPath = join(dir, 'quoted.png');
   await writeFile(stillPath, png);
   const still = turn('okabe', [stillPath], state, false, undefined, false, undefined, 'peer');

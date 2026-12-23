@@ -1,4 +1,4 @@
-import { artFailureText } from './art-failure.js';
+import { artFailureText, cappedStickerOrder } from './art-failure.js';
 import { animationFailure, animationFailures } from './animation-status.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
@@ -20,7 +20,7 @@ import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
 import { imageReferencePrompt } from './image-assets.js';
 import { taskIntro } from './task-intro.js';
-import { stickerLimit, type ArtBrief, type ArtOrderState, type Delegation } from './mayuri-art.js';
+import type { ArtBrief, ArtOrderState, Delegation } from './mayuri-art.js';
 
 const name = 'amadeus_delegate';
 const parameters = Type.Object(
@@ -230,6 +230,8 @@ export async function deliverDelegation(
   let accepted = false;
   let confirmed = 0;
   let clarificationAttempted = false;
+  let cap = request.task === 'sticker' ? cappedStickerOrder(request.requestedCount,
+    request.stickerKind && request.stickerKind === 'animated') : undefined;
   try {
     sender = await port.openMayuri?.(request.task);
     if (!sender?.online() || !active()) throw Error();
@@ -237,9 +239,7 @@ export async function deliverDelegation(
     failure = '接单时中断，制作尚未开始。';
     if (request.task === 'sticker') {
       void port.beginImageStatus?.('').catch(() => undefined);
-      const limit = request.stickerKind && stickerLimit(request.stickerKind === 'animated');
-      sticker = startStickerReceipt(api, port, request.receiptText, 'mayuri', active, sender,
-        limit && request.requestedCount && request.requestedCount > limit ? limit : undefined);
+      sticker = startStickerReceipt(api, port, request.receiptText, 'mayuri', active, sender, cap?.makeCount);
     } else {
       await port.beginImageStatus?.('').catch(() => undefined);
       await sender.react('🎨')?.catch(() => undefined);
@@ -374,12 +374,13 @@ export async function deliverDelegation(
     if (error instanceof StickerFailure) {
       outcome = error.outcome;
       failure = error.message;
+      cap = error.cap;
     } else if (error instanceof SubmissionFailure) {
       outcome = error.status;
       failure = error.message;
     }
     const fact = confirmed ? '已有 ' + confirmed + ' 张确认送达。' + failure : failure;
-    const line = await artFailureText(api, accepted ? 'mayuri' : brief.sender, request.task, brief.request, fact);
+    const line = await artFailureText(api, accepted ? 'mayuri' : brief.sender, request.task, cap ?? brief.request, fact);
     if (!active()) return;
     // Once acknowledged, never retry on a different account, even on an ambiguous send.
     const receipt = accepted
