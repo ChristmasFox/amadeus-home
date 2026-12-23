@@ -202,3 +202,29 @@ test('stock passes Mayuri’s own scene to both generators unchanged', async t =
   });
   assert.deepEqual(calls, [[items[0]!.text, true], [items[1]!.text, false]]);
 });
+
+test('both stock formats accept optional captions without weakening chat or privacy checks', async t => {
+  const { stockWorkshop } = await import('../src/sticker-stock.js');
+  const { publicJoke, publicCaption } = await import('../src/sticker-jokes.js');
+  assert.equal(publicJoke('啊', []), false);
+  for (const unsafe of ['小明', '电话', '啊'.repeat(33), '发给@他']) assert.equal(publicCaption(unsafe, ['小明']), false);
+  const { open } = fixture(t);
+  for (const caption of [undefined, null, '', '啊', '？！', '...', '今天的实验一定也会非常顺利吧']) {
+    const album = open(String(caption) || 'blank');
+    const motionCaption = caption ? '！' : caption;
+    const rendered: unknown[] = [];
+    await stockWorkshop({
+      album, now: () => hour, day: '2026-12-25', ready: () => true, random: () => 0,
+      names: [], jokes: [], log: () => {},
+      complete: async () => JSON.stringify({ items: [{ text: '茶杯轻轻晃动', caption: motionCaption }, { text: '手捧咖啡', caption }] }),
+      generate: async (_, motion) => Buffer.of(Number(motion)),
+      render: async (_, options) => {
+        rendered.push([options.animated, options.text]);
+        if (options.animated) throw Error('capture only');
+        return image();
+      },
+    });
+    assert.deepEqual(rendered, [[true, motionCaption ?? ''], [false, caption ?? '']]);
+    assert.deepEqual(album.recentStock(), [caption ? caption + ' 手捧咖啡' : '手捧咖啡']);
+  }
+});

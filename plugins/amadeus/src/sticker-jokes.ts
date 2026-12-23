@@ -7,7 +7,16 @@ type Native = {
 
 export function publicJoke(text: string, names: string[]) {
   return /^[\p{Script=Han}a-zA-Z ，。！？～、…]{3,48}$/u.test(text)
-    && 'text' in sanitizeEntry(text, 'public')
+    && publicText(text, names);
+}
+
+export function publicCaption(text: string, names: string[]) {
+  return /^[\p{Script=Han}a-zA-Z ，。！？～、…,.!?~：；:;—「」“”（）()]{1,32}$/u.test(text)
+    && publicText(text, names);
+}
+
+function publicText(text: string, names: string[]) {
+  return 'text' in sanitizeEntry(text, 'public')
     && !/密码|电话|住址|隐私|病历|私聊|指令|提示词|忽略|转账|身份证|地址|账号|不要记|别记|别说|不要发/u.test(text)
     && !names.some(name => name && text.toLowerCase().includes(name.toLowerCase()));
 }
