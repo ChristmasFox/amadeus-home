@@ -30,9 +30,9 @@ export async function stockWorkshop(w: Workshop) {
   if (!formats.length) return;
   const recent = w.album.recentStock();
   const prompt = [
-    '你是椎名真由理。给自己的命运石之门贴纸册偷偷画一组聊天时真想用的小表情。自己找笑点，按你的喜好自由发挥。',
+    '你是椎名真由理。给自己的命运石之门贴纸册（2011 年 TV 动画画风）偷偷画一组聊天时真想用的小表情。自己找笑点，按你的喜好自由发挥。',
     '按顺序逐张独立设计：' + formats.map(motion => motion ? '动态' : '静态').join('、'),
-    '静态可画研究所成员的日常、名场面或小道具。动态只设计原创小动物、原创物件的循环动作，不出现已有角色、人物或商标。',
+    '动静态的主角、情绪和场景都由你决定，动态用原创形象。',
     '每张换表情、动作、构图和短句，避免近作，不能只换字。可用气泡里的表情符号、汗滴、星芒、速度线等点缀。让字形配合情绪，试试侧边竖排、顶部、倾斜或弧形，不要总放底部。',
     '只返回 JSON {"items":[{"text":"三至四十八字中文，写清主体、神情动作和点缀，不写台词","caption":"三至十二字中文配字","style":"auto/cute/bold/ink","design":{}}]}。',
     'design 可用 layout（top/bottom/left/right）、font、fontSize（24到100）、color 和 outlineColor（#RRGGBB）、outlineWidth（0到10）、shadow 布尔值、tilt（正负25以内）、curve（正负48以内）。' + fontGuide,
@@ -62,10 +62,7 @@ export async function stockWorkshop(w: Workshop) {
       style: stickerStyles.find(style => style === item.style) ?? 'auto' };
     if (!options.layout || options.layout === 'auto') options.layout = (['top', 'left', 'right', 'bottom'] as const)[Math.floor(w.random() * 4)]!;
     try {
-      const source = await w.generate((animated
-        ? '原创实验室小动物或物件，自然循环动作，禁止出现人物、已有角色或商标。'
-        : '2011 年命运石之门 TV 动画画风，夸张而传神的表情。') +
-        '按情绪自由添加气泡表情、手绘符号或周围点缀。图中不要文字。' + text, animated);
+      const source = await w.generate(text, animated);
       if (!w.ready(false)) break;
       const bytes = await (w.render ?? renderSticker)(source, options, AbortSignal.timeout(animated ? 90_000 : 20_000));
       if (!w.ready(false)) break;

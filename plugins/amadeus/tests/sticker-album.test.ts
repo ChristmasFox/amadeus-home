@@ -185,3 +185,20 @@ test('autonomous batches use independent sources, skip repeated or private ideas
   assert.equal(album.recentStock().length, 2);
   assert.notDeepEqual(album.draft(image(1))?.source, album.draft(image(2))?.source);
 });
+
+test('stock passes Mayuri’s own scene to both generators unchanged', async t => {
+  const { stockWorkshop } = await import('../src/sticker-stock.js');
+  const { open } = fixture(t);
+  const calls: [string, boolean][] = [];
+  const items = [
+    { text: '原创研究员推眼镜又滑下来', caption: '看清楚了' },
+    { text: '实验助手抱头大笑', caption: '忍不住啦' },
+  ];
+  await stockWorkshop({
+    album: open(), now: () => hour, day: '2026-12-25', ready: () => true, random: () => 0,
+    names: [], jokes: [], log: () => {},
+    complete: async () => JSON.stringify({ items }),
+    generate: async (prompt, animated) => { calls.push([prompt, animated]); throw Error('capture only'); },
+  });
+  assert.deepEqual(calls, [[items[0]!.text, true], [items[1]!.text, false]]);
+});
