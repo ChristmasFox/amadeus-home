@@ -7,6 +7,28 @@ from test_director import material, event, ready, B
 
 
 class HypeTests(unittest.TestCase):
+    def test_bracketed_clock_and_previous_lobby_wipe(self):
+        bad = material(B, timing_trusted=False, clock_offset_ms=1650, clock_uncertainty_ms=1600)
+        before = material(requested_at="2026-03-01T11:30:00Z", clock_offset_ms=-1100,
+                          clock_uncertainty_ms=1500)
+        after = dict(before, sha256="c"*64, requested_at="2026-03-01T12:30:00Z")
+        for ref in (before, dict(after, device_id="other"), dict(after, clock_offset_ms=-1600)):
+            self.assertFalse(visual.recover_clocks([bad, before, ref])[0]["timing_trusted"])
+        fixed = visual.recover_clocks([bad, before, after])[0]
+        self.assertEqual(fixed["clock_uncertainty_ms"], 1600)
+        report = ready(event("first", 23), event("second", 28), event("third", 35),
+                       *(event(str(i), 38, "kill") for i in range(4)))
+        dead = dict(event("dead", 0, "death"), at="2026-03-01T11:57:00Z")
+        report["matches"].append(dict(match_id="old", start="2026-03-01T11:40:00Z",
+                                      end="2026-03-01T12:04:00Z", events=[dead]))
+        report.update(expected=2, verified=2)
+        shot, = director.plan([fixed], report, hype=True)["shots"]
+        self.assertEqual(len(shot["evidence"]), 7)
+        self.assertLess(shot["in_frame"], 16 * 60)
+        self.assertGreater(shot["out_frame"], 40 * 60)
+        report["matches"][1]["events"].append(event("back", 2, "respawn"))
+        self.assertFalse(director.plan([fixed], report, hype=True)["shots"])
+
     def test_overlap_death_delayed_and_return(self):
         report = ready(event("a", 6, "kill"), event("b", 32), event("dead", 34, "death"),
                        event("late", 36, "kill", knock_id="b"), event("return", 75, "kill"))

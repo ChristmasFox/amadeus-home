@@ -234,6 +234,23 @@ def _aligned(marks: list[Mark], anchors: list[dict], frames: int) -> int | None 
     return round(median(offsets)) if max(observed) - min(observed) >= FPS else None
 
 
+def active_matches(hits, origin, margin):
+    """A previous lobby may run on after the player died and entered another."""
+    if len(hits) < 2:
+        return hits
+    latest = max(hits, key=lambda m: _time(m["start"]))
+    start = _time(latest["start"])
+    for match in hits:
+        if match is latest:
+            continue
+        personal = [e for e in match["events"] if e["actor"] == "self"]
+        last = max(personal, key=lambda e: _time(e["at"]), default=None)
+        if (not last or last["kind"] != "death"
+                or _time(last["at"]) >= min(start, origin - margin)):
+            return hits
+    return [latest]
+
+
 def _candidate(source: dict, matches: list[dict], player: str | None,
                anchors: list[dict], *, multi=False) -> Candidate | str:
     if source.get("spectator"):
@@ -251,6 +268,8 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
         return "untrusted_time"
     hits = [m for m in matches if origin - margin < _time(m["end"])
             and _time(m["start"]) < origin + frames + margin]
+    if multi:
+        hits = active_matches(hits, origin, margin)
     if len(hits) != 1:
         return "ambiguous_match" if hits else "no_match"
     match, = hits
@@ -377,7 +396,7 @@ def _encounters(pool: list[Candidate], gap: int = 9) -> list[Candidate]:
     for options in sorted(views.values(), key=lambda v: position(v[0])):
         sources = {c.cut.source["sha256"] for c, _ in options}
         if (common & sources and position(options[0]) - position(groups[-1][-1][0]) <= gap * FPS
-                and position(options[0]) - position(groups[-1][0][0]) <= 14 * FPS):
+                and position(options[0]) - position(groups[-1][0][0]) <= (22 if gap == 9 else 14) * FPS):
             groups[-1].append(options)
             common &= sources
         else:
@@ -422,6 +441,13 @@ def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected
         margin = math.ceil(cut.source["clock_uncertainty_ms"] * FPS / 1000)
         lead = round((1.5 + 3 * scale) * FPS) + margin
         tail = round((4 if win else 1 + 1.5 * scale) * FPS) + margin
+        personal = {m.uid if m.kind == "kill" else m.conversion for m in cut.marks
+                    if not m.teammate and (m.kind == "kill" or m.conversion)}
+        if len(personal) >= 2:
+            lead = max(lead, round((6 + 3 * scale) * FPS) + margin)
+            tail = max(tail, 2 * FPS + margin)
+        elif all(m.kind in ("revive", "rescued") for m in cut.marks):
+            lead, tail = round(1.5 * FPS) + margin, FPS + margin
         return (max(cut.first, cut.marks[0].frame - lead),
                 min(cut.stop, cut.marks[-1].frame + tail))
 

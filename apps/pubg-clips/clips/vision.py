@@ -95,6 +95,7 @@ def _groups(source, matches, player):
         return
     end = origin + director._frames(source)
     hits = [m for m in matches if origin < director._time(m["end"]) and director._time(m["start"]) < end]
+    hits = director.active_matches(hits, origin, round(source["clock_uncertainty_ms"] * .06))
     if len(hits) != 1 or source.get("match_id", hits[0]["match_id"]) != hits[0]["match_id"]:
         return
     group = []

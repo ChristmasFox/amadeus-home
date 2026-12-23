@@ -43,6 +43,32 @@ def _corroborated(m, trusted):
             and all(abs(ref["clock_offset_ms"] - offset) <= 1000 for ref in nearby))
 
 
+def _bracketed(m, trusted):
+    """Recover a borderline SMB sample only inside three compatible error intervals."""
+    offset, error = m.get("clock_offset_ms"), m.get("clock_uncertainty_ms")
+    if not (type(offset) is int and type(error) is int and 1000 < error <= 2000
+            and 3000 < abs(offset) + error <= 3500):
+        return m
+    at = datetime.fromisoformat(m["requested_at"])
+    times = {}
+    lo, hi = offset - error, offset + error
+    for ref in trusted:
+        if ref["device_id"] != m["device_id"] or ref["sha256"] == m["sha256"]:
+            continue
+        dt = (datetime.fromisoformat(ref["requested_at"]) - at).total_seconds()
+        if abs(dt) > 2100:
+            continue
+        value, radius = ref["clock_offset_ms"], ref["clock_uncertainty_ms"]
+        times[ref["sha256"]] = dt
+        lo, hi = max(lo, value - radius), min(hi, value + radius)
+        error = max(error, radius)
+    if (lo <= hi and times and min(times.values()) < 0 < max(times.values())
+            and error <= 2000 and abs(round((lo + hi)/2)) + error <= 3000):
+        return dict(m, timing_trusted=True, clock_offset_ms=round((lo + hi)/2),
+                    clock_uncertainty_ms=error, corroborated_clock=True)
+    return m
+
+
 def recover_clocks(materials):
     """Prefer visual alignment, then corroborate a borderline measured SMB clock."""
     trusted = [m for m in materials if m.get("timing_trusted") and m.get("requested_at")]
@@ -73,5 +99,7 @@ def recover_clocks(materials):
                     break
             if not m.get("timing_trusted") and _corroborated(m, trusted):
                 m = dict(m, timing_trusted=True, corroborated_clock=True)
+        if not m.get("timing_trusted") and m.get("requested_at"):
+            m = _bracketed(m, trusted)
         result.append(m)
     return result
