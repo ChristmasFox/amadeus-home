@@ -17,9 +17,14 @@ export type MediaCompletion = Readonly<{
   expiresAt: number;
 }>;
 
+export type ArtPlan = {
+  runId?: string;
+  groupMessage?: Pick<ArtBrief, 'group' | 'messageId' | 'sender'>;
+};
+
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; brief?: ArtBrief; delegation?: Delegation; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; artPlan?: ArtPlan; brief?: ArtBrief; delegation?: Delegation; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -122,15 +127,28 @@ export class DeliveryRuns {
     while (this.mediaCompletions.size > 1024) this.mediaCompletions.delete(this.mediaCompletions.keys().next().value!);
   }
 
-  start(context: DeliveryContext, options: { brief?: ArtBrief; bindSession?: boolean; backgroundAnimation?: boolean; choice?: StickerChoice } = {}): void {
+  start(context: DeliveryContext, options: { brief?: ArtBrief; bindSession?: boolean; backgroundAnimation?: boolean; choice?: StickerChoice; artPlan?: ArtPlan } = {}): void {
     const existing = this.runs.get(context.runId);
+    if (existing && existing.context.sessionKey !== context.sessionKey) return;
     if (!existing) this.runs.set(context.runId, { context, jobs: [] });
     else if (context.origin === 'media_completion' && !existing.envelope && !existing.prepared && !existing.preparing) existing.context = { ...existing.context, ...context, origin: 'media_completion' };
-    if (options.brief && this.runs.get(context.runId)?.context.sessionKey === context.sessionKey) this.runs.get(context.runId)!.brief = options.brief;
-    if (options.choice && (!existing || existing.context.sessionKey === context.sessionKey)) this.runs.get(context.runId)!.choice = options.choice;
-    if (options.backgroundAnimation) this.runs.get(context.runId)!.backgroundAnimation = true;
+    const run = this.runs.get(context.runId)!;
+    if (options.artPlan && run.artPlan && run.artPlan !== options.artPlan) return;
+    if (options.artPlan) run.artPlan = options.artPlan;
+    if (options.brief && !run.delegation && !run.sticker) run.brief = options.brief;
+    if (options.choice) run.choice = options.choice;
+    if (options.backgroundAnimation) run.backgroundAnimation = true;
     if (options.bindSession !== false) this.sessions.set(context.sessionKey, context.runId);
     if (this.runs.size > 1024) this.runs.delete(this.runs.keys().next().value!);
+  }
+  artPlanFor(runId: string, session: string) {
+    const run = this.runs.get(runId);
+    if (run?.context.sessionKey === session && !run.agentFailed && run.artPlan?.runId === runId
+        && run.context.channel === 'whatsapp' && (run.context.origin === 'external_user' || run.context.origin === 'inbound_voice')
+        && this.runIdFor(session) === runId) return run.artPlan;
+  }
+  ownsArtPlan(runId: string, plan: ArtPlan) {
+    return this.runs.get(runId)?.artPlan === plan;
   }
   artBrief(runId: string, session: string) {
     const run = this.runs.get(runId);
@@ -166,14 +184,14 @@ export class DeliveryRuns {
   markAgentFailure(runId: string): void {
     this.captions.get(runId)?.finish();
     const run = this.runs.get(runId);
-    if (run) run.agentFailed = true;
+    if (run && !run.sticker && !run.delegation) run.agentFailed = true;
   }
   agentFailed(runId: string): boolean { return this.runs.get(runId)?.agentFailed === true; }
   runIdFor(sessionKey: string): string | undefined { return this.sessions.get(sessionKey); }
   clearSession(sessionKey: string): void {
     this.sessions.delete(sessionKey);
     for (const run of this.runs.values()) {
-      if (run.context.sessionKey === sessionKey && run.backgroundAnimation && (run.animation || run.sticker || run.delegation)) run.agentFailed = true;
+      if (run.context.sessionKey === sessionKey && run.backgroundAnimation && (run.animation || run.artPlan)) run.agentFailed = true;
     }
   }
   backgroundAnimation(runId: string): boolean {
@@ -218,16 +236,19 @@ export class DeliveryRuns {
   delegate(runId: string, session: string, order: Delegation) {
     const run = this.claimMediaJob(runId, session);
     const brief = this.artBrief(runId, session);
-    if (!run?.backgroundAnimation || !brief || brief.sender === 'mayuri' || run.jobs.length) return;
+    if (!run?.backgroundAnimation || !this.artPlanFor(runId, session) || !brief || brief.sender === 'mayuri' || run.jobs.length) return false;
     run.delegation = order;
+    return true;
   }
   delegationFor(runId: string, session?: string) {
     const run = this.runs.get(runId);
     if (run && !run.agentFailed && (!session || run.context.sessionKey === session)) return run.delegation;
   }
-  claimSticker(runId: string, session: string, input: StickerRequest): void {
+  claimSticker(runId: string, session: string, input: StickerRequest): boolean {
     const run = this.claimMediaJob(runId, session);
-    if (run?.backgroundAnimation) run.sticker = { ...input };
+    if (!run?.backgroundAnimation || !this.artPlanFor(runId, session) || run.jobs.length) return false;
+    run.sticker = { ...input };
+    return true;
   }
   stickerFor(runId: string, session?: string): StickerRequest | undefined {
     const run = this.runs.get(runId);

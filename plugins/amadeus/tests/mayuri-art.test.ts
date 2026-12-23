@@ -306,7 +306,7 @@ for (const agent of ['main', 'okabe'])
         receiptText: '真由理来啦',
         ...quota,
       };
-      const event = { toolName: 'amadeus_delegate', runId, params };
+      const event = { toolName: 'amadeus_delegate', runId, params, toolCallId: runId };
       const ctx = { sessionKey };
       const before = hooks.get('before_tool_call')!;
       assert.equal(tools.get('amadeus_workshop')!(ctx), null);
@@ -315,23 +315,38 @@ for (const agent of ['main', 'okabe'])
       assert.equal(before({ ...event, params: { ...params, stickerKind: 'other' } }, ctx)?.block, true);
       assert.equal(before(event, { sessionKey: sessionKey + 'x' })?.block, true);
       if (task === 'duel') {
-        assert.equal(before({toolName:'amadeus_sticker',runId,params:{action:'list'}},ctx)?.block,undefined);
+        assert.equal(before({toolName:'amadeus_sticker',runId,toolCallId:randomUUID(),params:{action:'list'}},ctx)?.block,undefined);
         const choice = deliveryRuns.stickerChoice(runId, sessionKey)!;
         assert.match(choice.prompt()!, /没有可用收藏.*委托真由理现做/);
         assert.match(choice.remind()!, /委托真由理现做/);
         assert.equal(choice.remind(), undefined);
         assert.equal(before({toolName:'amadeus_sticker',runId,params:{action:'send',id:'deadbeef'}},ctx)?.block,true);
         const draw = { action: 'fresh', count: 1, extras: [{ prompt: '贴纸' }] };
-        assert.equal(before({toolName:'amadeus_sticker',runId,params:draw},ctx),undefined);
+        assert.equal(before({toolName:'amadeus_sticker',runId,toolCallId:randomUUID(),params:draw},ctx),undefined);
       }
       if (task === 'sticker') {
         for (const toolName of ['amadeus_sticker', 'image_generate', 'amadeus_animation'])
           assert.equal(before({ toolName, runId, params: { deliverAs: 'self' } }, ctx)?.block, true);
         assert.equal(before({ toolName: 'tool_call', runId, params: { id: 'image_generate', args: { action: 'generate' } } }, ctx)?.block, true);
         assert.equal(before({ ...event, params: { ...params, task: 'image' } }, ctx)?.block, true);
+        const delegate = tools.get('amadeus_delegate')!(ctx)!;
+        assert.equal((await delegate.execute('missing', params)).details.status, 'not_queued');
+        const intercepted = { ...event, toolCallId: randomUUID() };
+        assert.equal(before(intercepted, ctx), undefined);
+        hooks.get('after_tool_call')!(intercepted, ctx);
+        assert.equal(deliveryRuns.delegationFor(runId), undefined);
+        const changed = { ...event, toolCallId: randomUUID() };
+        assert.equal(before(changed, ctx), undefined);
+        assert.equal((await delegate.execute(changed.toolCallId, { ...params, receiptText: '换了内容' })).details.status, 'not_queued');
+        assert.equal(deliveryRuns.delegationFor(runId), undefined);
       }
       assert.equal(before(event, ctx), undefined);
-      assert.equal((await tools.get('amadeus_delegate')!(ctx)!.execute('t', params)).details.status, 'queued');
+      assert.equal((await tools.get('amadeus_delegate')!(ctx)!.execute(runId, params)).details.status, 'queued');
+      assert.equal(deliveryRuns.delegationFor(runId, sessionKey)?.task, medium);
+      if (task === 'sticker') {
+        deliveryRuns.markAgentFailure(runId);
+        plan.replyOptions.onAgentRunStart(randomUUID());
+      }
       hooks.get('after_tool_call')!(event, ctx);
       const other = 'agent:mayuri:whatsapp:group:' + group;
       deliveryRuns.start(

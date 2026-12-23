@@ -9,11 +9,12 @@ import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type } from 'typebox';
 import { askMayuri, registerArtWorker, SubmissionFailure, type ArtReference } from './art-worker.js';
 import { deliveryRuns } from './delivery-runs.js';
+import { bindArtCall, executeArtCall, notQueued } from './art-call.js';
 import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
-import { deliverSticker, artworkCaption, resolveSticker, startStickerReceipt, stickerLimit, StickerFailure } from './sticker.js';
+import { deliverSticker, artworkCaption, listStickers, resolveSticker, startStickerReceipt, stickerArtist, stickerLimit, StickerFailure } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
@@ -60,23 +61,36 @@ function order(params: Record<string, unknown>): Delegation | undefined {
 }
 
 // All accounts observe the same provider message ID, even with distinct agent runs.
-const turns = new Map<string, { actors: Set<string>; owner?: string }>();
+type ArtTurn = { actors: Set<string>; owner?: string };
+const turnKey = Symbol.for('amadeus.art-turns.v1');
+const turns = (globalThis as typeof globalThis & { [turnKey]?: Map<string, ArtTurn> })[turnKey] ??= new Map<string, ArtTurn>();
 const stickerOnly = new WeakSet<ArtBrief>();
 const duplicates = new Set<string>();
 export function duplicateArtwork(id: string) {
   return duplicates.has(id);
 }
-export function observeArtwork(brief: ArtBrief) {
+type ArtMessage = Pick<ArtBrief, 'group' | 'messageId' | 'sender' | 'preferred'>;
+export function observeArtwork(brief: ArtMessage) {
   const key = JSON.stringify([brief.group, brief.messageId]);
   const current = turns.get(key);
   if (current) {
     current.actors.add(brief.sender);
     return current;
   }
-  const turn: NonNullable<ReturnType<typeof turns.get>> = { actors: new Set([brief.sender]) };
+  const turn: ArtTurn = { actors: new Set([brief.sender]) };
   turns.set(key, turn);
   setTimeout(() => turns.delete(key), 1800000).unref();
   return turn;
+}
+
+function taken(brief: ArtMessage, id: string) {
+  const turn = observeArtwork(brief);
+  if (!turn.owner && !(brief.preferred && brief.preferred !== brief.sender && turn.actors.has(brief.preferred))) return false;
+  if (turn.owner !== id && !deliveryRuns.stickerFor(id) && !deliveryRuns.delegationFor(id)) {
+    duplicates.add(id);
+    setTimeout(() => duplicates.delete(id), 1800000).unref();
+  }
+  return true;
 }
 
 export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: string) => boolean) {
@@ -96,9 +110,8 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
             catalogMode: 'direct-only',
             description:
               '群聊内部委托。新作只需文字描述即可委托，不必索图。贴纸含动态贴图、配文、改字和转换选 sticker，图片选 image，动画选 animation。自动传递本条原话和附件。只调用一次。',
-            async execute(_id, raw) {
-              if (!order(raw as Record<string, unknown>)) throw Error('invalid_art_order');
-              return textResult('已转交委托，尚未确认制作或送达。系统负责回执，静默结束本轮。', { status: 'queued' });
+            async execute(id, raw, signal) {
+              return executeArtCall(name, ctx.sessionKey!, id, raw, signal) ?? notQueued();
             },
           },
     { name },
@@ -116,37 +129,63 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       const block = (blockReason: string) => ({ block: true, blockReason });
       if (event.toolName === name && (!session || !allowed(session) || !brief || !order(event.params)))
         return block('需要本群用户的原始消息和有效的委托参数。');
-      if (!brief || !id || !session) return;
+      if (!id || !session) return event.toolName === 'amadeus_sticker' ? block('本次调用缺少会话，未接单。') : undefined;
+      if (!brief && event.toolName !== 'amadeus_sticker') return;
       if (deliveryRuns.runIdFor(session) !== id) return block('这次请求已结束。');
       const sticker = event.toolName === 'amadeus_sticker';
+      const plan = deliveryRuns.artPlanFor(id, session);
+      let message: ArtMessage | undefined = brief;
       if (sticker) {
         const { input, error, empty } = resolveSticker(event.params, session, id);
-        if (empty !== undefined || input?.action === 'list') return;
-        if (!brief.duel) {
-          if (input?.action === 'save' || input?.action === 'send' || input?.action === 'fresh') return;
-          if (allowed(session)) stickerOnly.add(brief);
+        if (!stickerArtist(session, enabled)) return block('当前会话不能使用贴纸工坊。');
+        if (empty !== undefined || input?.action === 'list') message = undefined;
+        else if (!brief?.duel) {
+          if (input?.action === 'save' || input?.action === 'send') message = undefined;
+          else if (input?.action === 'fresh') message = plan?.groupMessage;
+          else if (allowed(session)) {
+            if (brief) stickerOnly.add(brief);
+            return block('群内贴纸只由真由理制作，请调用 amadeus_delegate，task 填 sticker。');
+          } else message ??= plan?.groupMessage;
         }
-        if (!input) return block(error);
-      } else if (brief.duel !== undefined) {
+        if (error) return block(error);
+      } else if (brief?.duel !== undefined) {
         if (!brief.duel) return block('斗图已结束。');
         if (event.toolName !== name || event.params.task !== 'sticker')
           return block('本轮只能发一张候选贴纸，或由真由理原创一张贴纸接招。');
       }
-      if (stickerOnly.has(brief) && (event.toolName !== name || event.params.task !== 'sticker'))
+      if (!sticker && brief && stickerOnly.has(brief) && (event.toolName !== name || event.params.task !== 'sticker'))
         return block('群内贴纸只由真由理制作，请调用 amadeus_delegate，task 填 sticker，不能改用普通生图或动画。');
       // The nested tool hook owns the actual claim.
       if (wrapped) return;
       if (allowed(session) && event.params.deliverAs === 'mayuri')
         return block('请只调用 amadeus_delegate 委托真由理。');
-      const turn = observeArtwork(brief);
-      if (turn.owner || (brief.preferred && brief.preferred !== brief.sender && turn.actors.has(brief.preferred))) {
-        if (turn.owner !== id) {
-          duplicates.add(id);
-          setTimeout(() => duplicates.delete(id), 1800000).unref();
-        }
-        return block('同伴已在处理，静默结束，不重试。');
+      if (duplicateArtwork(id) || (message && taken(message, id))) return block('同伴已在处理，静默结束，不重试。');
+      if (!sticker && event.toolName !== name) {
+        if (message) observeArtwork(message).owner = id;
+        return;
       }
-      turn.owner = id;
+      const callId = event.toolCallId ?? ctx.toolCallId;
+      if ((ctx.runId && ctx.runId !== id) || (ctx.toolCallId && ctx.toolCallId !== callId))
+        return block('调用与当前请求不匹配，未接单。');
+      if (!plan || !bindArtCall(event.toolName, session, callId, event.params, params => {
+        if (deliveryRuns.artPlanFor(id, session) !== plan || deliveryRuns.artBrief(id, session) !== brief) return;
+        if (duplicateArtwork(id) || (message && taken(message, id))) return textResult('同伴已在处理，静默结束，不重试。', { status: 'duplicate' });
+        if (sticker) {
+          if (!stickerArtist(session, enabled)) return;
+          const { input, empty } = resolveSticker(params, session, id);
+          if (empty !== undefined) return textResult(empty, { status: 'empty' });
+          if (!input) return;
+          if (input.action === 'list') return listStickers(api, session, id);
+          if (!deliveryRuns.claimSticker(id, session, input)) return;
+        } else {
+          const request = order(params);
+          if (!allowed(session) || !request || !brief || (stickerOnly.has(brief) && request.task !== 'sticker')
+              || !deliveryRuns.delegate(id, session, request)) return;
+        }
+        if (message) observeArtwork(message).owner = id;
+        return textResult(sticker ? '已提交给贴纸工坊，由系统负责回执和投递。结束本轮，不重复调用。'
+          : '已转交委托，尚未确认制作或送达。系统负责回执，静默结束本轮。', { status: 'queued' });
+      })) return block('这次请求无法关联到有效的投递任务，未接单。');
     },
     { priority: 100, matcher: [...mediaTools, 'tool_call'] },
   );
@@ -154,21 +193,14 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
     'after_tool_call',
     (event, ctx) => {
       const id = event.runId ?? ctx.runId;
-      if (event.error || !id || !ctx.sessionKey) return;
-      if (event.toolName === 'image_generate' || event.toolName === 'amadeus_animation') {
-        const brief = deliveryRuns.artBrief(id, ctx.sessionKey);
-        if (!brief || observeArtwork(brief).owner !== id) return;
-        if (event.toolName === 'amadeus_animation') return trackNativeArt(brief, 'animation', id, event.params);
-        const details = (event.result as { details?: { taskId?: string; status?: string } } | undefined)?.details;
-        if (details?.status === 'started' && typeof details.taskId === 'string') trackNativeArt(brief, 'image', details.taskId, event.params);
-        return;
-      }
-      if (event.toolName !== name || !allowed(ctx.sessionKey)) return;
+      if (event.error || !id || !ctx.sessionKey || (event.toolName !== 'image_generate' && event.toolName !== 'amadeus_animation')) return;
       const brief = deliveryRuns.artBrief(id, ctx.sessionKey);
-      const request = order(event.params);
-      if (brief && request && observeArtwork(brief).owner === id) deliveryRuns.delegate(id, ctx.sessionKey, request);
+      if (!brief || observeArtwork(brief).owner !== id) return;
+      if (event.toolName === 'amadeus_animation') return trackNativeArt(brief, 'animation', id, event.params);
+      const details = (event.result as { details?: { taskId?: string; status?: string } } | undefined)?.details;
+      if (details?.status === 'started' && typeof details.taskId === 'string') trackNativeArt(brief, 'image', details.taskId, event.params);
     },
-    { matcher: [name, 'image_generate', 'amadeus_animation'] },
+    { matcher: ['image_generate', 'amadeus_animation'] },
   );
 }
 

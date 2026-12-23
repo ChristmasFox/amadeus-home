@@ -15,14 +15,14 @@ import { blue, buildTestPack, unpack } from './sticker-pack-fixture.js';
 import { proofChoices } from '../src/sticker-sheet.js';
 import type { StickerPack } from '../src/sticker-pack.js';
 import { StickerAlbum } from '../src/sticker-album.js';
-import { registerSticker, selectSticker, validSticker, type StickerDeliveryOptions } from '../src/sticker.js';
+import { registerSticker, selectSticker, validSticker, type StickerRequest, type StickerDeliveryOptions } from '../src/sticker.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 
 const group = Array.from(TEST_GROUP_IDS)[0]!;
 type Factory = (ctx: { sessionKey: string }) => null | {
   parameters: TSchema;
   prepareArguments(input: unknown): unknown;
-  execute(id: string, input: unknown): Promise<{ content: { text: string }[]; details: {status: string} }>;
+  execute(id: string, input: unknown, signal?: AbortSignal): Promise<{ content: { text: string }[]; details: {status: string} }>;
 };
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -31,7 +31,7 @@ const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750
 function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false, generationError?: Error, peer?: string, messageId: string = randomUUID()) {
   const runId = randomUUID();
   const sessionKey = peer ? 'agent:' + actor + ':whatsapp:' + (actor === 'main' ? 'secondary' : actor) + ':direct:' + peer : 'agent:' + actor + ':whatsapp:group:' + group;
-  let after!: (event: object, ctx: object) => void;
+  let before!: (event: object, ctx: object) => { block: boolean; blockReason: string } | undefined;
   let factory!: Factory;
   const messages: string[] = [];
   const firstFrames: string[] = [];
@@ -66,7 +66,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
         return {images:[{buffer: req.imageRouteContext.nativeGif && faults.returnGif ? Buffer.from('GIF89a') : png}]};
       },
     }},
-    on(event: string, cb: typeof after) { if (event === 'after_tool_call') after = cb; },
+    on(event: string, cb: typeof before) { if (event === 'before_tool_call') before = cb; },
     registerGatewayMethod() {},
     registerTool(value: Factory) { factory = value; },
   } as unknown as OpenClawPluginApi;
@@ -100,6 +100,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     const result = Buffer.from(input.text || 'sticker');
     return { variants: [result], preview: result };
   }});
+  registerArtDelegate(api, boundary.groupRoundsEnabled);
   registerSticker(api, boundary.groupRoundsEnabled);
   const unexpected = async () => { messages.push('wrong sender'); throw Error('unexpected'); };
   const sendSticker = async (bytes: Buffer, caption?: string) => { captions.push(caption); messages.push((peer ? actor : 'mayuri') + ':' + bytes.toString()); return {messageId:'sent'}; };
@@ -139,13 +140,94 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   });
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
-  const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {overrides,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
+  const tool = factory({ sessionKey })!;
+  const check = (params: unknown, toolCallId: string = randomUUID(), session = sessionKey) =>
+    before({ toolName: 'amadeus_sticker', params, runId, toolCallId }, { sessionKey: session });
+  const submit = (raw: object, session = sessionKey) => {
+    const params = tool.prepareArguments(raw);
+    const id = randomUUID();
+    if (!check(params, id, session)) return tool.execute(id, params);
+  };
+  const legacyOrder = (request: StickerRequest) => assert.ok(deliveryRuns.claimSticker(runId, sessionKey, request));
+  return {overrides,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId,tool,check,legacyOrder};
 }
+
+test('queued owns the order before any after hook, through agent failure and plan reentry', async () => {
+  const job = turn('mayuri');
+  const command = { action: 'create', prompt: 'cat', text: '早安' };
+  assert.equal((await job.submit(command))?.details.status, 'queued');
+  assert.deepEqual(deliveryRuns.stickerFor(job.runId), command);
+  deliveryRuns.markAgentFailure(job.runId);
+  job.plan.replyOptions.onAgentRunStart(randomUUID());
+  const replay = turn('mayuri');
+  replay.plan.replyOptions.onAgentRunStart(job.runId);
+  assert.equal(replay.plan.finalize({}), true);
+  assert.equal(replay.jobs.length, 0);
+  assert.equal(job.plan.finalize({}), true);
+  assert.equal(job.plan.finalize({}), true);
+  await Promise.all(job.jobs);
+  assert.deepEqual(job.messages.filter(m => m.startsWith('mayuri:')), ['mayuri:早安']);
+});
+
+test('a sticker call requires the admitted id, session, arguments and active plan', async () => {
+  const job = turn('mayuri');
+  const params = { command: { action: 'batch', operation: 'create', items: [{ prompt: '猫' }, { prompt: '狗' }] } };
+  const id = randomUUID();
+  assert.equal(job.check(params, '')?.block, true);
+  assert.equal((await job.tool.execute(id, params)).details.status, 'not_queued');
+  assert.equal(job.check(params, id), undefined);
+  const other = turn('mayuri', [], '', false, undefined, false, undefined, 'another-peer');
+  assert.equal((await other.tool.execute(id, params)).details.status, 'not_queued');
+  params.command.items[1]!.prompt = '替换';
+  assert.equal((await job.tool.execute(id, params)).details.status, 'not_queued');
+  params.command.items[1]!.prompt = '狗';
+  assert.equal((await job.tool.execute(id, params)).details.status, 'not_queued');
+  const abort = randomUUID();
+  assert.equal(job.check(params, abort), undefined);
+  assert.equal((await job.tool.execute(abort, params, AbortSignal.abort())).details.status, 'not_queued');
+  assert.equal(deliveryRuns.stickerFor(other.runId), undefined);
+  assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
+  const next = randomUUID();
+  assert.equal(job.check(params, next), undefined);
+  assert.equal((await job.tool.execute(next, structuredClone(params))).details.status, 'queued');
+  assert.equal((await job.tool.execute(next, params)).details.status, 'not_queued');
+  assert.deepEqual(deliveryRuns.stickerFor(job.runId), {action:'create', prompt:'猫', extras:[{prompt:'狗'}]});
+});
+
+test('late sticker calls never claim a newer turn or a closed delivery plan', async () => {
+  const params = { command: { action: 'create', prompt: 'cat' } };
+  for (const end of ['finalize', 'reset', 'supersede', 'agent-failed', 'busy']) {
+    const job = turn('mayuri');
+    const id = randomUUID();
+    assert.equal(job.check(params, id), undefined);
+    if (end === 'finalize') job.plan.finalize({});
+    if (end === 'reset') deliveryRuns.clearSession(job.sessionKey);
+    if (end === 'agent-failed') deliveryRuns.markAgentFailure(job.runId);
+    if (end === 'busy') deliveryRuns.claimAnimation(job.runId, job.sessionKey);
+    const next = end === 'supersede' ? turn('mayuri') : job;
+    assert.equal((await job.tool.execute(id, params)).details.status, 'not_queued', end);
+    assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
+    assert.equal(deliveryRuns.stickerFor(next.runId), undefined);
+  }
+});
+
+test('two admitted calls for one group message claim only once when executed', async () => {
+  const messageId = randomUUID();
+  const first = turn('main', [], '', false, undefined, false, undefined, undefined, messageId);
+  const second = turn('mayuri', [], '', false, undefined, false, undefined, undefined, messageId);
+  const params = { command: { action:'fresh', count: 4 } };
+  assert.equal(first.check(params, first.runId), undefined);
+  assert.equal(second.check(params, second.runId), undefined);
+  assert.equal((await second.tool.execute(second.runId, params)).details.status, 'queued');
+  assert.equal((await first.tool.execute(first.runId, params)).details.status, 'duplicate');
+  assert.equal(deliveryRuns.stickerFor(first.runId), undefined);
+  assert.equal(first.plan.finalize({}), true);
+  assert.equal(first.jobs.length, 0);
+});
 
 test('Legacy queued stickers finish without requesting a second design', async () => {
   const job = turn('okabe');
-  job.submit({action:'create', prompt:'cat', quality:'auto'});
+  job.legacyOrder({action:'create', prompt:'cat', quality:'auto'});
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.deepEqual(job.designsBy, []);
@@ -167,7 +249,9 @@ test('sticker command accepts only scoped inputs, never paths or targets', async
     submit(params);
   }
   assert.equal(deliveryRuns.stickerFor(runId),undefined);
-  assert.equal((await tool.execute('call',{action:'convert'})).details.status,'queued');
+  assert.equal(await submit({action:'convert'}), undefined);
+  assert.equal((await tool.execute('call',{action:'convert'})).details.status,'not_queued');
+  assert.equal(deliveryRuns.stickerFor(runId), undefined);
 });
 
 test('provider-filled optional fields never select the sticker action or override the group', async () => {
@@ -178,17 +262,16 @@ test('provider-filled optional fields never select the sticker action or overrid
     const tool = factory({sessionKey})!;
     const prepared = tool.prepareArguments(command);
     assert.ok(Value.Check(tool.parameters, prepared));
-    const result = await tool.execute('call',prepared);
-    assert.equal(result.details.status,action === 'list' ? 'listed' : 'queued');
-    submit(command);
+    const result = await submit(command);
+    assert.equal(result?.details.status,action === 'list' ? 'listed' : 'queued');
     assert.equal(deliveryRuns.stickerFor(runId)?.action,action === 'list' ? undefined : action);
   }
 });
 
 test('sticker safety refusal uses the image failure notice once', async () => {
   const error = Error('OpenAI image generation failed (HTTP 400): [400]: amadeus_image_safety_refusal [type=invalid_request_error, code=bad_request]');
-  const {plan,jobs,submit,messages,reactions} = turn('main', [], '', false, undefined, false, error);
-  submit({action:'create',prompt:'fixture',receiptText:'交给真由理。'});
+  const {plan,jobs,legacyOrder,messages,reactions} = turn('main', [], '', false, undefined, false, error);
+  legacyOrder({action:'create',prompt:'fixture',receiptText:'交给真由理。'});
   plan.finalize({});
   await Promise.all(jobs);
   assert.deepEqual(messages.filter(m => m.includes('安全限制')), ['这个请求触发了图像安全限制，换成不涉及敏感内容的描述再试试。']);
@@ -198,8 +281,8 @@ test('sticker safety refusal uses the image failure notice once', async () => {
 
 test('animated sticker uses the GIF route and refuses a still response or missing reference', async () => {
   for (const useReference of [false, true]) {
-    const {plan,jobs,submit,messages,requests,reactions} = turn('main');
-    submit({action:'animate',prompt:'waving cat',useReference,receiptText:'交给真由理。'});
+    const {plan,jobs,legacyOrder,messages,requests,reactions} = turn('main');
+    legacyOrder({action:'animate',prompt:'waving cat',useReference,receiptText:'交给真由理。'});
     plan.finalize({});
     await Promise.all(jobs);
     assert.equal(requests.length, useReference ? 0 : 1);
@@ -216,9 +299,9 @@ test('animated sticker uses the GIF route and refuses a still response or missin
 });
 
 test('delegate once, suppress model echoes and finish independently of the next turn', async () => {
-  const {plan,jobs,submit,messages,requests} = turn('main');
-  submit({action:'create',prompt:'sleepy cat',text:'晚安',receiptText:'交给真由理。'});
-  submit({action:'convert'});
+  const {plan,jobs,submit,legacyOrder,messages,requests} = turn('main');
+  legacyOrder({action:'create',prompt:'sleepy cat',text:'晚安',receiptText:'交给真由理。'});
+  assert.equal(await submit({action:'convert'}), undefined);
   assert.equal(await plan.delivery.preparePayload({text:'echo'},{kind:'final'}),null);
   assert.equal(plan.finalize({}),true);
   assert.equal(plan.finalize({}),true);
@@ -241,15 +324,13 @@ test('local conversion is silent and AI edits only use the current trusted image
   await writeFile(path,png);
   const local = turn('mayuri',[path],state);
   const params = {action:'convert',prompt:'Use this smiley',text:'今晚不打了',keepBackground:false};
-  const tool = local.factory({sessionKey:local.sessionKey})!;
-  assert.equal((await tool.execute('call',params)).details.status,'queued');
-  local.submit(params);
+  assert.equal((await local.submit(params))?.details.status,'queued');
   local.plan.finalize({});
   await Promise.all(local.jobs);
   assert.deepEqual(local.messages,['mayuri:今晚不打了']);
   assert.equal(local.requests.length,0);
   const edit = turn('okabe',[path],state);
-  edit.submit({action:'edit',prompt:'isolate the cat'});
+  edit.legacyOrder({action:'edit',prompt:'isolate the cat'});
   edit.plan.finalize({});
   await Promise.all(edit.jobs);
   assert.equal(edit.requests[0]?.imageRouteContext.sticker, true);
@@ -266,7 +347,7 @@ test('a delivered redraw from a new reference keeps its clean source for local l
   await writeFile(input,png);
   const album = new StickerAlbum(join(state,'life.json'),group);
   const redraw = turn('main',[input],state,false,undefined,true);
-  redraw.submit({action:'edit',prompt:'cat under a hat',description:'戴帽子的小猫'});
+  redraw.legacyOrder({action:'edit',prompt:'cat under a hat',description:'戴帽子的小猫'});
   redraw.plan.finalize({});
   await Promise.all(redraw.jobs);
   assert.deepEqual(album.draft(webp)?.source,png);
@@ -288,7 +369,7 @@ test('a delivered redraw from a new reference keeps its clean source for local l
 test('offline delegate, missing reference and reset never fall back to another sender', async () => {
   for (const action of ['offline','missing','reset']) {
     const job = turn('okabe',[],'',action === 'offline');
-    job.submit(action === 'missing' ? {action:'convert'} : {action:'create',prompt:'cat'});
+    job.legacyOrder(action === 'missing' ? {action:'convert'} : {action:'create',prompt:'cat'});
     job.plan.finalize({});
     if (action === 'reset') deliveryRuns.clearSession(job.sessionKey);
     await Promise.all(job.jobs);
@@ -321,9 +402,7 @@ test('explicit saves require native inbound stickers, list does not claim delive
   assert.equal(entry?.source,'member');
   for (const actor of ['main','okabe','mayuri']) {
     const reply = turn(actor,[],state);
-    const tool = reply.factory({sessionKey:reply.sessionKey})!;
-    assert.equal((await tool.execute('call',{action:'list'})).details.status,'listed');
-    reply.submit({action:'list'});
+    assert.equal((await reply.submit({action:'list'}))?.details.status,'listed');
     assert.equal(deliveryRuns.stickerFor(reply.runId),undefined);
     reply.submit({action:'send',id:entry!.id});
     reply.plan.finalize({});
@@ -340,7 +419,7 @@ test('only delivered original stickers are archived with a short description', a
   const album = new StickerAlbum(join(state,'life.json'),group);
   for (const offline of [true,false]) {
     const job = turn('main',[],state,offline,undefined,true);
-    job.submit({action:'create',prompt:'not stored',description:'小猫偷笑'});
+    job.legacyOrder({action:'create',prompt:'not stored',description:'小猫偷笑'});
     job.plan.finalize({});
     await Promise.all(job.jobs);
     assert.equal(album.list().length,offline ? 0 : 1);
@@ -354,7 +433,9 @@ test('only delivered original stickers are archived with a short description', a
 test('only the sticker maker reacts with scissors and settles the same reaction', async () => {
   for (const actor of ['main','mayuri','okabe']) {
     const job = turn(actor);
-    job.submit({action:'create',prompt:'sleepy cat',receiptText:'猫还没睡呢。',receiptEmoji:'😽'});
+    const request = {action:'create' as const,prompt:'sleepy cat',receiptText:'猫还没睡呢。',receiptEmoji:'😽'};
+    if (actor === 'mayuri') await job.submit(request);
+    else job.legacyOrder(request);
     job.plan.finalize({});
     await Promise.all(job.jobs);
     const handoff = actor === 'main' ? ['main'] : actor === 'okabe' ? ['okabe'] : [];
@@ -362,17 +443,16 @@ test('only the sticker maker reacts with scissors and settles the same reaction'
     assert.deepEqual(job.reactions,[...handoff,'mayuri✂️','mayuri✅']);
   }
   const failed = turn('main');
-  failed.submit({action:'edit',prompt:'cat'});
+  failed.legacyOrder({action:'edit',prompt:'cat'});
   failed.plan.finalize({});
   await Promise.all(failed.jobs);
   assert.deepEqual(failed.reactions,['main','main❌']);
 });
 
 test('delegated sticker keeps Mayuri’s chosen style and caption position', async () => {
-  const {factory,sessionKey,submit,plan,jobs,designs} = turn('main');
-  const request = {action:'create',prompt:'cat',text:'晚安',style:'cute',layout:'top'};
-  assert.equal((await factory({sessionKey})!.execute('call',request)).details.status,'queued');
-  submit(request);
+  const {legacyOrder,plan,jobs,designs} = turn('main');
+  const request: StickerRequest = {action:'create',prompt:'cat',text:'晚安',style:'cute',layout:'top'};
+  legacyOrder(request);
   plan.finalize({});
   await Promise.all(jobs);
   assert.deepEqual(designs, [['cute','top']]);
@@ -423,8 +503,8 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   const path = join(state, 'media/inbound/quoted.webp');
   await writeFile(path, webp);
   const create = turn('main', [], state, false, undefined, true);
-  const design = { font: 'marker', fontSize: 60, outlineColor: '#cc5577', outlineWidth: 6, tilt: 8, curve: 30, shadow: true };
-  create.submit({ action: 'create', prompt: 'cat', text: '早安', ...design });
+  const design = { font: 'marker' as const, fontSize: 60, outlineColor: '#cc5577', outlineWidth: 6, tilt: 8, curve: 30, shadow: true };
+  create.legacyOrder({ action: 'create', prompt: 'cat', text: '早安', ...design });
   create.plan.finalize({});
   await Promise.all(create.jobs);
   const album = new StickerAlbum(join(state, 'life.json'), group);
@@ -432,7 +512,9 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
   assert.equal(new StickerAlbum(join(state, 'life.json'), 'other').draft(webp), undefined);
   const order = (actor: string, id: string) => {
     const job = turn(actor, [path], state, false, path, false, undefined, undefined, id);
-    job.submit({ action: 'revise', text: '计划通' });
+    const request = { action: 'revise' as const, text: '计划通' };
+    if (actor === 'mayuri') job.submit(request);
+    else job.legacyOrder(request);
     assert.equal(job.plan.finalize({}), true);
     return job;
   };
@@ -454,9 +536,7 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
     const local = turn('mayuri', [path], state, false, path);
     const request = { action: 'revise', text, id: '00000000', prompt: text ? ' ' : '仅替换配字',
       style: 'auto', layout: 'auto', keepBackground: true };
-    const tool = local.factory({sessionKey:local.sessionKey})!;
-    assert.equal((await tool.execute('call', request)).details.status, 'queued');
-    local.submit(request);
+    assert.equal((await local.submit(request))?.details.status, 'queued');
     local.plan.finalize({});
     await Promise.all(local.jobs);
     assert.deepEqual(local.designs, [['ink', 'top']]);
@@ -465,7 +545,7 @@ test('quoted original reuses the selected draft locally or as clean AI input, sc
     assert.equal(local.requests.length, 0);
   }
   const edit = turn('main', [], state, false, path);
-  edit.submit({ action: 'edit', prompt: 'laughing' });
+  edit.legacyOrder({ action: 'edit', prompt: 'laughing' });
   edit.plan.finalize({});
   await Promise.all(edit.jobs);
   assert.deepEqual(edit.requests[0]?.inputImages?.[0]?.buffer, png);
@@ -528,8 +608,7 @@ test('a single referenced edit ignores an auto-filled extra at every hook and se
   const prepared = tool.prepareArguments(original);
   assert.deepEqual(prepared, { command: edit });
   assert.ok(Value.Check(tool.parameters, prepared));
-  assert.equal((await tool.execute('single', prepared)).details.status, 'queued');
-  job.submit(original);
+  assert.equal((await job.submit(original))?.details.status, 'queued');
   assert.deepEqual(deliveryRuns.stickerFor(job.runId), edit);
   job.plan.finalize({});
   await Promise.all(job.jobs);
@@ -563,21 +642,20 @@ test('explicit sticker batches validate every design before taking a job', async
     assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
   }
   assert.ok(Value.Check(tool.parameters, { command: valid }));
-  assert.equal((await tool.execute('six', { command: valid })).details.status, 'queued');
-  job.submit({ command: valid });
+  assert.equal((await job.submit({ command: valid }))?.details.status, 'queued');
   assert.deepEqual(deliveryRuns.stickerFor(job.runId), { ...designs[0], action: 'create', extras: designs.slice(1, 6) });
 });
 
 test('local sticker operations do not advertise generation or extra designs', async () => {
-  const job = turn('mayuri');
-  const tool = job.factory({sessionKey: job.sessionKey})!;
   for (const action of ['convert', 'caption', 'revise']) {
+    const job = turn('mayuri');
+    const tool = job.tool;
     const command = { action, text: '晚安', layout: 'top' };
     assert.ok(Value.Check(tool.parameters, { command }));
     assert.ok(!Value.Check(tool.parameters, { command: { ...command, prompt: '重绘' } }));
     const batch = { action: 'batch', operation: action, items: [{ text: '早安' }, { text: '晚安' }] };
     assert.ok(Value.Check(tool.parameters, { command: batch }));
-    assert.equal((await tool.execute('local', { command: batch })).details.status, 'queued');
+    assert.equal((await job.submit({ command: batch }))?.details.status, 'queued');
     const bad = { ...batch, items: [batch.items[0], { text: '晚安', prompt: '重绘' }] };
     assert.ok(!Value.Check(tool.parameters, { command: bad }));
     assert.equal((await tool.execute('bad', { command: bad })).details.status, 'invalid');
@@ -726,8 +804,9 @@ test('fresh goes directly through the requesting account once without creating a
     const prepared = tool.prepareArguments({ ...filled, ...query });
     assert.deepEqual(prepared, { command: query });
     assert.ok(Value.Check(tool.parameters, prepared));
-    job.submit({ command: query });
-    assert.deepEqual(deliveryRuns.stickerFor(job.runId), query);
+    const result = await job.submit({ command: query });
+    assert.equal(result?.details.status, actor === 'main' ? 'queued' : undefined);
+    assert.deepEqual(deliveryRuns.stickerFor(job.runId), actor === 'main' ? query : undefined);
     job.plan.finalize({});
     await Promise.all(job.jobs);
     assert.deepEqual(job.messages, actor === 'main' ? ['main:saved'] : []);
@@ -798,20 +877,13 @@ const design = { quality: 'auto', referenceMode: 'none', letteringMode: 'local',
 const filled = { ...design, count: 6, keyword: '猫', period: 'recent', animated: false, extras: [design], id: '00000000', useReference: false };
 
 function duelTurn(actor: 'main' | 'okabe' | 'mayuri', state: string, duel = 1) {
-  let before!: (event: object, ctx: object) => { block: boolean; blockReason: string } | undefined;
-  registerArtDelegate({
-    registerTool() {},
-    on(name: string, handler: typeof before) { if (name === 'before_tool_call') before = handler; },
-  } as unknown as OpenClawPluginApi, () => true);
   const job = turn(actor, [], state);
   const { runId, sessionKey } = job;
   const choice = new StickerChoice(join(state, 'life.json'), group, actor, duel);
   deliveryRuns.start({ runId, sessionKey, channel: 'whatsapp', origin: 'external_user' }, {
     brief: { group, messageId: runId, sender: actor, request: '斗图', duel }, choice,
   });
-  const check = (params: object) => before({ toolName: 'amadeus_sticker', runId, params }, { sessionKey });
-  const tool = job.factory({ sessionKey })!;
-  return { ...job, tool, check, choice, album: new StickerAlbum(join(state, 'life.json'), group) };
+  return { ...job, choice, album: new StickerAlbum(join(state, 'life.json'), group) };
 }
 
 for (const actor of ['main', 'okabe', 'mayuri'] as const) {
@@ -830,24 +902,23 @@ for (const actor of ['main', 'okabe', 'mayuri'] as const) {
     assert.ok(!Value.Check(tool.parameters, { command: { action: 'send', id, extras: [design] } }));
     assert.equal(Value.Check(tool.parameters, { command: { action: 'create', prompt: '猫' } }), actor === 'mayuri');
     assert.equal(check(list), undefined);
-    assert.equal((await tool.execute('lookup', lookup)).details.status, 'listed');
-    job.submit(list);
+    assert.equal((await job.submit(list))?.details.status, 'listed');
     assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
     const send = { ...filled, action: 'send', id };
     const play = { command: { action: 'send', id } };
     assert.deepEqual(tool.prepareArguments(send), play);
     assert.ok(Value.Check(tool.parameters, play));
-    for (const bad of [{ ...send, id: 'deadbeef' }, { ...send, path: 'x' }, { ...play, action: 'send' },
+    const unoffered = { ...send, id: 'deadbeef' };
+    for (const bad of [unoffered, { ...send, path: 'x' }, { ...play, action: 'send' },
       { command: { ...send, to: 'other' } }, { action: 'create', extras: [design] }]) {
       assert.equal(check(bad)?.block, true);
-      assert.equal((await tool.execute('bad', bad)).details.status, 'invalid');
+      assert.equal((await tool.execute('bad', bad)).details.status, bad === unoffered ? 'not_queued' : 'invalid');
       job.submit(bad);
       assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
     }
     assert.equal(check(send), undefined);
+    assert.equal((await job.submit(send))?.details.status, 'queued');
     assert.equal(check(play)?.block, true);
-    assert.equal((await tool.execute('play', play)).details.status, 'queued');
-    job.submit(send);
     assert.deepEqual(deliveryRuns.stickerFor(job.runId), play.command);
     job.plan.finalize({});
     await Promise.all(job.jobs);
@@ -876,8 +947,7 @@ for (const actor of ['main', 'okabe', 'mayuri'] as const) {
     assert.deepEqual(prepared, { command: { action: 'fresh' } });
     assert.ok(Value.Check(tool.parameters, prepared));
     assert.equal(check(fresh), undefined);
-    assert.equal((await tool.execute('draw', prepared)).details.status, 'queued');
-    job.submit({ command: { ...fresh, count: 6 } });
+    assert.equal((await job.submit({ command: { ...fresh, count: 6 } }))?.details.status, 'queued');
     assert.deepEqual(deliveryRuns.stickerFor(job.runId), { action: 'send', id });
     assert.equal(check(fresh)?.block, true);
     job.plan.finalize({});
@@ -890,10 +960,10 @@ for (const actor of ['main', 'okabe', 'mayuri'] as const) {
     const late = Buffer.from(webp);
     late[late.length - 1] = 2;
     next.album.save(late, { source: 'spontaneous', description: '新到收藏' });
-    const result = await next.tool.execute('empty', fresh);
+    const result = await next.submit(fresh);
+    assert.ok(result);
     assert.equal(result.details.status, 'empty');
     assert.match(result.content[0]!.text, actor === 'mayuri' ? /自己现做/ : /委托真由理/);
-    next.submit(fresh);
     assert.equal(deliveryRuns.stickerFor(next.runId), undefined);
     const ended = duelTurn(actor, state, 0);
     for (const params of [fresh, { action: 'send', id }, { action: 'list' }, { action: 'create', prompt: '猫' }]) {
@@ -929,15 +999,14 @@ test('Mayuri can create after an empty draw, keeping the primary design, receipt
   const { check, tool } = job;
   const fresh = { command: { action: 'fresh' } };
   assert.equal(check(fresh), undefined);
-  assert.equal((await tool.execute('empty', fresh)).details.status, 'empty');
+  assert.equal((await job.submit(fresh))?.details.status, 'empty');
   const primary = { action: 'create', prompt: '橘猫伸爪', quality: 'high', layout: 'right', text: '接住', receiptText: '猫爪给我吧～' };
   const create = { ...filled, ...primary, referenceMode: 'edit', extras: [{ prompt: '另一只猫' }] };
   const prepared = tool.prepareArguments(create);
   assert.deepEqual(prepared, { command: { ...primary, letteringMode: 'local' } });
   assert.ok(Value.Check(tool.parameters, prepared));
   assert.equal(check(create), undefined);
-  assert.equal((await tool.execute('make', prepared)).details.status, 'queued');
-  job.submit(create);
+  assert.equal((await job.submit(create))?.details.status, 'queued');
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.equal(job.requests.length, 1);
@@ -964,8 +1033,7 @@ for (const operation of ['create', 'animate']) {
       assert.ok(Value.Check(tool.parameters, prepared));
       assert.deepEqual(prepared, { command: { ...command, items: items.slice(0, count),
         ...(requested > count ? { requestedCount: requested } : {}) } });
-      assert.equal((await tool.execute('make', { command })).details.status, 'queued');
-      job.submit({ command });
+      assert.equal((await job.submit({ command }))?.details.status, 'queued');
       job.plan.finalize({});
       await Promise.all(job.jobs);
       assert.equal(job.descriptions, 0);

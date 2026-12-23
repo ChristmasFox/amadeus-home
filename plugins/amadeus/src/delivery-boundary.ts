@@ -21,7 +21,7 @@ import { createImageCaptionEnricher, type ImageCaptionEnricher } from './image-c
 import { fallbackMessage, createImageGenerationMessageEnricher, type ImageGenerationFailureReason, type ImageGenerationMessageEnricher, type ImageGenerationMessageKind, type ImageLifecycleMessageInput } from './image-generation-messages.js';
 import { ImageGenerationLifecycleCoordinator } from './image-generation-lifecycle.js';
 import { settleTelegramDelivery } from './telegram-runtime.js';
-import { deliveryRuns } from './delivery-runs.js';
+import { deliveryRuns, type ArtPlan } from './delivery-runs.js';
 import { decodeAgentReply } from './delivery-decoder.js';
 import { createTextDelivery, validateDeliveryEnvelope, type AttachmentPart, type DeliveryEnvelope } from './delivery-envelope.js';
 import { deliverySettlementState, settleDelivery, type DeliveryReceipt } from './delivery-settlement.js';
@@ -533,6 +533,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
       let deferred = false;
+      const artPlan: ArtPlan = {};
+      let finalized = false;
       let animationRun: string | undefined;
       let animationTheater: DrawingTheater | undefined;
       let animationDelegate: ImageDelegate | undefined;
@@ -717,8 +719,15 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         replyOptions: {
           disableBlockStreaming: true,
           onAgentRunStart: (id: string) => {
+            if (finalized || deliveryRuns.stickerFor(runId, port.sessionKey) || deliveryRuns.delegationFor(runId, port.sessionKey)) return;
             runId = id;
             const actor = mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
+            delete artPlan.runId;
+            if (actor && port.deferAnimation) {
+              artPlan.runId = id;
+              if (port.conversationId.endsWith('@g.us') && port.messageId)
+                artPlan.groupMessage = { group: port.conversationId, messageId: port.messageId, sender: actor };
+            }
             const round = !port.inboundVoice && actor && port.sendSavedSticker && port.conversationId.endsWith('@g.us')
               ? stickerDuel.turn(port.conversationId, port.messageId) : undefined;
             const duel = round?.account === port.accountId ? round.number : undefined;
@@ -727,6 +736,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
               ...(request && port.messageId && port.conversationId.endsWith('@g.us') && actor
                 ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request, ...(port.artQuoteId ? { quoteId: port.artQuoteId } : {}), ...(duel !== undefined ? { duel } : {}), ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
+              ...(actor && port.deferAnimation ? { artPlan } : {}),
               ...(!port.inboundVoice && actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor, duel) } : {}),
             });
             const brief = deliveryRuns.artBrief(runId,port.sessionKey);
@@ -738,15 +748,18 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         // not a missing reply: the host must not answer it with its canned "didn't catch that" fallback.
         finalize: (result: { observedReplyDelivery?: boolean }) => {
           if (deferred) return true;
+          finalized = true;
+          delete artPlan.runId;
           if (duplicateArtwork(runId)) return true;
           const delegation = deliveryRuns.delegationFor(runId,port.sessionKey);
+          const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
+          if ((delegation || sticker) && !deliveryRuns.ownsArtPlan(runId, artPlan)) return true;
           if (delegation && port.deferAnimation) {
             deferred = true;
             port.deferAnimation(foregroundArt(deliverDelegation(api,port,runId,delegation,options))
               .catch(() => api.logger.warn('amadeus delegation receipt failed')));
             return true;
           }
-          const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
           if (sticker && port.deferAnimation && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled)) {
             deferred = true;
             const request = inboundRequest({ channel: 'whatsapp', sessionKey: port.sessionKey,

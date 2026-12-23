@@ -251,8 +251,12 @@ test('group voice art briefs take only the current verified transcript and share
   const { registerArtDelegate } = await import('../src/art-delegate.js');
   const group = Array.from(TEST_GROUP_IDS)[0]!;
   let before!: (event: object, ctx: object) => { block?: boolean } | undefined;
+  type Factory = (ctx: { sessionKey: string }) => { execute(id: string, params: object): Promise<{ details: { status: string } }> };
+  let delegate!: Factory;
   const api = {
-    config: {}, pluginConfig: {}, registerTool() {},
+    config: {}, pluginConfig: {}, registerTool(factory: Factory, options: { name: string }) {
+      if (options.name === 'amadeus_delegate') delegate = factory;
+    },
     on(name: string, handler: typeof before) { if (name === 'before_tool_call') before = handler; },
     logger: { info() {}, warn() {} },
   } as unknown as OpenClawPluginApi;
@@ -265,7 +269,7 @@ test('group voice art briefs take only the current verified transcript and share
     const runId = 'voice-art-' + index;
     const plan = boundary.createWhatsAppPlan({
       sessionKey, accountId, conversationId: group, messageId: 'voice-art', inboundVoice: true,
-      artRequest: 'audio placeholder', ...(index ? { artTranscript: '画一把伞' } : {}),
+      artRequest: 'audio placeholder', ...(index ? { artTranscript: '画一把伞' } : {}), deferAnimation() {},
       start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendText: unexpected, sendDocument: unexpected,
     });
     plan.replyOptions.onAgentRunStart(runId);
@@ -273,6 +277,7 @@ test('group voice art briefs take only the current verified transcript and share
     assert.equal(deliveryRuns.artBrief(runId, sessionKey)?.request, index ? '画一把伞' : undefined);
     const event = actor === 'mayuri' ? { toolName: 'image_generate', params: {}, runId }
       : { toolName: 'amadeus_delegate', params: { to: 'mayuri', task: 'image', receiptText: '真由理来画吧' }, runId };
-    assert.equal(Boolean(before(event, { sessionKey })?.block), index !== 1);
+    assert.equal(Boolean(before(event, { sessionKey, toolCallId: runId })?.block), index !== 1);
+    if (index === 1) assert.equal((await delegate({sessionKey}).execute(runId, event.params)).details.status, 'queued');
   }
 });
