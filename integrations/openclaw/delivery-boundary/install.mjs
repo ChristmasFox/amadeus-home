@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { readFile, writeFile, readdir, mkdtemp, rename, chmod, stat, rm } from 'node:fs/promises';
+import { readFile, writeFile, realpath, readdir, mkdtemp, rename, chmod, stat, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,101 @@ export const PIN = Object.freeze({
   archiveSha512: '7165c4691a4802b72141f6a4410860c3c4406104010ad9b11e662274d2209cdc24f897304ca540c370b2aa3c046d747de58f8af2dd12588641f32a0c79c06c06',
 });
 function parser(hostRoot) { return createRequire(join(hostRoot, 'package.json'))('acorn'); }
+// The pinned WhatsApp client (Baileys 7.0.0-rc14) has StickerPackMessage
+// but predates the native pack sender. Keep the three small format additions
+// pinned to its exact sources. Remove once the channel ships the 7.2.4 API.
+// https://baileys.wiki/release-notes/v7-2-4
+const packSupport = [
+  ['Defaults/index.js', 'e89ef7fb3384c931b96918592b125bbbf96e5d177c0803a72ae437e7c46d7d64', [
+    ["sticker: '/mms/image',", "sticker: '/mms/image',\n    'sticker-pack': '/mms/sticker-pack',\n    'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack',"],
+    ["sticker: 'Image',", "sticker: 'Image',\n    'sticker-pack': 'Sticker Pack',\n    'thumbnail-sticker-pack': 'Sticker Pack Thumbnail',"],
+  ]],
+  ['Socket/messages-send.js', '81387f00b457ea28b481b1320bfdbf5ada766305f6f2bc7033931f49811519dc', [
+    ['else if (message.stickerMessage) {', "else if (message.stickerPackMessage) return 'sticker_pack';\n        else if (message.stickerMessage) {"],
+  ]],
+  ['Utils/messages-media.js', '22730bc93f1728e6b5866f8d50af67cdcaff6e23a1260450ac7b4bd082e187c0', [
+    // WhatsApp downloads the preview using the pack's media key, with the
+    // separate thumbnail label above. All other uploads keep fresh keys.
+    ['encryptedStream = async (media, mediaType, { logger,', 'encryptedStream = async (media, mediaType, { packKey, logger,'],
+    ['const mediaKey = Crypto.randomBytes(32);', "const mediaKey = mediaType === 'thumbnail-sticker-pack' ? packKey : Crypto.randomBytes(32);"],
+  ]],
+];
+
+export async function installPackSupport(lib, verify = false) {
+  const changes = [];
+  for (const [file, expected, edits] of packSupport) {
+    const path = join(lib, file);
+    const current = await readFile(path, 'utf8');
+    const original = edits.reduce((text, [before, after]) => text.replace(after, before), current);
+    if (createHash('sha256').update(original).digest('hex') !== expected) throw Error('sticker_pack_upstream_changed:' + file);
+    const next = edits.reduce((text, [before, after]) => {
+      if (text.split(before).length !== 2) throw Error('sticker_pack_anchor:' + file);
+      return text.replace(before, after);
+    }, original);
+    if (current === next) continue;
+    if (verify || current !== original) throw Error('sticker_pack_patch_mismatch:' + file);
+    changes.push({ path, next });
+  }
+  for (const { path, next } of changes) {
+    const temporary = path + '.pack-tmp';
+    await writeFile(temporary, next, { mode: (await stat(path)).mode & 0o777 });
+    await rename(temporary, path);
+  }
+}
+
+export async function amadeusRelayStickerPack(sock, jid, pack, messageId, lib) {
+  if (!/^[1-9]\d{6,14}@s\.whatsapp\.net$/u.test(jid) || !/^[0-9A-F]{32}$/u.test(messageId) ||
+      pack?.stickerPackId !== messageId || !Buffer.isBuffer(pack.archive) || !Buffer.isBuffer(pack.preview)) {
+    throw Error('invalid_sticker_pack');
+  }
+  const { encryptedStream, generateWAMessageFromContent, proto } = lib;
+  const { unlink } = await import('node:fs/promises');
+  async function upload(data, mediaType, packKey) {
+    const file = await encryptedStream(data, mediaType, { packKey });
+    try {
+      const result = await sock.waUploadToServer(file.encFilePath, {
+        mediaType, fileEncSha256B64: file.fileEncSha256.toString('base64'), timeoutMs: 15000,
+      });
+      if (!result?.directPath) throw Error('sticker_pack_upload_failed');
+      return { ...file, directPath: result.directPath };
+    } finally {
+      await unlink(file.encFilePath).catch(() => console.warn('STICKER_PACK_CLEANUP=failed'));
+    }
+  }
+  const archive = await upload(pack.archive, 'sticker-pack');
+  const preview = await upload(pack.preview, 'thumbnail-sticker-pack', archive.mediaKey);
+  const full = generateWAMessageFromContent(jid, { stickerPackMessage: {
+    stickerPackId: pack.stickerPackId, name: pack.name, publisher: 'Future Gadget Lab',
+    trayIconFileName: pack.trayIconFileName, stickers: pack.stickers, stickerPackSize: pack.archive.length,
+    fileLength: archive.fileLength, fileSha256: archive.fileSha256, fileEncSha256: archive.fileEncSha256,
+    mediaKey: archive.mediaKey, mediaKeyTimestamp: Math.floor(Date.now() / 1000), directPath: archive.directPath,
+    thumbnailDirectPath: preview.directPath, thumbnailSha256: preview.fileSha256, thumbnailEncSha256: preview.fileEncSha256,
+  } }, { userJid: sock.user.id, messageId });
+  if (!full.message?.stickerPackMessage || full.key.id !== messageId) throw Error('invalid_sticker_pack_message');
+  // Listen before relay, since a device receipt can beat the send promise.
+  let settle;
+  const ack = new Promise(resolve => { settle = resolve; });
+  const update = rows => {
+    for (const row of rows) {
+      if (row.key?.id !== messageId || !row.key.fromMe) continue;
+      if (row.update?.status >= proto.WebMessageInfo.Status.DELIVERY_ACK) settle(true);
+      if (row.update?.status === proto.WebMessageInfo.Status.ERROR) settle(false);
+    }
+  };
+  let timer;
+  sock.ev.on('messages.update', update);
+  try {
+    if (await sock.relayMessage(jid, full.message, { messageId }) !== messageId) throw Error('missing_pack_receipt');
+    timer = setTimeout(() => settle(undefined), 8000);
+    const delivered = await ack;
+    if (delivered === false) throw Error('sticker_pack_rejected');
+    return { ...full, packDelivered: delivered === true };
+  } finally {
+    clearTimeout(timer);
+    sock.ev.off('messages.update', update);
+  }
+}
+
 export function installSource(original, template, hostRoot, statusTemplate) {
   if (createHash('sha256').update(original).digest('hex') !== PIN.moduleSha256) throw new Error('pinned_whatsapp_module_digest_mismatch');
   const ast = parser(hostRoot).parse(original, { ecmaVersion: 'latest', sourceType: 'module' });
@@ -38,6 +133,7 @@ export function installSource(original, template, hostRoot, statusTemplate) {
   const sender = output.slice(start, end);
   output = output.slice(0, start) + 'const { reply, sendMedia } = amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage);\n' + output.slice(end);
   output += `
+${amadeusRelayStickerPack.toString()}
 // Keep the stanza edit flag and original key. Only the body of the owner DM
 // progress edit changes. A failed relay must never become a new text message.
 async function amadeusWrappedEdit(sock, jid, content) {
@@ -83,10 +179,11 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
       const artRecipient = !shouldBypassMention && amadeusArtworkRecipient(params, conversationId, replyContext, sender);
       if (artRecipient && artRecipient !== admission.accountId) return { shouldProcess: false };`],
     ['const sendTrackedMessage = async (jid, content, sendOptions) => {',
-      'const sendTrackedMessage = async (jid, content, sendOptions, wrappedEdit = false) => {'],
+      'const sendTrackedMessage = async (jid, content, sendOptions, specialSend = false) => {'],
     ['const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:',
-      `if (wrappedEdit === true) {
-          const send = amadeusWrappedEdit(currentSock, jid, content);
+      `if (specialSend === true || specialSend === "sticker-pack") {
+          const send = specialSend === true ? amadeusWrappedEdit(currentSock, jid, content) :
+            amadeusRelayStickerPack(currentSock, jid, content, sendOptions.messageId, await import('baileys'));
           const sent = await withWhatsAppSocketOperationTimeout("sendMessage", send, sendOperationTimeoutMs,
             () => trackLateAcceptedSend(jid, send));
           rememberOutboundMessage(jid, sent);
@@ -94,12 +191,19 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
         }
         const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:`],
     ['if (!shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;',
-      'if (wrappedEdit === true || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
+      'if (specialSend === true || specialSend === "sticker-pack" || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
     ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
     ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn, amadeusQuoteSender: visibleReplyTo?.sender, amadeusQuoteId: visibleReplyTo?.id,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,
+        sendOwnerStickerPack: options.accountId === "secondary" ? async (jid, pack, messageId) => {
+          const ownerSession = 'agent:main:whatsapp:secondary:direct:+' + jid.split('@')[0];
+          if (!globalThis.__amadeusDeliveryBoundaryV2_20260930?.wrappedReceiptEdit?.(ownerSession, options.accountId))
+            throw Error('owner_unavailable');
+          const result = await socketSession.sendTrackedMessage(jid, pack, { messageId }, "sticker-pack");
+          return { ...normalizeWhatsAppSendResult(result, "sticker"), delivered: result.packDelivered };
+        } : undefined,
         sendArtworkIntro: options.accountId === "mayuri" ? async (group, text, nextOptions, accepted) => {
           const result = await socketSession.sendTrackedMessage(group, { text }, nextOptions());
           const key = result?.key;
@@ -163,6 +267,7 @@ export function verifyLiveSource(live, template, hostRoot, statusTemplate) {
   const missing = expected.filter((key) => !actual.has(key));
   if (!live.includes('__amadeusDeliveryBoundaryV2_20260930')) missing.push('boundary_global');
   if (statusTemplate !== undefined && !live.includes(statusTemplate.trim())) missing.push('status_reaction_controller');
+  if (!live.includes('sendOwnerStickerPack:') || !live.includes('amadeusRelayStickerPack(')) missing.push('sticker_pack');
   if (missing.length) throw new Error(`live_whatsapp_boundary_hooks_missing:${missing.join(',')}`);
   return expected;
 }
@@ -225,9 +330,12 @@ export async function main(argv = process.argv.slice(2)) {
   if (JSON.parse(await readFile(join(hostRoot, 'package.json'), 'utf8')).version !== PIN.version) throw new Error('pinned_openclaw_version_mismatch');
   const targets = await locate(root);
   if (targets.length !== 1) throw new Error('pinned_whatsapp_package_count_mismatch');
-  const target = targets[0];
+  const target = await realpath(targets[0]);
   if (JSON.parse(await readFile(join(target, 'package.json'), 'utf8')).version !== PIN.version) throw new Error('pinned_whatsapp_version_mismatch');
+  const lib = dirname(createRequire(join(target, 'package.json')).resolve('baileys'));
+  if (lib !== join(target, 'node_modules/baileys/lib')) throw Error('unexpected_shared_whatsapp_dependency');
   if (argv.includes('--verify')) {
+    await installPackSupport(lib, true);
     const template = await readFile(new URL('./whatsapp-plan.js', import.meta.url), 'utf8');
     const statusTemplate = await readFile(new URL('./whatsapp-status-reaction.js', import.meta.url), 'utf8');
     const hooks = verifyLiveSource(await readFile(join(target, 'dist', PIN.module), 'utf8'), template, hostRoot, statusTemplate);
@@ -241,6 +349,7 @@ export async function main(argv = process.argv.slice(2)) {
   const template = await readFile(new URL('./whatsapp-plan.js', import.meta.url), 'utf8');
   const statusTemplate = await readFile(new URL('./whatsapp-status-reaction.js', import.meta.url), 'utf8');
   const output = installSource(original, template, hostRoot, statusTemplate);
+  await installPackSupport(lib);
   const path = join(target, 'dist', PIN.module); const mode = (await stat(path)).mode & 0o777;
   const temporary = `${path}.delivery-tmp`; await writeFile(temporary, output); await chmod(temporary, mode); await rename(temporary, path);
   console.log('DELIVERY_BOUNDARY=installed; host=2026.9.4; channel=2026.9.4; contract=2');

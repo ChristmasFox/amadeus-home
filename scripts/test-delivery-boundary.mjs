@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { amadeusRelayStickerPack } from '../integrations/openclaw/delivery-boundary/install.mjs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
@@ -931,6 +933,22 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     normalizeWhatsAppSendResult: (result, kind) => ({ providerAccepted: kind === 'video', messageId: result.key.id }),
   });
   assert.equal(animationSender('secondary'), undefined);
+  const packStart = transformed.indexOf('sendOwnerStickerPack: options.accountId');
+  const packEnd = transformed.indexOf('} : undefined', packStart) + '} : undefined'.length;
+  const packSender = accountId => vm.runInNewContext('({' + transformed.slice(packStart, packEnd) + '}).sendOwnerStickerPack', {
+    options: { accountId },
+    __amadeusDeliveryBoundaryV2_20260930: { wrappedReceiptEdit: session => session === 'agent:main:whatsapp:secondary:direct:+owner' },
+    socketSession: { sendTrackedMessage: async (...args) => { calls.push(args); return { key: { id: 'pack' }, packDelivered: true }; } },
+    normalizeWhatsAppSendResult: result => ({ providerAccepted: true, messageId: result.key.id }),
+  });
+  for (const actor of ['okabe', 'mayuri']) assert.equal(packSender(actor), undefined);
+  await assert.rejects(packSender('secondary')('other@s.whatsapp.net', {}, 'pack'), /owner_unavailable/);
+  const packReceipt = await packSender('secondary')('owner@s.whatsapp.net', {}, 'pack');
+  assert.equal(packReceipt.delivered, true);
+  assert.equal(packReceipt.messageId, 'pack');
+  const packSend = calls.pop();
+  assert.equal(packSend[2].messageId, 'pack');
+  assert.equal(packSend[3], 'sticker-pack');
   const stickerStart = transformed.indexOf('sendSticker: options.accountId');
   const stickerEnd = transformed.indexOf('} : undefined', stickerStart) + '} : undefined'.length;
   const stickerSender = accountId => vm.runInNewContext('({' + transformed.slice(stickerStart, stickerEnd) + '}).sendSticker', {
@@ -1222,6 +1240,60 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal(messages.at(-1).wrapped, enabled);
   }
   delete boundary.wrappedReceiptEdit;
+}
+{
+  const { mkdtemp, writeFile, rm, readdir } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = await mkdtemp(join(tmpdir(), 'lab-sticker-pack-'));
+  try {
+    const id = 'A'.repeat(32);
+    const jid = '1' + '0'.repeat(10) + '@s.whatsapp.net';
+    const pack = { name: 'Lab', stickerPackId: id, archive: Buffer.from('zip'), preview: Buffer.from('png'),
+      stickers: [{ fileName: 'one.webp' }, { fileName: 'two.webp' }], trayIconFileName: id + '.png' };
+    const ev = new EventEmitter();
+    let sends = 0;
+    const uploads = [];
+    const mediaKey = Buffer.alloc(32);
+    const baileys = {
+      proto: { WebMessageInfo: { Status: { ERROR: 0, DELIVERY_ACK: 3 } } },
+      async encryptedStream(data, type, options) {
+        const encFilePath = join(root, type);
+        assert.equal(options.packKey, type === 'sticker-pack' ? undefined : mediaKey);
+        await writeFile(encFilePath, data);
+        return { encFilePath, fileEncSha256: data, fileSha256: data, mediaKey, fileLength: data.length };
+      },
+      generateWAMessageFromContent: (remoteJid, message, options) => ({ key: { remoteJid, fromMe: true, id: options.messageId }, message }),
+    };
+    const socket = { ev, user: { id: 'lab' },
+      async waUploadToServer(path, { mediaType }) {
+        uploads.push(mediaType);
+        assert.equal(path, join(root, mediaType));
+        return { directPath: '/' + mediaType };
+      },
+      async relayMessage(to, message, options) {
+        sends++;
+        assert.equal(to, jid);
+        assert.deepEqual(Object.keys(message), ['stickerPackMessage']);
+        assert.equal(message.stickerPackMessage.stickers.length, 2);
+        assert.equal(message.stickerPackMessage.directPath, '/sticker-pack');
+        assert.equal(message.stickerPackMessage.thumbnailDirectPath, '/thumbnail-sticker-pack');
+        ev.emit('messages.update', [{ key: { id, fromMe: true }, update: { status: 3 } }]);
+        return options.messageId;
+      },
+    };
+    const relay = (sock, to = jid) => amadeusRelayStickerPack(sock, to, pack, id, baileys);
+    await assert.rejects(relay(socket, 'test@g.us'), /invalid_sticker_pack/);
+    assert.deepEqual(uploads, []);
+    assert.equal((await relay(socket)).packDelivered, true);
+    assert.deepEqual(uploads, ['sticker-pack', 'thumbnail-sticker-pack']);
+    assert.equal(sends, 1);
+    await assert.rejects(relay({ ...socket, waUploadToServer: async () => ({}) }), /upload_failed/);
+    await assert.rejects(relay({ ...socket, relayMessage: async () => 'different' }), /missing_pack_receipt/);
+    assert.equal(ev.listenerCount('messages.update'), 0);
+    assert.deepEqual(await readdir(root), []);
+    console.log('WHATSAPP_OWNER_STICKER_PACK=passed');
+  } finally { await rm(root, { recursive: true, force: true }); }
 }
 {
   const node = functionNode('amadeusWrappedEdit', transformed);

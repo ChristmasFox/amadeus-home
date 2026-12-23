@@ -1,6 +1,7 @@
 import { STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
 import { rememberArt } from './art-history.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
+import { registerStickerPackPreview } from './sticker-pack.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -264,6 +265,7 @@ export function resolveSticker(raw: unknown, session: string, runId?: string) {
 
 export function registerSticker(api: OpenClawPluginApi, enabled: (group: string) => boolean) {
   registerAnimatedSticker(api);
+  registerStickerPackPreview(api);
   function allowed(session?: string) {
     if (directArtist(session)) return true;
     const match = session?.match(/^agent:(main|mayuri|okabe):whatsapp:group:([^:]+)/u);

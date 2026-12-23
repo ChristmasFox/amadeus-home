@@ -1,0 +1,144 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { getChannelRuntimeContext } from 'openclaw/plugin-sdk/channel-runtime-context';
+import { ownerRouting } from './config.js';
+import { ownerDigits } from './dm-digest.js';
+
+type Pack = {
+  name: string;
+  stickerPackId: string;
+  trayIconFileName: string;
+  stickers: { fileName: string; isAnimated: boolean; mimetype: string }[];
+  archive: Buffer;
+  preview: Buffer;
+};
+type PackReceipt = { messageId: string; providerAccepted: boolean; delivered: boolean };
+type PackListener = {
+  assertSendReady(to: string): Promise<void>;
+  sendOwnerStickerPack(to: string, pack: Pack, messageId: string): Promise<PackReceipt>;
+};
+type Controller = { getActiveListener(): PackListener | undefined };
+
+// Use the image's existing Pillow runtime. Preserve WebP bytes (including
+// animation) and produce a stored ZIP, a tray icon and the chat preview.
+const build = String.raw`
+import base64, hashlib, io, json, sys, zipfile
+from PIL import Image
+
+def png(im):
+    out = io.BytesIO()
+    im.save(out, format="PNG")
+    return out.getvalue()
+
+def encode(data):
+    return base64.b64encode(data).decode("ascii")
+
+request = json.load(sys.stdin)
+tray = request["id"] + ".png"
+archive = io.BytesIO()
+preview = Image.new("RGBA", (600, 600))
+items = []
+with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as z:
+    for index, encoded in enumerate(request["stickers"]):
+        data = base64.b64decode(encoded, validate=True)
+        with Image.open(io.BytesIO(data), formats=["WEBP"]) as image:
+            if image.size != (512, 512) or image.n_frames > 150:
+                raise ValueError()
+            animated = image.n_frames > 1
+            if len(data) > (500000 if animated else 100000):
+                raise ValueError()
+            if animated and image.info.get("loop") != 0:
+                raise ValueError()
+            first = image.convert("RGBA")
+            duration = 0
+            for frame in range(image.n_frames):
+                image.seek(frame)
+                image.load()
+                if animated:
+                    duration += image.info["duration"]
+                    if image.info["duration"] < 20 or duration > 10000:
+                        raise ValueError()
+        name = encode(hashlib.sha256(data).digest()).replace("/", "-") + ".webp"
+        if name in z.namelist():
+            raise ValueError()
+        z.writestr(name, data)
+        items.append({"fileName": name, "isAnimated": animated, "mimetype": "image/webp"})
+        if not index:
+            icon = png(first.resize((252, 252), Image.Resampling.LANCZOS))
+        if index < 4:
+            preview.alpha_composite(first.resize((250, 250), Image.Resampling.LANCZOS),
+                                    (25 + (index % 2) * 300, 25 + (index // 2) * 300))
+    z.writestr(tray, icon)
+print(json.dumps({"stickers": items, "archive": encode(archive.getvalue()), "preview": encode(png(preview))}))
+`;
+
+export function preparePack(name: string, id: string, stickers: string[]): Promise<Pack> {
+  return new Promise((resolve, reject) => {
+    const child = execFile('/usr/bin/python3', ['-I', '-c', build], {
+      timeout: 12_000, maxBuffer: 7 * 1024 * 1024, env: { PATH: '/usr/bin:/bin' },
+    }, (error, output) => {
+      if (error) return reject(Error('invalid_stickers'));
+      try {
+        const result = JSON.parse(output);
+        resolve({
+          name, stickerPackId: id, trayIconFileName: id + '.png', stickers: result.stickers,
+          archive: Buffer.from(result.archive, 'base64'), preview: Buffer.from(result.preview, 'base64'),
+        });
+      } catch { reject(Error('invalid_stickers')); }
+    });
+    child.stdin!.on('error', () => reject(Error('invalid_stickers')));
+    child.stdin!.end(JSON.stringify({ id, stickers }));
+  });
+}
+
+// Admin preview has no recipient or account parameter and is never an agent
+// tool. A lost receipt must not turn one pack into another send.
+export function packDelivery(owner: () => Promise<string | undefined>, listener: () => PackListener | undefined,
+  prepare = preparePack) {
+  const receipts = new Map<string, Promise<PackReceipt>>();
+  return async (params: Record<string, unknown>) => {
+    const { name, idempotencyKey, stickers } = params;
+    if (Object.keys(params).length !== 3 || typeof name !== 'string' || !name.trim() || name.length > 64 || /\p{C}/u.test(name) ||
+        typeof idempotencyKey !== 'string' || !/^[a-zA-Z0-9_-]{12,96}$/u.test(idempotencyKey) ||
+        !Array.isArray(stickers) || stickers.length < 2 || stickers.length > 6 || new Set(stickers).size !== stickers.length ||
+        !stickers.every(b => typeof b === 'string' && b.length > 0 && b.length <= 666668 && Buffer.from(b, 'base64').toString('base64') === b)) {
+      throw Error('invalid_request');
+    }
+    const target = await owner();
+    if (!target || !/^[1-9]\d{6,14}$/u.test(target)) throw Error('owner_unavailable');
+    const id = createHash('sha256').update('sticker-pack:' + target + ':' + idempotencyKey).digest('hex').slice(0, 32).toUpperCase();
+    const existing = receipts.get(id);
+    if (existing) return existing;
+    const send = async () => {
+      const pack = await prepare(name.trim(), id, stickers);
+      const sender = listener();
+      if (!sender?.sendOwnerStickerPack) throw Error('owner_unavailable');
+      const jid = target + '@s.whatsapp.net';
+      await sender.assertSendReady(jid);
+      if (await owner() !== target) throw Error('owner_unavailable');
+      const receipt = await sender.sendOwnerStickerPack(jid, pack, id);
+      if (receipt?.providerAccepted !== true || receipt.messageId !== id) throw Error('missing_receipt');
+      return { messageId: id, providerAccepted: true, delivered: receipt.delivered === true };
+    };
+    if (receipts.size >= 128) receipts.delete(receipts.keys().next().value!);
+    const task = send();
+    receipts.set(id, task);
+    return task;
+  };
+}
+
+export function registerStickerPackPreview(api: OpenClawPluginApi) {
+  const deliver = packDelivery(async () => ownerRouting(api).ownerWhatsappAccountId === 'secondary' ? ownerDigits(api) : undefined,
+    () => (getChannelRuntimeContext({
+      channelRuntime: api.runtime.channel, channelId: 'whatsapp', accountId: 'secondary', capability: 'connection-controller',
+    }) as Controller | undefined)?.getActiveListener());
+  api.registerGatewayMethod('amadeus.sticker.pack.preview', async ({ params, respond }) => {
+    try { respond(true, await deliver(params)); }
+    catch (error) {
+      const reason = error instanceof Error && /^(invalid_request|invalid_stickers|owner_unavailable|missing_receipt)$/u.test(error.message)
+        ? error.message : 'delivery_failed';
+      respond(false, undefined, { code: 'UNAVAILABLE', message: reason });
+    }
+  }, { scope: 'operator.admin' });
+}
