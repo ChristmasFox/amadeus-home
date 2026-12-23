@@ -601,6 +601,18 @@ test('direct caption has its own source, theater and reaction without a generati
   assert.deepEqual(draft?.source, png);
   assert.equal(draft?.options.text, '快下班啦');
   assert.equal(draft?.options.keepBackground, true);
+
+  const batch = turn('mayuri', [path], state, false, path, true);
+  const preserve: boolean[] = [];
+  batch.overrides.stickerProofReview = async (_, _scope, rows) => {
+    preserve.push(...rows.map(row => row.preserveExistingText === true));
+    return rows.map(() => 2);
+  };
+  await batch.submit({ command: { action: 'batch', operation: 'caption', items: [{ text: '早' }, { text: '晚' }] } });
+  batch.plan.finalize({});
+  await Promise.all(batch.jobs);
+  assert.deepEqual(preserve, [true, true]);
+  assert.equal(batch.packs.length, 1);
 });
 
 test('allow independent lettering changes including resets without accepting font paths', () => {
@@ -777,8 +789,9 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
   }
 }
 
-test('unusable public pack names fall back to the cover caption or artist without exposing other fields', async () => {
-  for (const packName of [undefined, ' ', '太'.repeat(65), '私钥', 'a@b', '＠朋友', 'a\nb', 'a\u202eb',
+const numericNames = ['202.555.0123', '(202) 555-0123', '（２０２）５５５．０１２３', [1, 2, 3, 4].join('.')];
+test('unusable public pack names fall back to the cover caption', async () => {
+  for (const packName of [...numericNames, undefined, ' ', '太'.repeat(65), '私钥', 'a@b', '＠朋友', 'a\nb', 'a\u202eb',
     'https://example.org', '/home/test', 'C:\\temp', '1234567890', '１２３４５６７８９０', 'agent:main:whatsapp:direct:peer']) {
     const job = turn('mayuri');
     const command = { action: 'batch', operation: 'create', ...(packName !== undefined && { packName }),
@@ -790,7 +803,10 @@ test('unusable public pack names fall back to the cover caption or artist withou
     assert.equal(job.packs[0]?.name, '早安');
     assert.equal(job.requests.length, 1);
   }
-  for (const text of ['', '@朋友']) {
+});
+
+test('an unsafe cover caption falls back to the artist without exposing other fields', async () => {
+  for (const text of ['', '@朋友', ...numericNames]) {
     const job = turn('main', [], '', false, undefined, false, undefined, 'peer');
     await job.submit({ command: { action: 'batch', operation: 'create', sharedPrompt: '画面细节', receiptText: '接到了。',
       items: [{ prompt: '隐私构图', description: '内部描述', text }, pair[1]] } });
@@ -1128,9 +1144,12 @@ test('all six sheet members, including an image-mode cover, keep independent dra
   const state = await realpath(await mkdtemp(join(tmpdir(), 'sheet-drafts-')));
   t.after(() => rm(state, { recursive: true, force: true }));
   const job = turn('mayuri', [], state);
-  const items = scenes(6).map((item, i) => i === 0
-    ? { ...item, letteringMode: 'image', text: '街角漫游', font: 'poster', color: '#6132ab', layout: 'top' }
-    : { ...item, letteringMode: 'local' });
+  const items = scenes(6).map((item, i) => {
+    if (i === 0) return { ...item, letteringMode: 'image', text: '街角漫游', font: 'poster', color: '#6132ab', layout: 'top' };
+    if (i === 1) return { ...item, description: '忘记密码的猫' };
+    if (i === 2) return { prompt: item.prompt, quality: item.quality, text: '---' };
+    return { ...item, letteringMode: 'local' };
+  });
   job.overrides.stickerRenderer = async source => {
     const card = Buffer.concat([webp, Buffer.from('4a554e4b020000000000', 'hex')]);
     card.writeUInt32LE(card.length - 8, 4);
@@ -1148,6 +1167,8 @@ test('all six sheet members, including an image-mode cover, keep independent dra
   const cards = unpack(job.packs[0]!);
   assert.deepEqual(cards.map(card => album.draft(card)?.options.text), items.map(item => item.text));
   assert.deepEqual(cards.map(card => album.draft(card)?.source), items.map((_, i) => Buffer.concat([png, Buffer.of(i)])));
+  assert.deepEqual(cards.map(card => album.draft(card)?.description),
+    ['作品简述0', '原创贴纸', '原创贴纸', '作品简述3', '作品简述4', '作品简述5']);
   assert.deepEqual(album.draft(cards[0]!)?.options, { text: '街角漫游', font: 'poster', color: '#6132ab', layout: 'top' });
   assert.doesNotMatch(job.requests[0]!.prompt, /街角漫游|后期字|embeddedText/);
   await mkdir(join(state, 'media/inbound'), { recursive: true });

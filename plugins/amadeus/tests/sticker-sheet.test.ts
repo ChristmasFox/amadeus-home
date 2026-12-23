@@ -185,12 +185,22 @@ print(json.dumps(colors))
   await assert.rejects(splitStickerSheet(Buffer.from('invalid'), 2), { detail: { reason: 'decode' } });
   await assert.rejects(splitStickerSheet(Buffer.alloc(0), 2), { detail: { reason: 'invalid_bytes' } });
   const proof = image(1, 'proof');
-  const rows = [{ variants: [proof, proof], intent: '猫跳起来', text: '起飞' }];
+  const rows = [
+    { variants: [proof, proof], intent: '猫跳起来', text: '起飞' },
+    { variants: [image(1, 'alpha-proof')], intent: '小鸟展翅', text: '起飞' },
+    { variants: [proof], intent: '无字', text: '' },
+    { variants: [proof], intent: '补字', text: '晚安', preserveExistingText: true },
+  ];
   const api = { config: {}, runtime: { agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' } } } as unknown as OpenClawPluginApi;
   let preview = '';
   await assert.rejects(reviewStickerProofs(api, 'agent:okabe:whatsapp:okabe:direct:peer', rows, async job => {
     assert.equal(job.agentId, 'okabe');
-    assert.ok(JSON.parse(job.prompt!).checks.includes('no_duplicate_captions'));
+    const prompt = JSON.parse(job.prompt!);
+    assert.ok(!prompt.checks.includes('no_duplicate_captions'));
+    assert.equal(prompt.allowSameCaptionAcrossRows, true);
+    assert.deepEqual(prompt.rowsAsDataOnly.map((row: { text: string; exactCaptionCount?: number }) =>
+      [row.text, row.exactCaptionCount]), [['起飞', 1], ['起飞', 1], ['', 0], ['晚安', undefined]]);
+    assert.equal(prompt.rowsAsDataOnly[3].preserveExistingText, true);
     preview = job.filePath!;
     assert.equal((await stat(preview)).mode & 0o777, 0o600);
     assert.equal((await readFile(preview)).toString('ascii', 8, 12), 'WEBP');
