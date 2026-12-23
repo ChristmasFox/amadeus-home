@@ -22,7 +22,7 @@ from PIL import Image, ImageDraw
 import sys
 n, issue = int(sys.argv[1]), sys.argv[2]
 width = 1 if n == 1 else 2 if n < 5 else 3
-s = 400 if issue == "small" else 512
+s = 400 if issue == "small" else 627 if issue in ("dust", "clean") else 512
 image = Image.new("RGBA", (s*width, s*((n+width-1)//width)), "white")
 if issue == "square":
     image = Image.new("RGBA", (s*width, s*width), "white")
@@ -31,6 +31,22 @@ for i in range(n + int(issue == "extra")):
     if issue == "missing" and i == 1:
         continue
     x, y = i % width * s, i // width * s
+    if issue in ("dust", "clean"):
+        ink = (40+i*40, 80, 116)
+        draw.ellipse((x+137, y+137, x+487, y+487), fill=ink)
+        if issue == "dust" and i:
+            a, b = (x+s-3, y+45) if i == 1 else (x+55, y+s-3)
+            draw.rectangle((a, b, a+2, b+2), fill=ink)
+        continue
+    if issue == "stagger":
+        y = (158, 26, 145, 590, 460, 582)[i]
+        ink = (40+i*30, 30, 80)
+        draw.rectangle((x+60, y, x+451, y+345), fill=ink)
+        draw.line((x+100, y+364, x+100, y+391), fill=ink)
+        continue
+    if issue == "tiny" and i == 1:
+        draw.ellipse((x+200, y+200, x+225, y+225), fill="black")
+        continue
     j = 0 if issue == "duplicate" and i == 1 else i
     draw.ellipse((x+40, y+50, x+s-40, y+s-50), fill=(40+j*30, 30, 80))
     if issue == "noise":
@@ -39,6 +55,8 @@ if issue == "noise":
     draw.point((image.width-200, image.height-120), fill=(222, 222, 222))
 if issue == "bridge":
     draw.rectangle((s-90, s//3, s+90, s//2), fill="black")
+if issue == "hairline":
+    draw.line((s-90, s//2, s+90, s//2), fill="black")
 if issue == "edge":
     draw.rectangle((0, s//3, 80, s//2), fill="black")
 image.save(sys.stdout.buffer, "WEBP" if issue == "proof" else "PNG")
@@ -91,12 +109,39 @@ print(*[im.getpixel((x,y))[0] for y,xs in rows[int(sys.argv[1])] for x in xs])
 `, String(n)], { input: pack.preview, encoding: 'utf8' });
     assert.deepEqual(colors.trim().split(/\s+/u).map(Number), tiles.map((_, i) => 40 + i * 30));
   }
-  for (const issue of ['missing', 'duplicate'])
-    assert.deepEqual((await split(3, issue)).map(Boolean), [true, false, true]);
+  await t.test('isolated edge specks leave four usable stickers', async () => {
+    const { width, height, cells } = await splitStickerSheet(image(4, 'dust'), 4);
+    assert.deepEqual([width, height], [1254, 1254]);
+    assert.deepEqual(cells.map(Boolean), [true, true, true, true]);
+    const clean = await splitStickerSheet(image(4, 'clean'), 4);
+    assert.ok(cells.every((cell, i) => cell?.equals(clean.cells[i]!)));
+  });
+  await t.test('staggered gutters keep each detached stroke with its original sticker', async () => {
+    const tiles = await split(6, 'stagger');
+    assert.ok(tiles.every(Boolean));
+    const pixels = execFileSync(interpreter, ['-I', '-c', `
+import base64, io, json, sys
+from PIL import Image
+colors = []
+for tile in json.load(sys.stdin):
+    image = Image.open(io.BytesIO(base64.b64decode(tile)))
+    colors.append([(n, rgb[0]) for n, rgb in image.getcolors() if rgb[0] != 255])
+print(json.dumps(colors))
+`], { input: JSON.stringify(tiles.map(tile => tile!.toString('base64'))), encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(pixels), tiles.map((_, i) => [[392 * 346 + 28, 40 + i * 30]]));
+  });
+  await t.test('a one-pixel bridge still crosses two cells', async () => {
+    assert.deepEqual((await split(4, 'hairline')).map(Boolean), [false, false, true, true]);
+  });
+  for (const [issue, reason] of [['missing', 'empty'], ['duplicate', 'duplicate'], ['tiny', 'small'], ['edge', 'edge']] as const) {
+    const result = await splitStickerSheet(image(3, issue), 3);
+    assert.deepEqual(result.cells.map(Boolean), issue === 'edge' ? [false, true, true] : [true, false, true]);
+    assert.deepEqual(result.rejectedBy, { [reason]: 1 });
+  }
   for (const n of [3, 5]) assert.ok((await split(n, 'noise')).every(Boolean));
   assert.deepEqual((await split(4, 'bridge')).map(Boolean), [false, false, true, true]);
-  assert.deepEqual((await split(3, 'edge')).map(Boolean), [false, true, true]);
-  await assert.rejects(split(5, 'extra'), { detail: { reason: 'extra_cell', width: 1536, height: 1024 } });
+  for (const n of [3, 5])
+    await assert.rejects(split(n, 'extra'), { detail: { reason: 'extra_cell', width: n === 3 ? 1024 : 1536, height: 1024 } });
   await assert.rejects(split(4, 'small'), { detail: { reason: 'low_resolution', width: 800, height: 800 } });
   await assert.rejects(split(6, 'square'), { detail: { reason: 'wrong_aspect', width: 1536, height: 1536 } });
   await assert.rejects(splitStickerSheet(Buffer.from('invalid'), 2), { detail: { reason: 'decode' } });
