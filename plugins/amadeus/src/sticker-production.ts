@@ -7,9 +7,9 @@ import { imageType, isGif } from './native-gif.js';
 import { lettering, type StickerOptions } from './sticker-design.js';
 import { renderStickerProofs } from './sticker-render.js';
 import { localStickerStep, type StickerLocalFailure } from './sticker-local.js';
-import { retainRejectedSheet } from './sticker-diagnostics.js';
+import { retainRejectedProofs, retainRejectedSheet } from './sticker-diagnostics.js';
 import { checkedChoices, reviewStickerProofs, sheetRequest, splitStickerSheet, StickerSheetError,
-  type SheetIssue, type StickerArtwork, type StickerProofRow, type StickerSheetDetail } from './sticker-sheet.js';
+  type ProofReason, type SheetIssue, type StickerArtwork, type StickerProofRow, type StickerSheetDetail } from './sticker-sheet.js';
 
 export function animatedWebP(bytes: Buffer) {
   return bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20]! & 2) !== 0;
@@ -84,6 +84,8 @@ export type StickerTrace = (event: StickerProgress |
   { stage: 'generate' | 'generated'; position: number; sheet: boolean } |
   { stage: 'generation_failed'; reason: ImageGenerationFailureReason } |
   ({ stage: 'sheet_invalid'; count?: number } & StickerSheetDetail) |
+  { stage: 'proof_rejected'; position: number; reason: ProofReason } |
+  { stage: 'reletter'; position: number } |
   { stage: 'review_rejected' | 'review_unavailable' } |
   { stage: 'retry' | 'local_failure'; reason: StickerLocalFailure['reason'] } |
   { stage: 'archived'; completed: number; total: number }) => void;
@@ -169,14 +171,15 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     return prepared;
   }
 
-  async function reviewSet(prepared: Prepared[]) {
+  let round = 0;
+  async function reviewSet(prepared: Prepared[], image?: Buffer) {
     const pending = sheet ? prepared : prepared.filter(p => p.result.variants.length > 1);
     if (!pending.length || prepared.length === 1) return [];
     check();
     progress?.({ stage: 'review' });
     const rows = pending.map(p => p.row);
     check();
-    const answers = await review(api, scope, rows, undefined, active).catch(() => {
+    const answers = await review(api, scope, rows, undefined, active, !!image).catch(() => {
       check();
       trace?.({ stage: 'review_unavailable' });
       if (sheet) throw Error('invalid_sticker_review');
@@ -184,8 +187,22 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     });
     check();
     const choices = checkedChoices(answers, rows);
-    pending.forEach((p, i) => { p.column = choices[i]!; });
-    return pending.filter(p => p.column === 0);
+    const rejected: { item: Prepared; reason: ProofReason }[] = [];
+    pending.forEach((item, i) => {
+      const choice = choices[i]!;
+      item.column = typeof choice === 'number' ? choice : choice.column;
+      if (item.column) return;
+      const reason = typeof choice === 'number' ? 'unspecified' : choice.reason;
+      rejected.push({ item, reason });
+      trace?.({ stage: 'proof_rejected', position: item.index + 1, reason });
+    });
+    if (image && rejected.length) {
+      await retainRejectedProofs(api, scope, first.itemId, ++round, image, rejected.map(({ item, reason }) => ({
+        position: item.index + 1, reason, source: item.source, variants: item.result.variants,
+      })));
+      check();
+    }
+    return rejected;
   }
 
   if (!sheet) {
@@ -224,6 +241,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     return { cells, damaged: rejected > count / 2 };
   }
 
+  let relettered = false;
   let unreviewed: (Buffer | undefined)[] = [];
   let approved: (Prepared | undefined)[] = [];
   for (const pass of ['original', 'redraw'] as const) {
@@ -241,13 +259,34 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     const cells = plans.map((_, i) => page?.cells[i] ?? unreviewed[i]);
     if (cells.some((cell, i) => !approved[i] && !cell && repaired.has(i))) break;
     const prepared = await prepare(cells, approved);
-    const rejected = await reviewSet(prepared);
-    if (!rejected.length) return prepared;
-    const withinBudget = redraw || repaired.size + rejected.length <= count / 2;
-    if (withinBudget && rejected.every(p => !repaired.has(p.index))) {
-      await repair(rejected, cells);
-      for (const { index } of rejected) prepared[index] = await proof(plans[index]!, cells[index]!);
-      if (!(await reviewSet(prepared)).length) return prepared;
+    let patched = false;
+    while (true) {
+      const rejected = await reviewSet(prepared, image);
+      if (!rejected.length) return prepared;
+      const local: typeof rejected = [], art: Prepared[] = [];
+      for (const { item, reason } of rejected) {
+        if (!relettered && reason.startsWith('text_') && item.design.text?.trim() && !item.design.animated)
+          local.push({ item, reason });
+        else art.push(item);
+      }
+      const withinBudget = redraw || repaired.size + art.length <= count / 2;
+      if (art.length && !patched && withinBudget && art.every(p => !repaired.has(p.index))) {
+        patched = true;
+        await repair(art, cells);
+        for (const item of art) prepared[item.index] = await proof(item, cells[item.index]!);
+      } else if (art.length || !local.length) break;
+      for (const { item, reason } of local) {
+        relettered = true;
+        trace?.({ stage: 'reletter', position: item.index + 1 });
+        const reposition = reason === 'text_position';
+        const design: StickerOptions = {
+          ...item.design, font: item.design.font === 'micro' ? 'zen' : 'micro',
+          fontSize: reposition ? 56 : 76, outlineWidth: 5, tilt: 0, curve: 0, shadow: false,
+        };
+        if (reposition && (!design.layout || design.layout === 'auto'))
+          design.layout = item.text.length <= 8 ? 'right' : 'top';
+        prepared[item.index] = await proof({ ...item, design }, item.source);
+      }
     }
     if (redraw) break;
     issue = 'review';

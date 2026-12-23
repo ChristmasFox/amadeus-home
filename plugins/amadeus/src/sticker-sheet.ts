@@ -442,21 +442,37 @@ export type StickerProofRow = {
   sharedArtwork?: boolean; preserveExistingText?: boolean;
 };
 
-export function proofChoices(output: string, rows: StickerProofRow[]): number[] {
+const letteringIssues = ['text_unreadable', 'text_mismatch', 'text_position'] as const;
+const artworkIssues = ['wrong_subject', 'wrong_expression', 'cropped', 'composition', 'duplicate', 'unexpected_text'] as const;
+const rejectionReasons = [...letteringIssues, ...artworkIssues];
+export type ProofReason = typeof rejectionReasons[number] | 'unspecified';
+type ProofChoice = number | { column: 0; reason: typeof rejectionReasons[number] };
+
+export function proofChoices(output: string, rows: StickerProofRow[]) {
   const text = output.trim();
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/iu.exec(text);
   const result: unknown = JSON.parse(fenced?.[1] ?? text);
   return checkedChoices(result, rows);
 }
 
-export function checkedChoices(result: unknown, rows: StickerProofRow[]): number[] {
-  if (!Array.isArray(result) || result.length !== rows.length ||
-      Array.from(result).some((v, i) => !Number.isInteger(v) || v < 0 || v > rows[i]!.variants.length))
+export function checkedChoices(result: unknown, rows: StickerProofRow[]): ProofChoice[] {
+  if (!Array.isArray(result) || result.length !== rows.length) throw Error('invalid_sticker_review');
+  return Array.from(result, (value, i) => {
+    const structured = value && typeof value === 'object' && !Array.isArray(value);
+    const numbered = structured && Object.hasOwn(value, 'row');
+    if (numbered && value.row !== i + 1) throw Error('invalid_sticker_review');
+    const fields = structured ? Object.keys(value).length - (numbered ? 1 : 0) : 1;
+    const column = structured ? value.column : value;
+    if (Number.isInteger(column) && column > 0 && column <= rows[i]!.variants.length && fields === 1) return column;
+    if (value === 0) return 0;
+    if (structured && column === 0 && fields === 2 && rejectionReasons.includes(value.reason))
+      return { column: 0, reason: value.reason };
     throw Error('invalid_sticker_review');
-  return result;
+  });
 }
 
-export async function reviewStickerProofs(api: OpenClawPluginApi, scope: string, rows: StickerProofRow[], inspect = describeImageFile, active = () => true) {
+export async function reviewStickerProofs(api: OpenClawPluginApi, scope: string, rows: StickerProofRow[],
+  inspect = describeImageFile, active = () => true, explain = false) {
   if (!rows.length || rows.length > 6 || rows.some(row => !row.variants.length || row.variants.length > 6))
     throw Error('invalid_sticker_proofs');
   const data = rows.map(({ variants }) => variants.map(bytes => bytes.toString('base64')));
@@ -479,7 +495,12 @@ export async function reviewStickerProofs(api: OpenClawPluginApi, scope: string,
         row: i + 1, columns: variants.length, ...brief,
         ...(!brief.preserveExistingText && { exactCaptionCount: brief.text.trim() ? 1 : 0 }),
       })),
-      output: { format: 'JSON array of integers only', length: rows.length,
+      output: explain ? {
+        format: 'JSON array only, one entry per row in order', length: rows.length,
+        accept: 'Return the best one-based column number. Accept minor cosmetic flaws if intent, completeness, placement and exact readable text are intact.',
+        reject: { column: 0, reason: 'Only if every column fails, choose one code. Prefer an artwork defect if both are present.' },
+        letteringOnly: letteringIssues, artwork: artworkIssues,
+      } : { format: 'JSON array of integers only', length: rows.length,
         value: 'best matching column number for each row in order, or 0 if none match' },
     });
     if (!active()) throw Error('sticker_cancelled');
