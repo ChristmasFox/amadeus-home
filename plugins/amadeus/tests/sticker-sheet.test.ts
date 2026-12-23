@@ -34,6 +34,10 @@ for i in range(n + int(issue == "extra")):
     if issue == "missing" and i == 1:
         continue
     x, y = i % width * s, i // width * s
+    if issue == "shared":
+        boxes = [(40, 40, 459, 519), (560, 50, 969, 459), (50, 610, 409, 969), (500, 550, 979, 979)]
+        draw.rectangle(boxes[i], fill=(40+i*30, 30, 80))
+        continue
     if issue in ("dust", "clean"):
         ink = (40+i*40, 80, 116)
         draw.ellipse((x+137, y+137, x+487, y+487), fill=ink)
@@ -122,8 +126,8 @@ print(*[im.getpixel((x,y))[0] for y,xs in rows[int(sys.argv[1])] for x in xs])
       assert.ok(cells.every((cell, i) => cell?.equals(clean.cells[i]!)), prefix + 'dust');
     }
   });
-  await t.test('staggered gutters keep each detached stroke with its original sticker', async () => {
-    const tiles = await split(6, 'stagger');
+  async function checkArtwork(issue: string, areas: number[]) {
+    const tiles = await split(areas.length, issue);
     assert.ok(tiles.every(Boolean));
     const pixels = execFileSync(interpreter, ['-I', '-c', `
 import base64, io, json, sys
@@ -134,11 +138,15 @@ for tile in json.load(sys.stdin):
     colors.append([(n, rgb[0]) for n, rgb in image.getcolors() if rgb[0] != 255])
 print(json.dumps(colors))
 `], { input: JSON.stringify(tiles.map(tile => tile!.toString('base64'))), encoding: 'utf8' });
-    assert.deepEqual(JSON.parse(pixels), tiles.map((_, i) => [[392 * 346 + 28, 40 + i * 30]]));
-  });
+    assert.deepEqual(JSON.parse(pixels), areas.map((area, i) => [[area, 40 + i * 30]]));
+  }
+  await t.test('staggered gutters keep each detached stroke with its original sticker', () =>
+    checkArtwork('stagger', Array(6).fill(392 * 346 + 28)));
   await t.test('a one-pixel bridge still crosses two cells', async () => {
     assert.deepEqual((await split(4, 'hairline')).map(Boolean), [false, false, true, true]);
   });
+  await t.test('a shared clear gutter keeps diagonally offset corners in their own cells', () =>
+    checkArtwork('shared', [420 * 480, 410 * 410, 360 * 360, 480 * 430]));
   for (const [issue, reason] of [['missing', 'empty'], ['duplicate', 'duplicate'], ['tiny', 'small'], ['edge', 'edge']] as const) {
     const result = await splitStickerSheet(image(3, issue), 3);
     assert.deepEqual(result.cells.map(Boolean), issue === 'edge' ? [false, true, true] : [true, false, true]);
