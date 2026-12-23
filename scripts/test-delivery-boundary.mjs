@@ -905,10 +905,12 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
 {
   const group = '123456@g.us', participant = 'human@lid', calls = [];
   const handoffs = [];
-  const registerHandoff = (chat, account) => {
+  const reserved = [];
+  const registerHandoff = (chat, account, id) => {
     assert.equal(chat,group);
     handoffs.push(account);
-    return 'handoff-' + handoffs.length;
+    if (id) reserved.push([account, id]);
+    return id ?? 'handoff-' + handoffs.length;
   };
   const introStart = transformed.indexOf('sendArtworkIntro: options.accountId');
   const introEnd = transformed.indexOf('} : undefined', introStart) + '} : undefined'.length;
@@ -949,6 +951,17 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   const packSend = calls.pop();
   assert.equal(packSend[2].messageId, 'pack');
   assert.equal(packSend[3], 'sticker-pack');
+  const groupStart = transformed.indexOf('sendGroupStickerPack: options.accountId');
+  const groupEnd = transformed.indexOf('} : undefined', groupStart) + '} : undefined'.length;
+  const groupSender = accountId => vm.runInNewContext('({' + transformed.slice(groupStart, groupEnd) + '}).sendGroupStickerPack', {
+    options: { accountId },
+    __amadeusDeliveryBoundaryV2_20260930: { groupRoundsEnabled: jid => jid === group },
+    socketSession: { sendTrackedMessage: async (...args) => { calls.push(args); return { key: { id: args[2].messageId } }; } },
+    normalizeWhatsAppSendResult: result => ({ providerAccepted: true, messageId: result.key.id }),
+  });
+  for (const actor of ['secondary', 'okabe']) assert.equal(groupSender(actor), undefined);
+  await assert.rejects(groupSender('mayuri')('other@g.us', {}, { quoted: { key: { remoteJid: 'other@g.us' } } }), /invalid_pack_reply/);
+  await assert.rejects(groupSender('mayuri')(group, {}, { quoted: { key: { remoteJid: 'other@g.us' } } }), /invalid_pack_reply/);
   const stickerStart = transformed.indexOf('sendSticker: options.accountId');
   const stickerEnd = transformed.indexOf('} : undefined', stickerStart) + '} : undefined'.length;
   const stickerSender = accountId => vm.runInNewContext('({' + transformed.slice(stickerStart, stickerEnd) + '}).sendSticker', {
@@ -965,7 +978,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assertSendReady: async jid => assert.equal(jid, group),
     sendArtworkImage, sendAnimation: animationSender('mayuri'),
     sendArtworkIntro: introSender('mayuri'),
-    sendSticker: stickerSender('mayuri'),
+    sendSticker: stickerSender('mayuri'), sendGroupStickerPack: groupSender('mayuri'),
     sendReaction: async (...args) => calls.push(args),
     sendMessage: async (...args) => { calls.push(args); return { providerAccepted: true, messageId: 'delivered' }; },
   };
@@ -1119,11 +1132,6 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal(to, group);
     assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
     assert.deepEqual({ ...quote }, quoted);
-    await handoff.sendSticker(bytes, undefined, true);
-    const batchId = calls.pop()[2].messageId;
-    assert.equal(handoffs.at(-1), 'mayuri');
-    await handoff.sendSticker(bytes, undefined, true);
-    assert.notEqual(calls.pop()[2].messageId, batchId);
     await handoff.sendSticker(motion);
     assert.deepEqual({ ...calls.pop()[1] }, motionPayload);
   }
@@ -1156,6 +1164,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     }}});
   await port.sendSavedSticker(motion);
   await port.sendSticker(bytes, '出招');
+  assert.equal(port.sendStickerPack, undefined);
   delete duelBoundary.stickerDuel;
   const sticker = { kind: 'sticker', path: '/inbound/saved.webp', contentType: 'image/webp' };
   for (const accountId of ['secondary', 'mayuri', 'okabe']) {
@@ -1177,6 +1186,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' }, inbound: { ...input.inbound, media: [sticker] } });
   assert.equal(port.inboundSticker, undefined);
   assert.equal(port.sendSavedSticker, undefined);
+  assert.equal(port.sendStickerPack, undefined);
   for (const accountId of ['secondary', 'mayuri', 'okabe']) {
     const agent = accountId === 'secondary' ? 'main' : accountId;
     const sessionKey = 'agent:' + agent + ':whatsapp:' + accountId + ':direct:peer';
@@ -1193,6 +1203,45 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal((await port.sendSavedSticker(bytes)).messageId, 'direct');
     assert.equal((await port.sendSticker(bytes)).messageId, 'direct');
   }
+  testScope.buildQuotedMessageOptions = ({ messageId, remoteJid, participant, fromMe, messageText }) => ({
+    quoted: { key: { id: messageId, remoteJid, participant, fromMe }, message: { conversation: messageText } },
+  });
+  const pack = { stickerPackId: 'B'.repeat(32) };
+  for (const accountId of ['secondary', 'mayuri', 'okabe']) {
+    const agent = accountId === 'secondary' ? 'main' : accountId;
+    const route = { ...input.route, accountId };
+    for (const direct of [true, false]) {
+      const chatJid = direct ? '1234567@lid' : group;
+      const prior = reserved.length;
+      const states = [];
+      make({ ...input, route: { ...route, sessionKey: direct ? 'agent:' + agent + ':whatsapp:' + accountId + ':direct:peer' : route.sessionKey },
+        amadeusTurn: { active: true, sending: () => states.push('sending') },
+        inbound: { ...input.inbound, conversation: { id: direct ? 'peer' : group } },
+        transport: { ...input.transport, conversationKind: direct ? 'direct' : 'group', chatJid,
+          sendMedia: async (payload, options) => {
+            assert.deepEqual({ ...payload }, { amadeusStickerPack: pack });
+            assert.equal(options.quoted.key.id, 'm');
+            assert.equal(options.quoted.key.remoteJid, chatJid);
+            if (!direct) assert.deepEqual(reserved.at(-1), [accountId, pack.stickerPackId]);
+            return { providerAccepted: true, messageId: options.messageId };
+          } },
+      });
+      assert.equal((await port.sendStickerPack(pack)).messageId, pack.stickerPackId);
+      assert.deepEqual(states, ['sending']);
+      assert.equal(reserved.length, prior + Number(!direct));
+    }
+    if (accountId === 'mayuri') continue;
+    const handoff = await port.openMayuri('sticker');
+    assert.equal((await handoff.sendStickerPack(pack)).messageId, pack.stickerPackId);
+    assert.deepEqual(reserved.at(-1), ['mayuri', pack.stickerPackId]);
+    const [to, payload, options, special] = calls.pop();
+    assert.equal(to, group);
+    assert.equal(payload, pack);
+    assert.equal(options.quoted.key.id, 'm');
+    assert.equal(options.quoted.key.participant, participant);
+    assert.equal(special, 'sticker-pack');
+    assert.equal((await port.openMayuri('image')).sendStickerPack, undefined);
+  }
   console.log('WHATSAPP_NATIVE_STICKER_SELF_AND_DELEGATE=passed');
 }
 {
@@ -1202,7 +1251,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     normalizeWhatsAppSendResult: result => ({ providerAccepted: true, keys: [result.key], messageId: result.key.id }),
   });
   const messages = [];
-  const { reply } = makeTransport('chat', { resolveOutboundMentions: async (_, text) => ({ text }) },
+  const { reply, sendMedia } = makeTransport('chat', { resolveOutboundMentions: async (_, text) => ({ text }) },
     async (jid, content, quote, wrapped) => {
       messages.push({ jid, content, quote, wrapped });
       return { key: { id: 'receipt-' + messages.length, remoteJid: jid, fromMe: true } };
@@ -1240,6 +1289,11 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal(messages.at(-1).wrapped, enabled);
   }
   delete boundary.wrappedReceiptEdit;
+  const pack = { stickerPackId: 'C'.repeat(32) };
+  await assert.rejects(sendMedia({ amadeusStickerPack: pack }, { quoted: { key: { remoteJid: 'foreign' } } }), /invalid_pack_reply/);
+  await sendMedia({ amadeusStickerPack: pack }, { quoted: { key: { remoteJid: 'chat' } } });
+  assert.equal(messages.at(-1).content, pack);
+  assert.equal(messages.at(-1).wrapped, 'sticker-pack');
 }
 {
   const { mkdtemp, writeFile, rm, readdir } = await import('node:fs/promises');
@@ -1290,6 +1344,27 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal(sends, 1);
     await assert.rejects(relay({ ...socket, waUploadToServer: async () => ({}) }), /upload_failed/);
     await assert.rejects(relay({ ...socket, relayMessage: async () => 'different' }), /missing_pack_receipt/);
+    const reply = remoteJid => ({ key: { remoteJid, id: 'request', fromMe: false, participant: '123@lid' }, message: { conversation: '做两张' } });
+    const group = '123456@g.us';
+    const before = uploads.length;
+    for (const invalid of [undefined, reply('foreign@g.us'), { key: { ...reply(group).key, participant: undefined } }])
+      await assert.rejects(amadeusRelayStickerPack(socket, group, pack, id, baileys, invalid), /invalid_sticker_pack/);
+    assert.equal(uploads.length, before);
+    for (const target of [group, jid, '1234567@lid']) {
+      const quoted = reply(target);
+      const result = await amadeusRelayStickerPack({ ...socket, async relayMessage(to, content, options) {
+        assert.equal(to, target);
+        assert.equal(options.messageId, id);
+        assert.equal(content.stickerPackMessage.stickers.length, 2);
+        assert.equal(ev.listenerCount('messages.update'), 0);
+        return id;
+      } }, target, pack, id, { ...baileys, generateWAMessageFromContent(to, message, options) {
+        assert.equal(options.quoted, quoted);
+        return baileys.generateWAMessageFromContent(to, message, options);
+      } }, quoted);
+      assert.equal(result.key.id, id);
+      assert.equal(result.key.remoteJid, target);
+    }
     assert.equal(ev.listenerCount('messages.update'), 0);
     assert.deepEqual(await readdir(root), []);
     console.log('WHATSAPP_OWNER_STICKER_PACK=passed');

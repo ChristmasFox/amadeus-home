@@ -247,6 +247,18 @@ function createWhatsAppReplyPlan(params) {
   const duelQuote = (account, batch = false) => duel || (batch && humanGroup)
     ? { ...stickerQuote(), messageId: amadeusTurnJournal().registerHandoff(companionTurn.chatJid, account) }
     : stickerQuote();
+  const allowPack = !duel && !fromExternal && messageId && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId) &&
+    (direct ? !params.transport.chatJid.endsWith('@g.us') : humanGroup && boundary.groupRoundsEnabled?.(companionTurn.chatJid));
+  const packOptions = (account, pack) => {
+    const options = stickerQuote();
+    if (options?.quoted?.key?.id !== messageId || options.quoted.key.remoteJid !== params.transport.chatJid)
+      throw Error('invalid_pack_reply');
+    const id = pack.stickerPackId;
+    // Reserve the actual pack stanza before relay so no companion answers it.
+    if (humanGroup) amadeusTurnJournal().registerHandoff(companionTurn.chatJid, account, id);
+    markSending();
+    return { ...options, messageId: id };
+  };
   const attachment = params.inbound.media?.length === 1 ? params.inbound.media[0] : undefined;
   const preferredArtist = (() => {
     if (!humanGroup) return;
@@ -269,6 +281,8 @@ function createWhatsAppReplyPlan(params) {
     artRequest: humanGroup && !inboundVoice ? params.inbound.message?.rawBody?.trim() : undefined,
     artTranscript,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
+    sendStickerPack: allowPack ? async pack => receipt(await params.transport.sendMedia(
+      { amadeusStickerPack: pack }, packOptions(params.route.accountId, pack))) : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
       ? async (bytes, batch) => receipt(await params.transport.sendMedia(stickerPayload(bytes), duelQuote(params.route.accountId, batch)))
       : undefined,
@@ -286,8 +300,8 @@ function createWhatsAppReplyPlan(params) {
     delivered: () => turn?.delivered(),
     sessionKey, messageId, inboundVoice,
     sendSticker: direct || params.route.accountId === 'mayuri'
-      ? (bytes, caption, batch) => amadeusStickerDelivery(params.transport.chatJid, bytes, duel ? undefined : caption,
-          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...duelQuote('mayuri', batch), ...options })),
+      ? (bytes, caption) => amadeusStickerDelivery(params.transport.chatJid, bytes, duel ? undefined : caption,
+          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...duelQuote('mayuri'), ...options })),
           async (text, messageId) => receipt(await params.transport.reply(text, { messageId })))
       : undefined,
     openMayuri: async purpose => {
@@ -329,12 +343,17 @@ function createWhatsAppReplyPlan(params) {
           markSending();
           return receipt(await sender.sendAnimation(group, asset.bytes, quote(), asset.gifPlayback));
         } : undefined,
-        sendSticker: sticker ? async (bytes, caption, batch) => {
+        sendStickerPack: sticker && allowPack && ready.sendGroupStickerPack ? async pack => {
+          const sender = listener();
+          if (!sender?.sendGroupStickerPack) throw Error('sticker_delegate_unavailable');
+          return receipt(await sender.sendGroupStickerPack(group, pack, packOptions('mayuri', pack)));
+        } : undefined,
+        sendSticker: sticker ? async (bytes, caption) => {
           const sender = listener();
           if (!sender) return;
           markSending();
           return amadeusStickerDelivery(group, bytes, duel || unsafeMedia.test(caption) ? undefined : caption,
-            async options => receipt(await sender.sendSticker(group, bytes, { ...duelQuote('mayuri', batch), ...options }, animatedSticker(bytes))),
+            async options => receipt(await sender.sendSticker(group, bytes, { ...duelQuote('mayuri'), ...options }, animatedSticker(bytes))),
             async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
         sendImage: async (asset, caption, batch) => {
@@ -571,9 +590,9 @@ function amadeusTurnJournal() {
         },
       };
     },
-    registerHandoff(group, account) {
-      if (!group?.endsWith('@g.us') || !['secondary','okabe','mayuri'].includes(account)) throw Error('invalid_art_handoff');
-      const id = crypto.randomBytes(16).toString('hex').toUpperCase();
+    registerHandoff(group, account, id = crypto.randomBytes(16).toString('hex').toUpperCase()) {
+      if (!group?.endsWith('@g.us') || !['secondary','okabe','mayuri'].includes(account) ||
+          !/^[0-9A-F]{32}$/u.test(id)) throw Error('invalid_art_handoff');
       db.prepare('INSERT INTO art_handoffs VALUES(?,?,?,?)').run(id, group, account, Date.now());
       return id;
     },

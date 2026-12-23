@@ -126,6 +126,14 @@ try {
   });
   // The sender and both peers can race delivery or receive a replay after restart.
   for (const author of ['secondary','okabe','mayuri']) {
+    const packId = ({ secondary: 'A', okabe: 'B', mayuri: 'C' })[author].repeat(32);
+    assert.equal(first.registerHandoff(group, author, packId), packId);
+    assert.throws(() => first.registerHandoff(group, author, packId));
+    assert.throws(() => first.registerHandoff(group, author, 'invalid'), /invalid_art_handoff/);
+    const pack = packet(packId);
+    pack.msg.platform.sender = author;
+    assert.equal(boot().isHandoff(pack.msg), true);
+    assert.equal(await receive(pack), false);
     const intro = first.registerHandoff(group, author);
     for (const accountId of ['secondary','okabe','mayuri']) {
       const event = packet(intro);

@@ -5,7 +5,7 @@ import { getChannelRuntimeContext } from 'openclaw/plugin-sdk/channel-runtime-co
 import { ownerRouting } from './config.js';
 import { ownerDigits } from './dm-digest.js';
 
-type Pack = {
+export type StickerPack = {
   name: string;
   stickerPackId: string;
   trayIconFileName: string;
@@ -16,7 +16,7 @@ type Pack = {
 type PackReceipt = { messageId: string; providerAccepted: boolean; delivered: boolean };
 type PackListener = {
   assertSendReady(to: string): Promise<void>;
-  sendOwnerStickerPack(to: string, pack: Pack, messageId: string): Promise<PackReceipt>;
+  sendOwnerStickerPack(to: string, pack: StickerPack, messageId: string): Promise<PackReceipt>;
 };
 type Controller = { getActiveListener(): PackListener | undefined };
 
@@ -43,9 +43,9 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=Fa
     for index, encoded in enumerate(request["stickers"]):
         data = base64.b64decode(encoded, validate=True)
         with Image.open(io.BytesIO(data), formats=["WEBP"]) as image:
-            if image.size != (512, 512) or image.n_frames > 150:
-                raise ValueError()
             animated = image.n_frames > 1
+            if max(image.size) > 512 or image.n_frames > 150 or (animated and image.size != (512, 512)):
+                raise ValueError()
             if len(data) > (500000 if animated else 100000):
                 raise ValueError()
             if animated and image.info.get("loop") != 0:
@@ -59,6 +59,19 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=Fa
                     duration += image.info["duration"]
                     if image.info["duration"] < 20 or duration > 10000:
                         raise ValueError()
+        # A saved member sticker may be smaller than the native pack canvas.
+        if first.size != (512, 512):
+            canvas = Image.new("RGBA", (512, 512))
+            canvas.alpha_composite(first, ((512 - first.width) // 2, (512 - first.height) // 2))
+            first = canvas
+            for quality in (100, 85, 70, 50, 35):
+                out = io.BytesIO()
+                first.save(out, format="WEBP", lossless=quality == 100, quality=quality)
+                data = out.getvalue()
+                if len(data) <= 100000:
+                    break
+            else:
+                raise ValueError()
         name = encode(hashlib.sha256(data).digest()).replace("/", "-") + ".webp"
         if name in z.namelist():
             raise ValueError()
@@ -67,13 +80,15 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=Fa
         if not index:
             icon = png(first.resize((252, 252), Image.Resampling.LANCZOS))
         if index < 4:
-            preview.alpha_composite(first.resize((250, 250), Image.Resampling.LANCZOS),
-                                    (25 + (index % 2) * 300, 25 + (index // 2) * 300))
+            count = len(request["stickers"])
+            x = 175 if count == 3 and index == 2 else 25 + (index % 2) * 300
+            y = 175 if count == 2 else 25 + (index // 2) * 300
+            preview.alpha_composite(first.resize((250, 250), Image.Resampling.LANCZOS), (x, y))
     z.writestr(tray, icon)
 print(json.dumps({"stickers": items, "archive": encode(archive.getvalue()), "preview": encode(png(preview))}))
 `;
 
-export function preparePack(name: string, id: string, stickers: string[]): Promise<Pack> {
+export function preparePack(name: string, id: string, stickers: string[]): Promise<StickerPack> {
   return new Promise((resolve, reject) => {
     const child = execFile('/usr/bin/python3', ['-I', '-c', build], {
       timeout: 12_000, maxBuffer: 7 * 1024 * 1024, env: { PATH: '/usr/bin:/bin' },

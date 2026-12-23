@@ -1,8 +1,8 @@
 import type { ArtBrief, ArtMedium } from './mayuri-art.js';
 
-type Entry = {
-  scope: string; requestId: string; outputId: string; expires: number;
-  medium: ArtMedium; request: string; idea: string; caption: string; editable?: boolean;
+type Work = { medium: ArtMedium; idea: string; caption: string; editable?: boolean };
+type Entry = Work & {
+  scope: string; requestId: string; outputId: string; expires: number; request: string;
 };
 type Pending = { brief: ArtBrief; prompts: string[]; receipts: Set<string>; expires: number };
 const ttl = 30 * 60_000;
@@ -28,14 +28,21 @@ function excerpt(text = '') {
 // A receipt, not a tool invocation, establishes an actual previous work.
 export function rememberArt(brief: ArtBrief | undefined, outputId: string | undefined, medium: ArtMedium,
   idea: string, caption = '', editable?: boolean, now = Date.now()) {
+  rememberArtBatch(brief, outputId, [{ medium, idea, caption, ...(editable === undefined ? {} : { editable }) }], now);
+}
+
+// One pack has one WhatsApp receipt, but every design belongs in the follow-up context.
+export function rememberArtBatch(brief: ArtBrief | undefined, outputId: string | undefined, works: Work[], now = Date.now()) {
   const scope = scopeOf(brief);
   if (!scope || !brief || !outputId) return;
   prune(now);
   if (memory.entries.some(item => item.scope === scope && item.outputId === outputId)) return;
-  memory.entries.push({ scope, requestId: brief.messageId, outputId, expires: now + ttl, medium,
-    request: excerpt(brief.request), idea: excerpt(idea), caption: excerpt(caption),
-    ...(editable === undefined ? {} : { editable }) });
-  if (memory.entries.length > 256) memory.entries.shift();
+  for (const { medium, idea, caption, editable } of works) {
+    memory.entries.push({ scope, requestId: brief.messageId, outputId, expires: now + ttl, medium,
+      request: excerpt(brief.request), idea: excerpt(idea), caption: excerpt(caption),
+      ...(editable === undefined ? {} : { editable }) });
+    if (memory.entries.length > 256) memory.entries.shift();
+  }
 }
 
 export function recentArt(brief?: ArtBrief, now = Date.now()) {

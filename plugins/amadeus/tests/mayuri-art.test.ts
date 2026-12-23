@@ -1,4 +1,5 @@
-import { rememberArt } from '../src/art-history.js';
+import { blue, buildTestPack } from './sticker-pack-fixture.js';
+import { rememberArt, recentArt } from '../src/art-history.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile, realpath } from 'node:fs/promises';
@@ -27,15 +28,16 @@ type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 for (const agent of ['main', 'okabe'])
-  for (const task of ['sticker', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout', 'invalid-submit', 'no-submit', 'offline', 'sticker-failed', 'image-failed', 'animation-failed', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'])
+  for (const task of ['sticker', 'sticker-pack', 'motion-pack', 'lost-pack', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout', 'invalid-submit', 'no-submit', 'offline', 'sticker-failed', 'image-failed', 'animation-failed', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'])
     test(agent + ' private delegation ' + task, async (t) => {
       const submission = task === 'invalid-submit' ? 'submission_rejected' : task === 'no-submit' ? 'not_submitted'
         : task === 'timeout' ? 'submission_timeout' : undefined;
-      const failed = !!submission || task.endsWith('-failed') || ['offline', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'].includes(task);
+      const pack = task.endsWith('-pack');
+      const failed = task === 'lost-pack' || !!submission || task.endsWith('-failed') || ['offline', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'].includes(task);
       const batch = task === 'batch' || task === 'partial';
       const notices: { agentId: string; message: string; extraSystemPrompt: string }[] = [];
       const wording = '小伞这次没有撑开呀～' + task;
-      const medium = task.endsWith('-failed') ? task.split('-')[0]!
+      const medium = pack ? 'sticker' : task.endsWith('-failed') ? task.split('-')[0]!
         : ['timeout', 'clarify', 'offline', 'unconfirmed', 'notice-lost', 'invalid-wording'].includes(task) ? 'image'
         : batch || task === 'inspire' ? 'image' : task === 'motion' ? 'animation' : task === 'duel' || task === 'original' || task === 'caption' || submission ? 'sticker' : task;
       const state = await realpath(await mkdtemp(join(tmpdir(), 'art-test-')));
@@ -118,7 +120,11 @@ for (const agent of ['main', 'okabe'])
                 if (!submission) {
                   const result = await workshop.execute(
                     'w',
-                    task === 'clarify'
+                    pack ? { command: {
+                      action: 'batch', operation: task === 'motion-pack' ? 'animate' : 'edit',
+                      items: ['早', '晚'].map(text => ({ prompt: '雨伞上的水珠' + text, quality: 'high', text })),
+                      ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
+                    } } : task === 'clarify'
                       ? { action: task, question: '想保留哪一把呀？' }
                       : {
                           action: task === 'duel' || task === 'original' ? 'create' : medium === 'sticker' && task !== 'caption' ? 'edit' : task === 'caption' ? task : medium,
@@ -162,7 +168,7 @@ for (const agent of ['main', 'okabe'])
               if (task === 'motion' && (input.size !== '1152x2048' || !input.prompt.includes('9 seconds') || !input.prompt.includes('once'))) errors.push('motion');
               if (!input.prompt.includes('雨伞上的水珠') || (task === 'duel' || task === 'original' || batch || task === 'motion' ? !!input.inputImages : !png.equals(input.inputImages[0]!.buffer)))
                 errors.push('wrong artwork');
-              return { images: [{ buffer: medium === 'animation' ? Buffer.from('GIF89a') : png }] };
+              return { images: [{ buffer: medium === 'animation' || task === 'motion-pack' ? Buffer.from('GIF89a') : png }] };
             },
           },
         },
@@ -170,6 +176,8 @@ for (const agent of ['main', 'okabe'])
       const boundary = registerDeliveryBoundary(api, {
         captionEnricher: async () => ({ caption: '小雨伞' }),
         stickerCaption: async () => undefined,
+        stickerPackBuilder: buildTestPack,
+        stickerMotionRenderer: async (_, options) => Buffer.from('motion:' + options.text),
         stickerRenderer: async (source, options) => {
           if (task === 'caption') {
             assert.deepEqual(source, png);
@@ -179,7 +187,7 @@ for (const agent of ['main', 'okabe'])
             assert.equal(options.keepBackground, true);
           }
           const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
-          return { variants: [webp], preview: webp };
+          return { variants: [pack && generated.size === 2 ? blue : webp], preview: webp };
         },
         animationRenderer: async () => Buffer.from('video'),
       });
@@ -229,6 +237,12 @@ for (const agent of ['main', 'okabe'])
             async sendIntro(line, theater) {
               sent.push(line + (theater ? '+story' : ''));
               return receipt;
+            },
+            async sendStickerPack(art) {
+              assert.equal(art.name, '真由理的贴纸');
+              assert.deepEqual(art.stickers.map(item => item.isAnimated), Array(2).fill(task === 'motion-pack'));
+              sent.push('pack');
+              return task === 'lost-pack' ? undefined : { messageId: art.stickerPackId };
             },
             async sendSticker() {
               sent.push('sticker');
@@ -292,7 +306,7 @@ for (const agent of ['main', 'okabe'])
       assert.equal(plan.finalize({}), true);
       assert.equal(plan.finalize({}), true);
       await Promise.all(jobs);
-      const uncertain = task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording';
+      const uncertain = task === 'lost-pack' || task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording';
       assert.deepEqual(states, ['working', submission ?? (task === 'clarify' ? 'clarify' : uncertain ? 'unknown' : failed ? 'failed' : 'sent')]);
       assert.equal(notices.length, failed ? 1 : 0);
       if (failed) {
@@ -300,7 +314,7 @@ for (const agent of ['main', 'okabe'])
         assert.equal(notice.agentId, task === 'offline' ? agent : 'mayuri');
         assert.ok(notice.extraSystemPrompt.includes(persona));
         assert.doesNotMatch(notice.message, /private-provider-detail/);
-        if (uncertain) assert.match(notice.message, /送达情况未确认/);
+        if (uncertain) assert.match(notice.message, /送达情况未确认|没能确认送达/);
         if (task === 'partial') assert.match(notice.message, /已有 1 张确认送达/);
         if (task === 'timeout') assert.match(notice.message, /提交超时/);
         if (task === 'invalid-submit') assert.match(notice.message, /制作参数未通过检查/);
@@ -313,6 +327,12 @@ for (const agent of ['main', 'okabe'])
         assert.equal(saved[0]?.description,'下雨时用来接招');
       }
       if (batch) assert.equal(generated.size, task === 'partial' ? 2 : 3);
+      if (pack) {
+        assert.equal(generated.size, 2);
+        const next = recentArt({ group, sender: 'mayuri', request: '继续', messageId: 'next', quoteId: runId,
+          orders: { scope: runId, recent: () => [], record() {} } });
+        assert.deepEqual(next?.map(item => item.caption), failed ? undefined : ['早', '晚']);
+      }
       assert.equal(jobs.length, 1);
       assert.deepEqual(errors, []);
       const reaction = medium === 'sticker' ? '✂️' : '🎨';
@@ -320,7 +340,7 @@ for (const agent of ['main', 'okabe'])
       else if (failed && !submission) {
         assert.deepEqual(sent, [
           reaction, ...(agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story']),
-          'high', ...(uncertain ? ['image'] : task === 'partial' ? ['image','high'] : []),
+          'high', ...(pack ? ['high', 'pack'] : uncertain ? ['image'] : task === 'partial' ? ['image','high'] : []),
           'mayuri:' + (task === 'invalid-wording' ? JSON.parse(notices[0]!.message).fact : wording), '❌',
         ]);
       } else if (task === 'clarify' || submission)
@@ -333,7 +353,7 @@ for (const agent of ['main', 'okabe'])
         assert.deepEqual(sent, [
           reaction,
           ...(agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story']),
-          ...(task === 'caption' ? [medium] : Array(batch ? 3 : 1).fill(['high', medium]).flat()),
+          ...(pack ? ['high', 'high', 'pack'] : task === 'caption' ? [medium] : Array(batch ? 3 : 1).fill(['high', medium]).flat()),
           '✅',
         ]);
     });

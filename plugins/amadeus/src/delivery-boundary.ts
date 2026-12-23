@@ -2,7 +2,8 @@ import { nativeArtReceipt } from './art-history.js';
 import { foregroundArt } from './sticker-stock.js';
 import { StickerDuel } from './sticker-duel.js';
 import { StickerChoice } from './sticker-choice.js';
-import { deliverSticker, type StickerRequest } from './sticker.js';
+import { deliverSticker, type StickerRequest, type StickerDeliveryOptions } from './sticker.js';
+import type { StickerPack } from './sticker-pack.js';
 import { readFileSync } from 'node:fs';
 import { photoPrefix, resolvePhoto } from './status-photo.js';
 import { LabLifeStateStore } from './lab-life-state.js';
@@ -52,7 +53,8 @@ export type ImageDelegate = {
   sendArtistText?(text: string): Promise<DeliveryReceipt | undefined>;
   sendIntro?(text: string, theater: DrawingTheater): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
-  sendSticker?(bytes: Buffer, caption?: string, batch?: boolean): Promise<DeliveryReceipt | undefined>;
+  sendStickerPack?(pack: StickerPack): Promise<DeliveryReceipt | undefined>;
+  sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt | undefined>;
   online(): boolean;
   react(emoji: string): Promise<unknown> | undefined;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string, batch?: boolean): Promise<DeliveryReceipt | undefined>;
@@ -78,16 +80,15 @@ export type WhatsAppDeliveryPort = Readonly<{
   sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   /** Reacts on the inbound message (replaces the ack 👀). */
   sendReaction?(emoji: string): Promise<unknown>;
-  sendSticker?(bytes: Buffer, caption?: string, batch?: boolean): Promise<DeliveryReceipt>;
+  sendStickerPack?(pack: StickerPack): Promise<DeliveryReceipt | undefined>;
+  sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt>;
   openMayuri?(purpose?: 'sticker' | 'image' | 'animation'): Promise<ImageDelegate | undefined>;
   beginImageStatus?(emoji?: string): Promise<unknown>;
   endImageStatus?(emoji: string): Promise<unknown>;
   start(): void; stop(): void;
 }>;
-export type DeliveryBoundaryOptions = Readonly<{
+export type DeliveryBoundaryOptions = Readonly<StickerDeliveryOptions & {
   animationRenderer?: typeof import("./animation.js").renderAnimation;
-  stickerCaption?: Parameters<typeof deliverSticker>[5];
-  stickerRenderer?: Parameters<typeof deliverSticker>[4];
   captionEnricher?: ImageCaptionEnricher;
   lifecycleMessageEnricher?: ImageGenerationMessageEnricher;
 }>;
@@ -752,7 +753,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
               accountId: port.accountId, conversationId: port.conversationId }, Date.now());
             const id = runId;
             port.deferAnimation(runStickerOrder(port, sticker.action, () =>
-              deliverSticker(api, port, id, sticker, options.stickerRenderer, options.stickerCaption,
+              deliverSticker(api, port, id, sticker, options,
                 request?.language === 'japanese' ? 'japanese' : 'chinese'))
               .catch(() => api.logger.warn('amadeus sticker receipt failed')));
             return true;

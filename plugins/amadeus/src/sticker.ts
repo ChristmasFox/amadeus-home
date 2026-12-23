@@ -1,7 +1,8 @@
 import { STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
-import { rememberArt } from './art-history.js';
+import { randomBytes } from 'node:crypto';
+import { rememberArtBatch } from './art-history.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
-import { registerStickerPackPreview } from './sticker-pack.js';
+import { preparePack, registerStickerPackPreview, type StickerPack } from './sticker-pack.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -14,12 +15,12 @@ import { introFields, taskIntro, type TaskIntro } from './task-intro.js';
 import { Type, type TSchema } from 'typebox';
 import type { ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { deliveryRuns } from './delivery-runs.js';
-import { drawingTheater, labArtist, directArtist, albumScope } from './drawing-theater.js';
+import { drawingTheater, labArtist, directArtist, albumScope, artistNames } from './drawing-theater.js';
 import { imageType, readReference } from './native-gif.js';
 import { renderSticker, renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
 import { lettering, letteringRanges, stickerFonts, validLettering, fontGuide } from './sticker-design.js';
 import { configFor } from './config.js';
-import { StickerAlbum, type FreshRequest } from './sticker-album.js';
+import { StickerAlbum, draftLimit, type FreshRequest } from './sticker-album.js';
 
 const name = 'amadeus_sticker';
 type Design = StickerOptions & {
@@ -279,7 +280,7 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
     return {
       name, label: direct ? '贴纸工坊' : '真由理贴纸工坊', catalogMode: 'direct-only',
       parameters: creator ? workshopParameters : albumParameters,
-      description: 'Choose one command. Do not supply paths or recipients. Stop once queued. list browses this chat, send uses an offered id. In duels fresh plays one random candidate. Otherwise fresh sends random recent or filtered stickers and save stores a quoted sticker on request. ' +
+      description: 'Choose one command. Do not supply paths or recipients. Stop once queued. list browses this chat, send uses an offered id. In duels fresh plays one random candidate. Otherwise fresh sends random recent or filtered stickers and save stores a quoted sticker on request. Multiple stickers are delivered together as one native WhatsApp sticker pack. ' +
         (creator ? 'Make a native WhatsApp sticker. animate for looping animated stickers with motion prompt, useReference=true for one supplied still. caption adds new text locally to any supplied still or animated sticker without a draft, preserving existing content and motion. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create.' : 'Use amadeus_delegate for new stickers.'),
       prepareArguments(raw: unknown) {
         const payload = stickerPayload(raw);
@@ -399,8 +400,38 @@ export function selectSticker(variants: Buffer[], answer?: string) {
 
 export class StickerFailure extends Error {}
 
+export type StickerDeliveryOptions = {
+  stickerRenderer?: typeof renderStickerProofs;
+  stickerMotionRenderer?: typeof renderSticker;
+  stickerCaption?: typeof artworkCaption;
+  stickerPackBuilder?: typeof preparePack;
+};
+
+type FinishedSticker = {
+  bytes: Buffer; caption: string | undefined; description: string; idea: string; text: string;
+  original?: { source: Buffer; options: StickerOptions };
+};
+
+async function packFor(artist: keyof typeof artistNames, cards: Buffer[], build = preparePack) {
+  if (cards.length < 2 || cards.length > 6 || cards.some(card => !card.length || card.length > 500_000)) {
+    throw Error('invalid_stickers');
+  }
+  const id = randomBytes(16).toString('hex').toUpperCase();
+  const pack = await build(artistNames[artist] + '的贴纸', id, cards.map(card => card.toString('base64')));
+  if (pack.stickerPackId !== id || pack.stickers.length !== cards.length) throw Error('invalid_sticker_pack');
+  return pack;
+}
+
+async function sendPack(sender: WhatsAppDeliveryPort | ImageDelegate, pack: StickerPack) {
+  const receipt = await sender.sendStickerPack?.(pack);
+  if (receipt?.messageId !== pack.stickerPackId) throw Error('missing_pack_receipt');
+  return receipt;
+}
+
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
-  render = renderStickerProofs, describe = artworkCaption, language: 'chinese' | 'japanese' = 'chinese',
+  { stickerRenderer: render = renderStickerProofs, stickerCaption: describe = artworkCaption,
+    stickerMotionRenderer: renderMotion = renderSticker, stickerPackBuilder }: StickerDeliveryOptions,
+  language: 'chinese' | 'japanese' = 'chinese',
   assignment?: { sending?: () => void; confirmed?: () => void; sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
   const direct = directArtist(port.sessionKey, port.accountId);
   const actor = direct ?? labArtist(port.sessionKey, port.accountId, port.conversationId);
@@ -430,22 +461,25 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     return;
   }
   if (input.action === 'fresh') {
+    let failure = '这次没能读完收藏册。';
     try {
       const ids = album.fresh(input);
       if (!ids.length) return void await port.sendText('没找到符合条件、最近几分钟又没发过的贴纸。');
-      for (const id of ids) {
-        if (!active()) return;
+      const cards = ids.map(id => {
         const bytes = album.take(id);
-        const receipt = bytes && await port.sendSavedSticker?.(bytes, true).catch(() => undefined);
-        if (!receipt?.messageId) {
-          if (active()) await port.sendText('没能确认贴纸送达，先看看有没有收到吧。');
-          return;
-        }
-        album.markUsed(id);
-      }
+        if (!bytes) throw Error('missing_saved_sticker');
+        return bytes;
+      });
+      failure = '这次没能把收藏的贴纸打包。';
+      const pack = cards.length > 1 ? await packFor(actor, cards, stickerPackBuilder) : undefined;
+      if (!active()) return;
+      failure = '没能确认贴纸送达，先看看有没有收到吧。';
+      const receipt = pack ? await sendPack(port, pack) : await port.sendSavedSticker?.(cards[0]!, true);
+      if (!receipt?.messageId) throw Error('missing_sticker_receipt');
+      try { album.markUsed(ids); } catch { api.logger.warn('amadeus sticker usage unavailable'); }
     } catch {
-      api.logger.warn('amadeus fresh sticker album unavailable');
-      if (active()) await port.sendText('这次没能读完收藏册。');
+      api.logger.warn('amadeus fresh sticker delivery failed');
+      if (active()) await port.sendText(failure);
     }
     return;
   }
@@ -465,11 +499,12 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   }
   const delegate = !direct && actor !== 'mayuri';
   const intro = taskIntro(input);
-  const theater = assignment || !delegate && (input.action === 'convert' || input.action === 'revise') ? undefined :
+  const batch = !!input.extras?.length;
+  const theater = assignment || !batch && !delegate && (input.action === 'convert' || input.action === 'revise') ? undefined :
     drawingTheater(intro, direct ?? 'mayuri', 'sticker', event => api.logger.info('amadeus theater ' + event));
   let finishStatus = async (emoji: string) => port.endImageStatus?.(emoji);
   let success = false;
-  const delivered: Buffer[] = [];
+  const finished: FinishedSticker[] = [];
   let failure = !delegate ? '这次贴纸没做成，稍后再试一下吧。' : '真由理现在连不上，等她回来再做贴纸吧。';
   try {
     if (!active()) return;
@@ -512,7 +547,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       ((input.action === 'revise' || input.action === 'caption') && !!reference && (isGif(reference) || animatedWebP(reference)));
     if (animated) options = { ...options, animated: true };
     const sender = assignment?.sender ?? (delegate ? await port.openMayuri?.('sticker') : port);
-    if (!sender?.sendSticker) throw Error('mayuri_unavailable');
+    if (!sender || !(batch ? sender.sendStickerPack : sender.sendSticker)) throw Error('sticker_sender_unavailable');
     if (!active()) return;
     if (!assignment && 'react' in sender) {
       finishStatus = async emoji => sender.react(emoji);
@@ -559,39 +594,52 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       const selected = choices?.[variants.findIndex(item => item === poster)];
       const finalOptions = { ...design, ...selected };
       if (!active()) return;
-      const bytes = animated ? await renderSticker(source, finalOptions, signal) : poster;
-      if (delivered.some(previous => previous.equals(bytes))) {
-        failure = '下一张和前面的贴纸重复了，先停在这里。';
+      const bytes = animated ? await renderMotion(source, finalOptions, signal) : poster;
+      if (finished.some(previous => previous.bytes.equals(bytes))) {
+        failure = '有两张贴纸重复了，这一组还没发出。';
         throw Error('duplicate_output');
       }
-      failure = '贴纸没能确认送达，先看看有没有收到吧。';
-      if (!active()) return;
-      assignment?.sending?.();
-      const receipt = await sender.sendSticker(bytes, input.extras ? undefined : caption, !!input.extras);
-      if (!receipt?.messageId) throw Error('missing_sticker_receipt');
-      assignment?.confirmed?.();
-      delivered.push(bytes);
-      // Archive the pre-lettering source only after confirmed delivery. A local
-      // conversion still belongs to the user and requires an explicit save.
+      finished.push({
+        bytes, caption, text,
+        description: extra?.description || extra?.text || input.description || design.text || draft?.description || '原创贴纸',
+        idea: extra?.prompt ?? ('prompt' in input ? input.prompt : draft?.description ?? input.description ?? input.action),
+        ...(!integrated && input.action !== 'convert' && source.length <= draftLimit
+          ? { original: { source, options: finalOptions } } : {}),
+      });
+    }
+    if (!active()) return;
+    failure = '这次没能把做好的贴纸打包。';
+    const artist = direct ?? 'mayuri';
+    const pack = batch ? await packFor(artist, finished.map(item => item.bytes), stickerPackBuilder) : undefined;
+    if (!active()) return;
+    failure = '贴纸没能确认送达，先看看有没有收到吧。';
+    assignment?.sending?.();
+    const receipt = pack ? await sendPack(sender, pack) : await sender.sendSticker!(finished[0]!.bytes, finished[0]!.caption);
+    if (!receipt?.messageId) throw Error('missing_sticker_receipt');
+    assignment?.confirmed?.();
+
+    // Only a confirmed send establishes artwork. Archive each editable source
+    // separately so a member can quote a sticker they took out of the pack.
+    const brief = deliveryRuns.artBrief(runId, port.sessionKey);
+    const works = [];
+    for (const { bytes, description, idea, text, original } of finished) {
       let editable = false;
       if (input.action !== 'convert') {
         try {
-          const info = { source: direct ?? 'mayuri', description: extra?.description || extra?.text || input.description || design.text || draft?.description || '原创贴纸' } as const;
-          const original = { source, options: finalOptions, embedded: integrated };
+          const info = { source: artist, description };
           const saved = animated ? await album.saveAnimated(bytes, info, Date.now(), original)
             : album.save(bytes, info, Date.now(), original);
-          editable = !integrated && source.length <= 16 * 1024 * 1024;
-          if (deliveryRuns.artBrief(runId, port.sessionKey)?.duel) album.markUsed(saved);
+          editable = !!original;
+          if (brief?.duel) album.markUsed(saved);
         } catch { api.logger.warn('amadeus sticker archive unavailable'); }
       }
-      rememberArt(deliveryRuns.artBrief(runId, port.sessionKey), receipt.messageId, 'sticker',
-        extra?.prompt ?? ('prompt' in input ? input.prompt : draft?.description ?? input.description ?? input.action), text, editable);
+      works.push({ medium: 'sticker' as const, idea, caption: text, editable });
     }
+    rememberArtBatch(brief, receipt.messageId, works);
     success = true;
     api.logger.info('amadeus sticker delivered');
   } catch {
     api.logger.warn('amadeus sticker job failed');
-    if (delivered.length) failure = '已发出 ' + delivered.length + ' 张，剩下的先停下了。' + failure;
     if (assignment) throw new StickerFailure(failure);
     if (active()) await port.sendText(failure, false, undefined, 'art_handoff');
   } finally {

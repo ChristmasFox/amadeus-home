@@ -37,7 +37,7 @@ export function albumScope(session: string, conversation: string) {
 }
 
 const clocks = [0, 20, 40, 80, 120, 180];
-const names = { main: '红莉栖', mayuri: '真由理', okabe: '冈部' };
+export const artistNames = { main: '红莉栖', mayuri: '真由理', okabe: '冈部' };
 export type DrawingTheater = AsyncReceipt;
 
 export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'animation' | 'sticker',
@@ -57,13 +57,13 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
     let clock = status;
     if (outcome !== undefined) {
       clock = outcome ? '完成啦' : '这次没成';
-      if (sticker) line = names[artist] + (outcome ? '把新贴纸捧到了你面前' : '放下剪刀，决定换张纸再试试');
+      if (sticker) line = artistNames[artist] + (outcome ? '把新贴纸捧到了你面前' : '放下剪刀，决定换张纸再试试');
       else line = !outcome ? pick(book.failures)
         : video ? pick(videoEndings[artist])
         : story && phase >= 4 ? story[5] : pick(book.endings);
     } else if (activeMs === undefined) {
       clock = '排队中';
-      line = sticker ? names[artist] + '把你的贴纸委托夹进了手账' : '🎟️ ' + names[artist] + '把动图排在了上一份委托后面';
+      line = sticker ? artistNames[artist] + '把你的贴纸委托夹进了手账' : '🎟️ ' + artistNames[artist] + '把动图排在了上一份委托后面';
     } else {
       const next = clocks.filter(t => activeMs >= t * 1000).length - 1;
       if (next !== phase || phase === 5) {

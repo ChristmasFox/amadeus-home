@@ -233,7 +233,7 @@ export async function deliverDelegation(
     if (!active()) return;
     failure = '制作未完成，原因尚未确认。';
     if (work.action === 'sticker') {
-      await deliverSticker(api, port, runId, work.input, options.stickerRenderer, options.stickerCaption, 'chinese', {
+      await deliverSticker(api, port, runId, work.input, options, 'chinese', {
         sender,
         sending: () => { outcome = 'unknown'; },
         confirmed: () => { outcome = 'failed'; },

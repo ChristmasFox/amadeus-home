@@ -12,6 +12,7 @@ type Entry = StickerInfo & { id: string; uses: number; lastUsed: number };
 export type FreshRequest = {
   action: 'fresh'; count?: number; keyword?: string; animated?: boolean; period?: 'today' | 'recent' | 'any';
 };
+export const draftLimit = 16 * 1024 * 1024;
 const capacity = 1000;
 const hour = 3_600_000;
 
@@ -112,7 +113,7 @@ export class StickerAlbum {
     const id = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
     return this.write((db) => {
       const storeDraft = () => {
-        if (!draft || draft.embedded || info.source === 'member' || !draft.source.length || draft.source.length > 16 * 1024 * 1024) return;
+        if (!draft || draft.embedded || info.source === 'member' || !draft.source.length || draft.source.length > draftLimit) return;
         db.prepare('INSERT OR IGNORE INTO drafts(id,source,options) VALUES(?,?,?)')
           .run(id, draft.source, JSON.stringify({ ...lettering(draft.options), keepBackground: draft.options.keepBackground }));
       };
@@ -228,9 +229,10 @@ export class StickerAlbum {
     });
   }
 
-  markUsed(id: string, now = Date.now()): void {
+  markUsed(ids: string | string[], now = Date.now()): void {
     this.write((db) => {
-      db.prepare('UPDATE stickers SET uses=uses+1,lastUsed=max(lastUsed,?) WHERE id=?').run(now, id);
+      const update = db.prepare('UPDATE stickers SET uses=uses+1,lastUsed=max(lastUsed,?) WHERE id=?');
+      for (const id of typeof ids === 'string' ? [ids] : ids) update.run(now, id);
     });
   }
 

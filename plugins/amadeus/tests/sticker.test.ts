@@ -11,6 +11,8 @@ import { registerArtDelegate } from '../src/art-delegate.js';
 import { StickerChoice } from '../src/sticker-choice.js';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
+import { blue, buildTestPack, unpack } from './sticker-pack-fixture.js';
+import type { StickerPack } from '../src/sticker-pack.js';
 import { StickerAlbum } from '../src/sticker-album.js';
 import { registerSticker, selectSticker, validSticker } from '../src/sticker.js';
 import { TEST_GROUP_IDS } from '../src/thinking-level.js';
@@ -31,6 +33,8 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   let after!: (event: object, ctx: object) => void;
   let factory!: Factory;
   const messages: string[] = [];
+  const packs: StickerPack[] = [];
+  const faults = { pack: '', failAt: 0, returnGif: false };
   const purposes: (string | undefined)[] = [];
   let theaters = 0;
   const designs: unknown[] = [];
@@ -39,7 +43,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const reactions: string[] = [];
   const jobs: Promise<void>[] = [];
   const designsBy: string[] = [];
-  const requests: {quality?: string; imageRouteContext: {sticker: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
+  const requests: {quality?: string; imageRouteContext: {sticker: boolean; nativeGif?: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
     config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)}, logger: {info() {}, warn() {}},
     runtime: { state: {resolveStateDir: () => state},
@@ -49,13 +53,23 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
         return { text: 'high|sleepy cat hiding in a hat' };
       } },
       imageGeneration: {
-      async generate(req: typeof requests[number]) { requests.push(req); if (generationError) throw generationError; return {images:[{buffer: png}]}; },
+      async generate(req: typeof requests[number]) {
+        requests.push(req);
+        if (generationError || requests.length === faults.failAt) throw generationError ?? Error('generation failed');
+        return {images:[{buffer: req.imageRouteContext.nativeGif && faults.returnGif ? Buffer.from('GIF89a') : png}]};
+      },
     }},
     on(event: string, cb: typeof after) { if (event === 'after_tool_call') after = cb; },
     registerGatewayMethod() {},
     registerTool(value: Factory) { factory = value; },
   } as unknown as OpenClawPluginApi;
-  const boundary = registerDeliveryBoundary(api, { stickerCaption: async (_api, scope, run, bytes, count) => {
+  const boundary = registerDeliveryBoundary(api, {
+    stickerPackBuilder: async (...args) => {
+      if (faults.pack === 'build') throw Error('invalid_stickers');
+      return buildTestPack(...args);
+    },
+    stickerMotionRenderer: async (_, input) => Buffer.from('motion:' + input.text),
+    stickerCaption: async (_api, scope, run, bytes, count) => {
     assert.equal(scope,peer ? sessionKey : group);
     assert.ok(run === runId || run.startsWith(runId + '-sticker-'));
     if (!original) return;
@@ -65,14 +79,20 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   }, stickerRenderer: async (bytes, input) => {
     designs.push([input.style, input.layout]);
     backgrounds.push(input.keepBackground);
-    assert.deepEqual(bytes, png);
-    if (original) return { variants: [Buffer.from('default'), webp], choices: [{style:'cute'},{style:'ink',layout:'top'}], preview: Buffer.from('preview') };
+    assert.deepEqual(bytes, input.animated ? Buffer.from('GIF89a') : png);
+    if (original) return { variants: [Buffer.from('default'), designs.length === 1 ? webp : blue], choices: [{style:'cute'},{style:'ink',layout:'top'}], preview: Buffer.from('preview') };
     const result = Buffer.from(input.text || 'sticker');
     return { variants: [result], preview: result };
   }});
   registerSticker(api, boundary.groupRoundsEnabled);
   const unexpected = async () => { messages.push('wrong sender'); throw Error('unexpected'); };
   const sendSticker = async (bytes: Buffer, caption?: string) => { captions.push(caption); messages.push((peer ? actor : 'mayuri') + ':' + bytes.toString()); return {messageId:'sent'}; };
+  const packSender = (sender: string) => async (pack: StickerPack) => {
+    packs.push(pack);
+    messages.push(sender + ':pack');
+    if (faults.pack === 'transport') throw Error('uncertain');
+    return { messageId: faults.pack === 'receipt' ? 'wrong' : pack.stickerPackId };
+  };
   const plan = boundary.createWhatsAppPlan({
     sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: peer ?? group, messageId,
     ...(actor === 'okabe' ? { artRequest: '画猫' } : {}),
@@ -85,9 +105,10 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     async beginImageStatus(emoji = '🎨') { reactions.push(actor + emoji); },
     async endImageStatus(emoji) { reactions.push(actor + emoji); },
     referenceImages: references, deferAnimation: job => jobs.push(job),
+    sendStickerPack: packSender(actor),
     sendSticker: peer || actor === 'mayuri' ? sendSticker : unexpected,
     openMayuri: async purpose => purpose !== 'sticker' || offline ? undefined : {
-      online: () => true, sendImage: unexpected, async react(emoji) { reactions.push('mayuri' + emoji); }, sendSticker,
+      online: () => true, sendImage: unexpected, async react(emoji) { reactions.push('mayuri' + emoji); }, sendSticker, sendStickerPack: packSender('mayuri'),
     },
     async sendText(text, _progress, theater, purpose) {
       purposes.push(purpose);
@@ -100,7 +121,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {get theaters() { return theaters; },designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
+  return {get theaters() { return theaters; },packs,faults,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
 }
 
 test('Legacy queued stickers finish without requesting a second design', async () => {
@@ -552,8 +573,82 @@ test('one batch shares the first source across captions and generates distinct e
   assert.equal(job.jobs.length, 1);
   assert.equal(job.requests.length, 2);
   assert.equal(job.theaters, 1);
-  assert.deepEqual(job.messages.filter(x => x.startsWith('mayuri:')), ['mayuri:晴','mayuri:早安','mayuri:雨']);
+  assert.deepEqual(job.messages.filter(x => x.startsWith('mayuri:')), ['mayuri:pack']);
+  assert.deepEqual(unpack(job.packs[0]!).map(item => item.toString()), ['晴', '早安', '雨']);
+  assert.deepEqual(job.captions, []);
   assert.deepEqual(job.reactions, ['mayuri✂️','mayuri✅']);
+});
+
+const pair = [{ prompt: '晴空', text: '早安' }, { prompt: '夜空', text: '晚安' }];
+for (const actor of ['main', 'okabe', 'mayuri']) {
+  for (const operation of ['create', 'animate']) {
+    test(actor + ' delivers one ' + operation + ' pack in a DM with one theater and scissors', async t => {
+      const state = await mkdtemp(join(tmpdir(), 'lab-dm-pack-'));
+      t.after(() => rm(state, { recursive: true, force: true }));
+      const job = turn(actor, [], state, false, undefined, true, undefined, 'peer');
+      job.faults.returnGif = true;
+      job.submit({ command: { action: 'batch', operation, items: pair } });
+      job.plan.finalize({});
+      job.plan.finalize({});
+      await Promise.all(job.jobs);
+      assert.equal(job.packs.length, 1);
+      const pack = job.packs[0]!;
+      assert.match(pack.stickerPackId, /^[0-9A-F]{32}$/u);
+      assert.doesNotMatch(pack.name, /晴空|夜空|peer/);
+      assert.equal(job.theaters, 1);
+      assert.deepEqual(job.reactions, [actor + '✂️', actor + '✅']);
+      assert.deepEqual(job.captions, []);
+      assert.deepEqual(job.messages.filter(line => line.endsWith(':pack')), [actor + ':pack']);
+      assert.deepEqual(pack.stickers.map(item => item.isAnimated), Array(2).fill(operation === 'animate'));
+      if (operation === 'create') {
+        assert.deepEqual(unpack(pack), [webp, blue]);
+        const album = new StickerAlbum(join(state, 'life.json'), job.sessionKey);
+        assert.deepEqual(album.list().map(entry => entry.source), [actor, actor]);
+        assert.deepEqual([webp, blue].map(bytes => album.draft(bytes)?.options.text), ['早安', '晚安']);
+        assert.deepEqual(new StickerAlbum(join(state, 'life.json'), group).list(), []);
+      } else assert.deepEqual(unpack(pack).map(b => b.toString()), ['motion:早安', 'motion:晚安']);
+    });
+  }
+}
+
+test('failed batches never leak a partial sticker, retry as singles or archive without a matching receipt', async t => {
+  for (const fault of ['render', 'duplicate', 'build', 'transport', 'receipt']) {
+    const state = await mkdtemp(join(tmpdir(), 'lab-failed-pack-'));
+    t.after(() => rm(state, { recursive: true, force: true }));
+    const job = turn('mayuri', [], state, false, undefined, fault !== 'duplicate');
+    job.faults.pack = fault;
+    if (fault === 'render') job.faults.failAt = 2;
+    const items = fault === 'duplicate' ? pair.map(({ prompt }) => ({ prompt })) : pair;
+    job.submit({ command: { action: 'batch', operation: 'create', items } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(job.requests.length, 2, fault);
+    assert.equal(job.packs.length, Number(fault === 'transport' || fault === 'receipt'), fault);
+    assert.deepEqual(job.captions, []);
+    assert.equal(job.theaters, 1);
+    assert.deepEqual(job.reactions, ['mayuri✂️', 'mayuri❌']);
+    assert.deepEqual(new StickerAlbum(join(state, 'life.json'), group).list(), []);
+  }
+});
+
+test('fresh sends one pack from the requesting account and marks all cards only after acceptance', async t => {
+  for (const [actor, peer, fault] of [['okabe', '', ''], ['main', 'peer', ''], ['mayuri', '', 'receipt']] as const) {
+    const state = await mkdtemp(join(tmpdir(), 'lab-fresh-pack-'));
+    t.after(() => rm(state, { recursive: true, force: true }));
+    const job = turn(actor, [], state, false, undefined, false, undefined, peer || undefined);
+    job.faults.pack = fault;
+    const album = new StickerAlbum(join(state, 'life.json'), peer ? job.sessionKey : group);
+    for (const bytes of [webp, blue]) album.save(bytes, { source: 'spontaneous', description: '晚安' });
+    job.submit({ command: { action: 'fresh', count: 6 } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(job.packs.length, 1);
+    assert.deepEqual(new Set(unpack(job.packs[0]!)), new Set([webp, blue]));
+    assert.deepEqual(job.messages.filter(line => line.includes(':')), [actor + ':pack']);
+    assert.deepEqual(job.reactions, []);
+    assert.equal(job.theaters, 0);
+    assert.deepEqual(album.list().map(item => item.uses), fault ? [0, 0] : [1, 1]);
+  }
 });
 
 test('fresh goes directly through the requesting account once without creating an artwork job', async t => {
@@ -565,7 +660,7 @@ test('fresh goes directly through the requesting account once without creating a
   for (const actor of ['main', 'mayuri', 'okabe']) {
     const job = turn(actor, [], state, false, undefined, false, undefined, undefined, message);
     const tool = job.factory({ sessionKey: job.sessionKey })!;
-    const query = { action: 'fresh', count: 1, keyword: '红莉栖', animated: false, period: 'recent' };
+    const query = { action: 'fresh', count: 3, keyword: '红莉栖', animated: false, period: 'recent' };
     const prepared = tool.prepareArguments({ ...filled, ...query });
     assert.deepEqual(prepared, { command: query });
     assert.ok(Value.Check(tool.parameters, prepared));
@@ -621,8 +716,8 @@ test('each sticker can change reference, lettering, layout, quality and backgrou
   assert.deepEqual(job.backgrounds, [true,false]);
   assert.deepEqual(job.designs, [['ink','top'],['bold','right']]);
   assert.deepEqual(job.reactions, ['mayuri✂️','mayuri✅']);
-  assert.ok(job.messages.includes('mayuri:sticker'));
-  assert.ok(job.messages.includes('mayuri:雨'));
+  assert.deepEqual(job.messages.filter(x => x.startsWith('mayuri:')), ['mayuri:pack']);
+  assert.deepEqual(unpack(job.packs[0]!).map(item => item.toString()), ['sticker', '雨']);
 });
 
 test('integrated lettering is never saved as a blank draft', async t => {
