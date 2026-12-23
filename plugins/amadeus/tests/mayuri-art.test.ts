@@ -413,3 +413,43 @@ test('Mayuri only submits multiple designs on an explicit sticker batch from eit
     }
   }
 });
+
+test('Mayuri gets a full minute to submit and late workshop calls cannot restart a timed-out order', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'artist-deadline-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const deadline = new AbortController();
+  const timers: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    timers.push(ms);
+    return deadline.signal;
+  });
+  let factory!: Factory;
+  let workshop!: NonNullable<ReturnType<Factory>>;
+  let waitMs: number | undefined;
+  const api = {
+    config: {}, pluginConfig: { labLifeStateFile: join(root, 'life.json') },
+    logger: { warn() {} },
+    registerTool(value: Factory) { factory = value; },
+    runtime: {
+      agent: { resolveAgentWorkspaceDir: () => root },
+      subagent: {
+        async run(job: { sessionKey: string }) {
+          workshop = factory(job)!;
+          return { runId: 'waiting' };
+        },
+        async waitForRun({ timeoutMs }: { timeoutMs: number }) {
+          waitMs = timeoutMs;
+          deadline.abort();
+          return { status: 'ok' };
+        },
+        async deleteSession() {},
+      },
+    },
+  } as unknown as OpenClawPluginApi;
+  registerArtWorker(api);
+  await assert.rejects(askMayuri(api, { group, sender: 'main', messageId: randomUUID(), request: '做一套贴纸' },
+    'sticker', [], new AbortController().signal), { status: 'submission_timeout' });
+  assert.deepEqual(timers, [60_000]);
+  assert.equal(waitMs, 60_000);
+  await assert.rejects(workshop.execute('late', { command: { action: 'create', prompt: '小狗' } }), /artwork_expired/);
+});
