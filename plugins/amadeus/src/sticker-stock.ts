@@ -32,7 +32,7 @@ export async function stockWorkshop(w: Workshop) {
   const prompt = [
     '你是椎名真由理。给自己的命运石之门贴纸册（2011 年 TV 动画画风）偷偷画一组聊天时真想用的小表情。自己找笑点，按你的喜好自由发挥。',
     '按顺序逐张独立设计：' + formats.map(motion => motion ? '动态' : '静态').join('、'),
-    '动静态的主角、情绪和场景都由你决定，动态用原创形象。',
+    '动静态的主角、情绪和场景都由你决定。',
     '每张换表情、动作、构图和短句，避免近作，不能只换字。可用气泡里的表情符号、汗滴、星芒、速度线等点缀。让字形配合情绪，试试侧边竖排、顶部、倾斜或弧形，不要总放底部。',
     '只返回 JSON {"items":[{"text":"三至四十八字中文，写清主体、神情动作和点缀，不写台词","caption":"三至十二字中文配字","style":"auto/cute/bold/ink","design":{}}]}。',
     'design 可用 layout（top/bottom/left/right）、font、fontSize（24到100）、color 和 outlineColor（#RRGGBB）、outlineWidth（0到10）、shadow 布尔值、tilt（正负25以内）、curve（正负48以内）。' + fontGuide,
