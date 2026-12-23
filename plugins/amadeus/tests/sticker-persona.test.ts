@@ -44,6 +44,26 @@ test('Mayuri plans from her complete persona and verified public context without
   }
 });
 
+test('local lettering does not change the artwork request or ask for a placeholder', async () => {
+  const prompts: string[] = [];
+  const api = { config: { agents: { defaults: { mediaModels: { image: 'test' } } } }, runtime: { imageGeneration: {
+    generate: async ({ prompt }: { prompt: string }) => {
+      prompts.push(prompt);
+      return { images: [{ buffer: Buffer.from('GIF89a') }] };
+    },
+  } } } as unknown as OpenClawPluginApi;
+  for (const action of ['create', 'animate', 'edit'] as const) {
+    const scene = { action, prompt: '猫咪从纸箱里探头，耳朵一抖' };
+    const reference = action === 'edit' ? Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) : undefined;
+    await stickerSource(api, scene, 'plain', reference);
+    await stickerSource(api, { ...scene, text: '抓到你了', letteringMode: 'local' }, 'local', reference);
+    const [plain, local] = prompts.splice(0);
+    assert.equal(local, plain);
+    assert.ok(local && local.endsWith(scene.prompt));
+    assert.doesNotMatch(local, /caption|typesetting|placeholder|抓到你了/iu);
+  }
+});
+
 test('both sticker routes respect full composition, creator quality and integrated lettering', async () => {
   for (const action of ['animate', 'create'] as const) {
     const api = { config: { agents: { defaults: { mediaModels: { image: 'test' } } } }, runtime: { imageGeneration: {

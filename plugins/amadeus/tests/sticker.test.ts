@@ -32,6 +32,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   let factory!: Factory;
   const messages: string[] = [];
   const purposes: (string | undefined)[] = [];
+  let theaters = 0;
   const designs: unknown[] = [];
   const backgrounds: unknown[] = [];
   const captions: (string | undefined)[] = [];
@@ -91,6 +92,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     async sendText(text, _progress, theater, purpose) {
       purposes.push(purpose);
       messages.push(text);
+      if (theater) theaters++;
       theater?.play(async s => {messages.push(s);});
       return { messageId:'ack' };
     },
@@ -98,7 +100,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   plan.replyOptions.onAgentRunStart(runId);
   deliveryRuns.start({runId,sessionKey,channel:'whatsapp',origin:'external_user'});
   const submit = (params: object, session = sessionKey) => after({toolName:'amadeus_sticker',params,runId}, {sessionKey:session});
-  return {designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
+  return {get theaters() { return theaters; },designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId};
 }
 
 test('Legacy queued stickers finish without requesting a second design', async () => {
@@ -468,6 +470,73 @@ test('allow independent lettering changes including resets without accepting fon
   }
 });
 
+test('a single referenced edit ignores an auto-filled extra at every hook and sends once', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'single-edit-')));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const dir = join(state, 'media/inbound');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, 'photo.png');
+  await writeFile(path, png);
+  const job = turn('mayuri', [path], state);
+  const tool = job.factory({ sessionKey: job.sessionKey })!;
+  const edit = { action: 'edit', prompt: '移除多余线条', letteringMode: 'image', referenceMode: 'edit',
+    quality: 'high', text: '早安', receiptText: '我来修这条线～' };
+  const original = { command: { ...edit, extras: [{ prompt: '另一幅有效设计', text: '晚安', letteringMode: 'image' }] } };
+  assert.equal(Value.Check(tool.parameters, original), false);
+  const prepared = tool.prepareArguments(original);
+  assert.deepEqual(prepared, { command: edit });
+  assert.ok(Value.Check(tool.parameters, prepared));
+  assert.equal((await tool.execute('single', prepared)).details.status, 'queued');
+  job.submit(original);
+  assert.deepEqual(deliveryRuns.stickerFor(job.runId), edit);
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.requests.length, 1);
+  assert.match(job.requests[0]!.prompt, /早安/u);
+  assert.doesNotMatch(job.requests[0]!.prompt, /晚安/u);
+  assert.deepEqual(job.messages.filter(x => x.startsWith('mayuri:')), ['mayuri:sticker']);
+  assert.deepEqual(job.reactions, ['mayuri✂️', 'mayuri✅']);
+});
+
+test('explicit sticker batches validate every design before taking a job', async () => {
+  const job = turn('mayuri');
+  const tool = job.factory({ sessionKey: job.sessionKey })!;
+  const designs = Array.from({ length: 7 }, (_, i) => ({ prompt: '猫' + i }));
+  const valid = { action: 'batch', operation: 'create', items: designs.slice(0, 6) };
+  for (const command of [
+    { ...valid, items: designs.slice(0, 1) }, { ...valid, items: designs },
+    { ...valid, items: [designs[0], { prompt: '新图', to: 'outside' }] },
+    { ...valid, items: [designs[0], { prompt: '新图', font: 'unknown' }] },
+    { ...valid, items: [designs[0], designs[0]] }, { ...valid, operation: 'send' },
+    { ...valid, operation: 'batch' }, { ...valid, extras: [designs[1]] }, { ...valid, target: 'other' },
+    { action: 'create', prompt: '猫', items: designs.slice(0, 2) },
+  ]) {
+    assert.equal((await tool.execute('invalid', { command })).details.status, 'invalid');
+    job.submit({ command });
+    assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
+  }
+  assert.ok(Value.Check(tool.parameters, { command: valid }));
+  assert.equal((await tool.execute('six', { command: valid })).details.status, 'queued');
+  job.submit({ command: valid });
+  assert.deepEqual(deliveryRuns.stickerFor(job.runId), { ...designs[0], action: 'create', extras: designs.slice(1, 6) });
+});
+
+test('local sticker operations do not advertise generation or extra designs', async () => {
+  const job = turn('mayuri');
+  const tool = job.factory({sessionKey: job.sessionKey})!;
+  for (const action of ['convert', 'caption', 'revise']) {
+    const command = { action, text: '晚安', layout: 'top' };
+    assert.ok(Value.Check(tool.parameters, { command }));
+    assert.ok(!Value.Check(tool.parameters, { command: { ...command, prompt: '重绘' } }));
+    const batch = { action: 'batch', operation: action, items: [{ text: '早安' }, { text: '晚安' }] };
+    assert.ok(Value.Check(tool.parameters, { command: batch }));
+    assert.equal((await tool.execute('local', { command: batch })).details.status, 'queued');
+    const bad = { ...batch, items: [batch.items[0], { text: '晚安', prompt: '重绘' }] };
+    assert.ok(!Value.Check(tool.parameters, { command: bad }));
+    assert.equal((await tool.execute('bad', { command: bad })).details.status, 'invalid');
+  }
+});
+
 test('one batch shares the first source across captions and generates distinct expressions serially', async () => {
   const job = turn('mayuri');
   const request = { action: 'create', prompt: 'sun', text: '晴', extras: [{ text: '早安' }, { prompt: 'rain', text: '雨' }] };
@@ -476,11 +545,13 @@ test('one batch shares the first source across captions and generates distinct e
   assert.ok(!validSticker({ ...request, extras: [{ text: '晴' }] }));
   assert.ok(!validSticker({ ...request, extras: [{ text: '早安', to: 'other' }] }));
   assert.ok(!validSticker({ ...request, extras: Array.from({length: 6}, (_, i) => ({ text: String(i) })) }));
-  job.submit(request);
+  const { action: operation, extras, ...first } = request;
+  job.submit({ command: { action: 'batch', operation, items: [first, ...extras] } });
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.equal(job.jobs.length, 1);
   assert.equal(job.requests.length, 2);
+  assert.equal(job.theaters, 1);
   assert.deepEqual(job.messages.filter(x => x.startsWith('mayuri:')), ['mayuri:晴','mayuri:早安','mayuri:雨']);
   assert.deepEqual(job.reactions, ['mayuri✂️','mayuri✅']);
 });
@@ -536,7 +607,8 @@ test('each sticker can change reference, lettering, layout, quality and backgrou
     assert.ok(!validSticker({ ...request, action, extras: [{ prompt: 'rain', font: 'unknown' }] }));
     assert.ok(!validSticker({ ...request, action, extras: [{ text: '本地换字' }] }));
   }
-  job.submit(request);
+  const { action: operation, extras, ...first } = request;
+  job.submit({ command: { action: 'batch', operation, items: [first, ...extras] } });
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.equal(job.requests.length, 2);
@@ -544,6 +616,7 @@ test('each sticker can change reference, lettering, layout, quality and backgrou
   assert.match(job.requests[0]!.prompt, /Integrate.*☁️/u);
   assert.deepEqual(job.requests[1]?.inputImages?.[0]?.buffer, png);
   assert.match(job.requests[1]!.prompt, /inspiration/u);
+  assert.doesNotMatch(job.requests[1]!.prompt, /caption|typesetting|☁️|雨/iu);
   assert.deepEqual(job.requests.map(r => r.quality), ['high','max']);
   assert.deepEqual(job.backgrounds, [true,false]);
   assert.deepEqual(job.designs, [['ink','top'],['bold','right']]);
@@ -637,6 +710,10 @@ for (const actor of ['main', 'okabe', 'mayuri'] as const) {
     album.markUsed(excluded);
     choice.prompt();
     assert.equal(choice.canPlay(excluded), false);
+    const batch = { command: { action: 'batch', operation: 'create', items: [{ prompt: '甲' }, { prompt: '乙' }] } };
+    assert.equal(check(batch)?.block, true);
+    job.submit(batch);
+    assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
     const fresh = { ...filled, action: 'fresh', count: 1 };
     const prepared = tool.prepareArguments(fresh);
     assert.deepEqual(prepared, { command: { action: 'fresh' } });
@@ -673,15 +750,17 @@ for (const actor of ['main', 'okabe', 'mayuri'] as const) {
 test('ordinary album filters and explicit static or animated batches survive the command schema', () => {
   const filter = { action: 'fresh', count: 4, period: 'today', keyword: '猫', animated: true };
   for (const actor of ['main', 'okabe', 'mayuri']) {
-    for (const command of [filter, ...['create', 'animate'].map(action => ({
-      action, prompt: '猫醒了', quality: 'medium', extras: [{ prompt: '猫伸懒腰', quality: 'high' }],
+    const items = [{ prompt: '猫醒了', quality: 'medium' }, { prompt: '猫伸懒腰', quality: 'high' }];
+    for (const command of [filter, ...['create', 'animate'].map(operation => ({
+      action: 'batch', operation, items,
     }))]) {
       const job = turn(actor, [], '', false, undefined, false, undefined, 'peer');
       const tool = job.factory({ sessionKey: job.sessionKey })!;
       assert.deepEqual(tool.prepareArguments(command), { command });
       assert.ok(Value.Check(tool.parameters, { command }));
       job.submit({ command });
-      assert.deepEqual(deliveryRuns.stickerFor(job.runId), command);
+      assert.deepEqual(deliveryRuns.stickerFor(job.runId), 'operation' in command
+        ? { action: command.operation, ...items[0], extras: items.slice(1) } : filter);
     }
   }
 });

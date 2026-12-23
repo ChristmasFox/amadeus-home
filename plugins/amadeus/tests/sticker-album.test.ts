@@ -165,6 +165,7 @@ test('autonomous batches use independent sources, skip repeated or private ideas
     names: ['小明'], jokes: ['我先走了'], log: msg => lines.push(msg),
     complete: async prompt => {
       assert.match(prompt, /静态、动态、静态、动态、静态/);
+      assert.match(prompt, /design\.mode.*image.*local.*画面外排字/u);
       return JSON.stringify({ items: [
         { text: '红莉栖双手捂脸', caption: '别看啦', design: { layout: 'left', font: 'brush' } },
         { text: '红莉栖双手捂脸', caption: '别看啦！' },

@@ -1,4 +1,4 @@
-import { referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
+import { STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
 import { rememberArt } from './art-history.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
@@ -10,7 +10,7 @@ import { createImageCaptionEnricher } from './image-caption.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { introFields, taskIntro, type TaskIntro } from './task-intro.js';
-import { Type } from 'typebox';
+import { Type, type TSchema } from 'typebox';
 import type { ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist, directArtist, albumScope } from './drawing-theater.js';
@@ -39,12 +39,9 @@ function measurement(key: keyof typeof letteringRanges, description: string) {
   return Type.Optional(Type.Integer({ minimum, maximum, description }));
 }
 
-const promptField = Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT });
-const originalDesign = {
-  quality: qualityField,
-  letteringMode: Type.Optional(Type.Union([Type.Literal('image'), Type.Literal('local')])),
+const stickerPromptField = Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT });
+const localFields = {
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
-  prompt: Type.Optional(promptField),
   text: Type.Optional(Type.String({ maxLength: 512, description: '具体文案。local 后期配字限单行32字，image 由模型融入画面。' })),
   color: Type.Optional(Type.String({ pattern: '^#[0-9a-fA-F]{6}$', description: '配字颜色 #RRGGBB，按画面自由选色。' })),
   font: Type.Optional(Type.Union(stickerFonts.map(value => Type.Literal(value)), {
@@ -65,8 +62,14 @@ const originalDesign = {
   })),
 };
 
-const designFields = { ...originalDesign, referenceMode: referenceModeField };
-export const duelDesignFields = { ...originalDesign, prompt: promptField };
+const originalDesign = {
+  quality: qualityField,
+  letteringMode: Type.Optional(Type.Union([Type.Literal('image'), Type.Literal('local')], { description: STICKER_COMPOSITION })),
+  prompt: Type.Optional(stickerPromptField),
+  ...localFields,
+};
+export const designFields = { ...originalDesign, referenceMode: referenceModeField };
+export const duelDesignFields = { ...originalDesign, prompt: stickerPromptField };
 
 const freshFields = {
   count: Type.Optional(Type.Integer({ minimum: 1, maximum: 6 })),
@@ -74,26 +77,39 @@ const freshFields = {
   animated: Type.Optional(Type.Boolean({ description: 'Only for fresh. Omit for both formats.' })),
   period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('recent'), Type.Literal('any')])),
 };
-export const stickerWorkFields = {
-  ...designFields,
-  extras: Type.Optional(Type.Array(Type.Object(designFields, { additionalProperties: false }), {
-    minItems: 1, maxItems: 5,
-    description: '仅明确要求多张时填第二至第六张。每张可独立填写 prompt、配字、排版和画质。仅明确要求同图换字时省略 prompt。斗图禁用。',
-  })),
-};
-const makeFields = {
+const makeMetadata = {
   ...introFields,
-  ...stickerWorkFields,
   useReference: Type.Optional(Type.Boolean({ description: 'For animate with an attached or quoted still.' })),
 };
 const idPattern = /^[0-9a-f]{8}$/u;
 const idField = Type.String({ pattern: idPattern.source, description: 'Use the exact ID offered in this turn or returned by list.' });
-const makeAction = Type.Union(['animate', 'convert', 'caption', 'revise', 'create', 'edit'].map(action => Type.Literal(action)));
-const knownKeys = new Set(['action', 'id', ...Object.keys(freshFields), ...Object.keys(makeFields)]);
+const generated = ['animate', 'create', 'edit'] as const;
+const local = ['convert', 'caption', 'revise'] as const;
+const actions = [...generated, ...local];
+const knownKeys = new Set(['action', 'id', 'extras', ...Object.keys(freshFields), ...Object.keys(makeMetadata), ...Object.keys(designFields)]);
 
 // OpenClaw flattens top-level unions into a single set of optional parameters.
 // Nest the discriminated command so album actions never advertise design fields.
 const closed = { additionalProperties: false };
+export function stickerWorkCommands(metadata: Record<string, TSchema>) {
+  // Local operations work on the supplied pixels. They never need an image
+  // prompt or a model choice, even when the provider fills optional fields.
+  return ([[generated, designFields], [local, localFields]] as const).flatMap(([operations, fields]) => {
+    const operation = Type.Union(operations.map(action => Type.Literal(action)));
+    return [
+      Type.Object({ action: operation, ...metadata, ...fields }, { ...closed, description: '单张创作或改稿。' }),
+      Type.Object({
+        action: Type.Literal('batch'),
+        operation,
+        items: Type.Array(Type.Object(fields, closed), {
+          minItems: 2, maxItems: 6, description: '从第一张起按顺序填写整组设计。每个元素实际制作一张。',
+        }),
+        ...metadata,
+      }, { ...closed, description: '仅在明确要求多张时调用一次。' }),
+    ];
+  });
+}
+
 const albumCommands = [
   Type.Object({ action: Type.Literal('list') }, closed),
   Type.Object({ action: Type.Literal('send'), id: idField }, closed),
@@ -102,7 +118,7 @@ const albumCommands = [
 ];
 const albumParameters = Type.Object({ command: Type.Union(albumCommands) }, closed);
 const workshopParameters = Type.Object({
-  command: Type.Union([...albumCommands, Type.Object({ action: makeAction, ...makeFields }, closed)]),
+  command: Type.Union([...albumCommands, ...stickerWorkCommands(makeMetadata)]),
 }, closed);
 
 function validId(value: unknown) {
@@ -166,9 +182,9 @@ export function validSticker(input: unknown): input is StickerCommand {
   }
 }
 
-// Older turns and some providers supply a flat bag containing every optional
-// field. Project only known fields, and never accept mixed envelopes or targets.
-function stickerCommand(raw: unknown, duel?: number): StickerCommand | undefined {
+// Keep the wire format distinct from the renderer’s internal extras list.
+// Providers can fill every optional field, even on an explicit single edit.
+export function stickerPayload(raw: unknown): Record<string, unknown> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
   if ('command' in raw) {
     if (Object.keys(raw).length !== 1) return;
@@ -176,6 +192,38 @@ function stickerCommand(raw: unknown, duel?: number): StickerCommand | undefined
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
   const p = raw as Record<string, unknown>;
+  if (p.action === 'batch') return p;
+  const { extras: _ignored, ...single } = p;
+  if (local.some(value => value === single.action)) {
+    // Legacy providers also sent unused generation fields. Preserve malformed
+    // values for rejection instead of letting a bad call through validation.
+    const { quality, referenceMode, letteringMode, prompt, ...work } = single;
+    if ((quality === undefined || artQuality(quality)) &&
+        (referenceMode === undefined || referenceModes.some(mode => mode === referenceMode)) &&
+        (letteringMode === undefined || letteringMode === 'local') &&
+        (prompt === undefined || validArtPrompt(prompt) || prompt === '')) return work;
+  }
+  return single;
+}
+
+// Only an explicit batch can produce multiple designs. Validate the entire
+// request before the first generation, including metadata and every item.
+export function stickerBatch(command: Record<string, unknown>, metadata: object = {}) {
+  const { action, operation, items, ...common } = command;
+  const fields = local.some(value => value === operation) ? localFields : designFields;
+  if (action !== 'batch' || !actions.some(value => value === operation) ||
+      Object.keys(common).some(key => !Object.hasOwn(metadata, key)) ||
+      !Array.isArray(items) || items.length < 2 || items.length > 6 ||
+      !items.every(item => item && typeof item === 'object' && !Array.isArray(item) &&
+        Object.keys(item).every(key => Object.hasOwn(fields, key)))) return;
+  const [first, ...extras] = items;
+  const input: unknown = { ...common, action: operation, ...first, extras };
+  return validSticker(input) ? input : undefined;
+}
+
+function stickerCommand(p: Record<string, unknown> | undefined, duel?: number): StickerCommand | undefined {
+  if (!p) return;
+  if (p.action === 'batch') return duel === undefined ? stickerBatch(p, makeMetadata) : undefined;
   if (Object.keys(p).some(key => !knownKeys.has(key))) return;
   const pick = (fields: object) => Object.fromEntries(Object.entries(p).filter(([key]) => Object.hasOwn(fields, key)));
   let input: unknown;
@@ -199,7 +247,7 @@ function stickerCommand(raw: unknown, duel?: number): StickerCommand | undefined
 
 export function resolveSticker(raw: unknown, session: string, runId?: string) {
   const brief = runId ? deliveryRuns.artBrief(runId, session) : undefined;
-  const input = stickerCommand(raw, brief?.duel);
+  const input = stickerCommand(stickerPayload(raw), brief?.duel);
   if (!input) return { error: '贴纸参数不正确。' };
   if (!runId || brief?.duel === undefined) return { input };
   if (!brief.duel) return { error: '斗图已结束。' };
@@ -232,8 +280,10 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
       description: 'Choose one command. Do not supply paths or recipients. Stop once queued. list browses this chat, send uses an offered id. In duels fresh plays one random candidate. Otherwise fresh sends random recent or filtered stickers and save stores a quoted sticker on request. ' +
         (creator ? 'Make a native WhatsApp sticker. animate for looping animated stickers with motion prompt, useReference=true for one supplied still. caption adds new text locally to any supplied still or animated sticker without a draft, preserving existing content and motion. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create.' : 'Use amadeus_delegate for new stickers.'),
       prepareArguments(raw: unknown) {
+        const payload = stickerPayload(raw);
+        if (payload?.action === 'batch') return { command: payload };
         const run = deliveryRuns.runIdFor(session);
-        const input = stickerCommand(raw, run ? deliveryRuns.artBrief(run, session)?.duel : undefined);
+        const input = stickerCommand(payload, run ? deliveryRuns.artBrief(run, session)?.duel : undefined);
         return input ? { command: input } : raw;
       },
       async execute(_id, raw) {
@@ -301,10 +351,10 @@ export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, 
     prompt: [motion
       ? 'Generate one square seamless looping animated GIF.'
       : 'Make one square static sticker.',
-      input.keepBackground ? 'Keep the full composition.' : 'Use a clean white background for cutout. Keep all artwork within the frame.',
+      input.keepBackground ? 'Keep the full composition.' : 'Use a clean white background for cutout. Keep the entire artwork visible.',
       source && input.referenceMode === 'inspire' ? 'Use the reference only as inspiration for the requested elements.' : '',
-      embedded ? 'Integrate this exact caption into the artwork: ' + JSON.stringify(embedded)
-        : input.text ? 'Leave the caption for later typesetting.' : '',
+      // Local lettering is composited outside the artwork. Only send lettering the artist wants drawn.
+      embedded ? 'Integrate this exact caption into the artwork: ' + JSON.stringify(embedded) : '',
       input.prompt].filter(Boolean).join('\n'),
     ...(source ? { inputImages: [source] } : {}),
   };
@@ -489,7 +539,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       failure = '这次贴纸没做成，稍后再试一下吧。';
       const signal = AbortSignal.timeout(330_000);
       const source: Buffer = firstSource && !extra?.prompt ? firstSource :
-        await stickerSource(api, { ...item, text: design.text ?? '' }, itemId, material, integrated ? text : '').catch(error => {
+        await stickerSource(api, item, itemId, material, integrated ? text : '').catch(error => {
           if (input.action === 'create' || input.action === 'edit' || input.action === 'animate') {
             failure = fallbackMessage(language, {
               kind: 'failed', taskId: itemId, agentId: actor, channel: 'whatsapp', sessionKey: port.sessionKey,

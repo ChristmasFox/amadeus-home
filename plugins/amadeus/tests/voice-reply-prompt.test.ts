@@ -219,11 +219,17 @@ test('only the associated human run sees recent delegation outcomes across all t
     const ctx = { runId: 'order-' + sender, sessionKey: 'agent:' + sender + ':whatsapp:group:' + group, channel: 'whatsapp' };
     deliveryRuns.start({ ...ctx, origin: 'external_user' }, { brief: {
       group, sender, messageId: 'ask', request: '我的画呢',
-      orders: { scope: sender, recent: () => [{ medium: 'sticker', status: 'clarify' }], record() {} },
+      orders: { scope: sender, recent: () => [
+        { medium: 'sticker', status: 'clarify' },
+        { medium: 'image', status: 'submission_timeout' },
+        { medium: 'sticker', status: 'submission_rejected' },
+      ], record() {} },
     } });
     assert.match(hook({}, ctx).appendSystemContext, /蓝色玫瑰/);
     assert.match(hook({}, ctx).appendSystemContext, /贴纸·待补充信息，未制作/);
-    assert.doesNotMatch(hook({}, { ...ctx, runId: ctx.runId + '-other' }).appendSystemContext, /贴纸·待补充信息/);
+    assert.match(hook({}, ctx).appendSystemContext, /图片·接单后提交超时/);
+    assert.match(hook({}, ctx).appendSystemContext, /贴纸·接单后制作参数未通过检查/);
+    assert.doesNotMatch(hook({}, { ...ctx, runId: ctx.runId + '-other' }).appendSystemContext, /贴纸·待补充信息|接单后提交超时|制作参数未通过检查/);
   }
 });
 

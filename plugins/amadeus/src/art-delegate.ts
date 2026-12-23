@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type } from 'typebox';
-import { askMayuri, registerArtWorker, type ArtReference } from './art-worker.js';
+import { askMayuri, registerArtWorker, SubmissionFailure, type ArtReference } from './art-worker.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
@@ -86,7 +86,7 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
               '群聊内部委托。新作只需文字描述即可委托，不必索图。贴纸含动态贴图、配文、改字和转换选 sticker，图片选 image，动画选 animation。自动传递本条原话和附件。只调用一次。',
             async execute(_id, raw) {
               if (!order(raw as Record<string, unknown>)) throw Error('invalid_art_order');
-              return textResult('已委托，系统负责回执。静默结束本轮。', { status: 'queued' });
+              return textResult('已转交委托，尚未确认制作或送达。系统负责回执，静默结束本轮。', { status: 'queued' });
             },
           },
     { name },
@@ -314,9 +314,13 @@ export async function deliverDelegation(
     outcome = 'sent';
     success = true;
     port.delivered?.();
-  } catch {
+  } catch (error) {
     // A clarification may already be visible even when its acknowledgement was lost.
     if (!active() || success || clarificationAttempted) return;
+    if (error instanceof SubmissionFailure) {
+      outcome = error.status;
+      failure = error.message;
+    }
     const fact = confirmed ? '已有 ' + confirmed + ' 张确认送达。' + failure : failure;
     const line = await artFailureText(api, accepted ? 'mayuri' : brief.sender, request.task, brief.request, fact);
     if (!active()) return;

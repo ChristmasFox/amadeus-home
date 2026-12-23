@@ -1,6 +1,6 @@
 import { recentArt, historyHint } from './art-history.js';
 import { duplicateArtwork } from './art-delegate.js';
-import { CREATOR_OPTIONS, ART_REFERENCE_GUIDANCE, MAYURI_CREATIVE_DIRECTION, STICKER_LETTERING } from './mayuri-art.js';
+import { submissionFailures, CREATOR_OPTIONS, ART_REFERENCE_GUIDANCE, MAYURI_CREATIVE_DIRECTION, STICKER_LETTERING } from './mayuri-art.js';
 import { directArtist } from './drawing-theater.js';
 import { kurisuSaulHint, saulHint } from './saul.js';
 import { readFileSync } from 'node:fs';
@@ -119,8 +119,8 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
           const orders = brief?.orders?.recent();
           if (orders?.length) {
             const kinds = { sticker: '贴纸', image: '图片', animation: '动画' };
-            const states = { working: '处理中', clarify: '待补充信息，未制作', failed: '未完成', unknown: '送达情况未知', sent: '已取得发送回执' };
-            mentionHints.push('仅在追问对应委托时参考。本群该用户近半小时交给真由理的委托（从新到旧）：' +
+            const states = { ...submissionFailures, working: '处理中', clarify: '待补充信息，未制作', failed: '未完成', unknown: '送达情况未知', sent: '已取得发送回执' };
+            mentionHints.push('追问对应委托时以这里的实际进度为准，转交回执只说明委托已转出。本群该用户近半小时交给真由理的委托（从新到旧）：' +
               orders.map(item => kinds[item.medium] + '·' + states[item.status]).join('、'));
           }
           const hint = deliveryRuns.stickerChoice(context.runId, context.sessionKey)?.prompt();

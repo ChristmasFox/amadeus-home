@@ -18,12 +18,15 @@ import {
   MAYURI_CREATIVE_DIRECTION,
   STICKER_LETTERING,
   MAYURI_SUBMISSION_TIMEOUT_MS,
+  submissionFailures,
   qualityField,
   type ArtBrief,
   type ArtMedium,
   type ArtQuality,
 } from './mayuri-art.js';
-import { duelDesignFields, stickerWorkFields, stickerReferences, validSticker, type MakeSticker } from './sticker.js';
+import {
+  designFields, duelDesignFields, stickerBatch, stickerPayload, stickerWorkCommands, stickerReferences, validSticker, type MakeSticker,
+} from './sticker.js';
 
 export type ArtReference = { buffer: Buffer; mimeType: string };
 export type Work =
@@ -34,7 +37,12 @@ export type Work =
       | { action: 'animation'; seconds: number; loop: boolean }
     ));
 type Decision = { work: Work; aside: string };
-type Ticket = { duel: boolean; medium: ArtMedium; references: number; submit: (choice: Decision) => void };
+export class SubmissionFailure extends Error {
+  constructor(readonly status: keyof typeof submissionFailures) {
+    super(submissionFailures[status]);
+  }
+}
+type Ticket = { duel: boolean; medium: ArtMedium; references: number; rejected?: boolean; submit: (choice: Decision) => void };
 const shared = globalThis as typeof globalThis & { __amadeusArtistTickets?: Map<string, Ticket> };
 const tickets = (shared.__amadeusArtistTickets ??= new Map<string, Ticket>());
 const name = 'amadeus_workshop';
@@ -50,15 +58,16 @@ function schema({ medium, duel }: Ticket) {
     action: Type.Literal('create'), aside: common.aside, ...duelDesignFields,
   }, { additionalProperties: false });
   if (medium === 'sticker') return Type.Object({
-    action: Type.Union(['create', 'edit', 'convert', 'caption', 'revise', 'animate', 'clarify'].map(value => Type.Literal(value))),
-    ...common,
-    ...stickerWorkFields,
+    command: Type.Union([
+      ...stickerWorkCommands({ aside: common.aside }),
+      Type.Required(Type.Object({ action: Type.Literal('clarify'), question: common.question }), { additionalProperties: false }),
+    ]),
   }, { additionalProperties: false });
   return Type.Object(
     {
       action: Type.Union([Type.Literal(medium), Type.Literal('clarify')]),
       ...common,
-      prompt: stickerWorkFields.prompt,
+      prompt: designFields.prompt,
       quality: qualityField,
       referenceMode: referenceModeField,
       ...geometryFields,
@@ -73,9 +82,32 @@ function schema({ medium, duel }: Ticket) {
   );
 }
 
+function workshopCommand(raw: unknown) {
+  const command = stickerPayload(raw);
+  // The previous flat form exposed an optional question even for real work.
+  if (command && command.action !== 'clarify' && command.question === '') {
+    const { question, ...work } = command;
+    return work;
+  }
+  return command;
+}
+
 function decide(ticket: Ticket, params: Record<string, unknown>): Decision | undefined {
+  if (ticket.medium === 'sticker' && !ticket.duel) {
+    const payload = workshopCommand(params);
+    if (!payload) return;
+    const { aside, ...command } = payload;
+    if (command.action === 'batch') {
+      const batch = stickerBatch(command);
+      if (!batch) return;
+      params = { ...batch, aside };
+    } else {
+      if (Object.keys(command).some(key => key !== 'action' &&
+          (command.action === 'clarify' ? key !== 'question' : !Object.hasOwn(designFields, key)))) return;
+      params = payload;
+    }
+  } else if (Object.keys(params).some((key) => !Object.hasOwn(schema(ticket).properties, key))) return;
   const { action, prompt, quality, seconds, question, aside, ...rest } = params;
-  if (Object.keys(params).some((key) => !Object.hasOwn(schema(ticket).properties, key))) return;
   if (ticket.duel && (ticket.medium !== 'sticker' || action !== 'create')) return;
   if (action === 'clarify') {
     const message = taskIntro({ receiptText: question });
@@ -127,10 +159,18 @@ export function registerArtWorker(api: OpenClawPluginApi) {
         parameters: schema(ticket),
         catalogMode: 'direct-only',
         description: ticket.duel ? '用 create 提交一张原创斗图贴纸，填写 prompt 和 description。' : '完成本次委托，提交一次制作操作。无法判断素材或要求时用 clarify。不能指定收件人。',
+        prepareArguments(raw: unknown) {
+          if (ticket.medium !== 'sticker' || ticket.duel) return raw;
+          const command = workshopCommand(raw);
+          return command ? { command } : raw;
+        },
         async execute(_id, raw) {
           if (tickets.get(key) !== ticket) throw Error('artwork_expired');
           const decision = decide(ticket, raw as Record<string, unknown>);
-          if (!decision) return textResult(ticket.duel ? '斗图无需原图，用 create 填写你的原创 prompt 和 description。' : '检查操作、素材数量和参数后修正，缺少原图请用 clarify。', { status: 'invalid' });
+          if (!decision) {
+            ticket.rejected = true;
+            return textResult(ticket.duel ? '斗图无需原图，用 create 填写你的原创 prompt 和 description。' : '尚未提交。请在本单内修正操作、素材数量或参数后再提交。只有缺少必需素材时才用 clarify。', { status: 'invalid' });
+          }
           tickets.delete(key);
           ticket.submit(decision);
           return textResult('已交给工作台，结束本轮。', { status: 'accepted' });
@@ -160,9 +200,14 @@ export async function askMayuri(
     submit = resolve;
     reject = fail;
   });
-  const ticket = { duel: !!brief.duel, medium, references: refs.length, submit };
+  const ticket: Ticket = { duel: !!brief.duel, medium, references: refs.length, submit };
   tickets.set(key, ticket);
-  const expire = () => reject(Error('artwork_submission_timeout'));
+  const fail = (timeout = false) => {
+    if (tickets.get(key) !== ticket) return;
+    tickets.delete(key);
+    reject(new SubmissionFailure(timeout ? 'submission_timeout' : ticket.rejected ? 'submission_rejected' : 'not_submitted'));
+  };
+  const expire = () => fail(!signal.aborted);
   stop.addEventListener('abort', expire, { once: true });
   const previous = recentArt(brief);
   const job = {
@@ -178,7 +223,7 @@ export async function askMayuri(
       content: buffer.toString('base64'),
     })),
     extraSystemPrompt: [
-      '你是椎名真由理。这是同伴私下交给你的创作任务。只调用一次 amadeus_workshop，交付、接单反应和小剧场都由系统负责。',
+      '你是椎名真由理。这是同伴私下交给你的创作任务。用 amadeus_workshop 提交一次。参数被明确退回时可以在本单内修正，提交成功就结束。交付、接单反应和小剧场都由系统负责。',
       persona,
       previous ? historyHint : undefined,
       !brief.duel && CREATOR_OPTIONS,
@@ -219,18 +264,19 @@ export async function askMayuri(
       .then(async (run) => {
         if (run.sessionKey && run.sessionKey !== key) throw Error('artwork_session');
         const status = await worker.waitForRun({ runId: run.runId, timeoutMs: MAYURI_SUBMISSION_TIMEOUT_MS });
-        if (tickets.get(key) === ticket) reject(Error('artwork_no_submission_' + status.status));
+        fail(status.status === 'timeout');
       })
-      .catch(() => {
-        api.logger.warn('amadeus artist run failed');
-        reject(Error('artwork_run_failed'));
-      })
+      .catch(() => fail())
       .finally(async () => {
         await worker
           .deleteSession({ sessionKey: key, deleteTranscript: true })
           .catch(() => api.logger.warn('amadeus artist cleanup deferred'));
       });
     return await choice;
+  } catch (error) {
+    const reason = error instanceof SubmissionFailure ? error.status : 'interrupted';
+    api.logger.warn('amadeus artist submission failed medium=' + medium + ' references=' + refs.length + ' reason=' + reason);
+    throw error;
   } finally {
     tickets.delete(key);
     stop.removeEventListener('abort', expire);
