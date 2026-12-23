@@ -6,10 +6,13 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-type Draft = { source: Buffer; options: StickerOptions };
+type Draft = { source: Buffer; options: StickerOptions; stockDay?: string };
 type StickerInfo = { description: string; source: 'member' | 'main' | 'okabe' | 'mayuri' | 'spontaneous' };
 type Entry = StickerInfo & { id: string; uses: number; lastUsed: number };
-const capacity = 120;
+export type FreshRequest = {
+  action: 'fresh'; count?: number; keyword?: string; animated?: boolean; period?: 'today' | 'recent' | 'any';
+};
+const capacity = 1000;
 const hour = 3_600_000;
 
 function staticWebP(bytes: Buffer): boolean {
@@ -126,12 +129,20 @@ export class StickerAlbum {
         storeDraft();
         return id;
       }
+      if (draft?.stockDay) {
+        const field = draft.options.animated ? 'motion' : 'still';
+        const result = db.prepare(`UPDATE stock SET ${field}=${field}+1
+          WHERE day=? AND still+motion<target AND ${field}<(target+1)/2`).run(draft.stockDay);
+        if (!result.changes) throw Error('stock_limit');
+        db.prepare('INSERT INTO stock_sources(hash,id) VALUES(?,?)')
+          .run(createHash('sha256').update(draft.source).digest('hex'), id);
+      }
       const count = db.prepare('SELECT count(*) AS n FROM stickers').get()!;
       if (Number(count.n) >= capacity) {
         const evicted = db
           .prepare(
             `DELETE FROM stickers WHERE id=(
-          SELECT id FROM stickers WHERE source!='member' ORDER BY uses, max(added,lastUsed), rowid LIMIT 1
+          SELECT id FROM stickers WHERE source!='member' ORDER BY source!='spontaneous', uses, max(added,lastUsed), rowid LIMIT 1
         )`,
           )
           .run();
@@ -223,12 +234,55 @@ export class StickerAlbum {
     });
   }
 
-  claimCreation(now = Date.now()): boolean {
-    return this.write((db) => {
-      db.prepare('DELETE FROM reservations WHERE at<=?').run(now - 24 * hour);
-      if (db.prepare("SELECT 1 FROM reservations WHERE kind='create' AND at>?").get(now - 12 * hour)) return false;
-      db.prepare("INSERT INTO reservations VALUES('create',NULL,?)").run(now);
-      return true;
+  // Reserve the session separately from individual image calls. An interrupted
+  // series spends only the calls started, and a restart cannot replay the slot.
+  beginStock(day: string, now: number, random = Math.random): boolean[] {
+    return this.write(db => {
+      db.exec(`CREATE TABLE IF NOT EXISTS stock(day TEXT PRIMARY KEY,target INTEGER,attempts INTEGER,nextAt INTEGER,
+        still INTEGER DEFAULT 0,motion INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS stock_sources(hash TEXT PRIMARY KEY,id TEXT REFERENCES stickers(id) ON DELETE CASCADE
+          DEFERRABLE INITIALLY DEFERRED)`);
+      const state = db.prepare('SELECT * FROM stock WHERE day=?').get(day);
+      if (state && (Number(state.nextAt) > now || Number(state.attempts) >= Number(state.target) + 2 ||
+          Number(state.motion) + Number(state.still) >= Number(state.target))) return [];
+      const { n, members } = db.prepare("SELECT count(*) n,sum(source='member') members FROM stickers").get()!;
+      if (Number(members) >= capacity) return [];
+      const target = state ? Number(state.target) : Number(n) < 100 ? 12 + Math.floor(random() * 9)
+        : (Number(n) < 300 ? 8 : 4) + Math.floor(random() * 5);
+      db.prepare(`INSERT INTO stock(day,target,attempts,nextAt) VALUES(?,?,0,?) ON CONFLICT(day) DO UPDATE SET nextAt=excluded.nextAt`)
+        .run(day, target, now + 90 * 60_000);
+      let motion = Number(state?.motion ?? 0);
+      let still = Number(state?.still ?? 0);
+      const count = Math.min(target - motion - still, target + 2 - Number(state?.attempts ?? 0), 2 + Math.floor(random() * 4));
+      return Array.from({ length: count }, () => {
+        const animated = motion === still ? random() < 0.5 : motion < still;
+        if (animated) motion++;
+        else still++;
+        return animated;
+      });
     });
+  }
+
+  spendStock(day: string): boolean {
+    return this.write(db => !!db.prepare('UPDATE stock SET attempts=attempts+1 WHERE day=? AND attempts<target+2 AND still+motion<target').run(day).changes);
+  }
+
+  recentStock(): string[] {
+    return this.query(db => db.prepare("SELECT description FROM stickers WHERE source='spontaneous' ORDER BY added DESC LIMIT 30")
+      .all().map(row => String(row.description))) ?? [];
+  }
+
+  fresh(input: FreshRequest, now = Date.now()): string[] {
+    const since = input.period === 'today' ? Math.floor((now + 8 * hour) / (24 * hour)) * 24 * hour - 8 * hour
+      : input.period === 'any' ? 0 : now - 7 * 24 * hour;
+    return this.query(db => db.prepare(`SELECT id,substr(bytes,13,9) header FROM stickers
+      WHERE added>=? AND (uses=0 OR lastUsed<=?) AND instr(lower(description),lower(?))>0
+      AND (source!='member' OR ?=1) ORDER BY uses>0, random()`)
+      .all(since, now - 180_000, input.keyword?.trim() ?? '', Number(input.period === 'any'))
+      .filter(row => {
+        const header = Buffer.from(row.header as Uint8Array);
+        return input.animated === undefined ||
+          (header.toString('ascii', 0, 4) === 'VP8X' && !!(header[8]! & 2)) === input.animated;
+      }).slice(0, input.count ?? 1).map(row => String(row.id))) ?? [];
   }
 }

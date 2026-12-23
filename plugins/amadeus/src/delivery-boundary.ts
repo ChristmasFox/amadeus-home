@@ -1,3 +1,4 @@
+import { foregroundArt } from './sticker-stock.js';
 import { StickerDuel } from './sticker-duel.js';
 import { StickerChoice } from './sticker-choice.js';
 import { deliverSticker, type StickerRequest } from './sticker.js';
@@ -62,7 +63,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   artRequest?: string;
   preferredArtist?: string;
   inboundSticker?: string;
-  sendSavedSticker?(bytes: Buffer): Promise<DeliveryReceipt>;
+  sendSavedSticker?(bytes: Buffer, batch?: boolean): Promise<DeliveryReceipt>;
   referenceImages?: readonly string[];
   deferAnimation?(job: Promise<void>): void;
   checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string, delegatedVideo?: boolean): void;
@@ -173,7 +174,7 @@ async function runStickerOrder(port: WhatsAppDeliveryPort, action: StickerReques
     // Keep the claim after completion for late runs, including uncertain sends.
     setTimeout(() => stickerOrders.delete(key), 30 * 60_000).unref();
   }
-  await deliver();
+  await foregroundArt(deliver());
   port.delivered?.();
 }
 
@@ -731,7 +732,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           const delegation = deliveryRuns.delegationFor(runId,port.sessionKey);
           if (delegation && port.deferAnimation) {
             deferred = true;
-            port.deferAnimation(deliverDelegation(api,port,runId,delegation,options)
+            port.deferAnimation(foregroundArt(deliverDelegation(api,port,runId,delegation,options))
               .catch(() => api.logger.warn('amadeus delegation receipt failed')));
             return true;
           }

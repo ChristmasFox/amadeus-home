@@ -473,3 +473,23 @@ test('one batch shares the first source across captions and generates distinct e
   assert.deepEqual(job.messages.filter(x => x.startsWith('mayuri:')), ['mayuri:晴','mayuri:早安','mayuri:雨']);
   assert.deepEqual(job.reactions, ['mayuri✂️','mayuri✅']);
 });
+
+test('fresh goes directly through the requesting account once without creating an artwork job', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'lab-fresh-'));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const album = new StickerAlbum(join(state, 'life.json'), group);
+  album.save(webp, { source: 'spontaneous', description: '红莉栖害羞' });
+  const message = randomUUID();
+  for (const actor of ['main', 'mayuri', 'okabe']) {
+    const job = turn(actor, [], state, false, undefined, false, undefined, undefined, message);
+    job.submit({ action: 'fresh', count: 1, keyword: '红莉栖' });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.deepEqual(job.messages, actor === 'main' ? ['main:saved'] : []);
+    assert.deepEqual(job.requests, []);
+    assert.deepEqual(job.reactions, []);
+  }
+  assert.equal(album.list()[0]?.uses, 1);
+  for (const params of [{ count: 7 }, { animated: 1 }, { period: 'bad' }, { keyword: ' ' }, { prompt: 'new' }])
+    assert.equal(validSticker({ action: 'fresh', ...params }), false);
+});

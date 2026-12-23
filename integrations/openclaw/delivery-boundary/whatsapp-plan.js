@@ -263,7 +263,7 @@ function createWhatsAppReplyPlan(params) {
     artRequest: humanGroup ? params.inbound.message?.rawBody?.trim().slice(0, 2000) : undefined,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
-      ? async bytes => receipt(await params.transport.sendMedia(stickerPayload(bytes), duelQuote(params.route.accountId)))
+      ? async (bytes, batch) => receipt(await params.transport.sendMedia(stickerPayload(bytes), duelQuote(params.route.accountId, batch)))
       : undefined,
     deferAnimation: (job) => { if (turn) turn.animation = job; },
     checkpoint: (envelope, intent, video, delegatedVideo) => {

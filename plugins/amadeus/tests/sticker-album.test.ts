@@ -68,12 +68,6 @@ test('reservations gate all accounts and only delivered uses advance counters', 
   assert.ok(open().reserve(a, 12 * hour + minute));
   assert.equal(open().reserve(b, 23 * hour), undefined);
   assert.ok(open().reserve(b, 24 * hour));
-  assert.ok(open().claimCreation(24 * hour));
-  assert.equal(open().claimCreation(36 * hour - 1), false);
-  assert.ok(open('another').claimCreation(47 * hour));
-  assert.ok(open().claimCreation(36 * hour));
-  assert.equal(open().claimCreation(48 * hour - 1), false);
-  assert.ok(open().claimCreation(48 * hour));
 });
 
 test('invalid, oversized and animated containers cannot enter the album', (t) => {
@@ -101,9 +95,93 @@ test('eviction keeps member annotations and prefers less-used stickers', (t) => 
   const popular = album.save(image(2), info, 2);
   album.markUsed(popular, 3);
   const cold = album.save(image(3), info, 4);
-  for (let n = 4; n <= 121; n++) album.save(image(n), info, n + 2);
-  assert.equal(album.list().length, 120);
+  for (let n = 4; n <= 1001; n++) album.save(image(n), info, n + 2);
+  assert.equal(album.list().length, 1000);
   assert.ok(album.take(member));
   assert.ok(album.take(popular));
   assert.equal(album.take(cold), undefined);
+});
+
+test('daily stock tiers count image calls across restarts and allow at most two replacements', t => {
+  const { open } = fixture(t);
+  const album = open();
+  let size = 0;
+  for (const [threshold, minimum, maximum] of [[0, 12, 20], [100, 8, 12], [300, 4, 8]] as const) {
+    while (size < threshold) album.save(image(++size), info);
+    for (const target of [minimum, maximum]) {
+      const day = threshold + '-' + target;
+      const random = () => target === minimum ? 0 : 0.9999;
+      const formats = album.beginStock(day, hour, random);
+      assert.equal(formats.length, target === minimum ? 2 : 5);
+      assert.ok(Math.abs(formats.filter(Boolean).length - formats.length / 2) <= 0.5);
+      assert.deepEqual(open().beginStock(day, 2 * hour, random), []);
+      for (let i = 0; i < target + 2; i++) assert.ok(open().spendStock(day));
+      assert.equal(open().spendStock(day), false);
+      assert.deepEqual(open().beginStock(day, 4 * hour, random), []);
+    }
+  }
+});
+
+test('stock rebalances from successful saves and rejects another caption on the same source', t => {
+  const { open } = fixture(t);
+  const day = '2026-12-24';
+  assert.deepEqual(open().beginStock(day, 0, () => 0), [true, false]);
+  const draft = { stockDay: day, source: Buffer.from('one'), options: { text: '不想动' } };
+  const stock = { ...info, source: 'spontaneous' } as const;
+  open().save(image(1), stock, 1, draft);
+  assert.throws(() => open().save(image(2), stock, 2, { ...draft, options: { text: '换个字' } }), /UNIQUE/);
+  assert.deepEqual(open().beginStock(day, 2 * hour, () => 0.75), [true, false, true, false, true]);
+  assert.equal(open().list().length, 1);
+  assert.deepEqual(open('another').recentStock(), []);
+});
+
+test('fresh selections respect local midnight, unseen priority, scope, explicit saves and repeat suppression', t => {
+  const { open } = fixture(t);
+  const now = Date.parse('2026-12-24T00:02:00+08:00');
+  const album = open();
+  const old = album.save(image(1), info, now - hour);
+  const saved = album.save(image(2), { ...info, source: 'member' }, now);
+  const recent = album.save(image(3), info, now);
+  const fresh = { action: 'fresh', count: 6, keyword: '瞌睡' } as const;
+  album.markUsed(old, now - 4 * minute);
+  assert.deepEqual(album.fresh(fresh, now), [recent, old]);
+  assert.deepEqual(album.fresh({ ...fresh, period: 'today' }, now), [recent]);
+  assert.deepEqual(album.fresh({ ...fresh, animated: true }, now), []);
+  assert.deepEqual(open('another').fresh(fresh, now), []);
+  album.markUsed(recent, now);
+  assert.deepEqual(album.fresh({ ...fresh, period: 'any' }, now), [saved, old]);
+  assert.deepEqual(album.fresh(fresh, now), [old]);
+});
+
+test('autonomous batches use independent sources, skip repeated or private ideas and yield to user work', async t => {
+  const { stockWorkshop, foregroundArt } = await import('../src/sticker-stock.js');
+  const { open } = fixture(t);
+  const album = open();
+  const generated: boolean[] = [];
+  const layouts: string[] = [];
+  const lines: string[] = [];
+  const run = () => stockWorkshop({
+    album, now: () => hour, day: '2026-12-24', ready: () => true, random: () => 0.99,
+    names: ['小明'], jokes: ['我先走了'], log: msg => lines.push(msg),
+    complete: async prompt => {
+      assert.match(prompt, /静态、动态、静态、动态、静态/);
+      return JSON.stringify({ items: [
+        { text: '红莉栖双手捂脸', caption: '别看啦', design: { layout: 'left', font: 'brush' } },
+        { text: '小茶壶喷出蒸汽', caption: '别看啦！' },
+        { text: '小明皱眉', caption: '我先走了' },
+        { text: '小瓶子跳起来', caption: '我先走了' },
+        { text: '冈部仰头大笑', caption: '都在计划中', design: { layout: 'right' } },
+      ] });
+    },
+    generate: async (_prompt, motion) => { generated.push(motion); return Buffer.of(generated.length); },
+    render: async (source, options) => { layouts.push(options.layout!); return image(source[0]); },
+  });
+  await foregroundArt(Promise.resolve().then(run));
+  assert.deepEqual(generated, []);
+  await run();
+  assert.deepEqual(generated, [false, false]);
+  assert.deepEqual(layouts, ['left', 'right']);
+  assert.deepEqual(lines, []);
+  assert.equal(album.recentStock().length, 2);
+  assert.notDeepEqual(album.draft(image(1))?.source, album.draft(image(2))?.source);
 });

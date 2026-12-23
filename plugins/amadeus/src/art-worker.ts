@@ -78,7 +78,7 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
     if (!['convert', 'caption', 'edit', 'revise', 'create', 'animate'].includes(String(action))) return;
     if (ticket.references > 1 || (!ticket.references && action !== 'create' && action !== 'animate')) return;
     const input: unknown = { ...rest, action: !ticket.duel && ticket.references && action === 'create' ? 'edit' : action, prompt, quality };
-    if (!validSticker(input) || input.action === 'list' || input.action === 'save' || input.action === 'send') return;
+    if (!validSticker(input) || input.action === 'fresh' || input.action === 'list' || input.action === 'save' || input.action === 'send') return;
     return { work: { action: 'sticker', input }, aside: line };
   }
   if (

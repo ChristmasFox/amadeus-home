@@ -54,6 +54,13 @@ export class StickerChoice {
   prompt(): string | undefined {
     if (this.duel === 0) return '对方已结束斗图。可以自然收尾，不再出贴纸，不开新任务。';
     const sample = this.catalog();
+    // Avoid embedding the entire album in every turn. list still offers all eligible IDs.
+    if (this.duel && sample.length > 32) {
+      const rest = sample.splice(16);
+      while (sample.length < 32) sample.push(rest.splice(Math.floor(Math.random() * rest.length), 1)[0]!);
+      this.offered.clear();
+      for (const item of sample) this.offered.add(item.id);
+    }
     if (this.duel) {
       return '本轮正在斗图，轮到你出一张贴纸接招。先看本群共享收藏，结合对方的图、聊天语境和你自己的感觉挑选' +
         '。用你的性格回应这轮的情绪或梗，别解释规则、报轮数、发语音、@同伴或催下一位。' +

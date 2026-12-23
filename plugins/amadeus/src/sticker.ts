@@ -17,7 +17,7 @@ import { imageType, readReference } from './native-gif.js';
 import { renderSticker, renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
 import { lettering, letteringRanges, stickerFonts, validLettering, fontGuide } from './sticker-design.js';
 import { configFor } from './config.js';
-import { StickerAlbum } from './sticker-album.js';
+import { StickerAlbum, type FreshRequest } from './sticker-album.js';
 
 const name = 'amadeus_sticker';
 type Extra = { prompt?: string; text?: string; description?: string };
@@ -27,7 +27,7 @@ export type MakeSticker = TaskIntro & StickerOptions & { extras?: Extra[]; quali
   | { action: 'create' | 'edit'; prompt: string }
 );
 
-export type StickerRequest = MakeSticker | { action: 'save'; description: string } | { action: 'send'; id: string };
+export type StickerRequest = FreshRequest | MakeSticker | { action: 'save'; description: string } | { action: 'send'; id: string };
 type StickerCommand = StickerRequest | { action: 'list' };
 
 function measurement(key: keyof typeof letteringRanges, description: string) {
@@ -38,14 +38,18 @@ function measurement(key: keyof typeof letteringRanges, description: string) {
 export const stickerParameters = Type.Object({
   ...introFields,
   quality: qualityField,
-  action: Type.Union([Type.Literal('animate'), Type.Literal('convert'), Type.Literal('caption'), Type.Literal('revise'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list')]),
+  action: Type.Union([Type.Literal('animate'), Type.Literal('convert'), Type.Literal('caption'), Type.Literal('revise'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list'), Type.Literal('fresh')]),
+  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 6 })),
+  keyword: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
+  animated: Type.Optional(Type.Boolean({ description: 'Only for fresh. Omit for both formats.' })),
+  period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('recent'), Type.Literal('any')])),
   extras: Type.Optional(Type.Array(Type.Object({
     prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1600 })),
     text: Type.Optional(Type.String({ maxLength: 32 })),
     description: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
   }, { additionalProperties: false }), {
     minItems: 1, maxItems: 5,
-    description: '仅明确要求多张时填第二至第六张。省略 prompt 复用首张无字底图或动图并换字。另填 prompt 独立制作新表情。斗图禁用。',
+    description: '仅明确要求多张时填第二至第六张。默认每张分别写 prompt 和 text，换表情、动作与文案。仅明确要求同图换字时省略 prompt。斗图禁用。',
   })),
   id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$', description: 'Only for send. Use the exact ID returned by list.' })),
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
@@ -75,6 +79,12 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (!input || typeof input !== 'object') return false;
   const p = input as Record<string, unknown>;
   if (!Object.keys(p).every(k => Object.hasOwn(stickerParameters.properties, k))) return false;
+  if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'keyword', 'count', 'animated', 'period'].includes(k))
+    && (p.keyword === undefined || typeof p.keyword === 'string' && !!p.keyword.trim() && p.keyword.length <= 32 && !/\p{C}/u.test(p.keyword))
+    && (p.count === undefined || typeof p.count === 'number' && Number.isInteger(p.count) && p.count >= 1 && p.count <= 6)
+    && (p.animated === undefined || typeof p.animated === 'boolean')
+    && (p.period === undefined || ['today', 'recent', 'any'].includes(String(p.period)) && typeof p.period === 'string');
+  if (['keyword', 'count', 'animated', 'period'].some(k => k in p)) return false;
   if (p.quality !== undefined && !artQuality(p.quality)) return false;
   if (p.id !== undefined && (typeof p.id !== 'string' || !/^[0-9a-f]{8}$/u.test(p.id))) return false;
   if (p.description !== undefined && (typeof p.description !== 'string' || !p.description.trim()
@@ -121,7 +131,7 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
   }
   api.registerTool(ctx => !allowed(ctx.sessionKey) ? null : {
     name, label: directArtist(ctx.sessionKey) ? '贴纸工坊' : '真由理贴纸工坊', parameters: stickerParameters, catalogMode: 'direct-only',
-    description: 'Make a native WhatsApp sticker. animate for looping animated stickers with motion prompt, useReference=true for one supplied still. caption adds new text locally to any supplied still or animated sticker without a draft, preserving existing content and motion. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create. In sticker duels use send with an offered id as yourself, list is optional. Outside duels save, list or resend only on request. Do not supply paths. Never retry.',
+    description: 'Make a native WhatsApp sticker. animate for looping animated stickers with motion prompt, useReference=true for one supplied still. caption adds new text locally to any supplied still or animated sticker without a draft, preserving existing content and motion. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create. In sticker duels use send with an offered id as yourself, list is optional. Use fresh to send random recent or filtered stickers directly without creation. Outside duels save, list or resend only on request. Do not supply paths. Never retry.',
     async execute(_id, raw) {
       if (!validSticker(raw)) return textResult('贴纸参数不正确。', { status: 'invalid' });
       if (raw.action === 'list') {
@@ -150,7 +160,7 @@ function animatedWebP(bytes: Buffer) {
   return bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20]! & 2) !== 0;
 }
 
-async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: string, reference?: Buffer) {
+export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: string, reference?: Buffer) {
   if (input.action === 'convert' || input.action === 'caption' || input.action === 'revise') {
     if (!reference) throw Error('missing_reference');
     return reference;
@@ -236,6 +246,26 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       }
     }
     if (active()) await port.sendText(reply);
+    return;
+  }
+  if (input.action === 'fresh') {
+    try {
+      const ids = album.fresh(input);
+      if (!ids.length) return void await port.sendText('没找到符合条件、最近几分钟又没发过的贴纸。');
+      for (const id of ids) {
+        if (!active()) return;
+        const bytes = album.take(id);
+        const receipt = bytes && await port.sendSavedSticker?.(bytes, true).catch(() => undefined);
+        if (!receipt?.messageId) {
+          if (active()) await port.sendText('没能确认贴纸送达，先看看有没有收到吧。');
+          return;
+        }
+        album.markUsed(id);
+      }
+    } catch {
+      api.logger.warn('amadeus fresh sticker album unavailable');
+      if (active()) await port.sendText('这次没能读完收藏册。');
+    }
     return;
   }
   if (input.action === 'send') {

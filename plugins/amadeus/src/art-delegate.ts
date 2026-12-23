@@ -113,7 +113,7 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
                    !(event.toolName === name && event.params.task === 'sticker')) {
           return block('本轮只能发一张候选贴纸，或由真由理原创一张贴纸接招。');
         }
-      } else if (sticker && ['save', 'send', 'list'].includes(String(event.params.action))) return;
+      } else if (sticker && ['save', 'send', 'list', 'fresh'].includes(String(event.params.action))) return;
       if (!brief.duel && allowed(session) && sticker) stickerOnly.add(brief);
       if (stickerOnly.has(brief) && (event.toolName !== name || event.params.task !== 'sticker'))
         return block('群内贴纸只由真由理制作，请调用 amadeus_delegate，task 填 sticker，不能改用普通生图或动画。');

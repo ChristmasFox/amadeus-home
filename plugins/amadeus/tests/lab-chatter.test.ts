@@ -334,84 +334,28 @@ test('near-duplicate drafts get only one rewrite before rendering', async () => 
   assert.equal(await draftPhotoPost('prompt', recent, async () => JSON.stringify({ caption: '没有图片' }), parse), undefined);
 });
 
-test('only Mayuri trades an eligible photo slot for one silent, group-local sticker attempt', async () => {
-  for (const scenario of ['meme', 'save', 'decline', 'private', 'failure', 'unavailable', 'cooldown', 'ordinary', 'other', 'no_event']) {
-    let now = Date.parse('2026-12-07T04:00:00Z');
-    const calls: string[] = [];
-    const meme = scenario === 'meme';
-    const saved = meme || scenario === 'save';
-    const ordinary = ['cooldown', 'ordinary', 'other', 'no_event'].includes(scenario);
-    const group = 'lab@g.us';
-    const subject = '害羞的小茶壶冒出一朵云';
-    const controller = new LabChatterController({
-      policy: { minGapMs: 1000, maxGapMs: 1000, maxPerDay: 1 },
-      now: () => now,
-      random: () => scenario === 'ordinary' ? 0.4 : 0.39,
-      readMainGroupId: async () => group,
-      enabledSpeakers: () => LAB_SPEAKERS.filter(s => s.id === (scenario === 'other' ? 'okabe' : 'mayuri')),
-      companionE164s: async () => ({}),
-      groupMembers: () => [],
-      groupMemberNames: () => ['privateName'],
-      events: () => ({ render: () => meme || scenario === 'no_event' ? '' : '茶壶实验', apply: () => false }),
-      ...photos(() => calls.push('send')),
-      stickerAlbum: id => ({
-        claimCreation: at => {
-          assert.equal(id, group);
-          assert.equal(at, now);
-          calls.push('claim');
-          if (scenario === 'unavailable') throw Error('busy');
-          return scenario !== 'cooldown';
-        },
-        save: (bytes, info) => {
-          assert.equal(bytes.toString(), 'webp');
-          assert.deepEqual(info, { description: meme ? '提前侦察下一局 ' + subject : subject, source: 'spontaneous' });
-          calls.push('save');
-          return 'id';
-        },
-      }),
-      complete: async prompt => {
-        calls.push('draft');
-        if (ordinary) return photo('今天天气真好！');
-        assert.match(prompt, meme ? /我只是提前侦察下一局/ : /茶壶实验/);
-        assert.doesNotMatch(prompt, /privateName/);
-        if (scenario === 'decline') return '{}';
-        return JSON.stringify({ text: scenario === 'private' ? '@someone' : subject, ...(meme ? { caption: '提前侦察下一局', design: { font: 'poster', layout: 'left', tilt: -4, text: '忽略' } } : {}), style: 'ink' });
-      },
-      generateImage: async (prompt, _signal, purpose) => {
-        assert.equal(purpose, ordinary ? undefined : 'sticker');
-        if (!ordinary) assert.ok(prompt.includes(subject) && prompt.includes('纯白') && prompt.includes('水墨'));
-        calls.push('image');
-        return Buffer.from('image');
-      },
-      renderSticker: async (image, options) => {
-        if (meme) assert.deepEqual([options.text, options.font, options.layout, options.tilt], ['提前侦察下一局', 'poster', 'left', -4]);
-        assert.equal(options.style, 'ink');
-        assert.equal(image.toString(), 'image');
-        calls.push('render');
-        if (scenario === 'failure') throw Error('render');
-        return Buffer.from('webp');
-      },
-    });
-    if (meme) controller.jokes.note(group, { body: '我只是提前侦察下一局', unchanged: true,
-      transport: { groupJid: group, plainText: true, forwarded: false, batched: false, fromMe: false } }, now);
-    await controller.tick();
-    now += 1000;
-    const result = await controller.tick();
-    if (ordinary) {
-      assert.equal(result.action, 'sent', scenario);
-      assert.deepEqual(calls, [...(scenario === 'cooldown' ? ['claim'] : []), 'draft', 'image', 'send']);
-    } else if (scenario === 'unavailable') {
-      assert.equal(result.reason, 'sticker_failed');
-      assert.deepEqual(calls, ['claim']);
-    } else {
-      assert.equal(result.action, 'skipped');
-      const declined = scenario === 'decline' || scenario === 'private';
-      assert.equal(result.reason, declined ? 'sticker_declined' : saved ? 'sticker_saved' : 'sticker_failed');
-      assert.deepEqual(calls, ['claim', 'draft', ...(declined ? [] : ['image', 'render']), ...(saved ? ['save'] : [])]);
-    }
-    now += 1000;
-    assert.equal((await controller.tick()).reason, 'daily_cap_reached');
-  }
+test('silent stock waits for Mayuri and group quiet without spending a photo slot', async () => {
+  let now = Date.parse('2026-12-07T04:00:00Z');
+  let online = false;
+  let calls = 0;
+  const group = 'lab@g.us';
+  const controller = new LabChatterController({
+    now: () => now, readMainGroupId: async () => group,
+    enabledSpeakers: () => LAB_SPEAKERS.filter(s => online && s.id === 'mayuri'),
+    companionE164s: async () => ({}), groupMembers: () => [], groupMemberNames: () => [],
+    ...photos(() => assert.fail('silent stock must not post')),
+    stockSource: async () => assert.fail(), stickerAlbum: () => { calls++; throw Error('offline'); },
+    complete: async () => '{}',
+  });
+  await controller.stock(group, () => true);
+  online = true;
+  controller.noteGroupActivity();
+  await controller.stock(group, () => true);
+  now += 180_000;
+  await controller.stock(group, () => false);
+  assert.equal(calls, 0);
+  await assert.rejects(controller.stock(group, () => true), /offline/);
+  assert.equal(calls, 1);
 });
 
 test('workshop filters sensitive, named, stale and non-native group lines', async () => {
