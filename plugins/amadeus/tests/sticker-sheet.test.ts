@@ -4,8 +4,32 @@ import { readFile, stat } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { proofChoices, reviewStickerProofs, splitStickerSheet } from '../src/sticker-sheet.js';
+import { sheetRequest, proofChoices, reviewStickerProofs, splitStickerSheet } from '../src/sticker-sheet.js';
+import { MAX_ART_PROMPT } from '../src/mayuri-art.js';
 import { preparePack } from '../src/sticker-pack.js';
+
+test('sheet geometry reserves space for each silhouette and leaves spare slots empty', () => {
+  for (const count of [2, 3, 4, 5, 6]) {
+    const items = Array.from({ length: count }, (_, i) => ({ prompt: String(i) }));
+    const sheet = JSON.parse(sheetRequest(items).prompt);
+    assert.equal(sheet.clearMarginPercentPerSide, 24);
+    assert.equal(sheet.artworkMaxWidthPercentOfCell, 52);
+    assert.equal(sheet.artworkMaxHeightPercentOfCell, 52);
+    assert.deepEqual(sheet.cells.flat().slice(0, count), items);
+    if (count % 2) assert.deepEqual(sheet.cells.at(-1).at(-1), { blank: true });
+  }
+});
+
+test('small artwork expands on redraw without truncating an at-limit brief', () => {
+  const items = [{ prompt: '甲' }, { prompt: '乙' }];
+  const budget = MAX_ART_PROMPT - sheetRequest(items, '字').prompt.length + 1;
+  const brief = '字'.repeat(budget);
+  const { prompt } = sheetRequest(items, brief, undefined, 'small');
+  assert.equal(prompt.length, MAX_ART_PROMPT);
+  assert.equal(JSON.parse(prompt).sharedPrompt, brief);
+  assert.ok(JSON.parse(prompt).clearMarginPercentPerSide < JSON.parse(sheetRequest(items).prompt).clearMarginPercentPerSide);
+  assert.equal(JSON.parse(sheetRequest(items, '街角', undefined, 'small').prompt).previousSheetIssue, 'small');
+});
 
 test('each proof number selects a column of that row, zero alone asks for a correction', () => {
   const row = { variants: [Buffer.of(1)], intent: '雨天', text: '' };
@@ -73,12 +97,14 @@ for i in range(n + int(issue == "extra")):
             a, b = (x+s-3, y+45) if i == 1 else (x+55, y+s-3)
             draw.rectangle((a, b, a+2, b+2), fill=ink)
         continue
-    if issue in ("elbows", "pale-elbows"):
+    if issue in ("elbows", "pale-elbows", "shifted-elbows"):
         ink = (40+i*30, 30, 80)
         left, right = (28, 482) if x == 0 else (551, 954)
-        draw.rectangle((left, y+28, right, y+483), fill=ink)
+        shift = 19 if issue == "shifted-elbows" and i >= 2 else 0
+        draw.rectangle((left-shift, y+28, right-shift, y+483), fill=ink)
         if i in (2, 3):
             elbow = (483, 860, 519, 919) if i == 2 else (512, 680, 550, 739)
+            elbow = (elbow[0]-shift, elbow[1], elbow[2]-shift, elbow[3])
             fill = (230+i, 240, 250) if issue == "pale-elbows" else ink
             draw.rectangle(elbow, fill=fill, outline=ink, width=4)
         continue
@@ -185,6 +211,8 @@ print(json.dumps(colors))
     checkArtwork('tight', Array(6).fill(504 * 480)));
   await t.test('offset elbows overlap in projection but keep their own pixels on both stickers', () =>
     checkArtwork('elbows', [455 * 456, 404 * 456, 455 * 456 + 37 * 60, 404 * 456 + 39 * 60]));
+  await t.test('a shifted pair with overlapping projections keeps every pixel', () =>
+    checkArtwork('shifted-elbows', [455 * 456, 404 * 456, 455 * 456 + 37 * 60, 404 * 456 + 39 * 60]));
   await t.test('pale fills inside offset outlines stay exclusively with their owner', async () => {
     for (const prefix of ['', 'alpha-']) {
       const tiles = await split(4, prefix + 'pale-elbows');

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { describeImageFile } from 'openclaw/plugin-sdk/media-understanding-runtime';
+import { MAX_ART_PROMPT } from './mayuri-art.js';
 import { directArtist } from './drawing-theater.js';
 
 type SheetSize = { width: number; height: number };
@@ -130,7 +131,14 @@ def grid(mask, columns, rows):
         for j, x in enumerate(row[1:-1]):
             top, bottom = ys[j][i:i+2]
             same = [top, bottom] == ys[j+1][i:i+2]
-            edges.append(left_ownership(mask, x, top, bottom, pad) if same else None)
+            edge = None
+            if same and mask.crop((x - 1, top, x + 1, bottom)).getbbox():
+                for candidate in (x, x - pad // 2, x + pad // 2):
+                    edge = left_ownership(mask, candidate, top, bottom, pad)
+                    if edge:
+                        row[j+1] = candidate
+                        break
+            edges.append(edge)
         edges.append(None)
         for j, (x, right) in enumerate(zip(row, row[1:])):
             left_edge, right_edge = edges[j:j+2]
@@ -259,14 +267,25 @@ export function stickerGrid(count: number) {
 
 export type StickerArtwork = { prompt: string };
 
-export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string, pass: 'original' | 'redraw' = 'original') {
+export type SheetIssue = StickerSheetDetail['reason'] | 'edge' | 'small' | 'review';
+
+export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string, sheetLayout?: string, retry?: SheetIssue) {
   const { columns, rows, size } = stickerGrid(items.length);
   const cells = Array.from({ length: rows }, (_, row) =>
     Array.from({ length: columns }, (_, col) => items[row * columns + col] ?? { blank: true }));
-  const prompt = JSON.stringify({
-    format: 'sticker_sheet', rows, columns, renderText: false, background: '#ffffff', cellAspectRatio: '1:1',
-    artworkPerOccupiedCell: 1, clearMarginPercentPerSide: pass === 'redraw' ? 9 : 6, borders: false, cellLabels: false, sharedPrompt, cells,
-  });
+  const margin = retry === 'edge' ? 31 : retry === 'small' ? 16 : 24;
+  const extent = 100 - 2 * margin;
+  const body = {
+    format: 'sticker_sheet', rows, columns, sheetLayout, renderText: false, background: '#ffffff', cellAspectRatio: '1:1',
+    artworkPerOccupiedCell: 1, clearMarginPercentPerSide: margin,
+    artworkMaxWidthPercentOfCell: extent, artworkMaxHeightPercentOfCell: extent,
+    centeredInEachCell: true, clipArtwork: false, borders: false, cellLabels: false,
+    previousSheetIssue: retry, sharedPrompt, cells,
+  };
+  const prompt = JSON.stringify(body);
+  if (retry && prompt.length > MAX_ART_PROMPT) {
+    return { size, prompt: JSON.stringify({ ...body, previousSheetIssue: undefined }) };
+  }
   return { size, prompt };
 }
 

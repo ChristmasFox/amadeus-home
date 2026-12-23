@@ -651,6 +651,28 @@ test('a single referenced edit ignores an auto-filled extra at every hook and se
   assert.deepEqual(job.reactions, ['mayuri✂️', 'mayuri✅']);
 });
 
+test('only original static batches accept a sheet layout at the order level', async () => {
+  const job = turn('mayuri');
+  const tool = job.factory({ sessionKey: job.sessionKey })!;
+  const sheetLayout = '上排两张，下排左侧一张。';
+  const items = [{ prompt: '风' }, { prompt: '雨' }, { prompt: '雪' }];
+  const batch = { action: 'batch', operation: 'create', items };
+  const valid = { ...batch, sheetLayout };
+  assert.ok(Value.Check(tool.parameters, { command: valid }));
+  for (const command of [
+    { ...valid, operation: 'edit' }, { ...valid, operation: 'animate' },
+    { action: 'create', prompt: '风', sheetLayout },
+    { ...batch, items: [{ ...items[0], sheetLayout }, items[1]] },
+    { ...batch, sheetLayout: 1 }, { ...batch, sheetLayout: '字'.repeat(16_001) },
+  ]) {
+    assert.equal(Value.Check(tool.parameters, { command }), false);
+    assert.equal((await tool.execute('invalid', { command })).details.status, 'invalid');
+  }
+  assert.equal((await tool.execute('blank', { command: { ...batch, sheetLayout: ' ' } })).details.status, 'invalid');
+  assert.equal((await job.submit({ command: valid }))?.details.status, 'queued');
+  assert.deepEqual(deliveryRuns.stickerFor(job.runId), { action: 'create', sheetLayout, ...items[0], extras: items.slice(1) });
+});
+
 test('explicit sticker batches validate every design before taking a job', async () => {
   const job = turn('mayuri');
   const tool = job.factory({ sessionKey: job.sessionKey })!;
@@ -1431,7 +1453,7 @@ for (const defect of ['split', 'review']) {
       ({ ...splitResult([png, undefined, png]), rejectedBy: { edge: 1 } });
     job.overrides.stickerProofReview = async (_, _scope, rows) =>
       defect === 'review' && job.reviews.length === 1 ? [1, 0, 1] : rows.map(() => 1);
-    job.submit({ command: { action: 'batch', operation: 'create', items, sharedPrompt: '水彩', receiptText: '厨房开火啦。' } });
+    job.submit({ command: { action: 'batch', operation: 'create', items, sharedPrompt: '水彩', sheetLayout: '右下角留空', receiptText: '厨房开火啦。' } });
     job.plan.finalize({});
     await Promise.all(job.jobs);
     assert.equal(job.requests.length, 2);
@@ -1441,6 +1463,8 @@ for (const defect of ['split', 'review']) {
     if (defect === 'split') assert.deepEqual(stickerEvents(job.reports).find(e => e.rejectedBy)?.rejectedBy, { edge: 1 });
     assert.deepEqual(sheet.cells.flat()[1], { prompt: '午饭' });
     assert.equal(sheet.renderText, false);
+    assert.equal(sheet.sheetLayout, '右下角留空');
+    assert.doesNotMatch(job.requests[1]!.prompt, /sheetLayout|右下角留空/);
     assert.equal(repair.sharedPrompt, '水彩');
     assert.equal(repair.prompt, '午饭');
     assert.equal(repair.renderText, false);
@@ -1471,7 +1495,10 @@ test('a damaged sheet gets one wider redraw with the same artwork, lettering and
   assert.equal(sheet.renderText, false);
   assert.doesNotMatch(JSON.stringify(job.requests), /后期字|embeddedText/);
   assert.ok(redraw.clearMarginPercentPerSide > sheet.clearMarginPercentPerSide);
-  assert.deepEqual({ ...redraw, clearMarginPercentPerSide: sheet.clearMarginPercentPerSide }, sheet);
+  assert.equal(redraw.previousSheetIssue, 'edge');
+  assert.ok(redraw.artworkMaxWidthPercentOfCell < sheet.artworkMaxWidthPercentOfCell);
+  assert.deepEqual(redraw.cells, sheet.cells);
+  assert.equal(redraw.sharedPrompt, sheet.sharedPrompt);
   assert.deepEqual(job.sources, fresh);
   assert.deepEqual(job.reviews, [items.map(item => '街角\n' + item.prompt)]);
   assert.equal(job.theaters, 1);
@@ -1523,6 +1550,7 @@ test('unusable layouts fall back to a reviewed pack without guessing positions o
     if (fault === 'shape') assert.deepEqual([errors[0].count, errors[0].width, errors[0].height], [3, 1536, 1536]);
     assert.deepEqual(job.requests.map(req => JSON.parse(req.prompt).format),
       ['sticker_sheet', 'sticker_sheet', 'sticker', 'sticker', 'sticker']);
+    assert.equal(JSON.parse(job.requests[1]!.prompt).previousSheetIssue, fault === 'shape' ? 'cell_count' : fault);
     assert.equal(new Set(job.requests.map(req => req.imageRouteContext.runId)).size, 5);
     assert.deepEqual(job.reviews, [['画面0', '画面1', '画面2']]);
     assert.equal(job.packs.length, 1);

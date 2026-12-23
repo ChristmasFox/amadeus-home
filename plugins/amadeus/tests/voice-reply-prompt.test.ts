@@ -245,6 +245,12 @@ test('Lab treats text-only new art separately from editing a specific attachment
     const account = agent === 'main' ? 'secondary' : agent;
     const dm = hook({}, { runId: 'pack-dm-' + agent, channel: 'whatsapp',
       sessionKey: 'agent:' + agent + ':whatsapp:' + account + ':direct:peer' }).appendSystemContext;
+    if (agent !== 'mayuri') assert.doesNotMatch(prompt, /sharedPrompt/);
+    for (const creator of agent === 'mayuri' ? [prompt, dm] : [dm]) {
+      assert.match(creator, /原创静态贴纸.*用自己的话.*sheetLayout.*sharedPrompt/);
+      assert.match(creator, /左对齐.*空位.*留白/);
+      assert.match(creator, /间隔.*一枚.*特效.*单独重画/);
+    }
     for (const context of [prompt, dm]) {
       assert.match(context, /静态 6 张、动态 3 张/);
       assert.match(context, /7 张及以上静态或 4 张及以上动态.*按上限提交一次/);

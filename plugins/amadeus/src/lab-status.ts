@@ -5,6 +5,7 @@ import {
   type PostAuthor, type PostPerspective, type PostSoulReader,
 } from './lab-post.js';
 import { prunePhotos } from './status-photo.js';
+import { pruneRejectedSheets } from './sticker-diagnostics.js';
 import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configFor, type AmadeusConfig } from './config.js';
@@ -299,6 +300,8 @@ export function registerLabStatusService(api: OpenClawPluginApi, config: Amadeus
       const prune = () => {
         try { prunePhotos(config.labLifeStateFile); }
         catch { api.logger.warn('amadeus status photo cleanup failed'); }
+        try { pruneRejectedSheets(config.labLifeStateFile); }
+        catch { api.logger.warn('amadeus rejected sheet cleanup failed'); }
       };
       prune();
       cleanup = setInterval(prune, 60_000);

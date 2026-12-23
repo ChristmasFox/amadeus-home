@@ -121,6 +121,8 @@ for (const agent of ['main', 'okabe'])
                 assert.match(job.extraSystemPrompt, /纯文字可以创作/);
                 assert.ok(job.extraSystemPrompt.includes(persona));
                 assert.match(job.extraSystemPrompt, /真由理身份/);
+                if (task === 'sticker-pack') assert.match(job.extraSystemPrompt, /原创静态贴纸.*间隔.*一枚.*特效/);
+                if (task === 'duel' || medium !== 'sticker') assert.doesNotMatch(job.extraSystemPrompt, /原创静态贴纸/);
                 if (task === 'caption') {
                   assert.match(job.extraSystemPrompt, /动态贴纸新增文案用 caption/);
                   assert.equal(JSON.parse(job.message).hasDraft, false);

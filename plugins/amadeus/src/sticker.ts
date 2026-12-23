@@ -36,7 +36,7 @@ type Design = StickerOptions & {
   letteringMode?: 'local' | 'image'; referenceMode?: ReferenceMode; quality?: ArtQuality; description?: string;
 };
 type Extra = Design & { prompt?: string };
-export type MakeSticker = TaskIntro & Design & { extras?: Extra[]; packName?: string; sharedPrompt?: string; requestedCount?: number } & (
+export type MakeSticker = TaskIntro & Design & { extras?: Extra[]; packName?: string; sharedPrompt?: string; sheetLayout?: string; requestedCount?: number } & (
   | { action: 'animate'; prompt: string; useReference?: boolean }
   | { action: 'caption'; text: string } | { action: 'convert' } | { action: 'revise' }
   | { action: 'create' | 'edit'; prompt: string }
@@ -105,13 +105,21 @@ const local = ['convert', 'caption', 'revise'] as const;
 const actions = [...generated, ...local];
 
 const packNameLimit = 64;
-const batchFields = {
+const localBatchFields = {
   packName: Type.Optional(Type.String({ maxLength: packNameLimit,
     description: '给这套贴纸取一个贴合内容、适合公开展示的短名。用户指定了包名就沿用。' })),
   requestedCount: Type.Optional(Type.Integer({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER,
     description: '用户明确要求的原始总张数，超限时必填。items 只提交本次能做的张数。' })),
+};
+const batchFields = {
+  ...localBatchFields,
   sharedPrompt: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT,
     description: '各张共用的画面要求可写在这里，每张自己的 prompt 写差异。' })),
+};
+const createBatchFields = {
+  ...batchFields,
+  sheetLayout: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT,
+    description: '只写整版的排布、间距与留白。单张补画时不使用。' })),
 };
 const knownKeys = new Set(['action', 'id', 'extras', ...Object.keys(freshFields), ...Object.keys(makeMetadata), ...Object.keys(designFields)]);
 
@@ -122,21 +130,22 @@ export function stickerWorkCommands(metadata: Record<string, TSchema>) {
   const single = (operations: readonly string[], fields: Record<string, TSchema>) =>
     Type.Object({ action: Type.Union(operations.map(op => Type.Literal(op))), ...metadata, ...fields },
       { ...closed, description: '单张创作或改稿。' });
-  const batch = (operations: readonly string[], fields: Record<string, TSchema>, animated = false) =>
+  const batch = (operations: readonly string[], fields: Record<string, TSchema>, common: Record<string, TSchema>) =>
     Type.Object({
       action: Type.Literal('batch'),
       operation: Type.Union(operations.map(op => Type.Literal(op))),
       items: Type.Array(Type.Object(fields, closed), {
-        minItems: 2, maxItems: stickerLimit(animated), description: '按顺序填写本次整组设计，每项制作一张。',
+        minItems: 2, maxItems: stickerLimit(operations.includes('animate')), description: '按顺序填写本次整组设计，每项制作一张。',
       }),
-      ...(fields === localFields ? { requestedCount: batchFields.requestedCount, packName: batchFields.packName } : batchFields),
+      ...common,
       ...metadata,
     }, { ...closed, description: '一套或多张只提交一次，最多' + STICKER_CAPACITY + '。超额时按上限提交并在回执说明。' });
   return [
     single(generated, designFields), single(local, localFields),
-    batch(['create', 'edit'], staticBatchFields),
-    batch(['animate'], { ...designFields, prompt: stickerPromptField }, true),
-    batch(local, localFields),
+    batch(['create'], staticBatchFields, createBatchFields),
+    batch(['edit'], staticBatchFields, batchFields),
+    batch(['animate'], { ...designFields, prompt: stickerPromptField }, batchFields),
+    batch(local, localFields, localBatchFields),
   ];
 }
 
@@ -158,8 +167,9 @@ function validId(value: unknown) {
 export function validSticker(input: unknown): input is StickerCommand {
   if (!input || typeof input !== 'object') return false;
   const p = input as Record<string, unknown>;
-  if (!Object.keys(p).every(k => knownKeys.has(k) || (p.extras !== undefined && Object.hasOwn(batchFields, k)))) return false;
+  if (!Object.keys(p).every(k => knownKeys.has(k) || (p.extras !== undefined && Object.hasOwn(createBatchFields, k)))) return false;
   if (p.packName !== undefined && typeof p.packName !== 'string') return false;
+  if (p.sheetLayout !== undefined && (p.action !== 'create' || !validArtPrompt(p.sheetLayout))) return false;
   if (p.sharedPrompt !== undefined && (!generated.some(value => value === p.action) || !validArtPrompt(p.sharedPrompt))) return false;
   if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'keyword', 'count', 'animated', 'period'].includes(k))
     && (p.keyword === undefined || typeof p.keyword === 'string' && !!p.keyword.trim() && p.keyword.length <= 32 && !/\p{C}/u.test(p.keyword))
@@ -290,7 +300,7 @@ export function stickerBatch(command: Record<string, unknown>, metadata: object 
   if (!normalized) return;
   const { action, operation, items, ...common } = normalized;
   if (action !== 'batch' || !Array.isArray(items) ||
-      Object.keys(common).some(key => !Object.hasOwn(metadata, key) && !Object.hasOwn(batchFields, key))) return;
+      Object.keys(common).some(key => !Object.hasOwn(metadata, key) && !Object.hasOwn(createBatchFields, key))) return;
   const [first, ...extras] = items;
   const input: unknown = { ...common, action: operation, ...first, extras };
   return validSticker(input) ? input : undefined;

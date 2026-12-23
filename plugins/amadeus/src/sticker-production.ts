@@ -7,8 +7,9 @@ import { imageType, isGif } from './native-gif.js';
 import { lettering, type StickerOptions } from './sticker-design.js';
 import { renderStickerProofs } from './sticker-render.js';
 import { localStickerStep, type StickerLocalFailure } from './sticker-local.js';
+import { retainRejectedSheet } from './sticker-diagnostics.js';
 import { checkedChoices, reviewStickerProofs, sheetRequest, splitStickerSheet, StickerSheetError,
-  type StickerArtwork, type StickerProofRow, type StickerSheetDetail } from './sticker-sheet.js';
+  type SheetIssue, type StickerArtwork, type StickerProofRow, type StickerSheetDetail } from './sticker-sheet.js';
 
 export function animatedWebP(bytes: Buffer) {
   return bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20]! & 2) !== 0;
@@ -100,7 +101,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     plans.every(({ item, design, reuse }) => !reuse && item.referenceMode === 'none' && !design.keepBackground &&
       (item.quality ?? 'auto') === (first.item.quality ?? 'auto'));
   const artwork = plans.map(plan => plan.artwork);
-  const grid = compatible ? sheetRequest(artwork, first.item.sharedPrompt) : undefined;
+  const grid = compatible ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout) : undefined;
   const sheet = grid && grid.prompt.length <= MAX_ART_PROMPT ? grid : undefined;
   async function generate(plan: Plan, id = plan.itemId, grid?: ReturnType<typeof sheetRequest>) {
     check();
@@ -129,14 +130,20 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
 
   type Prepared = Awaited<ReturnType<typeof proof>>;
   const repaired = new Set<number>();
-  function repair(plan: Plan) {
-    check();
-    repaired.add(plan.index);
-    progress?.({ stage: 'repair', position: plan.index + 1 });
-    return generate(plan, plan.itemId + '-repair');
+  async function repair(missing: Plan[], cells: (Buffer | undefined)[]) {
+    for (let i = 0; i < missing.length; i += 2) {
+      const pair = await Promise.allSettled(missing.slice(i, i + 2).map(async plan => {
+        check();
+        repaired.add(plan.index);
+        progress?.({ stage: 'repair', position: plan.index + 1 });
+        cells[plan.index] = await generate(plan, plan.itemId + '-repair');
+      }));
+      for (const result of pair) if (result.status === 'rejected') throw result.reason;
+    }
   }
 
   async function prepare(cells?: (Buffer | undefined)[], approved: (Prepared | undefined)[] = []) {
+    if (cells) await repair(plans.filter(p => !approved[p.index] && !cells[p.index]), cells);
     const prepared: Prepared[] = [];
     let upcoming: Buffer | undefined;
     for (const [index, plan] of plans.entries()) {
@@ -146,7 +153,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
         continue;
       }
       const source = plan.reuse ? prepared[0]!.source :
-        cells?.[index] ?? upcoming ?? await (cells ? repair(plan) : generate(plan));
+        cells ? cells[index]! : upcoming ?? await generate(plan);
       const next = plans[index + 1];
       const overlap = !cells && next && !next.reuse && ['create', 'edit', 'animate'].includes(next.item.action);
       const [current, following] = await Promise.all([
@@ -188,6 +195,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
   }
 
   const count = plans.length;
+  let issue: SheetIssue = 'review';
   async function splitPage(image: Buffer) {
     check();
     let page: Awaited<ReturnType<typeof split>>;
@@ -196,17 +204,20 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     } catch (error) {
       check();
       if (!(error instanceof StickerSheetError) || error.detail.reason === 'splitter') throw error;
+      issue = error.detail.reason;
       trace?.({ stage: 'sheet_invalid', ...error.detail, count });
       return;
     }
     check();
     const { width, height, cells, rejectedBy } = page;
     if (cells.length !== count) {
+      issue = 'cell_count';
       trace?.({ stage: 'sheet_invalid', reason: 'cell_count', count, width, height });
       return;
     }
     const rejected = count - cells.filter(Boolean).length;
     if (rejected) {
+      issue = rejectedBy?.edge ? 'edge' : rejectedBy?.small ? 'small' : 'damaged_cells';
       trace?.({ stage: 'sheet_invalid', reason: 'damaged_cells', count, width, height, rejected,
         ...(rejectedBy && { rejectedBy }) });
     }
@@ -219,9 +230,10 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     check();
     const redraw = pass === 'redraw';
     if (redraw) progress?.({ stage: 'redraw' });
-    const request = redraw ? sheetRequest(artwork, first.item.sharedPrompt, pass) : sheet;
+    const request = redraw ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout, issue) : sheet;
     const image = await generate(first, redraw ? first.itemId + '-redraw' : first.itemId, request);
     const page = await splitPage(image);
+    if (!page || page.cells.some(cell => !cell)) await retainRejectedSheet(api, scope, first.itemId, pass, image);
     if (!redraw && (!page || page.damaged)) {
       unreviewed = page?.cells ?? [];
       continue;
@@ -233,13 +245,12 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     if (!rejected.length) return prepared;
     const withinBudget = redraw || repaired.size + rejected.length <= count / 2;
     if (withinBudget && rejected.every(p => !repaired.has(p.index))) {
-      for (const { index } of rejected) {
-        const plan = plans[index]!;
-        prepared[index] = await proof(plan, await repair(plan));
-      }
+      await repair(rejected, cells);
+      for (const { index } of rejected) prepared[index] = await proof(plans[index]!, cells[index]!);
       if (!(await reviewSet(prepared)).length) return prepared;
     }
     if (redraw) break;
+    issue = 'review';
     approved = prepared.map(p => p.column ? p : undefined);
   }
   throw Error('sticker_review_failed');
