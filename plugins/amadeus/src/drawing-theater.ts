@@ -41,19 +41,19 @@ export const artistNames = { main: '红莉栖', mayuri: '真由理', okabe: '冈
 export type DrawingTheater = AsyncReceipt;
 export type StickerProgress =
   | { stage: 'accepted' | 'redraw' | 'review' | 'packing' | 'sending' }
-  | { stage: 'making'; total: number; requested?: number }
+  | { stage: 'making'; animated: boolean; total: number; requested?: number }
   | { stage: 'repair'; position: number }
   | { stage: 'proof' | 'made'; completed: number; total: number };
 
-function stickerClock(progress: StickerProgress, status: string) {
+function stickerClock(progress: StickerProgress, status: string, animated: boolean) {
   switch (progress.stage) {
     case 'accepted': return '已接单';
-    case 'making': return progress.total > 1 ? status + ' 0/' + progress.total : status;
-    case 'proof': return '已出稿 ' + progress.completed + '/' + progress.total;
+    case 'making': return animated && progress.total > 1 ? status + ' 0/' + progress.total : status;
+    case 'proof': return animated ? '已出稿 ' + progress.completed + '/' + progress.total : '已出稿';
     case 'redraw': return '正在重画整版';
     case 'review': return '正在验稿';
     case 'repair': return '补画第 ' + progress.position + ' 张';
-    case 'made': return '已制作 ' + progress.completed + '/' + progress.total;
+    case 'made': return animated ? '已制作 ' + progress.completed + '/' + progress.total : '已制作';
     case 'packing': return '打包中';
     case 'sending': return '发送中';
   }
@@ -74,10 +74,11 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
   let phase = -1;
   let line = '';
   let progress: StickerProgress = { stage: 'accepted' };
+  let animated = false;
   let lastProgressAt = 0;
 
   function frame({ time, activeMs, outcome }: ReceiptFrame) {
-    let clock = sticker ? stickerClock(progress, status) : status;
+    let clock = sticker ? stickerClock(progress, status, animated) : status;
     const quota = limit ? '单次最多 ' + limit + ' 张 · ' : '';
     if (outcome === 'clarify' || outcome === 'unknown') {
       return '`' + icon + ' ' + quota + (outcome === 'clarify' ? '等待补充' : '送达未确认') + ' ' + time + '`';
@@ -107,11 +108,14 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
   return {
     ...receipt,
     progress(event: StickerProgress) {
-      if (event.stage === 'making' && event.requested) limit = event.requested > event.total ? event.total : undefined;
+      if (event.stage === 'making') {
+        animated = event.animated;
+        if (event.requested) limit = event.requested > event.total ? event.total : undefined;
+      }
       const sameStep = progress.stage === event.stage && (event.stage === 'proof' || event.stage === 'made');
       progress = event;
       const at = now();
-      if (sameStep && at - lastProgressAt < 1500) return;
+      if (sameStep && (!animated || at - lastProgressAt < 1500)) return;
       lastProgressAt = at;
       receipt.refresh();
     },

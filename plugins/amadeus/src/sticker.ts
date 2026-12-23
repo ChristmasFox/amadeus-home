@@ -612,7 +612,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const progress = assignment?.progress ?? status?.progress;
     const trace = assignment?.trace ?? status?.trace;
     const retry = (reason: StickerLocalFailure['reason']) => trace?.({ stage: 'retry', reason });
-    progress?.({ stage: 'making', total, requested });
+    progress?.({ stage: 'making', animated, total, requested });
     failure = '贴纸制作未完成。';
     const plans = stickerPlans(work, runId, mode, options, animated, reference, visibleReference, draft?.description);
     const prepared = await prepareStickers(api, scope, plans, delivery, active, (error, itemId) => {
