@@ -193,6 +193,7 @@ for (const agent of ['main', 'okabe'])
                 if (generated.size === 3 && !input.prompt.endsWith('黄昏')) errors.push('evening');
                 if (input.prompt.includes('编辑范围约束')) errors.push('batch references');
               }
+              if (pack && task !== 'motion-pack' && JSON.parse(input.prompt).renderText !== false) errors.push('lettered edit');
               if (task === 'inspire' && (!input.prompt.includes('灵感') || input.prompt.includes('编辑范围约束'))) errors.push('inspire');
               if (task === 'image' && (input.size !== '1280x960' || !input.prompt.includes('编辑范围约束'))) errors.push('strict');
               if (task === 'motion' && (input.size !== '1152x2048' || !input.prompt.includes('9 seconds') || !input.prompt.includes('once'))) errors.push('motion');
@@ -547,6 +548,7 @@ test('Mayuri only submits multiple designs on an explicit sticker batch from eit
         assert.equal(choice.work.input.action, action);
         assert.deepEqual(choice.work.input.extras, multiple ? items.slice(1) : undefined);
         assert.equal(choice.work.input.text, items[0]!.text);
+        assert.equal(choice.work.input.letteringMode, multiple && action === 'create' ? 'local' : 'image');
       }
     }
   }

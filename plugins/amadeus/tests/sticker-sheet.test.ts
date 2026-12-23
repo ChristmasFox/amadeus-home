@@ -190,6 +190,7 @@ print(json.dumps(colors))
   let preview = '';
   await assert.rejects(reviewStickerProofs(api, 'agent:okabe:whatsapp:okabe:direct:peer', rows, async job => {
     assert.equal(job.agentId, 'okabe');
+    assert.ok(JSON.parse(job.prompt!).checks.includes('no_duplicate_captions'));
     preview = job.filePath!;
     assert.equal((await stat(preview)).mode & 0o777, 0o600);
     assert.equal((await readFile(preview)).toString('ascii', 8, 12), 'WEBP');

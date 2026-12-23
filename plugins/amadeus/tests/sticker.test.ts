@@ -920,7 +920,8 @@ test('each sticker can change reference, lettering, layout, quality and backgrou
   await Promise.all(job.jobs);
   assert.equal(job.requests.length, 2);
   assert.equal(job.requests[0]?.inputImages, undefined);
-  assert.equal(JSON.parse(job.requests[0]!.prompt).embeddedText, '☁️');
+  assert.ok(job.requests.every(r => JSON.parse(r.prompt).renderText === false));
+  assert.doesNotMatch(JSON.stringify(job.requests), /embeddedText|☁️|雨/u);
   assert.deepEqual(job.requests[1]?.inputImages?.[0]?.buffer, png);
   assert.equal(JSON.parse(job.requests[1]!.prompt).referenceMode, 'inspire');
   assert.doesNotMatch(job.requests[1]!.prompt, /caption|typesetting|☁️|雨/iu);
@@ -929,7 +930,7 @@ test('each sticker can change reference, lettering, layout, quality and backgrou
   assert.deepEqual(job.designs, [['ink','top'],['bold','right']]);
   assert.deepEqual(job.reactions, ['mayuri✂️','mayuri✅']);
   assert.deepEqual(job.messages.filter(x => x.startsWith('mayuri:')), ['mayuri:pack']);
-  assert.deepEqual(unpack(job.packs[0]!).map(item => item.toString()), ['sticker', '雨']);
+  assert.deepEqual(unpack(job.packs[0]!).map(item => item.toString()), ['☁️', '雨']);
 });
 
 test('integrated lettering is never saved as a blank draft', async t => {
@@ -941,6 +942,7 @@ test('integrated lettering is never saved as a blank draft', async t => {
   await Promise.all(job.jobs);
   const album = new StickerAlbum(join(state, 'life.json'), group);
   assert.equal(album.list().length, 1);
+  assert.equal(JSON.parse(job.requests[0]!.prompt).embeddedText, '风');
   assert.equal(album.draft(webp), undefined);
 });
 
@@ -1091,6 +1093,61 @@ test('Mayuri can create after an empty draw, keeping the primary design, receipt
 const scenes = (count: number) => Array.from({ length: count }, (_, i) =>
   ({ prompt: '画面' + i, text: '后期字' + i, description: '作品简述' + i, quality: 'high' }));
 
+test('all six sheet members, including an image-mode cover, keep independent drafts for local revision', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'sheet-drafts-')));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const job = turn('mayuri', [], state);
+  const items = scenes(6).map((item, i) => i === 0
+    ? { ...item, letteringMode: 'image', text: '街角漫游', font: 'poster', color: '#6132ab', layout: 'top' }
+    : { ...item, letteringMode: 'local' });
+  job.overrides.stickerRenderer = async source => {
+    const card = Buffer.concat([webp, Buffer.from('4a554e4b020000000000', 'hex')]);
+    card.writeUInt32LE(card.length - 8, 4);
+    card.writeUInt16LE(source.at(-1)!, card.length - 2);
+    return { variants: [card], preview: card };
+  };
+  const command = { action: 'batch', operation: 'create', items };
+  assert.ok(Value.Check(job.tool.parameters, job.tool.prepareArguments({ command })));
+  assert.equal((await job.submit({ command }))?.details.status, 'queued');
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.requests.length, 1);
+  const album = new StickerAlbum(join(state, 'life.json'), group);
+  const cards = unpack(job.packs[0]!);
+  assert.deepEqual(cards.map(card => album.draft(card)?.options.text), items.map(item => item.text));
+  assert.deepEqual(cards.map(card => album.draft(card)?.source), items.map((_, i) => Buffer.concat([png, Buffer.of(i)])));
+  assert.deepEqual(album.draft(cards[0]!)?.options, { text: '街角漫游', font: 'poster', color: '#6132ab', layout: 'top' });
+  assert.doesNotMatch(job.requests[0]!.prompt, /街角漫游|后期字|embeddedText/);
+  await mkdir(join(state, 'media/inbound'), { recursive: true });
+  const path = join(state, 'media/inbound/cover.webp');
+  await writeFile(path, cards[0]!);
+  const revise = turn('mayuri', [path], state);
+  await revise.submit({ action: 'revise', text: '换个街角' });
+  revise.plan.finalize({});
+  await Promise.all(revise.jobs);
+  assert.deepEqual(revise.requests, []);
+  assert.deepEqual(revise.sources, [Buffer.concat([png, Buffer.of(0)])]);
+  assert.deepEqual(revise.messages, ['mayuri:换个街角']);
+});
+
+test('static batch captions must fit local lettering while animation retains integrated text', async () => {
+  const job = turn('mayuri');
+  const image = { ...pair[0], letteringMode: 'image', text: '长'.repeat(33) };
+  for (const operation of ['create', 'edit']) {
+    for (const text of [image.text, '上\n下']) {
+      const command = { action: 'batch', operation, items: [pair[1], { ...image, text }] };
+      assert.ok(!Value.Check(job.tool.parameters, job.tool.prepareArguments({ command })));
+      assert.equal((await job.tool.execute('bad', { command })).details.status, 'invalid');
+    }
+  }
+  job.faults.returnGif = true;
+  await job.submit({ command: { action: 'batch', operation: 'animate', items: [image, pair[1]] } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(JSON.parse(job.requests[0]!.prompt).embeddedText, image.text);
+  assert.deepEqual(unpack(job.packs[0]!).map(card => card.toString()), ['motion:', 'motion:晚安']);
+});
+
 test('a capped sheet failure omits the original request and rejects an invented total', async () => {
   const job = turn('okabe', [], '', false, undefined, false, undefined, 'peer');
   job.overrides.stickerSheetSplitter = async () => splitResult([png]);
@@ -1238,15 +1295,16 @@ for (const defect of ['split', 'review']) {
     assert.ok(job.messages.some(line => line.includes('正在验稿')));
     assert.ok(job.messages.some(line => line.includes('补画第 2 张')));
     if (defect === 'split') assert.deepEqual(stickerEvents(job.reports).find(e => e.rejectedBy)?.rejectedBy, { edge: 1 });
-    assert.deepEqual(sheet.cells.flat()[1], { prompt: '午饭', embeddedText: '煎蛋' });
+    assert.deepEqual(sheet.cells.flat()[1], { prompt: '午饭' });
+    assert.equal(sheet.renderText, false);
     assert.equal(repair.sharedPrompt, '水彩');
     assert.equal(repair.prompt, '午饭');
-    assert.equal(repair.embeddedText, '煎蛋');
-    assert.doesNotMatch(JSON.stringify(job.requests), /厨房开火|早安|晚安/);
+    assert.equal(repair.renderText, false);
+    assert.doesNotMatch(JSON.stringify(job.requests), /厨房开火|早安|晚安|煎蛋|embeddedText/);
     const wholeSet = ['水彩\n晴空', '水彩\n午饭', '水彩\n夜空'];
     assert.deepEqual(job.reviews, defect === 'review' ? [wholeSet, wholeSet] : [wholeSet]);
     assert.equal(job.packs.length, 1);
-    assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()), ['早安', 'sticker', '晚安']);
+    assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()), ['早安', '煎蛋', '晚安']);
   });
 }
 
@@ -1265,7 +1323,9 @@ test('a damaged sheet gets one wider redraw with the same artwork, lettering and
   assert.notEqual(job.requests[0]!.imageRouteContext.runId, job.requests[1]!.imageRouteContext.runId);
   const [sheet, redraw] = job.requests.map(req => JSON.parse(req.prompt));
   assert.equal(sheet.sharedPrompt, '街角');
-  assert.deepEqual(sheet.cells.flat()[1], { prompt: '画面1', embeddedText: '后期字1' });
+  assert.deepEqual(sheet.cells.flat()[1], { prompt: '画面1' });
+  assert.equal(sheet.renderText, false);
+  assert.doesNotMatch(JSON.stringify(job.requests), /后期字|embeddedText/);
   assert.ok(redraw.clearMarginPercentPerSide > sheet.clearMarginPercentPerSide);
   assert.deepEqual({ ...redraw, clearMarginPercentPerSide: sheet.clearMarginPercentPerSide }, sheet);
   assert.deepEqual(job.sources, fresh);
@@ -1275,7 +1335,7 @@ test('a damaged sheet gets one wider redraw with the same artwork, lettering and
   assert.deepEqual(job.reactions, ['okabe✂️', 'okabe✅']);
   assert.deepEqual(job.notices, []);
   assert.equal(job.packs.length, 1);
-  assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()), ['后期字0', 'sticker', '后期字2', '后期字3', '后期字4', '后期字5']);
+  assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()), items.map(item => item.text));
   const rejected = stickerEvents(job.reports).filter(e => e.stage === 'sheet_invalid');
   assert.equal(rejected.length, 1);
   const [event] = rejected;
