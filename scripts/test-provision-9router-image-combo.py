@@ -66,7 +66,7 @@ class ImageComboTest(unittest.TestCase):
     def test_exact_git_desired_state(self):
         self.assertEqual(self.desired, {
             "name": "amadeus-image", "kind": "image", "strategy": "fallback",
-            "models": ["openai/gpt-image-2.6-sunburst", "openai/gpt-image-2.6-flare", "cx/gpt-image-2.6-sunburst", "cx/gpt-image-2.6-flare"],
+            "models": ["cx/gpt-image-2.6-sunburst", "cx/gpt-image-2.6-flare"],
         })
 
     def test_creation_idempotence_preserves_unrelated_state(self):
@@ -115,7 +115,7 @@ class ImageComboTest(unittest.TestCase):
                 image.verify_live(api, self.desired)
 
     def test_reconcile_order_and_strategy_then_restore_exact_original(self):
-        old_models = ["cx/gpt-image-1"]
+        old_models = ["openai/gpt-image-2.6-sunburst", "openai/gpt-image-2.6-flare", *self.desired["models"]]
         api = FakeDashboard(
             combos=[{"id": "existing-image", "name": "amadeus-image", "kind": "image", "models": old_models},
                     {"id": "other", "name": "other-image", "kind": "image", "models": ["other/model"]}],

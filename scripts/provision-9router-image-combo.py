@@ -30,8 +30,7 @@ def desired_image() -> dict:
     if desired["name"] != NAME or desired["kind"] != "image" or desired["strategy"] != "fallback":
         raise RuntimeError("image_desired_state_identity_invalid")
     models = desired["models"]
-    if (not isinstance(models, list) or len(models) != 4 or
-            any(not isinstance(x, str) or not x.strip() for x in models) or len(set(models)) != 4):
+    if models != ["cx/gpt-image-2.6-sunburst", "cx/gpt-image-2.6-flare"]:
         raise RuntimeError("image_desired_state_models_invalid")
     return desired
 

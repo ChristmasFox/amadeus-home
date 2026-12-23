@@ -4,11 +4,10 @@
 
 `infra/9router/model-capabilities.json` defines the allowed models and initial order for the
 `kind=image` `amadeus-image` Combo: `strategy=fallback` with
-OpenAI API first (Sunburst, then Flare), followed by Codex (Sunburst, then
-Flare), all GPT Image 2.6. The packaged router sends prompt-only requests to
-`/v1/images/generations` upstream. It translates OpenClaw's `image` and
-`images` strings to ordered `images: [{image_url}]` for OpenAI
-`/v1/images/edits`, preserving the original request for Codex fallback.
+Codex Sunburst followed by Codex Flare (GPT Image 2.6). Static stickers
+use only Codex Flare. GIFs prefer Flare and can fall back to Sunburst.
+OpenAI API models are excluded from all three routes. The OpenClaw
+provider prefix in `openai/amadeus-image` identifies the compatible router endpoint.
 OpenClaw accepts up to five PNG, JPEG or WebP references, 10 MiB each. OpenClaw references only `openai/amadeus-image`. Local Qwen
 fallback stays disabled for Lab unless explicitly enabled. The router rejects a
 missing prompt before dispatch. Provider-specific HTTP 400 responses can reach
@@ -21,18 +20,12 @@ loopback client in `scripts/nine_router_management.py`. Combo provisioning
 does not change 9Router source, image, provider connections, credentials,
 accounts, OAuth records, or ASR/TTS aliases.
 
-For GPT Image 2.6 Sunburst and Flare, OpenAI and Codex requests use
-`quality=max` and `moderation=low` for generation and edits, overriding
-client values before transport selection. Paid smoke tests also use max quality.
-For OpenAI API generation the router forwards `prompt`, `n`, `size`,
-`complexity`, `background`, `output_format`, and `output_compression`. GPT Image returns base64 by default,
-so the API adapter drops legacy `response_format` and `style`. For GPT Image 2.6, GIF requests use the native Images generation or edit
-endpoint on both OpenAI and Codex. Use `output_format: "gif"` and `size: "auto"`.
+The router preserves image quality options and reference order for Codex.
+GIF requests use `output_format: "gif"` and `size: "auto"`.
 The adapters also forward optional `frame_count` and `frame_duration_ms`.
 Lab validates the animated GIF and converts it to a looping WhatsApp video
 without splitting or cropping the frames. Check `x-amadeus-image-model` on the response
-for the actual backend. Deploy the reference-aware router before activating
-the four-entry Combo. Restore the two-entry Combo before reverting that image.
+for the actual backend.
 
 The legacy Codex adapter text `Account may not be entitled (Plus/Pro required)`
 is not treated as an entitlement verdict. The patched image adapter
@@ -62,7 +55,7 @@ python3 scripts/provision-9router-image-combo.py --apply \
 在 9Router 管理面板打开 Media Providers → Text to Image → `Kurisu · amadeus-image`。
 使用模型行的 ↑ 和 ↓ 调整顺序。每次点击自动保存，刷新页面确认首位模型。
 下一次文生图和参考图编辑都会优先使用第一行，失败时按列表顺序回退。
-保留四行，保持 Round Robin 关闭。无需重启 9Router 或 OpenClaw。
+仅保留两行 CX 模型，保持 Round Robin 关闭。无需重启 9Router 或 OpenClaw。
 `--verify-live` 显示当前首选模型，`--apply` 保留有效排序。
 
 Apply refuses an existing wrong-kind Combo or conflicting alias. It reconciles

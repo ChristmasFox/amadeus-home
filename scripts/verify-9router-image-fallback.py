@@ -50,10 +50,14 @@ FIXTURE = r'''
     });
     return { calls, result };
   }
-  const sticker = await runCase(model => model === models[1] ? failure(503, 'unavailable') : image.clone(),
+  const sticker = await runCase(() => failure(503, 'unavailable'),
     { ...defaultRequest, amadeusPurpose: 'sticker' });
-  assert.deepEqual(sticker.calls, [models[1], models[3]]);
-  assert.equal(sticker.result.status, 200);
+  assert.deepEqual(sticker.calls, [models[1]]);
+  assert.equal(sticker.result.status, 503);
+  const gif = await runCase(model => model === models[1] ? failure(503, 'unavailable') : image.clone(),
+    { ...defaultRequest, output_format: 'gif' });
+  assert.deepEqual(gif.calls, [models[1], models[0]]);
+  assert.equal(gif.result.status, 200);
   const first = await runCase(() => image.clone());
   assert.equal(first.result.status, 200);
   assert.deepEqual(first.calls, [models[0]], 'healthy first model must not round-robin');
@@ -62,9 +66,6 @@ FIXTURE = r'''
   assert.deepEqual(primaryUnavailable.calls, models, 'try all configured image models in order');
   const recovered = await runCase(model => model === models[0] ? failure(429, 'quota exceeded') : image.clone());
   assert.deepEqual(recovered.calls, models.slice(0, 2));
-  const backup = await runCase(model => model.startsWith('openai/') ? failure(503, 'unavailable') : image.clone());
-  assert.deepEqual(backup.calls, models.slice(0, 3));
-  assert.equal(backup.result.headers.get('x-amadeus-image-model'), models[2]);
   assert.equal(recovered.result.status, 200);
   assert.equal(recovered.result.headers.get('x-amadeus-image-model'), models[1]);
   const validation = routeSource.indexOf('if(!b.prompt)return(0,k.yj)(l.gx.BAD_REQUEST,"Missing required field: prompt")');
@@ -102,7 +103,7 @@ def main() -> None:
     desired = json.loads(DESIRED.read_text())["image"]
     if desired != {
         "name": "amadeus-image", "kind": "image", "strategy": "fallback",
-        "models": ["openai/gpt-image-2.6-sunburst", "openai/gpt-image-2.6-flare", "cx/gpt-image-2.6-sunburst", "cx/gpt-image-2.6-flare"],
+        "models": ["cx/gpt-image-2.6-sunburst", "cx/gpt-image-2.6-flare"],
     }:
         raise SystemExit("desired image chain differs from this pinned acceptance fixture")
     result = subprocess.run(

@@ -22,11 +22,12 @@ FIXTURE = r'''
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOYxsAAAAHGAJfDS3eIAAAAAElFTkSuQmCC',
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4wcAAAAJcAMlDyBJGAAAAAElFTkSuQmCC'
  ].map(bytes=>'data:image/png;base64,'+bytes);
- const models=['openai/gpt-image-2.6-sunburst','openai/gpt-image-2.6-flare','cx/gpt-image-2.6-sunburst','cx/gpt-image-2.6-flare'];
+ const models=['cx/gpt-image-2.6-sunburst','cx/gpt-image-2.6-flare'];
+ const adapters=['openai/gpt-image-2.6-sunburst','openai/gpt-image-2.6-flare',...models];
  // Run the compiled request dispatcher with a capture-only transport.
  // Verify the final wire body including the Codex Responses tool path.
  const dispatch=(await w(72301)).l;
- for(const model of models){
+ for(const model of adapters){
   const choices=['auto','low','medium','high','xhigh','max'].flatMap(amadeusQuality=>[
     {amadeusQuality},{amadeusQuality,amadeusPurpose:'sticker',images:[paths[0]]},{amadeusQuality,output_format:'gif'}
   ]);
@@ -49,14 +50,14 @@ FIXTURE = r'''
  }
  global.fetch=async()=>{throw Error('network_forbidden_in_fixture')};
  const api=w(61613).A('openai');
- assert.ok(api.buildUrl(models[0],{},{prompt:'test'}).endsWith('/images/generations'));
+ assert.ok(api.buildUrl(adapters[0],{},{prompt:'test'}).endsWith('/images/generations'));
  assert.equal(api.buildBody('gpt-image-2.6-sunburst',{prompt:'test'}).images,undefined);
  for(const count of [1,2,5]){
   const refs=paths.slice(0,count);
   const input={model:'amadeus-image',prompt:'合成样本：只编辑指定区域',quality:'max',...(count===1?{image:refs[0]}:{images:refs})};
-  for(const successAt of [1,2,3,4,0]){
+  for(const chain of [models,adapters]) for(const successAt of [...chain.map((_,i)=>i+1),0]){
    const calls=[];
-   const response=await w(25308).Pr({body:input,models,comboName:'amadeus-image',comboStrategy:'fallback',log:{info(){},warn(){}},handleSingleModel:async(body,model)=>{
+   const response=await w(25308).Pr({body:input,models:chain,comboName:'amadeus-image',comboStrategy:'fallback',log:{info(){},warn(){}},handleSingleModel:async(body,model)=>{
     calls.push(model);
     const id=model.split('/')[1];
     if(model.startsWith('openai/')){
@@ -79,9 +80,9 @@ FIXTURE = r'''
     }
     return new Response(JSON.stringify({error:{message:'synthetic unavailable'}}),{status:503});
    }});
-   assert.deepEqual(calls,models.slice(0,successAt||models.length));
+   assert.deepEqual(calls,chain.slice(0,successAt||chain.length));
    assert.equal(response.status,successAt?200:503);
-   if(successAt) assert.equal(response.headers.get('x-amadeus-image-model'),models[successAt-1]);
+   if(successAt) assert.equal(response.headers.get('x-amadeus-image-model'),chain[successAt-1]);
   }
  }
  console.log('REFERENCE_COMBO_BYTE_PRESERVATION=passed refs=1,2,5 prompt=exact quality=max moderation=low http_requests=0');
