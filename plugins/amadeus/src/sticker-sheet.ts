@@ -21,7 +21,7 @@ export class StickerSheetError extends Error {
 }
 
 const slice = String.raw`
-import base64, io, json, re, sys
+import base64, io, json, math, re, sys
 from collections import Counter
 from PIL import Image, ImageChops, ImageOps, ImageStat
 
@@ -39,46 +39,48 @@ def supported_ink(mask):
             neighbors = ImageChops.lighter(neighbors, shifted)
     return ImageChops.darker(mask, neighbors)
 
-def cuts(projection, count):
-    size = len(projection) / count
+def gutter(projection, center, size):
     radius = round(size / 3)
-    margin = size / 100
-    result = [0]
+    margin = math.ceil(size / 100)
+    best, limits = 0, (center, center)
+    start = center - radius
+    for gap in re.finditer(b"\x00+", bytes(projection[start:center + radius])):
+        width = gap.end() - gap.start()
+        if width < 2 * margin:
+            continue
+        offset = (gap.start() + gap.end()) // 2 - radius
+        score = width / (size + 2 * abs(offset))
+        if score > best:
+            best = score
+            limits = start + gap.start() + margin, start + gap.end() - margin
+    return limits
+
+def cuts(projections, count):
+    length = len(projections[0])
+    size = length / count
+    lines = [[0] for _ in projections]
     for i in range(1, count):
         center = round(i * size)
-        best, cut = 0, center
-        band = bytes(projection[center - radius:center + radius])
-        for gap in re.finditer(b"\x00+", band):
-            width = gap.end() - gap.start()
-            if width < 2 * margin:
-                continue
-            offset = (gap.start() + gap.end()) // 2 - radius
-            score = width / (size + 2 * abs(offset))
-            if score <= best:
-                continue
-            centered = gap.start() + margin <= radius <= gap.end() - margin
-            best, cut = score, center if centered else center + offset
-        result.append(cut)
-    return result + [len(projection)]
+        gaps = [gutter(axis, center, size) for axis in projections]
+        shared = max(a for a, b in gaps), min(b for a, b in gaps)
+        if shared[0] <= shared[1]:
+            gaps = [shared] * len(gaps)
+        for line, (left, right) in zip(lines, gaps):
+            line.append(center if left <= center <= right else (left + right) // 2)
+    return [line + [length] for line in lines]
 
 def shared_spans(boundaries):
     lines = list(zip(*boundaries))
     return [(max(a), min(b)) for a, b in zip(lines, lines[1:])]
 
 def grid(mask, columns, rows):
-    def columns_in(y, bottom):
-        strip = mask.crop((0, y, mask.width, bottom))
-        return cuts(strip.getprojection()[0], columns)
+    def column_cuts(spans):
+        return cuts([mask.crop((0, y, mask.width, end)).getprojection()[0] for y, end in spans], columns)
 
-    # Start inside each row. Refine both axes using the spans shared across staggered cells.
     step = mask.height / rows
-    xs = [columns_in(round((i + 1/3) * step), round((i + 2/3) * step)) for i in range(rows)]
-    ys = []
-    for x, right in shared_spans(xs):
-        strip = mask.crop((x, 0, right, mask.height))
-        ys.append(cuts(strip.getprojection()[1], rows))
-    for i, (y, bottom) in enumerate(shared_spans(ys)):
-        row = columns_in(y, bottom)
+    xs = column_cuts((round((i + 1/3) * step), round((i + 2/3) * step)) for i in range(rows))
+    ys = cuts([mask.crop((x, 0, end, mask.height)).getprojection()[1] for x, end in shared_spans(xs)], rows)
+    for i, row in enumerate(column_cuts(shared_spans(ys))):
         for j, (x, right) in enumerate(zip(row, row[1:])):
             yield x, ys[j][i], right, ys[j][i + 1]
 
