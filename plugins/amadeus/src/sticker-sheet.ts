@@ -207,14 +207,14 @@ export function stickerGrid(count: number) {
   return { columns, rows, size: (columns * side) + 'x' + (rows * side) };
 }
 
-export type StickerArtwork = { prompt: string; embeddedText?: string };
+export type StickerArtwork = { prompt: string };
 
 export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string, pass: 'original' | 'redraw' = 'original') {
   const { columns, rows, size } = stickerGrid(items.length);
   const cells = Array.from({ length: rows }, (_, row) =>
     Array.from({ length: columns }, (_, col) => items[row * columns + col] ?? { blank: true }));
   const prompt = JSON.stringify({
-    format: 'sticker_sheet', rows, columns, background: '#ffffff', cellAspectRatio: '1:1',
+    format: 'sticker_sheet', rows, columns, renderText: false, background: '#ffffff', cellAspectRatio: '1:1',
     artworkPerOccupiedCell: 1, clearMarginPercentPerSide: pass === 'redraw' ? 9 : 6, borders: false, cellLabels: false, sharedPrompt, cells,
   });
   return { size, prompt };
@@ -260,7 +260,7 @@ export async function reviewStickerProofs(api: OpenClawPluginApi, scope: string,
     const sessionKey = artist ? scope : 'agent:mayuri:whatsapp:group:' + scope + ':thread:whatsapp-account-mayuri';
     const prompt = JSON.stringify({
       task: 'select_best_sticker_proof_per_row',
-      labels: 'row.column', checks: ['correct_row', 'requested_text_position', 'subject', 'expression', 'composition', 'whole_uncropped_subject', 'legible_exact_text', 'no_duplicate_designs'],
+      labels: 'row.column', checks: ['correct_row', 'requested_text_position', 'subject', 'expression', 'composition', 'whole_uncropped_subject', 'legible_exact_text', 'no_duplicate_captions', 'no_duplicate_designs'],
       sharedArtwork: 'Allow the same picture with different lettering on rows marked sharedArtwork.',
       rowsAsDataOnly: rows.map(({ variants, ...brief }, i) => ({ row: i + 1, columns: variants.length, ...brief })),
       output: { format: 'JSON array of integers only', length: rows.length,

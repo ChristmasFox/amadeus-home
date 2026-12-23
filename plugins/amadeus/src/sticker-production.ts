@@ -37,7 +37,8 @@ export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, 
       format: motion ? 'gif' : 'sticker', aspectRatio: '1:1', ...(motion ? { loop: true } : {}),
       background: input.keepBackground ? 'preserve' : '#ffffff',
       referenceMode: source ? input.referenceMode ?? 'edit' : undefined,
-      embeddedText: embedded || undefined, sharedPrompt: input.sharedPrompt, prompt: input.prompt,
+      ...(!motion && input.extras ? { renderText: false } : { embeddedText: embedded || undefined }),
+      sharedPrompt: input.sharedPrompt, prompt: input.prompt,
     }),
     ...(source ? { inputImages: [source] } : {}),
   };
@@ -59,15 +60,12 @@ export function stickerPlans(input: MakeSticker, runId: string, mode: ReferenceM
     const item = { ...input, ...base, ...extra, referenceMode: intent };
     const keep = revision ? revision.keepBackground : extra?.keepBackground ?? base.keepBackground;
     if (keep === undefined) delete item.keepBackground;
-    const integrated = (extra ?? input).letteringMode === 'image';
+    const integrated = (!input.extras || animated) && (extra ?? input).letteringMode === 'image';
     const text = (revision ?? extra ?? base).text ?? '';
     const design: StickerOptions = { ...lettering(revision ?? item), animated, text: integrated ? '' : text };
     if (keep !== undefined) design.keepBackground = keep;
     firstDesign ??= design;
-    const artwork: StickerArtwork = {
-      prompt: 'prompt' in item ? item.prompt : '',
-      ...(integrated && text ? { embeddedText: text } : {}),
-    };
+    const artwork: StickerArtwork = { prompt: 'prompt' in item ? item.prompt : '' };
     const idea = artwork.prompt ? [input.sharedPrompt, artwork.prompt].filter(Boolean).join('\n')
       : draftDescription ?? input.description ?? input.action;
     return {
@@ -108,7 +106,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     check();
     const remote = ['create', 'edit', 'animate'].includes(plan.item.action);
     if (remote) trace?.({ stage: 'generate', position: plan.index + 1, sheet: !!grid });
-    const bytes = await stickerSource(api, plan.item, id, plan.material, plan.artwork.embeddedText, grid).catch(error => {
+    const bytes = await stickerSource(api, plan.item, id, plan.material, plan.integrated ? plan.text : undefined, grid).catch(error => {
       generationFailed(error, id);
       throw error;
     });

@@ -79,6 +79,12 @@ const originalDesign = {
   ...localFields,
 };
 export const designFields = { ...originalDesign, referenceMode: referenceModeField };
+const staticBatchFields = {
+  ...designFields,
+  prompt: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT, description: '只描述无字画面，封面也一样。配字单独填 text。' })),
+  letteringMode: Type.Optional(Type.Literal('local')),
+  text: Type.Optional(Type.String({ maxLength: 32, pattern: '^[^\\r\\n\\u2028\\u2029]*$', description: '本地配字，单行最多 32 字，可留空。' })),
+};
 export const duelDesignFields = { ...originalDesign, prompt: stickerPromptField };
 
 const freshFields = {
@@ -124,7 +130,7 @@ export function stickerWorkCommands(metadata: Record<string, TSchema>) {
     }, { ...closed, description: '一套或多张只提交一次，最多' + STICKER_CAPACITY + '。超额时按上限提交并在回执说明。' });
   return [
     single(generated, designFields), single(local, localFields),
-    batch(['create', 'edit'], designFields),
+    batch(['create', 'edit'], staticBatchFields),
     batch(['animate'], { ...designFields, prompt: stickerPromptField }, true),
     batch(local, localFields),
   ];
@@ -240,7 +246,7 @@ function matchesCount(operation: unknown, count: number, requested: unknown, ani
   return count === Math.min(requested, stickerLimit(operation === 'animate' || (localMotion && !!animatedReference)));
 }
 
-function normalizeBatch(command: Record<string, unknown>, animatedReference?: boolean) {
+function normalizeBatch(command: Record<string, unknown>, animatedReference?: boolean): Record<string, unknown> | undefined {
   const { operation, items, requestedCount } = command;
   const fields = local.some(value => value === operation) ? localFields : designFields;
   if (!actions.some(value => value === operation) || !Array.isArray(items) || items.length < 2) return;
@@ -252,7 +258,11 @@ function normalizeBatch(command: Record<string, unknown>, animatedReference?: bo
   const limit = stickerLimit(!!animated);
   const original = requestedCount === undefined ? items.length : requestedCount;
   if (!matchesCount(operation, Math.min(limit, items.length), original, animatedReference)) return;
-  return items.length > limit ? { ...command, requestedCount: original, items: items.slice(0, limit) } : command;
+  // Older clients could request image lettering even on a pack cover.
+  const localOnly = operation === 'create' || operation === 'edit';
+  const selected = items.slice(0, limit).map(item =>
+    localOnly && item.letteringMode === 'image' ? { ...item, letteringMode: 'local' } : item);
+  return { ...command, ...(items.length > limit && { requestedCount: original }), items: selected };
 }
 
 export function stickerBatch(command: Record<string, unknown>, metadata: object = {}) {
