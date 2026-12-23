@@ -12,7 +12,7 @@ import { StickerChoice } from '../src/sticker-choice.js';
 import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { blue, buildTestPack, unpack } from './sticker-pack-fixture.js';
-import { proofChoices } from '../src/sticker-sheet.js';
+import { proofChoices, StickerSheetError } from '../src/sticker-sheet.js';
 import { StickerLocalFailure } from '../src/sticker-local.js';
 import type { StickerPack } from '../src/sticker-pack.js';
 import { StickerAlbum } from '../src/sticker-album.js';
@@ -53,7 +53,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const jobs: Promise<void>[] = [];
   const designsBy: string[] = [];
   const notices: { fact: string; request?: string; makeCount?: number }[] = [];
-  const requests: {quality?: string; count: number; size: string; imageRouteContext: {sticker: boolean; nativeGif?: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
+  const requests: {quality?: string; count: number; size: string; imageRouteContext: {runId: string; sticker: boolean; nativeGif?: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
     config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)},
     logger: {info(line: string) { reports.push(line); }, warn() {}},
@@ -1090,6 +1090,7 @@ const scenes = (count: number) => Array.from({ length: count }, (_, i) =>
 test('a capped sheet failure omits the original request and rejects an invented total', async () => {
   const job = turn('okabe', [], '', false, undefined, false, undefined, 'peer');
   job.overrides.stickerSheetSplitter = async () => splitResult([png]);
+  job.overrides.stickerProofReview = async (_, _scope, rows) => rows.map(() => 0);
   job.faults.wording = '七款贴纸还没分出来。';
   await job.submit({ command: { action: 'batch', operation: 'create', requestedCount: 7, items: scenes(6) } });
   job.plan.finalize({});
@@ -1233,15 +1234,116 @@ for (const defect of ['split', 'review']) {
   });
 }
 
-test('invalid or uncertain sheets never scatter, refill the whole grid or retry uncertain calls', async () => {
-  for (const fault of ['shape', 'mostly-empty', 'timeout', 'short', 'range', 'none', 'majority', 'again', 'bad-repair', 'cancel', 'refused']) {
+test('a damaged sheet gets one wider redraw with the same artwork, lettering and receipt', async () => {
+  const job = turn('okabe', [], '', false, undefined, false, undefined, 'peer');
+  const items = scenes(6);
+  const designs = items.map((item, i) => i === 1 ? { ...item, letteringMode: 'image' } : item);
+  const fresh = designs.map((_, i) => Buffer.of(i + 1));
+  job.overrides.stickerSheetSplitter = async () => job.requests.length === 1
+    ? { width: 2304, height: 1536, cells: [png, png, undefined, undefined, undefined, undefined], rejectedBy: { edge: 3, small: 1 } }
+    : splitResult(fresh);
+  await job.submit({ command: { action: 'batch', operation: 'create', items: designs, sharedPrompt: '街角', requestedCount: 7, receiptText: '我挑了六个瞬间。' } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.deepEqual(job.requests.map(req => req.quality), ['high', 'high']);
+  assert.notEqual(job.requests[0]!.imageRouteContext.runId, job.requests[1]!.imageRouteContext.runId);
+  const [sheet, redraw] = job.requests.map(req => JSON.parse(req.prompt));
+  assert.equal(sheet.sharedPrompt, '街角');
+  assert.deepEqual(sheet.cells.flat()[1], { prompt: '画面1', embeddedText: '后期字1' });
+  assert.ok(redraw.clearMarginPercentPerSide > sheet.clearMarginPercentPerSide);
+  assert.deepEqual({ ...redraw, clearMarginPercentPerSide: sheet.clearMarginPercentPerSide }, sheet);
+  assert.deepEqual(job.sources, fresh);
+  assert.deepEqual(job.reviews, [items.map(item => '街角\n' + item.prompt)]);
+  assert.equal(job.theaters, 1);
+  assert.ok(job.messages.some(line => line.includes('单次最多 6 张') && line.includes('整版')));
+  assert.deepEqual(job.reactions, ['okabe✂️', 'okabe✅']);
+  assert.deepEqual(job.notices, []);
+  assert.equal(job.packs.length, 1);
+  assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()), ['后期字0', 'sticker', '后期字2', '后期字3', '后期字4', '后期字5']);
+  const rejected = job.reports.filter(line => line.includes('"stage":"sheet_invalid"'));
+  assert.equal(rejected.length, 1);
+  const event = JSON.parse(rejected[0]!.slice(rejected[0]!.indexOf('{')));
+  assert.deepEqual([event.reason, event.count, event.width, event.height, event.rejected],
+    ['damaged_cells', 6, 2304, 1536, 4]);
+  assert.deepEqual(event.rejectedBy, { edge: 3, small: 1 });
+  assert.doesNotMatch(job.reports.join(''), /街角|后期字|瞬间/);
+});
+
+test('two incomplete sheets retain trustworthy positions and repair only the remaining gaps', async () => {
+  const job = turn('mayuri');
+  const a = Buffer.of(1), d = Buffer.of(4);
+  job.overrides.stickerSheetSplitter = async () => splitResult(job.requests.length === 1
+    ? [a, undefined, undefined, undefined] : [undefined, undefined, undefined, d]);
+  await job.submit({ command: { action: 'batch', operation: 'create', items: scenes(4), sharedPrompt: '夜色' } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.deepEqual(job.sources, [a, png, png, d]);
+  assert.deepEqual(job.requests.slice(2).map(req => JSON.parse(req.prompt).prompt), ['画面1', '画面2']);
+  assert.ok(job.requests.every(req => JSON.parse(req.prompt).sharedPrompt === '夜色'));
+  assert.equal(new Set(job.requests.map(req => req.imageRouteContext.runId)).size, 4);
+  assert.deepEqual(job.reviews, [scenes(4).map(item => '夜色\n' + item.prompt)]);
+  assert.equal(job.packs.length, 1);
+  assert.deepEqual(job.notices, []);
+});
+
+test('unusable layouts fall back to a reviewed pack without guessing positions or re-sending it', async () => {
+  for (const fault of ['shape', 'decode', 'extra_cell', 'wrong_aspect', 'low_resolution'] as const) {
+    const job = turn('mayuri');
+    job.overrides.stickerSheetSplitter = async () => {
+      if (fault === 'shape') return splitResult([Buffer.of(7)]);
+      throw new StickerSheetError(fault === 'decode' ? { reason: fault } : { reason: fault, width: 1200, height: 800 });
+    };
+    if (fault === 'decode') job.faults.pack = 'transport';
+    await job.submit({ command: { action: 'batch', operation: 'create', items: scenes(3) } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.deepEqual(job.sources, [png, png, png]);
+    const errors = job.reports.filter(s => s.includes('"stage":"sheet_invalid"')).map(s => JSON.parse(s.slice(s.indexOf('{'))));
+    assert.deepEqual(errors.map(e => e.reason), Array(2).fill(fault === 'shape' ? 'cell_count' : fault));
+    if (fault === 'shape') assert.deepEqual([errors[0].count, errors[0].width, errors[0].height], [3, 1536, 1536]);
+    assert.deepEqual(job.requests.map(req => JSON.parse(req.prompt).format),
+      ['sticker_sheet', 'sticker_sheet', 'sticker', 'sticker', 'sticker']);
+    assert.equal(new Set(job.requests.map(req => req.imageRouteContext.runId)).size, 5);
+    assert.deepEqual(job.reviews, [['画面0', '画面1', '画面2']]);
+    assert.equal(job.packs.length, 1);
+    assert.deepEqual(job.captions, []);
+    assert.deepEqual(job.reactions, ['mayuri✂️', fault === 'decode' ? 'mayuri❓' : 'mayuri✅']);
+    assert.equal(job.notices.length, Number(fault === 'decode'));
+  }
+});
+
+test('whole-set review can request a redraw, then a targeted repair, with a fresh full review', async () => {
+  const job = turn('mayuri');
+  job.overrides.stickerProofReview = async () =>
+    job.reviews.length === 1 ? [0, 0, 1] : job.reviews.length === 2 ? [0, 1, 1] : [1, 1, 1];
+  await job.submit({ command: { action: 'batch', operation: 'create', items: scenes(3) } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.deepEqual(job.requests.map(req => JSON.parse(req.prompt).format), ['sticker_sheet', 'sticker_sheet', 'sticker']);
+  assert.equal(JSON.parse(job.requests[2]!.prompt).prompt, '画面0');
+  assert.deepEqual(job.reviews, Array(3).fill(['画面0', '画面1', '画面2']));
+  assert.equal(job.packs.length, 1);
+  assert.deepEqual(job.notices, []);
+});
+
+test('cancelled, refused and unresolved orders stop without replaying any request or sending partials', async () => {
+  const limits = { timeout: 1, short: 1, range: 1, none: 5, majority: 4, again: 3, 'bad-repair': 3,
+    cancel: 1, refused: 1, splitter: 1, 'reset-split': 1, 'refused-redraw': 2, 'reset-redraw': 2, 'invalid-final': 5 };
+  for (const [fault, calls] of Object.entries(limits)) {
     const job = turn('mayuri');
     if (fault === 'refused') job.faults.failAt = 1;
-    if (fault === 'shape') job.overrides.stickerSheetSplitter = async () => splitResult([png]);
-    if (fault === 'mostly-empty') job.overrides.stickerSheetSplitter = async () => splitResult([undefined, png, undefined]);
+    if (fault === 'refused-redraw') job.faults.failAt = 2;
+    if (fault === 'splitter') job.overrides.stickerSheetSplitter = async () => { throw Error('invalid_sticker_sheet'); };
     if (fault === 'bad-repair') job.overrides.stickerSheetSplitter = async () => splitResult([png, undefined, png]);
+    if (fault.startsWith('reset-') || fault === 'refused-redraw' || fault === 'invalid-final') {
+      job.overrides.stickerSheetSplitter = async () => {
+        if (fault === 'reset-split' || (fault === 'reset-redraw' && job.requests.length === 2))
+          deliveryRuns.clearSession(job.sessionKey);
+        return splitResult([undefined, undefined, undefined]);
+      };
+    }
     job.overrides.stickerProofReview = async () => {
-      if (fault === 'timeout') throw Error('timeout');
+      if (fault === 'timeout' || fault === 'invalid-final') throw Error('timeout');
       if (fault === 'short') return [1];
       if (fault === 'range') return [1, 2, 1];
       if (fault === 'none') return [0, 0, 0];
@@ -1249,22 +1351,14 @@ test('invalid or uncertain sheets never scatter, refill the whole grid or retry 
       if (fault === 'cancel') deliveryRuns.clearSession(job.sessionKey);
       return [1, 0, 1];
     };
-    job.submit({ command: { action: 'batch', operation: 'create', items: scenes(3) } });
+    await job.submit({ command: { action: 'batch', operation: 'create', items: scenes(3) } });
     job.plan.finalize({});
     await Promise.all(job.jobs);
-    assert.equal(job.requests.length, fault === 'again' || fault === 'bad-repair' ? 2 : 1, fault);
-    if (fault === 'shape' || fault === 'mostly-empty') {
-      const rejected = job.reports.filter(line => line.includes('"stage":"sheet_invalid"'));
-      assert.equal(rejected.length, 1);
-      const event = JSON.parse(rejected[0]!.slice(rejected[0]!.indexOf('{')));
-      assert.equal(event.reason, fault === 'shape' ? 'cell_count' : 'damaged_cells');
-      assert.equal(event.count, 3);
-      assert.equal(event.width, 1536);
-      assert.equal(event.height, 1536);
-      if (fault === 'mostly-empty') assert.equal(event.rejected, 2);
-    }
+    assert.equal(job.requests.length, calls, fault);
+    assert.equal(new Set(job.requests.map(req => req.imageRouteContext.runId)).size, calls, fault);
     assert.deepEqual(job.packs, [], fault);
     assert.deepEqual(job.captions, [], fault);
+    assert.equal(job.notices.length, fault === 'cancel' || fault.startsWith('reset-') ? 0 : 1, fault);
   }
 });
 
