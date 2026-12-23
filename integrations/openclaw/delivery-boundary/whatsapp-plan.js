@@ -307,9 +307,10 @@ function createWhatsAppReplyPlan(params) {
       await ready.assertSendReady(group);
       return {
         online: () => Boolean(listener()),
-        sendQuestion: ready.sendArtworkIntro ? async text => {
+        sendArtistText: ready.sendArtworkIntro ? async text => {
           const sender = listener();
-          if (!sender || unsafeMedia.test(text) || controlToken.test(text)) throw Error('invalid_artist_question');
+          if (!sender || unsafeMedia.test(text) || controlToken.test(text)) throw Error('invalid_artist_text');
+          markSending();
           return receipt(await sender.sendArtworkIntro(group, text, handoffOptions('mayuri'), () => {}));
         } : undefined,
         sendIntro: ready.sendArtworkIntro ? async (text, theater) => {

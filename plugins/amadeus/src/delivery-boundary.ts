@@ -49,7 +49,7 @@ export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
   modelId?: string;
 }>;
 export type ImageDelegate = {
-  sendQuestion?(text: string): Promise<DeliveryReceipt | undefined>;
+  sendArtistText?(text: string): Promise<DeliveryReceipt | undefined>;
   sendIntro?(text: string, theater: DrawingTheater): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   sendSticker?(bytes: Buffer, caption?: string, batch?: boolean): Promise<DeliveryReceipt | undefined>;

@@ -20,10 +20,15 @@ type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 for (const agent of ['main', 'okabe'])
-  for (const task of ['sticker', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout'])
+  for (const task of ['sticker', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout', 'offline', 'sticker-failed', 'image-failed', 'animation-failed', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'])
     test(agent + ' private delegation ' + task, async (t) => {
-      const batch = task === 'batch';
-      const medium = batch || task === 'inspire' ? 'image' : task === 'motion' ? 'animation' : task === 'duel' || task === 'original' || task === 'caption' ? 'sticker' : task;
+      const failed = task.endsWith('-failed') || ['timeout', 'offline', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'].includes(task);
+      const batch = task === 'batch' || task === 'partial';
+      const notices: { agentId: string; message: string; extraSystemPrompt: string }[] = [];
+      const wording = '小伞这次没有撑开呀～' + task;
+      const medium = task.endsWith('-failed') ? task.split('-')[0]!
+        : ['offline', 'unconfirmed', 'notice-lost', 'invalid-wording'].includes(task) ? 'image'
+        : batch || task === 'inspire' ? 'image' : task === 'motion' ? 'animation' : task === 'duel' || task === 'original' || task === 'caption' ? 'sticker' : task;
       const state = await realpath(await mkdtemp(join(tmpdir(), 'art-test-')));
       t.after(() => rm(state, { recursive: true, force: true }));
       const dir = join(state, 'media/inbound');
@@ -57,6 +62,10 @@ for (const agent of ['main', 'okabe'])
           state: { resolveStateDir: () => state },
           agent: { resolveAgentDir: () => state, resolveAgentWorkspaceDir: () => state },
           subagent: {
+            async complete(input: typeof notices[number]) {
+              notices.push(input);
+              return { text: task === 'invalid-wording' ? 'MEDIA:internal' : wording };
+            },
             async run(job: {
               sessionKey: string;
               message: string;
@@ -91,7 +100,7 @@ for (const agent of ['main', 'okabe'])
                     task === 'clarify'
                       ? { action: task, question: '想保留哪一把呀？' }
                       : {
-                          action: task === 'duel' || task === 'original' ? 'create' : task === 'sticker' ? 'edit' : task === 'caption' ? task : medium,
+                          action: task === 'duel' || task === 'original' ? 'create' : medium === 'sticker' && task !== 'caption' ? 'edit' : task === 'caption' ? task : medium,
                           ...(task === 'duel' ? { description: '下雨时用来接招' } : {}),
                           ...(task === 'caption' ? { text: '下雨啦', font: 'brush', fontSize: 68, outlineColor: '#663344', outlineWidth: 5, tilt: -8, curve: 12, shadow: true, layout: 'right' } : { prompt: '雨伞上的水珠' }),
                           quality: 'high',
@@ -119,6 +128,8 @@ for (const agent of ['main', 'okabe'])
             async generate(input: { size: string; imageRouteContext: {runId: string}; prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
               sent.push(input.quality);
               generated.add(input.imageRouteContext.runId);
+              if (task.endsWith('-failed') || (task === 'partial' && generated.size === 2))
+                throw Object.assign(Error('private-provider-detail'), { status: 503 });
               if (batch) {
                 if (generated.size === 1 && (!input.prompt.includes('\n很长') || input.prompt.length < 1800)) errors.push('long prompt');
                 if (generated.size === 2 && !input.prompt.endsWith('清晨')) errors.push('morning');
@@ -179,18 +190,19 @@ for (const agent of ['main', 'okabe'])
         deferAnimation: (job) => jobs.push(job),
         async sendText(line, progress, theater, purpose) {
           assert.equal(purpose, 'art_handoff');
-          assert.equal(progress, task !== 'timeout' && task !== 'clarify');
+          assert.equal(progress, task !== 'timeout' && task !== 'clarify' && task !== 'offline');
           sent.push(line + (theater ? '+story' : ''));
           return receipt;
         },
         async openMayuri() {
           return {
-            online: () => true,
+            online: () => task !== 'offline',
             async react(icon) {
               sent.push(icon);
             },
-            async sendQuestion(line) {
+            async sendArtistText(line) {
               sent.push('mayuri:' + line);
+              if (task === 'notice-lost') throw Error('transport lost');
               return receipt;
             },
             async sendIntro(line, theater) {
@@ -208,6 +220,7 @@ for (const agent of ['main', 'okabe'])
             async sendImage(_asset, _caption, multiple) {
               assert.equal(multiple, batch);
               sent.push('image');
+              if (task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording') return undefined;
               return receipt;
             },
           };
@@ -256,21 +269,39 @@ for (const agent of ['main', 'okabe'])
       assert.equal(plan.finalize({}), true);
       assert.equal(plan.finalize({}), true);
       await Promise.all(jobs);
-      assert.deepEqual(states, ['working', task === 'clarify' ? 'clarify' : task === 'timeout' ? 'failed' : 'sent']);
+      const uncertain = task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording';
+      assert.deepEqual(states, ['working', task === 'clarify' ? 'clarify' : uncertain ? 'unknown' : failed ? 'failed' : 'sent']);
+      assert.equal(notices.length, failed ? 1 : 0);
+      if (failed) {
+        const notice = notices[0]!;
+        assert.equal(notice.agentId, task === 'offline' ? agent : 'mayuri');
+        assert.ok(notice.extraSystemPrompt.includes(persona));
+        assert.doesNotMatch(notice.message, /private-provider-detail/);
+        if (uncertain) assert.match(notice.message, /送达情况未确认/);
+        if (task === 'partial') assert.match(notice.message, /已有 1 张确认送达/);
+        if (task === 'timeout') assert.match(notice.message, /未能提交/);
+      }
       if (task === 'duel') {
         const saved = new StickerAlbum(join(state,'life.json'),group).list();
         assert.equal(saved.length,1);
         assert.equal(saved[0]?.uses,1);
         assert.equal(saved[0]?.description,'下雨时用来接招');
       }
-      if (batch) assert.equal(generated.size, 3);
+      if (batch) assert.equal(generated.size, task === 'partial' ? 2 : 3);
       assert.equal(jobs.length, 1);
       assert.deepEqual(errors, []);
       const reaction = medium === 'sticker' ? '✂️' : '🎨';
-      if (task === 'clarify' || task === 'timeout')
+      if (task === 'offline') assert.deepEqual(sent, [wording]);
+      else if (failed && task !== 'timeout') {
+        assert.deepEqual(sent, [
+          reaction, ...(agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story']),
+          'high', ...(uncertain ? ['image'] : task === 'partial' ? ['image','high'] : []),
+          'mayuri:' + (task === 'invalid-wording' ? JSON.parse(notices[0]!.message).fact : wording), '❌',
+        ]);
+      } else if (task === 'clarify' || task === 'timeout')
         assert.deepEqual(sent, [
           reaction,
-          task === 'clarify' ? 'mayuri:想保留哪一把呀？' : '真由理这次没接上，稍后再试吧。',
+          task === 'clarify' ? 'mayuri:想保留哪一把呀？' : 'mayuri:' + wording,
           task === 'clarify' ? '❓' : '❌',
         ]);
       else

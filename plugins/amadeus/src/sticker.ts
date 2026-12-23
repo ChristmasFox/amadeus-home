@@ -251,9 +251,11 @@ export function selectSticker(variants: Buffer[], answer?: string) {
   return { bytes, caption };
 }
 
+export class StickerFailure extends Error {}
+
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
   render = renderStickerProofs, describe = artworkCaption, language: 'chinese' | 'japanese' = 'chinese',
-  assignment?: { sending?: () => void; sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
+  assignment?: { sending?: () => void; confirmed?: () => void; sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
   const direct = directArtist(port.sessionKey, port.accountId);
   const actor = direct ?? labArtist(port.sessionKey, port.accountId, port.conversationId);
   if (!actor) return;
@@ -421,6 +423,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       assignment?.sending?.();
       const receipt = await sender.sendSticker(bytes, input.extras ? undefined : caption, !!input.extras);
       if (!receipt?.messageId) throw Error('missing_sticker_receipt');
+      assignment?.confirmed?.();
       delivered.push(bytes);
       // Archive the pre-lettering source only after confirmed delivery. A local
       // conversion still belongs to the user and requires an explicit save.
@@ -443,7 +446,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   } catch {
     api.logger.warn('amadeus sticker job failed');
     if (delivered.length) failure = '已发出 ' + delivered.length + ' 张，剩下的先停下了。' + failure;
-    if (assignment) throw Error(failure);
+    if (assignment) throw new StickerFailure(failure);
     if (active()) await port.sendText(failure, false, undefined, 'art_handoff');
   } finally {
     if (!assignment && active()) {

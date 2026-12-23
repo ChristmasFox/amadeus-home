@@ -1,3 +1,7 @@
+import { artFailureText } from './art-failure.js';
+import { animationFailure, animationFailures } from './animation-status.js';
+import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
+import { fallbackMessage } from './image-generation-messages.js';
 import { rememberArt, trackNativeArt } from './art-history.js';
 import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -9,7 +13,7 @@ import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
-import { deliverSticker, artworkCaption } from './sticker.js';
+import { deliverSticker, artworkCaption, StickerFailure } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
@@ -177,10 +181,15 @@ export async function deliverDelegation(
   let sender: ImageDelegate | undefined;
   let theater: ReturnType<typeof drawingTheater> | undefined;
   let success = false;
-  let failure = '真由理现在连不上，稍后再试吧。';
+  let failure = '未能联系上真由理，委托尚未交接。';
+  let accepted = false;
+  let confirmed = 0;
+  let clarificationAttempted = false;
   try {
     sender = await port.openMayuri?.(request.task);
     if (!sender?.online() || !active()) throw Error();
+    accepted = true;
+    failure = '接单时中断，制作尚未开始。';
     await port.beginImageStatus?.('').catch(() => undefined);
     await sender.react(request.task === 'sticker' ? '✂️' : '🎨')?.catch(() => undefined);
     const paths = [...new Set([...(port.referenceImages ?? []), ...(port.inboundSticker ? [port.inboundSticker] : [])])];
@@ -194,7 +203,7 @@ export async function deliverDelegation(
       refs.push(ref);
     }
     if (!active()) return;
-    failure = '真由理这次没接上，稍后再试吧。';
+    failure = '已接单，制作任务未能提交。';
     const signal = AbortSignal.timeout(360000);
     let hasDraft: boolean | undefined;
     if (request.task === 'sticker' && refs.length === 1) {
@@ -204,9 +213,11 @@ export async function deliverDelegation(
     const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft, request.receiptText);
     if (!active()) return;
     if (work.action === 'clarify') {
-      failure = '真由理的追问没能确认送达，先看看群里有没有收到。';
+      failure = '还没开始制作，之前的提问未能确认送达。';
       outcome = 'unknown';
-      const question = await sender.sendQuestion?.(work.question);
+      if (!sender.sendArtistText) throw Error('artist_offline');
+      clarificationAttempted = true;
+      const question = await sender.sendArtistText(work.question);
       if (!question?.messageId) throw Error('artist_question_unconfirmed');
       outcome = 'clarify';
       port.delivered?.();
@@ -216,18 +227,20 @@ export async function deliverDelegation(
     theater = drawingTheater(intro ? aside : request.receiptText, 'mayuri', request.task, (event) =>
       api.logger.info('amadeus theater ' + event),
     );
+    failure = '接单消息未能确认送达，制作尚未开始。';
     await port.sendText(request.receiptText, true, intro ? undefined : theater, 'art_handoff');
     if (intro && active()) await intro(aside, theater).catch(() => api.logger.warn('amadeus artist intro unavailable'));
     if (!active()) return;
-    failure = '这次没能做完，稍后再试一下吧。';
+    failure = '制作未完成，原因尚未确认。';
     if (work.action === 'sticker') {
       await deliverSticker(api, port, runId, work.input, options.stickerRenderer, options.stickerCaption, 'chinese', {
         sender,
         sending: () => { outcome = 'unknown'; },
+        confirmed: () => { outcome = 'failed'; },
         reference: refs[0]?.buffer,
         active,
       }).catch((error) => {
-        if (error instanceof Error && /^[\u4e00-\u9fff]/u.test(error.message)) failure = error.message;
+        if (error instanceof StickerFailure) failure = error.message;
         throw error;
       });
     } else {
@@ -239,9 +252,16 @@ export async function deliverDelegation(
         const itemId = index ? runId + '-image-' + index : runId;
         let bytes: Buffer;
         if (video) {
-          const gif = await generateGif(api, { ...work, useReference }, { session, runId, references: paths }, signal);
-          if (!active()) return;
-          bytes = await (options.animationRenderer ?? renderAnimation)(work, signal, gif);
+          let stage: 'image' | 'render' = 'image';
+          try {
+            const gif = await generateGif(api, { ...work, useReference }, { session, runId, references: paths }, signal);
+            if (!active()) return;
+            stage = 'render';
+            bytes = await (options.animationRenderer ?? renderAnimation)(work, signal, gif);
+          } catch (error) {
+            failure = animationFailures[animationFailure(stage, error, signal)];
+            throw error;
+          }
         } else {
           const model = api.config.agents?.defaults?.mediaModels?.image;
           const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
@@ -258,7 +278,13 @@ export async function deliverDelegation(
             prompt: imageReferencePrompt(work.extraPrompts[index - 1] ?? work.prompt, work.referenceMode),
             ...(useReference ? { inputImages: refs } : {}),
           };
-          const { images } = await api.runtime.imageGeneration.generate(params);
+          const { images } = await api.runtime.imageGeneration.generate(params).catch(error => {
+            const reason = classifyImageGenerationFailure(error);
+            if (reason !== 'unknown') failure = fallbackMessage('chinese', {
+              kind: 'failed', taskId: itemId, agentId: 'mayuri', channel: 'whatsapp', sessionKey: session, failureReason: reason,
+            });
+            throw error;
+          });
           if (images.length !== 1 || !images[0]?.buffer) throw Error('invalid_image_result');
           bytes = images[0].buffer;
         }
@@ -272,13 +298,14 @@ export async function deliverDelegation(
         const caption = video || count > 1 ? undefined :
           await artworkCaption(api, brief.group, runId, bytes, 1, brief.request, mimeType, options.captionEnricher).catch(() => undefined);
         if (!active()) return;
-        failure = '没能确认作品送达，先看看群里有没有收到吧。';
+        failure = '当前作品已尝试发送，送达情况未确认。';
         outcome = 'unknown';
         const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption, count > 1);
         if (!sent?.messageId) throw Error('artwork_unconfirmed');
         rememberArt(brief, sent.messageId, work.action, video ? work.prompt : work.extraPrompts[index - 1] ?? work.prompt);
         if (index + 1 < count) {
-          failure = `已发出 ${index + 1} 张，其余图片这次没做完。`;
+          confirmed = index + 1;
+          failure = '其余图片未能完成。';
           outcome = 'failed';
         }
       }
@@ -288,15 +315,22 @@ export async function deliverDelegation(
     success = true;
     port.delivered?.();
   } catch {
-    if (active() && !success && failure) {
-      await port.sendText(failure, false, undefined, 'art_handoff');
-      port.delivered?.();
-    }
+    // A clarification may already be visible even when its acknowledgement was lost.
+    if (!active() || success || clarificationAttempted) return;
+    const fact = confirmed ? '已有 ' + confirmed + ' 张确认送达。' + failure : failure;
+    const line = await artFailureText(api, accepted ? 'mayuri' : brief.sender, request.task, brief.request, fact);
+    if (!active()) return;
+    // Once acknowledged, never retry on a different account, even on an ambiguous send.
+    const receipt = accepted
+      ? await sender?.sendArtistText?.(line)
+      : await port.sendText(line, false, undefined, 'art_handoff');
+    if (receipt?.messageId) port.delivered?.();
+    else api.logger.warn('amadeus delegation failure notice unconfirmed');
   } finally {
     record(active() ? outcome : 'unknown');
     if (active()) {
       await theater?.finish(success);
-      await sender?.react(outcome === 'clarify' ? '❓' : success ? '✅' : '❌')?.catch(() => undefined);
+      if (accepted) await sender?.react(outcome === 'clarify' ? '❓' : success ? '✅' : '❌')?.catch(() => undefined);
     } else theater?.cancel();
   }
 }

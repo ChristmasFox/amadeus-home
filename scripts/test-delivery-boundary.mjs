@@ -1025,7 +1025,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   const edited = update[1];
   assert.deepEqual({...edited.edit},{fromMe:true,id:'intro',remoteJid:group});
   assert.equal(edited.text,'小伞～\n\n落幕');
-  await delegate.sendQuestion('想保留哪一把呀？');
+  await delegate.sendArtistText('想保留哪一把呀？');
   const question = calls.pop();
   assert.equal(question[1].text,'想保留哪一把呀？');
   assert.equal(question[2].messageId,'handoff-3');
