@@ -34,8 +34,10 @@ for i in range(n + int(issue == "extra")):
     if issue == "missing" and i == 1:
         continue
     x, y = i % width * s, i // width * s
-    if issue == "shared":
+    if issue in ("shared", "ambiguous"):
         boxes = [(40, 40, 459, 519), (560, 50, 969, 459), (50, 610, 409, 969), (500, 550, 979, 979)]
+        if issue == "ambiguous":
+            boxes = [(40, 40, 569, 479), (650, 40, 979, 399), (40, 550, 499, 979), (578, 488, 979, 979)]
         draw.rectangle(boxes[i], fill=(40+i*30, 30, 80))
         continue
     if issue in ("dust", "clean"):
@@ -147,6 +149,7 @@ print(json.dumps(colors))
   });
   await t.test('a shared clear gutter keeps diagonally offset corners in their own cells', () =>
     checkArtwork('shared', [420 * 480, 410 * 410, 360 * 360, 480 * 430]));
+  await assert.rejects(split(4, 'ambiguous'), { detail: { reason: 'ambiguous_grid', width: 1024, height: 1024 } });
   for (const [issue, reason] of [['missing', 'empty'], ['duplicate', 'duplicate'], ['tiny', 'small'], ['edge', 'edge']] as const) {
     const result = await splitStickerSheet(image(3, issue), 3);
     assert.deepEqual(result.cells.map(Boolean), issue === 'edge' ? [false, true, true] : [true, false, true]);

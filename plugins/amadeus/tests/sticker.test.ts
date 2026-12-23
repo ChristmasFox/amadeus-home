@@ -27,6 +27,9 @@ type Factory = (ctx: { sessionKey: string }) => null | {
 };
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const splitResult = (cells: (Buffer | undefined)[]) => ({ cells, width: 1536, height: 1536 });
+function stickerEvents(reports: string[]) {
+  return reports.filter(s => s.startsWith('amadeus sticker {')).map(s => JSON.parse(s.slice(s.indexOf('{'))));
+}
 
 const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
 
@@ -790,7 +793,7 @@ test('local retries reuse the finished work and report only anonymous timing and
   assert.equal(archives.length, 2);
   assert.deepEqual(archives[0], archives[1]);
   assert.equal(job.packs.length, 1);
-  const log = job.reports.filter(s => s.startsWith('amadeus sticker {')).map(s => JSON.parse(s.slice(s.indexOf('{'))));
+  const log = stickerEvents(job.reports);
   assert.equal(new Set(log.map(row => row.order)).size, 1);
   assert.ok(log.every(row => Number.isInteger(row.ms) && row.ms >= 0));
   assert.deepEqual(log.filter(row => row.stage === 'retry').map(row => row.reason), ['render_transport', 'pack_busy']);
@@ -1212,7 +1215,8 @@ for (const defect of ['split', 'review']) {
   test('only the ' + defect + ' defect gets a replacement with original lettering and position', async () => {
     const job = turn('mayuri');
     const items = [pair[0], { prompt: '午饭', text: '煎蛋', letteringMode: 'image' }, pair[1]];
-    if (defect === 'split') job.overrides.stickerSheetSplitter = async () => splitResult([png, undefined, png]);
+    if (defect === 'split') job.overrides.stickerSheetSplitter = async () =>
+      ({ ...splitResult([png, undefined, png]), rejectedBy: { edge: 1 } });
     job.overrides.stickerProofReview = async (_, _scope, rows) =>
       defect === 'review' && job.reviews.length === 1 ? [1, 0, 1] : rows.map(() => 1);
     job.submit({ command: { action: 'batch', operation: 'create', items, sharedPrompt: '水彩', receiptText: '厨房开火啦。' } });
@@ -1222,6 +1226,7 @@ for (const defect of ['split', 'review']) {
     const [sheet, repair] = job.requests.map(request => JSON.parse(request.prompt));
     assert.ok(job.messages.some(line => line.includes('正在验稿')));
     assert.ok(job.messages.some(line => line.includes('补画第 2 张')));
+    if (defect === 'split') assert.deepEqual(stickerEvents(job.reports).find(e => e.rejectedBy)?.rejectedBy, { edge: 1 });
     assert.deepEqual(sheet.cells.flat()[1], { prompt: '午饭', embeddedText: '煎蛋' });
     assert.equal(repair.sharedPrompt, '水彩');
     assert.equal(repair.prompt, '午饭');
@@ -1260,9 +1265,9 @@ test('a damaged sheet gets one wider redraw with the same artwork, lettering and
   assert.deepEqual(job.notices, []);
   assert.equal(job.packs.length, 1);
   assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()), ['后期字0', 'sticker', '后期字2', '后期字3', '后期字4', '后期字5']);
-  const rejected = job.reports.filter(line => line.includes('"stage":"sheet_invalid"'));
+  const rejected = stickerEvents(job.reports).filter(e => e.stage === 'sheet_invalid');
   assert.equal(rejected.length, 1);
-  const event = JSON.parse(rejected[0]!.slice(rejected[0]!.indexOf('{')));
+  const [event] = rejected;
   assert.deepEqual([event.reason, event.count, event.width, event.height, event.rejected],
     ['damaged_cells', 6, 2304, 1536, 4]);
   assert.deepEqual(event.rejectedBy, { edge: 3, small: 1 });
@@ -1298,7 +1303,7 @@ test('unusable layouts fall back to a reviewed pack without guessing positions o
     job.plan.finalize({});
     await Promise.all(job.jobs);
     assert.deepEqual(job.sources, [png, png, png]);
-    const errors = job.reports.filter(s => s.includes('"stage":"sheet_invalid"')).map(s => JSON.parse(s.slice(s.indexOf('{'))));
+    const errors = stickerEvents(job.reports).filter(e => e.stage === 'sheet_invalid');
     assert.deepEqual(errors.map(e => e.reason), Array(2).fill(fault === 'shape' ? 'cell_count' : fault));
     if (fault === 'shape') assert.deepEqual([errors[0].count, errors[0].width, errors[0].height], [3, 1536, 1536]);
     assert.deepEqual(job.requests.map(req => JSON.parse(req.prompt).format),
