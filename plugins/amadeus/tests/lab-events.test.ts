@@ -84,6 +84,7 @@ test('accepted photo draft progresses silently even when no image can be sent', 
   const controller = new LabChatterController({
     events: () => events, now: () => now, policy: { minGapMs: hour, maxGapMs: hour },
     readMainGroupId: async () => group, enabledSpeakers: () => [...LAB_SPEAKERS],
+    readSoul: async agent => 'profile for ' + agent,
     companionE164s: async () => ({}), groupMembers: () => [], groupMemberNames: () => [],
     complete: async prompt => {
       assert.match(prompt, /静默进展/u);

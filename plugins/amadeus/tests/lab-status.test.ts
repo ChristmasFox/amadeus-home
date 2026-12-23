@@ -1,12 +1,106 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { discoverLabPersonas } from '../src/lab-personas.js';
+import { postSoulReader } from '../src/lab-post.js';
 import { LabLifeStateStore, renderLifeStatePromptContext, STATUS_TTL_MS } from '../src/lab-life-state.js';
 import { buildStatusJidList, buildStatusPostPrompt, LabStatusController } from '../src/lab-status.js';
 import { buildLabChatterPrompt, LabChatterController, localClockParts } from '../src/lab-chatter.js';
+
+test('Status uses one complete, current SOUL for the author, from planning through the image request', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'status-soul-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, 'author');
+  await mkdir(workspace);
+  const profile = join(workspace, 'SOUL.md');
+  const soul = '# Author\n' + '星'.repeat(6500) + '\n最后一行也属于真由理';
+  await writeFile(profile, soul);
+  await writeFile(join(workspace, 'MEMORY.md'), '私人笔记');
+  const config = {
+    agents: { defaults: { workspace: root }, entries: { main: {}, mayuri: { workspace } } },
+    channels: { whatsapp: { accounts: { artist: { enabled: true } } } },
+    bindings: [{ agentId: 'mayuri', match: { channel: 'whatsapp' as const, accountId: 'artist' } }],
+  };
+  const [mayuri] = discoverLabPersonas(config);
+  const readSoul = postSoulReader({ config });
+  const file = join(root, 'status.json');
+  const drafts: string[] = [], images: string[] = [], output: unknown[] = [];
+  const now = Date.parse('2026-12-07T06:00:00Z');
+  const controller = new LabStatusController({
+    store: new LabLifeStateStore(file), now: () => now, random: () => images.length ? 0.99 : 0,
+    discoverPersonas: () => [mayuri!], readSoul,
+    readMainGroupId: async () => undefined, readOwnerTarget: async () => undefined, groupMembers: () => [],
+    senderFor: account => {
+      assert.equal(account, 'artist');
+      return {
+        selfJid: () => 'self@s.whatsapp.net', sendGroupImage: async () => assert.fail(),
+        sendStatus: async content => { output.push(content); return { key: { id: 'ST' } }; },
+      };
+    },
+    log: line => output.push(line),
+    complete: async prompt => {
+      drafts.push(prompt);
+      if (prompt.includes('公开日常状态')) return '{"mood":"开心"}';
+      await writeFile(profile, '新版人设');
+      return JSON.stringify({ caption: images.length ? '等到彩虹了' : '礼物包好啦', imagePrompt: 'a hand folding paper on a lap' });
+    },
+    generateImage: async prompt => { images.push(prompt); return Buffer.from('image'); },
+  });
+  assert.equal((await controller.postForPersona(mayuri!)).reason, 'ok');
+  assert.equal(drafts.length, 2);
+  for (const prompt of [...drafts, ...images]) {
+    assert.equal(prompt.split(soul).length, 2, 'the entire SOUL should appear exactly once');
+    assert.doesNotMatch(prompt, /新版人设|私人笔记/u);
+  }
+  assert.match(images[0]!, /a hand folding paper on a lap/u);
+  for (const prompt of [drafts[1]!, images[0]!]) {
+    assert.match(prompt, /Mayuri Shiina/u);
+    assert.match(prompt, /第一人称.*袖口.*膝/u);
+    assert.match(prompt, /浅蓝.*短袖/u);
+    assert.doesNotMatch(prompt, /Kurisu|棕色外套/u);
+  }
+  assert.equal((await controller.postForPersona(mayuri!)).reason, 'ok');
+  assert.match(images[1]!, /新版人设/u);
+  assert.match(images[1]!, /自然出镜/u);
+  assert.doesNotMatch(images[1]!, /第一人称|最后一行/u);
+  assert.doesNotMatch(JSON.stringify(output) + await readFile(file, 'utf8'), /新版人设|最后一行|私人笔记|a hand folding/u);
+  await rm(profile);
+  assert.equal((await controller.postForPersona(mayuri!)).reason, 'persona_unavailable');
+  assert.equal(drafts.length, 3);
+  assert.equal(images.length, 2);
+});
+
+test('post profiles never borrow a default, shared or linked workspace or truncate an oversized file', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'post-profiles-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const main = join(root, 'main');
+  const workspace = join(root, 'author');
+  const profile = join(workspace, 'SOUL.md');
+  await mkdir(main);
+  await mkdir(workspace);
+  await writeFile(join(root, 'SOUL.md'), '默认目录的内容');
+  await writeFile(join(main, 'SOUL.md'), '另一位发布者的人设');
+  const mayuri = { workspace };
+  const readSoul = postSoulReader({ config: { agents: { defaults: { workspace: root }, entries: { main: {}, mayuri } } } });
+  assert.equal(await readSoul('main'), '另一位发布者的人设');
+  assert.equal(await readSoul('unknown'), undefined);
+  await writeFile(profile, ' ');
+  assert.equal(await readSoul('mayuri'), undefined);
+  await writeFile(profile, 'x'.repeat(32 * 1024 + 1));
+  assert.equal(await readSoul('mayuri'), undefined);
+  await rm(profile);
+  await symlink(join(main, 'SOUL.md'), profile);
+  assert.equal(await readSoul('mayuri'), undefined);
+  mayuri.workspace = join(root, 'alias');
+  await symlink(main, mayuri.workspace, 'dir');
+  assert.equal(await readSoul('mayuri'), undefined);
+  mayuri.workspace = main;
+  assert.equal(await readSoul('mayuri'), undefined);
+  mayuri.workspace = root;
+  assert.equal(await readSoul('mayuri'), undefined);
+});
 
 test('discoverLabPersonas automatically picks up built-in and future WhatsApp agents from OpenClaw config', () => {
   const personas = discoverLabPersonas({
@@ -123,6 +217,7 @@ test('LabStatusController posts image Status to verified main-group audience and
     ],
   });
   const postPrompts: string[] = [];
+  const imagePrompts: string[] = [];
   let failImage = false;
   try {
     const controller = new LabStatusController({
@@ -131,6 +226,7 @@ test('LabStatusController posts image Status to verified main-group audience and
       random: () => 0.0,
       store,
       discoverPersonas: () => personas,
+      readSoul: async agent => 'profile for ' + agent,
       readMainGroupId: async () => 'main-lab@g.us',
       readOwnerTarget: async () => 'whatsapp:+8613800138000',
       groupMembers: () => [{ personId: 'arthur', addressAs: 'Arthur', names: ['Arthur'], e164: '+8613800138000' }],
@@ -151,7 +247,11 @@ test('LabStatusController posts image Status to verified main-group audience and
           ? JSON.stringify({ caption: '这张唱片只有背面合我口味', imageSummary: '试听机上没贴标签的唱片', imagePrompt: 'anime record shop listening booth' })
           : JSON.stringify({ caption: '折得最歪的那架飞赢了', imageSummary: '落在书架顶层的纸飞机', imagePrompt: 'anime paper plane on top shelf' });
       },
-      generateImage: async () => { if (failImage) throw Error('timeout'); return Buffer.from('89504e470d0a1a0a', 'hex'); },
+      generateImage: async prompt => {
+        if (failImage) throw Error('timeout');
+        imagePrompts.push(prompt);
+        return Buffer.from('89504e470d0a1a0a', 'hex');
+      },
     });
 
     assert.equal((await controller.tick()).reason, 'initial_warmup_scheduled');
@@ -159,6 +259,7 @@ test('LabStatusController posts image Status to verified main-group audience and
     const res = await controller.tick();
     assert.equal(res.action, 'sent');
     assert.equal(sentStatuses.length, 1);
+    assert.match(imagePrompts[0]!, /profile for main.*Kurisu Makise.*棕色外套/su);
     assert.ok(Buffer.isBuffer(sentStatuses[0]!.content.image));
     assert.equal(sentStatuses[0]!.content.caption, '这张唱片只有背面合我口味');
     assert.deepEqual(
@@ -177,6 +278,7 @@ test('LabStatusController posts image Status to verified main-group audience and
     assert.deepEqual(store.recentStatuses(nowMs), []);
     assert.equal((await controller.tick()).agentId, 'okabe');
     assert.equal(sentStatuses.length, 2);
+    assert.match(imagePrompts[1]!, /profile for okabe.*Rintaro Okabe.*白大褂/su);
     const secondPrompt = postPrompts[1]!;
     assert.match(secondPrompt, /试听机上没贴标签的唱片/u);
     assert.doesNotMatch(secondPrompt, /旧唱片店允许试听/u);
@@ -198,20 +300,30 @@ test('LabChatterController attaches generated photo on every successful send', a
     bindings: [{ agentId: 'mayuri', match: { channel: 'whatsapp', accountId: 'mayuri' } }],
   });
   let photoAvailable = false;
+  let hasSoul = false;
+  const drafts: string[] = [];
+  const imagePrompts: string[] = [];
   const controller = new LabChatterController({
     policy: { minGapMs: 60_000, maxGapMs: 60_000, quietAfterActivityMs: 10_000, maxPerDay: 2, povProbability: 1 },
     now: () => nowMs,
     random: () => 0.6, // picks mayuri
     readMainGroupId: async () => 'main-lab@g.us',
     enabledSpeakers: () => personas,
+    readSoul: async agent => hasSoul ? 'current profile for ' + agent : undefined,
     companionE164s: async () => ({ secondary: '+8610000000001', mayuri: '+8610000000003' }),
     groupMembers: () => [{ personId: 'arthur', addressAs: 'Arthur', names: ['Arthur'], e164: '+8613800138000' }],
     groupMemberNames: () => ['Arthur'],
-    complete: async () => JSON.stringify({
-      text: '嘟嘟噜♪ 真由理刚缝好的新裙子，@Arthur 觉得好看吗～',
-      imagePrompt: 'anime cosplay dress on wooden hanger in cozy studio',
-    }),
-    generateImage: async () => photoAvailable ? Buffer.from('cosplay-png') : Buffer.alloc(0),
+    complete: async prompt => {
+      drafts.push(prompt);
+      return JSON.stringify({
+        text: '嘟嘟噜♪ 真由理刚缝好的新裙子，@Arthur 觉得好看吗～',
+        imagePrompt: 'anime cosplay dress on wooden hanger in cozy studio',
+      });
+    },
+    generateImage: async prompt => {
+      imagePrompts.push(prompt);
+      return photoAvailable ? Buffer.from('cosplay-png') : Buffer.alloc(0);
+    },
     directSenderFor: () => ({
       selfJid: () => '8610000000003@s.whatsapp.net',
       sendStatus: async () => undefined,
@@ -224,6 +336,10 @@ test('LabChatterController attaches generated photo on every successful send', a
 
   await controller.tick(); // warmup
   nowMs += 60_000;
+  assert.equal((await controller.tick()).reason, 'persona_unavailable');
+  assert.equal(drafts.length, 0);
+  assert.equal(imagePrompts.length, 0);
+  hasSoul = true;
   assert.equal((await controller.tick()).reason, 'image_unavailable');
   assert.equal(sent.length, 0);
   photoAvailable = true;
@@ -232,6 +348,11 @@ test('LabChatterController attaches generated photo on every successful send', a
   assert.equal(res.action, 'sent');
   assert.equal(res.withPhoto, true);
   assert.equal(sent.length, 1);
+  assert.match(drafts[1]!, /current profile for mayuri.*Mayuri Shiina/su);
+  assert.match(imagePrompts[1]!, /current profile for mayuri.*Mayuri Shiina/su);
+  assert.match(imagePrompts[1]!, /第一人称/u);
+  assert.match(imagePrompts[1]!, /dress on wooden hanger/u);
+  assert.doesNotMatch(imagePrompts[1]!, /Arthur|Kurisu|profile for main/u);
   assert.equal(sent[0]!.hasImage, true);
   assert.match(sent[0]!.message, /@\+8613800138000/u);
   assert.equal(sent[0]!.nameCaption, '嘟嘟噜♪ 真由理刚缝好的新裙子，@Arthur 觉得好看吗～');
@@ -241,20 +362,21 @@ test('status and chatter image prompts specify 2011 Steins;Gate TV anime style w
   const [kurisu] = discoverLabPersonas({ channels: { whatsapp: { defaultAccount: 'secondary', accounts: { secondary: { enabled: true } } } } });
   const clock = localClockParts(Date.parse('2026-12-22T07:00:00Z'));
   const statusPrompt = buildStatusPostPrompt({
-    persona: kurisu!,
+    persona: { ...kurisu!, soul: '完整角色设定' },
     daily: { dateKey: '2026-12-22', mood: '专注', currentActivity: '整理实验数据', scheduleHint: '下午在研究所写论文' },
     clock,
     perspective: 'character',
     recentPosts: [],
   });
   const chatterPrompt = buildLabChatterPrompt({
-    speaker: kurisu!,
+    speaker: { ...kurisu!, soul: '完整角色设定' },
     clock,
     otherSpeakers: [],
     memberNames: ['Arthur'],
     withPhoto: 'pov',
   });
   for (const prompt of [statusPrompt, chatterPrompt]) {
+    assert.match(prompt, /完整角色设定.*Kurisu Makise/su);
     assert.match(prompt, /2011 年命运石之门 TV 动画画风/u);
     assert.match(prompt, /橄榄绿色沙发.*米色折帘.*昏暗的实验区/u);
     assert.match(prompt, /2011 Steins;Gate TV anime style/u);

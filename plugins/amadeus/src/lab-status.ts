@@ -1,6 +1,9 @@
 import { mainLabGroup } from './lab-events.js';
 import { registerStatusPhoto } from './status-photo-tool.js';
-import { draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE } from './lab-post.js';
+import {
+  draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE, postProfile, postSoulReader, postView,
+  type PostAuthor, type PostPerspective, type PostSoulReader,
+} from './lab-post.js';
 import { prunePhotos } from './status-photo.js';
 import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -60,9 +63,9 @@ function parseJsonBlock<T>(raw: string): T | undefined {
   }
 }
 
-export function buildDailyLifeStatePrompt(persona: LabPersona, clock: LocalClockParts): string {
+export function buildDailyLifeStatePrompt(persona: PostAuthor, clock: LocalClockParts): string {
   return [
-    persona.personaHint,
+    postProfile(persona),
     '',
     `今天是 ${clock.dateKey}（${clock.weekday}，Asia/Shanghai）。请为自己设定今天的公开日常状态（绝对不要涉及任何私人聊天隐私）。`,
     '只返回一个 JSON 对象，字段如下：',
@@ -71,23 +74,21 @@ export function buildDailyLifeStatePrompt(persona: LabPersona, clock: LocalClock
 }
 
 export function buildStatusPostPrompt(input: {
-  persona: LabPersona;
+  persona: PostAuthor;
   daily: DailyPersonaState;
   clock: LocalClockParts;
-  perspective: 'pov' | 'character';
+  perspective: PostPerspective;
   recentPosts: readonly PostedStatusRecord[];
 }): string {
-  const visualDirection = input.perspective === 'pov'
-    ? '第一人称视角生活照，像是本人随手拍的眼前画面，不出现本人正脸'
-    : '本人在事件现场自然出镜，抓拍当时的动作和神情';
   const recentPosts = input.recentPosts.slice(-6).map(({ caption, imageSummary }) => ({ caption, imageSummary }));
   return [
-    input.persona.personaHint,
+    postProfile(input.persona),
     '',
     `现在是 ${input.clock.label}（Asia/Shanghai）。`,
     `今天的心情是「${input.daily.mood}」，原本在忙「${input.daily.currentActivity}」，这些只作背景。`,
     POST_VOICE,
-    `发一条 WhatsApp 动态，配图与文案相符。视角：${visualDirection}。`,
+    '以发布者本人的口吻发一条 WhatsApp 动态，配图与文案相符。',
+    postView(input.persona, input.perspective),
     POST_IMAGE_STYLE,
     ...(recentPosts.length ? [
       `近期已发动态（仅作为避重参考）：${JSON.stringify(recentPosts)}`,
@@ -124,6 +125,7 @@ export interface LabStatusDeps {
   random?: () => number;
   store: LabLifeStateStore;
   discoverPersonas: () => LabPersona[];
+  readSoul: PostSoulReader;
   readMainGroupId: () => Promise<string | undefined>;
   readOwnerTarget: () => Promise<string | undefined>;
   groupMembers: (groupId: string) => GroupMemberMention[];
@@ -151,7 +153,7 @@ export class LabStatusController {
     this.nextEligibleAt = fromMs + this.policy.minGapMs + Math.round(this.random() * span);
   }
 
-  private async ensureDailyState(persona: LabPersona, clock: LocalClockParts, nowMs: number): Promise<DailyPersonaState> {
+  private async ensureDailyState(persona: PostAuthor, clock: LocalClockParts, nowMs: number): Promise<DailyPersonaState> {
     const existing = this.deps.store.getDaily(persona.agentId, clock.dateKey, nowMs);
     if (existing) return existing;
     const ac = new AbortController();
@@ -181,18 +183,24 @@ export class LabStatusController {
     const statusJidList = buildStatusJidList({ members, ownerTarget, selfJid: sender.selfJid() });
     if (!statusJidList.length) return { ok: false, reason: 'no_status_audience' };
 
+    const soul = await this.deps.readSoul(persona.agentId);
+    if (!soul) {
+      this.deps.log?.(`lab status skipped reason=persona_unavailable agent=${persona.agentId}`);
+      return { ok: false, reason: 'persona_unavailable' };
+    }
+    const author = { ...persona, soul };
     const clock = localClockParts(nowMs, this.policy.timezone);
-    const daily = await this.ensureDailyState(persona, clock, nowMs);
-    const perspective: 'pov' | 'character' = this.random() < this.policy.povProbability ? 'pov' : 'character';
+    const daily = await this.ensureDailyState(author, clock, nowMs);
+    const perspective = this.random() < this.policy.povProbability ? 'pov' : 'character';
 
     const history = this.deps.store.recentStatuses(nowMs, STATUS_HISTORY_MS);
 
-    const prompt = buildStatusPostPrompt({ persona, daily, clock, perspective, recentPosts: history });
+    const prompt = buildStatusPostPrompt({ persona: author, daily, clock, perspective, recentPosts: history });
     const draft = await draftPhotoPost(prompt, history.map(s => s.caption), this.deps.complete,
       raw => parseJsonBlock<{ caption?: string; imageSummary?: string; imagePrompt?: string }>(raw));
     if (!draft) return { ok: false, reason: 'empty_or_invalid_output' };
     const { caption, imagePrompt, imageSummary } = draft;
-    const image = await generatePostImage(this.deps.generateImage, imagePrompt,
+    const image = await generatePostImage(this.deps.generateImage, { author, perspective, imagePrompt },
       line => this.deps.log?.(`lab status ${line} agent=${persona.agentId}`));
     if (!image) return { ok: false, reason: 'image_unavailable' };
     const postedAt = this.now();
@@ -273,6 +281,7 @@ export function registerLabStatusService(api: OpenClawPluginApi, config: Amadeus
   const controller = new LabStatusController({
     store,
     discoverPersonas: () => discoverLabPersonas(api.config),
+    readSoul: postSoulReader(api),
     readMainGroupId: async () => mainLabGroup(config.labChatterGroupTargetFile),
     readOwnerTarget: () => readTrimmedFile(config.ownerTargetFile),
     groupMembers: (groupId) => {

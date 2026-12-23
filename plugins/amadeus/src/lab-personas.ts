@@ -9,16 +9,9 @@ export interface LabPersona {
   displayName: string;
   mentionTag: string;
   weight: number;
-  personaHint: string;
 }
 
-interface BuiltinPersonaDefaults {
-  id: string;
-  displayName: string;
-  mentionTag: string;
-  weight: number;
-  personaHint: string;
-}
+type BuiltinPersonaDefaults = Omit<LabPersona, 'agentId' | 'accountId'>;
 
 const BUILTIN_DEFAULTS: Record<string, BuiltinPersonaDefaults> = {
   main: {
@@ -26,21 +19,18 @@ const BUILTIN_DEFAULTS: Record<string, BuiltinPersonaDefaults> = {
     displayName: 'Kurisu（牧濑红莉栖）',
     mentionTag: '@Kurisu',
     weight: 0.35,
-    personaHint: '你是牧濑红莉栖（LabMem 004），理性、好奇，嘴硬又在意朋友，和冈部很熟。',
   },
   okabe: {
     id: 'okabe',
     displayName: 'Okabe（冈部伦太郎 / 凤凰院凶真）',
     mentionTag: '@Okabe',
     weight: 0.4,
-    personaHint: '你是未来道具研究所所长冈部伦太郎（LabMem 001），自称凤凰院凶真，爱演又很护短。叫红莉栖「助手」，叫真由理「人质」。',
   },
   mayuri: {
     id: 'mayuri',
     displayName: 'Mayuri（椎名真由理 / まゆしぃ）',
     mentionTag: '@Mayuri',
     weight: 0.25,
-    personaHint: '你是椎名真由理（LabMem 002），温柔，常有自己的奇妙联想。叫冈部「小冈伦」，叫红莉栖「小克里斯蒂娜」。',
   },
 };
 
@@ -121,19 +111,6 @@ function capitalize(value: string): string {
   return value ? value[0]!.toUpperCase() + value.slice(1) : value;
 }
 
-function readWorkspaceSoulSnippet(workspace: string | undefined): string | undefined {
-  if (!workspace) return undefined;
-  try {
-    const raw = readFileSync(join(workspace, 'SOUL.md'), 'utf8')
-      .replace(/^#.*$/gmu, '')
-      .replace(/\s+/gu, ' ')
-      .trim();
-    return raw ? raw.slice(0, 500) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Dynamically discover every enabled WhatsApp Lab persona from OpenClaw config.
  * Any future WhatsApp agent added via `add-whatsapp-agent` is picked up automatically.
@@ -143,8 +120,7 @@ export function discoverLabPersonas(apiConfig: unknown): LabPersona[] {
     channels?: { whatsapp?: { defaultAccount?: string; accounts?: Record<string, { enabled?: boolean } | undefined> } };
     bindings?: Array<{ agentId?: string; match?: { channel?: string; accountId?: string } }>;
     agents?: {
-      defaults?: { workspace?: string };
-      entries?: Record<string, { name?: string; workspace?: string; identity?: { name?: string } } | undefined>;
+      entries?: Record<string, { name?: string; identity?: { name?: string } } | undefined>;
     };
   };
   const accounts = root.channels?.whatsapp?.accounts ?? {};
@@ -174,8 +150,6 @@ export function discoverLabPersonas(apiConfig: unknown): LabPersona[] {
     const agentId = accountToAgent.get(accountId) ?? (accountId === defaultAccount ? 'main' : accountId);
     const builtin = BUILTIN_DEFAULTS[agentId];
     const entry = entries[agentId];
-    const workspace = entry?.workspace ?? (agentId === 'main' ? root.agents?.defaults?.workspace : `/home/node/.openclaw/workspace-${agentId}`);
-    const soulSnippet = builtin ? undefined : readWorkspaceSoulSnippet(workspace);
     const rawName = entry?.identity?.name ?? entry?.name ?? capitalize(agentId);
 
     personas.push({
@@ -185,7 +159,6 @@ export function discoverLabPersonas(apiConfig: unknown): LabPersona[] {
       displayName: builtin?.displayName ?? rawName,
       mentionTag: builtin?.mentionTag ?? `@${capitalize(rawName.replace(/\s+/gu, ''))}`,
       weight: builtin?.weight ?? 0.25,
-      personaHint: builtin?.personaHint ?? (soulSnippet ? `你是 ${rawName}。${soulSnippet}` : `你是未来道具研究所的成员 ${rawName}，像真实同伴一样自然用简体中文聊天。`),
     });
   }
   return personas;

@@ -24,6 +24,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 const photo = (text: string) => JSON.stringify({ text, imagePrompt: 'street scene' });
 function photos(record: (group: string, speaker: string, message: string) => void) {
   return {
+    readSoul: async (agent: string) => 'profile for ' + agent,
     generateImage: async () => Buffer.from('test image'),
     directSenderFor: (account: string) => ({
       selfJid: () => undefined,
@@ -116,7 +117,7 @@ test('active hours, speaker rotation, and mention resolution behave cleanly', ()
 
   const prompt = buildLabChatterPrompt({
     withPhoto: 'pov',
-    speaker: LAB_SPEAKERS[0]!,
+    speaker: { ...LAB_SPEAKERS[0]!, soul: '完整角色设定' },
     clock: localClockParts(Date.parse('2026-12-07T07:00:00Z')),
     otherSpeakers: LAB_SPEAKERS.slice(1),
     memberNames: ['Arthur'],

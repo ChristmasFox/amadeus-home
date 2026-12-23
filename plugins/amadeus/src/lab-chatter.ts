@@ -1,7 +1,10 @@
 import { StickerJokes } from './sticker-jokes.js';
 import { allowsLabAutomation } from '@agent/identity';
 import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
-import { draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE } from './lab-post.js';
+import {
+  draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE, postProfile, postSoulReader, postView,
+  type PostAuthor, type PostPerspective, type PostSoulReader,
+} from './lab-post.js';
 import { StickerAlbum } from './sticker-album.js';
 import { mayuriStockPlanner } from './sticker-persona.js';
 import { stockWorkshop, type StockGenerator } from './sticker-stock.js';
@@ -150,14 +153,14 @@ export function pickLabSpeaker(
 }
 
 export function buildLabChatterPrompt(input: {
-  speaker: LabPersona;
+  speaker: PostAuthor;
   clock: LocalClockParts;
   otherSpeakers: readonly LabPersona[];
   memberNames: readonly string[];
   hasSaul?: boolean;
   recentStatuses?: readonly PostedStatusRecord[];
   recentChatter?: readonly string[];
-  withPhoto: 'pov' | 'character';
+  withPhoto: PostPerspective;
 }): string {
   const otherAis = input.otherSpeakers.length
     ? input.otherSpeakers.map((s) => `${s.displayName}（可用 ${s.mentionTag}）`).join('、')
@@ -169,7 +172,7 @@ export function buildLabChatterPrompt(input: {
     ? `近期公开动态（只用来避开相同话题）：${input.recentStatuses.slice(-3).map((s) => `${s.displayName}「${s.caption}」`).join('；')}。`
     : undefined;
   const lines = [
-    input.speaker.personaHint,
+    postProfile(input.speaker),
     '',
     `现在是本群「未来ガジェット研究所」的真实时间：${input.clock.label}（Asia/Shanghai）。给群里发条带图消息。`,
     `群里在线的实验室伙伴：${otherAis}。`,
@@ -177,12 +180,12 @@ export function buildLabChatterPrompt(input: {
     ...(input.hasSaul ? [saulHint] : []),
     ...(statusHint ? [statusHint] : []),
   ];
-  const view = input.withPhoto === 'pov' ? '本人随手拍的第一视角，不出现本人正脸' : '本人自然出镜的抓拍';
   lines.push(
     POST_VOICE,
     '按需 @，最多一人。',
     ...(input.recentChatter?.length ? ['近期冒泡（仅供避重）：' + JSON.stringify(input.recentChatter)] : []),
-    '图文说同一件事，图片视角：' + view + '。只输出 JSON。',
+    '以发布者本人的口吻写，图文说同一件事。只输出 JSON。',
+    postView(input.speaker, input.withPhoto),
     POST_IMAGE_STYLE,
     '{"text":"中文群消息","imagePrompt":"English 2011 Steins;Gate TV anime style illustration prompt matching the moment, character, place and time, low-saturation colors, soft slightly overexposed lighting, no text or watermark"}',
   );
@@ -299,6 +302,7 @@ export interface LabChatterDeps {
   random?: () => number;
   readMainGroupId: () => Promise<string | undefined>;
   enabledSpeakers: () => LabPersona[];
+  readSoul: PostSoulReader;
   companionE164s: () => Promise<Record<string, string | undefined>>;
   groupMembers: (groupId: string) => GroupMemberMention[];
   peers?: (groupId: string, accountId: string) => Promise<GroupAi[]>;
@@ -444,6 +448,12 @@ export class LabChatterController {
       return { action: 'skipped', reason: 'no_enabled_speaker' };
     }
     if (!this.deps.directSenderFor(speaker.accountId)) return { action: 'skipped', reason: 'sender_unavailable' };
+    const soul = await this.deps.readSoul(speaker.agentId);
+    if (!soul) {
+      this.deps.log?.(`lab chatter skipped reason=persona_unavailable speaker=${speaker.id}`);
+      return { action: 'skipped', reason: 'persona_unavailable' };
+    }
+    const author = { ...speaker, soul };
     const events = this.deps.events?.(groupId);
     const context = events?.render('', nowMs);
     const memberNames = this.deps.groupMemberNames(groupId);
@@ -452,7 +462,7 @@ export class LabChatterController {
     const recentStatuses = this.deps.recentStatuses?.() ?? [];
     const photoPerspective = this.random() < this.policy.povProbability ? 'pov' : 'character';
     let prompt = buildLabChatterPrompt({
-      speaker,
+      speaker: author,
       clock,
       otherSpeakers,
       memberNames,
@@ -476,7 +486,8 @@ export class LabChatterController {
     if (events && event && typeof event === 'object' && 'change' in event && 'text' in event) {
       events.apply(event.change, event.text, this.now());
     }
-    const image = draft && await generatePostImage(this.deps.generateImage, draft.imagePrompt,
+    const image = draft && await generatePostImage(this.deps.generateImage,
+      { author, perspective: photoPerspective, imagePrompt: draft.imagePrompt },
       line => this.deps.log?.(`lab chatter ${line} speaker=${speaker.id}`));
     if (!draft || !image) {
       const reason = draft ? 'image_unavailable' : 'empty_or_invalid_output';
@@ -545,6 +556,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     readMainGroupId: async () => main,
     policy: labChatterPolicyFromConfig(config),
     enabledSpeakers: () => discoverLabPersonas(api.config),
+    readSoul: postSoulReader(api),
     companionE164s: async () => {
       const personas = discoverLabPersonas(api.config);
       const entries = await Promise.all(
