@@ -255,8 +255,12 @@ function publicPackName(raw: unknown) {
   if (typeof raw !== 'string' || raw.length > packNameLimit) return;
   const normalized = raw.normalize('NFKC').replace(/\p{Dash_Punctuation}/gu, '-');
   if (/[\p{C}\p{Zl}\p{Zp}@/\\<>`{}]|agent:|media:|NO_REPLY|HEARTBEAT_OK/iu.test(normalized)) return;
-  const numbers = normalized.match(/\d(?:[().\s-]*\d){6,}/gu);
-  if (numbers?.some(number => /[().]/u.test(number)) || /\d{1,3}(?:\s*\.\s*\d{1,3}){3}/u.test(normalized)) return;
+  if (/\p{Nd}{1,3}(?:\s*\.\s*\p{Nd}{1,3}){3}/u.test(normalized)) return;
+  for (const [number] of normalized.matchAll(/\p{Nd}(?:[().\s-]*\p{Nd}){6,}/gu)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(number)) return;
+    const date = new Date(number);
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== number) return;
+  }
   return 'text' in sanitizeEntry(normalized, 'public') ? raw.trim() : undefined;
 }
 
