@@ -1317,6 +1317,30 @@ test('unusable layouts fall back to a reviewed pack without guessing positions o
   }
 });
 
+test('a redraw keeps approved artwork, including a position already repaired once', async () => {
+  const job = turn('mayuri');
+  const third = Buffer.of(3), replacement = Buffer.of(5);
+  let pages = 0;
+  const rendered: Buffer[] = [];
+  job.overrides.stickerSheetSplitter = async () => splitResult(++pages === 1
+    ? [undefined, Buffer.of(2), third] : [Buffer.of(4), replacement, Buffer.of(6)]);
+  job.overrides.stickerRenderer = async bytes => {
+    rendered.push(bytes);
+    return { variants: [bytes], preview: bytes };
+  };
+  job.overrides.stickerProofReview = async (_, _scope, rows) =>
+    rows.map((row, i) => row.variants[0]!.equals([png, replacement, third][i]!) ? 1 : 0);
+  await job.submit({ command: { action: 'batch', operation: 'create', items: scenes(3) } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.requests.length, 3);
+  assert.equal(job.reviews.length, 2);
+  assert.equal(job.packs.length, 1);
+  assert.deepEqual(rendered, [png, Buffer.of(2), third, replacement]);
+  assert.deepEqual(unpack(job.packs[0]!), [png, replacement, third]);
+  assert.deepEqual(job.notices, []);
+});
+
 test('whole-set review can request a redraw, then a targeted repair, with a fresh full review', async () => {
   const job = turn('mayuri');
   job.overrides.stickerProofReview = async () =>

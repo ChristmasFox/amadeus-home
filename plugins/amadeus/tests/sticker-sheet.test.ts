@@ -34,6 +34,18 @@ for i in range(n + int(issue == "extra")):
     if issue == "missing" and i == 1:
         continue
     x, y = i % width * s, i // width * s
+    if issue == "accent" and i == 0:
+        draw.rectangle((32, 32, 341, 479), fill=(40, 30, 80))
+        draw.rectangle((446, 222, 479, 255), fill=(40, 30, 80))
+        continue
+    if issue == "label-bridge" and i == 0:
+        draw.rectangle((32, 145, 152, 265), fill="black")
+        draw.rectangle((385, 32, 499, 479), fill="red")
+        draw.line((498, 256, 590, 256), fill="black", width=6)
+        continue
+    if issue in ("label-bridge", "accent"):
+        draw.rectangle((544, 32, 991, 479), fill=(70, 30, 80))
+        continue
     if issue in ("shared", "ambiguous"):
         boxes = [(40, 40, 459, 519), (560, 50, 969, 459), (50, 610, 409, 969), (500, 550, 979, 979)]
         if issue == "ambiguous":
@@ -144,6 +156,11 @@ print(json.dumps(colors))
   }
   await t.test('staggered gutters keep each detached stroke with its original sticker', () =>
     checkArtwork('stagger', Array(6).fill(392 * 346 + 28)));
+  await t.test('a clear center keeps a detached accent with its subject across a wider internal gap', () =>
+    checkArtwork('accent', [310 * 448 + 34 * 34, 448 * 448]));
+  await t.test('an isolated label cannot hide a bridge between the two subjects', async () => {
+    assert.deepEqual((await split(2, 'label-bridge')).map(Boolean), [false, false]);
+  });
   await t.test('a one-pixel bridge still crosses two cells', async () => {
     assert.deepEqual((await split(4, 'hairline')).map(Boolean), [false, false, true, true]);
   });
