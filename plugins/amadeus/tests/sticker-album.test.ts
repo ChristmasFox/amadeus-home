@@ -167,7 +167,7 @@ test('autonomous batches use independent sources, skip repeated or private ideas
       assert.match(prompt, /静态、动态、静态、动态、静态/);
       return JSON.stringify({ items: [
         { text: '红莉栖双手捂脸', caption: '别看啦', design: { layout: 'left', font: 'brush' } },
-        { text: '小茶壶喷出蒸汽', caption: '别看啦！' },
+        { text: '红莉栖双手捂脸', caption: '别看啦！' },
         { text: '小明皱眉', caption: '我先走了' },
         { text: '小瓶子跳起来', caption: '我先走了' },
         { text: '冈部仰头大笑', caption: '都在计划中', design: { layout: 'right' } },
@@ -227,4 +227,41 @@ test('both stock formats accept optional captions without weakening chat or priv
     assert.deepEqual(rendered, [[true, motionCaption ?? ''], [false, caption ?? '']]);
     assert.deepEqual(album.recentStock(), [caption ? caption + ' 手捧咖啡' : '手捧咖啡']);
   }
+});
+
+test('stock accepts long scenes, shared captions and expressive lettering while retaining valid fields', async t => {
+  const { stockWorkshop } = await import('../src/sticker-stock.js');
+  const { captionDesign } = await import('../src/sticker-design.js');
+  const { publicArtwork } = await import('../src/sticker-jokes.js');
+  assert.deepEqual(captionDesign({ font: 'brush', layout: 'left', tilt: 26, color: 'invalid', shadow: true }),
+    { font: 'brush', layout: 'left', tilt: 25, shadow: true });
+  for (const unsafe of ['电话', 'https://example.org', '123456789', '小明', '＠某人', 'a\u0000b'])
+    assert.equal(publicArtwork(unsafe, ['小明']), false);
+  const { open } = fixture(t);
+  const album = open();
+  const caption = '計画通り 3秒后';
+  const plans: unknown[] = [];
+  const items = [
+    { text: '两人对视, ' + '窗外有树影。'.repeat(60), caption, quality: 'high', keepBackground: true },
+    { text: '白板上落下第3颗星', caption, quality: 'low', design: { layout: 'right' } },
+    { text: '小猫举爪', caption: '好耶❤️' },
+    { text: '小明笑了' },
+    { text: '雨中撑伞', caption: '嘟嘟噜♪', design: { mode: 'image' } },
+  ];
+  await stockWorkshop({
+    album, now: () => hour, day: '2026-12-25', ready: () => true, random: () => 0.99,
+    names: ['小明'], jokes: [], log: () => {},
+    complete: async () => JSON.stringify({ items }),
+    generate: async (prompt, animated, plan) => { plans.push([prompt, animated, plan]); return Buffer.of(plans.length); },
+    render: async source => image(source[0]),
+  });
+  assert.deepEqual(plans, [
+    [items[0]!.text, false, { quality: 'high', keepBackground: true, embedded: '' }],
+    [items[1]!.text, true, { quality: 'low', keepBackground: false, embedded: '' }],
+    [items[2]!.text, false, { quality: 'auto', keepBackground: false, embedded: '好耶❤️' }],
+    [items[4]!.text, false, { quality: 'auto', keepBackground: false, embedded: '嘟嘟噜♪' }],
+  ]);
+  assert.equal(album.draft(image(1))?.options.text, caption);
+  assert.equal(album.draft(image(3)), undefined);
+  assert.equal(album.recentStock().length, 3);
 });

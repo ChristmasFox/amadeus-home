@@ -160,7 +160,7 @@ function animatedWebP(bytes: Buffer) {
   return bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20]! & 2) !== 0;
 }
 
-export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: string, reference?: Buffer) {
+export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: string, reference?: Buffer, embedded?: string) {
   if (input.action === 'convert' || input.action === 'caption' || input.action === 'revise') {
     if (!reference) throw Error('missing_reference');
     return reference;
@@ -175,9 +175,10 @@ export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, 
     cfg: api.config, imageRouteContext: { configuredLogicalModel, runId, ...(motion ? { nativeGif: true } : { sticker: true }) },
     quality: input.quality ?? 'auto', count: 1, size: motion ? 'auto' : '1024x1024', autoProviderFallback: false, timeoutMs: 300_000,
     prompt: [motion
-      ? 'Generate one square seamless looping animated GIF, about two seconds, smooth motion returning to the first pose, fixed camera, full subject inside margins throughout. No text or border.'
-      : 'Make one square static sticker, no text or border.',
-      input.keepBackground ? 'Keep the full background.' : 'Center one isolated subject with a little padding on pure white, no shadow.',
+      ? 'Generate one square seamless looping animated GIF.'
+      : 'Make one square static sticker.',
+      input.keepBackground ? 'Keep the full composition.' : 'Use a clean white background for cutout. Keep all artwork within the frame.',
+      embedded ? 'Integrate this exact caption into the artwork: ' + JSON.stringify(embedded) : 'No lettering.',
       input.prompt].join('\n'),
     ...(source ? { inputImages: [source] } : {}),
   };

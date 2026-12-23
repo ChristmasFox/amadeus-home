@@ -161,7 +161,7 @@ export async function readPrivateProvenance(workspaceDir: string) {
   return read({ workspaceDir, relativePath: FILE_FOR_SCOPE.private });
 }
 
-async function readGroupProvenance(workspaceDir: string, relativePath: string): Promise<NoteOrigin | undefined> {
+export async function readGroupProvenance(workspaceDir: string, relativePath: string): Promise<NoteOrigin | undefined> {
   return (await loadProvenance())?.readMemoryArtifactProvenance?.({ workspaceDir, relativePath });
 }
 

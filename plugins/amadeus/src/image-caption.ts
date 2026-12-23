@@ -42,23 +42,23 @@ export function normalizeImageCaption(value: unknown): string | undefined {
   return caption;
 }
 
-async function readKurisuPersona(workspaceDir: string): Promise<string | undefined> {
+export async function readPersonaFile(workspaceDir: string, file: 'SOUL.md' | 'IDENTITY.md'): Promise<string | undefined> {
   try {
     const root = await realpath(workspaceDir);
-    const path = resolve(root, 'SOUL.md');
+    const path = resolve(root, file);
     if (!isAbsolute(path) || !(path === root || path.startsWith(`${root}${sep}`))) return undefined;
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > MAX_PERSONA_BYTES) return undefined;
     const canonical = await realpath(path);
     if (canonical !== path || !(canonical.startsWith(`${root}${sep}`))) return undefined;
-    return (await readFile(canonical, 'utf8')).slice(0, 6_000).trim() || undefined;
+    return (await readFile(canonical, 'utf8')).trim() || undefined;
   } catch { return undefined; }
 }
 
 export async function resolveKurisuPersona(api: OpenClawPluginApi, agentId: string): Promise<{ agentDir: string; workspaceDir: string; persona?: string }> {
   const agentDir = api.runtime.agent.resolveAgentDir(api.config, agentId);
   const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, agentId);
-  const persona = await readKurisuPersona(workspaceDir);
+  const persona = (await readPersonaFile(workspaceDir, 'SOUL.md'))?.slice(0, 6_000);
   return { agentDir, workspaceDir, ...(persona ? { persona } : {}) };
 }
 

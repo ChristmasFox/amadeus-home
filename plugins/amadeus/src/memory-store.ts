@@ -119,6 +119,10 @@ export function sanitizeEntry(raw: string, scope: MemoryScope): { text: string }
   const flat = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, ' ').replace(/\s+/gu, ' ').trim().replace(/^[-*>•]+\s*/u, '');
   if (!flat) return { reason: 'empty_text' };
   if (flat.length > MAX_ENTRY_CHARS) return { reason: 'text_too_long' };
+  return checkTextSafety(flat, scope);
+}
+
+export function checkTextSafety(flat: string, scope: MemoryScope): { text: string } | { reason: RefusalReason } {
   if (SECRET_PATTERN.test(flat) || MARKUP_PATTERN.test(flat)) return { reason: 'text_unsafe' };
   if (scope === 'public' && PUBLIC_UNSAFE_PATTERN.test(flat.replace(/\d{4}-\d{2}-\d{2}/gu, ''))) return { reason: 'public_text_unsafe' };
   return { text: flat };

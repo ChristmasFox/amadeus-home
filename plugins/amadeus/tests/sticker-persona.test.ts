@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { LabLifeStateStore } from '../src/lab-life-state.js';
+import { groupMemoryHeader, SECTION_START, SECTION_END } from '../src/memory-store.js';
+import { groupMemoryRelativePath } from '../src/remember.js';
+import { mayuriStockPlanner } from '../src/sticker-persona.js';
+import { stickerSource } from '../src/sticker.js';
+
+test('Mayuri plans from her complete persona and verified public context without private or other group memory', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'stock-persona-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const group = 'lab@g.us';
+  const sessionKey = 'agent:mayuri:whatsapp:group:' + group;
+  const life = new LabLifeStateStore(join(root, 'life.json'));
+  const day = '2026-12-25';
+  life.setDaily('mayuri', { dateKey: day, mood: '好期待', currentActivity: '缝衣服', scheduleHint: '吃布丁' });
+  writeFileSync(join(root, 'SOUL.md'), '星'.repeat(6100) + '人设结尾');
+  writeFileSync(join(root, 'IDENTITY.md'), '真由理身份');
+  writeFileSync(join(root, 'MEMORY.md'), '主人私密笔记');
+  mkdirSync(join(root, 'memory/sessions'), { recursive: true });
+  const note = groupMemoryHeader(sessionKey) + SECTION_START + '\n- (2020-01-01) 焦糖布丁实验\n- (2020-01-02) 小明的爱好\n' + SECTION_END + '\n';
+  writeFileSync(join(root, groupMemoryRelativePath(sessionKey)), note);
+  const fileHash = createHash('sha256').update(note).digest('hex');
+  const api = { runtime: {
+    agent: { resolveAgentWorkspaceDir: (_config: unknown, id: string) => { assert.equal(id, 'mayuri'); return root; } },
+    subagent: { complete: async (job: { agentId: string; extraSystemPrompt: string; message: string }) => {
+      assert.equal(job.agentId, 'mayuri');
+      assert.match(job.extraSystemPrompt, /真由理身份.*人设结尾/su);
+      assert.match(job.message, /缝衣服.*微波炉/su);
+      assert.doesNotMatch(job.extraSystemPrompt + job.message, /主人私密笔记|小明|电话/u);
+      return { text: job.message };
+    } },
+  } } as unknown as OpenClawPluginApi;
+  for (const key of [sessionKey, 'unrelated']) {
+    const plan = mayuriStockPlanner(api, life, group, day, ['小明'], () => '微波炉\n电话',
+      async () => ({ sessionKey: key, fileHash, originClass: 'agent' }));
+    const input = await plan('画贴纸', AbortSignal.timeout(5000));
+    assert.equal(input.includes('焦糖布丁实验'), key === sessionKey);
+  }
+});
+
+test('both sticker routes respect full composition, creator quality and integrated lettering', async () => {
+  for (const action of ['animate', 'create'] as const) {
+    const api = { config: { agents: { defaults: { mediaModels: { image: 'test' } } } }, runtime: { imageGeneration: {
+      generate: async (job: { prompt: string; quality: string }) => {
+        assert.equal(job.quality, 'high');
+        assert.match(job.prompt, /full composition.*計画通り.*两人/su);
+        assert.doesNotMatch(job.prompt, /fixed camera|one isolated|white background|No lettering/iu);
+        return { images: [{ buffer: Buffer.from('GIF89a') }] };
+      },
+    } } } as unknown as OpenClawPluginApi;
+    await stickerSource(api, { action, prompt: '两人分站左右', quality: 'high', keepBackground: true }, 'test', undefined, '計画通り');
+  }
+});

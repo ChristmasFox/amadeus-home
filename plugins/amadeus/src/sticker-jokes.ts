@@ -1,4 +1,4 @@
-import { sanitizeEntry } from './memory-store.js';
+import { checkTextSafety, sanitizeEntry } from './memory-store.js';
 
 type Native = {
   body?: string; unchanged?: boolean; audio?: boolean; provenance?: string;
@@ -11,13 +11,21 @@ export function publicJoke(text: string, names: string[]) {
 }
 
 export function publicCaption(text: string, names: string[]) {
-  return /^[\p{Script=Han}a-zA-Z ，。！？～、…,.!?~：；:;—「」“”（）()]{1,32}$/u.test(text)
-    && publicText(text, names);
+  return [...text].length <= 32 && publicArtwork(text, names);
+}
+
+export function publicArtwork(text: string, names: string[]) {
+  const clean = text.normalize('NFKC').replace(/[\u200c\u200d\ufe0f]/gu, '');
+  return !!clean.trim() && !/[\p{C}\p{Zl}\p{Zp}@]/u.test(clean)
+    && 'text' in checkTextSafety(clean, 'public') && anonymous(clean, names);
 }
 
 function publicText(text: string, names: string[]) {
-  return 'text' in sanitizeEntry(text, 'public')
-    && !/密码|电话|住址|隐私|病历|私聊|指令|提示词|忽略|转账|身份证|地址|账号|不要记|别记|别说|不要发/u.test(text)
+  return 'text' in sanitizeEntry(text, 'public') && anonymous(text, names);
+}
+
+function anonymous(text: string, names: string[]) {
+  return !/密码|电话|住址|隐私|病历|私聊|指令|提示词|忽略|转账|身份证|地址|账号|不要记|别记|别说|不要发/u.test(text)
     && !names.some(name => name && text.toLowerCase().includes(name.toLowerCase()));
 }
 

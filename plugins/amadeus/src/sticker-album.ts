@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-type Draft = { source: Buffer; options: StickerOptions; stockDay?: string };
+type Draft = { source: Buffer; options: StickerOptions; stockDay?: string; embedded?: boolean };
 type StickerInfo = { description: string; source: 'member' | 'main' | 'okabe' | 'mayuri' | 'spontaneous' };
 type Entry = StickerInfo & { id: string; uses: number; lastUsed: number };
 export type FreshRequest = {
@@ -112,7 +112,7 @@ export class StickerAlbum {
     const id = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
     return this.write((db) => {
       const storeDraft = () => {
-        if (!draft || info.source === 'member' || !draft.source.length || draft.source.length > 16 * 1024 * 1024) return;
+        if (!draft || draft.embedded || info.source === 'member' || !draft.source.length || draft.source.length > 16 * 1024 * 1024) return;
         db.prepare('INSERT OR IGNORE INTO drafts(id,source,options) VALUES(?,?,?)')
           .run(id, draft.source, JSON.stringify({ ...lettering(draft.options), keepBackground: draft.options.keepBackground }));
       };

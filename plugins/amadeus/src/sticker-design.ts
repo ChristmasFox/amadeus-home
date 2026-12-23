@@ -44,7 +44,12 @@ export function validLettering(p: Record<string, unknown>): boolean {
 }
 
 export function captionDesign(value: unknown): StickerOptions {
-  if (!value || typeof value !== 'object' || !validLettering(value as Record<string, unknown>)) return {};
-  const { text, style, ...design } = lettering(value as StickerOptions);
-  return design;
+  if (!value || typeof value !== 'object') return {};
+  const { text, style, ...design } = lettering(value as StickerOptions, true);
+  return Object.fromEntries(Object.entries(design).flatMap(([key, raw]) => {
+    const range = letteringRanges[key as keyof typeof letteringRanges];
+    const field = range && typeof raw === 'number' && Number.isFinite(raw)
+      ? Math.max(range[0], Math.min(range[1], Math.round(raw))) : raw;
+    return validLettering({ [key]: field }) ? [[key, field]] : [];
+  }));
 }

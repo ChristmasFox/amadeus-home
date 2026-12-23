@@ -3,7 +3,8 @@ import { allowsLabAutomation } from '@agent/identity';
 import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
 import { draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE } from './lab-post.js';
 import { StickerAlbum } from './sticker-album.js';
-import { stockWorkshop } from './sticker-stock.js';
+import { mayuriStockPlanner } from './sticker-persona.js';
+import { stockWorkshop, type StockGenerator } from './sticker-stock.js';
 import { stickerSource } from './sticker.js';
 import { randomUUID } from 'node:crypto';
 import { saulHint } from './saul.js';
@@ -303,7 +304,8 @@ export interface LabChatterDeps {
   peers?: (groupId: string, accountId: string) => Promise<GroupAi[]>;
   groupMemberNames: (groupId: string) => string[];
   events?: (group: string) => Pick<LabEvents, 'render' | 'apply'>;
-  stockSource?: (prompt: string, animated: boolean) => Promise<Buffer>;
+  stockSource?: StockGenerator;
+  stockPlanner?: (group: string, day: string, names: string[]) => Completer;
   stickerAlbum?: (group: string) => StickerAlbum;
   recentStatuses?: () => PostedStatusRecord[];
   complete: Completer;
@@ -393,7 +395,8 @@ export class LabChatterController {
       const names = this.deps.groupMemberNames(group);
       await stockWorkshop({
         album: stickerAlbum(group), day: clock.dateKey, ready, now: this.now, random: this.random,
-        names, jokes: this.jokes.recent(group, names, this.now()), complete: this.deps.complete,
+        names, jokes: this.jokes.recent(group, names, this.now()),
+        complete: this.deps.stockPlanner?.(group, clock.dateKey, names) ?? this.deps.complete,
         generate: stockSource, log: msg => this.deps.log?.(msg),
       });
     } finally {
@@ -556,7 +559,10 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     groupMemberNames: (groupId) => {
       try { return groupAddressing(config, groupId).map((r) => r.addressAs).filter(Boolean); } catch { return []; }
     },
-    stockSource: (prompt, motion) => stickerSource(api, { action: motion ? 'animate' : 'create', prompt }, randomUUID()),
+    stockPlanner: (group, day, names) => mayuriStockPlanner(api, lifeStore, group, day, names,
+      () => new LabEvents(config.labLifeStateFile, group).render('', Date.now())),
+    stockSource: (prompt, motion, { quality, keepBackground, embedded }) => stickerSource(api,
+      { action: motion ? 'animate' : 'create', prompt, quality, keepBackground }, randomUUID(), undefined, embedded),
     stickerAlbum: group => new StickerAlbum(config.labLifeStateFile, group),
     events: group => new LabEvents(config.labLifeStateFile, group),
     recentStatuses: () => lifeStore.recentStatuses(Date.now(), 12 * 60 * 60_000),
