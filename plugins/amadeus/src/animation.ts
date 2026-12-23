@@ -1,4 +1,4 @@
-import { artQuality, MAX_ART_PROMPT, qualityField, referenceModeField, referenceModes, validArtPrompt } from './mayuri-art.js';
+import { geometryFields, artQuality, MAX_ART_PROMPT, qualityField, referenceModeField, referenceModes, validArtPrompt } from './mayuri-art.js';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type, type Static } from 'typebox';
 import { animationAgent, registerAnimationAsset } from './animation-assets.js';
-import { animationReferenceMode, generateGif, transcodeGif } from './native-gif.js';
+import { generateGif, transcodeGif } from './native-gif.js';
 import { animationFailure, animationFailures, type AnimationStatus } from './animation-status.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { animationReferencePaths } from './image-assets.js';
@@ -16,6 +16,7 @@ import { introFields, type TaskIntro } from './task-intro.js';
 const name = 'amadeus_animation';
 const parameters = Type.Object({
   ...introFields,
+  ...geometryFields,
   quality: qualityField,
   deliverAs: Type.Optional(Type.Union([Type.Literal('self'), Type.Literal('mayuri')], { description: '自己制作填 self，群内委托改用 amadeus_delegate。' })),
   prompt: Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT, description: 'Describe the scene and movement. Choose your own pacing and camera.' }),
@@ -98,7 +99,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip: (input: An
     };
     const deadline = AbortSignal.timeout(480_000);
     const background = deliveryRuns.backgroundAnimation(runId);
-    const references = animationReferenceMode(input) === 'none' ? [] : animationReferencePaths(session, runId);
+    const references = animationReferencePaths(session, runId);
     // The tool hook ends before a background job. Its signal belongs to the foreground turn.
     const signal = context.abortSignal && (!background || context.abortSignal.aborted) ? AbortSignal.any([deadline, context.abortSignal]) : deadline;
     const active = () => deliveryRuns.animationActive(runId, session);

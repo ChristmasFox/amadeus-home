@@ -96,7 +96,7 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['if (!shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;',
       'if (wrappedEdit === true || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
     ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
-    ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn, amadeusQuoteSender: visibleReplyTo?.sender,'],
+    ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn, amadeusQuoteSender: visibleReplyTo?.sender, amadeusQuoteId: visibleReplyTo?.id,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,

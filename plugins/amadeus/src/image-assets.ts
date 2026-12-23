@@ -66,7 +66,7 @@ export const IMAGE_EDIT_PRESERVATION_CONSTRAINT = '【编辑范围约束】只�
 
 export function imageReferencePrompt(prompt: string, mode: unknown): string {
   if (mode === 'none') return prompt;
-  const instruction = mode === 'inspire'
+  const instruction = mode !== 'edit'
     ? '参考图只作灵感，按创作要求选取需要借鉴的元素，其他部分自由设计。'
     : IMAGE_EDIT_PRESERVATION_CONSTRAINT;
   return prompt.includes(instruction) ? prompt : prompt + '\n\n' + instruction;

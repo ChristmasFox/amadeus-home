@@ -1,3 +1,4 @@
+import { rememberArt } from '../src/art-history.js';
 import { TEST_GROUP_IDS } from '@agent/identity';
 import test from 'node:test';import assert from 'node:assert/strict';
 import { hasActiveWhatsAppVoiceLease,WHATSAPP_VOICE_RUNS_GLOBAL,registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
@@ -23,7 +24,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animati
  assert.match(context, /amadeus_animation/u);
  assert.doesNotMatch(context, /illustrated|四格分镜/u);
  assert.match(context, /原生 GIF.*需要循环时说明衔接方式/u);
- assert.match(context, /参考图并要求使用时设 useReference=true/u);
+ assert.match(context, /有附件时用 referenceMode 指明参考方式/u);
  assert.doesNotMatch(context, /公众人物|受版权保护的角色|特定影视场面|露骨内容/u);
 });
 test('final reply wire is decoded into only a typed envelope',async()=>{
@@ -195,6 +196,7 @@ test('Lab handoff separates the requester reaction from Mayuri’s creative choi
   const group = 'group:' + [...TEST_GROUP_IDS][0];
   for (const agent of ['main', 'okabe']) {
     const context = await prompt(agent, group);
+    assert.match(context, /按你自己的性格、审美和想法自由创作/u);
     assert.match(context, /委托时在 receiptText 里自然提到真由理/u);
     assert.match(context, /to 填 mayuri/u);
     assert.match(context, /自由发挥，不套固定句式/u);
@@ -203,7 +205,7 @@ test('Lab handoff separates the requester reaction from Mayuri’s creative choi
   }
   for (const route of [group, 'mayuri:direct:peer']) {
     const context = await prompt('mayuri', route);
-    assert.match(context, /按你自己的性格和喜好自由设计/u);
+    assert.match(context, /按你自己的性格、审美和想法自由创作/u);
     assert.doesNotMatch(context, /别指导她怎么画|自然提到真由理/u);
   }
 });
@@ -212,11 +214,14 @@ test('only the associated human run sees recent delegation outcomes across all t
   const hook = setup().get('before_prompt_build')!;
   const group = [...TEST_GROUP_IDS][0]!;
   for (const sender of ['main', 'mayuri', 'okabe'] as const) {
+    rememberArt({ group, sender, messageId: 'previous', request: '换成蓝色',
+      orders: { scope: sender, recent: () => [], record() {} } }, 'receipt', 'image', '蓝色玫瑰');
     const ctx = { runId: 'order-' + sender, sessionKey: 'agent:' + sender + ':whatsapp:group:' + group, channel: 'whatsapp' };
     deliveryRuns.start({ ...ctx, origin: 'external_user' }, { brief: {
       group, sender, messageId: 'ask', request: '我的画呢',
-      orders: { recent: () => [{ medium: 'sticker', status: 'clarify' }], record() {} },
+      orders: { scope: sender, recent: () => [{ medium: 'sticker', status: 'clarify' }], record() {} },
     } });
+    assert.match(hook({}, ctx).appendSystemContext, /蓝色玫瑰/);
     assert.match(hook({}, ctx).appendSystemContext, /贴纸·待补充信息，未制作/);
     assert.doesNotMatch(hook({}, { ...ctx, runId: ctx.runId + '-other' }).appendSystemContext, /贴纸·待补充信息/);
   }

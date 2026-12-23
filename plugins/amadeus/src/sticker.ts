@@ -1,4 +1,5 @@
-import { artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
+import { referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
+import { rememberArt } from './art-history.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
@@ -20,8 +21,11 @@ import { configFor } from './config.js';
 import { StickerAlbum, type FreshRequest } from './sticker-album.js';
 
 const name = 'amadeus_sticker';
-type Extra = { prompt?: string; text?: string; description?: string };
-export type MakeSticker = TaskIntro & StickerOptions & { extras?: Extra[]; quality?: ArtQuality; description?: string } & (
+type Design = StickerOptions & {
+  letteringMode?: 'local' | 'image'; referenceMode?: ReferenceMode; quality?: ArtQuality; description?: string;
+};
+type Extra = Design & { prompt?: string };
+export type MakeSticker = TaskIntro & Design & { extras?: Extra[] } & (
   | { action: 'animate'; prompt: string; useReference?: boolean }
   | { action: 'caption'; text: string } | { action: 'convert' } | { action: 'revise' }
   | { action: 'create' | 'edit'; prompt: string }
@@ -35,26 +39,13 @@ function measurement(key: keyof typeof letteringRanges, description: string) {
   return Type.Optional(Type.Integer({ minimum, maximum, description }));
 }
 
-export const stickerParameters = Type.Object({
-  ...introFields,
+const designFields = {
   quality: qualityField,
-  action: Type.Union([Type.Literal('animate'), Type.Literal('convert'), Type.Literal('caption'), Type.Literal('revise'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list'), Type.Literal('fresh')]),
-  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 6 })),
-  keyword: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
-  animated: Type.Optional(Type.Boolean({ description: 'Only for fresh. Omit for both formats.' })),
-  period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('recent'), Type.Literal('any')])),
-  extras: Type.Optional(Type.Array(Type.Object({
-    prompt: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT })),
-    text: Type.Optional(Type.String({ maxLength: 32 })),
-    description: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
-  }, { additionalProperties: false }), {
-    minItems: 1, maxItems: 5,
-    description: '仅明确要求多张时填第二至第六张。默认每张分别写 prompt 和 text，换表情、动作与文案。仅明确要求同图换字时省略 prompt。斗图禁用。',
-  })),
-  id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$', description: 'Only for send. Use the exact ID returned by list.' })),
+  referenceMode: referenceModeField,
+  letteringMode: Type.Optional(Type.Union([Type.Literal('image'), Type.Literal('local')])),
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
   prompt: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT })),
-  text: Type.Optional(Type.String({ maxLength: 32, description: 'Exact single-line caption, rendered locally.' })),
+  text: Type.Optional(Type.String({ maxLength: 512, description: '具体文案。local 后期配字限单行32字，image 由模型融入画面。' })),
   color: Type.Optional(Type.String({ pattern: '^#[0-9a-fA-F]{6}$', description: '配字颜色 #RRGGBB，按画面自由选色。' })),
   font: Type.Optional(Type.Union(stickerFonts.map(value => Type.Literal(value)), {
     description: 'auto 看稿选。' + fontGuide,
@@ -65,7 +56,6 @@ export const stickerParameters = Type.Object({
   shadow: Type.Optional(Type.Boolean({ description: '是否加文字投影。' })),
   tilt: measurement('tilt', '倾斜角度，正值逆时针。'),
   curve: measurement('curve', '弯曲幅度，正值向上拱，负值下弯。'),
-  useReference: Type.Optional(Type.Boolean({ description: 'For animate with an attached or quoted still.' })),
   keepBackground: Type.Optional(Type.Boolean()),
   style: Type.Optional(Type.Union(stickerStyles.map(value => Type.Literal(value)), {
     description: '自由选择配色与轮廓基调，cute、bold、ink 均可搭配任意字体，auto 看稿再选。',
@@ -73,6 +63,22 @@ export const stickerParameters = Type.Object({
   layout: Type.Optional(Type.Union(stickerLayouts.map(value => Type.Literal(value)), {
     description: 'top / bottom 上下横排，left / right 左右竖排，auto 看留白选稿。',
   })),
+};
+
+export const stickerParameters = Type.Object({
+  ...introFields,
+  action: Type.Union([Type.Literal('animate'), Type.Literal('convert'), Type.Literal('caption'), Type.Literal('revise'), Type.Literal('create'), Type.Literal('edit'), Type.Literal('save'), Type.Literal('send'), Type.Literal('list'), Type.Literal('fresh')]),
+  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 6 })),
+  keyword: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
+  animated: Type.Optional(Type.Boolean({ description: 'Only for fresh. Omit for both formats.' })),
+  period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('recent'), Type.Literal('any')])),
+  extras: Type.Optional(Type.Array(Type.Object(designFields, { additionalProperties: false }), {
+    minItems: 1, maxItems: 5,
+    description: '仅明确要求多张时填第二至第六张。每张可独立填写 prompt、配字、排版和画质。仅明确要求同图换字时省略 prompt。斗图禁用。',
+  })),
+  id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$', description: 'Only for send. Use the exact ID returned by list.' })),
+  useReference: Type.Optional(Type.Boolean({ description: 'For animate with an attached or quoted still.' })),
+  ...designFields,
 }, { additionalProperties: false });
 
 export function validSticker(input: unknown): input is StickerCommand {
@@ -89,7 +95,12 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (p.id !== undefined && (typeof p.id !== 'string' || !/^[0-9a-f]{8}$/u.test(p.id))) return false;
   if (p.description !== undefined && (typeof p.description !== 'string' || !p.description.trim()
     || p.description.length > 100 || /\p{C}/u.test(p.description))) return false;
-  if (p.text !== undefined && (typeof p.text !== 'string' || [...p.text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(p.text))) return false;
+  if (p.referenceMode !== undefined && !referenceModes.some(v => v === p.referenceMode)) return false;
+  if (p.letteringMode !== undefined && p.letteringMode !== 'image' && p.letteringMode !== 'local') return false;
+  if (p.letteringMode === 'image') {
+    if (!['create','edit','animate'].includes(String(p.action))) return false;
+    if (p.text !== undefined && (typeof p.text !== 'string' || [...p.text].length > 512 || (p.text && !validArtPrompt(p.text)))) return false;
+  } else if (p.text !== undefined && (typeof p.text !== 'string' || [...p.text].length > 32 || /[\p{C}\p{Zl}\p{Zp}]/u.test(p.text))) return false;
   if (!validLettering(p)) return false;
   if (p.useReference !== undefined && typeof p.useReference !== 'boolean') return false;
   if (p.keepBackground !== undefined && typeof p.keepBackground !== 'boolean') return false;
@@ -98,13 +109,17 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (p.extras !== undefined) {
     if (!Array.isArray(p.extras) || !p.extras.length || p.extras.length > 5 ||
         !['create', 'animate', 'edit', 'caption', 'revise', 'convert'].includes(String(p.action))) return false;
-    const seen = new Set([JSON.stringify([p.prompt?.trim(), p.text?.trim() ?? ''])]);
+    const signature = (item: Extra) => JSON.stringify([(item.prompt ?? String(p.prompt ?? '')).trim(), item.text?.trim() ?? '',
+      ...Object.keys(designFields).filter(k => !['description','prompt','text'].includes(k))
+        .map(k => (item as Record<string, unknown>)[k] ?? p[k])]);
+    const seen = new Set([signature(p as Extra)]);
     for (const extra of p.extras) {
       if (!extra || typeof extra !== 'object' || Array.isArray(extra) ||
-          Object.keys(extra).some(k => !['prompt', 'text', 'description'].includes(k))) return false;
+          Object.keys(extra).some(k => !Object.hasOwn(designFields, k))) return false;
       if (extra.prompt !== undefined && !['create', 'animate', 'edit'].includes(String(p.action))) return false;
+      if (!extra.prompt && (p.letteringMode === 'image' || extra.referenceMode || extra.quality)) return false;
       if (!validSticker({ ...extra, action: extra.prompt !== undefined ? 'create' : 'caption' })) return false;
-      const key = JSON.stringify([(extra.prompt ?? p.prompt)?.trim(), extra.text?.trim() ?? '']);
+      const key = signature(extra);
       if (seen.has(key)) return false;
       seen.add(key);
     }
@@ -161,6 +176,20 @@ function animatedWebP(bytes: Buffer) {
   return bytes.length >= 30 && bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20]! & 2) !== 0;
 }
 
+function referenceIntent(input: MakeSticker, attached: boolean): ReferenceMode {
+  if (input.action === 'caption' || input.action === 'revise' || input.action === 'convert') return 'edit';
+  if (input.referenceMode) return input.referenceMode;
+  if (input.action === 'edit') return 'edit';
+  if (input.action !== 'animate' || input.useReference === false) return 'none';
+  return input.useReference ? 'edit' : attached ? 'inspire' : 'none';
+}
+
+export function stickerReferences(input: MakeSticker, attached: boolean) {
+  const mode = referenceIntent(input, attached);
+  const modes = [mode, ...(input.extras ?? []).map(extra => extra.referenceMode ?? mode)];
+  return { mode, needsReference: modes.some(value => value !== 'none'), needsDraft: modes.includes('edit') };
+}
+
 export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, runId: string, reference?: Buffer, embedded?: string) {
   if (input.action === 'convert' || input.action === 'caption' || input.action === 'revise') {
     if (!reference) throw Error('missing_reference');
@@ -179,8 +208,10 @@ export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, 
       ? 'Generate one square seamless looping animated GIF.'
       : 'Make one square static sticker.',
       input.keepBackground ? 'Keep the full composition.' : 'Use a clean white background for cutout. Keep all artwork within the frame.',
-      embedded ? 'Integrate this exact caption into the artwork: ' + JSON.stringify(embedded) : 'No lettering.',
-      input.prompt].join('\n'),
+      source && input.referenceMode === 'inspire' ? 'Use the reference only as inspiration for the requested elements.' : '',
+      embedded ? 'Integrate this exact caption into the artwork: ' + JSON.stringify(embedded)
+        : input.text ? 'Leave the caption for later typesetting.' : '',
+      input.prompt].filter(Boolean).join('\n'),
     ...(source ? { inputImages: [source] } : {}),
   };
   const { images } = await api.runtime.imageGeneration.generate(request);
@@ -298,7 +329,10 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     let reference: Buffer | undefined;
     let draft: ReturnType<StickerAlbum['draft']>;
     let options: StickerOptions = input;
-    if (input.action !== 'create' && (input.action !== 'animate' || input.useReference || port.referenceImages?.length || port.inboundSticker)) {
+    const attached = !!(port.referenceImages?.length || port.inboundSticker);
+    const { mode, needsReference, needsDraft } = stickerReferences(input, attached);
+    let visibleReference: Buffer | undefined;
+    if (needsReference) {
       failure = '请发来或引用一张静态图片，我才能做贴纸哦。';
       const paths = new Set(port.referenceImages);
       if (port.inboundSticker) paths.add(port.inboundSticker);
@@ -308,7 +342,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       if (!active()) return;
       // Adding a caption uses the visible sticker as its base, including any earlier lettering.
       if (input.action === 'caption') options = { ...input, keepBackground: true };
-      else if (input.action !== 'convert') draft = album.draft(reference);
+      else if (input.action !== 'convert' && needsDraft) draft = album.draft(reference);
+      visibleReference = reference;
       if (input.action === 'revise' && !draft) {
         failure = '这张在这里没找到无字底稿。发我无字原图，或者告诉我可以重新画一张吧。';
         throw Error('missing_draft');
@@ -322,7 +357,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         const legacy = !draft.options.font && previousStyle && previousStyle !== 'auto'
           ? { font: ({ cute: 'micro', bold: 'zen', ink: 'kai' } as const)[previousStyle] } : {};
         options = { ...legacy, ...draft.options, ...lettering(input, true) };
-        if (input.action === 'edit' && input.keepBackground !== undefined) options.keepBackground = input.keepBackground;
+        if (['edit','create','animate'].includes(input.action) && input.keepBackground !== undefined) options.keepBackground = input.keepBackground;
       }
     }
     const animated = input.action === 'animate' ||
@@ -340,14 +375,25 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (theater) await port.sendText(theater.ack || theater.first, true, theater);
     if (!active()) return;
     let firstSource: Buffer | undefined;
+    let firstDesign: StickerOptions | undefined;
     for (const [index, extra] of [undefined, ...(input.extras ?? [])].entries()) {
       if (!active()) return;
       const itemId = index ? runId + '-sticker-' + index : runId;
-      const design = extra ? { ...options, text: extra.text ?? '' } : options;
+      const intent = extra?.referenceMode ?? mode;
+      const base: StickerOptions = extra && !extra.prompt ? firstDesign! : intent === 'edit' ? options : input;
+      const item = { ...input, ...base, ...extra, referenceMode: intent };
+      const keepBackground = extra?.keepBackground ?? base.keepBackground;
+      if (keepBackground === undefined) delete item.keepBackground;
+      const integrated = (extra ?? input).letteringMode === 'image';
+      const text = extra ? extra.text ?? '' : base.text ?? '';
+      const design: StickerOptions = { ...lettering(item), animated, text: integrated ? '' : text };
+      if (item.keepBackground !== undefined) design.keepBackground = item.keepBackground;
+      firstDesign ??= design;
+      const material = intent === 'none' ? undefined : intent === 'inspire' ? visibleReference : reference;
       failure = '这次贴纸没做成，稍后再试一下吧。';
       const signal = AbortSignal.timeout(330_000);
       const source: Buffer = firstSource && !extra?.prompt ? firstSource :
-        await stickerSource(api, { ...input, ...design, ...extra }, itemId, reference).catch(error => {
+        await stickerSource(api, { ...item, text: design.text ?? '' }, itemId, material, integrated ? text : '').catch(error => {
           if (input.action === 'create' || input.action === 'edit' || input.action === 'animate') {
             failure = fallbackMessage(language, {
               kind: 'failed', taskId: itemId, agentId: actor, channel: 'whatsapp', sessionKey: port.sessionKey,
@@ -378,15 +424,19 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       delivered.push(bytes);
       // Archive the pre-lettering source only after confirmed delivery. A local
       // conversion still belongs to the user and requires an explicit save.
+      let editable = false;
       if (input.action !== 'convert') {
         try {
           const info = { source: direct ?? 'mayuri', description: extra?.description || extra?.text || input.description || design.text || draft?.description || '原创贴纸' } as const;
-          const original = { source, options: finalOptions };
+          const original = { source, options: finalOptions, embedded: integrated };
           const saved = animated ? await album.saveAnimated(bytes, info, Date.now(), original)
             : album.save(bytes, info, Date.now(), original);
+          editable = !integrated && source.length <= 16 * 1024 * 1024;
           if (deliveryRuns.artBrief(runId, port.sessionKey)?.duel) album.markUsed(saved);
         } catch { api.logger.warn('amadeus sticker archive unavailable'); }
       }
+      rememberArt(deliveryRuns.artBrief(runId, port.sessionKey), receipt.messageId, 'sticker',
+        extra?.prompt ?? ('prompt' in input ? input.prompt : draft?.description ?? input.description ?? input.action), text, editable);
     }
     success = true;
     api.logger.info('amadeus sticker delivered');

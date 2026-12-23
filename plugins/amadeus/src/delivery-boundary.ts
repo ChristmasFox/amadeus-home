@@ -1,3 +1,4 @@
+import { nativeArtReceipt } from './art-history.js';
 import { foregroundArt } from './sticker-stock.js';
 import { StickerDuel } from './sticker-duel.js';
 import { StickerChoice } from './sticker-choice.js';
@@ -61,6 +62,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   inboundVoice: boolean;
   artOrders?: import('./mayuri-art.js').ArtOrders;
   artRequest?: string;
+  artQuoteId?: string;
   artTranscript?: string;
   preferredArtist?: string;
   inboundSticker?: string;
@@ -624,6 +626,11 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           sendVoice: async (_part, audio) => { const receipt = await port.sendVoice(audio); visible = true; return receipt; },
           sendAttachment: async (part: AttachmentPart) => {
             const receipt = await sendAttachment(part); visible = true;
+            if (receipt.messageId && !part.assetId.startsWith(photoPrefix)) {
+              const video = receipt.providerPrimitive === 'video';
+              const id = video ? envelope.runId : imageTaskId(envelope.runId);
+              if (id) nativeArtReceipt(port.conversationId, video ? 'animation' : 'image', id, receipt.messageId);
+            }
             if (receipt.providerPrimitive === 'video') {
               api.logger.info('amadeus animation sent caption_present=' + Boolean(!sendAnimation && part.caption));
             } else if (receipt.messageId && !part.assetId.startsWith(photoPrefix)) {
@@ -717,7 +724,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             const request = port.inboundVoice ? port.artTranscript?.trim() : duel ? '斗图第' + duel + '回合。请用一张贴纸接招，自由发挥。对方本轮消息：' + (port.artRequest ?? '') : port.artRequest;
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
               ...(request && port.messageId && port.conversationId.endsWith('@g.us') && actor
-                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request, ...(duel !== undefined ? { duel } : {}), ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
+                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request, ...(port.artQuoteId ? { quoteId: port.artQuoteId } : {}), ...(duel !== undefined ? { duel } : {}), ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
               ...(!port.inboundVoice && actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor, duel) } : {}),
             });

@@ -1,3 +1,4 @@
+import { rememberArt } from '../src/art-history.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile, realpath } from 'node:fs/promises';
@@ -19,10 +20,10 @@ type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 for (const agent of ['main', 'okabe'])
-  for (const task of ['sticker', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout'])
+  for (const task of ['sticker', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout'])
     test(agent + ' private delegation ' + task, async (t) => {
       const batch = task === 'batch';
-      const medium = batch || task === 'inspire' ? 'image' : task === 'motion' ? 'animation' : task === 'duel' || task === 'caption' ? 'sticker' : task;
+      const medium = batch || task === 'inspire' ? 'image' : task === 'motion' ? 'animation' : task === 'duel' || task === 'original' || task === 'caption' ? 'sticker' : task;
       const state = await realpath(await mkdtemp(join(tmpdir(), 'art-test-')));
       t.after(() => rm(state, { recursive: true, force: true }));
       const dir = join(state, 'media/inbound');
@@ -80,6 +81,7 @@ for (const agent of ['main', 'okabe'])
                   assert.match(job.extraSystemPrompt, /这是斗图/);
                   assert.match(JSON.parse(job.message).request, /贴纸接招/);
                 } else assert.equal(JSON.parse(job.message).request, '保留这把伞');
+                assert.equal(JSON.parse(job.message).previous?.[0]?.idea, task === 'duel' ? undefined : '蓝伞');
                 assert.equal(job.artworkAttachments[0]?.content, png.toString('base64'));
                 assert.equal(tools.get('amadeus_delegate')!(job), null);
                 const workshop = tools.get('amadeus_workshop')!(job)!;
@@ -89,13 +91,13 @@ for (const agent of ['main', 'okabe'])
                     task === 'clarify'
                       ? { action: task, question: '想保留哪一把呀？' }
                       : {
-                          action: task === 'duel' ? 'create' : task === 'sticker' ? 'edit' : task === 'caption' ? task : medium,
+                          action: task === 'duel' || task === 'original' ? 'create' : task === 'sticker' ? 'edit' : task === 'caption' ? task : medium,
                           ...(task === 'duel' ? { description: '下雨时用来接招' } : {}),
                           ...(task === 'caption' ? { text: '下雨啦', font: 'brush', fontSize: 68, outlineColor: '#663344', outlineWidth: 5, tilt: -8, curve: 12, shadow: true, layout: 'right' } : { prompt: '雨伞上的水珠' }),
                           quality: 'high',
                           ...(batch ? { count: 3, extraPrompts: ['雨伞上的水珠在清晨', '雨伞上的水珠在黄昏'], referenceMode: 'none', prompt: '雨伞上的水珠\n' + '很长'.repeat(900) } : {}),
-                          ...(task === 'inspire' ? { referenceMode: 'inspire' } : {}),
-                          ...(task === 'motion' ? { referenceMode: 'none', seconds: 9, loop: false } : {}),
+                          ...(task === 'image' ? { referenceMode: 'edit', size: '1280x960' } : {}),
+                          ...(task === 'motion' ? { referenceMode: 'none', aspectRatio: '9:16', resolution: '2K', seconds: 9, loop: false } : {}),
                           ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
                         },
                   );
@@ -114,7 +116,7 @@ for (const agent of ['main', 'okabe'])
             async deleteSession() {},
           },
           imageGeneration: {
-            async generate(input: { imageRouteContext: {runId: string}; prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
+            async generate(input: { size: string; imageRouteContext: {runId: string}; prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
               sent.push(input.quality);
               generated.add(input.imageRouteContext.runId);
               if (batch) {
@@ -124,9 +126,9 @@ for (const agent of ['main', 'okabe'])
                 if (input.prompt.includes('编辑范围约束')) errors.push('batch references');
               }
               if (task === 'inspire' && (!input.prompt.includes('灵感') || input.prompt.includes('编辑范围约束'))) errors.push('inspire');
-              if (task === 'image' && !input.prompt.includes('编辑范围约束')) errors.push('strict');
-              if (task === 'motion' && (!input.prompt.includes('9 seconds') || !input.prompt.includes('once'))) errors.push('motion');
-              if (!input.prompt.includes('雨伞上的水珠') || (task === 'duel' || batch || task === 'motion' ? !!input.inputImages : !png.equals(input.inputImages[0]!.buffer)))
+              if (task === 'image' && (input.size !== '1280x960' || !input.prompt.includes('编辑范围约束'))) errors.push('strict');
+              if (task === 'motion' && (input.size !== '1152x2048' || !input.prompt.includes('9 seconds') || !input.prompt.includes('once'))) errors.push('motion');
+              if (!input.prompt.includes('雨伞上的水珠') || (task === 'duel' || task === 'original' || batch || task === 'motion' ? !!input.inputImages : !png.equals(input.inputImages[0]!.buffer)))
                 errors.push('wrong artwork');
               return { images: [{ buffer: medium === 'animation' ? Buffer.from('GIF89a') : png }] };
             },
@@ -158,8 +160,10 @@ for (const agent of ['main', 'okabe'])
         boundary.stickerDuel.route(group, runId, '来斗图吧', true, ['secondary', 'okabe', 'mayuri'], agent === 'main' ? 'secondary' : 'okabe');
       }
       const states: string[] = [];
+      rememberArt({ group, sender: 'mayuri', request: '第一幅', messageId: 'first',
+        orders: { scope: runId, recent: () => [], record() {} } }, 'first-receipt', 'image', '蓝伞');
       const plan = boundary.createWhatsAppPlan({
-        artOrders: { recent: () => [], record: (_, state) => states.push(state) },
+        artOrders: { scope: runId, recent: () => [], record: (_, state) => states.push(state) },
         sessionKey,
         accountId,
         conversationId: group,

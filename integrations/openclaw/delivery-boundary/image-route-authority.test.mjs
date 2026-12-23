@@ -580,6 +580,8 @@ ${snippet}`);
     const gif = await capture({ ...req, inputImages, imageRouteContext: { ...req.imageRouteContext, nativeGif: true } });
     assert.equal(gif.body.output_format, 'gif');
     assert.equal(gif.body.size, 'auto');
+    const portrait = await capture({ ...req, size: '1152x2048', inputImages, imageRouteContext: { ...req.imageRouteContext, nativeGif: true } });
+    assert.equal(portrait.body.size, '1152x2048');
     assert.equal(gif.body.output_compression, undefined);
     assert.equal(gif.kind, 'json');
     assert.equal(gif.body.amadeusPurpose, undefined);

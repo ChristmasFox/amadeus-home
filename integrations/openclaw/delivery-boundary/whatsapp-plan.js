@@ -262,6 +262,7 @@ function createWhatsAppReplyPlan(params) {
   })();
   const plan = boundary.createWhatsAppPlan({
     preferredArtist,
+    artQuoteId: humanGroup ? params.amadeusQuoteId : undefined,
     artOrders: humanGroup && messageId && boundary.groupRoundsEnabled?.(companionTurn.chatJid) ? amadeusTurnJournal().artOrders?.(
       companionTurn.chatJid, companionTurn.sender.lid || companionTurn.sender.e164, messageId,
     ) : undefined,
@@ -552,6 +553,7 @@ function amadeusTurnJournal() {
       const scope = digest(JSON.stringify([group, human]));
       const request = digest(id);
       return {
+        scope,
         recent() {
           return db.prepare(`SELECT medium, CASE WHEN status='working' AND owner<>? THEN 'unknown'
             ELSE status END AS status FROM art_orders WHERE scope=? AND request<>? AND created>=?

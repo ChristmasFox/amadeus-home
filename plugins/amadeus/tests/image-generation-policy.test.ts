@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { clearImageGenerationModelOverride, normalizeAmadeusImageGeometry, imageGenerationPolicy } from '../src/image-generation-policy.js';
+import { artworkSize, clearImageGenerationModelOverride, normalizeAmadeusImageGeometry, imageGenerationPolicy } from '../src/image-generation-policy.js';
 
 test('image generation clears model-authored overrides while preserving other options', () => {
   const params = {
@@ -84,4 +84,12 @@ test('logical image geometry preserves flexible sizes and ratios inside the adap
       assert.ok(w * h >= 655360 && w * h <= 8294400 && Math.max(w, h) <= 3 * Math.min(w, h));
     }
   }
+});
+
+test('artwork dimensions retain exact normalized sizes and reject malformed geometry', () => {
+  assert.equal(artworkSize({}), 'auto');
+  assert.equal(artworkSize({ size: '1280x960' }), '1280x960');
+  assert.equal(artworkSize({ aspectRatio: '9:16', resolution: '2K' }), '1152x2048');
+  for (const bad of [{ size: 'wide' }, { aspectRatio: '0:1' }, { resolution: '9K' }])
+    assert.throws(() => artworkSize(bad), /invalid_artwork_geometry/);
 });

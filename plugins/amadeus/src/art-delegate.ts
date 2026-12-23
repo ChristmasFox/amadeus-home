@@ -1,3 +1,4 @@
+import { rememberArt, trackNativeArt } from './art-history.js';
 import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
@@ -11,7 +12,7 @@ import { StickerAlbum } from './sticker-album.js';
 import { deliverSticker, artworkCaption } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
-import { normalizeAmadeusImageGeometry } from './image-generation-policy.js';
+import { artworkSize } from './image-generation-policy.js';
 import { imageReferencePrompt } from './image-assets.js';
 import { taskIntro } from './task-intro.js';
 import type { ArtBrief, ArtOrderState, Delegation } from './mayuri-art.js';
@@ -137,12 +138,21 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
     'after_tool_call',
     (event, ctx) => {
       const id = event.runId ?? ctx.runId;
-      if (event.toolName !== name || event.error || !id || !ctx.sessionKey || !allowed(ctx.sessionKey)) return;
+      if (event.error || !id || !ctx.sessionKey) return;
+      if (event.toolName === 'image_generate' || event.toolName === 'amadeus_animation') {
+        const brief = deliveryRuns.artBrief(id, ctx.sessionKey);
+        if (!brief || observeArtwork(brief).owner !== id) return;
+        if (event.toolName === 'amadeus_animation') return trackNativeArt(brief, 'animation', id, event.params);
+        const details = (event.result as { details?: { taskId?: string; status?: string } } | undefined)?.details;
+        if (details?.status === 'started' && typeof details.taskId === 'string') trackNativeArt(brief, 'image', details.taskId, event.params);
+        return;
+      }
+      if (event.toolName !== name || !allowed(ctx.sessionKey)) return;
       const brief = deliveryRuns.artBrief(id, ctx.sessionKey);
       const request = order(event.params);
       if (brief && request && observeArtwork(brief).owner === id) deliveryRuns.delegate(id, ctx.sessionKey, request);
     },
-    { matcher: [name] },
+    { matcher: [name, 'image_generate', 'amadeus_animation'] },
   );
 }
 
@@ -236,13 +246,13 @@ export async function deliverDelegation(
           const model = api.config.agents?.defaults?.mediaModels?.image;
           const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
           if (!configuredLogicalModel) throw Error('missing_image_model');
-          const geometry = normalizeAmadeusImageGeometry({ ...work });
+          const size = artworkSize(work);
           const params = {
             cfg: api.config,
             imageRouteContext: { configuredLogicalModel, runId: itemId },
             quality: work.quality,
             count: 1,
-            size: String(geometry?.size ?? 'auto'),
+            size,
             autoProviderFallback: false,
             timeoutMs: 300000,
             prompt: imageReferencePrompt(work.extraPrompts[index - 1] ?? work.prompt, work.referenceMode),
@@ -266,6 +276,7 @@ export async function deliverDelegation(
         outcome = 'unknown';
         const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption, count > 1);
         if (!sent?.messageId) throw Error('artwork_unconfirmed');
+        rememberArt(brief, sent.messageId, work.action, video ? work.prompt : work.extraPrompts[index - 1] ?? work.prompt);
         if (index + 1 < count) {
           failure = `已发出 ${index + 1} 张，其余图片这次没做完。`;
           outcome = 'failed';

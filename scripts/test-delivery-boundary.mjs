@@ -1006,7 +1006,8 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   make(input);
   assert.deepEqual(port.artOrders, [group, participant, input.inbound.event.id]);
   await assert.rejects(port.sendText('给你\nMEDIA:/home/node/.openclaw/media/tool-image-generation/test.png'), /media_text_rejected/);
-  make({...input,amadeusQuoteSender:{jid:'mayuri@lid'}});
+  make({...input,amadeusQuoteSender:{jid:'mayuri@lid'},amadeusQuoteId:'previous-output'});
+  assert.equal(port.artQuoteId,'previous-output');
   assert.equal(port.preferredArtist,'mayuri');
   make({...input,amadeusQuoteSender:{jid:'mayuri@lid'},inbound:{...input.inbound,identityMentions:[{platformUserId:'secondary@lid'}]}});
   assert.equal(port.preferredArtist,'main');

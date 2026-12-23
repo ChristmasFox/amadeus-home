@@ -1,3 +1,4 @@
+import { artworkSize } from './image-generation-policy.js';
 import type { ArtQuality, ReferenceMode } from './mayuri-art.js';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
@@ -10,14 +11,17 @@ import { animationReferencePaths } from './image-assets.js';
 type Gif = {
   quality?: ArtQuality | undefined;
   prompt: string;
+  size?: string;
+  aspectRatio?: string;
+  resolution?: string;
   useReference?: boolean;
   referenceMode?: ReferenceMode;
   seconds?: number;
   loop?: boolean;
 };
 
-export function animationReferenceMode(input: Gif): ReferenceMode {
-  return input.referenceMode ?? (input.useReference ? 'edit' : 'none');
+export function animationReferenceMode(input: Gif, attached = false): ReferenceMode {
+  return input.referenceMode ?? (input.useReference ? 'edit' : input.useReference === false || !attached ? 'none' : 'inspire');
 }
 
 type Turn = { session: string; runId: string; references?: readonly string[] };
@@ -54,8 +58,9 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   const configured = api.config.agents?.defaults?.mediaModels?.image;
   const configuredLogicalModel = (typeof configured === 'string' ? configured : configured?.primary)?.trim();
   if (!configuredLogicalModel) throw Error('animation_image_model_unconfigured');
-  const mode = animationReferenceMode(input);
-  const paths = mode === 'none' ? [] : turn.references ?? animationReferencePaths(turn.session, turn.runId);
+  const available = turn.references ?? animationReferencePaths(turn.session, turn.runId);
+  const mode = animationReferenceMode(input, available.length > 0);
+  const paths = mode === 'none' ? [] : available;
   if (mode !== 'none' && !paths.length) throw Error('animation_reference_missing');
   const inputImages = await Promise.all(paths.map(async path => {
     try { return await readReference(api.runtime.state.resolveStateDir(), path, turn.session); }
@@ -74,7 +79,7 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   // The pinned OpenClaw transport checks the configured logical model before it selects a backend.
   const request = {
     cfg: api.config, imageRouteContext: { configuredLogicalModel, runId: turn.runId, nativeGif: true },
-    prompt, quality: input.quality ?? 'auto', count: 1, size: 'auto', autoProviderFallback: false, timeoutMs: 300_000,
+    prompt, quality: input.quality ?? 'auto', count: 1, size: artworkSize(input), autoProviderFallback: false, timeoutMs: 300_000,
     ...(inputImages.length ? { inputImages } : {}),
   };
   signal.throwIfAborted();

@@ -175,7 +175,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   let finish!: (value: Buffer) => void;
   const render = new Promise<Buffer>(resolve => { finish = resolve; });
   registerAnimation(api, async () => render, boundary.animationNotice);
-  const event = { runId, toolName: 'amadeus_animation', params: { deliverAs: chat === 'delegated' ? 'mayuri' : 'self', prompt: '橘猫追鱼', quality: 'auto', receiptText:'让小鱼先游三秒。', receiptEmoji:'🐟' } };
+  const event = { runId, toolName: 'amadeus_animation', params: { deliverAs: chat === 'delegated' ? 'mayuri' : 'self', prompt: '橘猫追鱼', referenceMode: 'none', quality: 'auto', receiptText:'让小鱼先游三秒。', receiptEmoji:'🐟' } };
   const after = hooks.get('after_tool_call')!;
   const job = after(event, { runId, sessionKey });
   after(event, { runId, sessionKey });

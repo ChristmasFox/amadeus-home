@@ -563,7 +563,7 @@ async function logAmadeusImageTransportFailure(req, model, status) {
   // The pinned SDK strips GIF from public tool options. Only the internal
   // animation route opts in after the logical model check.
   output = replaceOnce(output, 'appendOpenAIImageOptions(body, req);',
-    'appendOpenAIImageOptions(body, req);\n\t\t\t\tif (model === "amadeus-image" && req.quality) body.amadeusQuality = req.quality;\n\t\t\t\tif (req.imageRouteContext?.nativeGif) { body.output_format = "gif"; body.size = "auto"; delete body.output_compression; }\n\t\t\t\telse if (req.imageRouteContext?.sticker && model === "amadeus-image") { body.amadeusPurpose = "sticker"; body.quality ??= "auto"; }',
+    'appendOpenAIImageOptions(body, req);\n\t\t\t\tif (model === "amadeus-image" && req.quality) body.amadeusQuality = req.quality;\n\t\t\t\tif (req.imageRouteContext?.nativeGif) { body.output_format = "gif"; body.size = req.size || "auto"; delete body.output_compression; }\n\t\t\t\telse if (req.imageRouteContext?.sticker && model === "amadeus-image") { body.amadeusPurpose = "sticker"; body.quality ??= "auto"; }',
     'native GIF request');
   output = replaceOnce(output, 'const output = resolveOutputMime(req.outputFormat);\n\t\t\t\tconst images = parseOpenAiCompatibleImageResponse',
     'const output = req.imageRouteContext?.nativeGif ? { mimeType: "image/gif", extension: "gif" } : resolveOutputMime(req.outputFormat);\n\t\t\t\tconst images = parseOpenAiCompatibleImageResponse',

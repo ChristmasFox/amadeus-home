@@ -226,7 +226,7 @@ for (const [agent, directory] of [
         calls++;
         if (calls === 1) assert.match(request.prompt, /Preserve the identity and appearance of the supplied subjects/u);
         else assert.doesNotMatch(request.prompt, /Preserve the identity/u);
-        if (calls === 2) assert.match(request.prompt, /inspiration only/u);
+        if (calls === 2 || calls === 4) assert.match(request.prompt, /inspiration only/u);
         assert.deepEqual(request.inputImages, calls === 3 ? undefined : [{ buffer: reference, mimeType: 'image/png' }]);
         return drawn;
       } },
@@ -255,6 +255,8 @@ for (const [agent, directory] of [
       assert.deepEqual(await generateGif(api, { ...longLoop, referenceMode, useReference: referenceMode === 'none' },
         { session: context.sessionKey, runId: context.runId }, new AbortController().signal), gif);
     }
+    assert.deepEqual(await generateGif(api, { ...longLoop },
+      { session: context.sessionKey, runId: context.runId }, new AbortController().signal), gif);
     await assert.rejects(request('other'), /reference_missing/);
     if (agent !== 'main') {
       const other = agent === 'okabe' ? 'mayuri' : 'okabe';
@@ -276,7 +278,7 @@ for (const [agent, directory] of [
     await assert.rejects(request(), /reference_path/);
     hooks.get('before_dispatch')!({ content: '动画' }, { ...context, messageId: 'm2' });
     await assert.rejects(request(), /reference_missing/);
-    assert.equal(calls, 3);
+    assert.equal(calls, 4);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

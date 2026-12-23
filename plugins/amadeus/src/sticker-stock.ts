@@ -67,7 +67,7 @@ export async function stockWorkshop(w: Workshop) {
       const source = await w.generate(text, animated, { quality: artQuality(item.quality) ?? 'auto', keepBackground, embedded });
       // A local preset only supplies defaults for the cutout rim and unspecified colors.
       const styles = stickerStyles.filter(key => key !== 'auto');
-      options.style = styles.find(key => key === item.style) ?? styles[Math.floor(w.random() * styles.length)]!;
+      options.style ??= styles.find(key => key === item.style) ?? styles[Math.floor(w.random() * styles.length)]!;
       if (!w.ready(false)) break;
       const bytes = await (w.render ?? renderSticker)(source, options, AbortSignal.timeout(animated ? 90_000 : 20_000));
       if (!w.ready(false)) break;

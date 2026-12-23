@@ -501,3 +501,48 @@ test('still and animated sticker prompts accept detailed multiline briefs', () =
     assert.equal(validSticker({ action, prompt: prompt + '\0' }), false);
   }
 });
+
+test('each sticker can change reference, lettering, layout, quality and background independently', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'design-')));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const dir = join(state, 'media/inbound');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, 'photo.png');
+  await writeFile(path, png);
+  const job = turn('mayuri', [path], state);
+  const request = { action: 'create', prompt: 'cloud', text: '☁️', letteringMode: 'image', style: 'ink',
+    layout: 'top', quality: 'high', keepBackground: true, referenceMode: 'none',
+    extras: [{ prompt: 'rain', text: '雨', letteringMode: 'local', quality: 'max', referenceMode: 'inspire',
+      keepBackground: false, style: 'bold', layout: 'right', font: 'brush' }] };
+  for (const action of ['animate','create']) {
+    assert.ok(validSticker({ ...request, action }));
+    assert.ok(!validSticker({ ...request, action, extras: [{ prompt: 'rain', font: 'unknown' }] }));
+    assert.ok(!validSticker({ ...request, action, extras: [{ text: '本地换字' }] }));
+  }
+  job.submit(request);
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.requests.length, 2);
+  assert.equal(job.requests[0]?.inputImages, undefined);
+  assert.match(job.requests[0]!.prompt, /Integrate.*☁️/u);
+  assert.deepEqual(job.requests[1]?.inputImages?.[0]?.buffer, png);
+  assert.match(job.requests[1]!.prompt, /inspiration/u);
+  assert.deepEqual(job.requests.map(r => r.quality), ['high','max']);
+  assert.deepEqual(job.backgrounds, [true,false]);
+  assert.deepEqual(job.designs, [['ink','top'],['bold','right']]);
+  assert.deepEqual(job.reactions, ['mayuri✂️','mayuri✅']);
+  assert.ok(job.messages.includes('mayuri:sticker'));
+  assert.ok(job.messages.includes('mayuri:雨'));
+});
+
+test('integrated lettering is never saved as a blank draft', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'integrated-'));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const job = turn('mayuri', [], state, false, undefined, true);
+  job.submit({ action: 'create', prompt: '海报', text: '风', letteringMode: 'image' });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  const album = new StickerAlbum(join(state, 'life.json'), group);
+  assert.equal(album.list().length, 1);
+  assert.equal(album.draft(webp), undefined);
+});

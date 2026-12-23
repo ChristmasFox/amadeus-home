@@ -28,7 +28,7 @@ test('self-directed images honor reference intent for all three artists', () => 
     on(name: string, hook: Hook) { if (name === 'before_tool_call') before = hook; },
   } as unknown as OpenClawPluginApi);
   for (const agent of ['main', 'mayuri', 'okabe']) {
-    for (const referenceMode of ['edit', 'inspire', 'none']) {
+    for (const referenceMode of ['edit', 'inspire', 'none', undefined]) {
       const params = { prompt: '窗外的猫', image: 'photo.png', images: ['second.png'], extraPrompts: ['秋天', '冬天'], referenceMode, quality: 'max', count: 3 };
       const result = before({ toolName: 'image_generate', params }, { sessionKey: 'agent:' + agent + ':whatsapp:group:lab@g.us' }).params;
       assert.equal(result.quality, 'max');
@@ -36,7 +36,7 @@ test('self-directed images honor reference intent for all three artists', () => 
       assert.equal(result.image, referenceMode === 'none' ? '' : params.image);
       assert.deepEqual(result.images, referenceMode === 'none' ? [] : params.images);
       assert.equal(String(result.prompt).includes('编辑范围约束'), referenceMode === 'edit');
-      assert.equal(String(result.prompt).includes('灵感'), referenceMode === 'inspire');
+      assert.equal(String(result.prompt).includes('灵感'), referenceMode === 'inspire' || referenceMode === undefined);
       assert.deepEqual(result.extraPrompts, params.extraPrompts.map(scene => String(result.prompt).replace(params.prompt, scene)));
     }
   }

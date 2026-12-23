@@ -26,6 +26,16 @@ function flexibleSize(ratio: number, requestedEdge: number): string {
   return ratio >= 1 ? `${long * 16}x${short * 16}` : `${short * 16}x${long * 16}`;
 }
 
+export function artworkSize(params: Record<string, unknown>): string {
+  const normalized = normalizeAmadeusImageGeometry(params);
+  if (normalized) return String(normalized.size);
+  if (params.aspectRatio || params.resolution ||
+      (params.size && params.size !== 'auto' && !/^[1-9]\d{0,5}x[1-9]\d{0,5}$/u.test(String(params.size)))) {
+    throw Error('invalid_artwork_geometry');
+  }
+  return String(params.size || 'auto');
+}
+
 export function normalizeAmadeusImageGeometry(params: Record<string, unknown>): Record<string, unknown> | undefined {
   const aspect = typeof params.aspectRatio === 'string' ? params.aspectRatio.trim() : '';
   const resolution = typeof params.resolution === 'string' ? params.resolution.trim().toUpperCase() : '';
@@ -33,6 +43,7 @@ export function normalizeAmadeusImageGeometry(params: Record<string, unknown>): 
   if (!aspect && !resolution && (!size || size === 'auto')) return;
   if (resolution && !['1K', '2K', '4K'].includes(resolution)) return;
   const dimensions = /^(\d{1,6})x(\d{1,6})$/iu.exec(size);
+  if (size && size !== 'auto' && !dimensions) return;
   const parts = aspect ? /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u.exec(aspect) : dimensions;
   if (aspect && !parts) return;
   const ratio = parts ? Number(parts[1]) / Number(parts[2]) : 1;
