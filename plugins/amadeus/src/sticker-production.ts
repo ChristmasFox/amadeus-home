@@ -2,9 +2,11 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { MakeSticker, StickerDeliveryOptions } from './sticker.js';
 import { MAX_ART_PROMPT, type ReferenceMode } from './mayuri-art.js';
 import type { StickerProgress } from './drawing-theater.js';
+import type { ImageGenerationFailureReason } from './image-generation-messages.js';
 import { imageType, isGif } from './native-gif.js';
 import { lettering, type StickerOptions } from './sticker-design.js';
 import { renderStickerProofs } from './sticker-render.js';
+import { localStickerStep, type StickerLocalFailure } from './sticker-local.js';
 import { checkedChoices, reviewStickerProofs, sheetRequest, splitStickerSheet, type StickerArtwork, type StickerProofRow } from './sticker-sheet.js';
 
 export function animatedWebP(bytes: Buffer) {
@@ -77,11 +79,19 @@ export function stickerPlans(input: MakeSticker, runId: string, mode: ReferenceM
 
 type Plan = ReturnType<typeof stickerPlans>[number];
 
+export type StickerTrace = (event: StickerProgress |
+  { stage: 'sent' | 'unknown' | 'failed' | 'clarify' | 'cancelled' | 'receipt' | 'receipt_failed' } |
+  { stage: 'generate' | 'generated'; position: number; sheet: boolean } |
+  { stage: 'generation_failed'; reason: ImageGenerationFailureReason } |
+  { stage: 'sheet_invalid' | 'review_rejected' | 'review_unavailable' } |
+  { stage: 'retry' | 'local_failure'; reason: StickerLocalFailure['reason'] } |
+  { stage: 'archived'; completed: number; total: number }) => void;
+
 export async function prepareStickers(api: OpenClawPluginApi, scope: string, plans: Plan[],
   { stickerRenderer: render = renderStickerProofs, stickerSheetSplitter: split = splitStickerSheet,
     stickerProofReview: review = reviewStickerProofs }: StickerDeliveryOptions,
   active: () => boolean, generationFailed: (error: unknown, id: string) => void,
-  progress?: (event: StickerProgress) => void) {
+  progress?: (event: StickerProgress) => void, trace?: StickerTrace) {
   const check = () => {
     if (!active()) throw Error('sticker_cancelled');
   };
@@ -91,18 +101,24 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
       (item.quality ?? 'auto') === (first.item.quality ?? 'auto'));
   const grid = compatible ? sheetRequest(plans.map(plan => plan.artwork), first.item.sharedPrompt) : undefined;
   const sheet = grid && grid.prompt.length <= MAX_ART_PROMPT ? grid : undefined;
-  function generate(plan: Plan, grid?: ReturnType<typeof sheetRequest>) {
+  async function generate(plan: Plan, grid?: ReturnType<typeof sheetRequest>) {
     check();
     const id = sheet && !grid ? plan.itemId + '-repair' : plan.itemId;
     if (sheet && !grid) progress?.({ stage: 'repair', position: plan.index + 1 });
-    return stickerSource(api, plan.item, id, plan.material, plan.artwork.embeddedText, grid).catch(error => {
+    const remote = ['create', 'edit', 'animate'].includes(plan.item.action);
+    if (remote) trace?.({ stage: 'generate', position: plan.index + 1, sheet: !!grid });
+    const bytes = await stickerSource(api, plan.item, id, plan.material, plan.artwork.embeddedText, grid).catch(error => {
       generationFailed(error, id);
       throw error;
     });
+    if (remote && active()) trace?.({ stage: 'generated', position: plan.index + 1, sheet: !!grid });
+    return bytes;
   }
   async function proof(plan: Plan, source: Buffer) {
     check();
-    const result = await render(source, plan.design, AbortSignal.timeout(plan.design.animated ? 50_000 : 20_000));
+    const result = await localStickerStep(
+      () => render(source, plan.design, AbortSignal.timeout(plan.design.animated ? 50_000 : 20_000)),
+      active, reason => trace?.({ stage: 'retry', reason }));
     const row: StickerProofRow = { variants: result.variants, intent: plan.idea, text: plan.text };
     if (plan.reuse || (plan.index === 0 && plans.some(p => p.reuse))) row.sharedArtwork = true;
     if (!plan.integrated && plan.text && plan.design.layout) row.layout = plan.design.layout;
@@ -143,8 +159,9 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     check();
     progress?.({ stage: 'review' });
     const rows = pending.map(p => p.row);
-    const answers = await review(api, scope, rows, undefined, active).catch(error => {
-      if (sheet) throw error;
+    const answers = await review(api, scope, rows, undefined, active).catch(() => {
+      trace?.({ stage: 'review_unavailable' });
+      if (sheet) throw Error('invalid_sticker_review');
       return rows.map(() => 1);
     });
     const choices = checkedChoices(answers, rows);

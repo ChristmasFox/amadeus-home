@@ -5,6 +5,7 @@ import { registerAnimatedSticker } from './animated-sticker.js';
 import { preparePack, registerStickerPackPreview, type StickerPack } from './sticker-pack.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
+import { artFailureText } from './art-failure.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +20,8 @@ import { executeArtCall, notQueued } from './art-call.js';
 import { drawingTheater, labArtist, directArtist, albumScope, artistNames, type StickerProgress } from './drawing-theater.js';
 import type { ReceiptOutcome } from './async-receipt.js';
 import { readReference } from './native-gif.js';
-import { animatedWebP, isAnimatedSticker, prepareStickers, stickerPlans } from './sticker-production.js';
+import { animatedWebP, isAnimatedSticker, prepareStickers, stickerPlans, type StickerTrace } from './sticker-production.js';
+import { localStickerStep, StickerLocalFailure } from './sticker-local.js';
 import type { reviewStickerProofs, splitStickerSheet } from './sticker-sheet.js';
 import { renderSticker, renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
 import { lettering, letteringRanges, stickerFonts, validLettering, fontGuide } from './sticker-design.js';
@@ -406,6 +408,10 @@ export class StickerFailure extends Error {
 
 export function startStickerReceipt(api: OpenClawPluginApi, port: WhatsAppDeliveryPort,
   ack: string | undefined, artist: keyof typeof artistNames, active: () => boolean, delegate?: ImageDelegate, limit?: number) {
+  const order = randomBytes(8).toString('hex');
+  const start = Date.now();
+  const trace: StickerTrace = event => api.logger.info('amadeus sticker ' + JSON.stringify({ order, ms: Date.now() - start, ...event }));
+  trace({ stage: 'accepted' });
   const theater = ack === undefined ? undefined : drawingTheater(ack, artist, 'sticker',
     event => api.logger.info('amadeus theater ' + event), undefined, { active, limit });
   async function notify(send: () => Promise<unknown> | undefined) {
@@ -414,12 +420,18 @@ export function startStickerReceipt(api: OpenClawPluginApi, port: WhatsAppDelive
     catch { api.logger.warn('amadeus sticker status unavailable'); }
   }
   const scissors = notify(() => delegate ? delegate.react('✂️') : port.beginImageStatus?.('✂️'));
-  if (theater) void notify(() => port.sendText(theater.ack || theater.first, true, theater, 'art_handoff'));
+  if (theater) void notify(async () => {
+    const sent = await port.sendText(theater.ack || theater.first, true, theater, 'art_handoff').catch(() => undefined);
+    trace({ stage: sent?.messageId ? 'receipt' : 'receipt_failed' });
+  });
   return {
+    trace,
     progress(event: StickerProgress) {
+      trace(event);
       theater?.progress(event);
     },
     finish(outcome: ReceiptOutcome) {
+      trace({ stage: active() ? outcome : 'cancelled' });
       if (!active()) return theater?.cancel();
       void theater?.finish(outcome);
       const icon = outcome === 'sent' ? '✅' : outcome === 'failed' ? '❌' : '❓';
@@ -461,7 +473,7 @@ async function sendPack(sender: WhatsAppDeliveryPort | ImageDelegate, pack: Stic
 export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliveryPort, runId: string, input: StickerRequest,
   delivery: StickerDeliveryOptions,
   language: 'chinese' | 'japanese' = 'chinese',
-  assignment?: { progress: (event: StickerProgress) => void; sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
+  assignment?: { progress: (event: StickerProgress) => void; trace: StickerTrace; sender: ImageDelegate; reference: Buffer | undefined; active: () => boolean }) {
   const { stickerCaption: describe = artworkCaption, stickerMotionRenderer: renderMotion = renderSticker, stickerPackBuilder } = delivery;
   const direct = directArtist(port.sessionKey, port.accountId);
   const actor = direct ?? labArtist(port.sessionKey, port.accountId, port.conversationId);
@@ -535,7 +547,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   let status: ReturnType<typeof startStickerReceipt> | undefined;
   let outcome: ReceiptOutcome = 'failed';
   const finished: FinishedSticker[] = [];
-  let failure = !delegate ? '这次贴纸没做成，稍后再试一下吧。' : '真由理现在连不上，等她回来再做贴纸吧。';
+  let failure = delegate ? '未能联系上真由理，委托尚未交接。' : '贴纸制作未完成。';
   try {
     if (!active()) return;
     if (!validSticker(input)) throw Error('invalid_sticker_request');
@@ -550,7 +562,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const { mode, needsReference, needsDraft } = stickerReferences(input, attached);
     let visibleReference: Buffer | undefined;
     if (needsReference) {
-      failure = '请发来或引用一张静态图片，我才能做贴纸哦。';
+      failure = input.action === 'caption' || input.action === 'revise'
+        ? '需要发来或引用一张要改字的图片或贴纸。' : '需要发来或引用一张静态图片。';
       const paths = new Set(port.referenceImages);
       if (port.inboundSticker) paths.add(port.inboundSticker);
       const [path] = paths;
@@ -563,7 +576,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       else if (input.action !== 'convert' && needsDraft) draft = album.draft(reference);
       visibleReference = reference;
       if (input.action === 'revise' && !draft) {
-        failure = '这张在这里没找到无字底稿。发我无字原图，或者告诉我可以重新画一张吧。';
+        failure = '当前会话没有这张贴纸的无字底稿，需要无字原图或同意重绘。';
         throw Error('missing_draft');
       }
       if (draft) {
@@ -593,17 +606,21 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     }
     if (!active()) return;
     const progress = assignment?.progress ?? status?.progress;
+    const trace = assignment?.trace ?? status?.trace;
+    const retry = (reason: StickerLocalFailure['reason']) => trace?.({ stage: 'retry', reason });
     progress?.({ stage: 'making', total, requested });
-    failure = '这次贴纸没做成，稍后再试一下吧。';
+    failure = '贴纸制作未完成。';
     const plans = stickerPlans(work, runId, mode, options, animated, reference, visibleReference, draft?.description);
     const prepared = await prepareStickers(api, scope, plans, delivery, active, (error, itemId) => {
       if (input.action === 'create' || input.action === 'edit' || input.action === 'animate') {
+        const failureReason = classifyImageGenerationFailure(error);
+        trace?.({ stage: 'generation_failed', reason: failureReason });
         failure = fallbackMessage(language, {
           kind: 'failed', taskId: itemId, agentId: actor, channel: 'whatsapp', sessionKey: port.sessionKey,
-          failureReason: classifyImageGenerationFailure(error),
+          failureReason,
         });
       }
-    }, progress);
+    }, progress, trace);
     for (const { source, design, result, column, itemId, text, description, idea, integrated } of prepared) {
       if (!active()) return;
       const { variants, preview, choices } = result;
@@ -612,7 +629,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       const selected = choices?.[batch ? column - 1 : variants.findIndex(value => value === poster)];
       const finalOptions = { ...design, ...selected };
       if (!active()) return;
-      const bytes = animated ? await renderMotion(source, finalOptions, AbortSignal.timeout(50_000)) : poster;
+      const bytes = animated ? await localStickerStep(
+        () => renderMotion(source, finalOptions, AbortSignal.timeout(50_000)), active, retry) : poster;
       if (!active()) return;
       if (finished.some(previous => previous.bytes.equals(bytes))) {
         failure = '有两张贴纸重复了，这一组还没发出。';
@@ -630,9 +648,10 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const artist = direct ?? 'mayuri';
     if (batch) progress?.({ stage: 'packing' });
     if (!active()) return;
-    const pack = batch ? await packFor(artist, finished.map(item => item.bytes), stickerPackBuilder) : undefined;
+    const pack = batch ? await localStickerStep(
+      () => packFor(artist, finished.map(item => item.bytes), stickerPackBuilder), active, retry) : undefined;
     if (!active()) return;
-    failure = '贴纸没能确认送达，先看看有没有收到吧。';
+    failure = '贴纸没能确认送达，请先检查是否收到，避免重复发送。';
     progress?.({ stage: 'sending' });
     if (!active()) return;
     outcome = 'unknown';
@@ -644,6 +663,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     // separately so a member can quote a sticker they took out of the pack.
     const brief = deliveryRuns.artBrief(runId, port.sessionKey);
     const works = [];
+    let archived = 0;
     for (const { bytes, description, idea, text, original } of finished) {
       let editable = false;
       if (input.action !== 'convert') {
@@ -652,18 +672,38 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
           const saved = animated ? await album.saveAnimated(bytes, info, Date.now(), original)
             : album.save(bytes, info, Date.now(), original);
           editable = !!original;
+          archived++;
           if (brief?.duel) album.markUsed(saved);
         } catch { api.logger.warn('amadeus sticker archive unavailable'); }
       }
       works.push({ medium: 'sticker' as const, idea, caption: text, editable });
     }
     rememberArtBatch(brief, receipt.messageId, works);
+    if (input.action !== 'convert') trace?.({ stage: 'archived', completed: archived, total });
     api.logger.info('amadeus sticker delivered');
-  } catch {
+  } catch (error) {
     if (outcome === 'sent') return;
+    const trace = assignment?.trace ?? status?.trace;
+    if (error instanceof StickerLocalFailure) {
+      trace?.({ stage: 'local_failure', reason: error.reason });
+      failure = error.reason === 'pack_busy' ? '贴纸打包未完成，尚未发出。'
+        : error.reason === 'render_rejected' ? '未能把素材处理成可发送的贴纸，尚未发出。'
+        : '贴纸处理暂时不可用，尚未发出。';
+    } else if (error instanceof Error && error.message === 'invalid_sticker_sheet') {
+      trace?.({ stage: 'sheet_invalid' });
+      failure = '没能从整版图里完整分出指定数量的贴纸，整包尚未发出。';
+    } else if (error instanceof Error && error.message === 'sticker_review_failed') {
+      trace?.({ stage: 'review_rejected' });
+      failure = '有贴纸未通过验稿，整包尚未发出。';
+    } else if (error instanceof Error && error.message === 'invalid_sticker_review') {
+      failure = '这套贴纸暂时没能完成验稿，整包尚未发出。';
+    }
     api.logger.warn('amadeus sticker job failed');
     if (assignment) throw new StickerFailure(failure, outcome);
-    if (active()) await port.sendText(failure, false, undefined, 'art_handoff');
+    if (!active()) return;
+    const line = await artFailureText(api, actor, 'sticker', port.artRequest ?? port.artTranscript ?? '', failure,
+      delegate ? 'requester' : 'creator', language);
+    if (active()) await port.sendText(line, false, undefined, 'art_handoff');
   } finally {
     if (status) status.finish(outcome);
     else if (!assignment && active()) void port.endImageStatus?.('❌').catch(() => undefined);

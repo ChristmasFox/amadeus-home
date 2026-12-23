@@ -293,6 +293,7 @@ export async function deliverDelegation(
       await deliverSticker(api, port, runId, work.input, options, 'chinese', {
         sender,
         progress: sticker.progress,
+        trace: sticker.trace,
         reference: refs[0]?.buffer,
         active,
       });

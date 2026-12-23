@@ -4,6 +4,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { getChannelRuntimeContext } from 'openclaw/plugin-sdk/channel-runtime-context';
 import { ownerRouting } from './config.js';
 import { ownerDigits } from './dm-digest.js';
+import { StickerLocalFailure } from './sticker-local.js';
 
 export type StickerPack = {
   name: string;
@@ -98,6 +99,7 @@ export function preparePack(name: string, id: string, stickers: string[]): Promi
     const child = execFile('/usr/bin/python3', ['-I', '-c', build], {
       timeout: 12_000, maxBuffer: 7 * 1024 * 1024, env: { PATH: '/usr/bin:/bin' },
     }, (error, output) => {
+      if (error?.killed || error?.code === 'EAGAIN') return reject(new StickerLocalFailure('pack_busy'));
       if (error) return reject(Error('invalid_stickers'));
       try {
         const result = JSON.parse(output);

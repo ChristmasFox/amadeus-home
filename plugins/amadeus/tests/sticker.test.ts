@@ -13,6 +13,7 @@ import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { blue, buildTestPack, unpack } from './sticker-pack-fixture.js';
 import { proofChoices } from '../src/sticker-sheet.js';
+import { StickerLocalFailure } from '../src/sticker-local.js';
 import type { StickerPack } from '../src/sticker-pack.js';
 import { StickerAlbum } from '../src/sticker-album.js';
 import { registerSticker, selectSticker, validSticker, type StickerRequest, type StickerDeliveryOptions } from '../src/sticker.js';
@@ -36,7 +37,8 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const messages: string[] = [];
   const firstFrames: string[] = [];
   const packs: StickerPack[] = [];
-  const faults = { pack: '', failAt: 0, returnGif: false, holdSecond: undefined as Promise<void> | undefined };
+  const faults = { pack: '', failAt: 0, returnGif: false, holdSecond: undefined as Promise<void> | undefined, wording: '' };
+  const reports: string[] = [];
   const overrides: StickerDeliveryOptions = {};
   const reviews: string[][] = [];
   const sources: Buffer[] = [];
@@ -51,12 +53,13 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const designsBy: string[] = [];
   const requests: {quality?: string; count: number; size: string; imageRouteContext: {sticker: boolean; nativeGif?: boolean}; prompt: string; inputImages?: {buffer: Buffer}[]}[] = [];
   const api = {
-    config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)}, logger: {info() {}, warn() {}},
+    config: {agents:{defaults:{mediaModels:{image:'configured/image'}}}}, pluginConfig: {labLifeStateFile: join(state || tmpdir(),state ? 'life.json' : runId)},
+    logger: {info(line: string) { reports.push(line); }, warn() {}},
     runtime: { state: {resolveStateDir: () => state},
       agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
       subagent: { complete: async ({agentId}: {agentId: string}) => {
         designsBy.push(agentId);
-        return { text: 'high|sleepy cat hiding in a hat' };
+        return { text: faults.wording || 'high|sleepy cat hiding in a hat' };
       } },
       imageGeneration: {
       async generate(req: typeof requests[number]) {
@@ -79,6 +82,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     },
     stickerPackBuilder: async (...args) => {
       if (faults.pack === 'build') throw Error('invalid_stickers');
+      if (overrides.stickerPackBuilder) return overrides.stickerPackBuilder(...args);
       return buildTestPack(...args);
     },
     stickerMotionRenderer: async (_, input) => Buffer.from('motion:' + input.text),
@@ -149,7 +153,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     if (!check(params, id, session)) return tool.execute(id, params);
   };
   const legacyOrder = (request: StickerRequest) => assert.ok(deliveryRuns.claimSticker(runId, sessionKey, request));
-  return {overrides,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId,tool,check,legacyOrder};
+  return {overrides,reports,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId,tool,check,legacyOrder};
 }
 
 test('queued owns the order before any after hook, through agent failure and plan reentry', async () => {
@@ -758,6 +762,57 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
     });
   }
 }
+
+test('local retries reuse the finished work and report only anonymous timing and counts', async () => {
+  const job = turn('mayuri');
+  const sources: Buffer[] = [];
+  const archives: string[][] = [];
+  job.overrides.stickerRenderer = async (bytes, design) => {
+    sources.push(bytes);
+    if (sources.length === 2) throw new StickerLocalFailure('render_transport');
+    const result = Buffer.from(design.text!);
+    return { variants: [result], preview: result };
+  };
+  job.overrides.stickerPackBuilder = async (name, id, cards) => {
+    archives.push(cards);
+    if (archives.length === 1) throw new StickerLocalFailure('pack_busy');
+    return buildTestPack(name, id, cards);
+  };
+  await job.submit({ command: { action: 'batch', operation: 'create', items: pair, receiptText: '一早一晚' } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.requests.length, 1);
+  assert.equal(sources.length, 3);
+  assert.equal(sources[1], sources[2]);
+  assert.equal(archives.length, 2);
+  assert.deepEqual(archives[0], archives[1]);
+  assert.equal(job.packs.length, 1);
+  const log = job.reports.filter(s => s.startsWith('amadeus sticker {')).map(s => JSON.parse(s.slice(s.indexOf('{'))));
+  assert.equal(new Set(log.map(row => row.order)).size, 1);
+  assert.ok(log.every(row => Number.isInteger(row.ms) && row.ms >= 0));
+  assert.deepEqual(log.filter(row => row.stage === 'retry').map(row => row.reason), ['render_transport', 'pack_busy']);
+  assert.equal(log.at(-1).stage, 'sent');
+  assert.doesNotMatch(JSON.stringify(log), /晴空|晚安|一早一晚|whatsapp|@g\.us/);
+});
+
+test('a rejected render stops once and the right creator explains it in their own words', async () => {
+  for (const actor of ['main', 'okabe', 'mayuri']) {
+    const job = turn(actor, [], '', false, undefined, false, undefined, 'peer');
+    job.faults.wording = '晚安那一张还没裁好，先等我一下。';
+    let attempts = 0;
+    job.overrides.stickerRenderer = async () => {
+      attempts++;
+      throw new StickerLocalFailure('render_rejected');
+    };
+    await job.submit({ command: { action: 'batch', operation: 'create', items: pair } });
+    job.plan.finalize({});
+    await Promise.all(job.jobs);
+    assert.equal(attempts, 1);
+    assert.deepEqual(job.packs, []);
+    assert.deepEqual(job.designsBy, [actor]);
+    assert.equal(job.messages.filter(line => line === job.faults.wording).length, 1);
+  }
+});
 
 test('failed batches never leak a partial sticker, retry as singles or archive without a matching receipt', async t => {
   for (const fault of ['render', 'duplicate', 'build', 'transport', 'receipt']) {

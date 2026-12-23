@@ -2,6 +2,7 @@ import { validateAnimatedSticker } from './animated-sticker.js';
 import { readFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { lettering, type StickerOptions } from './sticker-design.js';
+import { StickerLocalFailure } from './sticker-local.js';
 export { stickerStyles, stickerLayouts, type StickerOptions } from './sticker-design.js';
 
 async function runRenderer(source: Buffer, options: StickerOptions, proofs: boolean,
@@ -13,34 +14,42 @@ async function runRenderer(source: Buffer, options: StickerOptions, proofs: bool
       (keepBackground !== undefined && typeof keepBackground !== 'boolean')) {
     throw Error('invalid_sticker_input');
   }
-  const token = (await readFile('/run/secrets/amadeus_sticker_token', 'utf8')).trim();
-  if (!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid_sticker_credential');
+  const token = (await readFile('/run/secrets/amadeus_sticker_token', 'utf8').catch(() => '')).trim();
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new StickerLocalFailure('render_credential');
   const header = Buffer.from(JSON.stringify({
     ...lettering(options), font: options.font ?? 'auto', keepBackground, proofs, animated: options.animated,
   }) + '\n');
   const limit = proofs ? 3_000_000 : options.animated ? 500_000 : 100_000;
+  const timeout = AbortSignal.timeout(options.animated ? 50_000 : 20_000);
   return new Promise((resolve, reject) => {
     const req = request({
       agent: false, hostname: 'host.docker.internal', port: 18796, path: '/v1/render', method: 'POST',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(options.animated ? 45_000 : 15_000)]),
+      signal: AbortSignal.any([signal, timeout]),
       headers: { Authorization: 'Bearer ' + token, 'Content-Length': header.length + source.length },
     }, res => {
       const size = Number(res.headers['content-length']);
       if (res.statusCode !== 200 || !Number.isInteger(size) || size < 1 || size > limit) {
         res.destroy();
-        reject(Error('sticker_render_failed'));
+        const status = res.statusCode;
+        const reason = status === 504 ? 'render_timeout'
+          : status === 503 || status === 429 ? 'render_busy'
+          : status === 401 || status === 403 ? 'render_credential' : 'render_rejected';
+        reject(new StickerLocalFailure(reason));
         return;
       }
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
-      res.on('error', () => reject(Error('sticker_render_failed')));
+      res.on('error', () => reject(new StickerLocalFailure('render_transport')));
       res.on('end', () => {
         const data = Buffer.concat(chunks);
-        if (data.length !== size) reject(Error('sticker_render_failed'));
+        if (data.length !== size) reject(new StickerLocalFailure('render_transport'));
         else resolve(data);
       });
     });
-    req.on('error', () => reject(signal.aborted ? signal.reason : Error('sticker_render_failed')));
+    req.on('error', () => {
+      if (signal.aborted && signal.reason?.name !== 'TimeoutError') return reject(signal.reason);
+      reject(new StickerLocalFailure(timeout.aborted || signal.aborted ? 'render_timeout' : 'render_transport'));
+    });
     req.write(header);
     req.end(source);
   });
