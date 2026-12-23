@@ -262,7 +262,7 @@ export function patchWhatsAppNativeBatchingSource(original) {
   return patchGroupRounds(patchWhatsAppSingleTextSource(patchWhatsAppConversationBatchingSource(original)));
 }
 
-const roundMarker = 'amadeus-whatsapp-group-round-v1';
+const roundMarker = 'amadeus-whatsapp-group-round-v2';
 
 export function createGroupRounds(dispatch) {
   const queues = new Map();
@@ -300,21 +300,41 @@ export function mergeGroupRound(messages, visibleQuote, mediaFor) {
   if (messages.length === 1) return last;
   const senders = new Map();
   const mediaList = [];
+  const context = [];
   const body = messages.map(msg => {
     const sender = msg.platform.senderJid ?? msg.admission.sender.id;
     if (!senders.has(sender)) senders.set(sender, senders.size + 1);
-    const images = (mediaFor(msg.payload) ?? []).map(media => mediaList.push(media));
+    const author = { speaker: senders.get(sender), name: msg.platform.senderName };
     const quote = msg.quote && visibleQuote(msg);
-    return JSON.stringify({
-      speaker: senders.get(sender), name: msg.platform.senderName,
-      text: msg.payload.body, images: images.length ? images : undefined,
-      quote: quote ? { name: quote.sender?.label, text: quote.body } : undefined
-    });
+    const row = { ...author, text: msg.payload.body };
+    if (quote) row.quote = { name: quote.sender?.label, text: quote.body };
+    // WhatsApp also downloads media from a quoted message when the reply is
+    // text only. Only native attachments have their own media context.
+    const entries = msg.payload.channelStructuredContext ?? [];
+    const fromQuote = msg.quote?.media && !entries.some(entry => entry.type === 'media');
+    const mediaRow = fromQuote ? row.quote : row;
+    const media = mediaRow ? mediaFor(msg.payload) ?? [] : [];
+    if (media.length) {
+      const images = [];
+      const descriptions = media.map(item => {
+        const kind = item.kind === 'sticker' ? '贴纸' : '图片';
+        // Failed downloads have no image slot. Keep later senders' numbers aligned.
+        if (!item.path && !item.url) return kind + '（无法加载）';
+        const index = mediaList.push(item);
+        images.push(index);
+        return `${kind}（附件 ${index}）`;
+      });
+      if (images.length) mediaRow.images = images;
+      mediaRow.action = '发了' + descriptions.join('、');
+    }
+    for (const entry of entries) {
+      context.push({ ...entry, payload: { ...entry.payload, ...author, images: row.images } });
+    }
+    return JSON.stringify(row);
   }).join('\n');
   const mixed = senders.size > 1;
   const jids = [...new Set(messages.flatMap(msg => msg.group?.mentions?.jids ?? []))];
   const mentioned = messages.some(msg => msg.groupMention?.wasMentioned ?? msg.wasMentioned);
-  const context = messages.flatMap(msg => msg.payload.channelStructuredContext ?? []);
   return {
     ...last,
     group: jids.length ? { ...last.group, mentions: { ...last.group?.mentions, jids } } : last.group,
@@ -337,6 +357,14 @@ export function mergeGroupRound(messages, visibleQuote, mediaFor) {
 const roundHelpers = `// ${roundMarker}
 ${createGroupRounds}
 ${mergeGroupRound}
+function amadeusGroupRoundPrompt(msg, base) {
+  if (!msg.amadeusRound) return base;
+  return [
+    base,
+    "请用一条自然的群聊回复回应本轮所有人的所有话题，包括闲聊、图片、表情和贴纸。简短接话即可，不要沉默。",
+    msg.amadeusMixedRound && "本轮有多位群友，按 speaker 区分。每行的原话（text）和发图动作（action）都属于该行发言人，哪怕贴纸没有配文。images 是从 1 开始的附件序号，quote 里的话和附件只属于被引用者。不要混用不同人的权限。换人接话时，语音和文字都要点明对象，优先用群内称呼，称呼不明就说「发贴纸的那位」等。别让一个「你」指向两个人，也不要念出编号。"
+  ].filter(Boolean).join("\\n");
+}
 function amadeusRoundCandidate(msg, config) {
   const { admission, platform, payload } = msg;
   if (admission.conversation.kind !== "group" || admission.ingress?.admission !== "dispatch"
@@ -400,10 +428,7 @@ export function patchGroupRounds(source) {
     }
     ${voice}`);
   insert('const commandAuthorized = shouldCheckCommandAuth ?', 'const commandAuthorized = params.msg.amadeusMixedRound ? false : shouldCheckCommandAuth ?');
-  insert('groupSystemPrompt: conversationSystemPrompt,', `groupSystemPrompt: params.msg.amadeusRound ? [
-      conversationSystemPrompt,
-      "请用一条自然的群聊回复回应本轮所有人的所有话题，包括闲聊、图片、表情和贴纸。简短接话即可，不要沉默。多人消息按 speaker 区分，images 是从 1 开始的附件序号。不要把不同人的话、引用或权限混在一起。"
-    ].filter(Boolean).join("\\n") : conversationSystemPrompt,`);
+  insert('groupSystemPrompt: conversationSystemPrompt,', 'groupSystemPrompt: amadeusGroupRoundPrompt(params.msg, conversationSystemPrompt),');
   return source;
 }
 

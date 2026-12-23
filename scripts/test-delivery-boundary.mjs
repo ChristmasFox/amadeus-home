@@ -214,6 +214,8 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
   const admission = functionNode('requireWhatsAppInboundAdmission', source);
   const functions = source.slice(source.indexOf('const ingressLifecycleKey = Symbol('),
     source.indexOf('//#region extensions/whatsapp/src/inbound/media.ts'));
+  const roundFunctions = source.slice(source.indexOf('function createGroupRounds(dispatch)'),
+    source.indexOf('function createWebOnMessageHandler(params)'));
   const activation = functionNode('resolveGroupActivationFor', source);
   const writes = [];
   const resolveActivation = vm.runInNewContext(`${source.slice(activation.start, activation.end)}; resolveGroupActivationFor`, {
@@ -246,7 +248,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
     const create = vm.runInNewContext(`
       ${source.slice(admission.start, admission.end)}
       ${functions}
-      ${source.slice(source.indexOf('// amadeus-whatsapp-group-round-v1'), source.indexOf('function createWebOnMessageHandler(params)'))}
+      ${roundFunctions}
       (options) => {
         const cfg = options.cfg;
         ${policy}
@@ -296,7 +298,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       const processAdmitted = vm.runInNewContext(`
         ${source.slice(admission.start, admission.end)}
         ${functions}
-        ${source.slice(source.indexOf('// amadeus-whatsapp-group-round-v1'), source.indexOf('function createWebOnMessageHandler(params)'))}
+        ${roundFunctions}
         (msg, process) => {
           const params = {};
           globalThis.processMessage = process;
@@ -363,6 +365,75 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       assert.equal(turns[2].payload.body, '🙂');
       assert.equal(turns[2].amadeusRound, true);
       assert.deepEqual(read.splice(0), ['🙂']);
+
+      // A captionless native sticker is its own contribution even after someone else's text.
+      const sticker = chat('', bob, { kind: 'sticker', type: 'image/webp', path: 'sticker.webp' });
+      sticker.event.id = sticker.readReceipt = 'sticker';
+      await roundQueue.enqueue(chat('Ready?', alice));
+      await tick(1);
+      await tick(250);
+      await roundQueue.enqueue(sticker);
+      await tick(1);
+      await tick(3000);
+      assert.equal(turns.length, 4);
+      const mixed = turns[3];
+      const rows = mixed.payload.body.split('\n').map(line => JSON.parse(line));
+      assert.deepEqual(rows[0], { speaker: 1, name: 'Alice', text: 'Ready?' });
+      assert.deepEqual(rows[1], { speaker: 2, name: 'Bob', text: '', images: [1], action: '发了贴纸（附件 1）' });
+      assert.deepEqual(structuredClone(mixed.payload.channelStructuredContext[0].payload), {
+        kind: 'sticker', speaker: 2, name: 'Bob', images: rows[1].images,
+      });
+      assert.equal(mixed.payload.mediaList[0].path, 'sticker.webp');
+      assert.equal(mixed.platform.senderJid, undefined);
+      assert.equal(mixed.amadeusMixedRound, true);
+      assert.deepEqual(read.splice(0), ['Ready?', 'sticker']);
+      assert.equal(roundQueue.hasPendingWork(), false);
+
+      const { merge, prompt } = vm.runInNewContext(`${functions}\n${roundFunctions}
+        ({ merge: (messages, visible) => mergeGroupRound(messages, visible, amadeusPayloadMediaList),
+           prompt: amadeusGroupRoundPrompt })`);
+      assert.match(prompt(mixed, 'base'), /^base\n[\s\S]*换人[\s\S]*称呼/u);
+      assert.doesNotMatch(prompt(mixed, 'base'), /Alice|Bob|Ready\?/u);
+      assert.doesNotMatch(prompt(turns[0], ''), /换人/u);
+      assert.equal(prompt(sticker, 'base'), 'base');
+      assert.equal(merge([sticker]), sticker);
+
+      // A text reply may carry a downloaded copy of the quoted sticker. Only
+      // native media belongs to the person replying, even with a visible quote.
+      const reply = chat('Nice!', alice);
+      reply.quote = { media: { kind: 'sticker' } };
+      reply.payload.media = { kind: 'sticker', path: 'quoted.webp' };
+      const visible = () => ({ sender: { label: 'Carol' }, body: 'visible' });
+      const quoted = merge([reply, sticker], visible);
+      const [comment, play] = quoted.payload.body.split('\n').map(line => JSON.parse(line));
+      assert.equal(comment.images, undefined);
+      assert.equal(comment.action, undefined);
+      assert.deepEqual(comment.quote, { name: 'Carol', text: 'visible', images: [1], action: '发了贴纸（附件 1）' });
+      assert.deepEqual(play.images, [2]);
+      assert.deepEqual(Array.from(quoted.payload.mediaList, item => item.path), ['quoted.webp', 'sticker.webp']);
+      const hidden = merge([reply, sticker], () => null);
+      assert.doesNotMatch(hidden.payload.body, /quote|Carol|visible/u);
+      assert.deepEqual(Array.from(hidden.payload.mediaList, item => item.path), ['sticker.webp']);
+      assert.deepEqual(JSON.parse(hidden.payload.body.split('\n')[1]).images, [1]);
+      const album = photo(6);
+      album.payload.mediaList = [album.payload.media, photo(7).payload.media];
+      album.platform.senderName = 'Bob';
+      const alternating = merge([sticker, album, { ...sticker, quote: reply.quote }], visible);
+      const contributions = alternating.payload.body.split('\n').map(line => JSON.parse(line));
+      assert.deepEqual(contributions.map(row => [row.speaker, row.images]), [[1, [1]], [2, [2, 3]], [1, [4]]]);
+      assert.equal(contributions[2].quote.images, undefined);
+      assert.deepEqual(Array.from(alternating.payload.channelStructuredContext, entry => [entry.payload.speaker, [...entry.payload.images]]),
+        [[1, [1]], [2, [2, 3]], [1, [4]]]);
+      assert.equal(sticker.payload.channelStructuredContext[0].payload.speaker, undefined);
+      const missing = chat('[whatsapp attachment unavailable]', alice, { kind: 'image' });
+      const partial = merge([missing, sticker]);
+      const [failed, loaded] = partial.payload.body.split('\n').map(line => JSON.parse(line));
+      assert.equal(failed.images, undefined);
+      assert.match(failed.action, /无法加载/u);
+      assert.deepEqual(loaded.images, [1]);
+      assert.equal(partial.payload.media.path, 'sticker.webp');
+      assert.equal(partial.payload.channelStructuredContext[1].payload.name, 'Bob');
+      console.log('WHATSAPP_GROUP_MEDIA_ATTRIBUTION=passed');
       console.log('WHATSAPP_GROUP_ROUNDS=passed');
     }
     const group = queue();
