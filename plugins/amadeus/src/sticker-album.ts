@@ -97,37 +97,71 @@ export class StickerAlbum {
   }
 
   save(bytes: Buffer, info: StickerInfo, now = Date.now(), draft?: Draft): string {
-    if (!staticWebP(bytes)) throw Error('invalid_static_sticker');
-    return this.store(bytes, info, now, draft);
+    return this.store(bytes, info, now, draft, 'save');
+  }
+
+  archive(bytes: Buffer, info: StickerInfo, draft?: Draft): string | undefined {
+    return this.store(bytes, info, Date.now(), draft, 'archive');
   }
 
   async saveAnimated(bytes: Buffer, info: StickerInfo, now = Date.now(), draft?: Draft) {
     await validateAnimatedSticker(bytes);
-    return this.store(bytes, info, now, draft);
+    return this.store(bytes, info, now, draft, 'animated');
   }
 
-  private store(bytes: Buffer, info: StickerInfo, now: number, draft?: Draft) {
+  private store(bytes: Buffer, info: StickerInfo, now: number, draft: Draft | undefined, mode: 'save' | 'animated'): string;
+  private store(bytes: Buffer, info: StickerInfo, now: number, draft: Draft | undefined, mode: 'archive'): string | undefined;
+  private store(bytes: Buffer, info: StickerInfo, now: number, draft: Draft | undefined, mode: 'save' | 'archive' | 'animated') {
+    if (mode !== 'animated' && !staticWebP(bytes)) throw Error('invalid_static_sticker');
     const safe = sanitizeEntry(info.description, 'public');
     if (!('text' in safe)) throw Error('invalid_sticker_description');
     const description = [...safe.text.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 100).join('');
     if (!description || !['member', 'main', 'okabe', 'mayuri', 'spontaneous'].includes(info.source))
       throw Error('invalid_sticker_info');
-    const id = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const id = hash.slice(0, 8);
+    const clean = draft && !draft.embedded && info.source !== 'member' && draft.source.length && draft.source.length <= draftLimit
+      ? { source: draft.source, options: JSON.stringify({ ...lettering(draft.options), keepBackground: draft.options.keepBackground }) }
+      : undefined;
+    const interactive = clean && mode !== 'animated' && !draft?.stockDay && info.source !== 'spontaneous';
     return this.write((db) => {
+      const old = db.prepare('SELECT bytes,source,description FROM stickers WHERE id=?').get(id);
+      if (old && !bytes.equals(old.bytes as Uint8Array)) throw Error('sticker_id_collision');
+      let quoted = false;
+      if (mode === 'archive' && interactive && old?.source !== 'member') {
+        const members = Number(db.prepare("SELECT count(*) n FROM stickers WHERE source='member'").get()!.n);
+        if (members > capacity - packAndRevisions) {
+          // Quotes must survive even when member saves leave no room in the visible album.
+          db.exec(`CREATE TABLE IF NOT EXISTS quote_drafts(
+            hash TEXT PRIMARY KEY, source BLOB NOT NULL, options TEXT NOT NULL, description TEXT NOT NULL
+          )`);
+          const prior = old && db.prepare('SELECT source,options FROM drafts WHERE id=?').get(id);
+          db.prepare(`INSERT INTO quote_drafts(hash,source,options,description) VALUES(?,?,?,?)
+            ON CONFLICT(hash) DO UPDATE SET rowid=excluded.rowid`)
+            .run(hash, prior?.source ?? clean.source, prior?.options ?? clean.options, old?.description ?? description);
+          db.prepare(`DELETE FROM quote_drafts WHERE rowid NOT IN (
+            SELECT rowid FROM quote_drafts ORDER BY rowid DESC LIMIT ?
+          )`).run(packAndRevisions);
+          if (members >= capacity) return;
+          quoted = true;
+        }
+      }
       const storeDraft = () => {
-        if (!draft || draft.embedded || info.source === 'member' || !draft.source.length || draft.source.length > draftLimit) return;
-        db.prepare('INSERT OR IGNORE INTO drafts(id,source,options) VALUES(?,?,?)')
-          .run(id, draft.source, JSON.stringify({ ...lettering(draft.options), keepBackground: draft.options.keepBackground }));
+        if (!clean) return;
+        if (quoted) db.prepare(`INSERT OR IGNORE INTO drafts(id,source,options)
+          SELECT ?,source,options FROM quote_drafts WHERE hash=?`).run(id, hash);
+        else db.prepare('INSERT OR IGNORE INTO drafts(id,source,options) VALUES(?,?,?)').run(id, clean.source, clean.options);
       };
-      const old = db.prepare('SELECT bytes FROM stickers WHERE id=?').get(id);
       if (old) {
-        if (!bytes.equals(old.bytes as Uint8Array)) throw Error('sticker_id_collision');
         if (info.source === 'member') {
           db.prepare("UPDATE stickers SET description=?,source='member',added=? WHERE id=?").run(
             description,
             now,
             id,
           );
+        } else if (interactive && old.source !== 'member') {
+          db.prepare(`UPDATE stickers SET rowid=(SELECT max(rowid)+1 FROM stickers),
+            source=CASE WHEN source='spontaneous' THEN ? ELSE source END WHERE id=?`).run(info.source, id);
         }
         storeDraft();
         return id;
@@ -171,11 +205,13 @@ export class StickerAlbum {
   }
 
   draft(bytes: Buffer): (Draft & { description: string }) | undefined {
-    const id = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+    const hash = createHash('sha256').update(bytes).digest('hex');
     return this.query(db => {
       if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='drafts'").get()) return;
-      const row = db.prepare(`SELECT d.source,d.options,s.description FROM drafts d JOIN stickers s USING(id)
-        WHERE d.id=? AND s.bytes=?`).get(id, bytes);
+      let row = db.prepare(`SELECT d.source,d.options,s.description FROM drafts d JOIN stickers s USING(id)
+        WHERE d.id=? AND s.bytes=?`).get(hash.slice(0, 8), bytes);
+      if (!row && db.prepare("SELECT 1 FROM sqlite_master WHERE name='quote_drafts'").get())
+        row = db.prepare('SELECT source,options,description FROM quote_drafts WHERE hash=?').get(hash);
       if (row) return { source: Buffer.from(row.source as Uint8Array), description: String(row.description),
         options: JSON.parse(String(row.options)) as StickerOptions };
     });

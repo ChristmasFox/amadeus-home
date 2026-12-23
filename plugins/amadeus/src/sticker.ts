@@ -253,7 +253,7 @@ function matchesCount(operation: unknown, count: number, requested: unknown, ani
 
 function publicPackName(raw: unknown) {
   if (typeof raw !== 'string' || raw.length > packNameLimit) return;
-  const normalized = raw.normalize('NFKC');
+  const normalized = raw.normalize('NFKC').replace(/\p{Dash_Punctuation}/gu, '-');
   if (/[\p{C}\p{Zl}\p{Zp}@/\\<>`{}]|agent:|media:|NO_REPLY|HEARTBEAT_OK/iu.test(normalized)) return;
   const numbers = normalized.match(/\d(?:[().\s-]*\d){6,}/gu);
   if (numbers?.some(number => /[().]/u.test(number)) || /\d{1,3}(?:\s*\.\s*\d{1,3}){3}/u.test(normalized)) return;
@@ -704,10 +704,10 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
             description: batch && 'reason' in sanitizeEntry(description, 'public') ? '原创贴纸' : description,
           };
           const saved = animated ? await album.saveAnimated(bytes, info, Date.now(), original)
-            : album.save(bytes, info, Date.now(), original);
+            : album.archive(bytes, info, original);
           editable = !!original;
           archived++;
-          if (brief?.duel) album.markUsed(saved);
+          if (brief?.duel && saved) album.markUsed(saved);
         } catch { api.logger.warn('amadeus sticker archive unavailable'); }
       }
       works.push({ medium: 'sticker' as const, idea, caption: text, editable });

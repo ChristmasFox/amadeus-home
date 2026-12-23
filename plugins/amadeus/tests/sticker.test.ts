@@ -1219,7 +1219,12 @@ for (const members of [995, 1000]) {
     await Promise.all(next.jobs);
     assert.ok(open().draft(webp));
     assert.equal(open().draft(cover), undefined);
-    assert.ok(open().draft(cards[1]!));
+    const second = cards[1]!;
+    const prior = open().draft(second);
+    assert.ok(prior);
+    album.archive(second, { source: 'mayuri', description: prior.description },
+      { source: Buffer.from('reissued'), options: { text: '新字' } });
+    assert.deepEqual(open().draft(second), prior);
   });
 }
 
