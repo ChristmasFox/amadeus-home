@@ -23,7 +23,7 @@ export class StickerSheetError extends Error {
 const slice = String.raw`
 import base64, io, json, math, re, sys
 from collections import Counter
-from PIL import Image, ImageChops, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageOps, ImageStat, ImageDraw, ImageFilter
 
 def reject(image, reason):
     print(json.dumps(dict(reason=reason, width=image.width, height=image.height)))
@@ -46,10 +46,10 @@ def coverage(strip, axis):
     density = strip.resize(size, Image.Resampling.BOX).tobytes()
     return bytes(map(max, strip.getprojection()[axis], density))
 
-def narrow_bridge(band, center):
+def narrow_bridge(band, center, margin):
     before = band[:center].rsplit(b"\x00", 1)[-1]
     after = band[center:].split(b"\x00", 1)[0]
-    if not before or not after:
+    if min(len(before), len(after)) < 2 * margin:
         return False
     return min(max(before), max(after)) > 4 * max(before[-1], after[0])
 
@@ -59,17 +59,18 @@ def gutter(projection, center, size):
     best, limits = 0, (center, center)
     start = center - radius
     band = projection[start:center + radius]
-    if narrow_bridge(band, radius):
+    if narrow_bridge(band, radius, margin):
         return limits
     for gap in re.finditer(b"\x00+", band):
         width = gap.end() - gap.start()
-        if width < 2 * margin:
+        if width < 2 * math.ceil(size / 128):
             continue
         left, right = start + gap.start(), start + gap.end()
-        distance = max(left + margin - center, center - right + margin, 0)
+        inset = min(margin, width // 2)
+        distance = max(left + inset - center, center - right + inset, 0)
         score = min(width, size / 8) / (size / 10 + distance)
         if score > best:
-            best, limits = score, (left + margin, right - margin)
+            best, limits = score, (left + inset, right - inset)
     return limits
 
 def cuts(projections, count):
@@ -90,6 +91,32 @@ def shared_spans(boundaries):
     lines = list(zip(*boundaries))
     return [(max(a), min(b)) for a, b in zip(lines, lines[1:])]
 
+def left_ownership(mask, x, y, bottom, pad):
+    band = mask.crop((x - pad, y, x + pad, bottom))
+    if not band.crop((pad - 1, 0, pad + 1, band.height)).getbbox():
+        return None
+    band = band.filter(ImageFilter.MaxFilter(5))
+    band.paste(255, (0, 0, 1, band.height))
+    band.paste(255, (band.width - 1, 0, band.width, band.height))
+    ImageDraw.floodfill(band, (0, 0), 1)
+    if band.getpixel((band.width - 1, 0)) == 1:
+        return None
+    ImageDraw.floodfill(band, (band.width - 1, 0), 2)
+    if band.getextrema()[1] == 255:
+        return None
+    pixels = band.tobytes()
+    rows = [pixels[i:i+band.width] for i in range(0, len(pixels), band.width)]
+    side = bytearray()
+    for y in range(band.height):
+        nearby = rows[max(0, y - pad // 2):y + pad // 2 + 1]
+        left = max(row.rfind(b"\x01") for row in nearby)
+        right = min(row.find(b"\x02") for row in nearby)
+        if left >= right:
+            return None
+        stop = (left + right + 1) // 2
+        side.extend(b"\xff" * stop + b"\x00" * (band.width - stop))
+    return Image.frombytes("L", band.size, bytes(side))
+
 def grid(mask, columns, rows):
     def column_cuts(spans):
         return cuts([coverage(mask.crop((0, y, mask.width, end)), 0) for y, end in spans], columns)
@@ -97,16 +124,30 @@ def grid(mask, columns, rows):
     step = mask.height / rows
     xs = column_cuts((round((i + 1/3) * step), round((i + 2/3) * step)) for i in range(rows))
     ys = cuts([coverage(mask.crop((x, 0, end, mask.height)), 1) for x, end in shared_spans(xs)], rows)
+    pad = min(24, round(mask.width / columns / 24))
     for i, row in enumerate(column_cuts(shared_spans(ys))):
+        edges = [None]
+        for j, x in enumerate(row[1:-1]):
+            top, bottom = ys[j][i:i+2]
+            same = [top, bottom] == ys[j+1][i:i+2]
+            edges.append(left_ownership(mask, x, top, bottom, pad) if same else None)
+        edges.append(None)
         for j, (x, right) in enumerate(zip(row, row[1:])):
-            yield x, ys[j][i], right, ys[j][i + 1]
+            left_edge, right_edge = edges[j:j+2]
+            if left_edge:
+                x -= pad
+            if right_edge:
+                right += pad
+            yield (x, ys[j][i], right, ys[j][i + 1]), left_edge, right_edge
 
 def split(image, columns, rows, count):
     width, height = image.width / columns, image.height / rows
-    if min(width, height) < 512:
+    short, long = sorted((width, height))
+    if width * height < 512 ** 2:
         reject(image, "low_resolution")
-    if not 0.85 <= width / height <= 1.18:
+    if 3 * long > 4 * short:
         reject(image, "wrong_aspect")
+    min_art = short / 10 if short >= 512 and 0.85 <= width / height <= 1.18 else 256
     flat = Image.new("RGB", image.size, "white")
     flat.paste(image, mask=image.getchannel("A"))
     red, green, blue = flat.split()
@@ -114,11 +155,17 @@ def split(image, columns, rows, count):
     mask = ink_with_perimeter_neighbor(ink)
     remaining = mask.copy()
     result, signatures, rejected = [], [], Counter()
-    for rect in grid(mask, columns, rows):
+    for rect, left_edge, right_edge in grid(mask, columns, rows):
         part = mask.crop(rect)
-        if ImageChops.difference(part, remaining.crop(rect)).getbbox():
+        omit = Image.new("L", part.size)
+        if left_edge:
+            omit.paste(left_edge, (0, 0))
+        if right_edge:
+            omit.paste(ImageOps.invert(right_edge), (part.width - right_edge.width, 0))
+        part.paste(0, mask=omit)
+        if ImageChops.subtract(part, remaining.crop(rect)).getbbox():
             reject(image, "ambiguous_grid")
-        remaining.paste(0, rect)
+        remaining.paste(0, rect, part)
         box = part.getbbox()
         if len(result) == count:
             if box:
@@ -129,13 +176,15 @@ def split(image, columns, rows, count):
             rejected["empty"] += 1
             continue
         left, top, end, base = box
-        if min(left, top, part.width - end, part.height - base) < min(width, height) / 100:
+        if min(left, top, part.width - end, part.height - base) < min(width, height) / 128:
             rejected["edge"] += 1
             continue
-        if min(end - left, base - top) < min(width, height) / 10:
+        if min(end - left, base - top) < min_art:
             rejected["small"] += 1
             continue
-        sig = flat.crop(rect).crop(box).resize((32, 32))
+        paper = flat.crop(rect)
+        paper.paste("white", mask=omit)
+        sig = paper.crop(box).resize((32, 32))
         if any(max(ImageStat.Stat(ImageChops.difference(sig, prior)).mean) < 1.5 for prior in signatures):
             rejected["duplicate"] += 1
             continue
@@ -143,6 +192,7 @@ def split(image, columns, rows, count):
         tile = image.crop(rect)
         dust = ink.crop(rect)
         dust.paste(0, box)
+        dust = ImageChops.lighter(dust, omit)
         if dust.getbbox():
             background = 0 if tile.getchannel("A").getextrema()[0] < 255 else "white"
             tile.paste(background, mask=dust)
