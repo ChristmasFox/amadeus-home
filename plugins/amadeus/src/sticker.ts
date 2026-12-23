@@ -1,5 +1,6 @@
 import { stickerLimit, STICKER_CAPACITY, STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
 import { randomBytes } from 'node:crypto';
+import { sanitizeEntry } from './memory-store.js';
 import { rememberArtBatch } from './art-history.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
 import { preparePack, registerStickerPackPreview, type StickerPack } from './sticker-pack.js';
@@ -35,7 +36,7 @@ type Design = StickerOptions & {
   letteringMode?: 'local' | 'image'; referenceMode?: ReferenceMode; quality?: ArtQuality; description?: string;
 };
 type Extra = Design & { prompt?: string };
-export type MakeSticker = TaskIntro & Design & { extras?: Extra[]; sharedPrompt?: string; requestedCount?: number } & (
+export type MakeSticker = TaskIntro & Design & { extras?: Extra[]; packName?: string; sharedPrompt?: string; requestedCount?: number } & (
   | { action: 'animate'; prompt: string; useReference?: boolean }
   | { action: 'caption'; text: string } | { action: 'convert' } | { action: 'revise' }
   | { action: 'create' | 'edit'; prompt: string }
@@ -103,7 +104,10 @@ const generated = ['animate', 'create', 'edit'] as const;
 const local = ['convert', 'caption', 'revise'] as const;
 const actions = [...generated, ...local];
 
+const packNameLimit = 64;
 const batchFields = {
+  packName: Type.Optional(Type.String({ maxLength: packNameLimit,
+    description: '给这套贴纸取一个贴合内容、适合公开展示的短名。用户指定了包名就沿用。' })),
   requestedCount: Type.Optional(Type.Integer({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER,
     description: '用户明确要求的原始总张数，超限时必填。items 只提交本次能做的张数。' })),
   sharedPrompt: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT,
@@ -125,7 +129,7 @@ export function stickerWorkCommands(metadata: Record<string, TSchema>) {
       items: Type.Array(Type.Object(fields, closed), {
         minItems: 2, maxItems: stickerLimit(animated), description: '按顺序填写本次整组设计，每项制作一张。',
       }),
-      ...(fields === localFields ? { requestedCount: batchFields.requestedCount } : batchFields),
+      ...(fields === localFields ? { requestedCount: batchFields.requestedCount, packName: batchFields.packName } : batchFields),
       ...metadata,
     }, { ...closed, description: '一套或多张只提交一次，最多' + STICKER_CAPACITY + '。超额时按上限提交并在回执说明。' });
   return [
@@ -155,6 +159,7 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (!input || typeof input !== 'object') return false;
   const p = input as Record<string, unknown>;
   if (!Object.keys(p).every(k => knownKeys.has(k) || (p.extras !== undefined && Object.hasOwn(batchFields, k)))) return false;
+  if (p.packName !== undefined && typeof p.packName !== 'string') return false;
   if (p.sharedPrompt !== undefined && (!generated.some(value => value === p.action) || !validArtPrompt(p.sharedPrompt))) return false;
   if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'keyword', 'count', 'animated', 'period'].includes(k))
     && (p.keyword === undefined || typeof p.keyword === 'string' && !!p.keyword.trim() && p.keyword.length <= 32 && !/\p{C}/u.test(p.keyword))
@@ -246,8 +251,16 @@ function matchesCount(operation: unknown, count: number, requested: unknown, ani
   return count === Math.min(requested, stickerLimit(operation === 'animate' || (localMotion && !!animatedReference)));
 }
 
+function publicPackName(raw: unknown) {
+  if (typeof raw !== 'string' || raw.length > packNameLimit ||
+      /[\p{C}\p{Zl}\p{Zp}@/\\<>`{}]|agent:|media:|NO_REPLY|HEARTBEAT_OK/iu.test(raw.normalize('NFKC'))) return;
+  const safe = sanitizeEntry(raw, 'public');
+  return 'text' in safe ? safe.text : undefined;
+}
+
 function normalizeBatch(command: Record<string, unknown>, animatedReference?: boolean): Record<string, unknown> | undefined {
-  const { operation, items, requestedCount } = command;
+  const { packName, ...order } = command;
+  const { operation, items, requestedCount } = order;
   const fields = local.some(value => value === operation) ? localFields : designFields;
   if (!actions.some(value => value === operation) || !Array.isArray(items) || items.length < 2) return;
   for (const item of items) {
@@ -262,7 +275,8 @@ function normalizeBatch(command: Record<string, unknown>, animatedReference?: bo
   const localOnly = operation === 'create' || operation === 'edit';
   const selected = items.slice(0, limit).map(item =>
     localOnly && item.letteringMode === 'image' ? { ...item, letteringMode: 'local' } : item);
-  return { ...command, ...(items.length > limit && { requestedCount: original }), items: selected };
+  const title = publicPackName(packName);
+  return { ...order, ...(title && { packName: title }), ...(items.length > limit && { requestedCount: original }), items: selected };
 }
 
 export function stickerBatch(command: Record<string, unknown>, metadata: object = {}) {
@@ -460,12 +474,12 @@ type FinishedSticker = {
   original?: { source: Buffer; options: StickerOptions };
 };
 
-async function packFor(artist: keyof typeof artistNames, cards: Buffer[], build = preparePack) {
+async function packFor(artist: keyof typeof artistNames, cards: Buffer[], build = preparePack, title?: string) {
   if (cards.length < 2 || cards.length > 6 || cards.some(card => !card.length || card.length > 500_000)) {
     throw Error('invalid_stickers');
   }
   const id = randomBytes(16).toString('hex').toUpperCase();
-  const pack = await build(artistNames[artist] + '的贴纸', id, cards.map(card => card.toString('base64')));
+  const pack = await build(title ?? artistNames[artist] + '的贴纸', id, cards.map(card => card.toString('base64')));
   if (pack.stickerPackId !== id || pack.stickers.length !== cards.length) throw Error('invalid_sticker_pack');
   return pack;
 }
@@ -663,7 +677,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (batch) progress?.({ stage: 'packing' });
     if (!active()) return;
     const pack = batch ? await localStickerStep(
-      () => packFor(artist, finished.map(item => item.bytes), stickerPackBuilder), active, retry) : undefined;
+      () => packFor(artist, finished.map(item => item.bytes), stickerPackBuilder,
+        publicPackName(input.packName) ?? publicPackName(finished[0]!.text)), active, retry) : undefined;
     if (!active()) return;
     failure = '贴纸没能确认送达，请先检查是否收到，避免重复发送。';
     progress?.({ stage: 'sending' });
