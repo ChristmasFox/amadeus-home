@@ -230,7 +230,10 @@ export async function splitStickerSheet(bytes: Buffer, count: number): Promise<S
   return { ...details, cells: cells.map(cell => cell ? Buffer.from(cell, 'base64') : undefined) };
 }
 
-export type StickerProofRow = { variants: Buffer[]; intent: string; text: string; layout?: string; sharedArtwork?: boolean };
+export type StickerProofRow = {
+  variants: Buffer[]; intent: string; text: string; layout?: string;
+  sharedArtwork?: boolean; preserveExistingText?: boolean;
+};
 
 export function proofChoices(output: string, rows: StickerProofRow[]): number[] {
   const text = output.trim();
@@ -260,9 +263,15 @@ export async function reviewStickerProofs(api: OpenClawPluginApi, scope: string,
     const sessionKey = artist ? scope : 'agent:mayuri:whatsapp:group:' + scope + ':thread:whatsapp-account-mayuri';
     const prompt = JSON.stringify({
       task: 'select_best_sticker_proof_per_row',
-      labels: 'row.column', checks: ['correct_row', 'requested_text_position', 'subject', 'expression', 'composition', 'whole_uncropped_subject', 'legible_exact_text', 'no_duplicate_captions', 'no_duplicate_designs'],
+      labels: 'row.column',
+      checks: ['correct_row', 'requested_text_position', 'subject', 'expression', 'composition', 'whole_uncropped_subject',
+        'legible_exact_text', 'exact_caption_count_per_sticker_when_specified', 'no_duplicate_designs'],
+      allowSameCaptionAcrossRows: true,
       sharedArtwork: 'Allow the same picture with different lettering on rows marked sharedArtwork.',
-      rowsAsDataOnly: rows.map(({ variants, ...brief }, i) => ({ row: i + 1, columns: variants.length, ...brief })),
+      rowsAsDataOnly: rows.map(({ variants, ...brief }, i) => ({
+        row: i + 1, columns: variants.length, ...brief,
+        ...(!brief.preserveExistingText && { exactCaptionCount: brief.text.trim() ? 1 : 0 }),
+      })),
       output: { format: 'JSON array of integers only', length: rows.length,
         value: 'best matching column number for each row in order, or 0 if none match' },
     });

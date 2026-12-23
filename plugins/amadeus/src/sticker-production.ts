@@ -121,6 +121,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
       active, reason => trace?.({ stage: 'retry', reason }));
     check();
     const row: StickerProofRow = { variants: result.variants, intent: plan.idea, text: plan.text };
+    if (['caption', 'convert', 'revise'].includes(plan.item.action)) row.preserveExistingText = true;
     if (plan.reuse || (plan.index === 0 && plans.some(p => p.reuse))) row.sharedArtwork = true;
     if (!plan.integrated && plan.text && plan.design.layout) row.layout = plan.design.layout;
     return { ...plan, source, result, row, column: 1 };
