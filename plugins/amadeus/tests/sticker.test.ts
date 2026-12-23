@@ -36,7 +36,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   const messages: string[] = [];
   const firstFrames: string[] = [];
   const packs: StickerPack[] = [];
-  const faults = { pack: '', failAt: 0, returnGif: false };
+  const faults = { pack: '', failAt: 0, returnGif: false, holdSecond: undefined as Promise<void> | undefined };
   const overrides: StickerDeliveryOptions = {};
   const reviews: string[][] = [];
   const sources: Buffer[] = [];
@@ -61,6 +61,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
       imageGeneration: {
       async generate(req: typeof requests[number]) {
         requests.push(req);
+        if (requests.length === 2 && faults.holdSecond) await faults.holdSecond;
         if (generationError || requests.length === faults.failAt) throw generationError ?? Error('generation failed');
         return {images:[{buffer: req.imageRouteContext.nativeGif && faults.returnGif ? Buffer.from('GIF89a') : png}]};
       },
@@ -89,7 +90,8 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     assert.equal(count,2);
     assert.equal(bytes.toString(),'preview');
     return '2|这只猫还不肯睡呢～';
-  }, stickerRenderer: async (bytes, input) => {
+  }, stickerRenderer: async (bytes, input, signal) => {
+    if (overrides.stickerRenderer) return overrides.stickerRenderer(bytes, input, signal);
     designs.push([input.style, input.layout]);
     backgrounds.push(input.keepBackground);
     sources.push(bytes);
@@ -604,6 +606,36 @@ test('one batch shares the first source across captions and generates distinct e
 });
 
 const pair = [{ prompt: '晴空', text: '早安' }, { prompt: '夜空', text: '晚安' }];
+test('a long animation order overlaps the next generation with a local proof and reports progress before it finishes', async () => {
+  const job = turn('mayuri');
+  job.faults.returnGif = true;
+  function gate() {
+    let resolve!: () => void;
+    const promise = new Promise<void>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+  const second = gate(), proof = gate(), started = gate();
+  job.faults.holdSecond = second.promise;
+  job.overrides.stickerRenderer = async () => {
+    started.resolve();
+    await proof.promise;
+    return { variants: [webp], preview: webp };
+  };
+  job.submit({ command: { action: 'batch', operation: 'animate', items: pair } });
+  job.plan.finalize({});
+  await started.promise;
+  assert.equal(job.requests.length, 2);
+  assert.ok(!job.messages.some(line => line.includes('已出稿')));
+  proof.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(job.messages.some(line => line.includes('已出稿 1/2')));
+  assert.deepEqual(job.packs, []);
+  second.resolve();
+  await Promise.all(job.jobs);
+  assert.equal(job.packs.length, 1);
+  assert.equal(job.requests.length, 2);
+});
+
 for (const actor of ['main', 'okabe', 'mayuri']) {
   for (const operation of ['create', 'animate']) {
     test(actor + ' delivers one ' + operation + ' pack in a DM with one theater and scissors', async t => {
@@ -980,6 +1012,8 @@ for (const defect of ['split', 'review']) {
     await Promise.all(job.jobs);
     assert.equal(job.requests.length, 2);
     const [sheet, repair] = job.requests.map(request => JSON.parse(request.prompt));
+    assert.ok(job.messages.some(line => line.includes('正在验稿')));
+    assert.ok(job.messages.some(line => line.includes('补画第 2 张')));
     assert.deepEqual(sheet.cells.flat()[1], { prompt: '午饭', embeddedText: '煎蛋' });
     assert.equal(repair.sharedPrompt, '水彩');
     assert.equal(repair.prompt, '午饭');

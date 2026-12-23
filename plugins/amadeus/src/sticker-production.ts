@@ -1,6 +1,7 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { MakeSticker, StickerDeliveryOptions } from './sticker.js';
-import type { ReferenceMode } from './mayuri-art.js';
+import { MAX_ART_PROMPT, type ReferenceMode } from './mayuri-art.js';
+import type { StickerProgress } from './drawing-theater.js';
 import { imageType, isGif } from './native-gif.js';
 import { lettering, type StickerOptions } from './sticker-design.js';
 import { renderStickerProofs } from './sticker-render.js';
@@ -78,17 +79,21 @@ type Plan = ReturnType<typeof stickerPlans>[number];
 export async function prepareStickers(api: OpenClawPluginApi, scope: string, plans: Plan[],
   { stickerRenderer: render = renderStickerProofs, stickerSheetSplitter: split = splitStickerSheet,
     stickerProofReview: review = reviewStickerProofs }: StickerDeliveryOptions,
-  active: () => boolean, generationFailed: (error: unknown, id: string) => void) {
+  active: () => boolean, generationFailed: (error: unknown, id: string) => void,
+  progress?: (event: StickerProgress) => void) {
   const check = () => {
     if (!active()) throw Error('sticker_cancelled');
   };
   const first = plans[0]!;
-  const sheet = plans.length > 1 && first.item.action === 'create' &&
+  const compatible = plans.length > 1 && first.item.action === 'create' &&
     plans.every(({ item, design, reuse }) => !reuse && item.referenceMode === 'none' && !design.keepBackground &&
       (item.quality ?? 'auto') === (first.item.quality ?? 'auto'));
+  const grid = compatible ? sheetRequest(plans.map(plan => plan.artwork), first.item.sharedPrompt) : undefined;
+  const sheet = grid && grid.prompt.length <= MAX_ART_PROMPT ? grid : undefined;
   function generate(plan: Plan, grid?: ReturnType<typeof sheetRequest>) {
     check();
     const id = sheet && !grid ? plan.itemId + '-repair' : plan.itemId;
+    if (sheet && !grid) progress?.({ stage: 'repair', position: plan.index + 1 });
     return stickerSource(api, plan.item, id, plan.material, plan.artwork.embeddedText, grid).catch(error => {
       generationFailed(error, id);
       throw error;
@@ -106,7 +111,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
   let cells: (Buffer | undefined)[] | undefined;
   let repairs = 0;
   if (sheet) {
-    const image = await generate(first, sheetRequest(plans.map(plan => plan.artwork), first.item.sharedPrompt));
+    const image = await generate(first, sheet);
     check();
     cells = await split(image, plans.length);
     repairs = plans.length - cells.filter(Boolean).length;
@@ -114,15 +119,28 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
   }
 
   const prepared: Awaited<ReturnType<typeof proof>>[] = [];
+  let upcoming: Buffer | undefined;
   for (const [index, plan] of plans.entries()) {
-    const source = plan.reuse ? prepared[0]!.source : cells?.[index] ?? await generate(plan);
-    prepared.push(await proof(plan, source));
+    const source = plan.reuse ? prepared[0]!.source : cells?.[index] ?? upcoming ?? await generate(plan);
+    check();
+    const next = plans[index + 1];
+    const overlap = !sheet && next && !next.reuse && ['create', 'edit', 'animate'].includes(next.item.action);
+    const [current, following] = await Promise.all([
+      proof(plan, source).then(value => {
+        if (plans.length > 1 && active()) progress?.({ stage: 'proof', completed: index + 1, total: plans.length });
+        return value;
+      }),
+      overlap ? generate(next) : undefined,
+    ]);
+    prepared.push(current);
+    upcoming = following;
   }
   if (prepared.length === 1) return prepared;
 
   let pending = prepared.filter(p => sheet || p.result.variants.length > 1);
   for (let attempt = 0; pending.length; attempt++) {
     check();
+    progress?.({ stage: 'review' });
     const rows = pending.map(p => p.row);
     const answers = await review(api, scope, rows, undefined, active).catch(error => {
       if (sheet) throw error;

@@ -605,7 +605,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
           failureReason: classifyImageGenerationFailure(error),
         });
       }
-    });
+    }, progress);
     for (const { source, design, result, column, itemId, text, description, idea, integrated } of prepared) {
       if (!active()) return;
       const { variants, preview, choices } = result;
