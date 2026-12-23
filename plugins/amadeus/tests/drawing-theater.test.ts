@@ -96,6 +96,32 @@ test('sticker receipts use the requester voice and Mayuri scenes for every speak
   }
 });
 
+test('static sticker stages refresh on the timer without per-item edits or counts', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let ms = 0;
+  const edits: string[] = [];
+  const job = drawingTheater('剪纸', 'main', 'sticker', () => {}, undefined, { now: () => ms });
+  job.play(async body => { edits.push(body); });
+  job.progress({ stage: 'making', animated: false, total: 6 });
+  await flush();
+  assert.match(edits.at(-1)!, /贴纸制作中 00:00/);
+  for (const stage of ['proof', 'made'] as const) {
+    job.progress({ stage, completed: 1, total: 6 });
+    await flush();
+    const before = edits.length;
+    ms += 2_000;
+    job.progress({ stage, completed: 2, total: 6 });
+    await flush();
+    assert.equal(edits.length, before);
+    ms += 18_000;
+    t.mock.timers.tick(20_000);
+    await flush();
+    assert.match(edits.at(-1)!, stage === 'proof' ? /已出稿 00:20/ : /已制作 00:40/);
+  }
+  await job.finish('sent');
+  assert.doesNotMatch(edits.join('\n'), /\d+\/\d+/);
+});
+
 test('slow progress edits coalesce into one terminal edit unless the session resets', async () => {
   for (const reset of [false, true]) {
     let active = true;
@@ -107,12 +133,12 @@ test('slow progress edits coalesce into one terminal edit unless the session res
       await gate;
       edits.push(body);
     });
-    job.progress({ stage: 'making', total: 2 });
+    job.progress({ stage: 'making', animated: true, total: 2 });
     job.progress({ stage: 'made', completed: 1, total: 2 });
     job.progress({ stage: 'packing' });
     job.progress({ stage: 'sending' });
     const done = job.finish('sent');
-    job.progress({ stage: 'making', total: 2 });
+    job.progress({ stage: 'making', animated: true, total: 2 });
     active = !reset;
     release();
     await done;

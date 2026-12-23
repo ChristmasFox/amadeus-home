@@ -750,7 +750,8 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
       assert.doesNotMatch(pack.name, /晴空|夜空|peer/);
       assert.equal(job.theaters, 1);
       assert.deepEqual(job.reactions, [actor + '✂️', actor + '✅']);
-      assert.ok(job.messages.some(line => line.includes('已制作 1/2')));
+      if (operation === 'animate') assert.ok(job.messages.some(line => line.includes('已制作 1/2')));
+      else assert.doesNotMatch(job.messages.join('\n'), /\d+\/\d+/);
       assert.ok(job.messages.some(line => line.includes('打包中')));
       assert.ok(job.messages.some(line => line.includes('发送中')));
       assert.match(job.messages.at(-1)!, /完成啦/);
@@ -1183,6 +1184,16 @@ for (const operation of ['create', 'animate']) {
       assert.equal(job.firstFrames.length, 1);
       assert.equal(job.firstFrames[0]!.includes('单次最多 ' + count + ' 张'), requested > count);
       assert.equal(job.messages.at(-1)!.includes('单次最多 ' + count + ' 张'), requested > count);
+      const frames = job.messages.join('\n');
+      if (operation === 'create') {
+        assert.doesNotMatch(frames, /\d+\/\d+/);
+        assert.match(frames, /正在验稿/);
+      } else {
+        assert.ok(frames.includes('0/' + count));
+        assert.ok(frames.includes('已出稿 1/' + count));
+        assert.ok(frames.includes('已制作 1/' + count));
+      }
+      assert.match(frames, /打包中/);
       assert.equal(job.packs.length, 1);
       assert.deepEqual(job.captions, []);
       assert.deepEqual(unpack(job.packs[0]!).map(bytes => bytes.toString()),
@@ -1409,6 +1420,7 @@ test('a quoted animated sticker gets at most three new captions and never starts
   await Promise.all(job.jobs);
   assert.deepEqual(job.requests, []);
   assert.deepEqual(job.sources, [motion, motion, motion]);
+  assert.match(job.messages.join('\n'), /0\/3/);
   assert.match(job.firstFrames[0]!, /单次最多 3 张/);
   assert.match(job.messages.at(-1)!, /单次最多 3 张/);
   assert.deepEqual(unpack(job.packs[0]!).map(b => b.toString()), ['motion:一', 'motion:二', 'motion:三']);

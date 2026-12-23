@@ -400,7 +400,11 @@ for (const agent of ['main', 'okabe'])
         if (quota?.stickerKind === 'animated') assert.match(frames[0]!, /单次最多 3 张/);
         if (task === 'status-failed' || task === 'edit-failed') assert.ok(sent.includes('sticker'));
         else assert.match(frames.at(-1)!, uncertain ? /送达未确认/ : clarify ? /等待补充/ : failed ? /这次没成/ : /完成啦/);
-        if (pack) assert.ok(frames.some(frame => frame.includes('1/2')));
+        if (task === 'motion-pack') assert.ok(frames.some(frame => frame.includes('1/2')));
+        else if (pack) {
+          assert.doesNotMatch(frames.join('\n'), /\d+\/\d+/);
+          assert.ok(frames.some(frame => frame.includes('打包中')));
+        }
       }
       assert.equal(notices.length, failed ? 1 : 0);
       if (failed) {
