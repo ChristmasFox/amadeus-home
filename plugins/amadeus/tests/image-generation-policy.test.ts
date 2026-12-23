@@ -24,10 +24,10 @@ test('image generation clears model-authored overrides while preserving other op
 
 test('Amadeus geometry maps unsupported aspect/resolution controls to bounded supported sizes', () => {
   assert.deepEqual(normalizeAmadeusImageGeometry({ aspectRatio: '9:19.5', resolution: '2K' }), {
-    size: '1024x1536', aspectRatio: '', resolution: '',
+    size: '944x2048', aspectRatio: '', resolution: '',
   });
   assert.deepEqual(normalizeAmadeusImageGeometry({ aspectRatio: '9:19.5', resolution: '4K' }), {
-    size: '2160x3840', aspectRatio: '', resolution: '',
+    size: '1728x3744', aspectRatio: '', resolution: '',
   });
   assert.equal(normalizeAmadeusImageGeometry({ aspectRatio: 'invalid', resolution: '2K' }), undefined);
   assert.equal(normalizeAmadeusImageGeometry({ aspectRatio: '1:1', resolution: '12K' }), undefined);
@@ -67,4 +67,21 @@ test('image policy reports safe routing facts and clears model overrides', () =>
     configuredLogicalModel: 'openai/amadeus-image',
   });
   assert.equal(diagnostics[0]?.includes('redacted fixture value'), false, 'routing diagnostics must never include prompts');
+});
+
+test('logical image geometry preserves flexible sizes and ratios inside the adapter budget', () => {
+  for (const [aspectRatio, resolution, expected] of [
+    ['9:16', '2K', '1152x2048'], ['16:9', '1K', '1536x864'], ['4:3', '2K', '2048x1536'],
+    ['1:1', '4K', '2880x2880'], ['16:9', '4K', '3840x2160'], ['1:8', '4K', '1280x3840'],
+  ]) assert.equal(normalizeAmadeusImageGeometry({ aspectRatio, resolution })?.size, expected);
+  assert.equal(normalizeAmadeusImageGeometry({ size: '1600x1248' }), undefined);
+  assert.equal(normalizeAmadeusImageGeometry({ size: '1600x1248', resolution: '2K' })?.size, '2048x1600');
+  for (const resolution of ['1K', '2K', '4K']) {
+    for (let i = 1; i <= 500; i++) {
+      const size = normalizeAmadeusImageGeometry({ aspectRatio: i + ':100', resolution })!.size;
+      const [w, h] = String(size).split('x').map(Number) as [number, number];
+      assert.ok(w % 16 === 0 && h % 16 === 0 && Math.max(w, h) <= 3840);
+      assert.ok(w * h >= 655360 && w * h <= 8294400 && Math.max(w, h) <= 3 * Math.min(w, h));
+    }
+  }
 });

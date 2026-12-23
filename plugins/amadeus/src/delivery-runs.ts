@@ -134,7 +134,8 @@ export class DeliveryRuns {
   }
   artBrief(runId: string, session: string) {
     const run = this.runs.get(runId);
-    if (run?.context.sessionKey === session && !run.agentFailed && run.context.origin === 'external_user') return run.brief;
+    if (run?.context.sessionKey === session && !run.agentFailed && run.context.channel === 'whatsapp'
+      && (run.context.origin === 'external_user' || run.context.origin === 'inbound_voice')) return run.brief;
   }
   stickerChoice(runId: string, session: string): StickerChoice | undefined {
     const run = this.runs.get(runId);

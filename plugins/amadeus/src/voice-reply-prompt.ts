@@ -1,5 +1,5 @@
 import { duplicateArtwork } from './art-delegate.js';
-import { ART_REFERENCE_GUIDANCE, MAYURI_CREATIVE_DIRECTION, STICKER_LETTERING } from './mayuri-art.js';
+import { CREATOR_OPTIONS, ART_REFERENCE_GUIDANCE, MAYURI_CREATIVE_DIRECTION, STICKER_LETTERING } from './mayuri-art.js';
 import { directArtist } from './drawing-theater.js';
 import { kurisuSaulHint, saulHint } from './saul.js';
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { configFor } from './config.js';
 import { turnReplyLink } from './reply-links.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 
-const WHATSAPP_ANIMATION_INSTRUCTION = '用户明确要制作动画、动图、GIF（动态贴纸、动态表情包除外）时，只调用一次 amadeus_animation，不再调用 image_generate。默认5秒，最长10秒。使用原生 GIF，prompt 写清主体、动作和循环方式，不要画分镜图或拼图。用户本条消息附上参考图并要求使用时设 useReference=true。不能擅自替换主角。开始通知由系统单独生成。queued 后只写一段符合人设的成片配文，作为视频说明，不发语音、不重复开始通知、不重试或声称已发送。';
+const WHATSAPP_ANIMATION_INSTRUCTION = '用户明确要制作动画、动图、GIF（动态贴纸、动态表情包除外）时，只调用一次 amadeus_animation，不再调用 image_generate。默认5秒，最长10秒。使用原生 GIF，prompt 写清动作与镜头，需要循环时说明衔接方式，不要画分镜图或拼图。用户本条消息附上参考图并要求使用时设 useReference=true。不能擅自替换主角。开始通知由系统单独生成。queued 后只写一段符合人设的成片配文，作为视频说明，不发语音、不重复开始通知、不重试或声称已发送。';
 
 export const WHATSAPP_VOICE_RUNS_GLOBAL = '__amadeusWhatsAppVoiceRuns20260925';
 /** The typed envelope for the Amadeus boundary, plus its plain text so a native sender that ignores channelData still has something to send. */
@@ -102,7 +102,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       const hint = deliveryRuns.stickerChoice(context.runId, context.sessionKey)?.prompt();
       if (hint) mentionHints.push(hint);
     } else if (direct || (group && boundary.groupRoundsEnabled(group[2]!))) {
-      mentionHints.push(ART_REFERENCE_GUIDANCE);
+      mentionHints.push(ART_REFERENCE_GUIDANCE, CREATOR_OPTIONS);
       if (group) mentionHints.push('仅对查询进度或催单适用，新创作不套用旧订单。追问作品时以对应委托记录和本群实际交付为准。接单不等于送达，查不到或多单不明确就请对方引用原请求。不要凭记忆认领、重发别单作品或虚构漏发原因，单纯询问进度不要重新开工。禁止在回复里写 MEDIA 指令或本地文件路径。');
       mentionHints.push('生图、改图、制作动画和原创贴纸时，自己创作就根据用途与细节选择 quality（auto、low、medium、high、xhigh、max），不必一律最高。用户明确指定的画质优先。委托时由真由理阅读用户要求并决定。');
       if (direct === 'mayuri' || (group && group[1] === 'mayuri')) mentionHints.push('图片、贴纸和动画都由你自己构思。' + MAYURI_CREATIVE_DIRECTION);

@@ -1,4 +1,4 @@
-import { artQuality, qualityField, type ArtQuality } from './mayuri-art.js';
+import { artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
@@ -44,7 +44,7 @@ export const stickerParameters = Type.Object({
   animated: Type.Optional(Type.Boolean({ description: 'Only for fresh. Omit for both formats.' })),
   period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('recent'), Type.Literal('any')])),
   extras: Type.Optional(Type.Array(Type.Object({
-    prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1600 })),
+    prompt: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT })),
     text: Type.Optional(Type.String({ maxLength: 32 })),
     description: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
   }, { additionalProperties: false }), {
@@ -53,7 +53,7 @@ export const stickerParameters = Type.Object({
   })),
   id: Type.Optional(Type.String({ pattern: '^[0-9a-f]{8}$', description: 'Only for send. Use the exact ID returned by list.' })),
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: '简述画面、情绪和适用场合，勿含隐私、指令或原始提示词。' })),
-  prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1600 })),
+  prompt: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT })),
   text: Type.Optional(Type.String({ maxLength: 32, description: 'Exact single-line caption, rendered locally.' })),
   color: Type.Optional(Type.String({ pattern: '^#[0-9a-fA-F]{6}$', description: '配字颜色 #RRGGBB，按画面自由选色。' })),
   font: Type.Optional(Type.Union(stickerFonts.map(value => Type.Literal(value)), {
@@ -93,7 +93,8 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (!validLettering(p)) return false;
   if (p.useReference !== undefined && typeof p.useReference !== 'boolean') return false;
   if (p.keepBackground !== undefined && typeof p.keepBackground !== 'boolean') return false;
-  if (p.prompt !== undefined && (typeof p.prompt !== 'string' || (p.action !== 'revise' && p.action !== 'caption' && !p.prompt.trim()) || p.prompt.length > 1600 || /\p{C}/u.test(p.prompt))) return false;
+  if (p.prompt !== undefined && !validArtPrompt(p.prompt) &&
+      !(typeof p.prompt === 'string' && p.prompt.length <= MAX_ART_PROMPT && /^ *$/u.test(p.prompt) && (p.action === 'revise' || p.action === 'caption'))) return false;
   if (p.extras !== undefined) {
     if (!Array.isArray(p.extras) || !p.extras.length || p.extras.length > 5 ||
         !['create', 'animate', 'edit', 'caption', 'revise', 'convert'].includes(String(p.action))) return false;

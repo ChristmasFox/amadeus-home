@@ -112,7 +112,7 @@ test('sticker command accepts only scoped inputs, never paths or targets', async
     submit({action:'convert'},bad);
   }
   const tool = factory({sessionKey})!;
-  for (const params of [{action:'animate'}, {action:'animate',prompt:'cat',useReference:'yes'}, {action:'convert',style:'bad'}, {action:'convert',layout:'bad'}, {action:'send'}, {action:'save'}, {action:'list',path:'bad'}, {action:'create',prompt:'cat',id:'bad'}, {action:'convert',prompt:'x'.repeat(1601)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
+  for (const params of [{action:'animate'}, {action:'animate',prompt:'cat',useReference:'yes'}, {action:'convert',style:'bad'}, {action:'convert',layout:'bad'}, {action:'send'}, {action:'save'}, {action:'list',path:'bad'}, {action:'create',prompt:'cat',id:'bad'}, {action:'convert',prompt:'x'.repeat(16001)}, {action:'convert',prompt:42}, {action:'convert',path:'/tmp/image'}, {action:'edit'}, {action:'create',prompt:'test',to:'someone'}, {action:'convert',text:'x'.repeat(33)}]) {
     assert.equal((await tool.execute('call',params)).details.status,'invalid');
     submit(params);
   }
@@ -492,4 +492,12 @@ test('fresh goes directly through the requesting account once without creating a
   assert.equal(album.list()[0]?.uses, 1);
   for (const params of [{ count: 7 }, { animated: 1 }, { period: 'bad' }, { keyword: ' ' }, { prompt: 'new' }])
     assert.equal(validSticker({ action: 'fresh', ...params }), false);
+});
+
+test('still and animated sticker prompts accept detailed multiline briefs', () => {
+  for (const action of ['create', 'animate']) {
+    const prompt = '水彩\n' + '海边的灯塔'.repeat(380);
+    assert.ok(validSticker({ action, prompt, extras: [{ prompt: prompt + '，落日' }] }));
+    assert.equal(validSticker({ action, prompt: prompt + '\0' }), false);
+  }
 });

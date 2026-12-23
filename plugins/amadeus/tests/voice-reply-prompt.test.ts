@@ -17,12 +17,12 @@ test('voice lease stays lifecycle-only and typed prompts request v2',()=>{
  assert.equal(hasActiveWhatsAppVoiceLease('whatsapp','voice-s'),true);assert.equal(hasActiveWhatsAppVoiceLease('telegram','voice-s'),false);
  const prompt=hooks.get('before_prompt_build')?.({}, {runId:'prompt-r',sessionKey:'voice-s',channel:'whatsapp'});assert.match(prompt.appendSystemContext,/Japanese voice part/u);assert.match(prompt.appendSystemContext,/"version":2/u);delete(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL];
 });
-for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animation prompt uses loop by default`, () => {
+for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animation prompt offers a single action or a loop`, () => {
  const prompt = setup().get('before_prompt_build')?.({}, {runId:'animation-prompt',sessionKey:`agent:${agent}:whatsapp:group:animation`,channel:'whatsapp'});
  const context = prompt.appendSystemContext;
  assert.match(context, /amadeus_animation/u);
  assert.doesNotMatch(context, /illustrated|四格分镜/u);
- assert.match(context, /原生 GIF.*循环方式/u);
+ assert.match(context, /原生 GIF.*需要循环时说明衔接方式/u);
  assert.match(context, /参考图并要求使用时设 useReference=true/u);
  assert.doesNotMatch(context, /公众人物|受版权保护的角色|特定影视场面|露骨内容/u);
 });

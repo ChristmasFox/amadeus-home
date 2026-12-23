@@ -17,7 +17,7 @@ const pending = shared.__amadeusAnimationsV1 ??= new Map<string, PendingAnimatio
 const TTL = 5 * 60_000;
 const MAX_BYTES = 8 * 1024 * 1024;
 
-export function registerAnimationAsset(runId: string, bytes: Buffer): AttachmentPart {
+export function registerAnimationAsset(runId: string, bytes: Buffer, gifPlayback = true): AttachmentPart {
   if (!runId.trim() || bytes.length < 16 || bytes.length > MAX_BYTES || bytes.toString('latin1', 4, 8) !== 'ftyp') {
     throw new Error('animation_asset_invalid');
   }
@@ -32,9 +32,9 @@ export function registerAnimationAsset(runId: string, bytes: Buffer): Attachment
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const part = createAttachmentPart({
     assetId: 'animation:' + randomUUID(), disposition: 'inline', fileName: 'animation.mp4',
-    mimeType: 'video/mp4', byteSize: bytes.length, sha256,
+    mimeType: 'video/mp4', gifPlayback, byteSize: bytes.length, sha256,
   });
-  const asset = { bytes: Buffer.from(bytes), mimeType: part.mimeType, fileName: part.fileName, byteSize: bytes.length, sha256 };
+  const asset = { gifPlayback, bytes: Buffer.from(bytes), mimeType: part.mimeType, fileName: part.fileName, byteSize: bytes.length, sha256 };
   pending.set(part.assetId, { runId, asset, expires: now + TTL });
   setTimeout(() => pending.delete(part.assetId), TTL).unref();
   return part;
@@ -66,7 +66,7 @@ export function restoreAnimation(envelope: DeliveryEnvelope, encoded?: string): 
     if (bytes.length !== part.byteSize || createHash('sha256').update(bytes).digest('hex') !== part.sha256) {
       throw Error('animation_checkpoint_invalid');
     }
-    const restored = registerAnimationAsset(envelope.runId, bytes);
+    const restored = registerAnimationAsset(envelope.runId, bytes, part.gifPlayback);
     return part.caption ? { ...restored, caption: part.caption } : restored;
   });
   return { ...envelope, parts };

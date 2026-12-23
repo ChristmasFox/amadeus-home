@@ -237,6 +237,11 @@ function createWhatsAppReplyPlan(params) {
   }
   const direct = params.transport.conversationKind === 'direct' && sessionKey?.includes(':direct:');
   const humanGroup = companionTurn?.human && companionTurn.chatJid === params.inbound.conversation.id;
+  const audioSource = params.inbound.context?.amadeusHabitatWhatsAppEvent;
+  const transcript = params.inbound.context?.transcript;
+  const artTranscript = humanGroup && inboundVoice && audioSource?.groupJid === companionTurn.chatJid &&
+    audioSource.forwarded === false && audioSource.fromMe === false && audioSource.batched === false &&
+    typeof transcript === 'string' ? transcript.trim() : undefined;
   const round = humanGroup && boundary.stickerDuel?.turn(companionTurn.chatJid, messageId);
   const duel = round && round.account === params.route.accountId && round.number > 0;
   const duelQuote = (account, batch = false) => duel || (batch && humanGroup)
@@ -260,7 +265,8 @@ function createWhatsAppReplyPlan(params) {
     artOrders: humanGroup && messageId && boundary.groupRoundsEnabled?.(companionTurn.chatJid) ? amadeusTurnJournal().artOrders?.(
       companionTurn.chatJid, companionTurn.sender.lid || companionTurn.sender.e164, messageId,
     ) : undefined,
-    artRequest: humanGroup ? params.inbound.message?.rawBody?.trim().slice(0, 2000) : undefined,
+    artRequest: humanGroup && !inboundVoice ? params.inbound.message?.rawBody?.trim() : undefined,
+    artTranscript,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
       ? async (bytes, batch) => receipt(await params.transport.sendMedia(stickerPayload(bytes), duelQuote(params.route.accountId, batch)))
@@ -319,7 +325,7 @@ function createWhatsAppReplyPlan(params) {
           const sender = listener();
           if (!sender?.sendAnimation) throw Error('animation_delegate_unavailable');
           markSending();
-          return receipt(await sender.sendAnimation(group, asset.bytes, quote()));
+          return receipt(await sender.sendAnimation(group, asset.bytes, quote(), asset.gifPlayback));
         } : undefined,
         sendSticker: sticker ? async (bytes, caption, batch) => {
           const sender = listener();
@@ -329,13 +335,15 @@ function createWhatsAppReplyPlan(params) {
             async options => receipt(await sender.sendSticker(group, bytes, { ...duelQuote('mayuri', batch), ...options }, animatedSticker(bytes))),
             async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
-        sendImage: async (asset, caption) => {
+        sendImage: async (asset, caption, batch) => {
           if (animation) throw Error('animation_delegate_image_rejected');
           if (sticker) throw Error('sticker_delegate_image_rejected');
           const prepared = await prepareWhatsAppOutboundMedia({ buffer: asset.bytes, contentType: asset.mimeType });
           const sender = listener();
           if (!sender) return;
           markSending();
+          if (batch) return receipt(await sender.sendArtworkImage(group, prepared.buffer, prepared.contentType ?? asset.mimeType,
+            unsafeMedia.test(caption) ? '' : caption ?? '', handoffOptions('mayuri')()));
           return receipt(await sender.sendMessage(group, unsafeMedia.test(caption) ? '' : caption ?? '', prepared.buffer, prepared.contentType ?? asset.mimeType, {
             accountId: 'mayuri',
             quotedMessageKey: { id: messageId, remoteJid: group, fromMe: false, participant, messageText: '' },
@@ -384,8 +392,8 @@ function createWhatsAppReplyPlan(params) {
       const native = await prepareWhatsAppOutboundMedia({ buffer: audio, contentType: mimeType, fileName: mimeType.startsWith('audio/ogg') ? 'kurisu.ogg' : 'kurisu.mp3' });
       return receipt(await params.transport.sendMedia({ audio: native.buffer, ptt: true, mimetype: native.mimetype, ...(waveform ? { waveform } : {}) }, quote()));
     },
-    sendVideo: async (asset, caption) => receipt(await params.transport.sendMedia({ video: asset.bytes, mimetype: 'video/mp4', gifPlayback: true, ...(caption ? { caption: await prepareMentions(caption) } : {}) }, quote())),
-    sendImage: async (asset, caption) => receipt(await params.transport.sendMedia({ image: asset.bytes, mimetype: asset.mimeType, ...(caption ? { caption: await prepareMentions(caption) } : {}) }, quote())),
+    sendVideo: async (asset, caption) => receipt(await params.transport.sendMedia({ video: asset.bytes, mimetype: 'video/mp4', gifPlayback: asset.gifPlayback ?? true, ...(caption ? { caption: await prepareMentions(caption) } : {}) }, quote())),
+    sendImage: async (asset, caption, batch) => receipt(await params.transport.sendMedia({ image: asset.bytes, mimetype: asset.mimeType, ...(caption ? { caption: await prepareMentions(caption) } : {}) }, batch && humanGroup ? handoffOptions(params.route.accountId)() : quote())),
     // Image MIME cannot affect this payload: no image key/optimizer or fallback.
     sendDocument: async (asset) => receipt(await params.transport.sendMedia({ document: asset.bytes, mimetype: asset.mimeType, fileName: asset.fileName }, quote())),
     // Contextual reply reaction. With staged status reactions it becomes the

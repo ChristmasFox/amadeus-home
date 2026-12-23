@@ -54,13 +54,14 @@ export type ImageDelegate = {
   sendSticker?(bytes: Buffer, caption?: string, batch?: boolean): Promise<DeliveryReceipt | undefined>;
   online(): boolean;
   react(emoji: string): Promise<unknown> | undefined;
-  sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt | undefined>;
+  sendImage(asset: ResolvedDeliveryAsset, caption?: string, batch?: boolean): Promise<DeliveryReceipt | undefined>;
 };
 export type WhatsAppDeliveryPort = Readonly<{
   sessionKey: string; accountId: string; conversationId: string; messageId: string;
   inboundVoice: boolean;
   artOrders?: import('./mayuri-art.js').ArtOrders;
   artRequest?: string;
+  artTranscript?: string;
   preferredArtist?: string;
   inboundSticker?: string;
   sendSavedSticker?(bytes: Buffer, batch?: boolean): Promise<DeliveryReceipt>;
@@ -70,7 +71,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   delivered?(): void;
   sendText(text: string, progress?: boolean, theater?: DrawingTheater, purpose?: 'art_handoff'): Promise<DeliveryReceipt>;
   sendVoice(audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
-  sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
+  sendImage(asset: ResolvedDeliveryAsset, caption?: string, batch?: boolean): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
   sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   /** Reacts on the inbound message (replaces the ack 👀). */
@@ -592,14 +593,15 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         const config = configFor(api);
         if (animationRun && envelope.runId === 'image-generation:animation-' + animationRun + ':accepted') animationTheater = theater;
         const sendAnimation = animationRun === envelope.runId && animationDelegate?.sendVideo;
+        const batch = envelope.parts.filter(part => part.kind === 'attachment' && part.mimeType.startsWith('image/')).length > 1;
         const provider = sendAnimation ? {
           ...port, sendVideo: (asset: ResolvedDeliveryAsset) => sendAnimation(asset),
-        } : delegate ? {
+        } : delegate || batch ? {
           ...port,
           sendImage: async (asset: ResolvedDeliveryAsset, caption?: string) => {
-            const receipt = await delegate.sendImage(asset, caption);
+            const receipt = await delegate?.sendImage(asset, caption, batch);
             // No listener before submission is safe to fall back from. Never resend after an ambiguous failure.
-            return receipt ?? port.sendImage(asset, caption);
+            return receipt ?? port.sendImage(asset, caption, batch);
           },
         } : port;
         const sendAttachment = createWhatsAppAttachmentSender(async part => {
@@ -708,16 +710,16 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           disableBlockStreaming: true,
           onAgentRunStart: (id: string) => {
             runId = id;
-            const actor = !port.inboundVoice && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
-            const round = actor && port.sendSavedSticker && port.conversationId.endsWith('@g.us')
+            const actor = mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
+            const round = !port.inboundVoice && actor && port.sendSavedSticker && port.conversationId.endsWith('@g.us')
               ? stickerDuel.turn(port.conversationId, port.messageId) : undefined;
             const duel = round?.account === port.accountId ? round.number : undefined;
-            const request = duel ? '斗图第' + duel + '回合。请用一张贴纸接招，自由发挥。对方本轮消息：' + (port.artRequest ?? '') : port.artRequest;
+            const request = port.inboundVoice ? port.artTranscript?.trim() : duel ? '斗图第' + duel + '回合。请用一张贴纸接招，自由发挥。对方本轮消息：' + (port.artRequest ?? '') : port.artRequest;
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
               ...(request && port.messageId && port.conversationId.endsWith('@g.us') && actor
                 ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request, ...(duel !== undefined ? { duel } : {}), ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
-              ...(actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor, duel) } : {}),
+              ...(!port.inboundVoice && actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor, duel) } : {}),
             });
             const brief = deliveryRuns.artBrief(runId,port.sessionKey);
             if (brief) observeArtwork(brief);

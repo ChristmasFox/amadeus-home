@@ -6,7 +6,7 @@ import type { AttachmentPart } from './delivery-envelope.js';
 
 export const MAX_ASSET_BYTES = 64 * 1024 * 1024;
 export type AssetMetadata = Readonly<{ imageId: string; storageKey: string; mimeType: string; byteSize: number; sha256: string; status: string }>;
-export type ResolvedDeliveryAsset = Readonly<{ bytes: Buffer; mimeType: string; fileName: string; byteSize: number; sha256: string }>;
+export type ResolvedDeliveryAsset = Readonly<{ gifPlayback?: boolean; bytes: Buffer; mimeType: string; fileName: string; byteSize: number; sha256: string }>;
 export function assetPath(root: string, storageKey: string): string {
   if (!storageKey || isAbsolute(storageKey) || storageKey.includes('\\') || storageKey.includes('\0') || storageKey.split('/').some((item) => item === '..' || item === '.' || !item)) throw new Error('asset_storage_key_invalid');
   const path = resolve(root, storageKey);

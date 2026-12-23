@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { chmod, copyFile, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   assertAmadeusImageTransportRouteModel,
   buildAmadeusReferenceImagePayload,
@@ -117,6 +117,20 @@ test('pinned shallow hook merge sentinel is defense-in-depth, not the native aut
   const schema = patched.slice(schemaStart, schemaEnd);
   assert.match(schema, /model: Type.Optional\(Type.String\(\{ description: "Ignored for image generation/);
   assert.doesNotMatch(schema, /gpt-image-/);
+  assert.match(schema, /referenceMode: optionalStringEnum\(\["none", "inspire", "edit"\]/);
+  assert.match(patched, /params.referenceMode === "none" \? \[\] : normalizeReferenceImages\(params\)/);
+  assert.match(schema, /maximum: MAX_COUNT/);
+  assert.match(schema, /extraPrompts: Type.Optional.*maxItems: 3/);
+  const admission = patched.slice(patched.indexOf('const extraPrompts = params.extraPrompts;'),
+    patched.indexOf('const requestKey = buildMediaGenerationRequestKey({', patched.indexOf('const extraPrompts = params.extraPrompts;')));
+  const getCount = new Function('params', 'routeAuthority', 'resolveRequestedCount', 'ToolInputError', admission + 'return count;');
+  const countFor = params => getCount(params, { configuredLogicalModel: 'openai/amadeus-image' }, input => input.count ?? 1, Error);
+  assert.equal(countFor({ extraPrompts: ['rain', 'sun'] }), 3);
+  assert.equal(countFor({ count: 3 }), 3);
+  assert.throws(() => countFor({ count: 2, extraPrompts: ['rain', 'sun'] }), /count must include/);
+  for (const extraPrompts of [[], [''], ['  '], [3], ['r','s','t','u']]) {
+    assert.throws(() => countFor({ extraPrompts }), /Invalid extraPrompts/);
+  }
   const descriptionLine = patched.slice(patched.indexOf('function createImageGenerateTool(options)'))
     .split('\n').find((line) => line.includes('description: "Create/edit images.'));
   assert.ok(descriptionLine);
@@ -130,6 +144,8 @@ test('detached image execution captures only the authoritative route and has no 
   assert.match(patched, /queueMicrotask\(\(\) => \{/);
   assert.match(patched, /run: \(taskHandle\) => executeImageGenerationJob\(\{/);
   assert.match(patched, /imageRouteDiagnostic: routeAuthority/);
+  assert.ok(patched.includes('extraPrompts: extraPrompts?.slice()'));
+  assert.ok(patched.includes('extraPrompts: params.extraPrompts'));
   assert.match(patched, /model,\s*size,/);
   assert.match(patched, /modelOverrideIgnored: true/);
   assert.match(patched, /executeImageGenerationJobWithRetry/);
@@ -291,6 +307,7 @@ test('final OpenAI-compatible transport accepts only configured logical model', 
       assert.equal(routeAllowed(safeRequest), true);
       assert.equal(routeAllowed({ ...safeRequest, inputImages: [{}, {}] }), false);
       assert.equal(routeAllowed({ ...safeRequest, count: 2 }), false);
+      assert.equal(routeAllowed({ ...safeRequest, count: 1, imageRouteContext: { ...route, batch: true } }), false);
       const localOnlyNode = ast.body.find((node) => node.type === 'FunctionDeclaration' && node.id?.name === 'amadeusQwenLocalOnly');
       const terminalNode = ast.body.find((node) => node.type === 'FunctionDeclaration' && node.id?.name === 'amadeusQwenTerminalFailure');
       const fallbackRequestNode = ast.body.find((node) => node.type === 'FunctionDeclaration' && node.id?.name === 'requestAmadeusQwenFallback');
@@ -616,4 +633,53 @@ test('generated images use a 20 MiB decoded limit for response and persistence o
     assert.ok(tool.includes(anchor));
     assert.equal(patchedTool.split(anchor).length, tool.split(anchor).length);
   }
+});
+
+test('installed runtime honors flexible geometry and quality, and tops up only missing outputs', async () => {
+  const load = async source => {
+    const linked = source.replaceAll('"./', '"' + pathToFileURL(openclawDist).href + '/');
+    return import('data:text/javascript;base64,' + Buffer.from(linked).toString('base64'));
+  };
+  const { t: generateImage } = await load(patchImageGenerationRuntimeSource(await pinnedSource(IMAGE_ROUTE_AUTHORITY_PIN.runtimeModule)));
+  const patchedProvider = patchOpenAIImageProviderSource(await pinnedSource(IMAGE_ROUTE_AUTHORITY_PIN.openaiProviderModule));
+  const { t: build, assertAmadeusImageTransportRoute } = await load(patchedProvider + '\nexport { assertAmadeusImageTransportRoute };');
+  const provider = build({});
+  const route = 'openai/amadeus-image';
+  const request = {
+    cfg: { agents: { defaults: { mediaModels: { image: route } } } },
+    prompt: 'two subjects\nfull frame', count: 4, size: '1152x2048', quality: 'xhigh',
+    autoProviderFallback: false, imageRouteContext: { configuredLogicalModel: route },
+  };
+  const deps = { getProvider: () => provider, listProviders: () => [provider], log: { info() {}, warn() {} } };
+  await assert.rejects(assertAmadeusImageTransportRoute({ ...request, size: '9999x9999' }, 'amadeus-image'), /image_size_unsupported/);
+  const calls = [];
+  for (const limit of [4, 2, 1]) {
+    calls.length = 0;
+    provider.generateImage = async req => {
+      calls.push(req.count);
+      assert.equal(req.size, request.size);
+      assert.equal(req.prompt, request.prompt);
+      assert.equal(req.quality, request.quality);
+      return { images: Array.from({ length: Math.min(req.count, limit) }, () => ({ mimeType: 'image/png', buffer: Buffer.of(1) })) };
+    };
+    const result = await generateImage(request, deps);
+    assert.deepEqual(calls, limit === 4 ? [4] : limit === 2 ? [4, 2] : [4, 3, 2, 1]);
+    assert.equal(result.images.length, 4);
+    assert.equal(new Set(result.images.map(image => image.fileName)).size, 4);
+  }
+  const extraPrompts = ['scene two', 'scene three', 'scene four'];
+  const prompts = [];
+  provider.generateImage = async req => {
+    assert.equal(req.count, 1);
+    assert.equal(req.imageRouteContext.extraPrompts, undefined);
+    prompts.push(req.prompt);
+    return { images: [{ mimeType: 'image/png', buffer: Buffer.of(prompts.length) }] };
+  };
+  const ordered = await generateImage({
+    ...request, imageRouteContext: { ...request.imageRouteContext, extraPrompts },
+  }, deps);
+  assert.deepEqual(prompts, [request.prompt, ...extraPrompts]);
+  assert.deepEqual(ordered.images.map(image => image.buffer[0]), [1, 2, 3, 4]);
+  provider.generateImage = async () => ({ images: [] });
+  await assert.rejects(generateImage(request, deps), /image_batch_invalid_count/);
 });

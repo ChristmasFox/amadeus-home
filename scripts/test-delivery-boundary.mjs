@@ -916,6 +916,13 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     normalizeWhatsAppSendResult: result => ({providerAccepted:true,messageId:result.key.id}),
   });
   assert.equal(introSender('secondary'), undefined);
+  const imageStart = transformed.indexOf('sendArtworkImage: options.accountId');
+  const imageEnd = transformed.indexOf('} : undefined', imageStart) + '} : undefined'.length;
+  const sendArtworkImage = vm.runInNewContext('({' + transformed.slice(imageStart, imageEnd) + '}).sendArtworkImage', {
+    options: { accountId: 'mayuri' },
+    socketSession: { sendTrackedMessage: async (...args) => { calls.push(args); return { key: { id: args[2].messageId } }; } },
+    normalizeWhatsAppSendResult: (result, kind) => ({ providerAccepted: kind === 'image', messageId: result.key.id }),
+  });
   const animationStart = transformed.indexOf('sendAnimation: options.accountId');
   const animationEnd = transformed.indexOf('} : undefined', animationStart) + '} : undefined'.length;
   const animationSender = accountId => vm.runInNewContext('({' + transformed.slice(animationStart, animationEnd) + '}).sendAnimation', {
@@ -938,7 +945,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   assert.equal(animated[2].messageId, 'animated');
   const listener = {
     assertSendReady: async jid => assert.equal(jid, group),
-    sendAnimation: animationSender('mayuri'),
+    sendArtworkImage, sendAnimation: animationSender('mayuri'),
     sendArtworkIntro: introSender('mayuri'),
     sendSticker: stickerSender('mayuri'),
     sendReaction: async (...args) => calls.push(args),
@@ -966,6 +973,36 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   assert.equal(await port.openMayuri(), undefined);
   make({ ...input, transport: { ...input.transport, senderJid: 'mayuri@lid' } });
   assert.equal(await port.openMayuri(), undefined);
+  const longRequest = '创作细节'.repeat(600) + '结束';
+  make({ ...input, inbound: { ...input.inbound, message: { rawBody: longRequest } } });
+  assert.equal(port.artRequest, longRequest);
+  const spoken = '帮我画研究所的午饭';
+  const audioGroup = {
+    ...input,
+    inbound: {
+      ...input.inbound, media: [{ kind: 'audio', contentType: 'audio/ogg' }],
+      context: {
+        transcript: spoken,
+        amadeusHabitatWhatsAppEvent: { groupJid: group, fromMe: false, forwarded: false, batched: false },
+      },
+    },
+  };
+  make(audioGroup);
+  assert.equal(port.inboundVoice, true);
+  assert.equal(port.artTranscript, spoken);
+  assert.equal(port.artRequest, undefined);
+  for (const flags of [{ forwarded: true }, { fromMe: true }, { batched: true }, { groupJid: 'other@g.us' }]) {
+    const { context } = audioGroup.inbound;
+    make({ ...audioGroup, inbound: { ...audioGroup.inbound, context: {
+      ...context, amadeusHabitatWhatsAppEvent: { ...context.amadeusHabitatWhatsAppEvent, ...flags },
+    } } });
+    assert.equal(port.artTranscript, undefined);
+  }
+  make({ ...audioGroup, inbound: { ...audioGroup.inbound, context: { ...audioGroup.inbound.context, transcript: null } } });
+  assert.equal(port.artTranscript, undefined);
+  assert.equal(port.artRequest, undefined);
+  make({ ...audioGroup, transport: { ...audioGroup.transport, senderJid: 'mayuri@lid' } });
+  assert.equal(port.artTranscript, undefined);
   make(input);
   assert.deepEqual(port.artOrders, [group, participant, input.inbound.event.id]);
   await assert.rejects(port.sendText('给你\nMEDIA:/home/node/.openclaw/media/tool-image-generation/test.png'), /media_text_rejected/);
@@ -1033,13 +1070,20 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     const amadeusTurn = { active: true, sending: () => states.push('sending'), delivered: () => states.push('sent') };
     make({ ...input, amadeusTurn, route: { ...input.route, accountId }, inbound: { ...input.inbound, mentions: { wasMentioned: true } } });
     assert.equal(port.artRequest, '做成贴纸');
-    assert.ok(await port.openMayuri('image'));
+    const images = await port.openMayuri('image');
+    const first = await images.sendImage({ bytes, mimeType: 'image/png' }, undefined, true);
+    const second = await images.sendImage({ bytes, mimeType: 'image/png' }, undefined, true);
+    assert.notEqual(first.messageId, second.messageId);
+    assert.equal(calls.pop()[2].messageId, second.messageId);
+    assert.equal(calls.pop()[2].messageId, first.messageId);
     const video = await port.openMayuri('animation');
     assert.equal(video.sendSticker, undefined);
     assert.equal((await video.sendVideo({ bytes }, 'should not appear')).messageId, 'clip');
     const clip = calls.pop();
     assert.equal(clip[0], group);
     assert.deepEqual({ ...clip[1] }, { video: bytes, mimetype: 'video/mp4', gifPlayback: true });
+    await video.sendVideo({ bytes, gifPlayback: false });
+    assert.equal(calls.pop()[1].gifPlayback, false);
     port.delivered();
     assert.deepEqual(states, ['sending', 'sent']);
     states.length = 0;
@@ -1219,6 +1263,8 @@ const video = Buffer.from('local animation');
 const videoReceipt = await port.sendVideo({ bytes: video, mimeType: 'video/mp4' });
 assert.equal(videoReceipt.messageId, 'a');
 assert.deepEqual({ ...provider.at(-1) }, { video, mimetype: 'video/mp4', gifPlayback: true });
+await port.sendVideo({ bytes:video, gifPlayback:false });
+assert.equal(provider.at(-1).gifPlayback, false);
 await port.sendVideo({ bytes: video, mimeType: 'video/mp4' }, '这只猫在挥手！');
 assert.deepEqual({ ...provider.at(-1) }, { video, mimetype: 'video/mp4', gifPlayback: true, caption: '这只猫在挥手！' });
 assert.equal(provider.filter(item => item.text).length, 0);

@@ -95,7 +95,7 @@ function routeAuthoritySource() {
 
 export function patchImageGenerationToolSource(original) {
   if (original.includes(IMAGE_ROUTE_AUTHORITY_MARKER)) {
-    if (!original.includes(`const mediaMaxBytes = ${GENERATED_IMAGE_BYTES};`) ||
+    if (!original.includes('extraPrompts: Type.Optional') || !original.includes('referenceMode: optionalStringEnum') || !original.includes(`const mediaMaxBytes = ${GENERATED_IMAGE_BYTES};`) ||
         !original.includes('image_route_native_input_resolved') || !original.includes('executeImageGenerationJobWithRetry') || !original.includes('safety_refusal') ||
         !original.includes('modelOverride: undefined') ||
         !original.includes('image_route_operator_model_selected') ||
@@ -121,12 +121,14 @@ export function patchImageGenerationToolSource(original) {
 `image: Type.Optional(Type.String({ description: "Reference image path/URL for edit." })),`,
 `receiptText: Type.Optional(Type.String({ description: "Lab group: one original in-character Chinese line acknowledging this particular image request. When delegating, share your reaction and leave the design to the artist." })),
         receiptEmoji: Type.Optional(Type.String({ description: "Leave empty. Task reactions are managed automatically." })),
+        extraPrompts: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 16000 }), { minItems: 1, maxItems: 3, description: "For distinct scenes, use prompt for the first and extraPrompts for each remaining image in order. Omit count or set it to the total." })),
+        referenceMode: optionalStringEnum(["none", "inspire", "edit"], { description: "none ignores attachments, inspire borrows only the requested elements, edit preserves unchanged details." }),
         deliverAs: optionalStringEnum(["self", "mayuri"], { description: "WhatsApp Lab groups: use amadeus_delegate for unassigned artwork, self when explicitly asked to draw it yourself or taking your own selfie. A mention alone does not specify the artist. Does not change the chat." }),
-        image: Type.Optional(Type.String({ description: "Reference image path/URL for edit; the amadeus-image route accepts a PNG/JPEG/WebP reference up to 10 MiB." })),`,
+        image: Type.Optional(Type.String({ description: "Reference image path/URL for editing or inspiration; the amadeus-image route accepts a PNG/JPEG/WebP reference up to 10 MiB." })),`,
     'agent-visible reference limit');
   output = replaceOnce(output,
 `images: Type.Optional(Type.Array(Type.String(), { description: ` + "`Reference images for edit or style reference; max ${MAX_REFERENCE_IMAGE_INPUTS}.`" + ` })),`,
-`images: Type.Optional(Type.Array(Type.String(), { description: ` + "`Reference images for edit; amadeus-image accepts up to five PNG/JPEG/WebP references, each up to 10 MiB. The maximum ${MAX_REFERENCE_IMAGE_INPUTS} applies to other configured routes.`" + ` })),`,
+`images: Type.Optional(Type.Array(Type.String(), { description: ` + "`Reference images for editing or inspiration; amadeus-image accepts up to five PNG/JPEG/WebP references, each up to 10 MiB. The maximum ${MAX_REFERENCE_IMAGE_INPUTS} applies to other configured routes.`" + ` })),`,
     'agent-visible reference count');
   output = replaceOnce(output,
 `resolution: Type.Optional(Type.String({ description: "Resolution: 1K, 2K, 4K; useful for Google." })),`,
@@ -190,13 +192,27 @@ export function patchImageGenerationToolSource(original) {
 
   output = replaceOnce(output,
 'const imageInputs = normalizeReferenceImages(params);',
-'const imageInputs = normalizeReferenceImages(params);\n\t\t\t\tif (routeAuthority.configuredLogicalModel === "openai/amadeus-image" && imageInputs.length > 5) throw new ToolInputError("amadeus_image_reference_count_unsupported");',
+'const imageInputs = params.referenceMode === "none" ? [] : normalizeReferenceImages(params);\n\t\t\t\tif (routeAuthority.configuredLogicalModel === "openai/amadeus-image" && imageInputs.length > 5) throw new ToolInputError("amadeus_image_reference_count_unsupported");',
     'reference count admission boundary');
+
+  output = replaceOnce(output,
+    'const count = resolveRequestedCount(params);',
+    `const extraPrompts = params.extraPrompts;
+                if (extraPrompts !== undefined && (
+                    routeAuthority.configuredLogicalModel !== "openai/amadeus-image" ||
+                    !Array.isArray(extraPrompts) || !extraPrompts.length || extraPrompts.length > 3 ||
+                    extraPrompts.some(value => typeof value !== "string" || !value.trim() || value.length > 16000)
+                )) throw new ToolInputError("Invalid extraPrompts for image generation");
+                const count = extraPrompts && params.count === undefined ? 1 + extraPrompts.length : resolveRequestedCount(params);
+                if (extraPrompts && count !== 1 + extraPrompts.length) throw new ToolInputError("count must include the first prompt and each extra prompt");`,
+    'individual image request count');
+  output = replaceOnce(output, 'tool: "image_generate",\n\t\t\t\t\tprompt,',
+    'tool: "image_generate",\n\t\t\t\t\tprompt,\n\t\t\t\t\t...(extraPrompts ? { extraPrompts } : {}),', 'individual image request key');
 
   const tabs = (count) => '\t'.repeat(count);
   output = replaceOnce(output,
 `run: (taskHandle) => executeImageGenerationJob({\n${tabs(7)}effectiveCfg,\n${tabs(7)}prompt,`,
-`run: (taskHandle) => executeImageGenerationJob({\n${tabs(7)}effectiveCfg,\n${tabs(7)}imageRouteDiagnostic: routeAuthority,\n${tabs(7)}prompt,`,
+`run: (taskHandle) => executeImageGenerationJob({\n${tabs(7)}effectiveCfg,\n${tabs(7)}imageRouteDiagnostic: routeAuthority,\n${tabs(7)}extraPrompts: extraPrompts?.slice(),\n${tabs(7)}prompt,`,
     'detached image closure capture');
 
   output = replaceOnce(output,
@@ -215,7 +231,7 @@ export function patchImageGenerationToolSource(original) {
 
   output = replaceOnce(output,
 `\tif (params.taskHandle) imageGenerationTaskLifecycle.recordTaskProgress({\n\t\thandle: params.taskHandle,\n\t\tprogressSummary: "Generating image"\n\t});\n\tconst result = await generateImage({\n\t\tcfg: params.effectiveCfg,`,
-`\tif (params.taskHandle) imageGenerationTaskLifecycle.recordTaskProgress({\n\t\thandle: params.taskHandle,\n\t\tprogressSummary: "Generating image"\n\t});\n\tconst imageRouteDiagnostic = params.imageRouteDiagnostic;\n\tconst configuredImageModel = params.effectiveCfg?.agents?.defaults?.mediaModels?.image;\n\tconst configuredLogicalModel = typeof configuredImageModel === "string" ? configuredImageModel.trim() : configuredImageModel?.primary?.trim();\n\tif (!configuredLogicalModel || configuredLogicalModel !== imageRouteDiagnostic?.configuredLogicalModel || typeof params.model === "string" && params.model.trim()) {\n\t\tthrow new Error("image_route_invariant_violation");\n\t}\n\tconst imageRouteContext = {\n\t\tconfiguredLogicalModel,\n\t\ttaskId: params.taskHandle?.taskId,\n\t\trunId: params.taskHandle?.runId,\n\t\ttoolCallId: imageRouteDiagnostic.toolCallId\n\t};\n\tlog$5.info("image_route_worker_model_resolved", {\n\t\ttaskId: imageRouteContext.taskId,\n\t\trunId: imageRouteContext.runId,\n\t\tconfiguredLogicalModel,\n\t\ttransportLogicalModel: configuredLogicalModel,\n\t\tmodelOverrideIgnored: true,\n\t\tworker: "process_local_microtask"\n\t});\n\tconst result = await generateImage({\n\t\tcfg: params.effectiveCfg,\n\t\timageRouteContext,`,
+`\tif (params.taskHandle) imageGenerationTaskLifecycle.recordTaskProgress({\n\t\thandle: params.taskHandle,\n\t\tprogressSummary: "Generating image"\n\t});\n\tconst imageRouteDiagnostic = params.imageRouteDiagnostic;\n\tconst configuredImageModel = params.effectiveCfg?.agents?.defaults?.mediaModels?.image;\n\tconst configuredLogicalModel = typeof configuredImageModel === "string" ? configuredImageModel.trim() : configuredImageModel?.primary?.trim();\n\tif (!configuredLogicalModel || configuredLogicalModel !== imageRouteDiagnostic?.configuredLogicalModel || typeof params.model === "string" && params.model.trim()) {\n\t\tthrow new Error("image_route_invariant_violation");\n\t}\n\tconst imageRouteContext = {\n\t\tconfiguredLogicalModel,\n\t\ttaskId: params.taskHandle?.taskId,\n\t\trunId: params.taskHandle?.runId,\n\t\ttoolCallId: imageRouteDiagnostic.toolCallId,\n\t\t...(params.extraPrompts ? { extraPrompts: params.extraPrompts } : {})\n\t};\n\tlog$5.info("image_route_worker_model_resolved", {\n\t\ttaskId: imageRouteContext.taskId,\n\t\trunId: imageRouteContext.runId,\n\t\tconfiguredLogicalModel,\n\t\ttransportLogicalModel: configuredLogicalModel,\n\t\tmodelOverrideIgnored: true,\n\t\tworker: "process_local_microtask"\n\t});\n\tconst result = await generateImage({\n\t\tcfg: params.effectiveCfg,\n\t\timageRouteContext,`,
     'worker route assertion and diagnostic');
 
   output = replaceOnce(output,
@@ -269,10 +285,45 @@ export function patchImageGenerationToolSource(original) {
     `const mediaMaxBytes = ${GENERATED_IMAGE_BYTES};`, 'generated image persistence');
 }
 
+// Some Combo backends honor n and some return a single image. Top up only
+// confirmed short responses, within the original deadline, never retry errors.
+export async function generateImageBatch(provider, request) {
+  const route = request.imageRouteContext;
+  const count = request.count ?? 1;
+  if (route?.configuredLogicalModel !== 'openai/amadeus-image' || route.nativeGif || route.sticker || count === 1)
+    return provider.generateImage(request);
+  if (!Number.isInteger(count) || count < 1 || count > 4) throw Error('invalid_image_count');
+  const { extraPrompts, ...context } = route;
+  if (extraPrompts && (!Array.isArray(extraPrompts) || extraPrompts.length !== count - 1))
+    throw Error('invalid_extra_prompts');
+  const prompts = extraPrompts ? [request.prompt, ...extraPrompts] : undefined;
+  const deadline = Date.now() + (request.timeoutMs ?? 300000);
+  const images = [];
+  let first;
+  while (images.length < count) {
+    const timeoutMs = deadline - Date.now();
+    if (timeoutMs <= 0) throw Error('image_batch_timeout');
+    const remaining = prompts ? 1 : count - images.length;
+    const result = await provider.generateImage({
+      ...request, prompt: prompts ? prompts[images.length] : request.prompt,
+      count: remaining, timeoutMs, imageRouteContext: { ...context, batch: true },
+    });
+    if (!Array.isArray(result.images) || !result.images.length || result.images.length > remaining ||
+        result.images.some(image => !image?.buffer?.byteLength))
+      throw Error('image_batch_invalid_count');
+    first ??= result;
+    for (const image of result.images) {
+      const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[image.mimeType];
+      images.push(extension ? { ...image, fileName: 'image-' + (images.length + 1) + '.' + extension } : image);
+    }
+  }
+  return { ...first, images };
+}
+
 export function patchImageGenerationRuntimeSource(original) {
   const marker = `${IMAGE_ROUTE_AUTHORITY_MARKER}_RUNTIME`;
   if (original.includes(marker)) {
-    if (!original.includes('image_route_transport_model_resolved') || !original.includes('imageRouteContext')) {
+    if (!original.includes('image_route_transport_model_resolved') || !original.includes('generateImageBatch(provider, {') || !original.includes('invalid_extra_prompts')) {
       throw new Error('incomplete image route runtime patch');
     }
     return original;
@@ -294,7 +345,8 @@ export function patchImageGenerationRuntimeSource(original) {
 \t\t\t\t}
 \t\t\t\tconst result = await provider.generateImage({`,
     'runtime JSON diagnostic end');
-  return output;
+  return replaceOnce(output, 'const result = await provider.generateImage({',
+    `${generateImageBatch.toString()}\n\t\t\t\tconst result = await generateImageBatch(provider, {`, 'native batch requests');
 }
 
 export function patchOpenAIImageProviderSource(original) {
@@ -305,7 +357,8 @@ export function patchOpenAIImageProviderSource(original) {
         !original.includes('image_route_transport_failed') || !original.includes('buildAmadeusReferenceImagePayload') ||
         !original.includes('amadeusReferencePayload') || !original.includes('amadeus_qwen_reference_count_unsupported') || !original.includes('requestAmadeusQwenFallback') ||
         !original.includes('AMADEUS_QWEN_IMAGE_TOKEN_FILE') || !original.includes('AMADEUS_QWEN_IMAGE_LOCAL_ONLY') ||
-        !original.includes('AMADEUS_QWEN_IMAGE_FALLBACK_ENABLED')) {
+        !original.includes('AMADEUS_QWEN_IMAGE_FALLBACK_ENABLED') ||
+        !original.includes('"amadeus-image": []') || !original.includes('"amadeus-image": [...OPENAI_IMAGE_25_QUALITIES]')) {
       throw new Error('incomplete OpenAI image route patch');
     }
     return original;
@@ -327,7 +380,7 @@ function amadeusQwenFallbackEnabled() {
 function amadeusQwenFallbackRouteAllowed(req) {
 	const route = req.imageRouteContext;
 	const referenceCount = (req.inputImages ?? []).length;
-	return !route?.nativeGif && !route?.sticker && route?.configuredLogicalModel === "openai/amadeus-image" && req.provider === "openai" && req.model === "amadeus-image" && referenceCount <= 1 && resolveOpenAIImageCount(req.count) === 1;
+	return !route?.nativeGif && !route?.sticker && !route?.batch && route?.configuredLogicalModel === "openai/amadeus-image" && req.provider === "openai" && req.model === "amadeus-image" && referenceCount <= 1 && resolveOpenAIImageCount(req.count) === 1;
 }
 function amadeusQwenLocalOnly(req) {
 	if (process.env.AMADEUS_QWEN_IMAGE_LOCAL_ONLY !== "1" || req.imageRouteContext?.configuredLogicalModel !== "openai/amadeus-image") return false;
@@ -420,6 +473,8 @@ async function requestAmadeusQwenFallback(req, params) {
 async function assertAmadeusImageTransportRoute(req, model) {
 	const route = req.imageRouteContext;
 	if (!route) return;
+	if (route.configuredLogicalModel === "openai/amadeus-image" && req.size && req.size !== "auto" &&
+		!isValidFlexibleOpenAIImageSize(OPENAI_DEFAULT_IMAGE_MODEL, req.size)) throw Error("amadeus_image_size_unsupported");
 	const { createSubsystemLogger } = await import("./plugin-sdk/logging-core.js");
 	const log = createSubsystemLogger("image-generation/openai");
 	let transportLogicalModel;
@@ -442,6 +497,14 @@ async function logAmadeusImageTransportFailure(req, model, status) {
 
   let output = replaceOnce(original, 'function buildOpenAIImageGenerationProvider(modelAuth) {',
     `${helper}\nfunction buildOpenAIImageGenerationProvider(modelAuth) {`, 'OpenAI transport guard');
+  output = replaceOnce(output,
+    'sizesByModel: Object.fromEntries(OPENAI_FLEXIBLE_IMAGE_MODELS.map((model) => [model, []]))',
+    'sizesByModel: { ...Object.fromEntries(OPENAI_FLEXIBLE_IMAGE_MODELS.map((model) => [model, []])), "amadeus-image": [] }',
+    'logical model flexible dimensions');
+  output = replaceOnce(output,
+    'qualitiesByModel: Object.fromEntries(OPENAI_IMAGE_25_MODELS.map((model) => [model, [...OPENAI_IMAGE_25_QUALITIES]]))',
+    'qualitiesByModel: { ...Object.fromEntries(OPENAI_IMAGE_25_MODELS.map((model) => [model, [...OPENAI_IMAGE_25_QUALITIES]])), "amadeus-image": [...OPENAI_IMAGE_25_QUALITIES] }',
+    'logical model extended quality');
   output = replaceOnce(output,
 `\tconst model = resolveOpenAIImageRequestModel(req, { allowTransparentDefaultReroute: true });\n\tconst count = resolveOpenAIImageCount(req.count);`,
 `\tconst model = resolveOpenAIImageRequestModel(req, { allowTransparentDefaultReroute: true });\n\tawait assertAmadeusImageTransportRoute(req, model);\n\tconst count = resolveOpenAIImageCount(req.count);`,

@@ -12,7 +12,7 @@ import { deliverSticker, artworkCaption } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { normalizeAmadeusImageGeometry } from './image-generation-policy.js';
-import { IMAGE_EDIT_PRESERVATION_CONSTRAINT } from './image-assets.js';
+import { imageReferencePrompt } from './image-assets.js';
 import { taskIntro } from './task-intro.js';
 import type { ArtBrief, ArtOrderState, Delegation } from './mayuri-art.js';
 
@@ -221,56 +221,56 @@ export async function deliverDelegation(
         throw error;
       });
     } else {
-      let bytes: Buffer;
       const video = work.action === 'animation';
-      if (video) {
-        const gif = await generateGif(
-          api,
-          { prompt: work.prompt, quality: work.quality, useReference: !!refs.length },
-          { session, runId, references: paths },
-          signal,
-        );
+      const count = video ? 1 : work.count;
+      const useReference = work.referenceMode !== 'none';
+      for (let index = 0; index < count; index++) {
         if (!active()) return;
-        bytes = await (options.animationRenderer ?? renderAnimation)(work, signal, gif);
-      } else {
-        const model = api.config.agents?.defaults?.mediaModels?.image;
-        const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
-        if (!configuredLogicalModel) throw Error();
-        const geometry = normalizeAmadeusImageGeometry({ ...work });
-        const params = {
-          cfg: api.config,
-          imageRouteContext: { configuredLogicalModel, runId },
-          quality: work.quality,
-          count: 1,
-          size: String(geometry?.size ?? 'auto'),
-          autoProviderFallback: false,
-          timeoutMs: 300000,
-          prompt: work.prompt + (refs.length ? '\n' + IMAGE_EDIT_PRESERVATION_CONSTRAINT : ''),
-          ...(refs.length ? { inputImages: refs } : {}),
+        const itemId = index ? runId + '-image-' + index : runId;
+        let bytes: Buffer;
+        if (video) {
+          const gif = await generateGif(api, { ...work, useReference }, { session, runId, references: paths }, signal);
+          if (!active()) return;
+          bytes = await (options.animationRenderer ?? renderAnimation)(work, signal, gif);
+        } else {
+          const model = api.config.agents?.defaults?.mediaModels?.image;
+          const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
+          if (!configuredLogicalModel) throw Error('missing_image_model');
+          const geometry = normalizeAmadeusImageGeometry({ ...work });
+          const params = {
+            cfg: api.config,
+            imageRouteContext: { configuredLogicalModel, runId: itemId },
+            quality: work.quality,
+            count: 1,
+            size: String(geometry?.size ?? 'auto'),
+            autoProviderFallback: false,
+            timeoutMs: 300000,
+            prompt: imageReferencePrompt(work.extraPrompts[index - 1] ?? work.prompt, work.referenceMode),
+            ...(useReference ? { inputImages: refs } : {}),
+          };
+          const { images } = await api.runtime.imageGeneration.generate(params);
+          if (images.length !== 1 || !images[0]?.buffer) throw Error('invalid_image_result');
+          bytes = images[0].buffer;
+        }
+        if (!active()) return;
+        const mimeType = video ? 'video/mp4' : imageType(bytes);
+        const asset = {
+          bytes, mimeType, byteSize: bytes.length, ...(video ? { gifPlayback: work.loop } : {}),
+          fileName: video ? 'animation.mp4' : 'image-' + (index + 1) + '.' + mimeType.split('/')[1],
+          sha256: createHash('sha256').update(bytes).digest('hex'),
         };
-        const { images } = await api.runtime.imageGeneration.generate(params);
-        if (images.length !== 1 || !images[0]?.buffer) throw Error();
-        bytes = images[0].buffer;
+        const caption = video || count > 1 ? undefined :
+          await artworkCaption(api, brief.group, runId, bytes, 1, brief.request, mimeType, options.captionEnricher).catch(() => undefined);
+        if (!active()) return;
+        failure = '没能确认作品送达，先看看群里有没有收到吧。';
+        outcome = 'unknown';
+        const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption, count > 1);
+        if (!sent?.messageId) throw Error('artwork_unconfirmed');
+        if (index + 1 < count) {
+          failure = `已发出 ${index + 1} 张，其余图片这次没做完。`;
+          outcome = 'failed';
+        }
       }
-      if (!active()) return;
-      const mimeType = video ? 'video/mp4' : imageType(bytes);
-      const asset = {
-        bytes,
-        mimeType,
-        byteSize: bytes.length,
-        fileName: video ? 'animation.mp4' : 'image.' + mimeType.split('/')[1],
-        sha256: createHash('sha256').update(bytes).digest('hex'),
-      };
-      const caption = video
-        ? undefined
-        : await artworkCaption(api, brief.group, runId, bytes, 1, brief.request, mimeType, options.captionEnricher).catch(
-            () => undefined,
-          );
-      if (!active()) return;
-      failure = '没能确认作品送达，先看看群里有没有收到吧。';
-      outcome = 'unknown';
-      const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption);
-      if (!sent?.messageId) throw Error();
     }
     if (!active()) return;
     outcome = 'sent';

@@ -71,7 +71,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} animation settle
 test('restart restores unsent animation bytes and rejects tampering before the first text', async () => {
   const { animationCheckpoint } = await import('../src/animation-assets.js');
   const runId = 'restart-clip';
-  const part = registerAnimationAsset(runId, bytes);
+  const part = registerAnimationAsset(runId, bytes, false);
   const envelope = createDeliveryEnvelope({ ...context, runId, deliveryId:runId, silent:false, source:'tool_result',
     parts:[{...part,caption:'看！'}] });
   const encoded = animationCheckpoint(envelope);
@@ -83,7 +83,7 @@ test('restart restores unsent animation bytes and rejects tampering before the f
     sessionKey:context.sessionKey, accountId:'main', conversationId:'animate', messageId:'restart', inboundVoice:false,
     start(){}, stop(){}, sendImage:unexpected, sendDocument:unexpected, sendVoice:unexpected,
     async sendText(text) { sent.push(text); return {}; },
-    async sendVideo(asset, caption) { assert.deepEqual(asset.bytes,bytes); sent.push('video:' + caption); return {}; },
+    async sendVideo(asset, caption) { assert.deepEqual(asset.bytes,bytes); assert.equal(asset.gifPlayback, false); sent.push('video:' + caption); return {}; },
   });
   await assert.rejects(plan.resumeWhatsAppDelivery(envelope, 'bad'));
   assert.deepEqual(sent, []);
@@ -245,4 +245,34 @@ test('animation failure ends painting even when the start notice has no text', a
   plan.finalize({});
   assert.match(sent[1]!, /00:00/);
   assert.deepEqual(sent.slice(2), ['动画失败', '❌']);
+});
+
+test('group voice art briefs take only the current verified transcript and share the claim across accounts', async () => {
+  const { registerArtDelegate } = await import('../src/art-delegate.js');
+  const group = Array.from(TEST_GROUP_IDS)[0]!;
+  let before!: (event: object, ctx: object) => { block?: boolean } | undefined;
+  const api = {
+    config: {}, pluginConfig: {}, registerTool() {},
+    on(name: string, handler: typeof before) { if (name === 'before_tool_call') before = handler; },
+    logger: { info() {}, warn() {} },
+  } as unknown as OpenClawPluginApi;
+  const boundary = registerDeliveryBoundary(api);
+  registerArtDelegate(api, boundary.groupRoundsEnabled);
+  const unexpected = async () => { throw Error('unexpected send'); };
+  for (const [index, actor] of ['main', 'main', 'okabe', 'mayuri'].entries()) {
+    const accountId = actor === 'main' ? 'secondary' : actor;
+    const sessionKey = 'agent:' + actor + ':whatsapp:group:' + group + ':thread:whatsapp-account-' + accountId;
+    const runId = 'voice-art-' + index;
+    const plan = boundary.createWhatsAppPlan({
+      sessionKey, accountId, conversationId: group, messageId: 'voice-art', inboundVoice: true,
+      artRequest: 'audio placeholder', ...(index ? { artTranscript: '画一把伞' } : {}),
+      start() {}, stop() {}, sendImage: unexpected, sendVoice: unexpected, sendText: unexpected, sendDocument: unexpected,
+    });
+    plan.replyOptions.onAgentRunStart(runId);
+    deliveryRuns.start({ runId, sessionKey, channel: 'whatsapp', origin: 'inbound_voice' });
+    assert.equal(deliveryRuns.artBrief(runId, sessionKey)?.request, index ? '画一把伞' : undefined);
+    const event = actor === 'mayuri' ? { toolName: 'image_generate', params: {}, runId }
+      : { toolName: 'amadeus_delegate', params: { to: 'mayuri', task: 'image', receiptText: '真由理来画吧' }, runId };
+    assert.equal(Boolean(before(event, { sessionKey })?.block), index !== 1);
+  }
 });

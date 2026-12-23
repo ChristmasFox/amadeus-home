@@ -71,7 +71,7 @@ test('one animation per WhatsApp turn including parallel and sequential retries'
 test('rejects bad inputs and internal turns before rendering', async () => {
   let count = 0;
   const tool = toolFor(async () => { count++; return mp4; })('agent:main:whatsapp:direct:fixture')!;
-  for (const bad of [{seconds:11},{seconds:1},{seconds:3.4},{template:'illustrated', shots:[]},{template:'chase'},{template:'exec'},{shots:[]}]) {
+  for (const bad of [{loop: 'true'}, {referenceMode: 'ignore'}, {seconds:11},{seconds:1},{seconds:3.4},{template:'illustrated', shots:[]},{template:'chase'},{template:'exec'},{shots:[]}]) {
     assert.equal((await tool.execute('bad', { ...params, ...bad })).details.status, 'invalid_animation_parameters');
   }
   deliveryRuns.start({ ...run, sessionKey:'agent:main:whatsapp:direct:fixture', runId:'internal', origin:'cron' });
@@ -114,7 +114,7 @@ test('gateway awaits render and replaces the caption on failure without retrying
   assert.equal(calls, 1);
 });
 
-const longLoop = { ...params, seconds: 10 };
+const longLoop = { ...params, seconds: 10, loop: true };
 const gif = Buffer.from("GIF89a");
 const reference = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const drawn = { images: [{ buffer: gif }] };
@@ -139,7 +139,7 @@ test('native GIF requests a single animation, then sends only the MP4 and captio
     assert.equal(request.autoProviderFallback, false);
     assert.deepEqual(request.cfg.agents?.defaults?.mediaModels?.image, { primary: 'configured/image' });
     assert.deepEqual(request.imageRouteContext, { configuredLogicalModel: 'configured/image', runId, nativeGif: true });
-    assert.match(request.prompt, /animated GIF/u);
+    assert.match(request.prompt, /animated GIF lasting 10 seconds.*seamless loop/su);
     assert.doesNotMatch(request.prompt, /original character designs|supplied subjects/iu);
     assert.ok(request.prompt.includes(longLoop.prompt));
     return drawn;
@@ -224,8 +224,10 @@ for (const [agent, directory] of [
       state: { resolveStateDir: () => root },
       imageGeneration: { generate: async (request: { inputImages: unknown[]; prompt: string }) => {
         calls++;
-        assert.match(request.prompt, /Preserve the identity and appearance of the supplied subjects/u);
-        assert.deepEqual(request.inputImages, [{ buffer: reference, mimeType: 'image/png' }]);
+        if (calls === 1) assert.match(request.prompt, /Preserve the identity and appearance of the supplied subjects/u);
+        else assert.doesNotMatch(request.prompt, /Preserve the identity/u);
+        if (calls === 2) assert.match(request.prompt, /inspiration only/u);
+        assert.deepEqual(request.inputImages, calls === 3 ? undefined : [{ buffer: reference, mimeType: 'image/png' }]);
         return drawn;
       } },
     },
@@ -249,6 +251,10 @@ for (const [agent, directory] of [
     await assert.rejects(request(), /reference_missing/);
     hooks.get('before_prompt_build')!({ prompt: '[media attached: media://inbound/subject.png (image/png)]' }, context);
     assert.deepEqual(await request(), gif);
+    for (const referenceMode of ['inspire', 'none'] as const) {
+      assert.deepEqual(await generateGif(api, { ...longLoop, referenceMode, useReference: referenceMode === 'none' },
+        { session: context.sessionKey, runId: context.runId }, new AbortController().signal), gif);
+    }
     await assert.rejects(request('other'), /reference_missing/);
     if (agent !== 'main') {
       const other = agent === 'okabe' ? 'mayuri' : 'okabe';
@@ -270,7 +276,7 @@ for (const [agent, directory] of [
     await assert.rejects(request(), /reference_path/);
     hooks.get('before_dispatch')!({ content: '动画' }, { ...context, messageId: 'm2' });
     await assert.rejects(request(), /reference_missing/);
-    assert.equal(calls, 1);
+    assert.equal(calls, 3);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -280,7 +286,7 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} account-scoped D
   const runId = 'gif-' + agent;
   const account = agent === 'main' ? 'secondary' : agent;
   const direct = { ...run, sessionKey: `agent:${agent}:whatsapp:${account}:direct:fixture` };
-  const input = { prompt: '橘猫挥手' };
+  const input = { prompt: '橘猫挥手\n' + '继续走向夕阳。'.repeat(250) };
   let calls = 0;
   const { factory, after } = instance(async (params, _signal, image) => {
     assert.equal(params.prompt, input.prompt);
@@ -289,13 +295,13 @@ for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} account-scoped D
   }, async request => {
     calls++;
     assert.equal(request.count, 1);
-    assert.match(request.prompt, /animated GIF/);
+    assert.match(request.prompt, /animated GIF lasting 5 seconds.*Play the scene once/su);
     assert.doesNotMatch(request.prompt, /original character designs|supplied subjects/iu);
     assert.ok(request.prompt.endsWith(input.prompt));
     return drawn;
   });
   const tool = factory(direct)!;
-  for (const bad of ['', ' ', 'x'.repeat(1601)]) {
+  for (const bad of ['', ' ', 'x\0x', 'x'.repeat(16001)]) {
     assert.equal((await tool.execute('bad', { ...input, prompt: bad })).details.status, 'invalid_animation_parameters');
   }
   deliveryRuns.start({ ...direct, runId });

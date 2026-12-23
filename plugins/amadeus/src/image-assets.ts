@@ -63,6 +63,14 @@ type PendingInboundImages = Readonly<{ paths: readonly string[]; expiresAt: numb
 
 const IMAGE_CONTEXT_TTL_MS = 10 * 60 * 1000;
 export const IMAGE_EDIT_PRESERVATION_CONSTRAINT = '【编辑范围约束】只改用户明确要求改变的内容。其余均保持参考图原样，尤其是服装及配饰、人物身份与脸部、发型、体型比例、背景、光线、取景和画风。不得自行替换或重设计。若用户明确要求修改上述某项，只修改所指定的部分。';
+
+export function imageReferencePrompt(prompt: string, mode: unknown): string {
+  if (mode === 'none') return prompt;
+  const instruction = mode === 'inspire'
+    ? '参考图只作灵感，按创作要求选取需要借鉴的元素，其他部分自由设计。'
+    : IMAGE_EDIT_PRESERVATION_CONSTRAINT;
+  return prompt.includes(instruction) ? prompt : prompt + '\n\n' + instruction;
+}
 const currentImageContexts = new Map<string, CurrentImageContext>();
 const pendingInboundImages = new Map<string, PendingInboundImages>();
 
@@ -555,6 +563,9 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
       params = { ...params, quality: 'auto' };
       changed = true;
     }
+    if (generationAction && params.referenceMode === 'none') {
+      return { params: { ...params, image: '', images: [] } };
+    }
     if (current?.referenceImagePaths?.length) {
       const repaired = repairInboundReferenceParams(params, current.referenceImagePaths);
       if (repaired) {
@@ -574,8 +585,12 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
       }));
     }
     const prompt = typeof params.prompt === 'string' ? params.prompt.trim() : '';
-    if (hasReference && prompt && !prompt.includes(IMAGE_EDIT_PRESERVATION_CONSTRAINT)) {
-      return { params: { ...params, prompt: prompt + '\n\n' + IMAGE_EDIT_PRESERVATION_CONSTRAINT } };
+    if (hasReference && prompt) {
+      const extraPrompts = params.extraPrompts;
+      return { params: { ...params, prompt: imageReferencePrompt(prompt, params.referenceMode),
+        ...(Array.isArray(extraPrompts) ? { extraPrompts: extraPrompts.map(value =>
+          typeof value === 'string' && value.trim() ? imageReferencePrompt(value, params.referenceMode) : value) } : {}),
+      } };
     }
     if (changed) return { params };
   }, { matcher: ['image_generate'] });

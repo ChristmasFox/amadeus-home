@@ -1,59 +1,48 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 
 const CONFIGURED_AMADEUS_IMAGE_MODEL = 'openai/amadeus-image';
-const SUPPORTED_IMAGE_SIZES = new Set([
-  '1024x1024', '1536x1024', '1024x1536', '2048x2048', '2048x1152', '3840x2160', '2160x3840',
-]);
 
-type ImageOrientation = 'square' | 'landscape' | 'portrait';
+// OpenClaw's flexible image bounds are expressed in 16-pixel blocks.
+const minBlocks = 655360 / 256;
+const maxBlocks = 8294400 / 256;
+const maxEdge = 3840 / 16;
 
-function orientationForAspectRatio(value: unknown): ImageOrientation | undefined {
-  if (typeof value !== 'string' || !value.trim()) return undefined;
-  const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u.exec(value.trim());
-  if (!match) return undefined;
-  const width = Number(match[1]);
-  const height = Number(match[2]);
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined;
-  const ratio = width / height;
-  return ratio < 0.85 ? 'portrait' : ratio > 1.18 ? 'landscape' : 'square';
+function flexibleSize(ratio: number, requestedEdge: number): string {
+  const aspect = Math.min(3, Math.max(ratio, 1 / ratio, 1));
+  const min = Math.ceil(Math.sqrt(minBlocks * aspect));
+  const max = Math.min(maxEdge, Math.floor(Math.sqrt(maxBlocks * aspect)));
+  let long = Math.min(max, Math.max(min, Math.round(requestedEdge / 16)));
+  let short = Math.round(long / aspect);
+  // Use an exact ratio when it costs at most 5% of the requested edge.
+  for (let candidate = long; candidate >= Math.max(min, long * .95); candidate--) {
+    const other = Math.round(candidate / aspect);
+    if (Math.abs(candidate - other * aspect) < 1e-8) {
+      long = candidate;
+      short = other;
+      break;
+    }
+  }
+  short = Math.min(Math.floor(maxBlocks / long), Math.max(short, Math.ceil(minBlocks / long), Math.ceil(long / 3)));
+  return ratio >= 1 ? `${long * 16}x${short * 16}` : `${short * 16}x${long * 16}`;
 }
 
-function configuredSize(orientation: ImageOrientation, resolution: string | undefined): string {
-  const tier = resolution?.trim().toUpperCase();
-  if (tier === '4K') {
-    if (orientation === 'portrait') return '2160x3840';
-    if (orientation === 'landscape') return '3840x2160';
-    return '2048x2048';
-  }
-  if (tier === '2K') {
-    if (orientation === 'portrait') return '1024x1536'; // closest portrait size not exceeding 2K
-    if (orientation === 'landscape') return '2048x1152';
-    return '2048x2048';
-  }
-  if (orientation === 'portrait') return '1024x1536';
-  if (orientation === 'landscape') return '1536x1024';
-  return '1024x1024';
-}
-
-/**
- * The logical image Combo accepts OpenAI-compatible calls but its selected
- * OpenAI adapter advertises only discrete sizes, not arbitrary ratio/resolution.
- * Translate those preferences to a bounded supported size instead of allowing
- * unsupported 2K ratios to be promoted to a 4K dimensions fallback.
- */
 export function normalizeAmadeusImageGeometry(params: Record<string, unknown>): Record<string, unknown> | undefined {
   const aspect = typeof params.aspectRatio === 'string' ? params.aspectRatio.trim() : '';
   const resolution = typeof params.resolution === 'string' ? params.resolution.trim().toUpperCase() : '';
-  if (!aspect && !resolution) return undefined;
-  if (resolution && !['1K', '2K', '4K'].includes(resolution)) return undefined;
-  const orientation = aspect ? orientationForAspectRatio(aspect) : 'square';
-  if (!orientation) return undefined;
-
-  const currentSize = typeof params.size === 'string' ? params.size.trim() : '';
-  let size: string;
-  if (currentSize && SUPPORTED_IMAGE_SIZES.has(currentSize) && !resolution) size = currentSize;
-  else size = configuredSize(orientation, resolution || undefined);
-  return { size, aspectRatio: '', resolution: '' };
+  const size = typeof params.size === 'string' ? params.size.trim() : '';
+  if (!aspect && !resolution && (!size || size === 'auto')) return;
+  if (resolution && !['1K', '2K', '4K'].includes(resolution)) return;
+  const dimensions = /^(\d{1,6})x(\d{1,6})$/iu.exec(size);
+  const parts = aspect ? /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u.exec(aspect) : dimensions;
+  if (aspect && !parts) return;
+  const ratio = parts ? Number(parts[1]) / Number(parts[2]) : 1;
+  if (!Number.isFinite(ratio) || ratio <= 0) return;
+  const edge = resolution === '4K' ? 3840 : resolution === '2K' ? 2048
+    : !resolution && dimensions ? Math.max(Number(dimensions[1]), Number(dimensions[2]))
+    : ratio === 1 ? 1024 : 1536;
+  const normalized = flexibleSize(ratio, edge);
+  if (!resolution && !aspect && size === normalized) return;
+  return { size: normalized, aspectRatio: '', resolution: '' };
 }
 
 /**

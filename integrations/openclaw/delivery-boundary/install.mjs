@@ -112,8 +112,12 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
           }
           return normalizeWhatsAppSendResult(result, "text");
         } : undefined,
-        sendAnimation: options.accountId === "mayuri" ? async (group, bytes, quote) => {
-          const result = await socketSession.sendTrackedMessage(group, { video: bytes, mimetype: "video/mp4", gifPlayback: true }, quote);
+        sendArtworkImage: options.accountId === "mayuri" ? async (group, bytes, mime, caption, quote) => {
+          const result = await socketSession.sendTrackedMessage(group, { image: bytes, mimetype: mime, caption }, quote);
+          return normalizeWhatsAppSendResult(result, "image");
+        } : undefined,
+        sendAnimation: options.accountId === "mayuri" ? async (group, bytes, quote, gifPlayback = true) => {
+          const result = await socketSession.sendTrackedMessage(group, { video: bytes, mimetype: "video/mp4", gifPlayback }, quote);
           return normalizeWhatsAppSendResult(result, "video");
         } : undefined,
         sendStickerCaption: options.accountId === "mayuri" ? async (group, text, messageId) => {

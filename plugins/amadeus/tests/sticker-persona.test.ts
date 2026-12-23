@@ -38,7 +38,7 @@ test('Mayuri plans from her complete persona and verified public context without
   } } as unknown as OpenClawPluginApi;
   for (const key of [sessionKey, 'unrelated']) {
     const plan = mayuriStockPlanner(api, life, group, day, ['小明'], () => '微波炉\n电话',
-      async () => ({ sessionKey: key, fileHash, originClass: 'agent' }));
+      async (_, path) => path === groupMemoryRelativePath(sessionKey) ? { sessionKey: key, fileHash, originClass: 'agent' } : undefined);
     const input = await plan('画贴纸', AbortSignal.timeout(5000));
     assert.equal(input.includes('焦糖布丁实验'), key === sessionKey);
   }
@@ -56,4 +56,32 @@ test('both sticker routes respect full composition, creator quality and integrat
     } } } as unknown as OpenClawPluginApi;
     await stickerSource(api, { action, prompt: '两人分站左右', quality: 'high', keepBackground: true }, 'test', undefined, '計画通り');
   }
+});
+
+test('Mayuri reads the verified WhatsApp account thread first and never crosses to another session', async t => {
+  const { mayuriArtContext } = await import('../src/sticker-persona.js');
+  const root = mkdtempSync(join(tmpdir(), 'art-thread-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const group = 'lab@g.us';
+  const base = 'agent:mayuri:whatsapp:group:' + group;
+  const thread = base + ':thread:whatsapp-account-mayuri';
+  const api = { runtime: { agent: { resolveAgentWorkspaceDir: () => root } } } as unknown as OpenClawPluginApi;
+  const life = new LabLifeStateStore(join(root, 'life.json'));
+  mkdirSync(join(root, 'memory/sessions'), { recursive: true });
+  const records = new Map<string, { originClass: string; fileHash: string; sessionKey: string }>();
+  for (const key of [base, thread]) {
+    const note = groupMemoryHeader(key) + SECTION_START + '\n- (2020-01-01) ' + (key === base ? '旧记忆' : '新记忆') + '\n' + SECTION_END + '\n';
+    const path = groupMemoryRelativePath(key);
+    writeFileSync(join(root, path), note);
+    records.set(path, { originClass: 'agent', sessionKey: key, fileHash: createHash('sha256').update(note).digest('hex') });
+  }
+  const recall = async () => JSON.parse((await mayuriArtContext(api, group, {
+    life, day: '2026-12-25', names: [], event: () => '',
+    provenance: async (_workspace, path) => records.get(path),
+  })).inspiration).memories;
+  assert.deepEqual(await recall(), ['新记忆']);
+  records.get(groupMemoryRelativePath(thread))!.sessionKey = 'agent:mayuri:whatsapp:group:other@g.us';
+  assert.deepEqual(await recall(), []);
+  records.delete(groupMemoryRelativePath(thread));
+  assert.deepEqual(await recall(), ['旧记忆']);
 });

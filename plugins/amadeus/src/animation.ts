@@ -1,4 +1,4 @@
-import { artQuality, qualityField } from './mayuri-art.js';
+import { artQuality, MAX_ART_PROMPT, qualityField, referenceModeField, referenceModes, validArtPrompt } from './mayuri-art.js';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type, type Static } from 'typebox';
 import { animationAgent, registerAnimationAsset } from './animation-assets.js';
-import { generateGif, transcodeGif } from './native-gif.js';
+import { animationReferenceMode, generateGif, transcodeGif } from './native-gif.js';
 import { animationFailure, animationFailures, type AnimationStatus } from './animation-status.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { animationReferencePaths } from './image-assets.js';
@@ -18,15 +18,18 @@ const parameters = Type.Object({
   ...introFields,
   quality: qualityField,
   deliverAs: Type.Optional(Type.Union([Type.Literal('self'), Type.Literal('mayuri')], { description: '自己制作填 self，群内委托改用 amadeus_delegate。' })),
-  prompt: Type.String({ minLength: 1, maxLength: 1600, description: 'Subject, motion and seamless loop for a native animated GIF.' }),
+  prompt: Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT, description: 'Describe the scene and movement. Choose your own pacing and camera.' }),
   useReference: Type.Optional(Type.Boolean({ description: 'Use the reference images attached to this request.' })),
+  referenceMode: referenceModeField,
+  loop: Type.Optional(Type.Boolean({ description: 'Choose true for a seamless looping GIF or repeated action. Default false for a single scene.' })),
   seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10, default: 5 })),
 }, { additionalProperties: false });
 type Animation = Static<typeof parameters>;
 
 function valid(input: Animation): boolean {
-  return typeof input?.prompt === 'string' && Boolean(input.prompt.trim()) && input.prompt.length <= 1600
-    && !/\p{C}/u.test(input.prompt)
+  return validArtPrompt(input?.prompt)
+    && (input.loop === undefined || typeof input.loop === 'boolean')
+    && (input.referenceMode === undefined || referenceModes.includes(input.referenceMode))
     && Object.keys(input).every(key => Object.hasOwn(parameters.properties, key))
     && (input.quality === undefined || Boolean(artQuality(input.quality)))
     && (input.deliverAs === undefined || input.deliverAs === 'self' || input.deliverAs === 'mayuri')
@@ -34,11 +37,11 @@ function valid(input: Animation): boolean {
     && (input.seconds === undefined || (Number.isInteger(input.seconds) && input.seconds >= 3 && input.seconds <= 10));
 }
 
-export async function renderAnimation(input: Pick<Animation, 'seconds'>, signal: AbortSignal, gif: Buffer): Promise<Buffer> {
+export async function renderAnimation(input: Pick<Animation, 'seconds' | 'loop'>, signal: AbortSignal, gif: Buffer): Promise<Buffer> {
   const dir = await mkdtemp(join(tmpdir(), 'amadeus-animation-'));
   const file = join(dir, 'clip.mp4');
   try {
-    await transcodeGif(dir, gif, input.seconds ?? 5, signal);
+    await transcodeGif(dir, gif, input.seconds ?? 5, input.loop ?? false, signal);
     if ((await stat(file)).size > 8 * 1024 * 1024) throw Error('animation_size');
     return await readFile(file);
   } finally {
@@ -95,7 +98,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip: (input: An
     };
     const deadline = AbortSignal.timeout(480_000);
     const background = deliveryRuns.backgroundAnimation(runId);
-    const references = input.useReference ? animationReferencePaths(session, runId) : [];
+    const references = animationReferenceMode(input) === 'none' ? [] : animationReferencePaths(session, runId);
     // The tool hook ends before a background job. Its signal belongs to the foreground turn.
     const signal = context.abortSignal && (!background || context.abortSignal.aborted) ? AbortSignal.any([deadline, context.abortSignal]) : deadline;
     const active = () => deliveryRuns.animationActive(runId, session);
@@ -115,7 +118,7 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip: (input: An
       const bytes = await renderClip(input, signal, gif);
       check();
       stage = 'registration';
-      const part = registerAnimationAsset(runId, bytes);
+      const part = registerAnimationAsset(runId, bytes, input.loop === true);
       api.logger.info('amadeus animation ready format=gif seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
       return [part];
     })();

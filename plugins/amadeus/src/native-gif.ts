@@ -1,4 +1,4 @@
-import type { ArtQuality } from './mayuri-art.js';
+import type { ArtQuality, ReferenceMode } from './mayuri-art.js';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { open, realpath, writeFile } from 'node:fs/promises';
@@ -11,7 +11,15 @@ type Gif = {
   quality?: ArtQuality | undefined;
   prompt: string;
   useReference?: boolean;
+  referenceMode?: ReferenceMode;
+  seconds?: number;
+  loop?: boolean;
 };
+
+export function animationReferenceMode(input: Gif): ReferenceMode {
+  return input.referenceMode ?? (input.useReference ? 'edit' : 'none');
+}
+
 type Turn = { session: string; runId: string; references?: readonly string[] };
 const root = '/opt/amadeus/hyperframes';
 
@@ -46,8 +54,9 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   const configured = api.config.agents?.defaults?.mediaModels?.image;
   const configuredLogicalModel = (typeof configured === 'string' ? configured : configured?.primary)?.trim();
   if (!configuredLogicalModel) throw Error('animation_image_model_unconfigured');
-  const paths = input.useReference ? turn.references ?? animationReferencePaths(turn.session, turn.runId) : [];
-  if (input.useReference && !paths.length) throw Error('animation_reference_missing');
+  const mode = animationReferenceMode(input);
+  const paths = mode === 'none' ? [] : turn.references ?? animationReferencePaths(turn.session, turn.runId);
+  if (mode !== 'none' && !paths.length) throw Error('animation_reference_missing');
   const inputImages = await Promise.all(paths.map(async path => {
     try { return await readReference(api.runtime.state.resolveStateDir(), path, turn.session); }
     catch (error) {
@@ -55,11 +64,13 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
       throw Error('animation_reference_unreadable');
     }
   }));
-  const identity = inputImages.length ? ['Preserve the identity and appearance of the supplied subjects.'] : [];
   const prompt = [
-    'Generate a seamless looping animated GIF with smooth continuous motion and consistent subjects.',
-    ...identity, input.prompt,
-  ].join('\n');
+    'Generate an animated GIF lasting ' + (input.seconds ?? 5) + ' seconds.',
+    input.loop ? 'Create a seamless loop.' : 'Play the scene once, without repeating or resetting the action.',
+    mode === 'edit' ? 'Preserve the identity and appearance of the supplied subjects except for the requested changes.'
+      : mode === 'inspire' ? 'Use the references as inspiration only, following the creative brief.' : '',
+    input.prompt,
+  ].filter(Boolean).join('\n');
   // The pinned OpenClaw transport checks the configured logical model before it selects a backend.
   const request = {
     cfg: api.config, imageRouteContext: { configuredLogicalModel, runId: turn.runId, nativeGif: true },
@@ -77,9 +88,9 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   return gif;
 }
 
-export async function transcodeGif(dir: string, gif: Buffer, seconds: number, signal: AbortSignal) {
+export async function transcodeGif(dir: string, gif: Buffer, seconds: number, loop: boolean, signal: AbortSignal) {
   await writeFile(join(dir, 'input.gif'), gif);
-  await writeFile(join(dir, 'story.json'), JSON.stringify({ seconds }));
+  await writeFile(join(dir, 'story.json'), JSON.stringify({ seconds, loop }));
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
     const child = spawn(join(root, 'bin/node'), [join(root, 'render.mjs'), dir], {

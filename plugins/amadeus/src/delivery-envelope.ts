@@ -62,6 +62,7 @@ export type AttachmentPart = Readonly<{
   disposition: AttachmentDisposition;
   byteSize?: number;
   sha256?: string;
+  gifPlayback?: boolean;
   /** Plain user-visible caption for native inline image or video delivery. */
   caption?: string;
 }>;
@@ -157,7 +158,8 @@ function validByteSize(value: unknown): value is number {
 function validAttachment(value: unknown): value is AttachmentPart {
   if (!value || typeof value !== 'object') return false;
   const attachment = value as Record<string, unknown>;
-  if (Object.keys(attachment).some((key) => !['kind','assetId','mimeType','fileName','disposition','byteSize','sha256','caption'].includes(key))) return false;
+  if (Object.keys(attachment).some((key) => !['kind','assetId','mimeType','fileName','disposition','byteSize','sha256','caption','gifPlayback'].includes(key))) return false;
+  if (attachment.gifPlayback !== undefined && (attachment.mimeType !== 'video/mp4' || typeof attachment.gifPlayback !== 'boolean')) return false;
   if (attachment.kind !== 'attachment'
     || !nonEmpty(attachment.assetId)
     || typeof attachment.mimeType !== 'string' || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/u.test(attachment.mimeType)
@@ -288,6 +290,7 @@ export function createAttachmentPart(input: Omit<AttachmentPart, 'kind'>): Attac
     disposition: input.disposition,
     ...(input.byteSize !== undefined ? { byteSize: input.byteSize } : {}),
     ...(input.sha256 !== undefined ? { sha256: input.sha256.toLowerCase() } : {}),
+    ...(input.gifPlayback !== undefined ? { gifPlayback: input.gifPlayback } : {}),
     ...(input.caption !== undefined ? { caption: cleanCaption(input.caption) } : {}),
   });
   if (!validAttachment(attachment)) throw new Error('invalid_delivery_attachment');

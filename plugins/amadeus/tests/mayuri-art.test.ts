@@ -19,9 +19,10 @@ type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 for (const agent of ['main', 'okabe'])
-  for (const task of ['sticker', 'caption', 'duel', 'image', 'animation', 'clarify', 'timeout'])
+  for (const task of ['sticker', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout'])
     test(agent + ' private delegation ' + task, async (t) => {
-      const medium = task === 'duel' || task === 'caption' ? 'sticker' : task;
+      const batch = task === 'batch';
+      const medium = batch || task === 'inspire' ? 'image' : task === 'motion' ? 'animation' : task === 'duel' || task === 'caption' ? 'sticker' : task;
       const state = await realpath(await mkdtemp(join(tmpdir(), 'art-test-')));
       t.after(() => rm(state, { recursive: true, force: true }));
       const dir = join(state, 'media/inbound');
@@ -29,6 +30,10 @@ for (const agent of ['main', 'okabe'])
       const path = join(dir, 'original.png');
       await writeFile(path, png);
       const runId = randomUUID();
+      const generated = new Set<string>();
+      const persona = '研究所'.repeat(1400) + '人设末尾';
+      await writeFile(join(state, 'SOUL.md'), persona);
+      await writeFile(join(state, 'IDENTITY.md'), '真由理身份');
       const accountId = agent === 'main' ? 'secondary' : agent;
       const sessionKey = 'agent:' + agent + ':whatsapp:group:' + group + ':thread:whatsapp-account-' + accountId;
       const tools = new Map<string, Factory>();
@@ -65,6 +70,8 @@ for (const agent of ['main', 'okabe'])
                 assert.equal(job.deliver, false);
                 assert.equal(JSON.parse(job.message).handoff, '真由理来啦');
                 assert.match(job.extraSystemPrompt, /纯文字可以创作/);
+                assert.ok(job.extraSystemPrompt.includes(persona));
+                assert.match(job.extraSystemPrompt, /真由理身份/);
                 if (task === 'caption') {
                   assert.match(job.extraSystemPrompt, /动态贴纸新增文案用 caption/);
                   assert.equal(JSON.parse(job.message).hasDraft, false);
@@ -82,10 +89,13 @@ for (const agent of ['main', 'okabe'])
                     task === 'clarify'
                       ? { action: task, question: '想保留哪一把呀？' }
                       : {
-                          action: task === 'duel' ? 'create' : task === 'sticker' ? 'edit' : task,
+                          action: task === 'duel' ? 'create' : task === 'sticker' ? 'edit' : task === 'caption' ? task : medium,
                           ...(task === 'duel' ? { description: '下雨时用来接招' } : {}),
                           ...(task === 'caption' ? { text: '下雨啦', font: 'brush', fontSize: 68, outlineColor: '#663344', outlineWidth: 5, tilt: -8, curve: 12, shadow: true, layout: 'right' } : { prompt: '雨伞上的水珠' }),
                           quality: 'high',
+                          ...(batch ? { count: 3, extraPrompts: ['雨伞上的水珠在清晨', '雨伞上的水珠在黄昏'], referenceMode: 'none', prompt: '雨伞上的水珠\n' + '很长'.repeat(900) } : {}),
+                          ...(task === 'inspire' ? { referenceMode: 'inspire' } : {}),
+                          ...(task === 'motion' ? { referenceMode: 'none', seconds: 9, loop: false } : {}),
                           ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
                         },
                   );
@@ -104,11 +114,21 @@ for (const agent of ['main', 'okabe'])
             async deleteSession() {},
           },
           imageGeneration: {
-            async generate(input: { prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
+            async generate(input: { imageRouteContext: {runId: string}; prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
               sent.push(input.quality);
-              if (!input.prompt.includes('雨伞上的水珠') || (task === 'duel' ? !!input.inputImages : !png.equals(input.inputImages[0]!.buffer)))
+              generated.add(input.imageRouteContext.runId);
+              if (batch) {
+                if (generated.size === 1 && (!input.prompt.includes('\n很长') || input.prompt.length < 1800)) errors.push('long prompt');
+                if (generated.size === 2 && !input.prompt.endsWith('清晨')) errors.push('morning');
+                if (generated.size === 3 && !input.prompt.endsWith('黄昏')) errors.push('evening');
+                if (input.prompt.includes('编辑范围约束')) errors.push('batch references');
+              }
+              if (task === 'inspire' && (!input.prompt.includes('灵感') || input.prompt.includes('编辑范围约束'))) errors.push('inspire');
+              if (task === 'image' && !input.prompt.includes('编辑范围约束')) errors.push('strict');
+              if (task === 'motion' && (!input.prompt.includes('9 seconds') || !input.prompt.includes('once'))) errors.push('motion');
+              if (!input.prompt.includes('雨伞上的水珠') || (task === 'duel' || batch || task === 'motion' ? !!input.inputImages : !png.equals(input.inputImages[0]!.buffer)))
                 errors.push('wrong artwork');
-              return { images: [{ buffer: task === 'animation' ? Buffer.from('GIF89a') : png }] };
+              return { images: [{ buffer: medium === 'animation' ? Buffer.from('GIF89a') : png }] };
             },
           },
         },
@@ -181,7 +201,8 @@ for (const agent of ['main', 'okabe'])
               sent.push('animation');
               return receipt;
             },
-            async sendImage() {
+            async sendImage(_asset, _caption, multiple) {
+              assert.equal(multiple, batch);
               sent.push('image');
               return receipt;
             },
@@ -238,6 +259,7 @@ for (const agent of ['main', 'okabe'])
         assert.equal(saved[0]?.uses,1);
         assert.equal(saved[0]?.description,'下雨时用来接招');
       }
+      if (batch) assert.equal(generated.size, 3);
       assert.equal(jobs.length, 1);
       assert.deepEqual(errors, []);
       const reaction = medium === 'sticker' ? '✂️' : '🎨';
@@ -251,8 +273,7 @@ for (const agent of ['main', 'okabe'])
         assert.deepEqual(sent, [
           reaction,
           ...(agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story']),
-          ...(task === 'caption' ? [] : ['high']),
-          medium,
+          ...(task === 'caption' ? [medium] : Array(batch ? 3 : 1).fill(['high', medium]).flat()),
           '✅',
         ]);
     });
