@@ -148,21 +148,159 @@ def grid(mask, columns, rows):
                 right += pad
             yield (x, ys[j][i], right, ys[j][i + 1]), left_edge, right_edge
 
-def split(image, columns, rows, count):
-    width, height = image.width / columns, image.height / rows
-    short, long = sorted((width, height))
-    if width * height < 512 ** 2:
-        reject(image, "low_resolution")
-    if 3 * long > 4 * short:
-        reject(image, "wrong_aspect")
-    min_art = short / 10 if short >= 512 and 0.85 <= width / height <= 1.18 else 256
+def foreground(image):
     flat = Image.new("RGB", image.size, "white")
     flat.paste(image, mask=image.getchannel("A"))
     red, green, blue = flat.split()
     ink = ImageChops.darker(red, ImageChops.darker(green, blue)).point(lambda p: 255 if p < 223 else 0)
+    return flat, ink
+
+def duplicate(paper, signatures):
+    sig = paper.resize((32, 32))
+    if any(max(ImageStat.Stat(ImageChops.difference(sig, prior)).mean) < 1.5 for prior in signatures):
+        return True
+    signatures.append(sig)
+    return False
+
+def encode(tile):
+    tile.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    tile.save(out, format="PNG", compress_level=2)
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+def ink_components(mask):
+    parents, runs, previous = [], [], []
+
+    def root(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
+
+    pixels = mask.tobytes()
+    for y in range(mask.height):
+        row, j = [], 0
+        for match in re.finditer(b"\xff+", pixels[y*mask.width:(y+1)*mask.width]):
+            left, end = match.span()
+            i = len(runs)
+            if i >= 65536:
+                return []
+            runs.append((y, left, end))
+            parents.append(i)
+            row.append((left, end, i))
+            while j < len(previous) and previous[j][1] < left:
+                j += 1
+            k = j
+            while k < len(previous) and previous[k][0] <= end:
+                parents[root(previous[k][2])] = i
+                k += 1
+        previous = row
+    groups = {}
+    for i, run in enumerate(runs):
+        groups.setdefault(root(i), []).append(run)
+    return groups.values()
+
+def contour_cells(image, columns, rows, count, accepted=None):
+    width, height = image.width / columns, image.height / rows
+    if width * height < 480 ** 2 or max(width, height) > 1.6 * min(width, height):
+        return
+    flat, ink = foreground(image)
+    parts = []
+    for runs in ink_components(ink):
+        size = sum(b-a for y, a, b in runs)
+        if size < 12:
+            continue
+        x = sum((a+b)*(b-a) for y, a, b in runs) / (2 * size)
+        y = sum((y+0.5)*(b-a) for y, a, b in runs) / size
+        parts.append((size, x, y, runs))
+    parts.sort(key=lambda part: -part[0])
+    if len(parts) < count or parts[count-1][0] < 8000:
+        return
+    if len(parts) > count and parts[count][0] * 4 >= parts[count-1][0]:
+        return
+    centers = [None] * count
+    for _, x, y, runs in parts[:count]:
+        col, row = int(x / width), int(y / height)
+        index = row * columns + col
+        if index >= count or centers[index] or abs(x/width-col-0.5) > 0.25 or abs(y/height-row-0.5) > 0.25:
+            return
+        span = max(b for _, _, b in runs) - min(a for _, a, _ in runs)
+        if min(runs[-1][0] - runs[0][0] + 1, span) < 224:
+            return
+        centers[index] = (x, y)
+    spans = [{} for _ in centers]
+    for _, x, y, runs in parts:
+        (dist, owner), (next_dist, _) = sorted((math.hypot(x-cx, y-cy), j) for j, (cx, cy) in enumerate(centers))[:2]
+        if next_dist - dist < 4 or int(y/height)*columns + int(x/width) >= count:
+            return
+        lines = spans[owner]
+        for line, a, b in runs:
+            left, right = lines.get(line, (a, b))
+            lines[line] = min(left, a), max(right, b)
+    labels = Image.new("L", image.size)
+    draw = ImageDraw.Draw(labels)
+    area = 0
+    for index, lines in enumerate(spans, 1):
+        for y, (a, b) in lines.items():
+            draw.line((a, y, b-1, y), fill=index)
+            area += b-a
+    if area != image.width * image.height - labels.histogram()[0]:
+        return
+    boxes = []
+    for i in range(1, count + 1):
+        box = labels.point(lambda p: 255 if p == i else 0).getbbox()
+        x, y, right, bottom = box
+        if min(x, y, image.width-right, image.height-bottom) < 4:
+            return
+        if min(right-x, bottom-y) < 256 or right-x > 1.2*width or bottom-y > 1.2*height:
+            return
+        boxes.append(box)
+    halo = 16
+    for _ in range(halo):
+        labels.paste(labels.filter(ImageFilter.MaxFilter(3)), mask=labels.point(lambda p: 0 if p else 255))
+    alpha = image.getchannel("A")
+    if alpha.histogram()[0] > image.width * image.height / 100:
+        visible = alpha.point(lambda p: 255 if p >= 64 else 0)
+    else:
+        r, g, b = flat.split()
+        visible = ImageChops.darker(r, ImageChops.darker(g, b)).point(lambda p: 255 if p < 248 else 0)
+    if ImageChops.subtract(visible, labels.point(lambda p: 255 if p else 0)).getbbox():
+        return
+    if accepted:
+        prior = Image.new("L", image.size)
+        for i, (rect, dust, _) in accepted.items():
+            prior.paste(i, rect, ImageOps.invert(dust))
+        assigned = labels.point(lambda p: p if p in accepted else 0)
+        if ImageChops.darker(visible, ImageChops.difference(prior, assigned)).getbbox():
+            return
+    result, signatures = [], []
+    for i, box in enumerate(boxes, 1):
+        x, y, end, base = box
+        rect = max(0, x-halo), max(0, y-halo), min(image.width, end+halo), min(image.height, base+halo)
+        tile = image.crop(rect)
+        omit = labels.crop(rect).point(lambda p: 0 if p == i else 255)
+        tile.paste(0 if tile.getchannel("A").getextrema()[0] < 255 else "white", mask=omit)
+        paper = flat.crop(box)
+        paper.paste("white", mask=labels.crop(box).point(lambda p: 0 if p == i else 255))
+        if duplicate(paper, signatures):
+            return
+        result.append(accepted[i][2] if accepted and i in accepted else encode(tile))
+    return result
+
+def split(image, columns, rows, count):
+    width, height = image.width / columns, image.height / rows
+    short, long = sorted((width, height))
+    if width * height < 512 ** 2 or 3 * long > 4 * short:
+        recovered = contour_cells(image, columns, rows, count)
+        if recovered:
+            return recovered, {}
+        reject(image, "low_resolution" if width * height < 512 ** 2 else "wrong_aspect")
+    min_art = short / 10 if short >= 512 and 0.85 <= width / height <= 1.18 else 256
+    flat, ink = foreground(image)
     mask = ink_with_perimeter_neighbor(ink)
     remaining = mask.copy()
     result, signatures, rejected = [], [], Counter()
+    accepted = {}
     for rect, left_edge, right_edge in grid(mask, columns, rows):
         part = mask.crop(rect)
         omit = Image.new("L", part.size)
@@ -192,11 +330,9 @@ def split(image, columns, rows, count):
             continue
         paper = flat.crop(rect)
         paper.paste("white", mask=omit)
-        sig = paper.crop(box).resize((32, 32))
-        if any(max(ImageStat.Stat(ImageChops.difference(sig, prior)).mean) < 1.5 for prior in signatures):
+        if duplicate(paper.crop(box), signatures):
             rejected["duplicate"] += 1
             continue
-        signatures.append(sig)
         tile = image.crop(rect)
         dust = ink.crop(rect)
         dust.paste(0, box)
@@ -204,12 +340,14 @@ def split(image, columns, rows, count):
         if dust.getbbox():
             background = 0 if tile.getchannel("A").getextrema()[0] < 255 else "white"
             tile.paste(background, mask=dust)
-        tile.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-        out = io.BytesIO()
-        tile.save(out, format="PNG", compress_level=2)
-        result[-1] = base64.b64encode(out.getvalue()).decode("ascii")
+        result[-1] = encode(tile)
+        accepted[len(result)] = (rect, dust, result[-1])
     if remaining.getbbox():
         reject(image, "ambiguous_grid")
+    if set(rejected) == {"edge"}:
+        recovered = contour_cells(image, columns, rows, count, accepted)
+        if recovered:
+            return recovered, {}
     return result, rejected
 
 columns, rows, count = map(int, sys.argv[1:])

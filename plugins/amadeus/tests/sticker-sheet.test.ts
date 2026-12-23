@@ -57,6 +57,45 @@ if issue == "portrait-cells":
     image = Image.new("RGBA", (1536, 1024), background)
 if issue == "square":
     image = Image.new("RGBA", (s*width, s*width), "white")
+if issue.startswith("mixed"):
+    draw = ImageDraw.Draw(image)
+    for i in range(n):
+        x, y = i % 2 * 512, i // 2 * 512
+        draw.rectangle((x+50,y+110,x+334,y+400), fill=(30+i*40,70,70))
+    if issue.endswith("satellite"):
+        draw.rectangle((457,188,480,211), fill=(30,70,70))
+    if issue.endswith("pale"):
+        draw.rectangle((100,20,230,109), fill=(241,241,241))
+    if not issue.startswith("mixed-clean"):
+        draw.rectangle((334,625,543,660), fill=(110,70,70))
+        draw.rectangle((412,800,610,845), fill=(150,70,70))
+    image.save(sys.stdout.buffer, "PNG")
+    sys.exit()
+if issue.startswith("contour"):
+    cw, ch = (512, 512) if issue == "contour-edge" else (418, 627)
+    image = Image.new("RGBA", (width*cw, ((n+width-1)//width)*ch), background)
+    draw = ImageDraw.Draw(image)
+    for i in range(n + (issue == "contour-extra")):
+        if issue == "contour-missing" and i == 1:
+            continue
+        x, y = i % width * cw, i // width * ch
+        color = 40 if issue == "contour-duplicate" and i == 1 else 40 + 30*i
+        ink = (color, 30, 80)
+        right = 130 if issue == "contour-tiny" and i == 1 else 360
+        left = 0 if issue == "contour-clip" and i == 0 else 42
+        if issue == "contour-edge" and i == 1:
+            left = 100
+        draw.rectangle((x+left, y+62, x+right, y+427), fill=ink)
+        draw.rectangle((x+140, y+446, x+170, y+466), fill=ink)
+    if issue == "contour-pale":
+        draw.rectangle((120,12,240,61), fill=(241,241,241))
+    if issue == "contour-bridge":
+        draw.line((290, 270, 530, 270), fill="black")
+    if issue == "contour-edge":
+        draw.rectangle((360, 150, 593, 190), fill=(40, 30, 80))
+        draw.rectangle((439, 340, 620, 380), fill=(70, 30, 80))
+    image.save(sys.stdout.buffer, "PNG")
+    sys.exit()
 draw = ImageDraw.Draw(image)
 for i in range(n + int(issue == "extra")):
     if issue == "missing" and i == 1:
@@ -194,7 +233,7 @@ print(*[im.getpixel((x,y))[0] for y,xs in rows[int(sys.argv[1])] for x in xs])
     }
   });
   async function checkArtwork(issue: string, areas: number[]) {
-    const tiles = await split(areas.length, issue);
+    const { cells: tiles } = await splitStickerSheet(image(areas.length, issue), areas.length);
     assert.ok(tiles.every(Boolean));
     const pixels = execFileSync(interpreter, ['-I', '-c', `
 import base64, io, json, sys
@@ -202,11 +241,45 @@ from PIL import Image
 colors = []
 for tile in json.load(sys.stdin):
     image = Image.open(io.BytesIO(base64.b64decode(tile)))
-    colors.append([(n, rgb[0]) for n, rgb in image.getcolors() if rgb[0] != 255])
+    colors.append([(n, rgb[0]) for n, rgb in image.getcolors() if rgb[3] and rgb[0] != 255])
 print(json.dumps(colors))
 `], { input: JSON.stringify(tiles.map(tile => tile!.toString('base64'))), encoding: 'utf8' });
     assert.deepEqual(JSON.parse(pixels), areas.map((area, i) => [[area, 40 + i * 30]]));
   }
+  await t.test('off-ratio sheets recover independent contours and their detached accents in order', async () => {
+    for (const n of [2, 3, 4, 5, 6]) {
+      for (const prefix of ['', 'alpha-']) {
+        await checkArtwork(prefix + 'contour', Array(n).fill(319 * 366 + 31 * 21));
+      }
+    }
+  });
+  await t.test('contours preserve interleaved silhouettes that exceed the narrow gutter search', () =>
+    checkArtwork('contour-edge', [319 * 366 + 31 * 21 + 233 * 41, 261 * 366 + 31 * 21 + 173 * 41]));
+  await t.test('recovering edge cells keeps accepted tiles byte-identical', async () => {
+    const clean = await split(4, 'alpha-mixed-clean');
+    const recovered = await split(4, 'alpha-mixed');
+    assert.ok(recovered.every(Boolean));
+    assert.deepEqual(recovered.slice(0, 2), clean.slice(0, 2));
+  });
+  await t.test('uncertain contours keep accepted cells and their original edge rejections', async () => {
+    for (const feature of ['satellite', 'pale']) {
+      const clean = await split(4, 'alpha-mixed-clean-' + feature);
+      const { cells, rejectedBy } = await splitStickerSheet(image(4, 'alpha-mixed-' + feature), 4);
+      assert.deepEqual(rejectedBy, { edge: 2 }, feature);
+      assert.deepEqual(cells, [...clean.slice(0, 2), undefined, undefined]);
+    }
+  });
+  await t.test('pale artwork beyond the halo cannot disappear on transparent or white sheets', async () => {
+    for (const prefix of ['', 'alpha-']) {
+      await assert.rejects(splitStickerSheet(image(5, prefix + 'contour-pale'), 5),
+        { detail: { reason: 'low_resolution', width: 1254, height: 1254 } });
+    }
+  });
+  await t.test('unsafe contours keep the original rejection', async () => {
+    for (const fault of ['extra', 'bridge', 'missing', 'tiny', 'clip', 'duplicate']) {
+      await assert.rejects(splitStickerSheet(image(5, 'contour-' + fault), 5), { detail: { reason: 'low_resolution', width: 1254, height: 1254 } }, fault);
+    }
+  });
   await t.test('four pixels of outer padding and narrow offset gutters preserve every sticker without bleed', () =>
     checkArtwork('tight', Array(6).fill(504 * 480)));
   await t.test('offset elbows overlap in projection but keep their own pixels on both stickers', () =>
