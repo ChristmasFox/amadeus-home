@@ -34,16 +34,17 @@ for i in range(n + int(issue == "extra")):
     if issue == "missing" and i == 1:
         continue
     x, y = i % width * s, i // width * s
-    if issue == "accent" and i == 0:
+    if issue.startswith("accent") and i == 0:
         draw.rectangle((32, 32, 341, 479), fill=(40, 30, 80))
-        draw.rectangle((446, 222, 479, 255), fill=(40, 30, 80))
+        draw.rectangle((446, 222, int(issue.split("-")[1]), 255), fill=(40, 30, 80))
         continue
-    if issue == "label-bridge" and i == 0:
-        draw.rectangle((32, 145, 152, 265), fill="black")
-        draw.rectangle((385, 32, 499, 479), fill="red")
+    if issue.startswith("label-") and i == 0:
+        label, subject = map(int, issue.split("-")[1:])
+        draw.rectangle((32, 145, label, 265), fill="black")
+        draw.rectangle((subject, 32, 499, 479), fill="red")
         draw.line((498, 256, 590, 256), fill="black", width=6)
         continue
-    if issue in ("label-bridge", "accent"):
+    if issue.startswith(("label-", "accent-")):
         draw.rectangle((544, 32, 991, 479), fill=(70, 30, 80))
         continue
     if issue in ("shared", "ambiguous"):
@@ -156,10 +157,13 @@ print(json.dumps(colors))
   }
   await t.test('staggered gutters keep each detached stroke with its original sticker', () =>
     checkArtwork('stagger', Array(6).fill(392 * 346 + 28)));
-  await t.test('a clear center keeps a detached accent with its subject across a wider internal gap', () =>
-    checkArtwork('accent', [310 * 448 + 34 * 34, 448 * 448]));
+  await t.test('a clear center keeps a detached accent with its subject across a wider internal gap', async () => {
+    for (const end of [479, 482, 505])
+      await checkArtwork('accent-' + end, [310 * 448 + (end - 445) * 34, 448 * 448]);
+  });
   await t.test('an isolated label cannot hide a bridge between the two subjects', async () => {
-    assert.deepEqual((await split(2, 'label-bridge')).map(Boolean), [false, false]);
+    for (const issue of ['label-152-385', 'label-152-430', 'label-360-430'])
+      assert.deepEqual((await split(2, issue)).map(Boolean), [false, false], issue);
   });
   await t.test('a one-pixel bridge still crosses two cells', async () => {
     assert.deepEqual((await split(4, 'hairline')).map(Boolean), [false, false, true, true]);
