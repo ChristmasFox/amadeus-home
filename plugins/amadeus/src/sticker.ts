@@ -236,7 +236,7 @@ function matchesCount(operation: unknown, count: number, requested: unknown, ani
   if (requested === undefined) return true;
   if (typeof requested !== 'number' || !Number.isSafeInteger(requested) || requested < count) return false;
   const localMotion = operation === 'caption' || operation === 'revise';
-  if (localMotion && animatedReference === undefined && count === stickerLimit(true)) return true;
+  if (localMotion && animatedReference === undefined && count >= stickerLimit(true)) return true;
   return count === Math.min(requested, stickerLimit(operation === 'animate' || (localMotion && !!animatedReference)));
 }
 
@@ -255,7 +255,6 @@ function normalizeBatch(command: Record<string, unknown>, animatedReference?: bo
   return items.length > limit ? { ...command, requestedCount: original, items: items.slice(0, limit) } : command;
 }
 
-// Only an explicit batch can authorize a second design.
 export function stickerBatch(command: Record<string, unknown>, metadata: object = {}) {
   const normalized = normalizeBatch(command);
   if (!normalized) return;
@@ -540,6 +539,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   const batch = !!input.extras?.length;
   const submitted = 1 + (input.extras?.length ?? 0);
   const requested = input.requestedCount ?? submitted;
+  const checkFormat = requested > stickerLimit(true) && (input.action === 'caption' || input.action === 'revise');
   const intro = !batch && !delegate && (input.action === 'convert' || input.action === 'revise') ? undefined : taskIntro(input);
   let status: ReturnType<typeof startStickerReceipt> | undefined;
   let outcome: ReceiptOutcome = 'failed';
@@ -550,7 +550,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (!validSticker(input)) throw Error('invalid_sticker_request');
     if (!assignment) {
       if (delegate) void port.beginImageStatus?.('').catch(() => undefined);
-      else status = startStickerReceipt(api, port, intro, actor, active, undefined, requested > submitted ? submitted : undefined);
+      else if (!checkFormat) status = startStickerReceipt(api, port, intro, actor, active, undefined, requested > submitted ? submitted : undefined);
     }
     let reference: Buffer | undefined;
     let draft: ReturnType<StickerAlbum['draft']>;
@@ -593,7 +593,12 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const work = animated && input.extras && input.extras.length >= stickerLimit(true)
       ? { ...input, extras: input.extras.slice(0, stickerLimit(true) - 1) } : input;
     const total = 1 + (work.extras?.length ?? 0);
-    if (!matchesCount(input.action, total, input.requestedCount, animated)) throw Error('invalid_sticker_count');
+    if (!matchesCount(input.action, total, input.requestedCount, animated)) {
+      failure = '没有备齐这批贴纸所需的设计，整包尚未发出。';
+      throw Error('invalid_sticker_count');
+    }
+    if (checkFormat && !assignment && !delegate)
+      status = startStickerReceipt(api, port, intro, actor, active, undefined, requested > total ? total : undefined);
     const sender = assignment?.sender ?? (delegate ? await port.openMayuri?.('sticker') : port);
     if (!sender || !(batch ? sender.sendStickerPack : sender.sendSticker)) throw Error('sticker_sender_unavailable');
     if (!active()) return;
