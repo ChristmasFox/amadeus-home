@@ -29,7 +29,7 @@ test('delegation uses the actual artist, refreshes elapsed time and closes only 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let ms = 0;
   const edits: string[] = [];
-  const job = drawingTheater('交接台词','mayuri','image', () => {}, undefined, () => ms, 0);
+  const job = drawingTheater('交接台词','mayuri','image', () => {}, undefined, { now: () => ms, storyRoll: 0 });
   const story = library.mayuri.stories.find(s => job.first.includes(s[0].replace(/^\S+ /u, '')))!;
   assert.ok(story);
   assert.equal(job.ack,'交接台词');
@@ -74,7 +74,7 @@ test('rejected edits are never replayed and the edit window is bounded', async t
   t.mock.timers.tick(20_000);
   await flush();
   await job.finish(true);
-  const stale = drawingTheater('main','main','image', () => {}, undefined, () => ms);
+  const stale = drawingTheater('main','main','image', () => {}, undefined, { now: () => ms });
   stale.play(async () => { sent++; });
   ms = 900_000;
   await stale.finish(true);
@@ -86,13 +86,39 @@ test('sticker receipts use the requester voice and Mayuri scenes for every speak
     for (const success of [true, false]) {
       const job = drawingTheater(speaker + '剪纸', 'mayuri', 'sticker', () => {});
       assert.equal(job.ack,speaker + '剪纸');
-      assert.match(job.first, /^`✂️ 真由理[^\n]+……「剪剪贴贴～ 00:00」`$/u);
+      assert.match(job.first, /^`✂️ 真由理[^\n]+……「已接单 00:00」`$/u);
       const edits: string[] = [];
       job.play(async body => { edits.push(body); });
       await job.finish(success);
       assert.equal(edits.length, 1);
       assert.match(edits[0]!, success ? /完成啦/ : /这次没成/);
     }
+  }
+});
+
+test('slow progress edits coalesce into one terminal edit unless the session resets', async () => {
+  for (const reset of [false, true]) {
+    let active = true;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const edits: string[] = [];
+    const job = drawingTheater('剪纸', 'mayuri', 'sticker', () => {}, undefined, { active: () => active });
+    job.play(async body => {
+      await gate;
+      edits.push(body);
+    });
+    job.progress({ stage: 'making', total: 2 });
+    job.progress({ stage: 'made', completed: 1, total: 2 });
+    job.progress({ stage: 'packing' });
+    job.progress({ stage: 'sending' });
+    const done = job.finish('sent');
+    job.progress({ stage: 'making', total: 2 });
+    active = !reset;
+    release();
+    await done;
+    assert.equal(edits.length, reset ? 1 : 2);
+    assert.match(edits[0]!, /0\/2/);
+    if (!reset) assert.match(edits[1]!, /完成啦/);
   }
 });
 

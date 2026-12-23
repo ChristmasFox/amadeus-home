@@ -1124,6 +1124,12 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     await assert.rejects(handoff.sendImage({ bytes }), /sticker_delegate_image_rejected/);
     await handoff.react('✂️');
     assert.deepEqual(calls.pop(), [group, 'm', '✂️', false, participant]);
+    await handoff.sendIntro('小伞～');
+    const aside = calls.pop();
+    assert.equal(aside[0], group);
+    assert.deepEqual({ ...aside[1] }, { text: '小伞～' });
+    assert.equal(handoffs.at(-1), 'mayuri');
+    assert.equal(aside[2].messageId, 'handoff-' + handoffs.length);
     assert.deepEqual(states, []);
     assert.equal((await handoff.sendSticker(bytes)).messageId, 'sticker');
     port.delivered();

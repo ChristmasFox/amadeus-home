@@ -27,17 +27,34 @@ type Factory = (ctx: {
 type Hook = (event: object, ctx: object) => { block?: boolean } | undefined;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  return { wait, release };
+}
+
 for (const agent of ['main', 'okabe'])
-  for (const task of ['sticker', 'sticker-pack', 'motion-pack', 'lost-pack', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout', 'invalid-submit', 'no-submit', 'offline', 'sticker-failed', 'image-failed', 'animation-failed', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'])
+  for (const task of ['sticker', 'sticker-pack', 'motion-pack', 'lost-pack', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout', 'invalid-submit', 'no-submit', 'offline', 'sticker-failed', 'image-failed', 'animation-failed', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial',
+    'sticker-reset', 'sticker-clarify', 'question-lost', 'slow-status', 'status-failed', 'edit-failed',
+    'sticker-offline', 'sticker-missing', 'late-reset'])
     test(agent + ' private delegation ' + task, async (t) => {
+      const workshopStarted = gate(), design = gate(), status = gate();
+      const clarify = task === 'clarify' || task === 'sticker-clarify' || task === 'question-lost';
+      const offline = task === 'offline' || task === 'sticker-offline';
+      const slow = task === 'slow-status' || task === 'late-reset';
+      const paused = task === 'sticker' || task === 'sticker-reset';
+      const frames: string[] = [];
       const submission = task === 'invalid-submit' ? 'submission_rejected' : task === 'no-submit' ? 'not_submitted'
         : task === 'timeout' ? 'submission_timeout' : undefined;
       const pack = task.endsWith('-pack');
-      const failed = task === 'lost-pack' || !!submission || task.endsWith('-failed') || ['offline', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'].includes(task);
+      const generationFailed = ['sticker-failed', 'image-failed', 'animation-failed'].includes(task);
+      const failed = offline || generationFailed || !!submission ||
+        ['sticker-missing', 'lost-pack', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'].includes(task);
       const batch = task === 'batch' || task === 'partial';
       const notices: { agentId: string; message: string; extraSystemPrompt: string }[] = [];
       const wording = '小伞这次没有撑开呀～' + task;
-      const medium = pack ? 'sticker' : task.endsWith('-failed') ? task.split('-')[0]!
+      const medium = pack || slow || task.startsWith('sticker-') || ['question-lost', 'status-failed', 'edit-failed'].includes(task)
+        ? 'sticker' : generationFailed ? task.split('-')[0]!
         : ['timeout', 'clarify', 'offline', 'unconfirmed', 'notice-lost', 'invalid-wording'].includes(task) ? 'image'
         : batch || task === 'inspire' ? 'image' : task === 'motion' ? 'animation' : task === 'duel' || task === 'original' || task === 'caption' || submission ? 'sticker' : task;
       const state = await realpath(await mkdtemp(join(tmpdir(), 'art-test-')));
@@ -85,6 +102,8 @@ for (const agent of ['main', 'okabe'])
               toolsAlsoAllow: string[];
               artworkAttachments: { content: string }[];
             }) {
+              workshopStarted.release();
+              if (paused) await design.wait;
               try {
                 assert.match(job.sessionKey, /^agent:mayuri:amadeus-art:/);
                 assert.deepEqual(job.toolsAlsoAllow, ['amadeus_workshop']);
@@ -124,8 +143,8 @@ for (const agent of ['main', 'okabe'])
                       action: 'batch', operation: task === 'motion-pack' ? 'animate' : 'edit',
                       items: ['早', '晚'].map(text => ({ prompt: '雨伞上的水珠' + text, quality: 'high', text })),
                       ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
-                    } } : task === 'clarify'
-                      ? { action: task, question: '想保留哪一把呀？' }
+                    } } : clarify
+                      ? { action: 'clarify', question: '想保留哪一把呀？' }
                       : {
                           action: task === 'duel' || task === 'original' ? 'create' : medium === 'sticker' && task !== 'caption' ? 'edit' : task === 'caption' ? task : medium,
                           ...(task === 'duel' ? { description: '下雨时用来接招' } : {}),
@@ -155,7 +174,7 @@ for (const agent of ['main', 'okabe'])
             async generate(input: { size: string; imageRouteContext: {runId: string}; prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
               sent.push(input.quality);
               generated.add(input.imageRouteContext.runId);
-              if (task.endsWith('-failed') || (task === 'partial' && generated.size === 2))
+              if (generationFailed || (task === 'partial' && generated.size === 2))
                 throw Object.assign(Error('private-provider-detail'), { status: 503 });
               if (batch) {
                 if (generated.size === 1 && (!input.prompt.includes('\n很长') || input.prompt.length < 1800)) errors.push('long prompt');
@@ -209,7 +228,7 @@ for (const agent of ['main', 'okabe'])
         conversationId: group,
         messageId: runId,
         ...(task === 'duel' ? { sendSavedSticker: unexpected } : { artRequest: '保留这把伞' }),
-        referenceImages: [path],
+        referenceImages: [task === 'sticker-missing' ? join(dir, 'missing.png') : path],
         inboundVoice: false,
         start() {},
         stop() {},
@@ -219,23 +238,35 @@ for (const agent of ['main', 'okabe'])
         deferAnimation: (job) => jobs.push(job),
         async sendText(line, progress, theater, purpose) {
           assert.equal(purpose, 'art_handoff');
-          assert.equal(progress, !submission && task !== 'clarify' && task !== 'offline');
+          assert.equal(progress, task !== 'clarify' && !offline);
           sent.push(line + (theater ? '+story' : ''));
+          if (medium === 'sticker' && theater) {
+            frames.push(theater.first);
+            if (task === 'status-failed') throw Error('receipt unavailable');
+            if (slow) await status.wait;
+            theater.play(async frame => {
+              frames.push(frame);
+              if (task === 'edit-failed') throw Error('edit unavailable');
+            });
+          }
           return receipt;
         },
         async openMayuri() {
           return {
-            online: () => task !== 'offline',
+            online: () => !offline,
             async react(icon) {
               sent.push(icon);
+              if (icon === '✂️' && slow) await status.wait;
+              if (icon === '✂️' && task === 'status-failed') throw Error('reaction unavailable');
             },
             async sendArtistText(line) {
               sent.push('mayuri:' + line);
-              if (task === 'notice-lost') throw Error('transport lost');
+              if (task === 'notice-lost' || task === 'question-lost') throw Error('transport lost');
               return receipt;
             },
             async sendIntro(line, theater) {
               sent.push(line + (theater ? '+story' : ''));
+              if (slow) await status.wait;
               return receipt;
             },
             async sendStickerPack(art) {
@@ -305,13 +336,45 @@ for (const agent of ['main', 'okabe'])
       );
       assert.equal(plan.finalize({}), true);
       assert.equal(plan.finalize({}), true);
+      if (paused) {
+        await workshopStarted.wait;
+        assert.deepEqual(sent, ['✂️', '真由理来啦+story']);
+        assert.equal(frames.length, 1);
+        assert.match(frames[0]!, /^`✂️ 真由理.+00:00/u);
+        if (task === 'sticker-reset') deliveryRuns.clearSession(sessionKey);
+        design.release();
+      }
       await Promise.all(jobs);
-      const uncertain = task === 'lost-pack' || task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording';
-      assert.deepEqual(states, ['working', submission ?? (task === 'clarify' ? 'clarify' : uncertain ? 'unknown' : failed ? 'failed' : 'sent')]);
+      if (task === 'sticker-reset') {
+        assert.deepEqual(sent, ['✂️', '真由理来啦+story']);
+        assert.equal(frames.length, 1);
+        assert.deepEqual(states, ['working', 'unknown']);
+        return;
+      }
+      if (slow) {
+        assert.ok(sent.includes('sticker'));
+        if (task === 'late-reset') deliveryRuns.clearSession(sessionKey);
+        status.release();
+        await new Promise(resolve => setImmediate(resolve));
+        if (task === 'late-reset') {
+          assert.equal(frames.length, 1);
+          assert.deepEqual(states, ['working', 'sent']);
+          assert.equal(sent.at(-1), 'sticker');
+          return;
+        }
+        assert.equal(frames.length, 2);
+      }
+      const uncertain = task === 'lost-pack' || task === 'question-lost' || task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording';
+      assert.deepEqual(states, ['working', submission ?? (uncertain ? 'unknown' : clarify ? 'clarify' : failed ? 'failed' : 'sent')]);
+      if (medium === 'sticker' && !offline) {
+        if (task === 'status-failed' || task === 'edit-failed') assert.ok(sent.includes('sticker'));
+        else assert.match(frames.at(-1)!, uncertain ? /送达未确认/ : clarify ? /等待补充/ : failed ? /这次没成/ : /完成啦/);
+        if (pack) assert.ok(frames.some(frame => frame.includes('1/2')));
+      }
       assert.equal(notices.length, failed ? 1 : 0);
       if (failed) {
         const notice = notices[0]!;
-        assert.equal(notice.agentId, task === 'offline' ? agent : 'mayuri');
+        assert.equal(notice.agentId, offline ? agent : 'mayuri');
         assert.ok(notice.extraSystemPrompt.includes(persona));
         assert.doesNotMatch(notice.message, /private-provider-detail/);
         if (uncertain) assert.match(notice.message, /送达情况未确认|没能确认送达/);
@@ -336,23 +399,27 @@ for (const agent of ['main', 'okabe'])
       assert.equal(jobs.length, 1);
       assert.deepEqual(errors, []);
       const reaction = medium === 'sticker' ? '✂️' : '🎨';
-      if (task === 'offline') assert.deepEqual(sent, [wording]);
+      const handoff = medium === 'sticker' ? ['真由理来啦+story', ...(agent === 'okabe' ? ['小伞呀～'] : [])]
+        : agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story'];
+      if (offline) assert.deepEqual(sent, [wording]);
+      else if (task === 'sticker-missing') assert.deepEqual(sent, ['✂️', '真由理来啦+story', 'mayuri:' + wording, '❌']);
       else if (failed && !submission) {
         assert.deepEqual(sent, [
-          reaction, ...(agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story']),
+          reaction, ...handoff,
           'high', ...(pack ? ['high', 'pack'] : uncertain ? ['image'] : task === 'partial' ? ['image','high'] : []),
-          'mayuri:' + (task === 'invalid-wording' ? JSON.parse(notices[0]!.message).fact : wording), '❌',
+          'mayuri:' + (task === 'invalid-wording' ? JSON.parse(notices[0]!.message).fact : wording),
+          medium === 'sticker' && uncertain ? '❓' : '❌',
         ]);
-      } else if (task === 'clarify' || submission)
+      } else if (clarify || submission)
         assert.deepEqual(sent, [
-          reaction,
-          task === 'clarify' ? 'mayuri:想保留哪一把呀？' : 'mayuri:' + wording,
-          task === 'clarify' ? '❓' : '❌',
+          reaction, ...(medium === 'sticker' ? ['真由理来啦+story'] : []),
+          clarify ? 'mayuri:想保留哪一把呀？' : 'mayuri:' + wording,
+          clarify ? '❓' : '❌',
         ]);
       else
         assert.deepEqual(sent, [
           reaction,
-          ...(agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story']),
+          ...handoff,
           ...(pack ? ['high', 'high', 'pack'] : task === 'caption' ? [medium] : Array(batch ? 3 : 1).fill(['high', medium]).flat()),
           '✅',
         ]);

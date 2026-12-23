@@ -1,7 +1,8 @@
+export type ReceiptOutcome = 'sent' | 'failed' | 'unknown' | 'clarify';
 export type ReceiptFrame = {
   time: string;
   activeMs: number | undefined;
-  outcome: boolean | undefined;
+  outcome: ReceiptOutcome | undefined;
 };
 
 type Silent = { mode: 'silent' };
@@ -9,7 +10,8 @@ type Visible = {
   ack: string;
   queue?: Promise<void> | undefined;
   now?: () => number;
-  log?: (event: 'tick' | 'done' | 'failed' | 'edit_failed') => void;
+  active?: () => boolean;
+  log?: (event: 'tick' | 'done' | 'failed' | 'unknown' | 'clarify' | 'edit_failed') => void;
 } & (
   | { mode: 'simple'; progress: () => string }
   | { mode: 'theater'; frame: (frame: ReceiptFrame) => string }
@@ -21,8 +23,9 @@ export type AsyncReceipt = {
   ack: string;
   first: string;
   play(edit: (body: string) => Promise<void>): void;
+  refresh(): void;
   cancel(): void;
-  finish(success: boolean): Promise<void>;
+  finish(outcome: boolean | ReceiptOutcome): Promise<void>;
 };
 
 export function asyncReceipt(options: Silent): undefined;
@@ -37,44 +40,54 @@ export function asyncReceipt(input: Silent | Visible): AsyncReceipt | undefined 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let update: Parameters<AsyncReceipt['play']>[0] | undefined;
   let pending: Promise<void> | undefined;
-  let closed = false;
+  let cancelled = false;
+  let dirty = false;
+  let terminal: { at: number; outcome: ReceiptOutcome } | undefined;
 
   const activeMs = (at: number) => activeSince === undefined ? undefined : Math.max(0, at - activeSince);
-  function frame(at: number, outcome?: boolean) {
+  function frame(at: number, outcome?: ReceiptOutcome) {
     const elapsed = Math.max(0, Math.floor((at - start) / 1000));
     const time = [Math.floor(elapsed / 60), elapsed % 60].map(n => String(n).padStart(2, '0')).join(':');
     const active = activeMs(at);
     if (options.mode === 'theater') return options.frame({ time, activeMs: active, outcome });
-    const status = outcome !== undefined ? (outcome ? '已完成' : '失败')
+    const status = outcome ? { sent: '已完成', failed: '失败', unknown: '送达未确认', clarify: '等待补充' }[outcome]
       : active === undefined ? '排队中' : options.progress();
     return status + ' ' + time;
   }
 
-  async function write(at: number, outcome?: boolean) {
-    if (!update) return;
+  async function write() {
     try {
-      await update(frame(at, outcome));
-      log?.(outcome === undefined ? 'tick' : outcome ? 'done' : 'failed');
+      while (dirty && update && !cancelled && now() - start < limit && options.active?.() !== false) {
+        dirty = false;
+        const { at, outcome } = terminal ?? { at: now() };
+        await update(frame(at, outcome));
+        log?.(outcome === 'sent' ? 'done' : outcome ?? 'tick');
+      }
     } catch {
-      closed = true;
-      update = undefined;
+      cancel();
       log?.('edit_failed');
+    } finally {
+      pending = undefined;
+      schedule();
     }
   }
 
+  function refresh() {
+    if (cancelled || terminal) return;
+    dirty = true;
+    clearTimeout(timer);
+    if (update) pending ??= write();
+  }
+
   function schedule() {
-    if (closed || !update || now() - start >= limit) return;
-    timer = setTimeout(async () => {
-      if (closed || now() - start >= limit) return;
-      pending = write(now());
-      await pending;
-      schedule();
-    }, (activeMs(now()) ?? 0) >= 180_000 ? 30_000 : 20_000);
+    if (cancelled || terminal || !update || now() - start >= limit || options.active?.() === false) return;
+    timer = setTimeout(refresh, (activeMs(now()) ?? 0) >= 180_000 ? 30_000 : 20_000);
     timer.unref?.();
   }
 
   function cancel() {
-    closed = true;
+    cancelled = true;
+    update = undefined;
     clearTimeout(timer);
   }
 
@@ -82,17 +95,19 @@ export function asyncReceipt(input: Silent | Visible): AsyncReceipt | undefined 
     ack: options.ack,
     first: frame(start),
     play(edit) {
-      if (closed || update) return;
+      if (cancelled || update) return;
       update = edit;
-      schedule();
+      if (dirty) pending = write();
+      else schedule();
     },
+    refresh,
     cancel,
-    async finish(success) {
-      if (closed) return;
-      cancel();
-      const end = now();
-      await pending;
-      if (update && now() - start < limit) await write(end, success);
+    async finish(outcome) {
+      if (cancelled || terminal) return;
+      terminal = { at: now(), outcome: typeof outcome === 'boolean' ? outcome ? 'sent' : 'failed' : outcome };
+      clearTimeout(timer);
+      dirty = true;
+      if (update) await (pending ??= write());
     },
   };
   if (queue) void queue.then(() => { activeSince = now(); }, () => receipt.finish(false));

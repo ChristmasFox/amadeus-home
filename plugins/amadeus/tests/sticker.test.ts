@@ -208,8 +208,8 @@ test('delegate once, suppress model echoes and finish independently of the next 
   assert.equal(requests[0]!.imageRouteContext.sticker, true);
   assert.match(requests[0]!.prompt,/sleepy cat/);
   assert.match(messages[0]!,/真由理/);
-  assert.equal(messages[1],'mayuri:晚安');
-  assert.match(messages[2]!,/完成啦/);
+  assert.deepEqual(messages.filter(message => message.startsWith('mayuri:')), ['mayuri:晚安']);
+  assert.match(messages.at(-1)!,/完成啦/);
 });
 
 test('local conversion is silent and AI edits only use the current trusted image', async t => {
@@ -233,7 +233,7 @@ test('local conversion is silent and AI edits only use the current trusted image
   await Promise.all(edit.jobs);
   assert.equal(edit.requests[0]?.imageRouteContext.sticker, true);
   assert.deepEqual(edit.requests[0]?.inputImages?.[0]?.buffer,png);
-  assert.equal(edit.messages[1],'mayuri:sticker');
+  assert.deepEqual(edit.messages.filter(message => message.startsWith('mayuri:')), ['mayuri:sticker']);
 });
 
 test('a delivered redraw from a new reference keeps its clean source for local lettering', async t => {
@@ -597,6 +597,10 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
       assert.doesNotMatch(pack.name, /晴空|夜空|peer/);
       assert.equal(job.theaters, 1);
       assert.deepEqual(job.reactions, [actor + '✂️', actor + '✅']);
+      assert.ok(job.messages.some(line => line.includes('已制作 1/2')));
+      assert.ok(job.messages.some(line => line.includes('打包中')));
+      assert.ok(job.messages.some(line => line.includes('发送中')));
+      assert.match(job.messages.at(-1)!, /完成啦/);
       assert.deepEqual(job.captions, []);
       assert.deepEqual(job.messages.filter(line => line.endsWith(':pack')), [actor + ':pack']);
       assert.deepEqual(pack.stickers.map(item => item.isAnimated), Array(2).fill(operation === 'animate'));
@@ -626,7 +630,9 @@ test('failed batches never leak a partial sticker, retry as singles or archive w
     assert.equal(job.packs.length, Number(fault === 'transport' || fault === 'receipt'), fault);
     assert.deepEqual(job.captions, []);
     assert.equal(job.theaters, 1);
-    assert.deepEqual(job.reactions, ['mayuri✂️', 'mayuri❌']);
+    const unknown = fault === 'transport' || fault === 'receipt';
+    assert.deepEqual(job.reactions, ['mayuri✂️', unknown ? 'mayuri❓' : 'mayuri❌']);
+    assert.match(job.messages.at(-1)!, unknown ? /送达未确认/ : /这次没成/);
     assert.deepEqual(new StickerAlbum(join(state, 'life.json'), group).list(), []);
   }
 });

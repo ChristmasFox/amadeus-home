@@ -331,6 +331,8 @@ function createWhatsAppReplyPlan(params) {
           const sender = listener();
           if (!sender) throw Error('artist_offline');
           if (unsafeMedia.test(text)) throw Error('whatsapp_media_text_rejected');
+          if (controlToken.test(text)) throw Error('whatsapp_protocol_text_rejected');
+          if (!theater) return receipt(await sender.sendArtworkIntro(group, text, handoffOptions('mayuri'), () => {}));
           const render = body => text + '\n\n' + body;
           return receipt(await sender.sendArtworkIntro(group, render(theater.first), handoffOptions('mayuri'), edit => {
             void theater.play(line => edit(render(line)));

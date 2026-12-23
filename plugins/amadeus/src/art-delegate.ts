@@ -13,7 +13,7 @@ import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
-import { deliverSticker, artworkCaption, resolveSticker, StickerFailure } from './sticker.js';
+import { deliverSticker, artworkCaption, resolveSticker, startStickerReceipt, StickerFailure } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
@@ -180,6 +180,7 @@ export async function deliverDelegation(
   let outcome: ArtOrderState = 'failed';
   let sender: ImageDelegate | undefined;
   let theater: ReturnType<typeof drawingTheater> | undefined;
+  let sticker: ReturnType<typeof startStickerReceipt> | undefined;
   let success = false;
   let failure = '未能联系上真由理，委托尚未交接。';
   let accepted = false;
@@ -190,8 +191,13 @@ export async function deliverDelegation(
     if (!sender?.online() || !active()) throw Error();
     accepted = true;
     failure = '接单时中断，制作尚未开始。';
-    await port.beginImageStatus?.('').catch(() => undefined);
-    await sender.react(request.task === 'sticker' ? '✂️' : '🎨')?.catch(() => undefined);
+    if (request.task === 'sticker') {
+      void port.beginImageStatus?.('').catch(() => undefined);
+      sticker = startStickerReceipt(api, port, request.receiptText, 'mayuri', active, sender);
+    } else {
+      await port.beginImageStatus?.('').catch(() => undefined);
+      await sender.react('🎨')?.catch(() => undefined);
+    }
     const paths = [...new Set([...(port.referenceImages ?? []), ...(port.inboundSticker ? [port.inboundSticker] : [])])];
     const refs: ArtReference[] = [];
     failure = '这次没能读到素材，请重新附图或引用原图吧。';
@@ -223,25 +229,26 @@ export async function deliverDelegation(
       port.delivered?.();
       return;
     }
-    const intro = aside && sender.sendIntro;
-    theater = drawingTheater(intro ? aside : request.receiptText, 'mayuri', request.task, (event) =>
-      api.logger.info('amadeus theater ' + event),
-    );
-    failure = '接单消息未能确认送达，制作尚未开始。';
-    await port.sendText(request.receiptText, true, intro ? undefined : theater, 'art_handoff');
-    if (intro && active()) await intro(aside, theater).catch(() => api.logger.warn('amadeus artist intro unavailable'));
+    if (sticker) {
+      if (aside) void sender.sendIntro?.(aside).catch(() => api.logger.warn('amadeus artist intro unavailable'));
+    } else {
+      const intro = aside && sender.sendIntro;
+      theater = drawingTheater(intro ? aside : request.receiptText, 'mayuri', request.task, (event) =>
+        api.logger.info('amadeus theater ' + event),
+      );
+      failure = '接单消息未能确认送达，制作尚未开始。';
+      await port.sendText(request.receiptText, true, intro ? undefined : theater, 'art_handoff');
+      if (intro && active()) await intro(aside, theater).catch(() => api.logger.warn('amadeus artist intro unavailable'));
+    }
     if (!active()) return;
     failure = '制作未完成，原因尚未确认。';
     if (work.action === 'sticker') {
+      if (!sticker) throw Error('sticker_order_required');
       await deliverSticker(api, port, runId, work.input, options, 'chinese', {
         sender,
-        sending: () => { outcome = 'unknown'; },
-        confirmed: () => { outcome = 'failed'; },
+        progress: sticker.progress,
         reference: refs[0]?.buffer,
         active,
-      }).catch((error) => {
-        if (error instanceof StickerFailure) failure = error.message;
-        throw error;
       });
     } else {
       const video = work.action === 'animation';
@@ -317,7 +324,10 @@ export async function deliverDelegation(
   } catch (error) {
     // A clarification may already be visible even when its acknowledgement was lost.
     if (!active() || success || clarificationAttempted) return;
-    if (error instanceof SubmissionFailure) {
+    if (error instanceof StickerFailure) {
+      outcome = error.outcome;
+      failure = error.message;
+    } else if (error instanceof SubmissionFailure) {
       outcome = error.status;
       failure = error.message;
     }
@@ -332,7 +342,9 @@ export async function deliverDelegation(
     else api.logger.warn('amadeus delegation failure notice unconfirmed');
   } finally {
     record(active() ? outcome : 'unknown');
-    if (active()) {
+    if (sticker) {
+      sticker.finish(outcome === 'sent' || outcome === 'unknown' || outcome === 'clarify' ? outcome : 'failed');
+    } else if (active()) {
       await theater?.finish(success);
       if (accepted) await sender?.react(outcome === 'clarify' ? '❓' : success ? '✅' : '❌')?.catch(() => undefined);
     } else theater?.cancel();

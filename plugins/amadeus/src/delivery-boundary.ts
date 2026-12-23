@@ -51,7 +51,7 @@ export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
 }>;
 export type ImageDelegate = {
   sendArtistText?(text: string): Promise<DeliveryReceipt | undefined>;
-  sendIntro?(text: string, theater: DrawingTheater): Promise<DeliveryReceipt>;
+  sendIntro?(text: string, theater?: DrawingTheater): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
   sendStickerPack?(pack: StickerPack): Promise<DeliveryReceipt | undefined>;
   sendSticker?(bytes: Buffer, caption?: string): Promise<DeliveryReceipt | undefined>;
