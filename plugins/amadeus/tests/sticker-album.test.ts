@@ -218,6 +218,7 @@ test('autonomous batches use independent sources, skip repeated or private ideas
     names: ['小明'], jokes: ['我先走了'], log: msg => lines.push(msg),
     complete: async prompt => {
       assert.match(prompt, /静态、动态、静态、动态、静态/);
+      assert.match(prompt, /2011 年 TV 动画画风.*Q 版/);
       assert.match(prompt, /design\.mode.*image.*local.*画面外排字/u);
       return JSON.stringify({ items: [
         { text: '红莉栖双手捂脸', caption: '别看啦', design: { layout: 'left', font: 'brush' } },
@@ -332,6 +333,7 @@ test('Christmas stock plans festive batches 45 minutes apart with 24 slots and t
     generate: async () => assert.fail(),
   });
   assert.match(prompt, /圣诞限定系列/);
+  assert.match(prompt, /Q 版/);
   assert.deepEqual(open().beginStock(day, hour + 44 * minute), []);
   assert.equal(open().beginStock(day, hour + 45 * minute, () => 0).length, 2);
   for (let n = 0; n < 26; n++) assert.ok(open().spendStock(day));
