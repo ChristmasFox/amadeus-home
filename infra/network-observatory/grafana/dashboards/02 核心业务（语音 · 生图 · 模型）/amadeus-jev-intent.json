@@ -197,6 +197,421 @@
       }
     },
     {
+      "id": 12,
+      "type": "bargauge",
+      "title": "识别数 · 创作意图",
+      "description": "所选时间范围内成功分类的次数。采集器有心跳且该标签未出现时显示 0。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | art=\"none\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "非创作",
+          "refId": "A",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | art=\"create_sticker_static\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "静态贴纸",
+          "refId": "B",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | art=\"create_sticker_animated\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "动态贴纸",
+          "refId": "C",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | art=\"create_image\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "图片",
+          "refId": "D",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | art=\"create_animation\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "动画",
+          "refId": "E",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "bargauge",
+      "title": "识别数 · 请求关系",
+      "description": "所选时间范围内成功分类的次数。采集器有心跳且该标签未出现时显示 0。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | rel=\"new\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "新委托",
+          "refId": "A",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | rel=\"continue\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "续作",
+          "refId": "B",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | rel=\"revise\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "修改已有作品",
+          "refId": "C",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | rel=\"status_query\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "查询进度",
+          "refId": "D",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | rel=\"cancel\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "取消",
+          "refId": "E",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | rel=\"uncertain\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "不确定",
+          "refId": "F",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "bargauge",
+      "title": "识别数 · 回复形式",
+      "description": "所选时间范围内成功分类的次数。采集器有心跳且该标签未出现时显示 0。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | modality=\"text\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "文字",
+          "refId": "A",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | modality=\"voice\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "语音",
+          "refId": "B",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | modality=\"any\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "不限",
+          "refId": "C",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "bargauge",
+      "title": "路由次数 · 入口决策",
+      "description": "所选时间范围内的入口路由决策，可含分类不可用后的聊天回退。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | route=\"chat\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "普通聊天",
+          "refId": "A",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | route=\"direct_art_group\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "群聊直派",
+          "refId": "B",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | route=\"workshop_model_turn\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "工坊模型",
+          "refId": "C",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | route=\"clarify_sticker_continuation\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "询问续作来源",
+          "refId": "D",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "bargauge",
+      "title": "识别数 · 会话入口",
+      "description": "所选时间范围内成功分类的次数。采集器有心跳且该标签未出现时显示 0。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | surface=\"whatsapp_group\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "WhatsApp 群聊",
+          "refId": "A",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | surface=\"whatsapp_dm\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "WhatsApp 私聊",
+          "refId": "B",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
       "id": 5,
       "type": "timeseries",
       "title": "请求结果 · 滚动 15 分钟",
@@ -207,7 +622,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 24,
         "w": 12,
         "h": 8
       },
@@ -253,7 +668,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 4,
+        "y": 24,
         "w": 12,
         "h": 8
       },
@@ -309,7 +724,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 32,
         "w": 12,
         "h": 8
       },
@@ -355,7 +770,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 12,
+        "y": 32,
         "w": 12,
         "h": 8
       },
@@ -401,7 +816,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 40,
         "w": 12,
         "h": 8
       },
@@ -447,7 +862,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 20,
+        "y": 40,
         "w": 12,
         "h": 8
       },
@@ -493,7 +908,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 48,
         "w": 24,
         "h": 10
       },
@@ -515,5 +930,6 @@
         "sortOrder": "Descending"
       }
     }
-  ]
+  ],
+  "version": 2
 }
