@@ -80,8 +80,8 @@ function schema({ medium, duel }: Ticket) {
       ...(medium === 'animation'
         ? { loop: Type.Optional(Type.Boolean()), seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10 })) }
         : {
-            extraPrompts: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT }), { minItems: 1, maxItems: 3 })),
-            count: Type.Optional(Type.Integer({ minimum: 1, maximum: 4 })),
+            extraPrompts: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT }), { maxItems: 3, description: '仅多张不同场景时填写，单张或同题变化填空数组。' })),
+            count: Type.Optional(Type.Integer({ minimum: 1, maximum: 4, description: '总张数，默认 1。仅在用户明确要求多张时增加。' })),
           }),
     },
     { additionalProperties: false },
@@ -148,11 +148,12 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
     if (rest.loop !== undefined && typeof rest.loop !== 'boolean') return;
     return { aside: line, work: { ...plan, action, seconds: seconds ?? 5, loop: rest.loop === true } };
   }
-  const extraPrompts = rest.extraPrompts === undefined ? [] : rest.extraPrompts;
-  if (!Array.isArray(extraPrompts) || extraPrompts.length > 3 || !extraPrompts.every(validArtPrompt)) return;
-  const count = rest.count === undefined ? extraPrompts.length + 1 : rest.count;
-  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 4 ||
-      (extraPrompts.length && count !== extraPrompts.length + 1)) return;
+  const count = rest.count === undefined ? 1 : rest.count;
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 4) return;
+  // A note or placeholder in extraPrompts must never increase the order size.
+  const extraPrompts = count === 1 || rest.extraPrompts === undefined ? [] : rest.extraPrompts;
+  if (!Array.isArray(extraPrompts) || (extraPrompts.length && extraPrompts.length !== count - 1) ||
+      !extraPrompts.every(validArtPrompt)) return;
   return { aside: line, work: { ...plan, action, count, extraPrompts } };
 }
 
