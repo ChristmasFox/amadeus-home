@@ -56,6 +56,11 @@ export type ArtOrders = {
   recent(): { medium: ArtMedium; status: ArtOrderState }[];
   record(medium: ArtMedium, status: ArtOrderState): void;
 };
+export type ArtReferenceContextItem = Readonly<{
+  speaker: string;
+  text: string;
+  quoted?: true;
+}>;
 export type ArtBrief = {
   duel?: number;
   orders?: ArtOrders;
@@ -65,4 +70,5 @@ export type ArtBrief = {
   request: string;
   preferred?: string;
   quoteId?: string;
+  recentContext?: readonly ArtReferenceContextItem[];
 };

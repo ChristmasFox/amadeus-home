@@ -10,6 +10,37 @@ export const ART_INTENT_KINDS = [
 ] as const;
 export type ArtIntentKind = typeof ART_INTENT_KINDS[number];
 
+export const ART_ORDER_STATUSES = [
+  'working',
+  'clarify',
+  'failed',
+  'unknown',
+  'sent',
+  'submission_timeout',
+  'submission_rejected',
+  'not_submitted',
+] as const;
+export type ArtOrderStatus = typeof ART_ORDER_STATUSES[number];
+
+export const REQUEST_RELATION_KINDS = [
+  'new',
+  'continue',
+  'revise',
+  'status_query',
+  'cancel',
+  'uncertain',
+] as const;
+export type RequestRelationKind = typeof REQUEST_RELATION_KINDS[number];
+
+export const CONTEXT_SPEAKER_KINDS = [
+  'human',
+  'main',
+  'okabe',
+  'mayuri',
+  'external_ai',
+] as const;
+export type ContextSpeakerKind = typeof CONTEXT_SPEAKER_KINDS[number];
+
 export const REPLY_MODALITY_KINDS = ['voice', 'text', 'any'] as const;
 export type ReplyModalityKind = typeof REPLY_MODALITY_KINDS[number];
 
@@ -17,6 +48,25 @@ export type IntentSurface = 'whatsapp_group' | 'whatsapp_dm';
 export type IntentActor = 'main' | 'okabe' | 'mayuri';
 export type IntentAccount = 'secondary' | 'okabe' | 'mayuri';
 export type ArtOrderMedium = 'sticker' | 'image' | 'animation';
+
+export type RecentArtOrder = Readonly<{
+  medium: ArtOrderMedium;
+  status: ArtOrderStatus;
+}>;
+
+export type ContextMessage = Readonly<{
+  id?: string;
+  speakerKind: ContextSpeakerKind;
+  speakerLabel?: string;
+  text: string;
+  timestampMs?: number;
+}>;
+
+export type MentionedTarget = Readonly<{
+  kind: ContextSpeakerKind;
+  actor?: IntentActor;
+  label?: string;
+}>;
 
 export type CalibratedChoice<T extends string> = Readonly<{
   value: T;
@@ -37,6 +87,7 @@ export type TurnIntent =
       model: string;
       ms: number;
       art: CalibratedChoice<ArtIntentKind>;
+      requestRelation: CalibratedChoice<RequestRelationKind>;
       explicitSelfArtist: CalibratedNoul;
       editSpecificMissingMedia: CalibratedNoul;
       modality: CalibratedChoice<ReplyModalityKind>;
@@ -46,6 +97,7 @@ export type TurnIntent =
 export type IntentThresholds = Readonly<{
   artProbability: number;
   artConfidence: number;
+  relationProbability: number;
   selfArtistProbability: number;
   missingMediaProbability: number;
   modalityProbability: number;
@@ -55,6 +107,7 @@ export type IntentThresholds = Readonly<{
 export const DEFAULT_INTENT_THRESHOLDS: IntentThresholds = {
   artProbability: 0.85,
   artConfidence: 0.80,
+  relationProbability: 0.75,
   selfArtistProbability: 0.75,
   missingMediaProbability: 0.70,
   modalityProbability: 0.80,
@@ -69,8 +122,13 @@ export type IntentInput = Readonly<{
   hasSticker: boolean;
   hasQuote: boolean;
   isGroup: boolean;
+  currentMessageId?: string;
   mentionedActor?: IntentActor;
-  recentOrders?: readonly ArtOrderMedium[];
+  mentionedOther?: boolean;
+  mentionedTargets?: readonly MentionedTarget[];
+  quotedMessage?: ContextMessage;
+  recentMessages?: readonly ContextMessage[];
+  recentOrders?: readonly RecentArtOrder[];
 }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -121,6 +179,7 @@ export function parseJevResponse(
   }
   const { answers } = raw;
   const art = parseCalibratedChoice(answers.art_intent, ART_INTENT_KINDS);
+  const requestRelation = parseCalibratedChoice(answers.request_relation, REQUEST_RELATION_KINDS);
   const explicitSelfArtist = parseCalibratedNoul(answers.explicit_self_artist);
   const editSpecificMissingMedia = parseCalibratedNoul(answers.edit_specific_missing_media);
   const modality = parseCalibratedChoice(answers.reply_modality, REPLY_MODALITY_KINDS);
@@ -128,6 +187,7 @@ export function parseJevResponse(
     answers.addressed_elsewhere !== undefined ? parseCalibratedNoul(answers.addressed_elsewhere) : undefined;
   if (
     !art ||
+    !requestRelation ||
     !explicitSelfArtist ||
     !editSpecificMissingMedia ||
     !modality ||
@@ -142,6 +202,7 @@ export function parseJevResponse(
     model,
     ms: options.ms,
     art,
+    requestRelation,
     explicitSelfArtist,
     editSpecificMissingMedia,
     modality,

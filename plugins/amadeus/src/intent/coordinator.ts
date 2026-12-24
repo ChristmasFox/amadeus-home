@@ -1,10 +1,13 @@
 import { classifyTurnIntent } from './jev-client.js';
 import type { ResolvedRoute } from './router.js';
-import type { IntentInput, IntentMode, TurnIntent } from './schema.js';
+import type { ContextMessage, IntentInput, IntentMode, TurnIntent } from './schema.js';
 
 export const INTENT_COORDINATOR_GLOBAL = '__amadeusIntentCoordinatorV1';
 const CACHE_TTL_MS = 5 * 60_000;
 const MAX_CACHE_ENTRIES = 512;
+const CONTEXT_TTL_MS = 30 * 60_000;
+const MAX_CONTEXT_MESSAGES_PER_CHAT = 12;
+const MAX_CONTEXT_CHATS = 256;
 
 export type IntentLogger = Readonly<{
   info(message: string): void;
@@ -35,6 +38,13 @@ type CachedIntent = Readonly<{
   expiresAt: number;
 }>;
 
+type StoredContextEntry = Readonly<{
+  message: ContextMessage;
+  sortTime: number;
+  seq: number;
+  expiresAt: number;
+}>;
+
 export function intentCacheKey(chatJid: string, messageId: string, scope: string): string {
   return JSON.stringify([chatJid, messageId, scope]);
 }
@@ -47,6 +57,8 @@ export class IntentCoordinator {
   private readonly inFlight = new Map<string, Promise<TurnIntent>>();
   private readonly cache = new Map<string, CachedIntent>();
   private readonly sessionIntents = new Map<string, BoundTurnIntent>();
+  private readonly contextHistory = new Map<string, StoredContextEntry[]>();
+  private contextSeq = 0;
   private readonly now: () => number;
 
   constructor(now: () => number = Date.now) {
@@ -61,6 +73,70 @@ export class IntentCoordinator {
     while (map.size > MAX_CACHE_ENTRIES) {
       map.delete(map.keys().next().value!);
     }
+  }
+
+  private pruneContext(current: number): void {
+    for (const [key, entries] of this.contextHistory) {
+      const fresh = entries.filter((entry) => entry.expiresAt > current);
+      if (fresh.length === 0) this.contextHistory.delete(key);
+      else if (fresh.length !== entries.length) this.contextHistory.set(key, fresh);
+    }
+    while (this.contextHistory.size > MAX_CONTEXT_CHATS) {
+      this.contextHistory.delete(this.contextHistory.keys().next().value!);
+    }
+  }
+
+  recordContextMessage(chatKey: string, msg: ContextMessage): void {
+    const key = chatKey.trim();
+    const text = msg.text.normalize('NFC').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, '').trim();
+    if (!key || !text) return;
+    const current = this.now();
+    this.pruneContext(current);
+    const id = msg.id?.trim() || undefined;
+    const existing = this.contextHistory.get(key) ?? [];
+    if (id && existing.some((entry) => entry.message.id === id)) return;
+    const timestampMs =
+      typeof msg.timestampMs === 'number' && Number.isFinite(msg.timestampMs) ? msg.timestampMs : current;
+    const speakerLabel = msg.speakerLabel?.trim() || undefined;
+    const entry: StoredContextEntry = {
+      message: {
+        ...(id ? { id } : {}),
+        speakerKind: msg.speakerKind,
+        ...(speakerLabel ? { speakerLabel } : {}),
+        text,
+        timestampMs,
+      },
+      sortTime: timestampMs,
+      seq: ++this.contextSeq,
+      expiresAt: current + CONTEXT_TTL_MS,
+    };
+    const updated = [...existing, entry].sort((a, b) => a.sortTime - b.sortTime || a.seq - b.seq);
+    const bounded = updated.length > MAX_CONTEXT_MESSAGES_PER_CHAT
+      ? updated.slice(updated.length - MAX_CONTEXT_MESSAGES_PER_CHAT)
+      : updated;
+    this.contextHistory.delete(key);
+    this.contextHistory.set(key, bounded);
+    while (this.contextHistory.size > MAX_CONTEXT_CHATS) {
+      this.contextHistory.delete(this.contextHistory.keys().next().value!);
+    }
+  }
+
+  recentContextMessages(chatKey: string, excludeId?: string): readonly ContextMessage[] {
+    const key = chatKey.trim();
+    if (!key) return [];
+    const entries = this.contextHistory.get(key);
+    if (!entries?.length) return [];
+    const current = this.now();
+    const fresh = entries.filter((entry) => entry.expiresAt > current);
+    if (fresh.length === 0) {
+      this.contextHistory.delete(key);
+      return [];
+    }
+    if (fresh.length !== entries.length) this.contextHistory.set(key, fresh);
+    const excluded = excludeId?.trim() || undefined;
+    return fresh
+      .filter((entry) => !excluded || entry.message.id !== excluded)
+      .map((entry) => entry.message);
   }
 
   peek(chatJid: string, messageId: string, scope: string): TurnIntent | undefined {
@@ -122,6 +198,8 @@ export class IntentCoordinator {
             ms: intent.ms,
             art: intent.art.value,
             art_p: round3(intent.art.probability),
+            rel: intent.requestRelation.value,
+            rel_p: round3(intent.requestRelation.probability),
             modality: intent.modality.value,
             modality_p: round3(intent.modality.probability),
             ...(intent.addressedElsewhere ? { silence_p: round3(intent.addressedElsewhere.probability) } : {}),
@@ -169,6 +247,8 @@ export class IntentCoordinator {
     this.inFlight.clear();
     this.cache.clear();
     this.sessionIntents.clear();
+    this.contextHistory.clear();
+    this.contextSeq = 0;
   }
 }
 

@@ -35,7 +35,7 @@ test('intent classifier config parses mode, model, and timeout bounds with env f
     const defaults = configFor(api());
     assert.equal(defaults.intentMode, 'active');
     assert.equal(defaults.intentModel, 'amadeus-intent');
-    assert.equal(defaults.intentTimeoutMs, 1800);
+    assert.equal(defaults.intentTimeoutMs, 4000);
 
     assert.equal(configFor(api({ intentMode: 'off', intentModel: 'jev-test', intentTimeoutMs: 500 })).intentMode, 'off');
     assert.equal(configFor(api({ intentMode: 'shadow', intentModel: 'jev-test', intentTimeoutMs: 2500 })).intentModel, 'jev-test');

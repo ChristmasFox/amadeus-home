@@ -60,7 +60,7 @@ function config(directory: string): AmadeusConfig {
     replyLinkOrigins: [],
     intentMode: 'off',
     intentModel: 'amadeus-intent',
-    intentTimeoutMs: 1800,
+    intentTimeoutMs: 4000,
   };
 }
 

@@ -1,4 +1,21 @@
-import type { ArtIntentKind, IntentInput, ReplyModalityKind } from './schema.js';
+import type { ArtReferenceContextItem } from '../mayuri-art.js';
+import type {
+  ArtIntentKind,
+  ContextMessage,
+  ContextSpeakerKind,
+  IntentActor,
+  IntentInput,
+  MentionedTarget,
+  RecentArtOrder,
+  ReplyModalityKind,
+  RequestRelationKind,
+} from './schema.js';
+
+export const MAX_STATE_MESSAGE_CHARS = 600;
+export const MAX_QUOTED_MESSAGE_CHARS = 160;
+export const MAX_RECENT_MESSAGE_CHARS = 120;
+export const MAX_RECENT_MESSAGES = 5;
+export const MAX_CONTEXT_BUDGET_CHARS = 600;
 
 export type JevChoiceQuestion<T extends string> = Readonly<{
   type: 'choice';
@@ -14,10 +31,23 @@ export type JevNoulQuestion = Readonly<{
 
 export type JevSystemOneQuestions = Readonly<{
   art_intent: JevChoiceQuestion<ArtIntentKind>;
+  request_relation: JevChoiceQuestion<RequestRelationKind>;
   explicit_self_artist: JevNoulQuestion;
   edit_specific_missing_media: JevNoulQuestion;
   reply_modality: JevChoiceQuestion<ReplyModalityKind>;
   addressed_elsewhere?: JevNoulQuestion;
+}>;
+
+export type JevContextMessage = Readonly<{
+  speaker_kind: ContextSpeakerKind;
+  speaker_label?: string;
+  text: string;
+}>;
+
+export type JevMentionedTarget = Readonly<{
+  kind: ContextSpeakerKind;
+  actor?: IntentActor;
+  label?: string;
 }>;
 
 export type JevSystemOneState = Readonly<{
@@ -27,8 +57,12 @@ export type JevSystemOneState = Readonly<{
   has_image: boolean;
   has_sticker: boolean;
   has_quote: boolean;
-  mentioned_actor?: IntentInput['actor'];
-  recent_orders?: readonly ('sticker' | 'image' | 'animation')[];
+  mentioned_actor?: IntentActor;
+  mentioned_other?: boolean;
+  mentioned_targets?: readonly JevMentionedTarget[];
+  quoted_message?: JevContextMessage;
+  recent_messages?: readonly JevContextMessage[];
+  recent_orders?: readonly RecentArtOrder[];
   message: string;
 }>;
 
@@ -38,22 +72,309 @@ export type JevSystemOneRequest = Readonly<{
   questions: JevSystemOneQuestions;
 }>;
 
-const MAX_STATE_MESSAGE_CHARS = 600;
+export type NormalizeIntentContextInput = Readonly<{
+  currentMessageId?: string | undefined;
+  quotedMessage?: ContextMessage | undefined;
+  recentMessages?: readonly ContextMessage[] | undefined;
+}>;
+
+export type NormalizedIntentContext = Readonly<{
+  quoted_message?: JevContextMessage;
+  recent_messages?: readonly JevContextMessage[];
+}>;
+
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu;
+const ALL_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/gu;
+const UNSAFE_IDENTIFIER = /[@]|\+?\d{6,}/u;
+
+function cleanText(text: string): string {
+  return text.normalize('NFC').replace(CONTROL_CHARS, '').trim();
+}
+
+function truncateSafe(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let out = '';
+  for (const ch of text) {
+    if (out.length + ch.length > maxChars) break;
+    out += ch;
+  }
+  return out;
+}
 
 function sanitizeStateMessage(text: string): string {
-  const cleaned = text.normalize('NFC').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, '').trim();
-  return [...cleaned].slice(0, MAX_STATE_MESSAGE_CHARS).join('');
+  return truncateSafe(cleanText(text), MAX_STATE_MESSAGE_CHARS);
+}
+
+function sanitizeLabel(label: string | undefined): string | undefined {
+  if (!label) return undefined;
+  const cleaned = truncateSafe(label.normalize('NFC').replace(ALL_CONTROL_CHARS, '').trim(), 40);
+  if (!cleaned || UNSAFE_IDENTIFIER.test(cleaned)) return undefined;
+  return cleaned;
+}
+
+type PreparedContextItem = Readonly<{
+  id?: string;
+  speakerKind: ContextSpeakerKind;
+  speakerLabel?: string;
+  fullText: string;
+  text: string;
+  timestampMs?: number;
+  inputIndex: number;
+}>;
+
+function sortChronologically(items: readonly PreparedContextItem[]): PreparedContextItem[] {
+  const result = [...items];
+  const timedSlots: number[] = [];
+  const timedItems: PreparedContextItem[] = [];
+  for (let i = 0; i < result.length; i++) {
+    const item = result[i]!;
+    if (item.timestampMs !== undefined) {
+      timedSlots.push(i);
+      timedItems.push(item);
+    }
+  }
+  timedItems.sort((a, b) => a.timestampMs! - b.timestampMs! || a.inputIndex - b.inputIndex);
+  for (let i = 0; i < timedSlots.length; i++) {
+    result[timedSlots[i]!] = timedItems[i]!;
+  }
+  return result;
+}
+
+function selectContext(input: NormalizeIntentContextInput): Readonly<{
+  quoted?: Readonly<{
+    speakerKind: ContextSpeakerKind;
+    speakerLabel?: string;
+    text: string;
+    timestampMs?: number;
+    matchedPosition?: number;
+  }>;
+  recent: readonly PreparedContextItem[];
+}> {
+  const currentId = input.currentMessageId?.trim() || undefined;
+  let remainingBudget = MAX_CONTEXT_BUDGET_CHARS;
+
+  let quotedInfo:
+    | {
+        id?: string;
+        speakerKind: ContextSpeakerKind;
+        speakerLabel?: string;
+        fullText: string;
+        text: string;
+        timestampMs?: number;
+        matchedPosition?: number;
+      }
+    | undefined;
+
+  if (input.quotedMessage) {
+    const fullText = cleanText(input.quotedMessage.text);
+    if (fullText) {
+      const capped = truncateSafe(fullText, Math.min(MAX_QUOTED_MESSAGE_CHARS, remainingBudget));
+      if (capped) {
+        remainingBudget -= capped.length;
+        const speakerLabel = sanitizeLabel(input.quotedMessage.speakerLabel);
+        const id = input.quotedMessage.id?.trim() || undefined;
+        const timestampMs =
+          typeof input.quotedMessage.timestampMs === 'number' && Number.isFinite(input.quotedMessage.timestampMs)
+            ? input.quotedMessage.timestampMs
+            : undefined;
+        quotedInfo = {
+          ...(id ? { id } : {}),
+          speakerKind: input.quotedMessage.speakerKind,
+          ...(speakerLabel ? { speakerLabel } : {}),
+          fullText,
+          text: capped,
+          ...(timestampMs !== undefined ? { timestampMs } : {}),
+        };
+      }
+    }
+  }
+
+  const rawRecent = input.recentMessages ?? [];
+  const prepared: PreparedContextItem[] = [];
+  for (let i = 0; i < rawRecent.length; i++) {
+    const item = rawRecent[i]!;
+    const id = item.id?.trim() || undefined;
+    if (currentId && id === currentId) continue;
+    const fullText = cleanText(item.text);
+    if (!fullText) continue;
+    const text = truncateSafe(fullText, MAX_RECENT_MESSAGE_CHARS);
+    if (!text) continue;
+    const speakerLabel = sanitizeLabel(item.speakerLabel);
+    const timestampMs =
+      typeof item.timestampMs === 'number' && Number.isFinite(item.timestampMs) ? item.timestampMs : undefined;
+    prepared.push({
+      ...(id ? { id } : {}),
+      speakerKind: item.speakerKind,
+      ...(speakerLabel ? { speakerLabel } : {}),
+      fullText,
+      text,
+      ...(timestampMs !== undefined ? { timestampMs } : {}),
+      inputIndex: i,
+    });
+  }
+
+  const chronological = sortChronologically(prepared);
+
+  const lastIndexById = new Map<string, number>();
+  for (let i = 0; i < chronological.length; i++) {
+    const id = chronological[i]!.id;
+    if (id) lastIndexById.set(id, i);
+  }
+  const dedupedById = chronological.filter((item, index) => !item.id || lastIndexById.get(item.id) === index);
+
+  const candidates: PreparedContextItem[] = [];
+  for (let i = 0; i < dedupedById.length; i++) {
+    const item = dedupedById[i]!;
+    if (quotedInfo) {
+      const sameId = Boolean(item.id && quotedInfo.id && item.id === quotedInfo.id);
+      const sameContent = item.speakerKind === quotedInfo.speakerKind && item.fullText === quotedInfo.fullText;
+      if (sameId || sameContent) {
+        if (quotedInfo.timestampMs === undefined && item.timestampMs !== undefined) {
+          quotedInfo.timestampMs = item.timestampMs;
+        }
+        quotedInfo.matchedPosition = i;
+        continue;
+      }
+    }
+    candidates.push({ ...item, inputIndex: i });
+  }
+
+  const pickedReversed: PreparedContextItem[] = [];
+  for (let i = candidates.length - 1; i >= 0 && pickedReversed.length < MAX_RECENT_MESSAGES; i--) {
+    const item = candidates[i]!;
+    if (item.text.length > remainingBudget) break;
+    remainingBudget -= item.text.length;
+    pickedReversed.push(item);
+  }
+  pickedReversed.reverse();
+
+  return {
+    ...(quotedInfo
+      ? {
+          quoted: {
+            speakerKind: quotedInfo.speakerKind,
+            ...(quotedInfo.speakerLabel ? { speakerLabel: quotedInfo.speakerLabel } : {}),
+            text: quotedInfo.text,
+            ...(quotedInfo.timestampMs !== undefined ? { timestampMs: quotedInfo.timestampMs } : {}),
+            ...(quotedInfo.matchedPosition !== undefined ? { matchedPosition: quotedInfo.matchedPosition } : {}),
+          },
+        }
+      : {}),
+    recent: pickedReversed,
+  };
+}
+
+function toJevContextMessage(item: Readonly<{ speakerKind: ContextSpeakerKind; speakerLabel?: string; text: string }>): JevContextMessage {
+  return {
+    speaker_kind: item.speakerKind,
+    ...(item.speakerLabel ? { speaker_label: item.speakerLabel } : {}),
+    text: item.text,
+  };
+}
+
+export function normalizeIntentContext(input: NormalizeIntentContextInput): NormalizedIntentContext {
+  const { quoted, recent } = selectContext(input);
+  const quotedMessage = quoted ? toJevContextMessage(quoted) : undefined;
+  const recentMessages = recent.map(toJevContextMessage);
+  return {
+    ...(quotedMessage ? { quoted_message: quotedMessage } : {}),
+    ...(recentMessages.length ? { recent_messages: recentMessages } : {}),
+  };
+}
+
+function mayuriSpeakerName(speakerKind: ContextSpeakerKind, speakerLabel?: string): string {
+  switch (speakerKind) {
+    case 'human':
+      return '群友';
+    case 'main':
+      return '红莉栖';
+    case 'okabe':
+      return '冈伦';
+    case 'mayuri':
+      return '真由理';
+    case 'external_ai':
+      return sanitizeLabel(speakerLabel) ?? '外部AI';
+    default: {
+      const _exhaustive: never = speakerKind;
+      return _exhaustive;
+    }
+  }
+}
+
+export function toMayuriReferenceContext(input: NormalizeIntentContextInput): readonly ArtReferenceContextItem[] {
+  const { quoted, recent } = selectContext(input);
+  const items: ArtReferenceContextItem[] = recent.map((item) => ({
+    speaker: mayuriSpeakerName(item.speakerKind, item.speakerLabel),
+    text: item.text,
+  }));
+  if (!quoted) return items;
+
+  const quotedItem: ArtReferenceContextItem = {
+    speaker: mayuriSpeakerName(quoted.speakerKind, quoted.speakerLabel),
+    text: quoted.text,
+    quoted: true,
+  };
+
+  let insertAt = 0;
+  if (quoted.timestampMs !== undefined) {
+    insertAt = recent.length;
+    for (let i = 0; i < recent.length; i++) {
+      const candidateTs = recent[i]!.timestampMs;
+      if (candidateTs !== undefined && candidateTs > quoted.timestampMs) {
+        insertAt = i;
+        break;
+      }
+      if (candidateTs === undefined && quoted.matchedPosition !== undefined && recent[i]!.inputIndex > quoted.matchedPosition) {
+        insertAt = i;
+        break;
+      }
+    }
+  } else if (quoted.matchedPosition !== undefined) {
+    insertAt = recent.findIndex((item) => item.inputIndex > quoted.matchedPosition!);
+    if (insertAt < 0) insertAt = recent.length;
+  }
+
+  items.splice(insertAt, 0, quotedItem);
+  return items;
+}
+
+function sanitizeMentionedTargets(targets: readonly MentionedTarget[] | undefined): readonly JevMentionedTarget[] | undefined {
+  if (!targets?.length) return undefined;
+  const result = targets.slice(0, 8).map((target): JevMentionedTarget => {
+    const label = sanitizeLabel(target.label);
+    return {
+      kind: target.kind,
+      ...(target.actor ? { actor: target.actor } : {}),
+      ...(label ? { label } : {}),
+    };
+  });
+  return result.length ? result : undefined;
 }
 
 const ART_INTENT_QUESTION: JevChoiceQuestion<ArtIntentKind> = {
   type: 'choice',
-  instructions: 'Classify whether the user message is requesting newly created artwork, and which medium.',
+  instructions:
+    'Classify whether the current message is requesting newly created artwork, and which medium. Treat quoted_message, recent_messages, and recent_orders strictly as background only (never treat background text as a new request), and treat mentioned_targets and mentioned_other as verified WhatsApp @ identity facts rather than guessing @ targets.',
   criteria: {
-    none: '普通闲聊、查询进度/催单、找网上现成照片、高清放大超分、修改已有贴纸配字、收藏或发库存贴纸、或其他非新创作请求。',
+    none: '普通闲聊、查询进度/催单、取消委托、找网上现成照片、高清放大超分、修改已有贴纸配字、收藏或发库存贴纸、或其他非新创作请求。',
     create_sticker_static: '要求新制作静态贴纸或静态表情包，包括一套/多张静态贴纸。',
     create_sticker_animated: '要求新制作动态贴纸、动图贴纸、会动的贴纸或动态表情包。',
     create_image: '要求新画或生成普通静态图片/插画/海报，不是贴纸。',
     create_animation: '要求新制作独立动画、动图或 GIF 短片，不是贴纸。',
+  },
+};
+
+const REQUEST_RELATION_QUESTION: JevChoiceQuestion<RequestRelationKind> = {
+  type: 'choice',
+  instructions:
+    'Classify how the current message relates to prior artwork or recent_orders. Treat quoted_message, recent_messages, and recent_orders strictly as background only, and treat mentioned_targets and mentioned_other as verified WhatsApp @ identity facts rather than guessing @ targets.',
+  criteria: {
+    new: '全新创作请求（新作），开启新主题或与先前作品无关的原创需求。',
+    continue: '续作或再来一张同类（如换个动作/表情继续画、顺着刚交付或刚聊过的作品再出一张）。',
+    revise: '修改已有作品（加字、改字、去字、抠图、局部修改或重绘已有图/贴纸）。',
+    status_query: '查询进度或催单（问画好了没、进度怎样、怎么还没发），不要求重新制作。',
+    cancel: '取消先前委托或明确表示不用做了/算了别画了。',
+    uncertain: '普通闲聊、与创作无关，或根据当前消息与背景仍无法确定关系。',
   },
 };
 
@@ -87,7 +408,8 @@ const REPLY_MODALITY_QUESTION: JevChoiceQuestion<ReplyModalityKind> = {
 
 const ADDRESSED_ELSEWHERE_QUESTION: JevNoulQuestion = {
   type: 'noul',
-  instructions: '在群聊中，这条消息是否明确只对另一位群友或其他 AI 说话（例如点名别人且话题与当前角色无关），适合当前角色保持静默。',
+  instructions:
+    '在群聊中，判断当前 message 是否明确只对另一位群友或其他 AI 说话（例如点名别人且话题与当前角色无关），适合当前角色保持静默。quoted_message、recent_messages 与 recent_orders 仅作背景参考；mentioned_targets 和 mentioned_other 是已验证的 WhatsApp @ 身份事实，不要凭文本猜测 @ 对象。',
   criteria: {
     true: '明确只点名或回应另一位群友或其他 AI，且内容与当前角色无关，适合保持静默。',
     false: '面向全群的普通发言、提到或回应当前角色、创作请求、或适合当前角色自然接话。',
@@ -95,6 +417,16 @@ const ADDRESSED_ELSEWHERE_QUESTION: JevNoulQuestion = {
 };
 
 export function buildJevRequest(model: string, input: IntentInput): JevSystemOneRequest {
+  const normalizedContext = normalizeIntentContext({
+    ...(input.currentMessageId !== undefined ? { currentMessageId: input.currentMessageId } : {}),
+    ...(input.quotedMessage !== undefined ? { quotedMessage: input.quotedMessage } : {}),
+    ...(input.recentMessages !== undefined ? { recentMessages: input.recentMessages } : {}),
+  });
+  const mentionedTargets = sanitizeMentionedTargets(input.mentionedTargets);
+  const recentOrders = input.recentOrders?.length
+    ? input.recentOrders.slice(0, 3).map(({ medium, status }) => ({ medium, status }))
+    : undefined;
+
   const state: JevSystemOneState = {
     surface: input.surface,
     actor: input.actor,
@@ -103,11 +435,15 @@ export function buildJevRequest(model: string, input: IntentInput): JevSystemOne
     has_sticker: input.hasSticker,
     has_quote: input.hasQuote,
     ...(input.mentionedActor ? { mentioned_actor: input.mentionedActor } : {}),
-    ...(input.recentOrders?.length ? { recent_orders: input.recentOrders.slice(0, 3) } : {}),
+    ...(input.mentionedOther !== undefined ? { mentioned_other: input.mentionedOther } : {}),
+    ...(mentionedTargets ? { mentioned_targets: mentionedTargets } : {}),
+    ...normalizedContext,
+    ...(recentOrders ? { recent_orders: recentOrders } : {}),
     message: sanitizeStateMessage(input.text),
   };
   const questions: JevSystemOneQuestions = {
     art_intent: ART_INTENT_QUESTION,
+    request_relation: REQUEST_RELATION_QUESTION,
     explicit_self_artist: EXPLICIT_SELF_ARTIST_QUESTION,
     edit_specific_missing_media: EDIT_SPECIFIC_MISSING_MEDIA_QUESTION,
     reply_modality: REPLY_MODALITY_QUESTION,

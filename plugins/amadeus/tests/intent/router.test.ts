@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveTurnRoute, type RouteFacts } from '../../src/intent/router.js';
-import type { ArtIntentKind, ReplyModalityKind, TurnIntent } from '../../src/intent/schema.js';
+import type { ArtIntentKind, ReplyModalityKind, RequestRelationKind, TurnIntent } from '../../src/intent/schema.js';
 
 function classified(options: {
   art?: ArtIntentKind;
   artP?: number;
   artConf?: number;
+  relation?: RequestRelationKind;
+  relationP?: number;
+  relationConf?: number;
   selfArtist?: number;
   missingMedia?: number;
   modality?: ReplyModalityKind;
@@ -17,6 +20,9 @@ function classified(options: {
   const artValue = options.art ?? 'none';
   const artP = options.artP ?? 0.92;
   const artConf = options.artConf ?? artP;
+  const relationValue = options.relation ?? (artValue === 'none' ? 'uncertain' : 'new');
+  const relationP = options.relationP ?? 0.90;
+  const relationConf = options.relationConf ?? relationP;
   const modalityValue = options.modality ?? 'any';
   const modalityP = options.modalityP ?? 0.5;
   const modalityConf = options.modalityConf ?? modalityP;
@@ -34,6 +40,19 @@ function classified(options: {
         create_sticker_animated: artValue === 'create_sticker_animated' ? artP : 0.01,
         create_image: artValue === 'create_image' ? artP : 0.01,
         create_animation: artValue === 'create_animation' ? artP : 0.01,
+      },
+    },
+    requestRelation: {
+      value: relationValue,
+      probability: relationP,
+      confidence: relationConf,
+      probabilities: {
+        new: relationValue === 'new' ? relationP : 0.01,
+        continue: relationValue === 'continue' ? relationP : 0.01,
+        revise: relationValue === 'revise' ? relationP : 0.01,
+        status_query: relationValue === 'status_query' ? relationP : 0.01,
+        cancel: relationValue === 'cancel' ? relationP : 0.01,
+        uncertain: relationValue === 'uncertain' ? relationP : 0.01,
       },
     },
     explicitSelfArtist: { probability: options.selfArtist ?? 0.05 },
@@ -75,25 +94,27 @@ const DM_FACTS: RouteFacts = {
 test('group sticker creation always routes to direct_art_group even if explicit_self_artist is high', () => {
   const staticRoute = resolveTurnRoute(
     GROUP_FACTS,
-    classified({ art: 'create_sticker_static', selfArtist: 0.95 }),
+    classified({ art: 'create_sticker_static', relation: 'new', selfArtist: 0.95 }),
   );
   assert.deepEqual(staticRoute, {
     kind: 'direct_art_group',
     ownerAccount: 'secondary',
     task: 'sticker',
     stickerKind: 'static',
+    relation: 'new',
     verbatimFallbackAllowed: true,
   });
 
   const animatedForMayuri = resolveTurnRoute(
     { ...GROUP_FACTS, accountId: 'mayuri', mentionedAccount: 'mayuri', hasInboundMedia: true },
-    classified({ art: 'create_sticker_animated', selfArtist: 0.95 }),
+    classified({ art: 'create_sticker_animated', relation: 'new', selfArtist: 0.95 }),
   );
   assert.deepEqual(animatedForMayuri, {
     kind: 'direct_art_group',
     ownerAccount: 'mayuri',
     task: 'sticker',
     stickerKind: 'animated',
+    relation: 'new',
     verbatimFallbackAllowed: false,
   });
 });
@@ -101,28 +122,30 @@ test('group sticker creation always routes to direct_art_group even if explicit_
 test('group image/animation routes to direct_art_group unless explicit_self_artist targets the mentioned account', () => {
   const delegated = resolveTurnRoute(
     { ...GROUP_FACTS, mentionedAccount: 'okabe', accountId: 'okabe' },
-    classified({ art: 'create_image', selfArtist: 0.2 }),
+    classified({ art: 'create_image', relation: 'new', selfArtist: 0.2 }),
   );
   assert.deepEqual(delegated, {
     kind: 'direct_art_group',
     ownerAccount: 'okabe',
     task: 'image',
+    relation: 'new',
     verbatimFallbackAllowed: true,
   });
 
   const selfArtistOkabe = resolveTurnRoute(
     { ...GROUP_FACTS, mentionedAccount: 'okabe', accountId: 'okabe' },
-    classified({ art: 'create_image', selfArtist: 0.85 }),
+    classified({ art: 'create_image', relation: 'new', selfArtist: 0.85 }),
   );
   assert.equal(selfArtistOkabe.kind, 'workshop_model_turn');
   if (selfArtistOkabe.kind === 'workshop_model_turn') {
     assert.equal(selfArtistOkabe.task, 'image');
+    assert.equal(selfArtistOkabe.relation, 'new');
     assert.match(selfArtistOkabe.promptHint, /image_generate/);
   }
 
   const peerOnSelfArtist = resolveTurnRoute(
     { ...GROUP_FACTS, mentionedAccount: 'okabe', accountId: 'secondary' },
-    classified({ art: 'create_image', selfArtist: 0.85 }),
+    classified({ art: 'create_image', relation: 'new', selfArtist: 0.85 }),
   );
   assert.equal(peerOnSelfArtist.kind, 'chat');
 });
@@ -134,14 +157,74 @@ test('DM art creation always routes to workshop_model_turn with clean prompt hin
     ['create_image', 'image', undefined],
     ['create_animation', 'animation', undefined],
   ] as const) {
-    const route = resolveTurnRoute(DM_FACTS, classified({ art }));
+    const route = resolveTurnRoute(DM_FACTS, classified({ art, relation: 'new' }));
     assert.equal(route.kind, 'workshop_model_turn');
     if (route.kind === 'workshop_model_turn') {
       assert.equal(route.task, expectedTask);
       assert.equal(route.stickerKind, expectedKind);
+      assert.equal(route.relation, 'new');
       assert.doesNotMatch(route.promptHint, /公众人物|受版权保护的角色|特定影视场面|露骨内容/u);
     }
   }
+});
+
+test('request_relation gates status_query, cancel, unanchored revise, and verbatim fallback on continue', () => {
+  assert.deepEqual(
+    resolveTurnRoute(
+      GROUP_FACTS,
+      classified({ art: 'create_image', relation: 'status_query', relationP: 0.88, modality: 'voice', modalityP: 0.9 }),
+    ),
+    { kind: 'chat', modalityHint: 'voice' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(
+      DM_FACTS,
+      classified({ art: 'create_sticker_static', relation: 'cancel', relationP: 0.80, modality: 'text', modalityP: 0.85 }),
+    ),
+    { kind: 'chat', modalityHint: 'text' },
+  );
+  assert.equal(
+    resolveTurnRoute(
+      GROUP_FACTS,
+      classified({ art: 'create_image', relation: 'status_query', relationP: 0.70 }),
+    ).kind,
+    'direct_art_group',
+  );
+  assert.equal(
+    resolveTurnRoute(
+      GROUP_FACTS,
+      classified({ art: 'create_sticker_static', relation: 'revise', relationP: 0.85 }),
+    ).kind,
+    'chat',
+  );
+  assert.deepEqual(
+    resolveTurnRoute(
+      { ...GROUP_FACTS, hasQuote: true },
+      classified({ art: 'create_sticker_static', relation: 'revise', relationP: 0.85 }),
+    ),
+    {
+      kind: 'direct_art_group',
+      ownerAccount: 'secondary',
+      task: 'sticker',
+      stickerKind: 'static',
+      relation: 'revise',
+      verbatimFallbackAllowed: false,
+    },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(
+      GROUP_FACTS,
+      classified({ art: 'create_sticker_animated', relation: 'continue', relationP: 0.90 }),
+    ),
+    {
+      kind: 'direct_art_group',
+      ownerAccount: 'secondary',
+      task: 'sticker',
+      stickerKind: 'animated',
+      relation: 'continue',
+      verbatimFallbackAllowed: false,
+    },
+  );
 });
 
 test('missing-media gate, duel gate, low confidence, and unavailable intents fail open to chat', () => {
@@ -166,7 +249,7 @@ test('missing-media gate, duel gate, low confidence, and unavailable intents fai
     'chat',
   );
   assert.deepEqual(
-    resolveTurnRoute(GROUP_FACTS, { kind: 'unavailable', reason: 'timeout', ms: 1800 }),
+    resolveTurnRoute(GROUP_FACTS, { kind: 'unavailable', reason: 'timeout', ms: 4000 }),
     { kind: 'chat' },
   );
   assert.deepEqual(

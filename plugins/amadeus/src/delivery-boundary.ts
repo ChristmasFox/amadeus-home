@@ -30,15 +30,16 @@ import { createDeliverySpeech } from './delivery-speech.js';
 import { speakerVoiceForSessionKey } from './speech-profile.js';
 import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
 import { taskIntro, type TaskIntro } from './task-intro.js';
-import { reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
+import { extractReactTag, reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 import { deliverDelegation, deliverDirectMayuriArt, duplicateArtwork, observeArtwork } from './art-delegate.js';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { detectImageRequestLanguage, type ImageRequestLanguage } from './image-generation-context.js';
 import { getIntentCoordinator, intentCacheKey, type BoundTurnIntent } from './intent/coordinator.js';
+import { toMayuriReferenceContext, type NormalizeIntentContextInput } from './intent/questions.js';
 import { resolveTurnRoute, type DirectArtGroupRoute, type ResolvedRoute, type RouteFacts } from './intent/router.js';
-import type { IntentInput, IntentMode, TurnIntent } from './intent/schema.js';
-import type { ArtBrief, Delegation } from './mayuri-art.js';
+import type { ContextMessage, ContextSpeakerKind, IntentInput, IntentMode, TurnIntent } from './intent/schema.js';
+import type { ArtBrief, ArtReferenceContextItem, Delegation } from './mayuri-art.js';
 
 export const DELIVERY_BOUNDARY_GLOBAL = '__amadeusDeliveryBoundaryV2_20260930';
 export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
@@ -71,6 +72,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   artRequest?: string;
   artQuoteId?: string;
   artTranscript?: string;
+  artRecentContext?: readonly ArtReferenceContextItem[];
   preferredArtist?: string;
   inboundSticker?: string;
   sendSavedSticker?(bytes: Buffer, batch?: boolean): Promise<DeliveryReceipt>;
@@ -399,7 +401,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       const cfg = configFor(api);
       return { mode: cfg.intentMode, model: cfg.intentModel, timeoutMs: cfg.intentTimeoutMs };
     } catch {
-      return { mode: 'off', model: 'amadeus-intent', timeoutMs: 1800 };
+      return { mode: 'off', model: 'amadeus-intent', timeoutMs: 4000 };
     }
   };
   const boundary = {
@@ -407,6 +409,15 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     stickerDuel,
     intentMode(): IntentMode {
       return readIntentConfig().mode;
+    },
+    recordIntentContextMessage(chatKey: string, msg: ContextMessage): void {
+      intentCoordinator.recordContextMessage(chatKey, msg);
+    },
+    recentIntentContextMessages(chatKey: string, excludeId?: string): readonly ContextMessage[] {
+      return intentCoordinator.recentContextMessages(chatKey, excludeId);
+    },
+    buildMayuriReferenceContext(input: NormalizeIntentContextInput): readonly ArtReferenceContextItem[] {
+      return toMayuriReferenceContext(input);
     },
     classifyInboundIntent(params: Readonly<{
       chatJid: string;
@@ -757,16 +768,50 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           return photo.read();
         }, provider, envelope.runId);
         const recordSpeech = speechFeedback.recorder(envelope);
+        const speakerKind: ContextSpeakerKind | undefined =
+          port.accountId === 'secondary'
+            ? 'main'
+            : port.accountId === 'okabe' || port.accountId === 'mayuri'
+              ? port.accountId
+              : undefined;
+        const contextChatKey = port.conversationId
+          ? (port.conversationId.endsWith('@g.us')
+            ? `group:${port.conversationId}`
+            : `dm:${port.accountId}:${port.conversationId}`)
+          : undefined;
+        const isUserReplyOrigin = envelope.origin === 'external_user' || envelope.origin === 'inbound_voice';
+        const recordBotContext = (rawText: string, messageId?: string) => {
+          if (!speakerKind || !contextChatKey || !isUserReplyOrigin) return;
+          const cleaned = extractReactTag(rawText).text.trim();
+          if (!cleaned) return;
+          intentCoordinator.recordContextMessage(contextChatKey, {
+            ...(messageId ? { id: messageId } : {}),
+            speakerKind,
+            text: cleaned,
+            timestampMs: Date.now(),
+          });
+        };
+        let recordedText = false;
+        let voiceFallback: { text: string; messageId?: string } | undefined;
         const result = await settleDelivery(envelope, {
           sendText: async (part) => {
             const lifecycle = envelope.source === 'image_generation_lifecycle';
             const internal = lifecycle || deliveryRuns.animationFailed(envelope.runId);
             const receipt = await port.sendText(part.text, lifecycle, theater, internal ? 'art_handoff' : undefined);
             visible = true;
+            if (!lifecycle) {
+              recordedText = true;
+              recordBotContext(part.text, receipt.messageId);
+            }
             return receipt;
           },
           synthesize: (input) => speech({ ...input, speakerVoice: speakerVoiceForSessionKey(envelope.sessionKey) }),
-          sendVoice: async (_part, audio) => { const receipt = await port.sendVoice(audio); visible = true; return receipt; },
+          sendVoice: async (part, audio) => {
+            const receipt = await port.sendVoice(audio);
+            visible = true;
+            voiceFallback = { text: part.speechText, ...(receipt.messageId ? { messageId: receipt.messageId } : {}) };
+            return receipt;
+          },
           sendAttachment: async (part: AttachmentPart) => {
             const receipt = await sendAttachment(part); visible = true;
             if (receipt.messageId && !part.assetId.startsWith(photoPrefix)) {
@@ -787,6 +832,9 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             api.logger.info(`amadeus delivery ${JSON.stringify(event)}`);
           },
         }, settlement);
+        if (result.final_status !== 'duplicate' && !recordedText && voiceFallback) {
+          recordBotContext(voiceFallback.text, voiceFallback.messageId);
+        }
         if (result.final_status === 'failed') {
           const taskId = imageTaskId(envelope.runId);
           if (animationRun === envelope.runId) await finishAnimation(false);
@@ -877,7 +925,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             const request = port.inboundVoice ? port.artTranscript?.trim() : duel ? '斗图第' + duel + '回合。请用一张贴纸接招，自由发挥。对方本轮消息：' + (port.artRequest ?? '') : port.artRequest;
             deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, {
               ...(request && port.messageId && port.conversationId.endsWith('@g.us') && actor
-                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request, ...(port.artQuoteId ? { quoteId: port.artQuoteId } : {}), ...(duel !== undefined ? { duel } : {}), ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}) } } : {}),
+                ? { brief: { group: port.conversationId, messageId: port.messageId, sender: actor, request, ...(port.artQuoteId ? { quoteId: port.artQuoteId } : {}), ...(duel !== undefined ? { duel } : {}), ...(port.artOrders ? { orders: port.artOrders } : {}), ...(port.preferredArtist ? { preferred: port.preferredArtist } : {}), ...(port.artRecentContext?.length ? { recentContext: port.artRecentContext } : {}) } } : {}),
               bindSession: false, backgroundAnimation: Boolean(port.deferAnimation),
               ...(actor && port.deferAnimation ? { artPlan } : {}),
               ...(!port.inboundVoice && actor && port.sendSavedSticker ? { choice: new StickerChoice(configFor(api).labLifeStateFile, albumScope(port.sessionKey, port.conversationId), actor, duel) } : {}),

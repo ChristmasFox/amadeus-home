@@ -7,8 +7,9 @@ import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerArtDelegate } from '../../src/art-delegate.js';
 import { registerDeliveryBoundary } from '../../src/delivery-boundary.js';
+import { createTextDelivery, createVoiceDelivery } from '../../src/delivery-envelope.js';
 import { deliveryRuns } from '../../src/delivery-runs.js';
-import { IntentCoordinator, intentCacheKey } from '../../src/intent/coordinator.js';
+import { getIntentCoordinator, IntentCoordinator, intentCacheKey } from '../../src/intent/coordinator.js';
 import type { IntentInput } from '../../src/intent/schema.js';
 import { TEST_GROUP_IDS } from '../../src/thinking-level.js';
 
@@ -31,6 +32,19 @@ function okJevBody() {
           create_animation: 0.01,
         },
       },
+      request_relation: {
+        type: 'choice',
+        choice: 'new',
+        confidence: 0.92,
+        probabilities: {
+          new: 0.92,
+          continue: 0.03,
+          revise: 0.01,
+          status_query: 0.01,
+          cancel: 0.01,
+          uncertain: 0.02,
+        },
+      },
       explicit_self_artist: { type: 'noul', noul: 0.04 },
       edit_specific_missing_media: { type: 'noul', noul: 0.02 },
       reply_modality: {
@@ -43,7 +57,7 @@ function okJevBody() {
   });
 }
 
-test('IntentCoordinator deduplicates concurrent group calls into one Jev request and emits PII-free logs', async () => {
+test('IntentCoordinator deduplicates concurrent group calls into one Jev request and emits PII-free logs with rel', async () => {
   const coordinator = new IntentCoordinator();
   let fetchCount = 0;
   const logs: string[] = [];
@@ -63,7 +77,7 @@ test('IntentCoordinator deduplicates concurrent group calls into one Jev request
   const opts = {
     mode: 'active' as const,
     model: 'amadeus-intent',
-    timeoutMs: 1800,
+    timeoutMs: 4000,
     config: {},
     apiKey: 'secret-key',
     logger: { info: (msg: string) => logs.push(msg) },
@@ -97,6 +111,8 @@ test('IntentCoordinator deduplicates concurrent group calls into one Jev request
   assert.equal(parsed.mode, 'active');
   assert.equal(parsed.outcome, 'classified');
   assert.equal(parsed.art, 'create_sticker_animated');
+  assert.equal(parsed.rel, 'new');
+  assert.equal(parsed.rel_p, 0.92);
   assert.equal(parsed.route, 'direct_art_group');
 
   const offRes = await coordinator.classify(intentCacheKey('g', 'm2', 'group'), input, { ...opts, mode: 'off' });
@@ -104,8 +120,149 @@ test('IntentCoordinator deduplicates concurrent group calls into one Jev request
   assert.equal(fetchCount, 1);
 });
 
+test('IntentCoordinator ring buffer isolates group and per-account DM chats, deduplicates by id, sorts, and expires', () => {
+  let clock = 1_000_000;
+  const coordinator = new IntentCoordinator(() => clock);
+
+  coordinator.recordContextMessage('group:room@g.us', { id: 'm2', speakerKind: 'main', text: '第二句', timestampMs: 200 });
+  coordinator.recordContextMessage('group:room@g.us', { id: 'm1', speakerKind: 'human', text: '第一句', timestampMs: 100 });
+  coordinator.recordContextMessage('group:room@g.us', { id: 'm1', speakerKind: 'human', text: '第一句重复账户', timestampMs: 100 });
+  coordinator.recordContextMessage('dm:secondary:peer', { id: 'd1', speakerKind: 'human', text: '红莉栖私聊', timestampMs: 150 });
+  coordinator.recordContextMessage('dm:okabe:peer', { id: 'd2', speakerKind: 'human', text: '冈伦私聊', timestampMs: 160 });
+
+  assert.deepEqual(
+    coordinator.recentContextMessages('group:room@g.us').map((m) => [m.id, m.speakerKind, m.text]),
+    [
+      ['m1', 'human', '第一句'],
+      ['m2', 'main', '第二句'],
+    ],
+  );
+  assert.deepEqual(
+    coordinator.recentContextMessages('group:room@g.us', 'm2').map((m) => m.id),
+    ['m1'],
+  );
+  assert.deepEqual(
+    coordinator.recentContextMessages('dm:secondary:peer').map((m) => m.text),
+    ['红莉栖私聊'],
+  );
+  assert.deepEqual(
+    coordinator.recentContextMessages('dm:okabe:peer').map((m) => m.text),
+    ['冈伦私聊'],
+  );
+
+  for (let i = 0; i < 15; i++) {
+    coordinator.recordContextMessage('group:cap@g.us', {
+      id: `cap-${i}`,
+      speakerKind: 'human',
+      text: `msg-${i}`,
+      timestampMs: 1000 + i,
+    });
+  }
+  const capped = coordinator.recentContextMessages('group:cap@g.us');
+  assert.equal(capped.length, 12);
+  assert.equal(capped[0]!.id, 'cap-3');
+  assert.equal(capped.at(-1)!.id, 'cap-14');
+
+  clock += 31 * 60_000;
+  assert.deepEqual(coordinator.recentContextMessages('group:room@g.us'), []);
+
+  for (let i = 0; i < 260; i++) {
+    coordinator.recordContextMessage(`group:chat-${i}@g.us`, { id: `c-${i}`, speakerKind: 'human', text: 'hi' });
+  }
+  assert.deepEqual(coordinator.recentContextMessages('group:chat-0@g.us'), []);
+  assert.equal(coordinator.recentContextMessages('group:chat-259@g.us').length, 1);
+
+  coordinator.resetForTesting();
+  assert.deepEqual(coordinator.recentContextMessages('group:chat-259@g.us'), []);
+});
+
+test('delivery boundary records non-progress user-visible bot replies once and isolates group vs per-account DM history', async (t) => {
+  const coordinator = getIntentCoordinator();
+  coordinator.resetForTesting();
+  t.after(() => coordinator.resetForTesting());
+
+  const api = {
+    config: {},
+    pluginConfig: { intentMode: 'active' },
+    logger: { info() {}, warn() {} },
+    registerTool() {},
+    on() {},
+    runtime: {},
+  } as unknown as OpenClawPluginApi;
+  const boundary = registerDeliveryBoundary(api);
+
+  const dmSession = 'agent:main:whatsapp:secondary:direct:+8613800000000';
+  const dmPlan = boundary.createWhatsAppPlan({
+    sessionKey: dmSession,
+    accountId: 'secondary',
+    conversationId: '+8613800000000',
+    messageId: 'dm-in-1',
+    inboundVoice: false,
+    start() {},
+    stop() {},
+    sendText: async () => ({ messageId: 'dm-out-1' }),
+    sendVoice: async () => ({ messageId: 'dm-voice-1' }),
+    sendImage: async () => ({ messageId: 'img-1' }),
+    sendDocument: async () => ({ messageId: 'doc-1' }),
+  });
+
+  const textRun = 'dm-text-run-' + randomUUID();
+  deliveryRuns.start({ runId: textRun, sessionKey: dmSession, channel: 'whatsapp', origin: 'external_user' });
+  await dmPlan.delivery.deliver(
+    { text: JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: '你好呀 [react:😊]' }] }) },
+    { kind: 'final' },
+  );
+  assert.deepEqual(
+    boundary.recentIntentContextMessages('dm:secondary:+8613800000000').map((m) => [m.id, m.speakerKind, m.text]),
+    [['dm-out-1', 'main', '你好呀']],
+  );
+  assert.deepEqual(boundary.recentIntentContextMessages('dm:okabe:+8613800000000'), []);
+
+  const progressEnvelope = createTextDelivery(
+    { runId: 'progress-' + randomUUID(), sessionKey: dmSession, channel: 'whatsapp', origin: 'external_user' },
+    '正在画图中',
+    { source: 'image_generation_lifecycle' },
+  );
+  await boundary.acceptImageGeneration({
+    taskId: randomUUID(),
+    sessionKey: dmSession,
+    requesterAgentId: 'main',
+    channel: 'whatsapp',
+    accountId: 'secondary',
+    conversationId: '+8613800000000',
+  });
+  assert.equal(progressEnvelope.source, 'image_generation_lifecycle');
+  assert.equal(boundary.recentIntentContextMessages('dm:secondary:+8613800000000').length, 1);
+
+  const voiceRun = 'group-voice-run-' + randomUUID();
+  const groupSession = `agent:okabe:whatsapp:group:${group}:thread:whatsapp-account-okabe`;
+  const groupPlan = boundary.createWhatsAppPlan({
+    sessionKey: groupSession,
+    accountId: 'okabe',
+    conversationId: group,
+    messageId: 'grp-in-1',
+    inboundVoice: true,
+    start() {},
+    stop() {},
+    sendText: async () => ({ messageId: 'grp-out-text' }),
+    sendVoice: async () => ({ messageId: 'grp-out-voice' }),
+    sendImage: async () => ({ messageId: 'img-2' }),
+    sendDocument: async () => ({ messageId: 'doc-2' }),
+  });
+  const voiceEnvelope = createVoiceDelivery(
+    { runId: voiceRun, sessionKey: groupSession, channel: 'whatsapp', origin: 'inbound_voice' },
+    '中文：哼哼，机关的阴谋！\n日本語：フハハハ、機関の陰謀だ！',
+    'フハハハ、機関の陰謀だ！',
+  );
+  await groupPlan.resumeWhatsAppDelivery(voiceEnvelope);
+  assert.deepEqual(
+    boundary.recentIntentContextMessages(`group:${group}`).map((m) => [m.id, m.speakerKind, m.text]),
+    [['grp-out-text', 'okabe', '中文：哼哼，机关的阴谋！\n日本語：フハハハ、機関の陰謀だ！']],
+  );
+});
+
 for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
-  test(`prepareDirectArt bypasses main LLM and delivers artwork for ${ownerAccount}`, async (t) => {
+  test(`prepareDirectArt bypasses main LLM and delivers artwork with artRecentContext for ${ownerAccount}`, async (t) => {
     const state = await mkdtemp(join(tmpdir(), `direct-art-${ownerAccount}-`));
     t.after(() => rm(state, { recursive: true, force: true }));
     await writeFile(join(state, 'SOUL.md'), '真由理人设');
@@ -118,6 +275,7 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
     const sent: string[] = [];
     const jobs: Promise<void>[] = [];
     let openMayuriCalls = 0;
+    let capturedWorkerPayload: Record<string, unknown> | undefined;
 
     const api = {
       config: { agents: { defaults: { mediaModels: { image: 'openai/amadeus-image' } } } },
@@ -132,7 +290,8 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
         agent: { resolveAgentDir: () => state, resolveAgentWorkspaceDir: () => state },
         subagent: {
           async complete() { return { text: '失败提示' }; },
-          async run(job: { sessionKey: string }) {
+          async run(job: { sessionKey: string; message: string }) {
+            capturedWorkerPayload = JSON.parse(job.message) as Record<string, unknown>;
             const workshop = tools.get('amadeus_workshop')!(job);
             assert.ok(workshop);
             const res = await workshop.execute('sub-1', {
@@ -163,12 +322,17 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
 
     const runId = 'jev-art-' + randomUUID();
     const messageId = 'msg-' + randomUUID();
+    const artRecentContext = boundary.buildMayuriReferenceContext({
+      currentMessageId: messageId,
+      recentMessages: [{ id: 'prev-1', speakerKind: 'human', text: '大黄刚刚在草坪打滚', timestampMs: 100 }],
+    });
     const plan = boundary.createWhatsAppPlan({
       sessionKey,
       accountId: ownerAccount,
       conversationId: group,
       messageId,
       artRequest: '给大黄做一张会动的贴纸',
+      artRecentContext,
       inboundVoice: false,
       start() {},
       stop() {},
@@ -198,6 +362,7 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
       ownerAccount,
       task: 'sticker',
       stickerKind: 'animated',
+      relation: 'new',
       verbatimFallbackAllowed: true,
     });
     assert.equal(prepared, true);
@@ -207,6 +372,7 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
         ownerAccount,
         task: 'sticker',
         stickerKind: 'animated',
+        relation: 'new',
         verbatimFallbackAllowed: true,
       }),
       false,
@@ -216,6 +382,7 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
     assert.equal(jobs.length, 1);
     await Promise.all(jobs);
 
+    assert.deepEqual(capturedWorkerPayload?.recentContext, [{ speaker: '群友', text: '大黄刚刚在草坪打滚' }]);
     if (ownerAccount === 'mayuri') {
       assert.equal(openMayuriCalls, 0);
       assert.ok(sent.includes('self-sticker'));
@@ -302,6 +469,7 @@ test('direct Mayuri image creation falls back to verbatim brief.request when wor
       kind: 'direct_art_group',
       ownerAccount: 'mayuri',
       task: 'image',
+      relation: 'new',
       verbatimFallbackAllowed: true,
     }),
     true,

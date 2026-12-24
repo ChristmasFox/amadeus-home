@@ -101,32 +101,62 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
 }
 {
   const source = installCompanionMentions(transformed);
-  const parts = ['applyGroupGating','amadeusDuelRecipient','amadeusArtworkRecipient','allGroupCompanionsIdentified','amadeusIntentRecipient','amadeusOkabeNativeMentionAllowed','amadeusGroupBot']
-    .map(name => { const node = functionNode(name,source); return source.slice(node.start,node.end); });
+  const parts = [
+    'applyGroupGating',
+    'amadeusDuelRecipient',
+    'amadeusArtworkRecipient',
+    'allGroupCompanionsIdentified',
+    'amadeusMatchExternalAi',
+    'amadeusResolveSpeakerIdentity',
+    'amadeusResolveMentionTargets',
+    'amadeusExtractQuotedMessage',
+    'amadeusReadRecentOrders',
+    'amadeusMergeGroupHistory',
+    'amadeusIntentRecipient',
+    'amadeusOkabeNativeMentionAllowed',
+    'amadeusGroupBot',
+  ].map(name => { const node = functionNode(name,source); return source.slice(node.start,node.end); });
   const accounts = ['secondary','okabe','mayuri'];
   const cfg = {channels:{whatsapp:{accounts:Object.fromEntries(accounts.map(a=>[a,{enabled:true}]))}}};
+  const saul = { id: 'saul', name: '古德曼', lid: '5550100004@lid', e164: '+15550100004' };
   let mode = 'active';
   let classifyCalls = 0;
   let routeKind = 'direct_art_group';
   const observedActors = [];
+  const observedInputs = [];
+  const contextBuffer = new Map();
+  let recentOrdersStub = [{ medium: 'sticker', status: 'working' }, { medium: 'image', status: 'sent' }];
   const gate = vm.runInNewContext(parts.join('\n')+'\napplyGroupGating',{
     __amadeusDeliveryBoundaryV2_20260930:{
       groupRoundsEnabled: group => group==='lab',
       intentMode: () => mode,
+      externalAis: () => [saul],
+      matchesAi: (peer, value) => value === peer.lid || value === peer.e164,
+      recordIntentContextMessage: (key, msg) => {
+        const list = contextBuffer.get(key) ?? [];
+        if (msg.id && list.some(item => item.id === msg.id)) return;
+        list.push(msg);
+        contextBuffer.set(key, list);
+      },
+      recentIntentContextMessages: (key, excludeId) => (contextBuffer.get(key) ?? []).filter(item => !excludeId || item.id !== excludeId),
       classifyInboundIntent: async ({ input }) => {
         classifyCalls++;
         observedActors.push(input.actor);
+        observedInputs.push(input);
         return { kind: 'classified', text: input.text };
       },
       resolveInboundRoute: (facts) => routeKind === 'direct_art_group' && !facts.mentionedOther
-        ? { kind: 'direct_art_group', ownerAccount: facts.mentionedAccount ?? 'secondary', task: 'sticker', stickerKind: 'animated', verbatimFallbackAllowed: true }
+        ? { kind: 'direct_art_group', ownerAccount: facts.mentionedAccount ?? 'secondary', task: 'sticker', stickerKind: 'animated', relation: 'new', verbatimFallbackAllowed: true }
         : { kind: 'chat' },
     },
+    amadeusTurnJournal: () => ({
+      artOrders: (group, human) => group === 'lab' && human === 'human@lid' ? { recent: () => recentOrdersStub } : undefined,
+    }),
     getSenderIdentity: msg=>msg.sender, getSelfIdentity: msg=>msg.self,
     requireWhatsAppInboundAdmission: msg=>msg.admission,
     resolveWhatsAppInboundPolicy: ({accountId})=>({account:{accountId},resolveConversationGroupPolicy:()=>({})}),
     resolveWhatsAppAccount: ({accountId})=>({authDir:accountId}),readWebSelfId:id=>({jid:id}),
-    identitiesOverlap:(a,b)=>Boolean(a?.jid && a.jid===b?.jid),
+    identitiesOverlap:(a,b)=>Boolean((a?.jid && a.jid===b?.jid) || (a?.lid && a.lid===b?.lid) || (a?.jid && a.jid===b?.lid)),
     getMentionIdentities:msg=>msg.mentions, getReplyContext:msg=>msg.quote,
     amadeusGroupVoicePaired:()=>false, noteGroupMember(){}, buildMentionConfig:()=>({}),
     stripMentionsForCommand:s=>s, parseActivationCommand:()=>({}),isOwnerSender:()=>false,
@@ -136,32 +166,47 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
     resolveInboundMentionDecision:({facts,policy})=>({shouldSkip:policy.requireMention&&!facts.wasMentioned&&!facts.implicitMentionKinds.length}),
     shouldWarnForGroupDrop:()=>false,skipGroupMessageAndStoreHistory:()=>({shouldProcess:false}),
   });
-  async function admitted(mentions = [], sender = 'human', body = '做一张会动的贴纸', media = undefined) {
+  let seq = 0;
+  async function admitted(mentions = [], sender = 'human', body = '做一张会动的贴纸', media = undefined, extra = {}) {
     const enabled = [];
+    const eventId = extra.eventId ?? ('intent-msg-' + (++seq));
     for (const accountId of accounts) {
       const msg = {
         admission: { accountId, conversation: { id: 'lab' } },
         platform: { senderJid: sender },
-        sender: { jid: sender },
+        sender: typeof sender === 'string' ? { jid: sender, lid: sender === 'human' ? 'human@lid' : undefined } : sender,
         self: { jid: accountId },
-        event: { id: 'intent-msg' },
+        event: { id: eventId, timestamp: extra.timestamp ?? seq * 100 },
         mentions: mentions.map(jid => ({ jid })),
         payload: { body, ...(media ? { media } : {}) },
+        ...(extra.quote ? { quote: extra.quote } : {}),
       };
       if ((await gate({ cfg, msg, replyLogger: { debug() {} } })).shouldProcess) enabled.push(accountId);
     }
     return enabled;
   }
+  const plain = v => JSON.parse(JSON.stringify(v));
   observedActors.length = 0;
   assert.deepEqual(await admitted([]), ['secondary']);
   assert.deepEqual(observedActors, ['main', 'main']);
+  assert.deepEqual(plain(observedInputs.at(-1).recentOrders), recentOrdersStub);
+  assert.equal(observedInputs.at(-1).recentMessages, undefined);
   observedActors.length = 0;
   assert.deepEqual(await admitted(['mayuri']), ['mayuri']);
   assert.deepEqual(observedActors, ['mayuri', 'mayuri']);
+  assert.deepEqual(plain(observedInputs.at(-1).mentionedTargets), [{ kind: 'mayuri', actor: 'mayuri' }]);
+  assert.equal(observedInputs.at(-1).recentMessages.length, 1);
   observedActors.length = 0;
   assert.deepEqual(await admitted(['okabe']), ['okabe']);
   assert.deepEqual(observedActors, ['okabe', 'okabe', 'okabe']);
-  assert.deepEqual(await admitted(['external-peer']), ['secondary']);
+  assert.deepEqual(plain(observedInputs.at(-1).mentionedTargets), [{ kind: 'okabe', actor: 'okabe' }]);
+  assert.deepEqual(await admitted(['13800138000@s.whatsapp.net', saul.lid]), ['secondary']);
+  assert.equal(observedInputs.at(-1).mentionedOther, true);
+  assert.deepEqual(plain(observedInputs.at(-1).mentionedTargets), [
+    { kind: 'human' },
+    { kind: 'external_ai', label: '古德曼' },
+  ]);
+  assert.equal(JSON.stringify(observedInputs.at(-1)).includes('13800138000'), false);
   mode = 'shadow';
   assert.deepEqual(await admitted(['mayuri']), ['secondary', 'mayuri']);
   mode = 'active';
@@ -169,12 +214,83 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   assert.deepEqual(await admitted(['mayuri'], 'human', '今天天气真好'), ['secondary', 'mayuri']);
   routeKind = 'direct_art_group';
   const beforeBotCalls = classifyCalls;
-  assert.deepEqual(await admitted(['mayuri'], 'okabe', '做一张会动的贴纸'), ['secondary', 'mayuri']);
+  assert.deepEqual(await admitted(['mayuri'], 'okabe', '做一张会动的贴纸', undefined, { eventId: 'bot-okabe-1' }), ['secondary', 'mayuri']);
   assert.equal(classifyCalls, beforeBotCalls);
+  assert.equal(contextBuffer.get('group:lab').filter(item => item.id === 'bot-okabe-1').length, 1);
+  assert.equal(contextBuffer.get('group:lab').find(item => item.id === 'bot-okabe-1').speakerKind, 'okabe');
+  assert.deepEqual(await admitted([], saul.lid, '法律上没问题', undefined, { eventId: 'ext-saul-1', timestamp: 800 }), ['secondary']);
+  assert.equal(classifyCalls, beforeBotCalls);
+  assert.deepEqual(
+    plain(contextBuffer.get('group:lab').find(item => item.id === 'ext-saul-1')),
+    { id: 'ext-saul-1', speakerKind: 'external_ai', speakerLabel: '古德曼', text: '法律上没问题', timestampMs: 800 },
+  );
+  await admitted([], 'human', '就按这句改一下', undefined, {
+    eventId: 'quoted-turn',
+    quote: { id: 'ext-saul-1', sender: { jid: saul.lid }, body: '法律上没问题' },
+  });
+  assert.deepEqual(plain(observedInputs.at(-1).quotedMessage), {
+    id: 'ext-saul-1',
+    speakerKind: 'external_ai',
+    speakerLabel: '古德曼',
+    text: '法律上没问题',
+  });
+  assert.equal(observedInputs.at(-1).recentMessages.some(item => item.id === 'quoted-turn'), false);
   const beforeAudioCalls = classifyCalls;
   assert.deepEqual(await admitted([], 'human', '<media:audio>', { kind: 'audio', type: 'audio/ogg' }), ['secondary']);
   assert.equal(classifyCalls, beforeAudioCalls);
   console.log('WHATSAPP_INTENT_GROUP_ROUTING=passed');
+}
+{
+  const dmSource = ['amadeusExtractDmQuotedMessage', 'processMessage']
+    .map(name => { const node = functionNode(name, transformed); return transformed.slice(node.start, node.end); })
+    .join('\n');
+  const dmBuffers = new Map();
+  const dmInputs = [];
+  const runDm = vm.runInNewContext(dmSource + '\nprocessMessage', {
+    __amadeusDeliveryBoundaryV2_20260930: {
+      recordIntentContextMessage: (key, msg) => {
+        const list = dmBuffers.get(key) ?? [];
+        if (msg.id && list.some(item => item.id === msg.id)) return;
+        list.push(msg);
+        dmBuffers.set(key, list);
+      },
+      recentIntentContextMessages: (key, excludeId) => (dmBuffers.get(key) ?? []).filter(item => !excludeId || item.id !== excludeId),
+      classifyInboundIntent: async ({ input }) => {
+        dmInputs.push(input);
+        return { kind: 'classified' };
+      },
+    },
+    amadeusTurnJournal: () => ({
+      isHandoff: () => false,
+      begin: () => ({ finish() {} }),
+    }),
+    requireWhatsAppInboundAdmission: msg => msg.admission,
+    resolveWhatsAppAccount: ({ accountId }) => ({ authDir: accountId }),
+    readWebSelfId: id => ({ jid: id + '@lid' }),
+    identitiesOverlap: (a, b) => Boolean(a?.jid && a.jid === b?.jid),
+    processNativeWhatsAppMessage: async () => true,
+  });
+  const dmParams = (accountId, id, body, quote) => ({
+    route: { accountId, sessionKey: `agent:${accountId === 'secondary' ? 'main' : accountId}:whatsapp:${accountId}:direct:+8613800000000` },
+    cfg: {},
+    msg: {
+      admission: { ingress: { admission: 'dispatch' }, conversation: { id: '+8613800000000' } },
+      event: { id, timestamp: 1000 },
+      platform: { chatJid: '8613800000000@s.whatsapp.net', fromMe: false },
+      payload: { body },
+      ...(quote ? { quote } : {}),
+    },
+  });
+  await runDm(dmParams('secondary', 'dm-1', '先帮我画一只猫'));
+  await runDm(dmParams('okabe', 'dm-2', '冈伦晚上好'));
+  await runDm(dmParams('secondary', 'dm-3', '再来一张类似风格', { id: 'bot-reply', sender: { jid: 'secondary@lid' }, body: '已经画好橘猫啦' }));
+  assert.equal(dmInputs[0].recentMessages, undefined);
+  assert.equal(dmInputs[1].recentMessages, undefined);
+  assert.deepEqual(dmInputs[2].recentMessages.map(m => [m.id, m.speakerKind, m.text]), [['dm-1', 'human', '先帮我画一只猫']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(dmInputs[2].quotedMessage)), { id: 'bot-reply', speakerKind: 'main', text: '已经画好橘猫啦' });
+  assert.deepEqual(dmBuffers.get('dm:secondary:+8613800000000').map(m => m.id), ['dm-1', 'dm-3']);
+  assert.deepEqual(dmBuffers.get('dm:okabe:+8613800000000').map(m => m.id), ['dm-2']);
+  console.log('WHATSAPP_INTENT_DM_ISOLATION=passed');
 }
 {
   const source = ['amadeusInboundStream','downloadInboundMedia'].map(name => {
@@ -1203,6 +1319,38 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   make({...input,amadeusQuoteSender:{jid:'mayuri@lid'},amadeusQuoteId:'previous-output'});
   assert.equal(port.artQuoteId,'previous-output');
   assert.equal(port.preferredArtist,'mayuri');
+  const prevRecent = testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930.recentIntentContextMessages;
+  const prevBuildCtx = testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930.buildMayuriReferenceContext;
+  let capturedMayuriCtxInput;
+  testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930.recentIntentContextMessages = (key, excludeId) => {
+    assert.equal(key, 'group:' + group);
+    assert.equal(excludeId, 'm');
+    return [{ id: 'prev-1', speakerKind: 'human', text: '刚才聊了蓝伞' }];
+  };
+  testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930.buildMayuriReferenceContext = (ctxInput) => {
+    capturedMayuriCtxInput = ctxInput;
+    return [
+      { speaker: '群友', text: '刚才聊了蓝伞' },
+      { speaker: '真由理', text: '上一张蓝伞图', quoted: true },
+    ];
+  };
+  make({
+    ...input,
+    amadeusQuoteSender: { jid: 'mayuri@lid' },
+    amadeusQuoteId: 'previous-output',
+    inbound: { ...input.inbound, supplemental: { quote: { id: 'previous-output', body: '上一张蓝伞图' } } },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(capturedMayuriCtxInput)), {
+    currentMessageId: 'm',
+    quotedMessage: { id: 'previous-output', speakerKind: 'mayuri', text: '上一张蓝伞图' },
+    recentMessages: [{ id: 'prev-1', speakerKind: 'human', text: '刚才聊了蓝伞' }],
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(port.artRecentContext)), [
+    { speaker: '群友', text: '刚才聊了蓝伞' },
+    { speaker: '真由理', text: '上一张蓝伞图', quoted: true },
+  ]);
+  testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930.recentIntentContextMessages = prevRecent;
+  testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930.buildMayuriReferenceContext = prevBuildCtx;
   make({...input,amadeusQuoteSender:{jid:'mayuri@lid'},inbound:{...input.inbound,identityMentions:[{platformUserId:'secondary@lid'}]}});
   assert.equal(port.preferredArtist,'main');
   make(input);

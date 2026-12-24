@@ -89,7 +89,7 @@ test('Mayuri art worker sessions and active workshop_model_turn sessions route t
     messageId: 'm1',
     mode: 'active',
     intent: { kind: 'skipped', reason: 'off' },
-    route: { kind: 'workshop_model_turn', task: 'sticker', stickerKind: 'animated', promptHint: 'hint' },
+    route: { kind: 'workshop_model_turn', task: 'sticker', stickerKind: 'animated', relation: 'new', promptHint: 'hint' },
   });
   assert.deepEqual(
     await route({}, { sessionKey: DIRECT }),
@@ -100,7 +100,7 @@ test('Mayuri art worker sessions and active workshop_model_turn sessions route t
     messageId: 'm2',
     mode: 'shadow',
     intent: { kind: 'skipped', reason: 'off' },
-    route: { kind: 'workshop_model_turn', task: 'image', promptHint: 'hint' },
+    route: { kind: 'workshop_model_turn', task: 'image', relation: 'new', promptHint: 'hint' },
   });
   assert.deepEqual(
     await route({}, { sessionKey: DIRECT }),
@@ -111,7 +111,7 @@ test('Mayuri art worker sessions and active workshop_model_turn sessions route t
     messageId: 'm3',
     mode: 'active',
     intent: { kind: 'skipped', reason: 'off' },
-    route: { kind: 'workshop_model_turn', task: 'image', promptHint: 'hint' },
+    route: { kind: 'workshop_model_turn', task: 'image', relation: 'new', promptHint: 'hint' },
   });
   assert.deepEqual(
     await route({}, { sessionKey: OKABE_GROUP }),

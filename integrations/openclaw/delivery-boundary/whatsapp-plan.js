@@ -66,6 +66,152 @@ function allGroupCompanionsIdentified(cfg, accounts) {
   });
 }
 
+function amadeusMatchExternalAi(boundary, identity) {
+  const peers = boundary?.externalAis?.() ?? [];
+  if (!peers.length || !identity) return;
+  if (typeof identity === 'string') {
+    return peers.find(peer => boundary.matchesAi?.(peer, identity));
+  }
+  const candidates = [identity.jid, identity.lid, identity.e164].filter(v => typeof v === 'string' && v);
+  if (!candidates.length) return;
+  return peers.find(peer => candidates.some(value =>
+    (typeof boundary.matchesAi === 'function' && boundary.matchesAi(peer, value))
+    || value === peer.lid || value === peer.e164
+  ));
+}
+
+function amadeusResolveSpeakerIdentity(cfg, group, boundary, identity) {
+  if (!identity) return { speakerKind: 'human' };
+  const bot = typeof amadeusGroupBot === 'function' ? amadeusGroupBot(cfg, group, identity) : undefined;
+  if (bot === 'secondary' || bot === 'okabe' || bot === 'mayuri') {
+    return { speakerKind: bot === 'secondary' ? 'main' : bot, accountId: bot };
+  }
+  if (typeof bot === 'string' && bot.startsWith('external:')) {
+    const peerId = bot.slice('external:'.length);
+    const peer = (boundary?.externalAis?.() ?? []).find(item => item.id === peerId);
+    return { speakerKind: 'external_ai', ...(peer?.name ? { speakerLabel: peer.name } : {}) };
+  }
+  const ai = amadeusMatchExternalAi(boundary, identity);
+  if (ai) return { speakerKind: 'external_ai', ...(ai.name ? { speakerLabel: ai.name } : {}) };
+  return { speakerKind: 'human' };
+}
+
+function amadeusResolveMentionTargets(cfg, group, boundary, accounts, mentions, artRecipient) {
+  const targets = [];
+  const seen = new Set();
+  let nativeMention;
+  for (const mention of mentions ?? []) {
+    const resolved = amadeusResolveSpeakerIdentity(cfg, group, boundary, mention);
+    if (resolved.accountId && accounts.includes(resolved.accountId)) {
+      if (!nativeMention) nativeMention = resolved.accountId;
+      const actor = resolved.speakerKind;
+      const key = 'bot:' + actor;
+      if (!seen.has(key)) {
+        seen.add(key);
+        targets.push({ kind: actor, actor });
+      }
+    } else if (resolved.speakerKind === 'external_ai') {
+      const key = 'ai:' + (resolved.speakerLabel ?? '');
+      if (!seen.has(key)) {
+        seen.add(key);
+        targets.push({ kind: 'external_ai', ...(resolved.speakerLabel ? { label: resolved.speakerLabel } : {}) });
+      }
+    } else if (!seen.has('human')) {
+      seen.add('human');
+      targets.push({ kind: 'human' });
+    }
+  }
+  const mentionedAccount = nativeMention || (artRecipient && accounts.includes(artRecipient) ? artRecipient : undefined);
+  const mentionedOther = Boolean((mentions?.length ?? 0) > 0 && !nativeMention);
+  return {
+    ...(mentionedAccount ? { mentionedAccount } : {}),
+    mentionedOther,
+    ...(targets.length ? { mentionedTargets: targets } : {}),
+  };
+}
+
+function amadeusExtractQuotedMessage(cfg, group, boundary, replyContext) {
+  if (!replyContext) return;
+  const text = String(replyContext.body ?? replyContext.text ?? '').trim();
+  if (!text) return;
+  const speaker = amadeusResolveSpeakerIdentity(cfg, group, boundary, replyContext.sender);
+  return {
+    ...(replyContext.id ? { id: String(replyContext.id) } : {}),
+    speakerKind: speaker.speakerKind,
+    ...(speaker.speakerLabel ? { speakerLabel: speaker.speakerLabel } : {}),
+    text,
+  };
+}
+
+function amadeusExtractDmQuotedMessage(cfg, accountId, quote) {
+  if (!quote) return;
+  const text = String(quote.body ?? quote.text ?? '').trim();
+  if (!text) return;
+  let isSelf = quote.fromMe === true;
+  if (!isSelf && quote.sender) {
+    try {
+      if (typeof resolveWhatsAppAccount === 'function' && typeof readWebSelfId === 'function') {
+        const self = readWebSelfId(resolveWhatsAppAccount({ cfg, accountId }).authDir);
+        if (typeof identitiesOverlap === 'function') {
+          isSelf = Boolean(identitiesOverlap(quote.sender, self));
+        } else if (self) {
+          isSelf = Boolean(
+            (quote.sender.jid && quote.sender.jid === self.jid)
+            || (quote.sender.lid && quote.sender.lid === self.lid)
+            || (quote.sender.e164 && quote.sender.e164 === self.e164)
+          );
+        }
+      }
+    } catch {}
+  }
+  return {
+    ...(quote.id ? { id: String(quote.id) } : {}),
+    speakerKind: isSelf ? (accountId === 'secondary' ? 'main' : accountId) : 'human',
+    text,
+  };
+}
+
+function amadeusReadRecentOrders(group, sender, id) {
+  if (typeof amadeusTurnJournal !== 'function' || !group || !id) return;
+  const humanKey = sender?.lid || sender?.e164;
+  if (!humanKey) return;
+  try {
+    const orders = amadeusTurnJournal()?.artOrders?.(group, humanKey, id);
+    if (typeof orders?.recent !== 'function') return;
+    const recent = orders.recent();
+    if (!Array.isArray(recent) || !recent.length) return;
+    return recent
+      .filter(item => item && typeof item.medium === 'string' && typeof item.status === 'string')
+      .slice(0, 3)
+      .map(({ medium, status }) => ({ medium, status }));
+  } catch {
+    return;
+  }
+}
+
+function amadeusMergeGroupHistory(cfg, group, boundary, buffered, pending, excludeId) {
+  const list = Array.isArray(buffered) ? [...buffered] : [];
+  if (!Array.isArray(pending) || !pending.length) return list;
+  const seenIds = new Set(list.map(item => item?.id).filter(Boolean));
+  for (const entry of pending) {
+    const id = entry?.id ? String(entry.id) : undefined;
+    if (id && (id === excludeId || seenIds.has(id))) continue;
+    const text = String(entry?.body ?? '').trim();
+    if (!text) continue;
+    const identity = entry?.senderJid ? { jid: entry.senderJid } : undefined;
+    const speaker = amadeusResolveSpeakerIdentity(cfg, group, boundary, identity);
+    if (id) seenIds.add(id);
+    list.push({
+      ...(id ? { id } : {}),
+      speakerKind: speaker.speakerKind,
+      ...(speaker.speakerLabel ? { speakerLabel: speaker.speakerLabel } : {}),
+      text,
+      ...(typeof entry?.timestamp === 'number' && Number.isFinite(entry.timestamp) ? { timestampMs: entry.timestamp } : {}),
+    });
+  }
+  return list;
+}
+
 async function amadeusIntentRecipient(params, group, replyContext, sender, artRecipient) {
   const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
   const { platform, event, payload } = params.msg;
@@ -83,12 +229,44 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
   const accounts = ['secondary', 'okabe', 'mayuri'].filter(id =>
     params.cfg.channels?.whatsapp?.accounts?.[id]?.enabled === true);
   if (!allGroupCompanionsIdentified(params.cfg, accounts)) return;
-  const bot = identity => amadeusGroupBot(params.cfg, group, identity);
-  if (bot(sender)) return;
+  const speaker = amadeusResolveSpeakerIdentity(params.cfg, group, boundary, sender);
+  const contextKey = 'group:' + group;
+  const timestampMs = typeof event.timestamp === 'number' && Number.isFinite(event.timestamp) ? event.timestamp : undefined;
+  if (speaker.speakerKind !== 'human') {
+    boundary.recordIntentContextMessage?.(contextKey, {
+      id: String(event.id),
+      speakerKind: speaker.speakerKind,
+      ...(speaker.speakerLabel ? { speakerLabel: speaker.speakerLabel } : {}),
+      text: rawText,
+      ...(timestampMs !== undefined ? { timestampMs } : {}),
+    });
+    return;
+  }
   const mentions = getMentionIdentities(params.msg, params.authDir);
-  const nativeMention = mentions.map(bot).find(id => accounts.includes(id));
-  const mentionedOther = Boolean(mentions.length && !nativeMention);
-  const mentionedAccount = nativeMention || (artRecipient && accounts.includes(artRecipient) ? artRecipient : undefined);
+  const { mentionedAccount, mentionedOther, mentionedTargets } = amadeusResolveMentionTargets(
+    params.cfg,
+    group,
+    boundary,
+    accounts,
+    mentions,
+    artRecipient,
+  );
+  const quotedMessage = amadeusExtractQuotedMessage(params.cfg, group, boundary, replyContext);
+  const recentOrders = amadeusReadRecentOrders(group, sender, event.id);
+  const recentMessages = amadeusMergeGroupHistory(
+    params.cfg,
+    group,
+    boundary,
+    boundary.recentIntentContextMessages?.(contextKey, String(event.id)),
+    params.groupHistories?.get?.(params.groupHistoryKey),
+    String(event.id),
+  );
+  boundary.recordIntentContextMessage?.(contextKey, {
+    id: String(event.id),
+    speakerKind: 'human',
+    text: rawText,
+    ...(timestampMs !== undefined ? { timestampMs } : {}),
+  });
   const hasSticker = mediaKind === 'sticker';
   const hasImage = (mediaKind === 'image' || String(payload.media?.type ?? '').startsWith('image/')) && !hasSticker;
   const hasQuote = Boolean(replyContext?.id || params.msg.quote);
@@ -102,7 +280,13 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
     hasSticker,
     hasQuote,
     isGroup: true,
+    currentMessageId: String(event.id),
     ...(mentionedAccount ? { mentionedActor: toActor(mentionedAccount) } : {}),
+    ...(mentionedOther ? { mentionedOther: true } : {}),
+    ...(mentionedTargets?.length ? { mentionedTargets } : {}),
+    ...(quotedMessage ? { quotedMessage } : {}),
+    ...(recentMessages.length ? { recentMessages } : {}),
+    ...(recentOrders?.length ? { recentOrders } : {}),
   };
   const facts = {
     surface: 'whatsapp_group',
@@ -347,6 +531,72 @@ function createWhatsAppReplyPlan(params) {
       } catch { /* Only verified account identifiers can select a preferred artist. */ }
     }
   })();
+  const resolveGroupSpeaker = (identity) => {
+    if (!identity || !companionTurn) return { speakerKind: 'human' };
+    let comparable = identity;
+    if (typeof identity === 'string') {
+      try {
+        comparable = resolveComparableIdentity({ jid: identity }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
+      } catch {
+        comparable = { jid: identity };
+      }
+    } else if (!identity.lid && !identity.e164 && identity.jid) {
+      try {
+        comparable = resolveComparableIdentity(identity, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
+      } catch {}
+    }
+    const local = companionTurn.locals.find(entry => identitiesMatch(comparable, entry.peer));
+    if (local) return { speakerKind: local.accountId === 'secondary' ? 'main' : local.accountId, accountId: local.accountId };
+    const candidates = typeof identity === 'string'
+      ? [identity, comparable?.lid, comparable?.e164]
+      : [identity.jid, identity.lid, identity.e164, comparable?.lid, comparable?.e164];
+    const ai = peers.find(peer => candidates.some(v =>
+      typeof v === 'string' && v && ((typeof boundary.matchesAi === 'function' && boundary.matchesAi(peer, v)) || v === peer.lid || v === peer.e164)));
+    if (ai) return { speakerKind: 'external_ai', ...(ai.name ? { speakerLabel: ai.name } : {}) };
+    return { speakerKind: 'human' };
+  };
+  const quoteBody = String(params.amadeusQuoteBody ?? params.inbound?.supplemental?.quote?.body ?? '').trim();
+  const quoteId = params.amadeusQuoteId ?? params.inbound?.supplemental?.quote?.id;
+  const groupQuoteMessage = humanGroup && quoteBody ? (() => {
+    const speaker = resolveGroupSpeaker(params.amadeusQuoteSender);
+    return {
+      ...(quoteId ? { id: String(quoteId) } : {}),
+      speakerKind: speaker.speakerKind,
+      ...(speaker.speakerLabel ? { speakerLabel: speaker.speakerLabel } : {}),
+      text: quoteBody,
+    };
+  })() : undefined;
+  const dmQuoteMessage = direct && quoteBody ? (() => {
+    let isSelf = false;
+    if (params.amadeusQuoteSender) {
+      try {
+        const authDir = resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir;
+        const self = readWebSelfId(authDir);
+        const senderIdentity = resolveComparableIdentity(params.amadeusQuoteSender, authDir);
+        isSelf = identitiesMatch(senderIdentity, self) || Boolean(self?.jid && params.amadeusQuoteSender.jid === self.jid);
+      } catch {}
+    }
+    return {
+      ...(quoteId ? { id: String(quoteId) } : {}),
+      speakerKind: isSelf ? (params.route.accountId === 'secondary' ? 'main' : params.route.accountId) : 'human',
+      text: quoteBody,
+    };
+  })() : undefined;
+  const artOrders = humanGroup && messageId && boundary.groupRoundsEnabled?.(companionTurn.chatJid)
+    ? (typeof amadeusTurnJournal === 'function' ? amadeusTurnJournal().artOrders?.(
+        companionTurn.chatJid, companionTurn.sender.lid || companionTurn.sender.e164, messageId,
+      ) : undefined)
+    : undefined;
+  const groupRecentMessages = humanGroup
+    ? (boundary.recentIntentContextMessages?.('group:' + companionTurn.chatJid, messageId) ?? [])
+    : [];
+  const artRecentContext = humanGroup && typeof boundary.buildMayuriReferenceContext === 'function'
+    ? boundary.buildMayuriReferenceContext({
+        ...(messageId ? { currentMessageId: String(messageId) } : {}),
+        ...(groupQuoteMessage ? { quotedMessage: groupQuoteMessage } : {}),
+        recentMessages: groupRecentMessages,
+      })
+    : undefined;
   const startImageStatus = async (emoji) => {
     imageStatusPending = true;
     imageStatusTerminal = false;
@@ -365,11 +615,10 @@ function createWhatsAppReplyPlan(params) {
   const plan = boundary.createWhatsAppPlan({
     preferredArtist,
     artQuoteId: humanGroup ? params.amadeusQuoteId : undefined,
-    artOrders: humanGroup && messageId && boundary.groupRoundsEnabled?.(companionTurn.chatJid) ? amadeusTurnJournal().artOrders?.(
-      companionTurn.chatJid, companionTurn.sender.lid || companionTurn.sender.e164, messageId,
-    ) : undefined,
+    artOrders,
     artRequest: humanGroup && !inboundVoice ? params.inbound.message?.rawBody?.trim() : undefined,
     artTranscript,
+    artRecentContext: artRecentContext?.length ? artRecentContext : undefined,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendStickerPack: allowPack ? async pack => receipt(await params.transport.sendMedia(
       { amadeusStickerPack: pack }, packOptions(params.route.accountId, pack))) : undefined,
@@ -513,22 +762,44 @@ function createWhatsAppReplyPlan(params) {
     blockStreamingEnabled: resolveChannelStreamingBlockEnabled(params.cfg.channels?.whatsapp),
   });
   const isLabAccount = ['secondary', 'okabe', 'mayuri'].includes(params.route.accountId);
-  const nativeMentionAccount = (() => {
-    if (!humanGroup) return;
+  const groupMentions = (() => {
+    if (!humanGroup) return { mentionedOther: false };
+    const targets = [];
+    const seen = new Set();
+    let nativeMention;
     for (const item of params.inbound.identityMentions ?? []) {
-      try {
-        const identity = resolveComparableIdentity({ jid: item.platformUserId }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
-        const peer = companionTurn.locals.find(entry => identitiesMatch(identity, entry.peer));
-        if (peer) return peer.accountId;
-      } catch {}
+      const resolved = resolveGroupSpeaker(item?.platformUserId);
+      if (resolved.accountId) {
+        if (!nativeMention) nativeMention = resolved.accountId;
+        const key = 'bot:' + resolved.speakerKind;
+        if (!seen.has(key)) {
+          seen.add(key);
+          targets.push({ kind: resolved.speakerKind, actor: resolved.speakerKind });
+        }
+      } else if (resolved.speakerKind === 'external_ai') {
+        const key = 'ai:' + (resolved.speakerLabel ?? '');
+        if (!seen.has(key)) {
+          seen.add(key);
+          targets.push({ kind: 'external_ai', ...(resolved.speakerLabel ? { label: resolved.speakerLabel } : {}) });
+        }
+      } else if (!seen.has('human')) {
+        seen.add('human');
+        targets.push({ kind: 'human' });
+      }
     }
+    return {
+      ...(nativeMention ? { nativeMention } : {}),
+      mentionedOther: Boolean((params.inbound.identityMentions?.length ?? 0) > 0 && !nativeMention),
+      ...(targets.length ? { mentionedTargets: targets } : {}),
+    };
   })();
-  const intentMentionedOther = humanGroup && (params.inbound.identityMentions?.length ?? 0) > 0 && !nativeMentionAccount;
+  const nativeMentionAccount = groupMentions.nativeMention;
+  const intentMentionedOther = groupMentions.mentionedOther;
   const intentMentionedAccount = nativeMentionAccount || (params.route.accountId === 'mayuri' && preferredArtist === 'mayuri' ? 'mayuri' : undefined);
   const intentHasMedia = Boolean(
     (params.inbound.media ?? []).some(item => item.kind === 'image' || item.kind === 'sticker' || String(item.contentType ?? '').startsWith('image/')),
   );
-  const intentHasQuote = Boolean(params.amadeusQuoteId);
+  const intentHasQuote = Boolean(quoteId);
   const intentScope = direct ? params.route.accountId : humanGroup ? 'group' : undefined;
   const intentRouteFacts = isLabAccount && (direct || humanGroup) ? {
     surface: direct ? 'whatsapp_dm' : 'whatsapp_group',
@@ -573,12 +844,44 @@ function createWhatsAppReplyPlan(params) {
     && typeof params.dispatchReplyFromConfig === 'function'
     && Boolean(boundary.classifyInboundIntent)
     && Boolean(boundary.resolveInboundRoute);
+  if (humanGroup && artTranscript && !directVoiceArt) {
+    const voiceTs = typeof params.inbound?.event?.timestamp === 'number' && Number.isFinite(params.inbound.event.timestamp)
+      ? params.inbound.event.timestamp : undefined;
+    boundary.recordIntentContextMessage?.('group:' + companionTurn.chatJid, {
+      ...(messageId ? { id: String(messageId) } : {}),
+      speakerKind: 'human',
+      text: artTranscript,
+      ...(voiceTs !== undefined ? { timestampMs: voiceTs } : {}),
+    });
+  }
   if (directTextArt || directVoiceArt || classifyDmVoice) {
     const fallbackDispatch = params.dispatchReplyFromConfig;
     plan.dispatchReplyFromConfig = async (dispatchParams) => {
       let targetRoute = directTextArt ? resolvedIntentRoute : undefined;
       if (!targetRoute && directVoiceArt && intentRouteFacts) {
         try {
+          const voiceContextKey = 'group:' + companionTurn.chatJid;
+          const voiceRecentMessages = boundary.recentIntentContextMessages?.(voiceContextKey, messageId) ?? [];
+          const voiceTs = typeof params.inbound?.event?.timestamp === 'number' && Number.isFinite(params.inbound.event.timestamp)
+            ? params.inbound.event.timestamp : undefined;
+          boundary.recordIntentContextMessage?.(voiceContextKey, {
+            ...(messageId ? { id: String(messageId) } : {}),
+            speakerKind: 'human',
+            text: artTranscript,
+            ...(voiceTs !== undefined ? { timestampMs: voiceTs } : {}),
+          });
+          const voiceRecentOrders = typeof artOrders?.recent === 'function'
+            ? (() => {
+                try {
+                  const items = artOrders.recent();
+                  return Array.isArray(items) && items.length
+                    ? items.filter(item => item && typeof item.medium === 'string' && typeof item.status === 'string')
+                        .slice(0, 3)
+                        .map(({ medium, status }) => ({ medium, status }))
+                    : undefined;
+                } catch { return undefined; }
+              })()
+            : undefined;
           const voiceActor = intentMentionedAccount ? (intentMentionedAccount === 'secondary' ? 'main' : intentMentionedAccount) : 'main';
           const voiceIntent = await boundary.classifyInboundIntent({
             chatJid: companionTurn.chatJid,
@@ -592,7 +895,13 @@ function createWhatsAppReplyPlan(params) {
               hasSticker: false,
               hasQuote: intentHasQuote,
               isGroup: true,
+              ...(messageId ? { currentMessageId: String(messageId) } : {}),
               ...(intentMentionedAccount ? { mentionedActor: intentMentionedAccount === 'secondary' ? 'main' : intentMentionedAccount } : {}),
+              ...(intentMentionedOther ? { mentionedOther: true } : {}),
+              ...(groupMentions.mentionedTargets?.length ? { mentionedTargets: groupMentions.mentionedTargets } : {}),
+              ...(groupQuoteMessage ? { quotedMessage: groupQuoteMessage } : {}),
+              ...(voiceRecentMessages.length ? { recentMessages: voiceRecentMessages } : {}),
+              ...(voiceRecentOrders?.length ? { recentOrders: voiceRecentOrders } : {}),
             },
             routeFacts: intentRouteFacts,
           });
@@ -604,6 +913,21 @@ function createWhatsAppReplyPlan(params) {
         } catch {}
       } else if (classifyDmVoice && intentRouteFacts) {
         try {
+          const dmTarget = String(params.inbound.conversation?.id || params.transport.chatJid || '');
+          const dmContextKey = dmTarget ? 'dm:' + params.route.accountId + ':' + dmTarget : '';
+          const dmRecentMessages = dmContextKey
+            ? (boundary.recentIntentContextMessages?.(dmContextKey, messageId) ?? [])
+            : [];
+          const dmVoiceTs = typeof params.inbound?.event?.timestamp === 'number' && Number.isFinite(params.inbound.event.timestamp)
+            ? params.inbound.event.timestamp : undefined;
+          if (dmContextKey) {
+            boundary.recordIntentContextMessage?.(dmContextKey, {
+              ...(messageId ? { id: String(messageId) } : {}),
+              speakerKind: 'human',
+              text: dmVoiceTranscript,
+              ...(dmVoiceTs !== undefined ? { timestampMs: dmVoiceTs } : {}),
+            });
+          }
           const dmActor = params.route.accountId === 'secondary' ? 'main' : params.route.accountId;
           const voiceIntent = await boundary.classifyInboundIntent({
             chatJid: String(params.transport.chatJid ?? ''),
@@ -617,6 +941,9 @@ function createWhatsAppReplyPlan(params) {
               hasSticker: false,
               hasQuote: intentHasQuote,
               isGroup: false,
+              ...(messageId ? { currentMessageId: String(messageId) } : {}),
+              ...(dmQuoteMessage ? { quotedMessage: dmQuoteMessage } : {}),
+              ...(dmRecentMessages.length ? { recentMessages: dmRecentMessages } : {}),
             },
             routeFacts: intentRouteFacts,
           });
@@ -864,7 +1191,9 @@ function amadeusTurnJournal() {
 }
 
 async function processMessage(params) {
-  if (!params.msg.event.id || requireWhatsAppInboundAdmission(params.msg).ingress.admission !== 'dispatch') return processNativeWhatsAppMessage(params);
+  if (!params.msg.event.id) return processNativeWhatsAppMessage(params);
+  const admission = requireWhatsAppInboundAdmission(params.msg);
+  if (admission.ingress.admission !== 'dispatch') return processNativeWhatsAppMessage(params);
   const journal = amadeusTurnJournal();
   const { platform } = params.msg;
   // Only the actual handoff stanza is terminal. Never match the quoted target of a new turn.
@@ -887,12 +1216,38 @@ async function processMessage(params) {
     const hasImage = (mediaKind === 'image' || String(payload?.media?.type ?? '').startsWith('image/')) && !hasSticker;
     const hasQuote = Boolean(params.msg.quote);
     const actor = params.route.accountId === 'secondary' ? 'main' : params.route.accountId;
+    const dmTarget = String(admission.conversation?.id || platform.chatJid || '');
+    const dmContextKey = dmTarget ? 'dm:' + params.route.accountId + ':' + dmTarget : '';
+    const dmTimestampMs = typeof event.timestamp === 'number' && Number.isFinite(event.timestamp) ? event.timestamp : undefined;
+    const quotedMessage = amadeusExtractDmQuotedMessage(params.cfg, params.route.accountId, params.msg.quote);
+    const recentMessages = dmContextKey
+      ? (boundary.recentIntentContextMessages?.(dmContextKey, String(event.id)) ?? [])
+      : [];
+    if (dmContextKey) {
+      boundary.recordIntentContextMessage?.(dmContextKey, {
+        id: String(event.id),
+        speakerKind: 'human',
+        text: dmText,
+        ...(dmTimestampMs !== undefined ? { timestampMs: dmTimestampMs } : {}),
+      });
+    }
     try {
       await boundary.classifyInboundIntent({
         chatJid: String(platform.chatJid ?? ''),
         messageId: event.id,
         scope: params.route.accountId,
-        input: { surface: 'whatsapp_dm', actor, text: dmText, hasImage, hasSticker, hasQuote, isGroup: false },
+        input: {
+          surface: 'whatsapp_dm',
+          actor,
+          text: dmText,
+          hasImage,
+          hasSticker,
+          hasQuote,
+          isGroup: false,
+          currentMessageId: String(event.id),
+          ...(quotedMessage ? { quotedMessage } : {}),
+          ...(recentMessages.length ? { recentMessages } : {}),
+        },
         routeFacts: {
           surface: 'whatsapp_dm',
           accountId: params.route.accountId,

@@ -5,6 +5,7 @@ import {
   type IntentAccount,
   type IntentSurface,
   type IntentThresholds,
+  type RequestRelationKind,
   type TurnIntent,
 } from './schema.js';
 
@@ -25,6 +26,7 @@ export type DirectArtGroupRoute = Readonly<{
   ownerAccount: IntentAccount;
   task: ArtOrderMedium;
   stickerKind?: 'static' | 'animated';
+  relation: RequestRelationKind;
   verbatimFallbackAllowed: boolean;
 }>;
 
@@ -32,6 +34,7 @@ export type WorkshopModelTurnRoute = Readonly<{
   kind: 'workshop_model_turn';
   task: ArtOrderMedium;
   stickerKind?: 'static' | 'animated';
+  relation: RequestRelationKind;
   promptHint: string;
 }>;
 
@@ -109,9 +112,19 @@ export function resolveTurnRoute(
   policy: IntentThresholds = DEFAULT_INTENT_THRESHOLDS,
 ): ResolvedRoute {
   if (intent.kind !== 'classified') return { kind: 'chat' };
+  const relation = intent.requestRelation.value;
+  const relationConfident =
+    intent.requestRelation.probability >= policy.relationProbability &&
+    intent.requestRelation.confidence >= policy.relationProbability;
+  const relationBlocksArt =
+    relationConfident &&
+    (relation === 'status_query' ||
+      relation === 'cancel' ||
+      (relation === 'revise' && !facts.hasInboundMedia && !facts.hasQuote));
   const artKind = intent.art.value;
   const highConfidenceArt =
     artKind !== 'none' &&
+    !relationBlocksArt &&
     !facts.mentionedOther &&
     intent.art.probability >= policy.artProbability &&
     intent.art.confidence >= policy.artConfidence &&
@@ -124,13 +137,14 @@ export function resolveTurnRoute(
       kind: 'workshop_model_turn',
       task: mapped.task,
       ...(mapped.stickerKind ? { stickerKind: mapped.stickerKind } : {}),
+      relation,
       promptHint: mapped.promptHint,
     };
   }
   if (!facts.groupRoundsEnabled) return resolveChatRoute(facts, intent, policy);
   if (mapped.task !== 'sticker' && intent.explicitSelfArtist.probability >= policy.selfArtistProbability && facts.mentionedAccount) {
     if (facts.accountId === facts.mentionedAccount) {
-      return { kind: 'workshop_model_turn', task: mapped.task, promptHint: mapped.promptHint };
+      return { kind: 'workshop_model_turn', task: mapped.task, relation, promptHint: mapped.promptHint };
     }
     return resolveChatRoute(facts, intent, policy);
   }
@@ -139,6 +153,7 @@ export function resolveTurnRoute(
     ownerAccount: facts.mentionedAccount ?? 'secondary',
     task: mapped.task,
     ...(mapped.stickerKind ? { stickerKind: mapped.stickerKind } : {}),
-    verbatimFallbackAllowed: !facts.hasInboundMedia && !facts.hasQuote,
+    relation,
+    verbatimFallbackAllowed: !facts.hasInboundMedia && !facts.hasQuote && relation === 'new',
   };
 }

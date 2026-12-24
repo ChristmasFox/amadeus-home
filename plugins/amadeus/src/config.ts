@@ -157,7 +157,7 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   if (rawIntentMode !== 'off' && rawIntentMode !== 'shadow' && rawIntentMode !== 'active') {
     throw new Error('intentMode must be off, shadow, or active');
   }
-  const intentTimeoutMs = optionalBoundedInteger(value.intentTimeoutMs ?? env('AMADEUS_INTENT_TIMEOUT_MS'), 300, 10_000, 'intentTimeoutMs') ?? 1800;
+  const intentTimeoutMs = optionalBoundedInteger(value.intentTimeoutMs ?? env('AMADEUS_INTENT_TIMEOUT_MS'), 300, 10_000, 'intentTimeoutMs') ?? 4000;
   const ownerDeliverySetting = value.ownerNotificationDeliveryEnabled ?? env('OWNER_NOTIFICATION_DELIVERY_ENABLED');
   let ownerNotificationDeliveryEnabled: boolean;
   if (ownerDeliverySetting === undefined) ownerNotificationDeliveryEnabled = true;

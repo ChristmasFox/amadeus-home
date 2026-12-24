@@ -321,6 +321,7 @@ test('Jev intent hints guide reply modality, group silence, and workshop turns o
       kind: 'workshop_model_turn',
       task: 'sticker',
       stickerKind: 'animated',
+      relation: 'new',
       promptHint: '前置意图判定：本条是原创动态贴纸请求。请直接调用一次 amadeus_sticker（action="animate"）提交创作，纯文字新作无需索要参考图。',
     },
   });
