@@ -117,6 +117,22 @@ test('Okabe receives its own voice-reply instructions without Kurisu persona', (
  assert.doesNotMatch(result.appendSystemContext,/Kurisu/u);
 });
 
+test('WhatsApp reply drafting distinguishes Lab speech from Sound across accounts and chats', async () => {
+ const hooks = new Map<string, (...args: any[]) => any>();
+ registerVoiceReplyPrompt({rootDir:new URL('../',import.meta.url).pathname,config:{},logger:{info(){},warn(){}},on(name:string,handler:(...args:any[])=>any){hooks.set(name,handler);}} as never);
+ for (const actor of ['main','mayuri','okabe']) {
+  const account = actor === 'main' ? 'secondary' : actor;
+  for (const route of ['group:101@g.us','group:202@g.us:thread:whatsapp-account-'+account,account+':direct:example']) {
+   const sessionKey = 'agent:'+actor+':whatsapp:'+route;
+   const {appendSystemContext} = await hooks.get('before_prompt_build')?.({}, {sessionKey,channel:'whatsapp'});
+   assert.match(appendSystemContext, /独立服务完成，无需用户安装插件/u);
+   assert.doesNotMatch(appendSystemContext, /Sound 插件/u);
+   assert.match(appendSystemContext, /每轮自己判断/u);
+   assert.match(appendSystemContext, route.startsWith('group:') ? /群聊里斗嘴/u : /普通文字私聊多用文字/u);
+  }
+ }
+});
+
 test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter when enabled', () => {
  const hooks=new Map<string,(...args:any[])=>any>();
  const api={rootDir:new URL('../',import.meta.url).pathname,config:{channels:{whatsapp:{accounts:{okabe:{enabled:true},mayuri:{enabled:true}}}}},logger:{info(){},warn(){}},on(name:string,handler:(...args:any[])=>any){hooks.set(name,handler);}} as never;
@@ -140,7 +156,7 @@ test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter w
   assert.match(group.appendSystemContext, /语音呢？.*"kind":"voice".*排查故障时用 text/u);
   assert.match(group.appendSystemContext, /没有执行回执时不要臆测/u);
  }
- assert.doesNotMatch(dmResult.appendSystemContext, /每轮自己判断/u);
+
  assert.doesNotMatch(okabeGroup.appendSystemContext,/Kurisu/u);
  assert.doesNotMatch(dmResult.appendSystemContext,/Group chat voice pacing:/u);
  assert.match(dmResult.appendSystemContext,/ordinary typed direct messages, choose text most of the time/u);
