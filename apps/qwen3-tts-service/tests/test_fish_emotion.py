@@ -75,6 +75,7 @@ class FishServiceTest(unittest.TestCase):
     def setUpClass(cls):
         cls._engine_name = 'fish-s2-pro-mlx'
         cls.server = service.SpeechServer(('127.0.0.1', 0), 'x' * 32)
+        cls.server.voice_profiles = {service.VOICE_ID: Path("fixture-profile")}
         cls.server.engine_name = cls._engine_name
         cls.server.model_id = service.FISH_MODEL_ID
         cls.server.engine = RecordingEngine()

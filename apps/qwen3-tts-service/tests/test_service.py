@@ -32,6 +32,7 @@ class SpeechTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = service.SpeechServer(("127.0.0.1", 0), "x" * 32)
+        cls.server.voice_profiles = {service.VOICE_ID: Path("fixture-profile")}
         cls.server.engine = FakeEngine()
         cls.server.state = "ready"
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
@@ -62,6 +63,12 @@ class SpeechTest(unittest.TestCase):
     def test_auth_and_voice(self):
         self.assertEqual(self.request("GET", "/v1/voices", token=False)[0], 401)
         self.assertEqual(json.loads(self.request("GET", "/v1/voices")[2])["data"][0]["id"], "kurisu-v1")
+
+    def test_known_but_unloaded_voice_is_unavailable(self):
+        request = {"model": service.MODEL_ID, "voice": service.OKABE_VOICE_ID, "input": "こんにちは"}
+        code, _, payload = self.request("POST", "/v1/audio/speech", request)
+        self.assertEqual(code, 503)
+        self.assertEqual(json.loads(payload)["error"]["type"], "voice_profile_unavailable")
 
     def test_validation(self):
         base = {"model": service.MODEL_ID, "voice": service.VOICE_ID, "input": "你好世界"}
@@ -148,7 +155,7 @@ class TimingBoundaryTest(unittest.TestCase):
         engine = object.__new__(service.QwenEngine)
         engine._model = SlowModel()
         engine._sf = FakeSoundFile()
-        engine._prompt = object()
+        engine._prompts = {service.VOICE_ID: object()}
         engine._language = "Auto"
         engine._lock = threading.Lock()
         engine._lock.acquire()
@@ -191,6 +198,7 @@ class FailOnceEngine(FakeEngine):
 class QueueSafetyTest(unittest.TestCase):
     def test_bounded_queue_rejects_full_and_cancels_stale_waiter(self):
         server = service.SpeechServer(("127.0.0.1", 0), "x" * 32)
+        server.voice_profiles = {service.VOICE_ID: Path("fixture-profile")}
         engine = BlockingEngine()
         server.engine = engine
         server.state = "ready"
@@ -237,6 +245,7 @@ class QueueSafetyTest(unittest.TestCase):
 
     def test_http_queue_full_returns_503_tts_busy(self):
         server = service.SpeechServer(("127.0.0.1", 0), "x" * 32)
+        server.voice_profiles = {service.VOICE_ID: Path("fixture-profile")}
         engine = BlockingEngine()
         server.engine = engine
         server.state = "ready"
@@ -282,6 +291,7 @@ class QueueSafetyTest(unittest.TestCase):
 
     def test_model_failure_fails_closed_and_worker_recovers_next_request(self):
         server = service.SpeechServer(("127.0.0.1", 0), "x" * 32)
+        server.voice_profiles = {service.VOICE_ID: Path("fixture-profile")}
         server.engine = FailOnceEngine()
         server.state = "ready"
         serving = threading.Thread(target=server.serve_forever, daemon=True)
@@ -314,6 +324,7 @@ class QueueSafetyTest(unittest.TestCase):
 
     def test_close_cancels_queued_request_and_returns_promptly(self):
         server = service.SpeechServer(("127.0.0.1", 0), "x" * 32)
+        server.voice_profiles = {service.VOICE_ID: Path("fixture-profile")}
         engine = BlockingEngine()
         server.engine = engine
         server.state = "ready"
