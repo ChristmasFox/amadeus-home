@@ -58,7 +58,8 @@
           "fields": "",
           "values": false
         },
-        "graphMode": "none"
+        "graphMode": "none",
+        "textMode": "value"
       }
     },
     {
@@ -103,7 +104,8 @@
           "fields": "",
           "values": false
         },
-        "graphMode": "none"
+        "graphMode": "none",
+        "textMode": "value"
       }
     },
     {
@@ -148,7 +150,8 @@
           "fields": "",
           "values": false
         },
-        "graphMode": "none"
+        "graphMode": "none",
+        "textMode": "value"
       }
     },
     {
@@ -193,7 +196,210 @@
           "fields": "",
           "values": false
         },
-        "graphMode": "none"
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 17,
+      "type": "bargauge",
+      "title": "创作意图评分分布",
+      "description": "统计启用模式下群聊中识别为创作的候选。0.85 是创作意图概率门槛；Jev 另有独立置信度门槛 0.80，当前日志未记录该字段。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 16,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | surface=\"whatsapp_group\" | mode=\"active\" | outcome=\"classified\" | art=~\"create_.+\" | art_p < 0.5 | __error__=\"\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "低于 0.50",
+          "queryType": "instant",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | surface=\"whatsapp_group\" | mode=\"active\" | outcome=\"classified\" | art=~\"create_.+\" | art_p >= 0.5 and art_p < 0.7 | __error__=\"\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "0.50 至低于 0.70",
+          "queryType": "instant",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | surface=\"whatsapp_group\" | mode=\"active\" | outcome=\"classified\" | art=~\"create_.+\" | art_p >= 0.7 and art_p < 0.85 | __error__=\"\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "0.70 至低于 0.85",
+          "queryType": "instant",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | surface=\"whatsapp_group\" | mode=\"active\" | outcome=\"classified\" | art=~\"create_.+\" | art_p >= 0.85 and art_p < 0.95 | __error__=\"\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "0.85 至低于 0.95",
+          "queryType": "instant",
+          "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | surface=\"whatsapp_group\" | mode=\"active\" | outcome=\"classified\" | art=~\"create_.+\" | art_p >= 0.95 | __error__=\"\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "0.95 及以上",
+          "queryType": "instant",
+          "refId": "E"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "低于 0.50"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "0.50 至低于 0.70"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "0.70 至低于 0.85"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "0.85 至低于 0.95"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "0.95 及以上"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "低于直派评分门槛（0.85）",
+      "description": "统计启用模式下群聊中识别为创作的候选。0.85 是创作意图概率门槛；Jev 另有独立置信度门槛 0.80，当前日志未记录该字段。 计数包含所有低分创作候选，即使续作后来由明确的来源绑定触发直派。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 4,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | surface=\"whatsapp_group\" | mode=\"active\" | outcome=\"classified\" | art=~\"create_.+\" | art_p < 0.85 | __error__=\"\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [$__range])))",
+          "legendFormat": "低分候选",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value"
       }
     },
     {
@@ -207,7 +413,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 13,
         "w": 12,
         "h": 9
       },
@@ -273,7 +479,68 @@
             "mode": "palette-classic"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "非创作"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "静态贴纸"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "动态贴纸"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "图片"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "动画"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "orientation": "horizontal",
@@ -300,7 +567,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 4,
+        "y": 13,
         "w": 12,
         "h": 9
       },
@@ -376,7 +643,80 @@
             "mode": "palette-classic"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "新委托"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "续作"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "修改已有作品"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "查询进度"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "取消"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "不确定"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "orientation": "horizontal",
@@ -403,7 +743,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 22,
         "w": 12,
         "h": 7
       },
@@ -449,7 +789,44 @@
             "mode": "palette-classic"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "文字"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "语音"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "不限"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "orientation": "horizontal",
@@ -476,7 +853,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 13,
+        "y": 22,
         "w": 12,
         "h": 7
       },
@@ -532,7 +909,56 @@
             "mode": "palette-classic"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "普通聊天"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "群聊直派"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "工坊模型"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "询问续作来源"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "orientation": "horizontal",
@@ -559,7 +985,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 29,
         "w": 24,
         "h": 4
       },
@@ -595,7 +1021,32 @@
             "mode": "palette-classic"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "WhatsApp 群聊"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "WhatsApp 私聊"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "orientation": "horizontal",
@@ -622,7 +1073,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 33,
         "w": 12,
         "h": 8
       },
@@ -632,8 +1083,8 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "sum by (outcome) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome!=\"\" [15m]))",
-          "legendFormat": "{{outcome}}",
+          "expr": "sum by (outcome_cn) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome!=\"\" | label_format outcome_cn=`{{if eq .outcome \"classified\"}}已分类{{else if eq .outcome \"unavailable\"}}不可用{{else if eq .outcome \"skipped\"}}已跳过{{else}}未知{{end}}` [15m]))",
+          "legendFormat": "{{outcome_cn}}",
           "refId": "A",
           "queryType": "range"
         }
@@ -668,7 +1119,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 24,
+        "y": 33,
         "w": 12,
         "h": 8
       },
@@ -678,8 +1129,8 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "quantile_over_time(0.5, {device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | unwrap ms | __error__=\"\" [30m]) by (surface)",
-          "legendFormat": "P50 · {{surface}}",
+          "expr": "quantile_over_time(0.5, {device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | label_format surface_cn=`{{if eq .surface \"whatsapp_group\"}}群聊{{else if eq .surface \"whatsapp_dm\"}}私聊{{else}}未知{{end}}` | unwrap ms | __error__=\"\" [30m]) by (surface_cn)",
+          "legendFormat": "P50 · {{surface_cn}}",
           "refId": "A",
           "queryType": "range"
         },
@@ -688,8 +1139,8 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "quantile_over_time(0.95, {device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | unwrap ms | __error__=\"\" [30m]) by (surface)",
-          "legendFormat": "P95 · {{surface}}",
+          "expr": "quantile_over_time(0.95, {device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | label_format surface_cn=`{{if eq .surface \"whatsapp_group\"}}群聊{{else if eq .surface \"whatsapp_dm\"}}私聊{{else}}未知{{end}}` | unwrap ms | __error__=\"\" [30m]) by (surface_cn)",
+          "legendFormat": "P95 · {{surface_cn}}",
           "refId": "B",
           "queryType": "range"
         }
@@ -724,7 +1175,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 41,
         "w": 12,
         "h": 8
       },
@@ -734,8 +1185,8 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "sum by (route) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | route!=\"\" [15m]))",
-          "legendFormat": "{{route}}",
+          "expr": "sum by (route_cn) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | route!=\"\" | label_format route_cn=`{{if eq .route \"chat\"}}普通聊天{{else if eq .route \"direct_art_group\"}}群聊直派{{else if eq .route \"workshop_model_turn\"}}工坊模型{{else if eq .route \"clarify_sticker_continuation\"}}询问续作来源{{else}}未知{{end}}` [15m]))",
+          "legendFormat": "{{route_cn}}",
           "refId": "A",
           "queryType": "range"
         }
@@ -770,7 +1221,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 32,
+        "y": 41,
         "w": 12,
         "h": 8
       },
@@ -780,8 +1231,8 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "sum by (rel) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | rel!=\"\" [15m]))",
-          "legendFormat": "{{rel}}",
+          "expr": "sum by (rel_cn) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | rel!=\"\" | label_format rel_cn=`{{if eq .rel \"new\"}}新委托{{else if eq .rel \"continue\"}}续作{{else if eq .rel \"revise\"}}修改已有作品{{else if eq .rel \"status_query\"}}查询进度{{else if eq .rel \"cancel\"}}取消{{else if eq .rel \"uncertain\"}}不确定{{else}}未知{{end}}` [15m]))",
+          "legendFormat": "{{rel_cn}}",
           "refId": "A",
           "queryType": "range"
         }
@@ -816,7 +1267,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 49,
         "w": 12,
         "h": 8
       },
@@ -826,8 +1277,8 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "sum by (art) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | art!=\"\" [15m]))",
-          "legendFormat": "{{art}}",
+          "expr": "sum by (art_cn) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | art!=\"\" | label_format art_cn=`{{if eq .art \"none\"}}非创作{{else if eq .art \"create_sticker_static\"}}静态贴纸{{else if eq .art \"create_sticker_animated\"}}动态贴纸{{else if eq .art \"create_image\"}}图片{{else if eq .art \"create_animation\"}}动画{{else}}未知{{end}}` [15m]))",
+          "legendFormat": "{{art_cn}}",
           "refId": "A",
           "queryType": "range"
         }
@@ -862,7 +1313,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 40,
+        "y": 49,
         "w": 12,
         "h": 8
       },
@@ -872,8 +1323,8 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "sum by (reason) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"unavailable\" | reason!=\"\" [15m]))",
-          "legendFormat": "{{reason}}",
+          "expr": "sum by (reason_cn) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"unavailable\" | reason!=\"\" | label_format reason_cn=`{{if eq .reason \"timeout\"}}超时{{else if eq .reason \"http_error\"}}请求失败{{else if eq .reason \"invalid_payload\"}}响应无效{{else if eq .reason \"missing_auth\"}}缺少认证{{else if eq .reason \"off\"}}分类关闭{{else if eq .reason \"non_human\"}}非真人消息{{else if eq .reason \"deterministic\"}}规则已判定{{else if eq .reason \"empty\"}}空输入{{else}}未知{{end}}` [15m]))",
+          "legendFormat": "{{reason_cn}}",
           "refId": "A",
           "queryType": "range"
         }
@@ -901,14 +1352,14 @@
       "id": 11,
       "type": "logs",
       "title": "最近分类事件",
-      "description": "只包含固定分类标签、耗时和分数。",
+      "description": "事件摘要显示会话、分类、评分和路由。原有结构化字段可在详情中查看。",
       "datasource": {
         "type": "loki",
         "uid": "ano-loki"
       },
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 57,
         "w": 24,
         "h": 10
       },
@@ -918,7 +1369,7 @@
             "type": "loki",
             "uid": "ano-loki"
           },
-          "expr": "{device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"}",
+          "expr": "{device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | line_format `{{if eq .surface \"whatsapp_group\"}}群聊{{else if eq .surface \"whatsapp_dm\"}}私聊{{else}}未知{{end}} · {{if eq .outcome \"classified\"}}已分类{{else if eq .outcome \"unavailable\"}}不可用{{else if eq .outcome \"skipped\"}}已跳过{{else}}未知{{end}}{{if eq .outcome \"classified\"}} · 创作：{{if eq .art \"none\"}}非创作{{else if eq .art \"create_sticker_static\"}}静态贴纸{{else if eq .art \"create_sticker_animated\"}}动态贴纸{{else if eq .art \"create_image\"}}图片{{else if eq .art \"create_animation\"}}动画{{else}}未知{{end}}（{{.art_p}}） · 关系：{{if eq .rel \"new\"}}新委托{{else if eq .rel \"continue\"}}续作{{else if eq .rel \"revise\"}}修改已有作品{{else if eq .rel \"status_query\"}}查询进度{{else if eq .rel \"cancel\"}}取消{{else if eq .rel \"uncertain\"}}不确定{{else}}未知{{end}}（{{.rel_p}}） · 回复：{{if eq .modality \"text\"}}文字{{else if eq .modality \"voice\"}}语音{{else if eq .modality \"any\"}}不限{{else}}未知{{end}}{{else if .reason}} · 原因：{{if eq .reason \"timeout\"}}超时{{else if eq .reason \"http_error\"}}请求失败{{else if eq .reason \"invalid_payload\"}}响应无效{{else if eq .reason \"missing_auth\"}}缺少认证{{else if eq .reason \"off\"}}分类关闭{{else if eq .reason \"non_human\"}}非真人消息{{else if eq .reason \"deterministic\"}}规则已判定{{else if eq .reason \"empty\"}}空输入{{else}}未知{{end}}{{end}}{{if .route}} · 路由：{{if eq .route \"chat\"}}普通聊天{{else if eq .route \"direct_art_group\"}}群聊直派{{else if eq .route \"workshop_model_turn\"}}工坊模型{{else if eq .route \"clarify_sticker_continuation\"}}询问续作来源{{else}}未知{{end}}{{end}}{{if .ms}} · {{.ms}} 毫秒{{end}}`",
           "legendFormat": "",
           "refId": "A",
           "queryType": "range"
@@ -931,5 +1382,5 @@
       }
     }
   ],
-  "version": 2
+  "version": 3
 }
