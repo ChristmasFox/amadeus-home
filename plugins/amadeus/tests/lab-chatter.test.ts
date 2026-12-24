@@ -373,3 +373,57 @@ test('workshop filters sensitive, named, stale and non-native group lines', asyn
   jokes.note(group, { body: '别的群', unchanged: true, transport }, 2);
   assert.deepEqual(jokes.recent('other@g.us', [], 3), []);
 });
+
+test('Christmas main-group scenes use successful posts, quiet time, festive cap and local rollover', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'lab-christmas-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let now = Date.parse('2026-12-25T02:00:00Z');
+  let prompt = '', image = '', fail = true, sent = 0, events = 0;
+  const lines = ['多了一只红袜', '线怎么打结了', '胶带粘住袖口', '我的树顶星歪了', '这杯挂钩谁的', '窗户亮了！', '抽到免洗碗券', '蛋糕颁奖啦', '今天出去买菜'];
+  const create = () => new LabChatterController({
+    stateStore: new LabChatterStateStore(join(dir, 'state.json')),
+    now: () => now, random: () => 0,
+    readMainGroupId: async () => 'main-lab@g.us', enabledSpeakers: () => [...LAB_SPEAKERS],
+    companionE164s: async () => ({}), groupMembers: () => [], groupMemberNames: () => [],
+    events: () => ({ render: () => '', apply: () => { events++; return true; } }),
+    complete: async p => {
+      prompt = p;
+      return JSON.stringify({ text: lines[sent], imagePrompt: 'lab', event: { change: {}, text: '进展' } });
+    },
+    ...photos(() => { sent++; }),
+    generateImage: async p => { image = p; return Buffer.from(fail ? '' : 'image'); },
+  });
+  let controller = create();
+  assert.equal((await controller.tick()).reason, 'initial_slot_scheduled');
+  now += 80 * 60000;
+  assert.equal((await controller.tick()).reason, 'image_unavailable');
+  assert.equal(events, 0);
+  fail = false;
+  controller.noteGroupActivity();
+  now += 10 * 60000;
+  assert.equal((await controller.tick()).reason, 'group_recently_active');
+  now += 10 * 60000;
+  for (const clue of ['先别拆', '绿电线', '白大褂袖口', '树顶星', '吸盘挂钩', '原来收礼', '特权券', '颁奖']) {
+    controller = create();
+    assert.equal((await controller.tick()).action, 'sent');
+    assert.ok(prompt.includes(clue), clue);
+    assert.match(image, /研究所圣诞派对/);
+    now += 80 * 60000;
+  }
+  assert.equal(events, 8);
+  assert.equal((await controller.tick()).reason, 'daily_cap_reached');
+  now = Date.parse('2026-12-26T02:00:00Z');
+  assert.equal((await controller.tick()).action, 'sent');
+  assert.doesNotMatch(image, /研究所圣诞派对/);
+  now += 115 * 60000;
+  assert.equal((await controller.tick()).reason, 'waiting_for_next_slot');
+});
+
+test('late Christmas start reveals immediately and continues without replaying skipped clues', async () => {
+  const { christmasScene } = await import('../src/lab-christmas.js');
+  const first = christmasScene(19, 0);
+  assert.match(first.prompt, /原来收礼/);
+  const second = christmasScene(20, 1, first.stage);
+  assert.match(second.prompt, /特权券/);
+  assert.match(christmasScene(22, 2, second.stage).prompt, /颁奖/);
+});

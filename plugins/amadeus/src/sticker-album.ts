@@ -1,3 +1,4 @@
+import { christmasDay } from './lab-christmas.js';
 import { validateAnimatedSticker } from './animated-sticker.js';
 import { lettering, type StickerOptions } from './sticker-design.js';
 import { stickerLimit } from './mayuri-art.js';
@@ -294,10 +295,11 @@ export class StickerAlbum {
           Number(state.motion) + Number(state.still) >= Number(state.target))) return [];
       const { n, members } = db.prepare("SELECT count(*) n,sum(source='member') members FROM stickers").get()!;
       if (Number(members) >= capacity) return [];
-      const target = state ? Number(state.target) : Number(n) < 100 ? 12 + Math.floor(random() * 9)
+      const festive = day === christmasDay;
+      const target = state ? Number(state.target) : festive ? 24 : Number(n) < 100 ? 12 + Math.floor(random() * 9)
         : (Number(n) < 300 ? 8 : 4) + Math.floor(random() * 5);
       db.prepare(`INSERT INTO stock(day,target,attempts,nextAt) VALUES(?,?,0,?) ON CONFLICT(day) DO UPDATE SET nextAt=excluded.nextAt`)
-        .run(day, target, now + 90 * 60_000);
+        .run(day, target, now + (festive ? 45 : 90) * 60_000);
       let motion = Number(state?.motion ?? 0);
       let still = Number(state?.still ?? 0);
       const count = Math.min(target - motion - still, target + 2 - Number(state?.attempts ?? 0), 2 + Math.floor(random() * 4));

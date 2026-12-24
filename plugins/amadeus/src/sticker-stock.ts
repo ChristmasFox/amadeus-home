@@ -1,3 +1,4 @@
+import { christmasDay } from './lab-christmas.js';
 import type { StickerAlbum } from './sticker-album.js';
 import { captionDesign, fontGuide, stickerStyles, type StickerOptions } from './sticker-design.js';
 import { artQuality, STICKER_COMPOSITION, type ArtQuality } from './mayuri-art.js';
@@ -37,6 +38,9 @@ export async function stockWorkshop(w: Workshop) {
   const prompt = [
     '围绕命运石之门研究所日常创作，采用 2011 年 TV 动画画风。画一些你自己喜欢、平时聊天也真的想拿出来用的贴纸。',
     '主角、情绪、动作、构图、装饰和文字设计都由你自由发挥。根据画面和情绪自行决定是否配字及配字内容。参考近期作品，尽量让每张都有不同的趣味。',
+    ...(w.day === christmasDay ? [
+      '圣诞限定系列，每张 description 带「圣诞」。静态图可画研究所伙伴，动态只画原创拟人小物，不出现已有角色。让红袜打喷嚏、星灯打结、姜饼实验员举杯、草莓蛋糕戴纸皇冠。轮换惊喜、吐槽、收到、求救、干杯和晚安，避免重复近作。每张 text 写明圣诞道具。',
+    ] : []),
     '按顺序逐张独立设计：' + formats.map(motion => motion ? '动态' : '静态').join('、'),
     '只返回 JSON {"items":[{"text":"直接给生图模型的完整画面描述","description":"便于日后找图的简短描述"}]}。每张可选 caption、quality（auto/low/medium/high/xhigh/max）、keepBackground（保留背景）、design。',
     '画面描述填 text，文案填 caption，排字方式填 design.mode。' + STICKER_COMPOSITION,

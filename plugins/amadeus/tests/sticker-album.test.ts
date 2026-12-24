@@ -319,3 +319,22 @@ test('stock accepts long scenes, shared captions and expressive lettering while 
   assert.equal(album.draft(image(3)), undefined);
   assert.equal(album.recentStock().length, 3);
 });
+
+test('Christmas stock plans festive batches 45 minutes apart with 24 slots and two retries', async t => {
+  const { stockWorkshop } = await import('../src/sticker-stock.js');
+  const { open } = fixture(t);
+  const day = '2026-12-25';
+  let prompt = '';
+  await stockWorkshop({
+    album: open(), now: () => hour, day, ready: () => true, random: () => 0,
+    names: [], jokes: [], log: () => {},
+    complete: async p => { prompt = p; return '{"items":[]}'; },
+    generate: async () => assert.fail(),
+  });
+  assert.match(prompt, /圣诞限定系列/);
+  assert.deepEqual(open().beginStock(day, hour + 44 * minute), []);
+  assert.equal(open().beginStock(day, hour + 45 * minute, () => 0).length, 2);
+  for (let n = 0; n < 26; n++) assert.ok(open().spendStock(day));
+  assert.equal(open().spendStock(day), false);
+  assert.ok(open().beginStock('2026-12-26', 25 * hour).length);
+});

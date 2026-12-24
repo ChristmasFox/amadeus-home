@@ -1,3 +1,4 @@
+import { christmasDay, christmasDecor, christmasScene } from './lab-christmas.js';
 import { StickerJokes } from './sticker-jokes.js';
 import { allowsLabAutomation } from '@agent/identity';
 import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
@@ -252,7 +253,7 @@ export interface LabChatterStateData {
   sentDateKey: string;
   sentCountToday: number;
   lastSpeakerId?: string;
-  recent?: Array<{ text: string }>;
+  recent?: Array<{ text: string; christmasStage?: number }>;
 }
 
 function emptyChatterState(): LabChatterStateData {
@@ -372,9 +373,9 @@ export class LabChatterController {
     }
   }
 
-  private scheduleNextGap(fromMs: number): number {
-    const span = Math.max(0, this.policy.maxGapMs - this.policy.minGapMs);
-    const gap = this.policy.minGapMs + Math.round(this.random() * span);
+  private scheduleNextGap(fromMs: number, policy: LabChatterPolicy): number {
+    const span = Math.max(0, policy.maxGapMs - policy.minGapMs);
+    const gap = policy.minGapMs + Math.round(this.random() * span);
     this.nextEligibleAt = fromMs + gap;
     return gap;
   }
@@ -411,6 +412,10 @@ export class LabChatterController {
   async tick(): Promise<{ action: 'sent' | 'skipped'; reason: string; speakerId?: string; withPhoto?: boolean }> {
     const nowMs = this.now();
     const clock = localClockParts(nowMs, this.policy.timezone);
+    const festive = clock.dateKey === christmasDay;
+    const policy = festive ? {
+      ...this.policy, minGapMs: 80 * 60_000, maxGapMs: 115 * 60_000, maxPerDay: 8, povProbability: 0.4,
+    } : this.policy;
     let dirty = this.lastActivityAt > this.lastPersistedActivityAt;
     if (this.sentDateKey !== clock.dateKey) {
       this.sentDateKey = clock.dateKey;
@@ -421,12 +426,12 @@ export class LabChatterController {
       if (dirty) this.persist();
       return { action: 'skipped', reason: 'outside_active_hours' };
     }
-    if (this.sentCountToday >= this.policy.maxPerDay) {
+    if (this.sentCountToday >= policy.maxPerDay) {
       if (dirty) this.persist();
       return { action: 'skipped', reason: 'daily_cap_reached' };
     }
     if (this.nextEligibleAt === 0) {
-      const gap = this.scheduleNextGap(nowMs);
+      const gap = this.scheduleNextGap(nowMs, policy);
       this.persist();
       this.deps.log?.(`lab chatter initial slot scheduled delay_ms=${gap}`);
       return { action: 'skipped', reason: 'initial_slot_scheduled' };
@@ -460,7 +465,7 @@ export class LabChatterController {
     const peers = await this.deps.peers?.(groupId, speaker.accountId) ?? [];
     const otherSpeakers = enabled.filter((item) => item.id !== speaker.id);
     const recentStatuses = this.deps.recentStatuses?.() ?? [];
-    const photoPerspective = this.random() < this.policy.povProbability ? 'pov' : 'character';
+    const photoPerspective = this.random() < policy.povProbability ? 'pov' : 'character';
     let prompt = buildLabChatterPrompt({
       speaker: author,
       clock,
@@ -476,6 +481,9 @@ export class LabChatterController {
         '\n偶尔可在上述 JSON 另加 event 字段，独立于图文，允许静默进展，不必每次推进。' +
         '格式 {"change":{"action":"start","title":"短标题"},"text":"事件摘要"}。推进或结束时 change 用 {"action":"advance 或 end","token":"原样复制"}。start 或 advance 可选填 durationHours 指定剩余时间。';
     }
+    const previous = this.sentCountToday ? this.recent.at(-1)?.christmasStage : undefined;
+    const scene = festive ? christmasScene(clock.hour, this.sentCountToday, Number.isSafeInteger(previous) ? previous : undefined) : undefined;
+    if (scene) prompt += '\n' + scene.prompt;
     const recent = [...this.recent.map(x => x.text), ...recentStatuses.map(s => s.caption)];
     const draft = await draftPhotoPost(prompt, recent, this.deps.complete, raw => {
       const parsed = parseChatterPhotoJson(raw);
@@ -483,11 +491,14 @@ export class LabChatterController {
       return caption ? { ...parsed, caption } : undefined;
     });
     const event = draft?.event;
-    if (events && event && typeof event === 'object' && 'change' in event && 'text' in event) {
-      events.apply(event.change, event.text, this.now());
-    }
+    const recordEvent = () => {
+      if (events && event && typeof event === 'object' && 'change' in event && 'text' in event) {
+        events.apply(event.change, event.text, this.now());
+      }
+    };
+    if (!festive) recordEvent();
     const image = draft && await generatePostImage(this.deps.generateImage,
-      { author, perspective: photoPerspective, imagePrompt: draft.imagePrompt },
+      { author, perspective: photoPerspective, imagePrompt: festive ? christmasDecor + draft.imagePrompt : draft.imagePrompt },
       line => this.deps.log?.(`lab chatter ${line} speaker=${speaker.id}`));
     if (!draft || !image) {
       const reason = draft ? 'image_unavailable' : 'empty_or_invalid_output';
@@ -516,12 +527,16 @@ export class LabChatterController {
       return { action: 'skipped', reason: 'main_group_unavailable' };
     }
     await sender.sendGroupImage(groupId, image, message, text);
+    if (festive) recordEvent();
     if (wokeCompanion) this.deps.markCompanionChain?.(groupId, 1);
-    this.recent = [...this.recent, { text: text.replace(/@[^\s，。！？、]+/gu, '@群友') }].slice(-10);
+    this.recent = [...this.recent, {
+      ...(scene && { christmasStage: scene.stage }),
+      text: text.replace(/@[^\s，。！？、]+/gu, '@群友'),
+    }].slice(-10);
     this.sentCountToday += 1;
     this.lastSpeakerId = speaker.id;
     this.lastActivityAt = readyAt;
-    this.scheduleNextGap(readyAt);
+    this.scheduleNextGap(readyAt, policy);
     this.persist();
     this.deps.log?.(`lab chatter sent group=${groupId} speaker=${speaker.id} photo=true woke_companion=${wokeCompanion}`);
     return { action: 'sent', reason: 'ok', speakerId: speaker.id, withPhoto: true };
