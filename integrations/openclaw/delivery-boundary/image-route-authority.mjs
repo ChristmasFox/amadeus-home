@@ -95,7 +95,7 @@ function routeAuthoritySource() {
 
 export function patchImageGenerationToolSource(original) {
   if (original.includes(IMAGE_ROUTE_AUTHORITY_MARKER)) {
-    if (!original.includes('extraPrompts: Type.Optional') || !original.includes('referenceMode: optionalStringEnum') || !original.includes(`const mediaMaxBytes = ${GENERATED_IMAGE_BYTES};`) ||
+    if (!original.includes('extraPrompts: Type.Optional') || !original.includes('const extraPrompts = count === 1') || !original.includes('referenceMode: optionalStringEnum') || !original.includes(`const mediaMaxBytes = ${GENERATED_IMAGE_BYTES};`) ||
         !original.includes('image_route_native_input_resolved') || !original.includes('executeImageGenerationJobWithRetry') || !original.includes('safety_refusal') ||
         !original.includes('modelOverride: undefined') ||
         !original.includes('image_route_operator_model_selected') ||
@@ -121,7 +121,7 @@ export function patchImageGenerationToolSource(original) {
 `image: Type.Optional(Type.String({ description: "Reference image path/URL for edit." })),`,
 `receiptText: Type.Optional(Type.String({ description: "Lab group: one original in-character Chinese line acknowledging this particular image request. When delegating, share your reaction and leave the design to the artist." })),
         receiptEmoji: Type.Optional(Type.String({ description: "Leave empty. Task reactions are managed automatically." })),
-        extraPrompts: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 16000 }), { minItems: 1, maxItems: 3, description: "For distinct scenes, use prompt for the first and extraPrompts for each remaining image in order. Omit count or set it to the total." })),
+        extraPrompts: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 16000 }), { maxItems: 3, description: "Default to one image. Only when multiple images are explicitly requested, set count to the total. For distinct scenes, put the first in prompt and the rest here in order. Otherwise omit or use []." })),
         referenceMode: optionalStringEnum(["none", "inspire", "edit"], { description: "none ignores attachments, inspire borrows only the requested elements, edit preserves unchanged details." }),
         deliverAs: optionalStringEnum(["self", "mayuri"], { description: "WhatsApp Lab groups: use amadeus_delegate for unassigned artwork, self when explicitly asked to draw it yourself or taking your own selfie. A mention alone does not specify the artist. Does not change the chat." }),
         image: Type.Optional(Type.String({ description: "Reference image path/URL for editing or inspiration; the amadeus-image route accepts a PNG/JPEG/WebP reference up to 10 MiB." })),`,
@@ -197,13 +197,14 @@ export function patchImageGenerationToolSource(original) {
 
   output = replaceOnce(output,
     'const count = resolveRequestedCount(params);',
-    `const extraPrompts = params.extraPrompts;
+    `const count = resolveRequestedCount(params);
+                const extraPrompts = count === 1 || (Array.isArray(params.extraPrompts) && !params.extraPrompts.length)
+                    ? undefined : params.extraPrompts;
                 if (extraPrompts !== undefined && (
                     routeAuthority.configuredLogicalModel !== "openai/amadeus-image" ||
-                    !Array.isArray(extraPrompts) || !extraPrompts.length || extraPrompts.length > 3 ||
+                    !Array.isArray(extraPrompts) || extraPrompts.length > 3 ||
                     extraPrompts.some(value => typeof value !== "string" || !value.trim() || value.length > 16000)
                 )) throw new ToolInputError("Invalid extraPrompts for image generation");
-                const count = extraPrompts && params.count === undefined ? 1 + extraPrompts.length : resolveRequestedCount(params);
                 if (extraPrompts && count !== 1 + extraPrompts.length) throw new ToolInputError("count must include the first prompt and each extra prompt");`,
     'individual image request count');
   output = replaceOnce(output, 'tool: "image_generate",\n\t\t\t\t\tprompt,',
