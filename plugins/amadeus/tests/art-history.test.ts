@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nativeArtReceipt, recentArt, rememberArt, rememberArtBatch, trackNativeArt } from '../src/art-history.js';
+import { nativeArtReceipt, recentArt, rememberArt, rememberArtBatch, resolveStickerContinuation, trackNativeArt } from '../src/art-history.js';
 import type { ArtBrief } from '../src/mayuri-art.js';
 
 function turn(messageId: string, scope = 'one'): ArtBrief {
@@ -52,4 +52,33 @@ test('quoting one pack retrieves all its designs once and only for its requester
   const next = { ...turn('next', 'pack'), quoteId: 'pack-id' };
   assert.deepEqual(recentArt(next)?.map(item => item.idea), ['晴天', '雨天', '雪天']);
   assert.equal(recentArt({ ...turn('another', 'other'), quoteId: 'pack-id' }), undefined);
+});
+
+
+test('sticker continuations use delivered group packs across requesters, with explicit reference and overrides', () => {
+  const start = Date.now();
+  const group = 'continuation-group';
+  const works = ['真由理', '红莉栖', '冈伦'].map(idea => ({ medium: 'sticker' as const, idea, caption: '' }));
+  const earlier = { ...turn('earlier', 'person-a'), group, request: '小企鹅' };
+  const latest = { ...turn('holiday', 'person-b'), group, request: '平安夜' };
+  rememberArtBatch(earlier, 'penguin-pack', works.slice(0, 2), start, { stickerKind: 'static', count: 2, name: '小企鹅' });
+  rememberArtBatch(latest, 'holiday-pack', works, start + 1, { stickerKind: 'animated', count: 3, name: '平安夜' });
+  rememberArtBatch({ ...latest, group: 'other-group' }, 'foreign-pack', works, start + 2, { stickerKind: 'static', count: 3 });
+  rememberArtBatch({ ...latest, messageId: 'awaiting-delivery' }, undefined, works, start + 3, { stickerKind: 'static', count: 3 });
+  const find = (request: string, quote?: string) => resolveStickerContinuation(group, 'person-c-message', request, quote, start + 4);
+  const next = find('再做一套无背景的');
+  assert.equal(next?.sourceId, 'holiday-pack');
+  assert.equal(next?.stickerKind, 'animated');
+  assert.equal(next?.requestedCount, 3);
+  assert.equal(next?.transparent, true);
+  assert.deepEqual(next?.previous.map(work => work.idea), ['真由理', '红莉栖', '冈伦']);
+  assert.equal(find('再做一套', 'earlier')?.sourceId, 'penguin-pack');
+  assert.equal(find('接着「小企鹅」再做一套')?.sourceId, 'penguin-pack');
+  assert.equal(find('再做两张静态贴纸')?.requestedCount, 2);
+  assert.equal(find('再做两张静态贴纸')?.stickerKind, 'static');
+  assert.equal(find('再做一套', 'foreign-pack'), null);
+  assert.equal(find('再做一套', 'missing'), null);
+  assert.equal(find('做了没'), undefined);
+  assert.equal(find('再做三张'), undefined);
+  assert.equal(resolveStickerContinuation(group, 'later', '再做一套', undefined, start + 1_800_002), null);
 });

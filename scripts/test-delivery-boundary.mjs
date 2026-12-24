@@ -1353,6 +1353,47 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930.buildMayuriReferenceContext = prevBuildCtx;
   make({...input,amadeusQuoteSender:{jid:'mayuri@lid'},inbound:{...input.inbound,identityMentions:[{platformUserId:'secondary@lid'}]}});
   assert.equal(port.preferredArtist,'main');
+  const groupBoundary = testScope.globalThis.__amadeusDeliveryBoundaryV2_20260930;
+  const continuation = { sourceId: 'public-pack', stickerKind: 'animated', requestedCount: 3, transparent: true };
+  let currentSource = continuation;
+  const preparedRoutes = [];
+  const continuationReplies = [];
+  const originalBoundary = { ...groupBoundary };
+  Object.assign(groupBoundary, {
+    intentMode: () => 'active',
+    peekInboundIntent: () => ({ kind: 'classified' }),
+    resolveStickerContinuation: (chat, id, request, quotedId) => {
+      assert.deepEqual([chat, id, request, quotedId], [group, 'm', '再做一套无背景的', 'public-pack']);
+      return currentSource;
+    },
+    resolveInboundRoute: facts => facts.stickerContinuation
+      ? { kind: 'direct_art_group', ownerAccount: facts.mentionedAccount ?? 'secondary', continuation: facts.stickerContinuation }
+      : { kind: 'clarify_sticker_continuation', ownerAccount: facts.mentionedAccount ?? 'secondary' },
+    prepareDirectArt: async (_id, _session, route) => { preparedRoutes.push(route); return true; },
+  });
+  const continued = {
+    ...input, amadeusQuoteId: 'public-pack',
+    inbound: { ...input.inbound, message: { rawBody: '再做一套无背景的' } },
+    transport: { ...input.transport, reply: async text => {
+      continuationReplies.push(text);
+      return { providerAccepted: true, messageId: 'continuation-reply' };
+    } },
+    dispatchReplyFromConfig: () => assert.fail('a continuation must not fall back to guessing in chat'),
+  };
+  testScope.process = process;
+  await make(continued).dispatchReplyFromConfig({});
+  assert.equal(preparedRoutes[0]?.continuation, continuation);
+  currentSource = null;
+  const ask = make(continued);
+  const dispatched = await ask.dispatchReplyFromConfig({});
+  hooks.visible = false;
+  assert.equal(ask.finalize(dispatched), true);
+  hooks.visible = true;
+  assert.equal(preparedRoutes.length, 1);
+  assert.equal(continuationReplies.length, 1);
+  assert.match(continuationReplies[0], /哪一套贴纸/u);
+  for (const key of Object.keys(groupBoundary)) if (!Object.hasOwn(originalBoundary, key)) delete groupBoundary[key];
+  Object.assign(groupBoundary, originalBoundary);
   make(input);
   const delegate = await port.openMayuri();
   let editIntro;

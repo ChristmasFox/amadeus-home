@@ -1,8 +1,9 @@
-import type { ArtBrief, ArtMedium } from './mayuri-art.js';
+import type { ArtBrief, ArtMedium, StickerContinuation } from './mayuri-art.js';
 
 type Work = { medium: ArtMedium; idea: string; caption: string; editable?: boolean };
 type Entry = Work & {
-  scope: string; requestId: string; outputId: string; expires: number; request: string;
+  scope: string; group: string; requestId: string; outputId: string; expires: number; request: string;
+  pack?: Readonly<{ stickerKind: StickerContinuation['stickerKind']; count: number; name?: string | undefined }>;
 };
 type Pending = { brief: ArtBrief; prompts: string[]; receipts: Set<string>; expires: number };
 const ttl = 30 * 60_000;
@@ -32,17 +33,41 @@ export function rememberArt(brief: ArtBrief | undefined, outputId: string | unde
 }
 
 // One pack has one WhatsApp receipt, but every design belongs in the follow-up context.
-export function rememberArtBatch(brief: ArtBrief | undefined, outputId: string | undefined, works: Work[], now = Date.now()) {
+export function rememberArtBatch(brief: ArtBrief | undefined, outputId: string | undefined, works: Work[], now = Date.now(), pack?: Entry['pack']) {
   const scope = scopeOf(brief);
   if (!scope || !brief || !outputId) return;
   prune(now);
   if (memory.entries.some(item => item.scope === scope && item.outputId === outputId)) return;
   for (const { medium, idea, caption, editable } of works) {
-    memory.entries.push({ scope, requestId: brief.messageId, outputId, expires: now + ttl, medium,
-      request: excerpt(brief.request), idea: excerpt(idea), caption: excerpt(caption),
+    memory.entries.push({ scope, group: brief.group, ...(pack ? { pack } : {}), requestId: brief.messageId, outputId, expires: now + ttl, medium,
+      request: excerpt(brief.continuation?.previous[0]?.request ?? brief.request), idea: excerpt(idea), caption: excerpt(caption),
       ...(editable === undefined ? {} : { editable }) });
     if (memory.entries.length > 256) memory.entries.shift();
   }
+}
+
+export function resolveStickerContinuation(group: string, messageId: string, text: string, quoteId?: string,
+  now = Date.now()): StickerContinuation | null | undefined {
+  const normalized = text.trim().replace(/[\s，。！、,!.]+/gu, '');
+  const request = /^(?:接着[「“](?<name>[^」”]+)[」”])?(?:请|帮我|帮忙)?(?:再做|再来)(?:一套|一组|一包|(?<count>[2-9]|[1-9][0-9]|[二两三四五六七八九十])张)(?<kind>动态|静态)?(?<background>无背景|透明底|透明背景|去背景)?(?:的)?(?<medium>贴纸|表情包)?(?:吧|啦|呗)?$/u.exec(normalized);
+  if (!request?.groups) return;
+  const { name, count, kind, background, medium } = request.groups;
+  if (count && !quoteId && !name && !medium) return;
+  prune(now);
+  const packs = memory.entries.filter(entry => entry.group === group && entry.requestId !== messageId && entry.pack);
+  const matching = packs.filter(entry =>
+    (!quoteId || entry.outputId === quoteId || entry.requestId === quoteId) && (!name || entry.pack?.name?.replace(/[\s，。！、,!.]+/gu, '') === name));
+  const selected = matching.at(-1);
+  if (!selected?.pack || ((quoteId || name) && matching.some(entry => entry.outputId !== selected.outputId))) return null;
+  const chineseCounts: Readonly<Record<string, number>> = { 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  return {
+    sourceId: selected.outputId,
+    stickerKind: kind ? (kind === '动态' ? 'animated' : 'static') : selected.pack.stickerKind,
+    requestedCount: count ? (chineseCounts[count] ?? Number(count)) : selected.pack.count,
+    transparent: Boolean(background),
+    previous: matching.filter(entry => entry.outputId === selected.outputId).map(({ request, idea, caption }) =>
+      ({ medium: 'sticker', request, idea, caption })),
+  };
 }
 
 export function recentArt(brief?: ArtBrief, now = Date.now()) {

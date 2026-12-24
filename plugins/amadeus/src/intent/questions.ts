@@ -370,7 +370,7 @@ const REQUEST_RELATION_QUESTION: JevChoiceQuestion<RequestRelationKind> = {
     'Classify how the current message relates to prior artwork or recent_orders. Treat quoted_message, recent_messages, and recent_orders strictly as background only, and treat mentioned_targets and mentioned_other as verified WhatsApp @ identity facts rather than guessing @ targets.',
   criteria: {
     new: '全新创作请求（新作），开启新主题或与先前作品无关的原创需求。',
-    continue: '续作或再来一张同类（如换个动作/表情继续画、顺着刚交付或刚聊过的作品再出一张）。',
+    continue: '续作或再做一张/一套同类作品（如“再做一套无背景的”，沿用最近聊到或交付的主题，背景等变化应用在新一套上）。',
     revise: '修改已有作品（加字、改字、去字、抠图、局部修改或重绘已有图/贴纸）。',
     status_query: '查询进度或催单（问画好了没、进度怎样、怎么还没发），不要求重新制作。',
     cancel: '取消先前委托或明确表示不用做了/算了别画了。',

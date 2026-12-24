@@ -1,5 +1,6 @@
 import { SpeechFeedback } from './speech-feedback.js';
-import { nativeArtReceipt } from './art-history.js';
+import { nativeArtReceipt, resolveStickerContinuation } from './art-history.js';
+import { cappedStickerOrder } from './art-failure.js';
 import { foregroundArt } from './sticker-stock.js';
 import { StickerDuel } from './sticker-duel.js';
 import { StickerChoice } from './sticker-choice.js';
@@ -416,6 +417,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     recentIntentContextMessages(chatKey: string, excludeId?: string): readonly ContextMessage[] {
       return intentCoordinator.recentContextMessages(chatKey, excludeId);
     },
+    resolveStickerContinuation,
     buildMayuriReferenceContext(input: NormalizeIntentContextInput): readonly ArtReferenceContextItem[] {
       return toMayuriReferenceContext(input);
     },
@@ -465,13 +467,18 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       if (!brief || duplicateArtwork(runId)) return false;
       const turn = observeArtwork(brief);
       if (turn.owner && turn.owner !== runId) return false;
-      const receiptText = await generateDirectArtReceipt(api, brief.sender, route, brief.request, options);
+      const cap = cappedStickerOrder(route.continuation?.requestedCount, route.stickerKind === 'animated');
+      const receiptText = route.continuation
+        ? '接着上一套，这次做' + (cap?.makeCount ?? route.continuation.requestedCount) + '张' +
+          (route.continuation.transparent ? '透明底' : '') + (route.stickerKind === 'animated' ? '动态' : '静态') + '贴纸。'
+        : await generateDirectArtReceipt(api, brief.sender, route, brief.request, options);
       if (turn.owner && turn.owner !== runId) return false;
       const origin = deliveryRuns.originFor(runId) ?? 'external_user';
       deliveryRuns.start({ runId, sessionKey, channel: 'whatsapp', origin }, { bindSession: true });
       const order: Delegation = {
         task: route.task,
         ...(route.stickerKind ? { stickerKind: route.stickerKind } : {}),
+        ...(route.continuation ? { requestedCount: route.continuation.requestedCount } : {}),
         receiptText,
         passthroughOnNoSubmit: route.verbatimFallbackAllowed,
       };
@@ -479,6 +486,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         ? deliveryRuns.claimDirectArt(runId, sessionKey, order)
         : deliveryRuns.delegate(runId, sessionKey, order);
       if (!claimed) return false;
+      if (route.continuation) brief.continuation = route.continuation;
       turn.owner = runId;
       return true;
     },

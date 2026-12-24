@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { rememberArtBatch } from '../../src/art-history.js';
+import { buildTestPack } from '../sticker-pack-fixture.js';
 import { registerArtDelegate } from '../../src/art-delegate.js';
 import { registerDeliveryBoundary } from '../../src/delivery-boundary.js';
 import { createTextDelivery, createVoiceDelivery } from '../../src/delivery-envelope.js';
 import { deliveryRuns } from '../../src/delivery-runs.js';
 import { getIntentCoordinator, IntentCoordinator, intentCacheKey } from '../../src/intent/coordinator.js';
+import type { ResolvedRoute } from '../../src/intent/router.js';
 import type { IntentInput } from '../../src/intent/schema.js';
 import { TEST_GROUP_IDS } from '../../src/thinking-level.js';
 
@@ -261,8 +264,10 @@ test('delivery boundary records non-progress user-visible bot replies once and i
   );
 });
 
-for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
-  test(`prepareDirectArt bypasses main LLM and delivers artwork with artRecentContext for ${ownerAccount}`, async (t) => {
+for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) {
+  const continuation = scenario === 'cross-user';
+  const ownerAccount = continuation ? 'secondary' : scenario;
+  test(`prepareDirectArt bypasses main LLM and delivers artwork for ${scenario}`, async (t) => {
     const state = await mkdtemp(join(tmpdir(), `direct-art-${ownerAccount}-`));
     t.after(() => rm(state, { recursive: true, force: true }));
     await writeFile(join(state, 'SOUL.md'), '真由理人设');
@@ -275,6 +280,7 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
     const sent: string[] = [];
     const jobs: Promise<void>[] = [];
     let openMayuriCalls = 0;
+    const backgrounds: (boolean | undefined)[] = [];
     let capturedWorkerPayload: Record<string, unknown> | undefined;
 
     const api = {
@@ -295,7 +301,10 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
             const workshop = tools.get('amadeus_workshop')!(job);
             assert.ok(workshop);
             const res = await workshop.execute('sub-1', {
-              command: { action: 'animate', prompt: '大黄开心摇尾巴', description: '大黄开心' },
+              command: continuation ? {
+                action: 'batch', operation: 'animate', packName: '平安夜透明底',
+                items: ['真由理', '红莉栖', '冈伦'].map(text => ({ prompt: text, text, keepBackground: true })),
+              } : { action: 'animate', prompt: '大黄开心摇尾巴', description: '大黄开心' },
             });
             assert.equal(res.details.status, 'accepted');
             return { sessionKey: job.sessionKey, runId: 'worker-run' };
@@ -316,12 +325,27 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
       directArtReceiptCompleter: async () => (ownerAccount === 'mayuri' ? '嘟嘟噜♪ 真由理马上画～' : '这就交给真由理做动态贴纸啦。'),
       stickerCaption: async () => undefined,
       stickerRenderer: async () => ({ variants: [webp], preview: webp }),
-      stickerMotionRenderer: async () => webp,
+      stickerMotionRenderer: async (_, options) => {
+        backgrounds.push(options.keepBackground);
+        return continuation ? Buffer.from('motion:' + options.text) : webp;
+      },
+      stickerPackBuilder: buildTestPack,
     });
     registerArtDelegate(api, boundary.groupRoundsEnabled);
 
     const runId = 'jev-art-' + randomUUID();
     const messageId = 'msg-' + randomUUID();
+    const artRequest = continuation ? '再做一套无背景的' : '给大黄做一张会动的贴纸';
+    const requesterOrders = { scope: 'requester-b', recent: () => [], record() {} };
+    if (continuation) {
+      const completed = (request: string, id: string, count: number, stickerKind: 'static' | 'animated') =>
+        rememberArtBatch({ group, messageId: id, request, sender: 'main',
+          orders: { ...requesterOrders, scope: 'requester-a' } }, id + '-pack',
+        Array.from({ length: count }, (_, index) => ({ medium: 'sticker', idea: request + index, caption: '' })),
+        Date.now(), { stickerKind, count });
+      completed('小企鹅机器鱼', 'earlier-order', 6, 'static');
+      completed('命运石之门平安夜', 'holiday-order', 3, 'animated');
+    }
     const artRecentContext = boundary.buildMayuriReferenceContext({
       currentMessageId: messageId,
       recentMessages: [{ id: 'prev-1', speakerKind: 'human', text: '大黄刚刚在草坪打滚', timestampMs: 100 }],
@@ -331,7 +355,8 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
       accountId: ownerAccount,
       conversationId: group,
       messageId,
-      artRequest: '给大黄做一张会动的贴纸',
+      artRequest,
+      artOrders: requesterOrders,
       artRecentContext,
       inboundVoice: false,
       start() {},
@@ -350,6 +375,7 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
           online: () => true,
           react: async (icon) => { sent.push('mayuri-react:' + icon); },
           sendSticker: async () => { sent.push('mayuri-sticker'); return { messageId: 'm-mstk' }; },
+          sendStickerPack: async pack => { sent.push('mayuri-pack:' + pack.stickers.length); return { messageId: pack.stickerPackId }; },
           sendImage: async () => ({ messageId: 'm-mimg' }),
           sendArtistText: async (line) => { sent.push('mayuri-text:' + line); return { messageId: 'm-mtxt' }; },
         };
@@ -357,14 +383,39 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
     });
 
     plan.replyOptions.onAgentRunStart(runId);
-    const prepared = await boundary.prepareDirectArt(runId, sessionKey, {
+    const lowConfidenceIntent = async () => {
+      const cached = JSON.parse(okJevBody());
+      cached.answers.art_intent.confidence = 0.79;
+      cached.answers.art_intent.probabilities = {
+        none: 0.03, create_sticker_static: 0.16, create_sticker_animated: 0.79, create_image: 0.01, create_animation: 0.01,
+      };
+      cached.answers.request_relation = {
+        type: 'choice', choice: 'revise', confidence: 0.54,
+        probabilities: { new: 0.07, continue: 0.36, revise: 0.54, status_query: 0.01, cancel: 0.01, uncertain: 0.01 },
+      };
+      const modelIntent = await new IntentCoordinator().classify(intentCacheKey(group, messageId, 'group'), {
+        text: artRequest, surface: 'whatsapp_group', actor: 'main', isGroup: true, hasImage: false, hasSticker: false, hasQuote: false,
+      }, {
+        mode: 'active', model: 'amadeus-intent', timeoutMs: 1000, config: {}, apiKey: 'local-test-key',
+        fetchImpl: async () => new Response(JSON.stringify(cached)),
+      });
+      assert.equal(modelIntent.kind, 'classified');
+      return modelIntent;
+    };
+    const route: ResolvedRoute = continuation ? boundary.resolveInboundRoute({
+      accountId: ownerAccount, surface: 'whatsapp_group', groupRoundsEnabled: true, hasInboundMedia: false,
+      hasQuote: false, duelActive: false, inboundVoice: false,
+      stickerContinuation: boundary.resolveStickerContinuation(group, messageId, artRequest) ?? null,
+    }, await lowConfidenceIntent()) : {
       kind: 'direct_art_group',
       ownerAccount,
       task: 'sticker',
       stickerKind: 'animated',
       relation: 'new',
       verbatimFallbackAllowed: true,
-    });
+    };
+    assert.equal(route.kind, 'direct_art_group');
+    const prepared = await boundary.prepareDirectArt(runId, sessionKey, route);
     assert.equal(prepared, true);
     assert.equal(
       await boundary.prepareDirectArt('jev-art-' + randomUUID(), sessionKey, {
@@ -383,7 +434,16 @@ for (const ownerAccount of ['secondary', 'okabe', 'mayuri'] as const) {
     await Promise.all(jobs);
 
     assert.deepEqual(capturedWorkerPayload?.recentContext, [{ speaker: '群友', text: '大黄刚刚在草坪打滚' }]);
-    if (ownerAccount === 'mayuri') {
+    if (continuation) {
+      assert.ok(route.continuation);
+      assert.equal(route.continuation.sourceId, 'holiday-order-pack');
+      assert.equal(capturedWorkerPayload?.stickerKind, 'animated');
+      assert.equal(capturedWorkerPayload?.requestedCount, 3);
+      assert.deepEqual((capturedWorkerPayload?.previous as { request: string }[]).map(item => item.request),
+        Array(3).fill('命运石之门平安夜'));
+      assert.deepEqual(backgrounds, [false, false, false]);
+      assert.ok(sent.includes('mayuri-pack:3'));
+    } else if (ownerAccount === 'mayuri') {
       assert.equal(openMayuriCalls, 0);
       assert.ok(sent.includes('self-sticker'));
       assert.ok(sent.includes('self-status:✂️'));

@@ -1,3 +1,4 @@
+import type { StickerContinuation } from '../mayuri-art.js';
 import {
   DEFAULT_INTENT_THRESHOLDS,
   type ArtIntentKind,
@@ -19,6 +20,7 @@ export type RouteFacts = Readonly<{
   inboundVoice: boolean;
   duelActive: boolean;
   groupRoundsEnabled: boolean;
+  stickerContinuation?: StickerContinuation | null;
 }>;
 
 export type DirectArtGroupRoute = Readonly<{
@@ -28,6 +30,7 @@ export type DirectArtGroupRoute = Readonly<{
   stickerKind?: 'static' | 'animated';
   relation: RequestRelationKind;
   verbatimFallbackAllowed: boolean;
+  continuation?: StickerContinuation;
 }>;
 
 export type WorkshopModelTurnRoute = Readonly<{
@@ -44,7 +47,10 @@ export type ChatTurnRoute = Readonly<{
   suggestSilence?: boolean;
 }>;
 
-export type ResolvedRoute = DirectArtGroupRoute | WorkshopModelTurnRoute | ChatTurnRoute;
+export type ResolvedRoute = DirectArtGroupRoute | WorkshopModelTurnRoute | ChatTurnRoute | Readonly<{
+  kind: 'clarify_sticker_continuation';
+  ownerAccount: IntentAccount;
+}>;
 
 function mapArtTask(
   kind: Exclude<ArtIntentKind, 'none'>,
@@ -111,6 +117,14 @@ export function resolveTurnRoute(
   intent: TurnIntent,
   policy: IntentThresholds = DEFAULT_INTENT_THRESHOLDS,
 ): ResolvedRoute {
+  const continuation = facts.stickerContinuation;
+  if (continuation !== undefined && facts.surface === 'whatsapp_group' && facts.groupRoundsEnabled &&
+      !facts.mentionedOther && !facts.duelActive && (!facts.hasInboundMedia || facts.hasQuote)) {
+    const ownerAccount = facts.mentionedAccount ?? 'secondary';
+    if (!continuation) return { kind: 'clarify_sticker_continuation', ownerAccount };
+    return { kind: 'direct_art_group', ownerAccount, task: 'sticker', stickerKind: continuation.stickerKind,
+      relation: 'continue', verbatimFallbackAllowed: false, continuation };
+  }
   if (intent.kind !== 'classified') return { kind: 'chat' };
   const relation = intent.requestRelation.value;
   const relationConfident =

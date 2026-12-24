@@ -298,6 +298,7 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
     inboundVoice: false,
     duelActive: false,
     groupRoundsEnabled: true,
+    stickerContinuation: boundary.resolveStickerContinuation?.(group, String(event.id), rawText, replyContext?.id ?? params.msg.quote?.id),
   };
   let intent;
   try {
@@ -313,7 +314,7 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
   }
   if (boundary.intentMode?.() !== 'active') return;
   const route = boundary.resolveInboundRoute(facts, intent);
-  if (route?.kind === 'direct_art_group') {
+  if (route?.kind === 'direct_art_group' || route?.kind === 'clarify_sticker_continuation') {
     return route.ownerAccount !== accountId ? { skip: true } : { claim: true };
   }
 }
@@ -479,6 +480,7 @@ function createWhatsAppReplyPlan(params) {
   let settleContextual;
   const contextualSettled = new Promise((resolve) => { settleContextual = resolve; });
   let startedSending = false;
+  let continuationAnswered = false;
   const turn = params.amadeusTurn;
   const markSending = () => {
     if (!startedSending && turn?.active) {
@@ -811,6 +813,11 @@ function createWhatsAppReplyPlan(params) {
     inboundVoice,
     duelActive: Boolean(duel),
     groupRoundsEnabled: humanGroup ? Boolean(boundary.groupRoundsEnabled?.(companionTurn.chatJid)) : false,
+    stickerContinuation: humanGroup && messageId && !fromExternal
+      ? boundary.resolveStickerContinuation?.(
+          companionTurn.chatJid, String(messageId), artTranscript ?? params.inbound.message?.rawBody?.trim() ?? '', quoteId,
+        )
+      : undefined,
   } : undefined;
   const intentMode = boundary.intentMode?.() ?? 'off';
   const cachedIntent = intentScope && messageId
@@ -827,6 +834,9 @@ function createWhatsAppReplyPlan(params) {
     && intentRouteFacts?.groupRoundsEnabled === true
     && !duel
     && Boolean(boundary.prepareDirectArt);
+  const clarifyStickerContinuation = intentMode === 'active'
+    && resolvedIntentRoute?.kind === 'clarify_sticker_continuation'
+    && resolvedIntentRoute.ownerAccount === params.route.accountId;
   const directTextArt = canDirectArt
     && resolvedIntentRoute?.kind === 'direct_art_group'
     && resolvedIntentRoute.ownerAccount === params.route.accountId;
@@ -854,9 +864,16 @@ function createWhatsAppReplyPlan(params) {
       ...(voiceTs !== undefined ? { timestampMs: voiceTs } : {}),
     });
   }
-  if (directTextArt || directVoiceArt || classifyDmVoice) {
+  if (clarifyStickerContinuation || directTextArt || directVoiceArt || classifyDmVoice) {
     const fallbackDispatch = params.dispatchReplyFromConfig;
     plan.dispatchReplyFromConfig = async (dispatchParams) => {
+      const clarifyContinuation = async () => {
+        await sendText('你想接着做哪一套贴纸？可以引用那套作品，再说一次想怎么做。');
+        continuationAnswered = true;
+        turn?.delivered();
+        return { queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } };
+      };
+      if (clarifyStickerContinuation) return clarifyContinuation();
       let targetRoute = directTextArt ? resolvedIntentRoute : undefined;
       if (!targetRoute && directVoiceArt && intentRouteFacts) {
         try {
@@ -907,6 +924,9 @@ function createWhatsAppReplyPlan(params) {
           });
           const voiceRoute = boundary.resolveInboundRoute(intentRouteFacts, voiceIntent);
           boundary.bindTurnIntent?.(sessionKey, { messageId, intent: voiceIntent, route: voiceRoute });
+          if (voiceRoute?.kind === 'clarify_sticker_continuation' && voiceRoute.ownerAccount === params.route.accountId) {
+            return clarifyContinuation();
+          }
           if (voiceRoute?.kind === 'direct_art_group' && voiceRoute.ownerAccount === params.route.accountId) {
             targetRoute = voiceRoute;
           }
@@ -959,6 +979,7 @@ function createWhatsAppReplyPlan(params) {
           await (targetRoute.ownerAccount === 'mayuri' ? beginImageStatus('🎨') : clearImageStatus()).catch(() => undefined);
           return { queuedFinal: false, counts: { tool: 1, block: 0, final: 0 } };
         }
+        if (targetRoute.continuation) return { queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } };
       }
       if (typeof fallbackDispatch === 'function') return fallbackDispatch(dispatchParams);
       return { queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } };
@@ -986,7 +1007,7 @@ function createWhatsAppReplyPlan(params) {
   };
   const settleNativeStatus = plan.finalize;
   plan.finalize = (dispatchResult) => {
-    const delivered = settleNativeStatus(dispatchResult);
+    const delivered = settleNativeStatus(dispatchResult) || continuationAnswered;
     const terminal = readAgentRunTerminalOutcome(dispatchResult);
     // NO_REPLY / an empty completion is not a successful ending for a user turn: answer in text instead.
     const fallback = delivered || startedSending ? null : sendText(terminal === 'completed' ? SILENT_TURN_TEXT : FAILED_TURN_TEXT).then(() => true, () => false);

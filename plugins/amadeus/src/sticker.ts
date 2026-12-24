@@ -728,7 +728,9 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       }
       works.push({ medium: 'sticker' as const, idea, caption: text, editable });
     }
-    rememberArtBatch(brief, receipt.messageId, works);
+    rememberArtBatch(brief, receipt.messageId, works, Date.now(), batch
+      ? { stickerKind: animated ? 'animated' : 'static', count: finished.length, name: publicPackName(input.packName) }
+      : undefined);
     if (input.action !== 'convert') trace?.({ stage: 'archived', completed: archived, total });
     api.logger.info('amadeus sticker delivered');
   } catch (error) {

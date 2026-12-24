@@ -334,7 +334,8 @@ async function runMayuriOrder(
       await port.beginImageStatus?.('').catch(() => undefined);
       await sender.react('🎨')?.catch(() => undefined);
     }
-    const paths = [...new Set([...(port.referenceImages ?? []), ...(port.inboundSticker ? [port.inboundSticker] : [])])];
+    const paths = brief.continuation ? [] :
+      [...new Set([...(port.referenceImages ?? []), ...(port.inboundSticker ? [port.inboundSticker] : [])])];
     const refs: ArtReference[] = [];
     failure = '这次没能读到素材，请重新附图或引用原图吧。';
     let total = 0;

@@ -61,7 +61,16 @@ export type ArtReferenceContextItem = Readonly<{
   text: string;
   quoted?: true;
 }>;
+export type StickerContinuation = Readonly<{
+  sourceId: string;
+  stickerKind: 'static' | 'animated';
+  requestedCount: number;
+  transparent: boolean;
+  previous: readonly Readonly<{ medium: 'sticker'; request: string; idea: string; caption: string }>[];
+}>;
+
 export type ArtBrief = {
+  continuation?: StickerContinuation;
   duel?: number;
   orders?: ArtOrders;
   group: string;
