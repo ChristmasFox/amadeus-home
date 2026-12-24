@@ -340,3 +340,62 @@ test('Christmas stock plans festive batches 45 minutes apart with 24 slots and t
   assert.equal(open().spendStock(day), false);
   assert.ok(open().beginStock('2026-12-26', 25 * hour).length);
 });
+
+test('Mayuri publishes six new local-day stock cards once, then the LLM caption after pack acceptance', async t => {
+  const { publishStickers } = await import('../src/sticker-publication.js');
+  const { open } = fixture(t);
+  const album = open();
+  const key = '2026-12-24';
+  const start = Date.parse(key + 'T00:00:00+08:00');
+  album.beginStock(key, start, () => 0.99);
+  const add = (n: number) => album.save(image(n), { source: 'spontaneous', description: '新图' + n },
+    start + n, { source: image(n), options: {}, stockDay: key });
+  album.save(image(20), info, start);
+  album.save(image(21), { source: 'member', description: '旧图' }, start);
+  for (let i = 1; i <= 5; i++) add(i);
+  const events: string[] = [];
+  const group = 'fixture@g.us';
+  const job = {
+    album, group, key, names: ['小明'], current: () => true,
+    compose: async (prompt: string) => {
+      assert.match(prompt, /新图6/);
+      assert.doesNotMatch(prompt, /新图7|旧图/);
+      return JSON.stringify({ name: '乌帕值日啦', caption: '今天轮到谁呢？' });
+    },
+    prepare: async (name: string, id: string, stickers: string[]) => {
+      assert.equal(stickers.length, 6);
+      return { name, stickerPackId: id, stickers: [], trayIconFileName: '', preview: image(), archive: image() };
+    },
+    sender: () => ({
+      async assertSendReady(to: string) { assert.equal(to, group); },
+      async publishMainStickerPack(to: string, pack: { name: string }, id: string, line: string) {
+        assert.notEqual(id, line);
+        events.push(pack.name);
+        return { messageId: id, providerAccepted: true };
+      },
+      async sendStickerCaption(to: string, text: string, id: string) {
+        assert.equal(open().shareStatus(key), 'pack_sent');
+        events.push(text);
+        return { messageId: id, providerAccepted: true };
+      },
+    }),
+  };
+  assert.equal(await publishStickers(job), undefined);
+  add(6);
+  add(7);
+  assert.equal(album.dailyCards('2026-12-23').length, 0);
+  assert.equal(open('unrelated').dailyCards(key).length, 0);
+  await assert.rejects(publishStickers({ ...job, compose: async () => '{"name":"小明","caption":"你好"}' }), /invalid_publication/);
+  assert.equal(album.shareStatus(key), undefined);
+  await Promise.all([publishStickers(job), publishStickers({ ...job, album: open() })]);
+  assert.equal(open().shareStatus(key), 'complete');
+  await publishStickers({ ...job, album: open() });
+  assert.deepEqual(events, ['乌帕值日啦', '今天轮到谁呢？']);
+  const manual = { ...job, key: 'manual-order', sender: () => ({ ...job.sender(),
+    publishMainStickerPack: async () => ({ messageId: 'wrong', providerAccepted: true }),
+  }) };
+  await assert.rejects(publishStickers(manual, album.dailyCards(key)), /missing_pack_receipt/);
+  assert.equal(open().shareStatus(manual.key), 'sending');
+  assert.equal(await publishStickers(manual, album.dailyCards(key)), undefined);
+  assert.equal(events.length, 2);
+});

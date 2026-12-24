@@ -812,6 +812,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         isOwnerDirectSession(session, ownerLookups(api, {}).getSync());
     },
     groupRoundsEnabled: (groupId: string) => labGroupEnabled(api, groupId),
+    mainStickerGroup: (groupId: string) => !TEST_GROUP_IDS.has(groupId) && labGroupEnabled(api, groupId),
     externalAis: () => readExternalAis(configFor(api).externalAisFile),
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {
       try {

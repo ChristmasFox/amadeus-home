@@ -56,12 +56,13 @@ export async function installPackSupport(lib, verify = false) {
   }
 }
 
-export async function amadeusRelayStickerPack(sock, jid, pack, messageId, lib, quoted) {
+export async function amadeusRelayStickerPack(sock, jid, pack, messageId, lib, quoted, publication = false) {
   const phone = /^[1-9]\d{6,14}@s\.whatsapp\.net$/u.test(jid);
   const group = /^\d+(?:-\d+)?@g\.us$/u.test(jid);
   // The owner preview is unquoted. All chat deliveries must reply to the
   // current inbound event, including a participant for delegated group sends.
-  const valid = quoted ? (phone || group || /^\d+@lid$/u.test(jid)) && quoted.key?.remoteJid === jid &&
+  const valid = publication ? group && !quoted &&
+    globalThis.__amadeusDeliveryBoundaryV2_20260930?.mainStickerGroup?.(jid) : quoted ? (phone || group || /^\d+@lid$/u.test(jid)) && quoted.key?.remoteJid === jid &&
     quoted.key.id && quoted.key.fromMe === false && (!group || quoted.key.participant) : phone;
   if (!valid || !/^[0-9A-F]{32}$/u.test(messageId) || pack?.stickerPackId !== messageId ||
       !Array.isArray(pack.stickers) || pack.stickers.length < 2 || pack.stickers.length > 6 ||
@@ -97,7 +98,7 @@ export async function amadeusRelayStickerPack(sock, jid, pack, messageId, lib, q
     if (await sock.relayMessage(jid, full.message, { messageId }) !== messageId) throw Error('missing_pack_receipt');
   };
   // Chat sends use the same provider acceptance boundary as a single sticker.
-  // Only the operator's DM preview also waits for a recipient device receipt.
+  // Standalone publications and owner previews also wait for a device receipt.
   if (quoted) {
     await relay();
     return full;
@@ -204,9 +205,9 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['const sendTrackedMessage = async (jid, content, sendOptions) => {',
       'const sendTrackedMessage = async (jid, content, sendOptions, specialSend = false) => {'],
     ['const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:',
-      `if (specialSend === true || specialSend === "sticker-pack") {
+      `if (specialSend === true || specialSend === "sticker-pack" || specialSend === "main-pack") {
           const send = specialSend === true ? amadeusWrappedEdit(currentSock, jid, content) :
-            amadeusRelayStickerPack(currentSock, jid, content, sendOptions.messageId, await import('baileys'), sendOptions.quoted);
+            amadeusRelayStickerPack(currentSock, jid, content, sendOptions.messageId, await import('baileys'), sendOptions.quoted, specialSend === 'main-pack');
           const sent = await withWhatsAppSocketOperationTimeout("sendMessage", send, sendOperationTimeoutMs,
             () => trackLateAcceptedSend(jid, send));
           rememberOutboundMessage(jid, sent);
@@ -214,7 +215,7 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
         }
         const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:`],
     ['if (!shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;',
-      'if (specialSend === true || specialSend === "sticker-pack" || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
+      'if (specialSend === true || specialSend === "sticker-pack" || specialSend === "main-pack" || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
     ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
     ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn, amadeusQuoteSender: visibleReplyTo?.sender, amadeusQuoteId: visibleReplyTo?.id,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
@@ -225,6 +226,14 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
           if (!globalThis.__amadeusDeliveryBoundaryV2_20260930?.wrappedReceiptEdit?.(ownerSession, options.accountId))
             throw Error('owner_unavailable');
           const result = await socketSession.sendTrackedMessage(jid, pack, { messageId }, "sticker-pack");
+          return { ...normalizeWhatsAppSendResult(result, "sticker"), delivered: result.packDelivered };
+        } : undefined,
+        publishMainStickerPack: options.accountId === "mayuri" ? async (group, pack, messageId, lineId) => {
+          if (!globalThis.__amadeusDeliveryBoundaryV2_20260930?.mainStickerGroup?.(group)) throw Error('invalid_main_group');
+          const journal = amadeusTurnJournal();
+          journal.registerHandoff(group, 'mayuri', messageId);
+          journal.registerHandoff(group, 'mayuri', lineId);
+          const result = await socketSession.sendTrackedMessage(group, pack, { messageId }, "main-pack");
           return { ...normalizeWhatsAppSendResult(result, "sticker"), delivered: result.packDelivered };
         } : undefined,
         sendGroupStickerPack: options.accountId === "mayuri" ? async (group, pack, quote) => {

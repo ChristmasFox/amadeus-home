@@ -6,6 +6,7 @@ import {
   draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE, postProfile, postSoulReader, postView,
   type PostAuthor, type PostPerspective, type PostSoulReader,
 } from './lab-post.js';
+import { mainPublication, publishStickers } from './sticker-publication.js';
 import { StickerAlbum } from './sticker-album.js';
 import { mayuriStockPlanner } from './sticker-persona.js';
 import { stockWorkshop, type StockGenerator } from './sticker-stock.js';
@@ -310,6 +311,7 @@ export interface LabChatterDeps {
   groupMemberNames: (groupId: string) => string[];
   events?: (group: string) => Pick<LabEvents, 'render' | 'apply'>;
   stockSource?: StockGenerator;
+  shareStock?: (group: string, day: string, current: () => boolean) => Promise<void>;
   stockPlanner?: (group: string, day: string, names: string[]) => Completer;
   stickerAlbum?: (group: string) => StickerAlbum;
   recentStatuses?: () => PostedStatusRecord[];
@@ -404,6 +406,7 @@ export class LabChatterController {
         complete: this.deps.stockPlanner?.(group, clock.dateKey, names) ?? this.deps.complete,
         generate: stockSource, log: msg => this.deps.log?.(msg),
       });
+      if (this.deps.shareStock && ready()) await this.deps.shareStock(group, clock.dateKey, () => ready(false));
     } finally {
       this.stocking = false;
     }
@@ -567,6 +570,10 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
   let main: string | undefined;
   let controller: LabChatterController | undefined;
   const deps: LabChatterDeps = {
+    shareStock: async (group, day, current) => {
+      const result = await publishStickers(mainPublication(api, group, day, current));
+      if (result) api.logger.info('amadeus daily sticker pack and caption accepted device_ack=' + result.delivered);
+    },
     stateStore: new LabChatterStateStore(config.labChatterStateFile),
     readMainGroupId: async () => main,
     policy: labChatterPolicyFromConfig(config),

@@ -282,6 +282,37 @@ export class StickerAlbum {
     });
   }
 
+  dailyCards(day: string) {
+    return this.query(db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='stock_sources'").get()) return [];
+      const start = Date.parse(day + 'T00:00:00+08:00');
+      return db.prepare(`SELECT description,bytes FROM stickers WHERE id IN (SELECT id FROM stock_sources)
+        AND source='spontaneous' AND added>=? AND added<? ORDER BY added,stickers.rowid LIMIT 6`)
+        .all(start, start + 24 * hour).map(row => ({
+          description: String(row.description), bytes: Buffer.from(row.bytes as Uint8Array),
+        }));
+    }) ?? [];
+  }
+
+  shareStatus(key: string) {
+    return this.query(db => {
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='stock_shares'").get())
+        return db.prepare('SELECT status FROM stock_shares WHERE day=?').get(key)?.status;
+    });
+  }
+
+  // Claim before the first network send. An uncertain receipt must survive a restart.
+  claimShare(key: string) {
+    return this.write(db => {
+      db.exec('CREATE TABLE IF NOT EXISTS stock_shares(day TEXT PRIMARY KEY,status TEXT NOT NULL)');
+      return !!db.prepare("INSERT OR IGNORE INTO stock_shares VALUES(?, 'sending')").run(key).changes;
+    });
+  }
+
+  recordShare(key: string, status: 'pack_sent' | 'complete') {
+    this.write(db => db.prepare('UPDATE stock_shares SET status=? WHERE day=?').run(status, key));
+  }
+
   // Reserve the session separately from individual image calls. An interrupted
   // series spends only the calls started, and a restart cannot replay the slot.
   beginStock(day: string, now: number, random = Math.random): boolean[] {

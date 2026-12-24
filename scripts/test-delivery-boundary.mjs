@@ -1022,6 +1022,21 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   const packSend = calls.pop();
   assert.equal(packSend[2].messageId, 'pack');
   assert.equal(packSend[3], 'sticker-pack');
+  const publishStart = transformed.indexOf('publishMainStickerPack: options.accountId');
+  const publishEnd = transformed.indexOf('} : undefined', publishStart) + '} : undefined'.length;
+  const registered = [];
+  const publisher = accountId => vm.runInNewContext('({' + transformed.slice(publishStart, publishEnd) + '}).publishMainStickerPack', {
+    options: { accountId },
+    __amadeusDeliveryBoundaryV2_20260930: { mainStickerGroup: jid => jid === group },
+    amadeusTurnJournal: () => ({ registerHandoff: (...args) => registered.push(args) }),
+    socketSession: { sendTrackedMessage: async (...args) => { calls.push(args); return { key: { id: args[2].messageId } }; } },
+    normalizeWhatsAppSendResult: result => ({ providerAccepted: true, messageId: result.key.id }),
+  });
+  for (const actor of ['secondary', 'okabe']) assert.equal(publisher(actor), undefined);
+  await assert.rejects(publisher('mayuri')('other@g.us', {}, 'pack', 'line'), /invalid_main_group/);
+  assert.equal((await publisher('mayuri')(group, {}, 'pack', 'line')).messageId, 'pack');
+  assert.deepEqual(registered, [[group, 'mayuri', 'pack'], [group, 'mayuri', 'line']]);
+  assert.equal(calls.pop()[3], 'main-pack');
   const groupStart = transformed.indexOf('sendGroupStickerPack: options.accountId');
   const groupEnd = transformed.indexOf('} : undefined', groupStart) + '} : undefined'.length;
   const groupSender = accountId => vm.runInNewContext('({' + transformed.slice(groupStart, groupEnd) + '}).sendGroupStickerPack', {
@@ -1427,6 +1442,17 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     for (const invalid of [undefined, reply('foreign@g.us'), { key: { ...reply(group).key, participant: undefined } }])
       await assert.rejects(amadeusRelayStickerPack(socket, group, pack, id, baileys, invalid), /invalid_sticker_pack/);
     assert.equal(uploads.length, before);
+    const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
+    globalThis.__amadeusDeliveryBoundaryV2_20260930 = { mainStickerGroup: jid => jid === group };
+    try {
+      await assert.rejects(amadeusRelayStickerPack(socket, '123457@g.us', pack, id, baileys, undefined, true), /invalid_sticker_pack/);
+      const sent = await amadeusRelayStickerPack({ ...socket, async relayMessage(to, message, options) {
+        assert.equal(to, group);
+        ev.emit('messages.update', [{ key: { id, fromMe: true }, update: { status: 3 } }]);
+        return options.messageId;
+      } }, group, pack, id, baileys, undefined, true);
+      assert.equal(sent.packDelivered, true);
+    } finally { globalThis.__amadeusDeliveryBoundaryV2_20260930 = boundary; }
     for (const target of [group, jid, '1234567@lid']) {
       const quoted = reply(target);
       const result = await amadeusRelayStickerPack({ ...socket, async relayMessage(to, content, options) {
