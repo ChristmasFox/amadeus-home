@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from render import FONTS, covers, typography, contact_sheet, cutout, designs, render
+from render import FONTS, covers, typography, contact_sheet, cutout, designs, motion_frames, prepare, render
 
 
 def encode(image, fmt="PNG", **kwargs):
@@ -126,6 +126,34 @@ class StickerTest(unittest.TestCase):
         self.assertEqual((result.format, result.size, result.n_frames), ("WEBP", (512, 512), 1))
         self.assertEqual(result.getpixel((0, 0))[3], 0)
         return result
+
+    def test_faint_border_noise_does_not_shrink_the_subject(self):
+        source = Image.new("RGBA", (512, 512))
+        ImageDraw.Draw(source).rectangle((160, 100, 350, 400), "blue")
+        source.putpixel((159, 200), (30, 50, 80, 6))
+        source.putpixel((0, 0), (0, 0, 0, 8))
+        source.putpixel((511, 511), (0, 0, 0, 4))
+        data = encode(source)
+        cropped = prepare(data, {})
+        self.assertLess(cropped.width, 200)
+        self.assertIn((30, 50, 80, 6), cropped.get_flattened_data())
+        self.assertEqual(prepare(data, dict(keepBackground=True)).tobytes(), source.tobytes())
+        sticker = self.sticker(data, text="今天开工！", layout="top", font="poster", fontSize=80,
+                               tilt=-5, shadow=True, curve=17, outlineWidth=7)
+        blue = [y for y in range(512) if sticker.getpixel((256, y))[2] > 200
+                and sticker.getpixel((256, y))[0] < 50]
+        self.assertGreater(len(blue), 330)
+
+    def test_motion_ignores_noise_without_recentering_each_frame(self):
+        frames = [Image.new("RGBA", (180, 180)) for _ in range(2)]
+        for frame, x in zip(frames, (20, 90)):
+            ImageDraw.Draw(frame).rectangle((x, 30, x + 30, 110), "blue")
+            frame.putpixel((0, 0), (0, 0, 0, 5))
+            frame.putpixel((179, 179), (0, 0, 0, 2))
+        data = encode(frames[0], "WEBP", save_all=True, append_images=frames[1:], duration=100)
+        cropped, _ = motion_frames(data, {})
+        self.assertLess(cropped[0].width, 110)
+        self.assertEqual(cropped[1].getbbox()[0] - cropped[0].getbbox()[0], 70)
 
     def test_outline_and_original(self):
         source = Image.new("RGB", (300, 200), "green")
