@@ -1,0 +1,14 @@
+[Unit]
+Description=Collect sanitized Lab Jev intent telemetry
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/amadeus-9router-observability/collect_jev.py --state-dir /var/lib/amadeus-jev-observability --apply
+StateDirectory=amadeus-jev-observability
+StateDirectoryMode=0700
+TimeoutStartSec=55s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

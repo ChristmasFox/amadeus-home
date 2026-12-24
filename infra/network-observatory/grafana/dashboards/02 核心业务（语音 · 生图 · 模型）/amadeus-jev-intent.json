@@ -1,0 +1,519 @@
+{
+  "uid": "amadeus-jev-intent",
+  "title": "Jev · 意图分类与路由",
+  "description": "Lab WhatsApp 实际分类请求。耗时为 Jev 分类耗时，路由为入口判定。首轮从仍可读取的 Docker 日志回填最多 6 小时。",
+  "editable": false,
+  "schemaVersion": 41,
+  "tags": [
+    "lab",
+    "jev"
+  ],
+  "timezone": "browser",
+  "refresh": "1m",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "分类请求",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [5m])))",
+          "legendFormat": "请求",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "不可用",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"unavailable\" [$__range])) or on() (0 * sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [5m])))",
+          "legendFormat": "不可用",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "分类 P95",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "quantile_over_time(0.95, {device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | unwrap ms | __error__=\"\" [$__range]) by (component)",
+          "legendFormat": "P95",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "采集心跳（近 5 分钟）",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum(count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"collector\"} [5m])) or vector(0)",
+          "legendFormat": "采集",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "请求结果 · 滚动 15 分钟",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (outcome) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome!=\"\" [15m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "分类耗时 · 滚动 30 分钟",
+      "description": "按群聊和私聊拆分。只统计成功分类的样本。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "quantile_over_time(0.5, {device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | unwrap ms | __error__=\"\" [30m]) by (surface)",
+          "legendFormat": "P50 · {{surface}}",
+          "refId": "A",
+          "queryType": "range"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "quantile_over_time(0.95, {device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"classified\" | unwrap ms | __error__=\"\" [30m]) by (surface)",
+          "legendFormat": "P95 · {{surface}}",
+          "refId": "B",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "路由判定",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (route) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | route!=\"\" [15m]))",
+          "legendFormat": "{{route}}",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "请求关系",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (rel) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | rel!=\"\" [15m]))",
+          "legendFormat": "{{rel}}",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "创作意图",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (art) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | art!=\"\" [15m]))",
+          "legendFormat": "{{art}}",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "不可用原因",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "sum by (reason) (count_over_time({device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"} | json | outcome=\"unavailable\" | reason!=\"\" [15m]))",
+          "legendFormat": "{{reason}}",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "logs",
+      "title": "最近分类事件",
+      "description": "只包含固定分类标签、耗时和分数。",
+      "datasource": {
+        "type": "loki",
+        "uid": "ano-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ano-loki"
+          },
+          "expr": "{device=\"openclaw\",component=\"jev-intent\",source=\"runtime\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}
