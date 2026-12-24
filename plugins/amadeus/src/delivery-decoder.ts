@@ -1,3 +1,5 @@
+import { normalizeReactEmoji } from './whatsapp-react.js';
+import { claimsSpeechDependency, expandSpeechPlan, SPEECH_FACT_FALLBACK } from './speech-plan.js';
 import { createDeliveryEnvelope, createTextDelivery, createSilentDelivery, type DeliveryContext, type DeliveryEnvelope, type DeliveryPart } from './delivery-envelope.js';
 
 export type AgentReplyDecode = Readonly<{ envelope: DeliveryEnvelope; status: 'structured' | 'silent' | 'malformed' }>;
@@ -227,6 +229,11 @@ export function assistantHistoryParts(raw: string, sessionKey: string): string[]
 /** Sole Agent protocol decoder. The wire object cannot supply asset ids/paths. */
 export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentReplyDecode {
   const decoded = decodeWire(context, raw);
+  if (context.channel === 'whatsapp' && ['external_user','inbound_voice'].includes(context.origin)
+      && decoded.envelope.parts.some(p => p.kind === 'text' && claimsSpeechDependency(p.text))) {
+    return { status: 'malformed', envelope: createTextDelivery(context, SPEECH_FACT_FALLBACK,
+      { source: 'agent_structured_output', fallbackReason: 'planner_invalid' }) };
+  }
   const unsafe = /MEDIA\s*[:：]\s*\S|\/\.openclaw\/media\/|\/var\/lib\/amadeus\/image-assets\//iu;
   if (decoded.envelope.parts.some(part => Object.values(part).some(value => typeof value === 'string' && unsafe.test(value)))) {
     return {
@@ -263,7 +270,14 @@ function decodeWire(context: DeliveryContext, raw: unknown): AgentReplyDecode {
   let value: unknown;
   let voicePreface: string | undefined;
   try {
-    value = parseWire(wireRaw);
+    // Some clients put the reaction immediately after the draft. Nothing else may trail it.
+    const suffix = /\}\s*\[react:([^\]\r\n]{1,16})\]\s*$/u.exec(wireRaw);
+    const emoji = suffix && normalizeReactEmoji(suffix[1]!);
+    if (suffix && emoji && ['whatsapp','history'].includes(context.channel)) {
+      const plan = JSON.parse(wireRaw.slice(0, suffix.index + 1));
+      if (!plan?.mode || typeof plan.zh !== 'string' || !plan.zh.trim() || plan.zh.includes('[react:')) return fail();
+      value = { ...plan, zh: plan.zh + '[react:' + emoji + ']' };
+    } else value = parseWire(wireRaw);
   } catch {
     // If a complete validated reply is followed by ordinary prose, retry first;
     // if it persists, preserve both pieces in a text-only fallback. Never show
@@ -294,6 +308,10 @@ function decodeWire(context: DeliveryContext, raw: unknown): AgentReplyDecode {
     } catch { return fail(); }
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
+  if ('mode' in value) {
+    value = expandSpeechPlan(context, value as Record<string, unknown>);
+    if (!value) return fail();
+  }
   const wire = value as Record<string, unknown>;
   if (Object.keys(wire).some((key) => !['version', 'silent', 'parts'].includes(key))
     || wire.version !== 2 || typeof wire.silent !== 'boolean' || !Array.isArray(wire.parts)

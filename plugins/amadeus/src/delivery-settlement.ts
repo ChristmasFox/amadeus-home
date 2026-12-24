@@ -10,12 +10,13 @@ export type DeliveryTelemetry = Readonly<{
   asset_ids: readonly string[]; asset_byte_sizes: readonly number[]; asset_sha256_present: readonly boolean[];
   provider_primitives: readonly ('text' | 'voice' | AttachmentPrimitive)[];
   final_status: 'silent' | 'sent' | 'duplicate' | 'text_fallback' | 'failed';
+  duration_ms?: number; speech_error?: 'timeout' | 'too_long' | 'configuration' | 'synthesis';
   failure_stage?: 'text' | 'tts' | 'voice' | 'attachment'; fallback_reason?: string;
 }>;
 export type DeliverySettlementContext = { settled: Map<string, DeliveryTelemetry>; inFlight: Map<string, Promise<DeliveryTelemetry>> };
 export type DeliverySettlementAdapters = Readonly<{
   sendText(part: { kind: 'text'; text: string }): Promise<DeliveryReceipt>;
-  synthesize(input: { text: string; emotion: DeliveryEmotion; clipId?: VoicePart['clipId']; deadlineAt: number; speakerVoice?: SpeakerVoiceId }): Promise<{ audio: Buffer; mimeType: string; waveform?: Uint8Array }>;
+  synthesize(input: { text: string; emotion: DeliveryEmotion; clipId?: VoicePart['clipId']; deadlineAt: number; speakerVoice?: SpeakerVoiceId }): Promise<{ audio: Buffer; mimeType: string; waveform?: Uint8Array; durationMs?: number | undefined }>;
   sendVoice(part: VoicePart, audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendAttachment(part: AttachmentPart): Promise<DeliveryReceipt & { providerPrimitive: AttachmentPrimitive }>;
   now?: () => number; deadlineMs?: number; record?: (telemetry: DeliveryTelemetry) => void;
@@ -50,24 +51,31 @@ async function settleOnce(envelope: DeliveryEnvelope, adapters: DeliverySettleme
   if (envelope.silent) return telemetry(envelope, 'silent');
   const primitives: Array<'text' | 'voice' | AttachmentPrimitive> = [];
   const now = adapters.now ?? Date.now;
-  let ttsFailed = false;
+  const speech: { duration_ms?: number; speech_error?: NonNullable<DeliveryTelemetry['speech_error']> } = {};
   for (const part of envelope.parts) {
     if (part.kind === 'voice') {
-      let audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array };
+      let audio: Awaited<ReturnType<DeliverySettlementAdapters['synthesize']>>;
       try { audio = await adapters.synthesize({ text: part.speechText, emotion: part.emotion, ...(part.clipId ? { clipId: part.clipId } : {}), deadlineAt: now() + (adapters.deadlineMs ?? 110_000) }); }
-      catch { ttsFailed = true; continue; }
+      catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        speech.speech_error = message === 'speech_text_limit' ? 'too_long'
+          : message === 'speech_deadline_exceeded' || (error instanceof Error && error.name === 'TimeoutError') ? 'timeout'
+          : ['speech_route_invalid','speech_credential_unavailable'].includes(message) ? 'configuration' : 'synthesis';
+        continue;
+      }
+      if (typeof audio.durationMs === 'number' && Number.isFinite(audio.durationMs) && audio.durationMs > 0) speech.duration_ms = audio.durationMs;
       try { await adapters.sendVoice(part, audio); primitives.push('voice'); }
-      catch { return telemetry(envelope, 'failed', { provider_primitives: primitives, failure_stage: 'voice', fallback_reason: 'voice_send_failed' }); }
+      catch { return telemetry(envelope, 'failed', { ...speech, provider_primitives: primitives, failure_stage: 'voice', fallback_reason: 'voice_send_failed' }); }
     } else {
       try {
         if (part.kind === 'text') { await adapters.sendText(part); primitives.push('text'); }
         else { const result = await adapters.sendAttachment(part); primitives.push(result.providerPrimitive); }
       } catch {
-        return telemetry(envelope, 'failed', { provider_primitives: primitives, failure_stage: part.kind, fallback_reason: `${part.kind}_delivery_failed` });
+        return telemetry(envelope, 'failed', { ...speech, provider_primitives: primitives, failure_stage: part.kind, fallback_reason: `${part.kind}_delivery_failed` });
       }
     }
   }
   // TTS fallback can use only the explicitly ordered text parts, never speech/protocol.
-  return telemetry(envelope, ttsFailed ? (primitives.includes('text') ? 'text_fallback' : 'failed') : 'sent', {
-    provider_primitives: primitives, ...(ttsFailed ? { failure_stage: 'tts' as const, fallback_reason: 'tts_failed' } : {}) });
+  return telemetry(envelope, speech.speech_error ? (primitives.includes('text') ? 'text_fallback' : 'failed') : 'sent', {
+    ...speech, provider_primitives: primitives, ...(speech.speech_error ? { failure_stage: 'tts' as const, fallback_reason: 'tts_failed' } : {}) });
 }

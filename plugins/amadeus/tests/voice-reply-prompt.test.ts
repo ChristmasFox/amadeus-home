@@ -13,10 +13,10 @@ test('WhatsApp leaves reaction choice open without example emoji', () => {
  assert.deepEqual(context.match(/\[react:[^\]]+\]/gu), ['[react:<emoji>]']);
  assert.match(context, /Avoid repeating recent choices/u);
 });
-test('voice lease stays lifecycle-only and typed prompts request v2',()=>{
+test('voice lease stays lifecycle-only and typed prompts request plans',()=>{
  const hooks=setup();(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL]=new Map([['voice-s',{closed:false,messageId:'m',sessionKey:'voice-s'}]]);
  assert.equal(hasActiveWhatsAppVoiceLease('whatsapp','voice-s'),true);assert.equal(hasActiveWhatsAppVoiceLease('telegram','voice-s'),false);
- const prompt=hooks.get('before_prompt_build')?.({}, {runId:'prompt-r',sessionKey:'voice-s',channel:'whatsapp'});assert.match(prompt.appendSystemContext,/Japanese voice part/u);assert.match(prompt.appendSystemContext,/"version":2/u);delete(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL];
+ const prompt=hooks.get('before_prompt_build')?.({}, {runId:'prompt-r',sessionKey:'voice-s',channel:'whatsapp'});assert.match(prompt.appendSystemContext,/已验证的语音/u);assert.match(prompt.appendSystemContext,/"mode":"voice"/u);delete(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL];
 });
 for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animation prompt offers a single action or a loop`, () => {
  const prompt = setup().get('before_prompt_build')?.({}, {runId:'animation-prompt',sessionKey:`agent:${agent}:whatsapp:group:animation`,channel:'whatsapp'});
@@ -112,8 +112,8 @@ test('plain text of an envelope: text parts only, nothing for a silent one',()=>
 test('Okabe receives its own voice-reply instructions without Kurisu persona', () => {
  const hooks=setup();
  const result=hooks.get('before_prompt_build')?.({}, {runId:'okabe-prompt',sessionKey:'agent:okabe:whatsapp:group:example@g.us',channel:'whatsapp'});
- assert.match(result.appendSystemContext,/Okabe voice replies/u);
- assert.match(result.appendSystemContext,/one voice part followed by one visible\s+text part/u);
+ assert.match(result.appendSystemContext,/凤凰院凶真/u);
+ assert.match(result.appendSystemContext,/"mode":"voice".*"ja":.*"zh":/u);
  assert.doesNotMatch(result.appendSystemContext,/Kurisu/u);
 });
 
@@ -125,10 +125,10 @@ test('WhatsApp reply drafting distinguishes Lab speech from Sound across account
   for (const route of ['group:101@g.us','group:202@g.us:thread:whatsapp-account-'+account,account+':direct:example']) {
    const sessionKey = 'agent:'+actor+':whatsapp:'+route;
    const {appendSystemContext} = await hooks.get('before_prompt_build')?.({}, {sessionKey,channel:'whatsapp'});
-   assert.match(appendSystemContext, /独立服务完成，无需用户安装插件/u);
+   assert.match(appendSystemContext, /朗读服务独立运行，用户无需安装任何插件/u);
    assert.doesNotMatch(appendSystemContext, /Sound 插件/u);
-   assert.match(appendSystemContext, /每轮自己判断/u);
-   assert.match(appendSystemContext, route.startsWith('group:') ? /群聊里斗嘴/u : /普通文字私聊多用文字/u);
+   assert.match(appendSystemContext, /先标注偏好/u);
+   assert.match(appendSystemContext, route.startsWith('group:') ? /群聊，问候/u : /私聊，普通聊天偏好文字/u);
   }
  }
 });
@@ -141,25 +141,25 @@ test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter w
  assert.match(kurisuGroup.appendSystemContext,/@Okabe/u);
  assert.match(kurisuGroup.appendSystemContext,/@Mayuri/u);
  assert.match(kurisuGroup.appendSystemContext,/LabMem 001/u);
- assert.match(kurisuGroup.appendSystemContext,/Never call or tool_search for a tts\/voice tool/u);
+ assert.match(kurisuGroup.appendSystemContext,/草稿不代表实际投递/u);
  const mayuriGroup=hooks.get('before_prompt_build')?.({}, {runId:'mayuri-group',sessionKey:'agent:mayuri:whatsapp:group:example@g.us',channel:'whatsapp'});
  assert.match(mayuriGroup.appendSystemContext,/@Okabe/u);
  const okabeGroup=hooks.get('before_prompt_build')?.({}, {runId:'okabe-group',sessionKey:'agent:okabe:whatsapp:group:example@g.us',channel:'whatsapp'});
  assert.match(okabeGroup.appendSystemContext,/@Mayuri/u);
  const dmResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-dm',sessionKey:'agent:main:whatsapp:direct:example',channel:'whatsapp'});
  assert.doesNotMatch(dmResult.appendSystemContext,/@Okabe/u);
- assert.match(kurisuGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
- assert.match(okabeGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
- assert.match(mayuriGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
+ assert.match(kurisuGroup.appendSystemContext,/群聊，问候、斗嘴、接梗、安慰偏好语音/u);
+ assert.match(okabeGroup.appendSystemContext,/群聊，问候、斗嘴、接梗、安慰偏好语音/u);
+ assert.match(mayuriGroup.appendSystemContext,/群聊，问候、斗嘴、接梗、安慰偏好语音/u);
  for (const group of [kurisuGroup, okabeGroup, mayuriGroup]) {
-  assert.match(group.appendSystemContext, /每轮自己判断/u);
-  assert.match(group.appendSystemContext, /语音呢？.*"kind":"voice".*排查故障时用 text/u);
-  assert.match(group.appendSystemContext, /没有执行回执时不要臆测/u);
+  assert.match(group.appendSystemContext, /先标注偏好/u);
+  assert.match(group.appendSystemContext, /语音呢.*排障的咨询适合文字/u);
+  assert.match(group.appendSystemContext, /情况未知时只陈述可验证的事实/u);
  }
 
  assert.doesNotMatch(okabeGroup.appendSystemContext,/Kurisu/u);
- assert.doesNotMatch(dmResult.appendSystemContext,/Group chat voice pacing:/u);
- assert.match(dmResult.appendSystemContext,/ordinary typed direct messages, choose text most of the time/u);
+ assert.doesNotMatch(dmResult.appendSystemContext,/群聊，问候/u);
+ assert.match(dmResult.appendSystemContext,/私聊，普通聊天偏好文字/u);
 });
 
 test('status notices and /reset never replay the previous run envelope', async () => {

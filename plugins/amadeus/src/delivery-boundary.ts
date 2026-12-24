@@ -1,3 +1,4 @@
+import { SpeechFeedback } from './speech-feedback.js';
 import { nativeArtReceipt } from './art-history.js';
 import { foregroundArt } from './sticker-stock.js';
 import { StickerDuel } from './sticker-duel.js';
@@ -328,9 +329,11 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
   };
 
   // Starting the artist worker may register a fresh plugin instance in this gateway.
-  const gateway = globalThis as typeof globalThis & { __amadeusStickerDuelV1?: StickerDuel };
+  const gateway = globalThis as typeof globalThis & { __amadeusStickerDuelV1?: StickerDuel; __amadeusSpeechFeedbackV1?: SpeechFeedback };
   const stickerDuel = gateway.__amadeusStickerDuelV1 ??= new StickerDuel();
+  const speechFeedback = gateway.__amadeusSpeechFeedbackV1 ??= new SpeechFeedback();
   const boundary = {
+    speechFeedback,
     stickerDuel,
     setReplyLinkBlocked(runId: string, blocked: boolean): void {
       deliveryRuns.setReplyLinkBlocked(runId, blocked);
@@ -617,6 +620,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             || photo.part.sha256 !== part.sha256 || part.disposition !== 'inline') throw Error('status_photo_unavailable');
           return photo.read();
         }, provider, envelope.runId);
+        const recordSpeech = speechFeedback.recorder(envelope);
         const result = await settleDelivery(envelope, {
           sendText: async (part) => {
             const lifecycle = envelope.source === 'image_generation_lifecycle';
@@ -642,7 +646,10 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             }
             return receipt;
           },
-          record: (event) => api.logger.info(`amadeus delivery ${JSON.stringify(event)}`),
+          record: (event) => {
+            recordSpeech?.(event);
+            api.logger.info(`amadeus delivery ${JSON.stringify(event)}`);
+          },
         }, settlement);
         if (result.final_status === 'failed') {
           const taskId = imageTaskId(envelope.runId);

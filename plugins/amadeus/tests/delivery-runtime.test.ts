@@ -553,3 +553,27 @@ test('wrapped edits require the configured owner and main WhatsApp account on a 
   assert.equal(boundary.wrappedReceiptEdit(route.replace('direct', 'group'), 'secondary'), false);
   assert.equal(boundary.wrappedReceiptEdit(route.replace('main', 'okabe'), 'secondary'), false);
 });
+
+test('WhatsApp feedback survives registry changes and reset, scoped to the actual conversation', async () => {
+ const hooks = new Map<string, (...args:any[])=>any>();
+ const api = {rootDir:new URL('../',import.meta.url).pathname, config:{},logger:{info(){},warn(){}},on(n:string,f:(...args:any[])=>any){hooks.set(n,f);}} as never;
+ registerVoiceReplyPrompt(api);
+ const prompt = hooks.get('before_prompt_build')!;
+ registerVoiceReplyPrompt(api);
+ const boundary = (globalThis as Record<string, unknown>)[DELIVERY_BOUNDARY_GLOBAL] as {createWhatsAppPlan(port:WhatsAppDeliveryPort):any};
+ const sessionKey='agent:main:whatsapp:secondary:direct:feedback';
+ const sent:string[]=[];
+ const plan=boundary.createWhatsAppPlan({sessionKey,accountId:'secondary',conversationId:'feedback',messageId:'feedback-in',inboundVoice:false,start(){},stop(){},sendText:async t=>{sent.push(t);return{};},sendVoice:async()=>{throw Error('no configured provider');},sendImage:async()=>({}),sendDocument:async()=>({})});
+ const runId='feedback-native';
+ plan.replyOptions.onAgentRunStart(runId);
+ prompt({},{runId,sessionKey,channel:'whatsapp'});
+ const reply=await hooks.get('reply_payload_sending')!({runId,sessionKey,channel:'whatsapp',kind:'final',payload:{text:JSON.stringify({mode:'voice',ja:'こんにちは。',zh:'你好。',emotion:'default'})}},{});
+ await plan.delivery.deliver(reply.payload,{kind:'final'});
+ assert.deepEqual(sent,['中文：你好。\n\n日本語：こんにちは。']);
+ const next=async (sessionKey:string)=>(await prompt({},{sessionKey,channel:'whatsapp'})).appendSystemContext;
+ assert.match(await next(sessionKey),/"requested":"voice","sent":"text","failure":"configuration"/u);
+ assert.doesNotMatch(await next(sessionKey),/こんにちは。/u);
+ assert.doesNotMatch(await next(sessionKey+'2'),/"requested":"voice"/u);
+ hooks.get('before_reset')!({},{sessionKey});
+ assert.match(await next(sessionKey),/"last":null/u);
+});

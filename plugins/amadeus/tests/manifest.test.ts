@@ -129,8 +129,8 @@ test('Amadeus registers typed inbound identity context hooks', () => {
       inputProvenance: { kind: 'external_user' },
     },
   ) as { appendSystemContext?: string } | undefined;
-  assert.match(voicePrompt?.appendSystemContext ?? "", /"version":2/u);
-  assert.match(typedPrompt?.appendSystemContext ?? "", /structured reply planner/u);
+  assert.match(voicePrompt?.appendSystemContext ?? "", /"mode":"voice"/u);
+  assert.match(typedPrompt?.appendSystemContext ?? "", /"mode":"text"/u);
   if (previousRegistry === undefined) delete globals[WHATSAPP_VOICE_RUNS_GLOBAL];
   else globals[WHATSAPP_VOICE_RUNS_GLOBAL] = previousRegistry;
 

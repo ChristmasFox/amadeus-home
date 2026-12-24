@@ -95,9 +95,12 @@ export function decideFinalize(event: FinalizeEventLike, attempts: Map<string, n
   const incompleteJson = isIncompleteJsonText(event.lastAssistantMessage);
   const kind = chatKind(event.sessionKey);
   if (kind === 'other') return { action: 'continue' };
-  const malformedReply = (kind === 'group' || kind === 'direct') && !['cron', 'heartbeat', 'internal'].includes(event.trigger ?? '')
+  const channel = event.sessionKey?.includes(':whatsapp:') ? 'whatsapp' : 'other';
+  const candidate = (kind === 'group' || kind === 'direct') && !['cron', 'heartbeat', 'internal'].includes(event.trigger ?? '')
     && typeof event.lastAssistantMessage === 'string' && event.lastAssistantMessage.trim().length > 0
-    && decodeAgentReply({ runId: event.runId ?? 'format-check', sessionKey: event.sessionKey!, channel: 'whatsapp', origin: 'external_user' }, event.lastAssistantMessage).status === 'malformed';
+    ? decodeAgentReply({ runId: event.runId ?? 'format-check', sessionKey: event.sessionKey!, channel, origin: 'external_user' }, event.lastAssistantMessage) : undefined;
+  const malformedReply = candidate?.status === 'malformed';
+  const factError = channel === 'whatsapp' && candidate?.envelope.fallbackReason === 'planner_invalid';
   if (!incompleteJson && !isFragmentText(event.lastAssistantMessage) && !malformedReply) return { action: 'continue' };
   const output = lastAssistantUsageOutput(event.messages);
   if (!incompleteJson && !malformedReply && output !== undefined && output > 0) return { action: 'continue' };
@@ -107,6 +110,10 @@ export function decideFinalize(event: FinalizeEventLike, attempts: Map<string, n
   if (seen >= 1) return { action: 'continue' };
   attempts.set(key, seen + 1);
   if (attempts.size > MARKED_MAX) attempts.delete(attempts.keys().next().value!);
+  if (factError) return { action: 'revise', reason: 'speech_dependency_claim', retry: {
+    instruction: '请核对刚才的说法。Lab 的朗读由独立服务执行，用户无需安装插件。没有回执时不要推测故障原因。按用户原意自主选择文字或台词，重新提交完整 JSON 草稿，不重复执行工具。',
+    maxAttempts: 1,
+  } };
   return { action: 'revise', reason: malformedReply && !incompleteJson ? 'invalid_structured_answer' : 'truncated_final_answer', retry: { instruction: malformedReply && !incompleteJson ? FORMAT_RETRY_INSTRUCTION : RETRY_INSTRUCTION, maxAttempts: 1 } };
 }
 
