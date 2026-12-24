@@ -171,7 +171,9 @@ def decorate(label, options, vertical):
 
 def lettering(text, style, options, vertical):
     scale = 3
-    for size in range(options.get("fontSize", 72), 17, -2):
+    requested = options.get("fontSize", 72)
+    start = requested - max(0, requested - 48) // 2
+    for size in range(start, 17, -2):
         font = ImageFont.truetype(style.font, size * scale)
         stroke = round(options.get("outlineWidth", size * .09) * scale)
         # Place every pass on the same grid. Pillow multiline spacing varies with stroke width.
@@ -237,7 +239,7 @@ def compose(image, keep, style, label, layout):
     aspect = min(image.size) / max(image.size)
     radius = 0 if keep else round(style.radius * (.65 + .35 * aspect))
     vertical = layout in ("left", "right")
-    reserved = (label.width if vertical else label.height) + radius + 4 if label else 0
+    reserved = (label.width if vertical else label.height) + radius if label else 0
     edge = 18 + radius
     width = 512 - 2 * edge - (reserved if vertical else 0)
     height = 512 - 2 * edge - (0 if vertical else reserved)
@@ -265,6 +267,16 @@ def compose(image, keep, style, label, layout):
     return canvas
 
 
+def subject_box(alpha):
+    bounds = alpha.getbbox()
+    visible = alpha.point(lambda a: a if a > 8 else 0).getbbox()
+    if not visible or visible == bounds:
+        return bounds
+    left, top, right, bottom = visible
+    return (max(bounds[0], left - 2), max(bounds[1], top - 2),
+            min(bounds[2], right + 2), min(bounds[3], bottom + 2))
+
+
 def prepare(data, options):
     with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as source:
         if source.width * source.height > 20_000_000 or getattr(source, "is_animated", False):
@@ -274,7 +286,7 @@ def prepare(data, options):
     keep = options.get("keepBackground", False)
     if not keep:
         image = cutout(image)
-        box = image.getchannel("A").getbbox()
+        box = subject_box(image.getchannel("A"))
         if not box:
             raise ValueError("empty sticker")
         image = image.crop(box)
@@ -340,7 +352,7 @@ def motion_frames(data, options):
         bounds = Image.new("L", frames[0].size)
         for frame in frames:
             bounds = ImageChops.lighter(bounds, frame.getchannel("A"))
-        box = bounds.getbbox()
+        box = subject_box(bounds)
         if not box:
             raise ValueError("empty motion")
         frames = [frame.crop(box) for frame in frames]
