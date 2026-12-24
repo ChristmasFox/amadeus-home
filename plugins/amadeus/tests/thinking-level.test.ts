@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { registerThinkingLevel, type ThinkingStore } from '../src/thinking-level.js';
+import { registerThinkingLevel, WORKSHOP_MODEL, type ThinkingStore } from '../src/thinking-level.js';
+import { getIntentCoordinator } from '../src/intent/coordinator.js';
 
 const GROUP = 'agent:main:whatsapp:group:120363000000000000@g.us:thread:whatsapp-account-secondary';
 const OKABE_GROUP = 'agent:okabe:whatsapp:group:120363000000000000@g.us:thread:whatsapp-account-okabe';
@@ -64,4 +65,58 @@ test('test WhatsApp group and all three agents DMs use private combo', async () 
       { providerOverride: 'nine_router', modelOverride: 'kurisu-private-combo' },
     );
   }
+});
+
+test('Mayuri art worker sessions and active workshop_model_turn sessions route to amadeus-workshop-combo', async (t) => {
+  const coordinator = getIntentCoordinator();
+  t.after(() => coordinator.resetForTesting());
+  const hooks = new Map<string, (event: unknown, context: unknown) => unknown>();
+  const store: ThinkingStore = { read: () => undefined, patch: async () => {} };
+  registerThinkingLevel(
+    { logger: { info() {}, warn() {} }, on: (name: string, handler: (event: unknown, context: unknown) => unknown) => { hooks.set(name, handler); } } as unknown as OpenClawPluginApi,
+    store,
+    async () => '8613800000000',
+  );
+  const route = hooks.get('before_model_resolve')!;
+
+  const workerKey = 'agent:mayuri:amadeus-art:01234567-89ab-4cde-8f01-23456789abcd';
+  assert.deepEqual(
+    await route({}, { sessionKey: workerKey }),
+    { providerOverride: 'nine_router', modelOverride: WORKSHOP_MODEL },
+  );
+
+  coordinator.bindSession(DIRECT, {
+    messageId: 'm1',
+    mode: 'active',
+    intent: { kind: 'skipped', reason: 'off' },
+    route: { kind: 'workshop_model_turn', task: 'sticker', stickerKind: 'animated', promptHint: 'hint' },
+  });
+  assert.deepEqual(
+    await route({}, { sessionKey: DIRECT }),
+    { providerOverride: 'nine_router', modelOverride: WORKSHOP_MODEL },
+  );
+
+  coordinator.bindSession(DIRECT, {
+    messageId: 'm2',
+    mode: 'shadow',
+    intent: { kind: 'skipped', reason: 'off' },
+    route: { kind: 'workshop_model_turn', task: 'image', promptHint: 'hint' },
+  });
+  assert.deepEqual(
+    await route({}, { sessionKey: DIRECT }),
+    { providerOverride: 'nine_router', modelOverride: 'kurisu-private-combo' },
+  );
+
+  coordinator.bindSession(OKABE_GROUP, {
+    messageId: 'm3',
+    mode: 'active',
+    intent: { kind: 'skipped', reason: 'off' },
+    route: { kind: 'workshop_model_turn', task: 'image', promptHint: 'hint' },
+  });
+  assert.deepEqual(
+    await route({}, { sessionKey: OKABE_GROUP }),
+    { providerOverride: 'nine_router', modelOverride: WORKSHOP_MODEL },
+  );
+  coordinator.clearSession(OKABE_GROUP);
+  assert.equal(await route({}, { sessionKey: OKABE_GROUP }), undefined);
 });

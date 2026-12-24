@@ -1370,6 +1370,9 @@ if config.get('agents', {}).get('defaults', {}).get('heartbeat', {}).get('every'
 combo = next((m for m in config.get('models', {}).get('providers', {}).get('nine_router', {}).get('models', []) if isinstance(m, dict) and m.get('id') == 'arthur-combo'), None)
 if combo is not None and (combo.get('thinkingLevelMap', {}).get('max') != 'max' or 'max' not in combo.get('compat', {}).get('supportedReasoningEfforts', [])):
     raise SystemExit('arthur-combo must declare xhigh/max (thinkingLevelMap + compat.supportedReasoningEfforts) so the chat thinking level max is accepted')
+workshop = next((m for m in config.get('models', {}).get('providers', {}).get('nine_router', {}).get('models', []) if isinstance(m, dict) and m.get('id') == 'amadeus-workshop-combo'), None)
+if workshop is None or workshop.get('thinkingLevelMap', {}).get('high') != 'low':
+    raise SystemExit('amadeus-workshop-combo must be declared under nine_router models with low thinking mapping')
 print('OWNER_TOOL_POLICY=group_scoped')
 print('GROUP_CAPABILITY_TOOL_POLICY=scoped')
 print('DM_SESSION_SCOPE=per-account-channel-peer')

@@ -89,15 +89,23 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       // silent for trusted internal turns regardless of hook ordering.
       deliveryRuns.setOrigin(context.runId, origin);
     }
-    if (origin === 'media_completion') return { appendSystemContext: [
+    if (origin === 'media_completion') {
+      if (context.sessionKey) boundary.bindTurnIntent(context.sessionKey, undefined);
+      return { appendSystemContext: [
       'This is a trusted successful native image-generation completion. Inspect the supplied generated image and write a natural user-facing caption in your own established character voice in Simplified Chinese only based on what is actually visible (never use Japanese or bilingual 中文：/日本語： format, since there is no voice part). Choose the wording, detail, tone, and natural length from your own personality and the scene; do not impose a shortness, word-count, or character-count target. Return only the DeliveryEnvelope v2 wire object with exactly one plain text part; do not emit voice, attachments, paths, MEDIA directives, JSON inside text, or a second message.',
       'The runtime owns the image asset and recipient. Your text is presentation only and will be bound as the existing inline image caption.',
       'Use exactly {"version":2,"silent":false,"parts":[{"kind":"text","text":"<caption>"}]} with no surrounding prose or markdown fences.',
     ].join('\n\n') };
+    }
     if (origin !== 'external_user' && origin !== 'inbound_voice') return;
     const group = channel === 'whatsapp' && context.sessionKey?.match(/^agent:(main|okabe|mayuri):whatsapp:group:([0-9-]+@g\.us)(?::|$)/u);
     const direct = channel === 'whatsapp' && directArtist(context.sessionKey);
+    const boundIntent = channel === 'whatsapp' && context.sessionKey ? boundary.turnIntentFor(context.sessionKey) : undefined;
+    const activeIntentRoute = boundIntent?.mode === 'active' ? boundIntent.route : undefined;
     const mentionHints = group ? [WHATSAPP_GROUP_MEMBER_MENTION_HINT] : [];
+    if (activeIntentRoute?.kind === 'workshop_model_turn') {
+      mentionHints.push(activeIntentRoute.promptHint);
+    }
     const duel = group && context.runId && context.sessionKey &&
       deliveryRuns.artBrief(context.runId, context.sessionKey)?.duel !== undefined;
     if (duel && context.runId && context.sessionKey) {
@@ -137,7 +145,13 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
     const withPeers = (appendSystemContext: string) => {
       if (channel === 'whatsapp') {
         const key = context.sessionKey ?? '';
-        appendSystemContext += '\n\n' + speechPlanPrompt(key, origin === 'inbound_voice', boundary.speechFeedback.snapshot(api, key));
+        const intentHint = activeIntentRoute?.kind === 'chat'
+          ? {
+              ...(activeIntentRoute.modalityHint ? { modalityHint: activeIntentRoute.modalityHint } : {}),
+              ...(activeIntentRoute.suggestSilence ? { suggestSilence: true } : {}),
+            }
+          : undefined;
+        appendSystemContext += '\n\n' + speechPlanPrompt(key, origin === 'inbound_voice', boundary.speechFeedback.snapshot(api, key), intentHint);
       }
       const peers = group ? boundary.externalAis() : [];
       if (!group || !peers?.length) return { appendSystemContext };
@@ -216,6 +230,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
     if (context.sessionKey) {
       deliveryRuns.clearSession(context.sessionKey);
       boundary.speechFeedback.reset(context.sessionKey);
+      boundary.bindTurnIntent(context.sessionKey, undefined);
     }
   });
   api.on('reply_payload_sending', async (event, context) => {
@@ -260,7 +275,7 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       return { cancel: true, reason: 'delivery_run_missing' };
     }
     try {
-      if (channel === 'whatsapp' && (duplicateArtwork(runId) || deliveryRuns.delegationFor(runId) || deliveryRuns.stickerFor(runId))) return { cancel: true, reason: 'sticker_queued' };
+      if (channel === 'whatsapp' && (duplicateArtwork(runId) || deliveryRuns.delegationFor(runId) || deliveryRuns.directArtFor(runId) || deliveryRuns.stickerFor(runId))) return { cancel: true, reason: 'sticker_queued' };
       if (channel === 'whatsapp' && deliveryRuns.backgroundAnimation(runId)) {
         deliveryRuns.decode(runId, event.payload.text);
         return { cancel: true, reason: 'animation_caption_captured' };

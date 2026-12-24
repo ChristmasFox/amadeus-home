@@ -9,16 +9,16 @@ import { readFileSync } from 'node:fs';
 import { photoPrefix, resolvePhoto } from './status-photo.js';
 import { LabLifeStateStore } from './lab-life-state.js';
 import { mediaArtist, albumScope, drawingTheater, type DrawingTheater } from './drawing-theater.js';
-import { TEST_GROUP_IDS } from './thinking-level.js';
+import { TEST_GROUP_IDS, WORKSHOP_MODEL } from './thinking-level.js';
 import { matchesAi, readExternalAis, groupAis, resetExternalInvitations, resolveAiMentions } from './external-ais.js';
 import { animationFailures, type AnimationStatus } from './animation-status.js';
 import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { groupAddressing, groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
-import { isOwnerDirectSession, ownerLookups } from './dm-digest.js';
+import { isOwnerDirectSession, nineRouterCompleter, ownerLookups, type Completer } from './dm-digest.js';
 import { configFor, ownerRouting } from './config.js';
 import { bindImageDelivery, resolveRegisteredImageAsset, resolveRegisteredImageModelInput, importGeneratedCompletionAssets, type CompletionImageInput, type GeneratedCompletionAttachment } from './image-assets.js';
-import { createImageCaptionEnricher, type ImageCaptionEnricher } from './image-caption.js';
+import { createImageCaptionEnricher, normalizeImageCaption, type ImageCaptionEnricher } from './image-caption.js';
 import { fallbackMessage, createImageGenerationMessageEnricher, type ImageGenerationFailureReason, type ImageGenerationMessageEnricher, type ImageGenerationMessageKind, type ImageLifecycleMessageInput } from './image-generation-messages.js';
 import { ImageGenerationLifecycleCoordinator } from './image-generation-lifecycle.js';
 import { settleTelegramDelivery } from './telegram-runtime.js';
@@ -32,9 +32,13 @@ import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
 import { taskIntro, type TaskIntro } from './task-intro.js';
 import { reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
-import { deliverDelegation, duplicateArtwork, observeArtwork } from './art-delegate.js';
+import { deliverDelegation, deliverDirectMayuriArt, duplicateArtwork, observeArtwork } from './art-delegate.js';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { detectImageRequestLanguage, type ImageRequestLanguage } from './image-generation-context.js';
+import { getIntentCoordinator, intentCacheKey, type BoundTurnIntent } from './intent/coordinator.js';
+import { resolveTurnRoute, type DirectArtGroupRoute, type ResolvedRoute, type RouteFacts } from './intent/router.js';
+import type { IntentInput, IntentMode, TurnIntent } from './intent/schema.js';
+import type { ArtBrief, Delegation } from './mayuri-art.js';
 
 export const DELIVERY_BOUNDARY_GLOBAL = '__amadeusDeliveryBoundaryV2_20260930';
 export type ImageGenerationLifecycleInput = Readonly<TaskIntro & {
@@ -92,6 +96,8 @@ export type DeliveryBoundaryOptions = Readonly<StickerDeliveryOptions & {
   animationRenderer?: typeof import("./animation.js").renderAnimation;
   captionEnricher?: ImageCaptionEnricher;
   lifecycleMessageEnricher?: ImageGenerationMessageEnricher;
+  intentFetch?: typeof fetch;
+  directArtReceiptCompleter?: Completer;
 }>;
 const settlement = deliverySettlementState;
 const TASK_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
@@ -223,6 +229,61 @@ export function labGroupEnabled(api: OpenClawPluginApi, groupId: string): boolea
   }
 }
 
+function defaultDirectArtReceipt(sender: ArtBrief['sender'], route: DirectArtGroupRoute): string {
+  if (sender === 'mayuri') {
+    if (route.task === 'sticker') return route.stickerKind === 'animated' ? '嘟嘟噜♪ 真由理这就来做这张动态贴纸啦～' : '嘟嘟噜♪ 真由理这就来做这张贴纸啦～';
+    if (route.task === 'animation') return '嘟嘟噜♪ 真由理这就来画这段动图啦～';
+    return '嘟嘟噜♪ 真由理这就来画啦～';
+  }
+  if (sender === 'okabe') {
+    if (route.task === 'sticker') return route.stickerKind === 'animated' ? '哼哼，这张动态贴纸就交给真由理来制作吧！' : '哼哼，这张贴纸就交给真由理来制作吧！';
+    if (route.task === 'animation') return '这份动图委托就交给真由理来执行吧！';
+    return '这单就交给真由理来画吧！';
+  }
+  if (route.task === 'sticker') return route.stickerKind === 'animated' ? '交给真由理来做这张动态贴纸了。' : '交给真由理来做这张贴纸了。';
+  if (route.task === 'animation') return '这个动图交给真由理来做吧。';
+  return '这单交给真由理来画吧。';
+}
+
+function directArtReceiptSystemPrompt(sender: ArtBrief['sender']): string {
+  if (sender === 'mayuri') {
+    return '你是椎名真由理。用温柔俏皮的一句简短中文接下群友的创作请求，表示自己这就开始做。不要带表情、@、链接、换行或标签，不超过30字。';
+  }
+  if (sender === 'okabe') {
+    return '你是冈部伦太郎（凤凰院凶真）。用自然带点戏剧感的一句简短中文接下群友的创作请求，明确表示把制作交给真由理负责，不要说自己画。不要带表情、@、链接、换行或标签，不超过30字。';
+  }
+  return '你是牧濑红莉栖。用聪明自然的一句简短中文接下群友的创作请求，明确表示把制作交给真由理负责，不要说自己画。不要带表情、@、链接、换行或标签，不超过30字。';
+}
+
+async function generateDirectArtReceipt(
+  api: OpenClawPluginApi,
+  sender: ArtBrief['sender'],
+  route: DirectArtGroupRoute,
+  request: string,
+  options: DeliveryBoundaryOptions,
+): Promise<string> {
+  const fallback = defaultDirectArtReceipt(sender, route);
+  const mediumLabel = route.task === 'sticker'
+    ? (route.stickerKind === 'animated' ? '动态贴纸' : '静态贴纸')
+    : route.task === 'animation' ? '动画/GIF' : '图片';
+  try {
+    const complete = options.directArtReceiptCompleter
+      ?? nineRouterCompleter(api.config, options.intentFetch ?? fetch, {
+        model: WORKSHOP_MODEL,
+        maxTokens: 1200,
+        systemPrompt: directArtReceiptSystemPrompt(sender),
+      });
+    const raw = await complete(
+      `任务类型：${mediumLabel}\n群友原话：${boundedText(request, 200) ?? ''}`,
+      AbortSignal.timeout(4_000),
+    );
+    const cleaned = taskIntro({ receiptText: normalizeImageCaption(raw) });
+    return cleaned || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function registerDeliveryBoundary(api: OpenClawPluginApi, options: DeliveryBoundaryOptions = {}) {
   const speech = createDeliverySpeech(api);
   const captionEnricher = options.captionEnricher ?? createImageCaptionEnricher(api);
@@ -332,9 +393,84 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
   const gateway = globalThis as typeof globalThis & { __amadeusStickerDuelV1?: StickerDuel; __amadeusSpeechFeedbackV1?: SpeechFeedback };
   const stickerDuel = gateway.__amadeusStickerDuelV1 ??= new StickerDuel();
   const speechFeedback = gateway.__amadeusSpeechFeedbackV1 ??= new SpeechFeedback();
+  const intentCoordinator = getIntentCoordinator();
+  const readIntentConfig = (): { mode: IntentMode; model: string; timeoutMs: number } => {
+    try {
+      const cfg = configFor(api);
+      return { mode: cfg.intentMode, model: cfg.intentModel, timeoutMs: cfg.intentTimeoutMs };
+    } catch {
+      return { mode: 'off', model: 'amadeus-intent', timeoutMs: 1800 };
+    }
+  };
   const boundary = {
     speechFeedback,
     stickerDuel,
+    intentMode(): IntentMode {
+      return readIntentConfig().mode;
+    },
+    classifyInboundIntent(params: Readonly<{
+      chatJid: string;
+      messageId: string;
+      scope: string;
+      input: IntentInput;
+      routeFacts?: RouteFacts;
+    }>): Promise<TurnIntent> {
+      const { mode, model, timeoutMs } = readIntentConfig();
+      const key = intentCacheKey(params.chatJid, params.messageId, params.scope);
+      return intentCoordinator.classify(key, params.input, {
+        mode,
+        model,
+        timeoutMs,
+        config: api.config,
+        ...(options.intentFetch ? { fetchImpl: options.intentFetch } : {}),
+        logger: api.logger,
+        ...(params.routeFacts ? { describeRoute: (intent) => resolveTurnRoute(params.routeFacts!, intent).kind } : {}),
+      });
+    },
+    peekInboundIntent(chatJid: string, messageId: string, scope: string): TurnIntent | undefined {
+      return intentCoordinator.peek(chatJid, messageId, scope);
+    },
+    resolveInboundRoute(facts: RouteFacts, intent: TurnIntent): ResolvedRoute {
+      return resolveTurnRoute(facts, intent);
+    },
+    bindTurnIntent(
+      sessionKey: string,
+      binding: Readonly<{ messageId: string; intent: TurnIntent; route: ResolvedRoute }> | undefined,
+    ): void {
+      if (!binding) {
+        intentCoordinator.clearSession(sessionKey);
+        return;
+      }
+      intentCoordinator.bindSession(sessionKey, {
+        ...binding,
+        mode: readIntentConfig().mode,
+      });
+    },
+    turnIntentFor(sessionKey: string): BoundTurnIntent | undefined {
+      return intentCoordinator.turnIntentFor(sessionKey);
+    },
+    async prepareDirectArt(runId: string, sessionKey: string, route: DirectArtGroupRoute): Promise<boolean> {
+      const brief = deliveryRuns.artBrief(runId, sessionKey);
+      if (!brief || duplicateArtwork(runId)) return false;
+      const turn = observeArtwork(brief);
+      if (turn.owner && turn.owner !== runId) return false;
+      const receiptText = await generateDirectArtReceipt(api, brief.sender, route, brief.request, options);
+      if (turn.owner && turn.owner !== runId) return false;
+      const origin = deliveryRuns.originFor(runId) ?? 'external_user';
+      deliveryRuns.start({ runId, sessionKey, channel: 'whatsapp', origin }, { bindSession: true });
+      const order: Delegation = {
+        task: route.task,
+        ...(route.stickerKind ? { stickerKind: route.stickerKind } : {}),
+        receiptText,
+        passthroughOnNoSubmit: route.verbatimFallbackAllowed,
+      };
+      const claimed = brief.sender === 'mayuri'
+        ? deliveryRuns.claimDirectArt(runId, sessionKey, order)
+        : deliveryRuns.delegate(runId, sessionKey, order);
+      if (!claimed) return false;
+      turn.owner = runId;
+      return true;
+    },
     setReplyLinkBlocked(runId: string, blocked: boolean): void {
       deliveryRuns.setReplyLinkBlocked(runId, blocked);
     },
@@ -573,7 +709,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       let runId = `whatsapp:${port.accountId}:${port.conversationId}:${port.messageId}`;
       deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
       const prepare = async (payload: unknown, info: { kind: string }) => {
-        if (info.kind !== 'final' || duplicateArtwork(runId) || deliveryRuns.delegationFor(runId,port.sessionKey) || deliveryRuns.stickerFor(runId, port.sessionKey)) return null;
+        if (info.kind !== 'final' || duplicateArtwork(runId) || deliveryRuns.delegationFor(runId,port.sessionKey) || deliveryRuns.directArtFor(runId, port.sessionKey) || deliveryRuns.stickerFor(runId, port.sessionKey)) return null;
         if (isResetStatusNotice(payload)) {
           ackResetByReaction();
           return null;
@@ -711,7 +847,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             // bypass preparePayload. Re-run the exact same typed preparation
             // here rather than letting raw model text reach a native sender.
             const candidate = await prepare(payload, info);
-            if (candidate === null && (deliveryRuns.backgroundAnimation(runId) || duplicateArtwork(runId) || deliveryRuns.delegationFor(runId,port.sessionKey) || deliveryRuns.stickerFor(runId, port.sessionKey))) return { visibleReplySent: false };
+            if (candidate === null && (deliveryRuns.backgroundAnimation(runId) || duplicateArtwork(runId) || deliveryRuns.delegationFor(runId,port.sessionKey) || deliveryRuns.directArtFor(runId, port.sessionKey) || deliveryRuns.stickerFor(runId, port.sessionKey))) return { visibleReplySent: false };
             if (candidate === null && isWhatsAppDirectFallbackNotice('whatsapp', port.sessionKey, payload)) return { visibleReplySent: false };
             const row = candidate && typeof candidate === 'object' ? candidate as Record<string, unknown> : {};
             const envelope = (row.channelData as Record<string, unknown> | undefined)?.amadeusDelivery;
@@ -726,7 +862,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         replyOptions: {
           disableBlockStreaming: true,
           onAgentRunStart: (id: string) => {
-            if (finalized || deliveryRuns.stickerFor(runId, port.sessionKey) || deliveryRuns.delegationFor(runId, port.sessionKey)) return;
+            if (finalized || deliveryRuns.stickerFor(runId, port.sessionKey) || deliveryRuns.delegationFor(runId, port.sessionKey) || deliveryRuns.directArtFor(runId, port.sessionKey)) return;
             runId = id;
             const actor = mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled);
             delete artPlan.runId;
@@ -759,12 +895,19 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           delete artPlan.runId;
           if (duplicateArtwork(runId)) return true;
           const delegation = deliveryRuns.delegationFor(runId,port.sessionKey);
+          const directArt = deliveryRuns.directArtFor(runId, port.sessionKey);
           const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
-          if ((delegation || sticker) && !deliveryRuns.ownsArtPlan(runId, artPlan)) return true;
+          if ((delegation || directArt || sticker) && !deliveryRuns.ownsArtPlan(runId, artPlan)) return true;
           if (delegation && port.deferAnimation) {
             deferred = true;
             port.deferAnimation(foregroundArt(deliverDelegation(api,port,runId,delegation,options))
               .catch(() => api.logger.warn('amadeus delegation receipt failed')));
+            return true;
+          }
+          if (directArt && port.deferAnimation) {
+            deferred = true;
+            port.deferAnimation(foregroundArt(deliverDirectMayuriArt(api, port, runId, directArt, options))
+              .catch(() => api.logger.warn('amadeus direct art receipt failed')));
             return true;
           }
           if (sticker && port.deferAnimation && mediaArtist(port.sessionKey, port.accountId, port.conversationId, boundary.groupRoundsEnabled)) {

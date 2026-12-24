@@ -239,8 +239,10 @@ function settingsFor(config: unknown): NineRouterSettings {
 }
 
 /** Configured 9router chat model; a plain-text completion with a hard output bound. */
-export function nineRouterCompleter(config: unknown, fetchImpl: typeof fetch = fetch, options: { temperature?: number; maxTokens?: number; systemPrompt?: string } = {}): Completer {
-  const { baseUrl, model } = settingsFor(config);
+export function nineRouterCompleter(config: unknown, fetchImpl: typeof fetch = fetch, options: { model?: string; temperature?: number; maxTokens?: number; systemPrompt?: string } = {}): Completer {
+  const defaults = settingsFor(config);
+  const baseUrl = defaults.baseUrl;
+  const model = options.model?.trim() || defaults.model;
   return async (prompt, signal) => {
     const key = process.env.OPENCLAW_9ROUTER_API_KEY;
     if (!key) throw new Error('digest_key_missing');

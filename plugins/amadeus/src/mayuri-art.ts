@@ -1,7 +1,7 @@
 import { Type } from 'typebox';
 
 export const MAYURI_CREATIVE_DIRECTION = '这是你的作品。尊重对方明确提出的要求，其余部分按你自己的性格、审美和想法自由创作。';
-export const ART_REFERENCE_GUIDANCE = '以用户本条要求为准。新做贴纸（含动态贴图）、图片或动画，主体说清就直接接单，纯文字可以创作，不要索要参考图。角色名、昵称、Q版、原作神情或画风都能作为文字要求。刚聊过同一角色不代表要改上一张，用户排除的旧梗或造型别再沿用。只有明确要处理某份具体素材且确实没收到时才请对方补发或引用。';
+export const ART_REFERENCE_GUIDANCE = '以用户本条要求为准。新做贴纸（含动态贴图）、图片或动画，主体说清就直接接单，纯文字可以创作，不要索要参考图。角色名、昵称、Q版、原作神情或画风都能作为文字要求。刚聊过同一角色不代表要改上一张，用户排除的旧梗或造型别再沿用。只有明确要处理某份具体素材且确实没收到时才请对方补发或引用。是否可生成由下游生图服务判定，创作者无需替下游提前拒绝或索图。';
 export const STICKER_COMPOSITION = '静态和动态贴纸都由你决定是否配字、怎样表现。想让文字融入画面或参与动作时选 image，在画面描述里设计文字和画面的关系。选 local 时，工坊会在画面外排字，画面描述只写你想画的内容，无需为后期配字预留位置或画空框。';
 export function stickerLimit(animated: boolean) {
   return animated ? 3 : 6;
@@ -44,7 +44,7 @@ export function artQuality(value: unknown) {
 
 export type ArtMedium = 'image' | 'animation' | 'sticker';
 export type StickerQuantity = { requestedCount?: number; stickerKind?: 'static' | 'animated' };
-export type Delegation = { task: ArtMedium; receiptText: string } & StickerQuantity;
+export type Delegation = { task: ArtMedium; receiptText: string; passthroughOnNoSubmit?: boolean } & StickerQuantity;
 export const submissionFailures = {
   submission_timeout: '接单后提交超时，制作任务未能提交。',
   submission_rejected: '接单后制作参数未通过检查，尚未开始制作。',

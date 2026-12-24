@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type } from 'typebox';
-import { askMayuri, registerArtWorker, SubmissionFailure, type ArtReference } from './art-worker.js';
+import { askMayuri, registerArtWorker, SubmissionFailure, type ArtReference, type Work } from './art-worker.js';
 import { deliveryRuns } from './delivery-runs.js';
 import { bindArtCall, executeArtCall, notQueued } from './art-call.js';
 import { drawingTheater, labArtist } from './drawing-theater.js';
@@ -20,7 +20,7 @@ import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
 import { imageReferencePrompt } from './image-assets.js';
 import { taskIntro } from './task-intro.js';
-import type { ArtBrief, ArtOrderState, Delegation } from './mayuri-art.js';
+import { MAX_ART_PROMPT, validArtPrompt, type ArtBrief, type ArtOrderState, type Delegation } from './mayuri-art.js';
 
 const name = 'amadeus_delegate';
 const parameters = Type.Object(
@@ -86,7 +86,7 @@ export function observeArtwork(brief: ArtMessage) {
 function taken(brief: ArtMessage, id: string) {
   const turn = observeArtwork(brief);
   if (!turn.owner && !(brief.preferred && brief.preferred !== brief.sender && turn.actors.has(brief.preferred))) return false;
-  if (turn.owner !== id && !deliveryRuns.stickerFor(id) && !deliveryRuns.delegationFor(id)) {
+  if (turn.owner !== id && !deliveryRuns.stickerFor(id) && !deliveryRuns.delegationFor(id) && !deliveryRuns.directArtFor(id)) {
     duplicates.add(id);
     setTimeout(() => duplicates.delete(id), 1800000).unref();
   }
@@ -210,6 +210,64 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
   );
 }
 
+function verbatimFallbackWork(request: Delegation, brief: ArtBrief): Work | undefined {
+  const cleaned = brief.request
+    .replace(/\p{C}/gu, (ch) => (ch === '\n' || ch === '\r' || ch === '\t' || ch === '\u200d' ? ch : ''))
+    .trim();
+  const prompt = [...cleaned].slice(0, MAX_ART_PROMPT).join('').trim();
+  if (!validArtPrompt(prompt)) return undefined;
+  if (request.task === 'sticker') {
+    const desc = [...prompt.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 60).join('').trim() || '原创贴纸';
+    return {
+      action: 'sticker',
+      input: {
+        action: request.stickerKind === 'animated' ? 'animate' : 'create',
+        prompt,
+        quality: 'auto',
+        referenceMode: 'none',
+        description: desc,
+      },
+    };
+  }
+  if (request.task === 'image') {
+    return {
+      action: 'image',
+      prompt,
+      quality: 'auto',
+      referenceMode: 'none',
+      size: '',
+      aspectRatio: '',
+      resolution: '',
+      count: 1,
+      extraPrompts: [],
+    };
+  }
+  return {
+    action: 'animation',
+    prompt,
+    quality: 'auto',
+    referenceMode: 'none',
+    size: '',
+    aspectRatio: '',
+    resolution: '',
+    seconds: 5,
+    loop: true,
+  };
+}
+
+function directMayuriSender(port: WhatsAppDeliveryPort): ImageDelegate {
+  return {
+    online: () => true,
+    react: (emoji) =>
+      emoji === '🎨' || emoji === '✂️' ? port.beginImageStatus?.(emoji) : port.endImageStatus?.(emoji),
+    sendArtistText: (line) => port.sendText(line, false, undefined, 'art_handoff'),
+    sendImage: (asset, caption, batch) => port.sendImage(asset, caption, batch),
+    ...(port.sendVideo ? { sendVideo: (asset) => port.sendVideo!(asset) } : {}),
+    ...(port.sendSticker ? { sendSticker: (bytes, caption) => port.sendSticker!(bytes, caption) } : {}),
+    ...(port.sendStickerPack ? { sendStickerPack: (pack) => port.sendStickerPack!(pack) } : {}),
+  };
+}
+
 export async function deliverDelegation(
   api: OpenClawPluginApi,
   port: WhatsAppDeliveryPort,
@@ -217,9 +275,33 @@ export async function deliverDelegation(
   request: Delegation,
   options: DeliveryBoundaryOptions,
 ) {
+  return runMayuriOrder(api, port, runId, request, options, false);
+}
+
+export async function deliverDirectMayuriArt(
+  api: OpenClawPluginApi,
+  port: WhatsAppDeliveryPort,
+  runId: string,
+  request: Delegation,
+  options: DeliveryBoundaryOptions,
+) {
+  return runMayuriOrder(api, port, runId, request, options, true);
+}
+
+async function runMayuriOrder(
+  api: OpenClawPluginApi,
+  port: WhatsAppDeliveryPort,
+  runId: string,
+  request: Delegation,
+  options: DeliveryBoundaryOptions,
+  directSelf: boolean,
+) {
   const session = port.sessionKey;
   const brief = deliveryRuns.artBrief(runId, session);
-  const active = () => deliveryRuns.delegationFor(runId, session) === request;
+  const active = () =>
+    directSelf
+      ? deliveryRuns.directArtFor(runId, session) === request
+      : deliveryRuns.delegationFor(runId, session) === request;
   if (!brief || !active()) return;
   const record = (status: ArtOrderState) => {
     try { brief.orders?.record(request.task, status); }
@@ -232,20 +314,22 @@ export async function deliverDelegation(
   let theater: ReturnType<typeof drawingTheater> | undefined;
   let sticker: ReturnType<typeof startStickerReceipt> | undefined;
   let success = false;
-  let failure = '未能联系上真由理，委托尚未交接。';
+  let failure = directSelf ? '制作准备时中断，尚未开始制作。' : '未能联系上真由理，委托尚未交接。';
   let accepted = false;
   let confirmed = 0;
   let clarificationAttempted = false;
   let cap = request.task === 'sticker' ? cappedStickerOrder(request.requestedCount,
     request.stickerKind && request.stickerKind === 'animated') : undefined;
   try {
-    sender = await port.openMayuri?.(request.task);
+    sender = directSelf ? directMayuriSender(port) : await port.openMayuri?.(request.task);
     if (!sender?.online() || !active()) throw Error();
     accepted = true;
     failure = '接单时中断，制作尚未开始。';
     if (request.task === 'sticker') {
-      void port.beginImageStatus?.('').catch(() => undefined);
-      sticker = startStickerReceipt(api, port, request.receiptText, 'mayuri', active, sender, cap?.makeCount);
+      if (!directSelf) void port.beginImageStatus?.('').catch(() => undefined);
+      sticker = startStickerReceipt(api, port, request.receiptText, 'mayuri', active, directSelf ? undefined : sender, cap?.makeCount);
+    } else if (directSelf) {
+      await port.beginImageStatus?.('🎨')?.catch(() => undefined);
     } else {
       await port.beginImageStatus?.('').catch(() => undefined);
       await sender.react('🎨')?.catch(() => undefined);
@@ -268,7 +352,25 @@ export async function deliverDelegation(
       try { hasDraft = !!new StickerAlbum(configFor(api).labLifeStateFile, brief.group).draft(refs[0]!.buffer); }
       catch { api.logger.warn('amadeus optional sticker draft lookup unavailable'); }
     }
-    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft, request.receiptText, request);
+    const canVerbatim =
+      request.passthroughOnNoSubmit !== false &&
+      refs.length === 0 &&
+      !brief.duel &&
+      (!request.requestedCount || request.requestedCount === 1) &&
+      brief.request.trim().length > 0;
+    const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft, request.receiptText, request).catch(
+      (error: unknown) => {
+        const fallback =
+          canVerbatim &&
+          error instanceof SubmissionFailure &&
+          (error.status === 'not_submitted' || error.status === 'submission_rejected')
+            ? verbatimFallbackWork(request, brief)
+            : undefined;
+        if (!fallback) throw error;
+        api.logger.info('amadeus delegation ' + request.task + ' verbatim_passthrough');
+        return { work: fallback, aside: '' };
+      },
+    );
     if (!active()) return;
     if (work.action === 'clarify') {
       failure = '还没开始制作，之前的提问未能确认送达。';
@@ -282,9 +384,9 @@ export async function deliverDelegation(
       return;
     }
     if (sticker) {
-      if (aside) void sender.sendIntro?.(aside).catch(() => api.logger.warn('amadeus artist intro unavailable'));
+      if (!directSelf && aside) void sender.sendIntro?.(aside).catch(() => api.logger.warn('amadeus artist intro unavailable'));
     } else {
-      const intro = aside && sender.sendIntro;
+      const intro = !directSelf && aside ? sender.sendIntro : undefined;
       theater = drawingTheater(intro ? aside : request.receiptText, 'mayuri', request.task, (event) =>
         api.logger.info('amadeus theater ' + event),
       );
@@ -400,7 +502,11 @@ export async function deliverDelegation(
       sticker.finish(outcome === 'sent' || outcome === 'unknown' || outcome === 'clarify' ? outcome : 'failed');
     } else if (active()) {
       await theater?.finish(success);
-      if (accepted) await sender?.react(outcome === 'clarify' ? '❓' : success ? '✅' : '❌')?.catch(() => undefined);
+      const terminalIcon = outcome === 'clarify' ? '❓' : success ? '✅' : '❌';
+      if (accepted) {
+        if (directSelf) await port.endImageStatus?.(terminalIcon)?.catch(() => undefined);
+        else await sender?.react(terminalIcon)?.catch(() => undefined);
+      }
     } else theater?.cancel();
   }
 }

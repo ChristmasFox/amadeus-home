@@ -419,7 +419,11 @@ def sync_compaction_route(config: dict, template: dict) -> None:
 def chat_combo_models(models: list) -> dict:
     routes = {}
     for model in models:
-        if not isinstance(model, dict) or model.get("id") not in ("arthur-combo", "kurisu-private-combo"):
+        if not isinstance(model, dict) or model.get("id") not in (
+            "arthur-combo",
+            "kurisu-private-combo",
+            "amadeus-workshop-combo",
+        ):
             continue
         route = model["id"]
         if route in routes:
@@ -447,6 +451,15 @@ def ensure_arthur_combo_thinking_levels(config: dict, existing: dict | None = No
     routes[private_id].update({
         "name": private_id, "api": "openai-responses", "reasoning": True, "input": ["text", "image"],
         "contextWindow": 200000, "contextTokens": 100000, "maxTokens": 32768,
+        "thinkingLevelMap": {"medium": "low", "high": "low", "xhigh": "low", "max": "low"},
+    })
+    workshop_id = "amadeus-workshop-combo"
+    if workshop_id not in routes:
+        routes[workshop_id] = {"id": workshop_id}
+        models.append(routes[workshop_id])
+    routes[workshop_id].update({
+        "name": workshop_id, "reasoning": True, "input": ["text", "image"],
+        "contextWindow": 1000000, "contextTokens": 100000, "maxTokens": 32768,
         "thinkingLevelMap": {"medium": "low", "high": "low", "xhigh": "low", "max": "low"},
     })
     for route, model in routes.items():

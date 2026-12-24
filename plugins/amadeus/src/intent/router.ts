@@ -1,0 +1,144 @@
+import {
+  DEFAULT_INTENT_THRESHOLDS,
+  type ArtIntentKind,
+  type ArtOrderMedium,
+  type IntentAccount,
+  type IntentSurface,
+  type IntentThresholds,
+  type TurnIntent,
+} from './schema.js';
+
+export type RouteFacts = Readonly<{
+  surface: IntentSurface;
+  accountId: IntentAccount;
+  mentionedAccount?: IntentAccount;
+  mentionedOther?: boolean;
+  hasInboundMedia: boolean;
+  hasQuote: boolean;
+  inboundVoice: boolean;
+  duelActive: boolean;
+  groupRoundsEnabled: boolean;
+}>;
+
+export type DirectArtGroupRoute = Readonly<{
+  kind: 'direct_art_group';
+  ownerAccount: IntentAccount;
+  task: ArtOrderMedium;
+  stickerKind?: 'static' | 'animated';
+  verbatimFallbackAllowed: boolean;
+}>;
+
+export type WorkshopModelTurnRoute = Readonly<{
+  kind: 'workshop_model_turn';
+  task: ArtOrderMedium;
+  stickerKind?: 'static' | 'animated';
+  promptHint: string;
+}>;
+
+export type ChatTurnRoute = Readonly<{
+  kind: 'chat';
+  modalityHint?: 'voice' | 'text';
+  suggestSilence?: boolean;
+}>;
+
+export type ResolvedRoute = DirectArtGroupRoute | WorkshopModelTurnRoute | ChatTurnRoute;
+
+function mapArtTask(
+  kind: Exclude<ArtIntentKind, 'none'>,
+): Readonly<{ task: ArtOrderMedium; stickerKind?: 'static' | 'animated'; promptHint: string }> {
+  switch (kind) {
+    case 'create_sticker_static':
+      return {
+        task: 'sticker',
+        stickerKind: 'static',
+        promptHint: '前置意图判定：本条是原创静态贴纸请求。请直接调用一次 amadeus_sticker（action="create"）提交创作，纯文字新作无需索要参考图。',
+      };
+    case 'create_sticker_animated':
+      return {
+        task: 'sticker',
+        stickerKind: 'animated',
+        promptHint: '前置意图判定：本条是原创动态贴纸请求。请直接调用一次 amadeus_sticker（action="animate"）提交创作，纯文字新作无需索要参考图。',
+      };
+    case 'create_image':
+      return {
+        task: 'image',
+        promptHint: '前置意图判定：本条是原创生图请求。请直接调用一次 image_generate 提交创作，纯文字新作无需索要参考图。',
+      };
+    case 'create_animation':
+      return {
+        task: 'animation',
+        promptHint: '前置意图判定：本条是原创动画请求。请直接调用一次 amadeus_animation 提交创作，纯文字新作无需索要参考图。',
+      };
+    default: {
+      const _exhaustive: never = kind;
+      return _exhaustive;
+    }
+  }
+}
+
+function resolveChatRoute(
+  facts: RouteFacts,
+  intent: Extract<TurnIntent, { kind: 'classified' }>,
+  policy: IntentThresholds,
+): ChatTurnRoute {
+  let modalityHint: 'voice' | 'text' | undefined;
+  if (
+    !facts.inboundVoice &&
+    (intent.modality.value === 'voice' || intent.modality.value === 'text') &&
+    intent.modality.probability >= policy.modalityProbability &&
+    intent.modality.confidence >= policy.modalityProbability
+  ) {
+    modalityHint = intent.modality.value;
+  }
+  const suggestSilence =
+    facts.surface === 'whatsapp_group' &&
+    facts.accountId === 'secondary' &&
+    !facts.mentionedAccount &&
+    !facts.hasQuote &&
+    (intent.addressedElsewhere?.probability ?? 0) >= policy.silenceProbability;
+  return {
+    kind: 'chat',
+    ...(modalityHint ? { modalityHint } : {}),
+    ...(suggestSilence ? { suggestSilence: true } : {}),
+  };
+}
+
+export function resolveTurnRoute(
+  facts: RouteFacts,
+  intent: TurnIntent,
+  policy: IntentThresholds = DEFAULT_INTENT_THRESHOLDS,
+): ResolvedRoute {
+  if (intent.kind !== 'classified') return { kind: 'chat' };
+  const artKind = intent.art.value;
+  const highConfidenceArt =
+    artKind !== 'none' &&
+    !facts.mentionedOther &&
+    intent.art.probability >= policy.artProbability &&
+    intent.art.confidence >= policy.artConfidence &&
+    intent.editSpecificMissingMedia.probability < policy.missingMediaProbability &&
+    !facts.duelActive;
+  if (!highConfidenceArt) return resolveChatRoute(facts, intent, policy);
+  const mapped = mapArtTask(artKind);
+  if (facts.surface !== 'whatsapp_group') {
+    return {
+      kind: 'workshop_model_turn',
+      task: mapped.task,
+      ...(mapped.stickerKind ? { stickerKind: mapped.stickerKind } : {}),
+      promptHint: mapped.promptHint,
+    };
+  }
+  if (!facts.groupRoundsEnabled) return resolveChatRoute(facts, intent, policy);
+  if (mapped.task !== 'sticker' && intent.explicitSelfArtist.probability >= policy.selfArtistProbability && facts.mentionedAccount) {
+    if (facts.accountId === facts.mentionedAccount) {
+      return { kind: 'workshop_model_turn', task: mapped.task, promptHint: mapped.promptHint };
+    }
+    return resolveChatRoute(facts, intent, policy);
+  }
+  return {
+    kind: 'direct_art_group',
+    ownerAccount: facts.mentionedAccount ?? 'secondary',
+    task: mapped.task,
+    ...(mapped.stickerKind ? { stickerKind: mapped.stickerKind } : {}),
+    verbatimFallbackAllowed: !facts.hasInboundMedia && !facts.hasQuote,
+  };
+}

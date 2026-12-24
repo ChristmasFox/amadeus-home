@@ -1,0 +1,150 @@
+export const INTENT_MODES = ['off', 'shadow', 'active'] as const;
+export type IntentMode = typeof INTENT_MODES[number];
+
+export const ART_INTENT_KINDS = [
+  'none',
+  'create_sticker_static',
+  'create_sticker_animated',
+  'create_image',
+  'create_animation',
+] as const;
+export type ArtIntentKind = typeof ART_INTENT_KINDS[number];
+
+export const REPLY_MODALITY_KINDS = ['voice', 'text', 'any'] as const;
+export type ReplyModalityKind = typeof REPLY_MODALITY_KINDS[number];
+
+export type IntentSurface = 'whatsapp_group' | 'whatsapp_dm';
+export type IntentActor = 'main' | 'okabe' | 'mayuri';
+export type IntentAccount = 'secondary' | 'okabe' | 'mayuri';
+export type ArtOrderMedium = 'sticker' | 'image' | 'animation';
+
+export type CalibratedChoice<T extends string> = Readonly<{
+  value: T;
+  probability: number;
+  confidence: number;
+  probabilities: Readonly<Record<T, number>>;
+}>;
+
+export type CalibratedNoul = Readonly<{
+  probability: number;
+}>;
+
+export type TurnIntent =
+  | Readonly<{ kind: 'skipped'; reason: 'off' | 'non_human' | 'deterministic' | 'empty' }>
+  | Readonly<{ kind: 'unavailable'; reason: 'missing_auth' | 'timeout' | 'http_error' | 'invalid_payload'; ms: number }>
+  | Readonly<{
+      kind: 'classified';
+      model: string;
+      ms: number;
+      art: CalibratedChoice<ArtIntentKind>;
+      explicitSelfArtist: CalibratedNoul;
+      editSpecificMissingMedia: CalibratedNoul;
+      modality: CalibratedChoice<ReplyModalityKind>;
+      addressedElsewhere?: CalibratedNoul;
+    }>;
+
+export type IntentThresholds = Readonly<{
+  artProbability: number;
+  artConfidence: number;
+  selfArtistProbability: number;
+  missingMediaProbability: number;
+  modalityProbability: number;
+  silenceProbability: number;
+}>;
+
+export const DEFAULT_INTENT_THRESHOLDS: IntentThresholds = {
+  artProbability: 0.85,
+  artConfidence: 0.80,
+  selfArtistProbability: 0.75,
+  missingMediaProbability: 0.70,
+  modalityProbability: 0.80,
+  silenceProbability: 0.85,
+};
+
+export type IntentInput = Readonly<{
+  surface: IntentSurface;
+  actor: IntentActor;
+  text: string;
+  hasImage: boolean;
+  hasSticker: boolean;
+  hasQuote: boolean;
+  isGroup: boolean;
+  mentionedActor?: IntentActor;
+  recentOrders?: readonly ArtOrderMedium[];
+}>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isUnitProbability(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+export function parseCalibratedChoice<T extends string>(
+  raw: unknown,
+  allowed: readonly T[],
+): CalibratedChoice<T> | undefined {
+  if (!isRecord(raw) || raw.type !== 'choice') return undefined;
+  const choice = allowed.find((item) => item === raw.choice);
+  if (!choice || !isRecord(raw.probabilities)) return undefined;
+  const rawProbabilities = raw.probabilities;
+  if (!isUnitProbability(rawProbabilities[choice])) return undefined;
+  const probabilities = {} as Record<T, number>;
+  for (const key of allowed) {
+    const value = rawProbabilities[key];
+    if (value === undefined) {
+      probabilities[key] = 0;
+    } else if (isUnitProbability(value)) {
+      probabilities[key] = value;
+    } else {
+      return undefined;
+    }
+  }
+  const probability = probabilities[choice];
+  if (raw.confidence !== undefined && !isUnitProbability(raw.confidence)) return undefined;
+  const confidence = raw.confidence ?? probability;
+  return { value: choice, probability, confidence, probabilities };
+}
+
+export function parseCalibratedNoul(raw: unknown): CalibratedNoul | undefined {
+  if (!isRecord(raw) || raw.type !== 'noul' || !isUnitProbability(raw.noul)) return undefined;
+  return { probability: raw.noul };
+}
+
+export function parseJevResponse(
+  raw: unknown,
+  options: Readonly<{ requireAddressedElsewhere: boolean; fallbackModel: string; ms: number }>,
+): TurnIntent {
+  if (!isRecord(raw) || !isRecord(raw.answers)) {
+    return { kind: 'unavailable', reason: 'invalid_payload', ms: options.ms };
+  }
+  const { answers } = raw;
+  const art = parseCalibratedChoice(answers.art_intent, ART_INTENT_KINDS);
+  const explicitSelfArtist = parseCalibratedNoul(answers.explicit_self_artist);
+  const editSpecificMissingMedia = parseCalibratedNoul(answers.edit_specific_missing_media);
+  const modality = parseCalibratedChoice(answers.reply_modality, REPLY_MODALITY_KINDS);
+  const addressedElsewhere =
+    answers.addressed_elsewhere !== undefined ? parseCalibratedNoul(answers.addressed_elsewhere) : undefined;
+  if (
+    !art ||
+    !explicitSelfArtist ||
+    !editSpecificMissingMedia ||
+    !modality ||
+    (options.requireAddressedElsewhere && !addressedElsewhere) ||
+    (answers.addressed_elsewhere !== undefined && !addressedElsewhere)
+  ) {
+    return { kind: 'unavailable', reason: 'invalid_payload', ms: options.ms };
+  }
+  const model = typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : options.fallbackModel;
+  return {
+    kind: 'classified',
+    model,
+    ms: options.ms,
+    art,
+    explicitSelfArtist,
+    editSpecificMissingMedia,
+    modality,
+    ...(addressedElsewhere ? { addressedElsewhere } : {}),
+  };
+}

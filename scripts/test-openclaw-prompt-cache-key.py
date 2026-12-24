@@ -15,6 +15,7 @@ assert provider["api"] == "openai-completions"
 levels = {
     "arthur-combo": {"xhigh": "xhigh", "max": "max"},
     "kurisu-private-combo": {"medium": "low", "high": "low", "xhigh": "low", "max": "low"},
+    "amadeus-workshop-combo": {"medium": "low", "high": "low", "xhigh": "low", "max": "low"},
 }
 
 
@@ -23,6 +24,9 @@ def check_routes(models, enabled):
         model, = [item for item in models if item["id"] == route]
         if route == "kurisu-private-combo":
             assert model["api"] == "openai-responses"
+        if route == "amadeus-workshop-combo":
+            assert "api" not in model
+            assert model["contextWindow"] == 1000000
         assert model["thinkingLevelMap"] == mapping
         compat = model["compat"]
         assert compat.get("supportsPromptCacheKey") is enabled, route
@@ -59,9 +63,10 @@ mixed["models"]["providers"]["nine_router"]["models"][1]["compat"]["supportsProm
 for template, current in ((config, mixed), (mixed, config)):
     rebuilt = deepcopy(template)
     prepare.merge_preserved(rebuilt, current)
-    owner, private, _ = rebuilt["models"]["providers"]["nine_router"]["models"]
+    owner, private, workshop, _ = rebuilt["models"]["providers"]["nine_router"]["models"]
     assert owner["compat"]["supportsPromptCacheKey"] is True
     assert private["compat"]["supportsPromptCacheKey"] is False
+    assert workshop["compat"]["supportsPromptCacheKey"] is True
 
 template, existing = deepcopy(config), deepcopy(config)
 template["models"]["providers"]["nine_router"]["models"][0]["compat"]["supportsTools"] = True
@@ -187,6 +192,9 @@ deploy = (ROOT / "scripts/deploy-openclaw.sh").read_text()
 marker = '"$ROOT_DIR/scripts/openclaw_prepare.py" "$OPENCLAW_DATA_DIR/config/openclaw.json" <<\'PY\'\n'
 migration = deploy.split(marker, 1)[1].split("\nPY\n", 1)[0]
 old = deepcopy(config)
+old["models"]["providers"]["nine_router"]["models"] = [
+    m for m in old["models"]["providers"]["nine_router"]["models"] if m["id"] != "amadeus-workshop-combo"
+]
 del prepare.amadeus_config(old)["ownerMemoryMode"]
 wa = old["channels"]["whatsapp"]
 del wa["accounts"][primary]["dmHistoryLimit"]
@@ -203,6 +211,8 @@ with TemporaryDirectory() as temp:
         migrated = json.loads(once)
         assert prepare.amadeus_config(migrated).get("ownerMemoryMode") == "auto", "candidate skipped owner memory defaults"
         assert migrated["channels"]["whatsapp"]["accounts"][primary].get("dmHistoryLimit") == 32, "candidate skipped DM history defaults"
+        workshop_models = [m for m in migrated["models"]["providers"]["nine_router"]["models"] if m["id"] == "amadeus-workshop-combo"]
+        assert len(workshop_models) == 1 and workshop_models[0]["thinkingLevelMap"]["high"] == "low", "candidate skipped amadeus-workshop-combo"
         exec(migration, {})
         assert path.read_bytes() == once
 

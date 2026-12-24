@@ -47,11 +47,14 @@ export class SubmissionFailure extends Error {
 }
 type Ticket = StickerQuantity & {
   duel: boolean; medium: ArtMedium; references: number; animatedReference: boolean;
-  rejected?: boolean; submit: (choice: Decision) => void;
+  textOnlyNew?: boolean;
+  rejected?: boolean; refClarifyNudge?: boolean; submit: (choice: Decision) => void;
 };
 const shared = globalThis as typeof globalThis & { __amadeusArtistTickets?: Map<string, Ticket> };
 const tickets = (shared.__amadeusArtistTickets ??= new Map<string, Ticket>());
 const name = 'amadeus_workshop';
+const REF_IMAGE_CLARIFY = /(?:参考图|静态图|原图|底图|发一张|发张|补一张|补发.*图|配图|素材)/u;
+const SPECIFIC_PRIOR_WORK_CLARIFY = /(?:哪一张|哪张|哪个|引用|上一张|刚才那张|原本那张|要改的)/u;
 
 function schema({ medium, duel }: Ticket) {
   const common = {
@@ -117,6 +120,16 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
   if (ticket.duel && (ticket.medium !== 'sticker' || action !== 'create')) return;
   if (action === 'clarify') {
     const message = taskIntro({ receiptText: question });
+    if (
+      message &&
+      ticket.references === 0 &&
+      ticket.textOnlyNew === true &&
+      REF_IMAGE_CLARIFY.test(message) &&
+      !SPECIFIC_PRIOR_WORK_CLARIFY.test(message)
+    ) {
+      ticket.refClarifyNudge = true;
+      return;
+    }
     if (message) return { work: { action, question: message }, aside: '' };
     return;
   }
@@ -176,9 +189,13 @@ export function registerArtWorker(api: OpenClawPluginApi) {
         },
         async execute(_id, raw) {
           if (tickets.get(key) !== ticket) throw Error('artwork_expired');
+          ticket.refClarifyNudge = false;
           const decision = decide(ticket, raw as Record<string, unknown>);
           if (!decision) {
             ticket.rejected = true;
+            if (ticket.refClarifyNudge) {
+              return textResult('纯文字新作无需参考图，请直接提交 create / animate / image / animation。', { status: 'invalid' });
+            }
             const hint = ticket.medium === 'sticker'
               ? '核对 stickerKind 和张数，最多' + STICKER_CAPACITY + '，animate 每张都需要 prompt。' : '';
             return textResult(ticket.duel ? '斗图无需原图，用 create 填写你的原创 prompt 和 description。'
@@ -218,6 +235,7 @@ export async function askMayuri(
   const stickerKind = medium === 'sticker' && !brief.duel ? quantity?.stickerKind : undefined;
   const ticket: Ticket = {
     duel: !!brief.duel, medium, references: refs.length, animatedReference: refs.some(ref => isAnimatedSticker(ref.buffer)),
+    textOnlyNew: refs.length === 0 && !brief.duel,
     ...(requested ? { requestedCount: requested } : {}), ...(stickerKind ? { stickerKind } : {}), submit,
   };
   tickets.set(key, ticket);
@@ -242,7 +260,9 @@ export async function askMayuri(
       content: buffer.toString('base64'),
     })),
     extraSystemPrompt: [
-      '你是椎名真由理。这是同伴私下交给你的创作任务。用 amadeus_workshop 提交一次。参数被明确退回时可以在本单内修正，提交成功就结束。交付、接单反应和小剧场都由系统负责。',
+      brief.sender === 'mayuri'
+        ? '你是椎名真由理。这是群友直接交给你的创作任务。用 amadeus_workshop 提交一次。参数被明确退回时可以在本单内修正，提交成功就结束。交付、接单反应和小剧场都由系统负责。'
+        : '你是椎名真由理。这是同伴私下交给你的创作任务。用 amadeus_workshop 提交一次。参数被明确退回时可以在本单内修正，提交成功就结束。交付、接单反应和小剧场都由系统负责。',
       persona,
       previous ? historyHint : undefined,
       !brief.duel && CREATOR_OPTIONS,
@@ -266,7 +286,7 @@ export async function askMayuri(
       .filter(Boolean)
       .join('\n'),
     message: JSON.stringify({
-      from: brief.sender === 'main' ? '红莉栖' : '冈伦',
+      from: brief.sender === 'mayuri' ? '群友' : brief.sender === 'main' ? '红莉栖' : '冈伦',
       medium,
       request: brief.request,
       previous,

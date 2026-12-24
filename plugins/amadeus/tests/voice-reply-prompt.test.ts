@@ -5,6 +5,7 @@ import { hasActiveWhatsAppVoiceLease,WHATSAPP_VOICE_RUNS_GLOBAL,registerVoiceRep
 import { INVALID_STRUCTURED_OUTPUT_MESSAGE } from '../src/delivery-decoder.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { createAttachmentPart, envelopePlainText } from '../src/delivery-envelope.js';
+import { getIntentCoordinator } from '../src/intent/coordinator.js';
 const wire=JSON.stringify({version:2,silent:false,parts:[{kind:'text',text:'normal text'}]});
 function setup(warnings:string[]=[]){const hooks=new Map<string,(...args:any[])=>any>();const api={rootDir:new URL('../',import.meta.url).pathname,config:{},logger:{info(){},warn(message:string){warnings.push(message)}},on(name:string,handler:(...args:any[])=>any){hooks.set(name,handler);}} as never;registerVoiceReplyPrompt(api);return hooks;}
 test('WhatsApp leaves reaction choice open without example emoji', () => {
@@ -282,4 +283,67 @@ test('Lab treats text-only new art separately from editing a specific attachment
       assert.match(context, /requestedCount/);
     }
   }
+});
+
+test('Jev intent hints guide reply modality, group silence, and workshop turns only in active mode', async (t) => {
+  const coordinator = getIntentCoordinator();
+  t.after(() => coordinator.resetForTesting());
+  const hooks = setup();
+  const build = hooks.get('before_prompt_build')!;
+  const sessionKey = 'agent:main:whatsapp:group:' + [...TEST_GROUP_IDS][0];
+  const dummyIntent = { kind: 'skipped' as const, reason: 'off' as const };
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm-voice',
+    mode: 'active',
+    intent: dummyIntent,
+    route: { kind: 'chat', modalityHint: 'voice' },
+  });
+  const voicePrompt = build({}, { runId: 'r-voice', sessionKey, channel: 'whatsapp' }).appendSystemContext;
+  assert.match(voicePrompt, /本条更适合语音回复，若非必须静默请优先选 voice/);
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm-text',
+    mode: 'active',
+    intent: dummyIntent,
+    route: { kind: 'chat', modalityHint: 'text', suggestSilence: true },
+  });
+  const textSilencePrompt = build({}, { runId: 'r-text', sessionKey, channel: 'whatsapp' }).appendSystemContext;
+  assert.match(textSilencePrompt, /本条更适合文字回复，请优先选 text/);
+  assert.match(textSilencePrompt, /明确指向他人且与你无关，若无必要插话请返回 \{"mode":"silent"\}/);
+
+  const dmKey = 'agent:main:whatsapp:secondary:direct:peer';
+  coordinator.bindSession(dmKey, {
+    messageId: 'm-art',
+    mode: 'active',
+    intent: dummyIntent,
+    route: {
+      kind: 'workshop_model_turn',
+      task: 'sticker',
+      stickerKind: 'animated',
+      promptHint: '前置意图判定：本条是原创动态贴纸请求。请直接调用一次 amadeus_sticker（action="animate"）提交创作，纯文字新作无需索要参考图。',
+    },
+  });
+  const dmArtPrompt = build({}, { runId: 'r-art', sessionKey: dmKey, channel: 'whatsapp' }).appendSystemContext;
+  assert.match(dmArtPrompt, /前置意图判定：本条是原创动态贴纸请求/);
+  assert.doesNotMatch(dmArtPrompt, /公众人物|受版权保护的角色|特定影视场面|露骨内容/u);
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm-shadow',
+    mode: 'shadow',
+    intent: dummyIntent,
+    route: { kind: 'chat', modalityHint: 'voice', suggestSilence: true },
+  });
+  const shadowPrompt = build({}, { runId: 'r-shadow', sessionKey, channel: 'whatsapp' }).appendSystemContext;
+  assert.doesNotMatch(shadowPrompt, /前置意图判定/);
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm-reset',
+    mode: 'active',
+    intent: dummyIntent,
+    route: { kind: 'chat', modalityHint: 'voice' },
+  });
+  hooks.get('before_reset')?.({}, { sessionKey });
+  const afterReset = build({}, { runId: 'r-after-reset', sessionKey, channel: 'whatsapp' }).appendSystemContext;
+  assert.doesNotMatch(afterReset, /前置意图判定/);
 });

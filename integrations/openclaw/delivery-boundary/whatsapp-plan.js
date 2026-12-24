@@ -59,6 +59,81 @@ function amadeusDuelRecipient(params, group, sender) {
     sticker, accounts, target);
 }
 
+function allGroupCompanionsIdentified(cfg, accounts) {
+  return accounts.every(id => {
+    const peer = readWebSelfId(resolveWhatsAppAccount({ cfg, accountId: id }).authDir);
+    return Boolean(peer?.jid || peer?.lid || peer?.e164);
+  });
+}
+
+async function amadeusIntentRecipient(params, group, replyContext, sender, artRecipient) {
+  const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
+  const { platform, event, payload } = params.msg;
+  if (!boundary?.classifyInboundIntent || !boundary.resolveInboundRoute || !boundary.groupRoundsEnabled?.(group)) return;
+  if (!event?.id || !platform.senderJid || platform.fromMe || !sender || params.mentionText !== undefined) return;
+  if (platform.forwarded === true || payload.forwarded === true || payload.batched === true) return;
+  const admission = requireWhatsAppInboundAdmission(params.msg);
+  const accountId = admission.accountId;
+  if (!['secondary', 'okabe', 'mayuri'].includes(accountId)) return;
+  const rawText = String(payload.commandBody ?? payload.body ?? '').trim();
+  if (!rawText || rawText.startsWith('/')) return;
+  const mediaKind = payload.media?.kind;
+  if (mediaKind === 'audio' || String(payload.media?.type ?? '').startsWith('audio/')) return;
+  if (boundary.stickerDuel?.turn?.(group, event.id)) return;
+  const accounts = ['secondary', 'okabe', 'mayuri'].filter(id =>
+    params.cfg.channels?.whatsapp?.accounts?.[id]?.enabled === true);
+  if (!allGroupCompanionsIdentified(params.cfg, accounts)) return;
+  const bot = identity => amadeusGroupBot(params.cfg, group, identity);
+  if (bot(sender)) return;
+  const mentions = getMentionIdentities(params.msg, params.authDir);
+  const nativeMention = mentions.map(bot).find(id => accounts.includes(id));
+  const mentionedOther = Boolean(mentions.length && !nativeMention);
+  const mentionedAccount = nativeMention || (artRecipient && accounts.includes(artRecipient) ? artRecipient : undefined);
+  const hasSticker = mediaKind === 'sticker';
+  const hasImage = (mediaKind === 'image' || String(payload.media?.type ?? '').startsWith('image/')) && !hasSticker;
+  const hasQuote = Boolean(replyContext?.id || params.msg.quote);
+  const toActor = id => id === 'secondary' ? 'main' : id;
+  const sharedActor = mentionedAccount ? toActor(mentionedAccount) : 'main';
+  const input = {
+    surface: 'whatsapp_group',
+    actor: sharedActor,
+    text: rawText,
+    hasImage,
+    hasSticker,
+    hasQuote,
+    isGroup: true,
+    ...(mentionedAccount ? { mentionedActor: toActor(mentionedAccount) } : {}),
+  };
+  const facts = {
+    surface: 'whatsapp_group',
+    accountId,
+    ...(mentionedAccount ? { mentionedAccount } : {}),
+    ...(mentionedOther ? { mentionedOther: true } : {}),
+    hasInboundMedia: hasImage || hasSticker,
+    hasQuote,
+    inboundVoice: false,
+    duelActive: false,
+    groupRoundsEnabled: true,
+  };
+  let intent;
+  try {
+    intent = await boundary.classifyInboundIntent({
+      chatJid: group,
+      messageId: event.id,
+      scope: 'group',
+      input,
+      routeFacts: facts,
+    });
+  } catch {
+    return;
+  }
+  if (boundary.intentMode?.() !== 'active') return;
+  const route = boundary.resolveInboundRoute(facts, intent);
+  if (route?.kind === 'direct_art_group') {
+    return route.ownerAccount !== accountId ? { skip: true } : { claim: true };
+  }
+}
+
 function createWhatsAppReplyPlan(params) {
   const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
   if (!boundary || boundary.version !== 2) throw new Error('amadeus_delivery_boundary_unavailable');
@@ -272,6 +347,21 @@ function createWhatsAppReplyPlan(params) {
       } catch { /* Only verified account identifiers can select a preferred artist. */ }
     }
   })();
+  const startImageStatus = async (emoji) => {
+    imageStatusPending = true;
+    imageStatusTerminal = false;
+    if (imageStatusStart) return imageStatusStart;
+    statusReactionController?.cancelPending();
+    imageStatusStart = emoji === null
+      ? (statusReactionController?.clear?.() ?? Promise.resolve())
+      : statusReactionController?.finishWithContextual
+        ? statusReactionController.finishWithContextual(emoji)
+        : directReaction(emoji);
+    statusFinal = imageStatusStart.catch(() => undefined);
+    await imageStatusStart;
+  };
+  const beginImageStatus = (emoji = '🎨') => startImageStatus(emoji === '' ? null : emoji);
+  const clearImageStatus = () => startImageStatus(null);
   const plan = boundary.createWhatsAppPlan({
     preferredArtist,
     artQuoteId: humanGroup ? params.amadeusQuoteId : undefined,
@@ -388,20 +478,7 @@ function createWhatsAppReplyPlan(params) {
       else if (!statusReactionController) typingStop ??= startAmadeusWhatsAppTypingIndicator(sendComposing);
     },
     stop: () => { typingStop?.(); typingStop = undefined; closeAmadeusVoiceReplyLeaseForTurn(sessionKey, messageId); },
-    beginImageStatus: async (emoji = '🎨') => {
-      imageStatusPending = true;
-      imageStatusTerminal = false;
-      if (imageStatusStart) return imageStatusStart;
-      statusReactionController?.cancelPending();
-      // An empty icon hands the job to another account. Remove this account's transient reaction.
-      imageStatusStart = emoji === ''
-        ? (statusReactionController?.clear?.() ?? Promise.resolve())
-        : statusReactionController?.finishWithContextual
-          ? statusReactionController.finishWithContextual(emoji)
-          : directReaction(emoji);
-      statusFinal = imageStatusStart.catch(() => undefined);
-      await imageStatusStart;
-    },
+    beginImageStatus,
     endImageStatus: async (emoji) => {
       imageStatusPending = false;
       imageStatusTerminal = true;
@@ -435,6 +512,131 @@ function createWhatsAppReplyPlan(params) {
     cfg: params.cfg, ctx: params.context,
     blockStreamingEnabled: resolveChannelStreamingBlockEnabled(params.cfg.channels?.whatsapp),
   });
+  const isLabAccount = ['secondary', 'okabe', 'mayuri'].includes(params.route.accountId);
+  const nativeMentionAccount = (() => {
+    if (!humanGroup) return;
+    for (const item of params.inbound.identityMentions ?? []) {
+      try {
+        const identity = resolveComparableIdentity({ jid: item.platformUserId }, resolveWhatsAppAccount({ cfg: params.cfg, accountId: params.route.accountId }).authDir);
+        const peer = companionTurn.locals.find(entry => identitiesMatch(identity, entry.peer));
+        if (peer) return peer.accountId;
+      } catch {}
+    }
+  })();
+  const intentMentionedOther = humanGroup && (params.inbound.identityMentions?.length ?? 0) > 0 && !nativeMentionAccount;
+  const intentMentionedAccount = nativeMentionAccount || (params.route.accountId === 'mayuri' && preferredArtist === 'mayuri' ? 'mayuri' : undefined);
+  const intentHasMedia = Boolean(
+    (params.inbound.media ?? []).some(item => item.kind === 'image' || item.kind === 'sticker' || String(item.contentType ?? '').startsWith('image/')),
+  );
+  const intentHasQuote = Boolean(params.amadeusQuoteId);
+  const intentScope = direct ? params.route.accountId : humanGroup ? 'group' : undefined;
+  const intentRouteFacts = isLabAccount && (direct || humanGroup) ? {
+    surface: direct ? 'whatsapp_dm' : 'whatsapp_group',
+    accountId: params.route.accountId,
+    ...(intentMentionedAccount ? { mentionedAccount: intentMentionedAccount } : {}),
+    ...(intentMentionedOther ? { mentionedOther: true } : {}),
+    hasInboundMedia: intentHasMedia,
+    hasQuote: intentHasQuote,
+    inboundVoice,
+    duelActive: Boolean(duel),
+    groupRoundsEnabled: humanGroup ? Boolean(boundary.groupRoundsEnabled?.(companionTurn.chatJid)) : false,
+  } : undefined;
+  const intentMode = boundary.intentMode?.() ?? 'off';
+  const cachedIntent = intentScope && messageId
+    ? boundary.peekInboundIntent?.(String(params.transport.chatJid ?? ''), messageId, intentScope)
+    : undefined;
+  const resolvedIntentRoute = cachedIntent && intentRouteFacts && boundary.resolveInboundRoute
+    ? boundary.resolveInboundRoute(intentRouteFacts, cachedIntent)
+    : undefined;
+  boundary.bindTurnIntent?.(sessionKey, cachedIntent && resolvedIntentRoute && messageId
+    ? { messageId, intent: cachedIntent, route: resolvedIntentRoute }
+    : undefined);
+  const canDirectArt = intentMode === 'active'
+    && humanGroup
+    && intentRouteFacts?.groupRoundsEnabled === true
+    && !duel
+    && Boolean(boundary.prepareDirectArt);
+  const directTextArt = canDirectArt
+    && resolvedIntentRoute?.kind === 'direct_art_group'
+    && resolvedIntentRoute.ownerAccount === params.route.accountId;
+  const directVoiceArt = canDirectArt
+    && inboundVoice
+    && Boolean(artTranscript)
+    && typeof params.dispatchReplyFromConfig === 'function'
+    && Boolean(boundary.classifyInboundIntent)
+    && Boolean(boundary.resolveInboundRoute);
+  const dmVoiceTranscript = direct && inboundVoice && typeof transcript === 'string' ? transcript.trim() : undefined;
+  const classifyDmVoice = intentMode !== 'off'
+    && Boolean(dmVoiceTranscript)
+    && Boolean(intentRouteFacts)
+    && Boolean(messageId)
+    && typeof params.dispatchReplyFromConfig === 'function'
+    && Boolean(boundary.classifyInboundIntent)
+    && Boolean(boundary.resolveInboundRoute);
+  if (directTextArt || directVoiceArt || classifyDmVoice) {
+    const fallbackDispatch = params.dispatchReplyFromConfig;
+    plan.dispatchReplyFromConfig = async (dispatchParams) => {
+      let targetRoute = directTextArt ? resolvedIntentRoute : undefined;
+      if (!targetRoute && directVoiceArt && intentRouteFacts) {
+        try {
+          const voiceActor = intentMentionedAccount ? (intentMentionedAccount === 'secondary' ? 'main' : intentMentionedAccount) : 'main';
+          const voiceIntent = await boundary.classifyInboundIntent({
+            chatJid: companionTurn.chatJid,
+            messageId,
+            scope: 'group:asr',
+            input: {
+              surface: 'whatsapp_group',
+              actor: voiceActor,
+              text: artTranscript,
+              hasImage: false,
+              hasSticker: false,
+              hasQuote: intentHasQuote,
+              isGroup: true,
+              ...(intentMentionedAccount ? { mentionedActor: intentMentionedAccount === 'secondary' ? 'main' : intentMentionedAccount } : {}),
+            },
+            routeFacts: intentRouteFacts,
+          });
+          const voiceRoute = boundary.resolveInboundRoute(intentRouteFacts, voiceIntent);
+          boundary.bindTurnIntent?.(sessionKey, { messageId, intent: voiceIntent, route: voiceRoute });
+          if (voiceRoute?.kind === 'direct_art_group' && voiceRoute.ownerAccount === params.route.accountId) {
+            targetRoute = voiceRoute;
+          }
+        } catch {}
+      } else if (classifyDmVoice && intentRouteFacts) {
+        try {
+          const dmActor = params.route.accountId === 'secondary' ? 'main' : params.route.accountId;
+          const voiceIntent = await boundary.classifyInboundIntent({
+            chatJid: String(params.transport.chatJid ?? ''),
+            messageId,
+            scope: `${params.route.accountId}:asr`,
+            input: {
+              surface: 'whatsapp_dm',
+              actor: dmActor,
+              text: dmVoiceTranscript,
+              hasImage: false,
+              hasSticker: false,
+              hasQuote: intentHasQuote,
+              isGroup: false,
+            },
+            routeFacts: intentRouteFacts,
+          });
+          const voiceRoute = boundary.resolveInboundRoute(intentRouteFacts, voiceIntent);
+          boundary.bindTurnIntent?.(sessionKey, { messageId, intent: voiceIntent, route: voiceRoute });
+        } catch {}
+      }
+      if (targetRoute) {
+        const directRunId = 'jev-art-' + process.getBuiltinModule('node:crypto').randomUUID();
+        dispatchParams.replyOptions?.onAgentRunStart?.(directRunId);
+        const prepared = await boundary.prepareDirectArt(directRunId, sessionKey, targetRoute);
+        if (prepared) {
+          await (targetRoute.ownerAccount === 'mayuri' ? beginImageStatus('🎨') : clearImageStatus()).catch(() => undefined);
+          return { queuedFinal: false, counts: { tool: 1, block: 0, final: 0 } };
+        }
+      }
+      if (typeof fallbackDispatch === 'function') return fallbackDispatch(dispatchParams);
+      return { queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } };
+    };
+  }
   plan.afterRecord = () => { if (statusReactionController && !imageStatusPending && !imageStatusTerminal) statusReactionController.setThinking(); };
   plan.dispatcherOptions = { ...params.replyPipeline, ...plan.dispatcherOptions };
   if (!plan.delivery || plan.delivery.observeMessageSent !== true) throw new Error('delivery_adapter_contract_invalid');
@@ -674,9 +876,37 @@ async function processMessage(params) {
   }
   const turn = journal.begin(params.route, params.msg);
   if (!turn) return false;
+  const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
+  const { payload, event } = params.msg;
+  const isDm = !platform.chatJid?.endsWith('@g.us') && !platform.fromMe && params.route?.sessionKey?.includes(':direct:');
+  const dmText = isDm ? String(payload?.commandBody ?? payload?.body ?? '').trim() : '';
+  const dmHasAudio = payload?.media?.kind === 'audio' || String(payload?.media?.type ?? '').startsWith('audio/');
+  if (isDm && dmText && !dmText.startsWith('/') && !dmHasAudio && boundary?.classifyInboundIntent && ['secondary', 'okabe', 'mayuri'].includes(params.route.accountId)) {
+    const mediaKind = payload?.media?.kind;
+    const hasSticker = mediaKind === 'sticker';
+    const hasImage = (mediaKind === 'image' || String(payload?.media?.type ?? '').startsWith('image/')) && !hasSticker;
+    const hasQuote = Boolean(params.msg.quote);
+    const actor = params.route.accountId === 'secondary' ? 'main' : params.route.accountId;
+    try {
+      await boundary.classifyInboundIntent({
+        chatJid: String(platform.chatJid ?? ''),
+        messageId: event.id,
+        scope: params.route.accountId,
+        input: { surface: 'whatsapp_dm', actor, text: dmText, hasImage, hasSticker, hasQuote, isGroup: false },
+        routeFacts: {
+          surface: 'whatsapp_dm',
+          accountId: params.route.accountId,
+          hasInboundMedia: hasImage || hasSticker,
+          hasQuote,
+          inboundVoice: false,
+          duelActive: false,
+          groupRoundsEnabled: false,
+        },
+      });
+    } catch {}
+  }
   const dispatch = () => processNativeWhatsAppMessage({ ...params, amadeusTurn: turn });
   try {
-    const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
     return await (boundary?.afterWhatsAppCaption?.(params.route.sessionKey, dispatch) ?? dispatch());
   }
   finally {

@@ -36,7 +36,12 @@ export function claimsSpeechDependency(value: string): boolean {
   });
 }
 
-export function speechPlanPrompt(key: string, inbound: boolean, state: unknown) {
+export type SpeechPlanIntentHint = Readonly<{
+  modalityHint?: 'voice' | 'text';
+  suggestSilence?: boolean;
+}>;
+
+export function speechPlanPrompt(key: string, inbound: boolean, state: unknown, intentHint?: SpeechPlanIntentHint) {
   const actor = key.startsWith('agent:okabe:') ? '冈部，自称凤凰院凶真，戏剧化'
     : key.startsWith('agent:mayuri:') ? '真由理，温柔俏皮' : '红莉栖，聪明又嘴硬';
   return [
@@ -47,6 +52,9 @@ export function speechPlanPrompt(key: string, inbound: boolean, state: unknown) 
     '台词用自然日语，数字、人名和缩写用日语读法，不混中文。中文忠实翻译。台词和译文各一行。保持自然音量，禁止喊叫。emotion 可选 default、soft、embarrassed、irritated、sarcastic、sad、angry。表情和贴纸标签只放在 zh 末尾。不要输出路径、工具数据或服务配置。',
     key.startsWith('agent:main:') ? '如选用已有的嘟嘟噜录音，voice 草稿可附 clipId 为 tuturu-v1，ja 必须是「トゥットゥルー。」。其他台词不用此字段。' : '',
     inbound ? '本轮收到已验证的语音，非静默时用 voice。' : '',
+    !inbound && intentHint?.modalityHint === 'voice' ? '前置意图判定：本条更适合语音回复，若非必须静默请优先选 voice。' : '',
+    !inbound && intentHint?.modalityHint === 'text' ? '前置意图判定：本条更适合文字回复，请优先选 text。' : '',
+    intentHint?.suggestSilence === true ? '前置意图判定：本条群聊消息明确指向他人且与你无关，若无必要插话请返回 {"mode":"silent"}。' : '',
     'Lab 的朗读服务独立运行，用户无需安装任何插件。草稿不代表实际投递，情况未知时只陈述可验证的事实。仅在被问及时解释状态。last 为本会话上一条回复，sent 指发送接口成功，不代表用户收到或听过。available 为近期观察，不是实时探测。failureStage 为 tts 表示合成阶段，voice 表示语音发送阶段，text 表示文字发送阶段。',
     JSON.stringify(state),
   ].filter(Boolean).join('\n');

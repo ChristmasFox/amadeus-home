@@ -100,6 +100,83 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   console.log('WHATSAPP_QUOTED_ARTWORK_SINGLE_RECIPIENT=passed');
 }
 {
+  const source = installCompanionMentions(transformed);
+  const parts = ['applyGroupGating','amadeusDuelRecipient','amadeusArtworkRecipient','allGroupCompanionsIdentified','amadeusIntentRecipient','amadeusOkabeNativeMentionAllowed','amadeusGroupBot']
+    .map(name => { const node = functionNode(name,source); return source.slice(node.start,node.end); });
+  const accounts = ['secondary','okabe','mayuri'];
+  const cfg = {channels:{whatsapp:{accounts:Object.fromEntries(accounts.map(a=>[a,{enabled:true}]))}}};
+  let mode = 'active';
+  let classifyCalls = 0;
+  let routeKind = 'direct_art_group';
+  const observedActors = [];
+  const gate = vm.runInNewContext(parts.join('\n')+'\napplyGroupGating',{
+    __amadeusDeliveryBoundaryV2_20260930:{
+      groupRoundsEnabled: group => group==='lab',
+      intentMode: () => mode,
+      classifyInboundIntent: async ({ input }) => {
+        classifyCalls++;
+        observedActors.push(input.actor);
+        return { kind: 'classified', text: input.text };
+      },
+      resolveInboundRoute: (facts) => routeKind === 'direct_art_group' && !facts.mentionedOther
+        ? { kind: 'direct_art_group', ownerAccount: facts.mentionedAccount ?? 'secondary', task: 'sticker', stickerKind: 'animated', verbatimFallbackAllowed: true }
+        : { kind: 'chat' },
+    },
+    getSenderIdentity: msg=>msg.sender, getSelfIdentity: msg=>msg.self,
+    requireWhatsAppInboundAdmission: msg=>msg.admission,
+    resolveWhatsAppInboundPolicy: ({accountId})=>({account:{accountId},resolveConversationGroupPolicy:()=>({})}),
+    resolveWhatsAppAccount: ({accountId})=>({authDir:accountId}),readWebSelfId:id=>({jid:id}),
+    identitiesOverlap:(a,b)=>Boolean(a?.jid && a.jid===b?.jid),
+    getMentionIdentities:msg=>msg.mentions, getReplyContext:msg=>msg.quote,
+    amadeusGroupVoicePaired:()=>false, noteGroupMember(){}, buildMentionConfig:()=>({}),
+    stripMentionsForCommand:s=>s, parseActivationCommand:()=>({}),isOwnerSender:()=>false,
+    debugMention:msg=>({wasMentioned:msg.mentions.some(m=>m.jid===msg.self.jid)}),
+    resolveGroupActivationFor:({accountId})=>accountId==='secondary'?'always':'mention',
+    implicitMentionKindWhen:(_,yes)=>yes?['quoted_bot']:[],
+    resolveInboundMentionDecision:({facts,policy})=>({shouldSkip:policy.requireMention&&!facts.wasMentioned&&!facts.implicitMentionKinds.length}),
+    shouldWarnForGroupDrop:()=>false,skipGroupMessageAndStoreHistory:()=>({shouldProcess:false}),
+  });
+  async function admitted(mentions = [], sender = 'human', body = '做一张会动的贴纸', media = undefined) {
+    const enabled = [];
+    for (const accountId of accounts) {
+      const msg = {
+        admission: { accountId, conversation: { id: 'lab' } },
+        platform: { senderJid: sender },
+        sender: { jid: sender },
+        self: { jid: accountId },
+        event: { id: 'intent-msg' },
+        mentions: mentions.map(jid => ({ jid })),
+        payload: { body, ...(media ? { media } : {}) },
+      };
+      if ((await gate({ cfg, msg, replyLogger: { debug() {} } })).shouldProcess) enabled.push(accountId);
+    }
+    return enabled;
+  }
+  observedActors.length = 0;
+  assert.deepEqual(await admitted([]), ['secondary']);
+  assert.deepEqual(observedActors, ['main', 'main']);
+  observedActors.length = 0;
+  assert.deepEqual(await admitted(['mayuri']), ['mayuri']);
+  assert.deepEqual(observedActors, ['mayuri', 'mayuri']);
+  observedActors.length = 0;
+  assert.deepEqual(await admitted(['okabe']), ['okabe']);
+  assert.deepEqual(observedActors, ['okabe', 'okabe', 'okabe']);
+  assert.deepEqual(await admitted(['external-peer']), ['secondary']);
+  mode = 'shadow';
+  assert.deepEqual(await admitted(['mayuri']), ['secondary', 'mayuri']);
+  mode = 'active';
+  routeKind = 'chat';
+  assert.deepEqual(await admitted(['mayuri'], 'human', '今天天气真好'), ['secondary', 'mayuri']);
+  routeKind = 'direct_art_group';
+  const beforeBotCalls = classifyCalls;
+  assert.deepEqual(await admitted(['mayuri'], 'okabe', '做一张会动的贴纸'), ['secondary', 'mayuri']);
+  assert.equal(classifyCalls, beforeBotCalls);
+  const beforeAudioCalls = classifyCalls;
+  assert.deepEqual(await admitted([], 'human', '<media:audio>', { kind: 'audio', type: 'audio/ogg' }), ['secondary']);
+  assert.equal(classifyCalls, beforeAudioCalls);
+  console.log('WHATSAPP_INTENT_GROUP_ROUTING=passed');
+}
+{
   const source = ['amadeusInboundStream','downloadInboundMedia'].map(name => {
     const n = functionNode(name,transformed);
     return transformed.slice(n.start,n.end);

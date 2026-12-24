@@ -58,6 +58,9 @@ function config(directory: string): AmadeusConfig {
     luckinMcpUrl: 'https://gwmcp.lkcoffee.com/order/user/mcp',
     steamWhatsappAccountId: 'secondary',
     replyLinkOrigins: [],
+    intentMode: 'off',
+    intentModel: 'amadeus-intent',
+    intentTimeoutMs: 1800,
   };
 }
 

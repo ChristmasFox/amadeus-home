@@ -201,7 +201,14 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['const replyContext = getReplyContext(params.msg, params.authDir);',
       `const replyContext = getReplyContext(params.msg, params.authDir);
       const artRecipient = !shouldBypassMention && amadeusArtworkRecipient(params, conversationId, replyContext, sender);
-      if (artRecipient && artRecipient !== admission.accountId) return { shouldProcess: false };`],
+      if (artRecipient && artRecipient !== admission.accountId) return { shouldProcess: false };
+      const intentRoute = !shouldBypassMention && !activationCommand.hasCommand && typeof amadeusIntentRecipient === "function"
+        ? await amadeusIntentRecipient(params, conversationId, replyContext, sender, artRecipient) : undefined;
+      if (intentRoute?.skip) return skipGroupMessageAndStoreHistory(params, "Amadeus intent routed to another account");
+      if (intentRoute?.claim) {
+        params.msg.groupMention = { wasMentioned: true, requireMention: true };
+        return { shouldProcess: true };
+      }`],
     ['const sendTrackedMessage = async (jid, content, sendOptions) => {',
       'const sendTrackedMessage = async (jid, content, sendOptions, specialSend = false) => {'],
     ['const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:',
@@ -217,7 +224,7 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['if (!shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;',
       'if (specialSend === true || specialSend === "sticker-pack" || specialSend === "main-pack" || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
     ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
-    ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn, amadeusQuoteSender: visibleReplyTo?.sender, amadeusQuoteId: visibleReplyTo?.id,'],
+    ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn, amadeusQuoteSender: visibleReplyTo?.sender, amadeusQuoteId: visibleReplyTo?.id, dispatchReplyFromConfig: params.dispatchReplyFromConfig,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,

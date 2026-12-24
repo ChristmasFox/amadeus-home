@@ -13,7 +13,7 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', {recursive:true,force:true})\" && tsc -p tsconfig.json && esbuild src/index.ts --bundle --platform=node --format=esm --external:openclaw --external:openclaw/* --external:longbridge --outfile=dist/index.js --sourcemap && node -e \"for(const p of ['dist/index.js','dist/index.js.map']) require('node:fs').chmodSync(p,0o644)\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test tests/**/*.test.ts"
+    "test": "tsx --test 'tests/**/*.test.ts'"
   },
   "peerDependencies": {
     "openclaw": ">=2026.9.4"

@@ -599,3 +599,157 @@ test('Mayuri gets a full minute to submit and late workshop calls cannot restart
   assert.equal(waitMs, 60_000);
   await assert.rejects(workshop.execute('late', { command: { action: 'create', prompt: '小狗' } }), /artwork_expired/);
 });
+
+test('text-only new art blocks missing-reference clarify requests and nudges direct submission', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'artist-ref-guard-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let factory!: Factory;
+  const nudgeTexts: string[] = [];
+  const api = {
+    config: {}, pluginConfig: { labLifeStateFile: join(root, 'life.json') }, logger: { warn() {} },
+    registerTool(value: Factory) { factory = value; },
+    runtime: {
+      agent: { resolveAgentWorkspaceDir: () => root },
+      subagent: {
+        async run(job: { sessionKey: string }) {
+          const tool = factory(job)!;
+          const blocked = await tool.execute('c1', { command: { action: 'clarify', question: '请发一张参考图或静态图再做动态贴纸呀～' } }) as { details: { status: string }; content: { text: string }[] };
+          assert.equal(blocked.details.status, 'invalid');
+          nudgeTexts.push(blocked.content[0]?.text ?? '');
+          const ok = await tool.execute('c2', { command: { action: 'animate', prompt: '大黄开心蹦跳', description: '大黄开心' } });
+          assert.equal(ok.details.status, 'accepted');
+          return { runId: 'artist' };
+        },
+        async waitForRun() { return { status: 'ok' }; },
+        async deleteSession() {},
+      },
+    },
+  } as unknown as OpenClawPluginApi;
+  registerArtWorker(api);
+  const res = await askMayuri(
+    api,
+    { group, sender: 'main', messageId: randomUUID(), request: '给大黄做一张动态贴纸' },
+    'sticker',
+    [],
+    AbortSignal.timeout(3000),
+  );
+  assert.equal(res.work.action, 'sticker');
+  assert.equal(nudgeTexts.length, 1);
+  assert.match(nudgeTexts[0]!, /纯文字新作无需参考图/);
+
+  let clarifyQuestion = '想画成什么表情呀？';
+  const apiAllow = {
+    config: {}, pluginConfig: { labLifeStateFile: join(root, 'life.json') }, logger: { warn() {} },
+    registerTool(value: Factory) { factory = value; },
+    runtime: {
+      agent: { resolveAgentWorkspaceDir: () => root },
+      subagent: {
+        async run(job: { sessionKey: string }) {
+          const tool = factory(job)!;
+          const ok = await tool.execute('c3', { command: { action: 'clarify', question: clarifyQuestion } });
+          assert.equal(ok.details.status, 'accepted');
+          return { runId: 'artist' };
+        },
+        async waitForRun() { return { status: 'ok' }; },
+        async deleteSession() {},
+      },
+    },
+  } as unknown as OpenClawPluginApi;
+  registerArtWorker(apiAllow);
+  const nonRef = await askMayuri(apiAllow, { group, sender: 'main', messageId: randomUUID(), request: '画张图' }, 'sticker', [], AbortSignal.timeout(3000));
+  assert.deepEqual(nonRef.work, { action: 'clarify', question: '想画成什么表情呀？' });
+  clarifyQuestion = '要改刚才那张吗？请引用那张原图呀';
+  const priorWork = await askMayuri(apiAllow, { group, sender: 'main', messageId: randomUUID(), request: '帮我改下字' }, 'sticker', [], AbortSignal.timeout(3000));
+  assert.deepEqual(priorWork.work, { action: 'clarify', question: clarifyQuestion });
+});
+
+for (const failureMode of ['not_submitted', 'submission_rejected'] as const) {
+  test(`text-only delegation falls back to verbatim brief.request when Mayuri fails with ${failureMode}`, async t => {
+    const state = await realpath(await mkdtemp(join(tmpdir(), `art-verbatim-${failureMode}-`)));
+    t.after(() => rm(state, { recursive: true, force: true }));
+    await writeFile(join(state, 'SOUL.md'), '真由理人设');
+    await writeFile(join(state, 'IDENTITY.md'), '椎名真由理');
+    const sessionKey = 'agent:main:whatsapp:group:' + group + ':thread:whatsapp-account-secondary';
+    const tools = new Map<string, Factory>();
+    const hooks = new Map<string, Hook>();
+    const logs: string[] = [];
+    const generatedPrompts: string[] = [];
+    const sent: string[] = [];
+    const jobs: Promise<void>[] = [];
+    const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f', 'hex');
+
+    const api = {
+      config: { agents: { defaults: { mediaModels: { image: 'configured/image' } } } },
+      pluginConfig: { labLifeStateFile: join(state, 'life.json') },
+      logger: { info: (m: string) => logs.push(m), warn() {} },
+      registerTool(factory: Factory, opts: { name: string }) { tools.set(opts.name, factory); },
+      on(key: string, hook: Hook) { hooks.set(key, hook); },
+      runtime: {
+        state: { resolveStateDir: () => state },
+        agent: { resolveAgentDir: () => state, resolveAgentWorkspaceDir: () => state },
+        subagent: {
+          async complete() { return { text: '失败' }; },
+          async run(job: { sessionKey: string }) {
+            if (failureMode === 'submission_rejected') {
+              const workshop = tools.get('amadeus_workshop')!(job)!;
+              await workshop.execute('bad-ref', { command: { action: 'clarify', question: '请先发参考图' } });
+            }
+            return { sessionKey: job.sessionKey, runId: 'refused-worker' };
+          },
+          async waitForRun() { return { status: 'ok' }; },
+          async deleteSession() {},
+        },
+        imageGeneration: {
+          async generate(input: { prompt: string }) {
+            generatedPrompts.push(input.prompt);
+            return { images: [{ buffer: Buffer.from('GIF89a') }] };
+          },
+        },
+      },
+    } as unknown as OpenClawPluginApi;
+
+    const boundary = registerDeliveryBoundary(api, {
+      stickerCaption: async () => undefined,
+      stickerRenderer: async () => ({ variants: [webp], preview: webp }),
+      stickerMotionRenderer: async () => webp,
+    });
+    registerArtDelegate(api, boundary.groupRoundsEnabled);
+
+    const runId = randomUUID();
+    const plan = boundary.createWhatsAppPlan({
+      sessionKey,
+      accountId: 'secondary',
+      conversationId: group,
+      messageId: runId,
+      artRequest: '做一张开心转圈的小猫动态贴纸\n带星星',
+      inboundVoice: false,
+      start() {},
+      stop() {},
+      deferAnimation: (job) => jobs.push(job),
+      sendText: async (line) => { sent.push('text:' + line); return { messageId: 'm1' }; },
+      sendVoice: async () => ({ messageId: 'm2' }),
+      sendImage: async () => ({ messageId: 'm3' }),
+      sendDocument: async () => ({ messageId: 'm4' }),
+      openMayuri: async () => ({
+        online: () => true,
+        react: async (icon) => { sent.push(icon); },
+        sendSticker: async () => { sent.push('sticker'); return { messageId: 'm-stk' }; },
+        sendImage: async () => ({ messageId: 'm-img' }),
+      }),
+    });
+    plan.replyOptions.onAgentRunStart(runId);
+    deliveryRuns.start({ runId, sessionKey, channel: 'whatsapp', origin: 'external_user' });
+    const params = { to: 'mayuri', task: 'sticker', stickerKind: 'animated', receiptText: '交给真由理了' };
+    const event = { toolName: 'amadeus_delegate', runId, params, toolCallId: runId };
+    assert.equal(hooks.get('before_tool_call')!(event, { sessionKey }), undefined);
+    assert.equal((await tools.get('amadeus_delegate')!({ sessionKey })!.execute(runId, params)).details.status, 'queued');
+    assert.equal(plan.finalize({}), true);
+    await Promise.all(jobs);
+
+    assert.ok(sent.includes('sticker'));
+    assert.ok(sent.includes('✅'));
+    assert.ok(logs.includes('amadeus delegation sticker verbatim_passthrough'));
+    assert.equal(generatedPrompts.length, 1);
+    assert.match(generatedPrompts[0]!, /开心转圈的小猫动态贴纸/u);
+  });
+}

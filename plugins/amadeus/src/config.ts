@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import type { IntentMode } from './intent/schema.js';
 
 export const pluginConfigSchema = {
   jsonSchema: { type: 'object', additionalProperties: true },
@@ -76,6 +77,12 @@ export interface AmadeusConfig {
   steamWhatsappAccountId: string;
   /** Origins whose share links a tool may declare as the reply's last line (see reply-links.ts). */
   replyLinkOrigins: string[];
+  /** Unified Jev intent classifier rollout mode: off, shadow (observe-only), or active. */
+  intentMode: IntentMode;
+  /** 9Router model alias for /v1/systemone intent classification. */
+  intentModel: string;
+  /** Fail-open HTTP timeout for intent classification in milliseconds (300..10000). */
+  intentTimeoutMs: number;
 }
 
 function stringValue(value: unknown, fallback: string): string {
@@ -146,6 +153,11 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
   const labChatterActiveEndMinute = optionalBoundedInteger(value.labChatterActiveEndMinute ?? env('AMADEUS_LAB_CHATTER_ACTIVE_END_MINUTE'), 0, 59, 'labChatterActiveEndMinute');
   const labStatusMode = value.labStatusMode ?? env('AMADEUS_LAB_STATUS_MODE') ?? 'off';
   if (labStatusMode !== 'off' && labStatusMode !== 'deliver') throw new Error('labStatusMode must be off or deliver');
+  const rawIntentMode = value.intentMode ?? env('AMADEUS_INTENT_MODE') ?? 'active';
+  if (rawIntentMode !== 'off' && rawIntentMode !== 'shadow' && rawIntentMode !== 'active') {
+    throw new Error('intentMode must be off, shadow, or active');
+  }
+  const intentTimeoutMs = optionalBoundedInteger(value.intentTimeoutMs ?? env('AMADEUS_INTENT_TIMEOUT_MS'), 300, 10_000, 'intentTimeoutMs') ?? 1800;
   const ownerDeliverySetting = value.ownerNotificationDeliveryEnabled ?? env('OWNER_NOTIFICATION_DELIVERY_ENABLED');
   let ownerNotificationDeliveryEnabled: boolean;
   if (ownerDeliverySetting === undefined) ownerNotificationDeliveryEnabled = true;
@@ -214,6 +226,9 @@ export function configFor(api: OpenClawPluginApi): AmadeusConfig {
     luckinMcpUrl: file('luckinMcpUrl', 'LUCKIN_MCP_URL', 'https://gwmcp.lkcoffee.com/order/user/mcp'),
     steamWhatsappAccountId: file('steamWhatsappAccountId', 'STEAM_WHATSAPP_ACCOUNT_ID', owner.ownerWhatsappAccountId),
     replyLinkOrigins: originList(value.replyLinkOrigins ?? env('AMADEUS_REPLY_LINK_ORIGINS')),
+    intentMode: rawIntentMode,
+    intentModel: file('intentModel', 'AMADEUS_INTENT_MODEL', 'amadeus-intent'),
+    intentTimeoutMs,
   };
 }
 
