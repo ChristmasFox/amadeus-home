@@ -244,9 +244,9 @@ function createWhatsAppReplyPlan(params) {
     typeof transcript === 'string' ? transcript.trim() : undefined;
   const round = humanGroup && boundary.stickerDuel?.turn(companionTurn.chatJid, messageId);
   const duel = round && round.account === params.route.accountId && round.number > 0;
-  const duelQuote = (account, batch = false) => duel || (batch && humanGroup)
-    ? { ...stickerQuote(), messageId: amadeusTurnJournal().registerHandoff(companionTurn.chatJid, account) }
-    : stickerQuote();
+  const stickerOptions = (account, batch = false) => duel || (batch && humanGroup)
+    ? { messageId: amadeusTurnJournal().registerHandoff(companionTurn.chatJid, account) }
+    : {};
   const allowPack = !duel && !fromExternal && messageId && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId) &&
     (direct ? !params.transport.chatJid.endsWith('@g.us') : humanGroup && boundary.groupRoundsEnabled?.(companionTurn.chatJid));
   const packOptions = (account, pack) => {
@@ -284,7 +284,7 @@ function createWhatsAppReplyPlan(params) {
     sendStickerPack: allowPack ? async pack => receipt(await params.transport.sendMedia(
       { amadeusStickerPack: pack }, packOptions(params.route.accountId, pack))) : undefined,
     sendSavedSticker: (direct || humanGroup) && COMPANION_MENTIONS.some(peer => peer.accountId === params.route.accountId)
-      ? async (bytes, batch) => receipt(await params.transport.sendMedia(stickerPayload(bytes), duelQuote(params.route.accountId, batch)))
+      ? async (bytes, batch) => receipt(await params.transport.sendMedia(stickerPayload(bytes), stickerOptions(params.route.accountId, batch)))
       : undefined,
     deferAnimation: (job) => { if (turn) turn.animation = job; },
     checkpoint: (envelope, intent, video, delegatedVideo) => {
@@ -301,7 +301,7 @@ function createWhatsAppReplyPlan(params) {
     sessionKey, messageId, inboundVoice,
     sendSticker: direct || params.route.accountId === 'mayuri'
       ? (bytes, caption) => amadeusStickerDelivery(params.transport.chatJid, bytes, duel ? undefined : caption,
-          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...duelQuote('mayuri'), ...options })),
+          async options => receipt(await params.transport.sendMedia(stickerPayload(bytes), { ...stickerOptions('mayuri'), ...options })),
           async (text, messageId) => receipt(await params.transport.reply(text, { messageId })))
       : undefined,
     openMayuri: async purpose => {
@@ -355,7 +355,7 @@ function createWhatsAppReplyPlan(params) {
           if (!sender) return;
           markSending();
           return amadeusStickerDelivery(group, bytes, duel || unsafeMedia.test(caption) ? undefined : caption,
-            async options => receipt(await sender.sendSticker(group, bytes, { ...duelQuote('mayuri'), ...options }, animatedSticker(bytes))),
+            async options => receipt(await sender.sendSticker(group, bytes, { ...stickerOptions('mayuri'), ...options }, animatedSticker(bytes))),
             async (text, id) => receipt(await sender.sendStickerCaption(group, text, id)));
         } : undefined,
         sendImage: async (asset, caption, batch) => {

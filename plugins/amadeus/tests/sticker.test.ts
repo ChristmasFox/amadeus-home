@@ -159,7 +159,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     if (!check(params, id, session)) return tool.execute(id, params);
   };
   const legacyOrder = (request: StickerRequest) => assert.ok(deliveryRuns.claimSticker(runId, sessionKey, request));
-  return {overrides,reports,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,notices,designsBy,plan,jobs,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId,tool,check,legacyOrder};
+  return {overrides,reports,reviews,sources,firstFrames,get descriptions() { return descriptions; },get theaters() { return theaters; },packs,faults,notices,designsBy,plan,jobs,before,submit,messages,purposes,designs,backgrounds,captions,reactions,requests,factory,sessionKey,runId,tool,check,legacyOrder};
 }
 
 test('queued owns the order before any after hook, through agent failure and plan reentry', async () => {
@@ -1049,6 +1049,10 @@ for (const actor of ['main', 'okabe', 'mayuri'] as const) {
     const job = duelTurn(actor, state);
     const { check, tool } = job;
     const id = job.album.save(webp, { source: 'member', description: '猫' });
+    const denied = actor === 'mayuri'
+      ? check({ action: 'create', prompt: '猫', receiptText: '交给我吧～' })
+      : job.before({ toolName: 'amadeus_delegate', params: { to: 'mayuri', task: 'sticker', receiptText: '真由理，接招！' }, runId: job.runId, toolCallId: randomUUID() }, { sessionKey: job.sessionKey });
+    assert.match(denied?.blockReason ?? '', /只从本群收藏.*fresh/);
     const list = { ...filled, action: 'list' };
     const lookup = tool.prepareArguments(list);
     assert.deepEqual(lookup, { command: { action: 'list' } });

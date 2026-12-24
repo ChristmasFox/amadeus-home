@@ -1142,7 +1142,6 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   assert.deepEqual({ ...calls[1][4].quotedMessageKey }, { id: 'm', remoteJid: group, fromMe: false, participant, messageText: '' });
   assert.equal(delegate.sendSticker, undefined);
   assert.equal(port.sendSticker, undefined);
-  const quoted = { messageId: 'm', remoteJid: group, fromMe: false, participant, messageText: '做成贴纸' };
   const motion = Buffer.alloc(30);
   motion.write('VP8X', 12);
   motion[20] = 2;
@@ -1208,7 +1207,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     const [to, payload, quote] = calls.pop();
     assert.equal(to, group);
     assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
-    assert.deepEqual({ ...quote }, quoted);
+    assert.deepEqual({ ...quote }, {});
     await handoff.sendSticker(motion);
     assert.deepEqual({ ...calls.pop()[1] }, motionPayload);
   }
@@ -1218,7 +1217,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     ...input.transport,
     sendMedia: async (payload, quote) => {
       assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
-      assert.deepEqual({ ...quote }, quoted);
+      assert.deepEqual({ ...quote }, {});
       return { providerAccepted: true, messageId: 'self-sticker' };
     },
   } });
@@ -1237,6 +1236,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   make({...input, route: {...input.route, accountId:'mayuri'}, transport: {...input.transport,
     sendMedia: async (payload, options) => {
       assert.match(options.messageId, /^handoff-/);
+      assert.deepEqual(Object.keys(options), ['messageId']);
       return {providerAccepted:true, messageId:options.messageId};
     }}});
   await port.sendSavedSticker(motion);
@@ -1249,7 +1249,7 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
       inbound: { ...input.inbound, media: [sticker] },
       transport: { ...input.transport, sendMedia: async (payload, quote) => {
         assert.deepEqual({ ...payload }, { sticker: bytes, mimetype: 'image/webp' });
-        assert.deepEqual({ ...quote }, quoted);
+        assert.deepEqual({ ...quote }, {});
         return { providerAccepted: true, messageId: 'reuse' };
       } },
     });

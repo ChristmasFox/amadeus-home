@@ -148,8 +148,14 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
           } else message ??= plan?.groupMessage;
         }
         if (error) return block(error);
+        if (brief?.duel && input?.action === 'create') {
+          const hint = deliveryRuns.stickerChoice(id, session)?.reuseHint();
+          if (hint) return block(hint);
+        }
       } else if (brief?.duel !== undefined) {
         if (!brief.duel) return block('斗图已结束。');
+        const hint = deliveryRuns.stickerChoice(id, session)?.reuseHint();
+        if (hint) return block(hint);
         if (event.toolName !== name || event.params.task !== 'sticker')
           return block('本轮只能发一张候选贴纸，或由真由理原创一张贴纸接招。');
       }

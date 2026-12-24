@@ -115,7 +115,7 @@ test('duels offer scoped album sends despite casual cooldown, then fresh creatio
   const first = await turn('main', {play:'来斗图吧'});
   assert.ok(first.hint.includes(id));
   assert.doesNotMatch(first.hint, /群内贴纸始终交给真由理|偏爱无语猫/);
-  assert.match(first.hint, /本轮正在斗图.*委托真由理现做/);
+  assert.match(first.hint, /本轮正在斗图.*只从本群收藏.*fresh/);
   album.markUsed(id);
   const second = await turn('okabe', {play:''});
   assert.ok(!second.hint.includes(id));
@@ -137,6 +137,8 @@ test('all duelists can browse beyond eight, without crossing chat or recent-use 
   album.markUsed(id);
   for (const actor of ['main', 'okabe', 'mayuri'] as const) {
     const choice = new StickerChoice(labLifeStateFile, group, actor, 2);
+    assert.match(choice.prompt()!, /只从本群收藏.*fresh/);
+    assert.match(choice.remind()!, /只从本群收藏.*fresh/);
     assert.equal(choice.catalog().length, 12);
     assert.ok(ids.every(item => choice.canPlay(item)));
     const drawn = choice.draw()!;
