@@ -135,6 +135,12 @@ test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter w
  assert.match(kurisuGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
  assert.match(okabeGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
  assert.match(mayuriGroup.appendSystemContext,/Group chat voice pacing:[\s\S]*default to voice \+ text/u);
+ for (const group of [kurisuGroup, okabeGroup, mayuriGroup]) {
+  assert.match(group.appendSystemContext, /每轮自己判断/u);
+  assert.match(group.appendSystemContext, /语音呢？.*"kind":"voice".*排查故障时用 text/u);
+  assert.match(group.appendSystemContext, /没有执行回执时不要臆测/u);
+ }
+ assert.doesNotMatch(dmResult.appendSystemContext, /每轮自己判断/u);
  assert.doesNotMatch(okabeGroup.appendSystemContext,/Kurisu/u);
  assert.doesNotMatch(dmResult.appendSystemContext,/Group chat voice pacing:/u);
  assert.match(dmResult.appendSystemContext,/ordinary typed direct messages, choose text most of the time/u);
