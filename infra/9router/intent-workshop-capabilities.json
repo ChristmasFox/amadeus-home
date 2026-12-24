@@ -1,0 +1,21 @@
+{
+  "intent": {
+    "alias": "amadeus-intent",
+    "model": "openrouter/typesafe/jev-1.16",
+    "endpoint": "/v1/systemone"
+  },
+  "workshop": {
+    "name": "amadeus-workshop-combo",
+    "strategy": "fallback",
+    "models": [
+      "cx/gpt-6.2-sol",
+      "gcli/grok-4.7",
+      "cyai/deepseek-v4.1-flash-1017",
+      "gemini/gemini-3.8-flash"
+    ],
+    "excludedModels": [
+      "cx/gpt-6.3-astra",
+      "openai/gpt-6.3-astra"
+    ]
+  }
+}

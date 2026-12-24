@@ -82,6 +82,29 @@ a paid request. These tests do not induce a live primary fault.
 - Speech To Text 顶部的 Amadeus 语音识别调整共享别名 `amadeus-asr`，可选 Qwen、OpenAI API 或 Codex。请求音频会发往所选渠道，需有可用账号。识别只用所选模型，不跨渠道重试。
 - 语音使用受保护的原生模型别名接口。回滚到缺少语音选择器的旧镜像前，先将合成与识别改回默认选项。
 
+## Intent recognition and workshop combo
+
+`infra/9router/intent-workshop-capabilities.json` defines two 9Router routes for Lab.
+
+- `amadeus-intent` is a model alias that maps to `openrouter/typesafe/jev-1.16` for `/v1/systemone`. Live `9router@0.6.2` resolves aliases and `provider/model` strings on `/v1/systemone`, and returns HTTP 400 for Combo names. Provisioning requires an active `openrouter` connection and stops if a Combo named `amadeus-intent` exists.
+- `amadeus-workshop-combo` is a chat Combo with no `kind` field and `strategy=fallback`. It lists `cx/gpt-6.2-sol`, `gcli/grok-4.7`, `cyai/deepseek-v4.1-flash-1017`, and `gemini/gemini-3.8-flash`. It excludes `cx/gpt-6.3-astra` and `openai/gpt-6.3-astra`. Provisioning stops if an alias named `amadeus-workshop-combo` exists or if an existing Combo has a non-chat `kind`.
+
+`scripts/provision-9router-intent-workshop.py --apply` writes a `0600` pre-apply snapshot in a `0700` directory outside Git. It reconciles both routes and the fallback strategy, then reads back the live state. A valid dashboard reorder of `amadeus-workshop-combo` survives `--verify-live` and `--apply`. A second apply makes zero API writes. Neither route needs a 9Router rebuild or restart.
+
+```sh
+python3 scripts/provision-9router-intent-workshop.py              # plan-only, no auth or write
+python3 scripts/provision-9router-intent-workshop.py --apply \
+  --machine example-node \
+  --checkpoint-dir /Volumes/Avalon/backups/operation-skuld/amadeus-model-capability
+python3 scripts/provision-9router-intent-workshop.py --verify-live --machine example-node
+# Roll back amadeus-intent and amadeus-workshop-combo from the printed 0600 snapshot
+python3 scripts/provision-9router-intent-workshop.py --apply \
+  --machine example-node --restore-checkpoint /protected/path/amadeus-intent-workshop-preapply-...json
+# Transport smoke from the openclaw container (plan-only unless --apply is passed)
+python3 scripts/smoke-9router-intent.py
+python3 scripts/smoke-9router-intent.py --apply --machine example-node
+```
+
 ## Source-preserving upgrades
 
 **Production policy migration:** the owner-specific account allowlist is now excluded from Git in the community release branch. Before merging or building another production image, copy the existing policy into the protected local file per [the migration runbook](../../docs/PRODUCTION_9ROUTER_POLICY_MIGRATION.md). Deployment refuses a missing, invalid or mismatched private policy before the container switch. The already-running instance is unchanged.

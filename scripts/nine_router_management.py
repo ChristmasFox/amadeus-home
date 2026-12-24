@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -49,14 +50,29 @@ class Dashboard:
         self.cli_token = cli_token
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-    def request(self, method: str, path: str, body: dict | None = None) -> dict:
-        if not path.startswith("/") or path.startswith("//") or "?" in path:
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        params: dict[str, str] | None = None,
+    ) -> dict:
+        if not path.startswith("/") or path.startswith("//") or "?" in path or "#" in path:
             raise ValueError("dashboard_path_must_be_local")
+        url = self.base + path
+        if params is not None:
+            if not isinstance(params, dict) or any(
+                not isinstance(k, str) or not k or not isinstance(v, str)
+                for k, v in params.items()
+            ):
+                raise ValueError("dashboard_query_params_invalid")
+            if params:
+                url = f"{url}?{urllib.parse.urlencode(params)}"
         data = json.dumps(body).encode() if body is not None else None
         headers = {"Content-Type": "application/json"} if data is not None else {}
         if self.cli_token:
             headers["x-9r-cli-token"] = self.cli_token
-        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with self.opener.open(req, timeout=15) as res:
                 return json.load(res)
