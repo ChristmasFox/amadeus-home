@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { nativeArtReceipt, recentArt, rememberArt, rememberArtBatch, resolveStickerContinuation, trackNativeArt } from '../src/art-history.js';
+import { nativeArtReceipt, recentArt, rememberArt, rememberArtBatch, resetArtHistoryForTesting, resolveStickerContinuation, trackNativeArt } from '../src/art-history.js';
 import type { ArtBrief } from '../src/mayuri-art.js';
 
 function turn(messageId: string, scope = 'one'): ArtBrief {
@@ -81,4 +84,39 @@ test('sticker continuations use delivered group packs across requesters, with ex
   assert.equal(find('做了没'), undefined);
   assert.equal(find('再做三张'), undefined);
   assert.equal(resolveStickerContinuation(group, 'later', '再做一套', undefined, start + 1_800_002), null);
+});
+
+test('delivered sticker pack continuations survive a simulated process restart via persisted state', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'amadeus-art-history-'));
+  const file = join(dir, 'lab-art-history.json');
+  const prevEnv = process.env.AMADEUS_ART_HISTORY_STATE_FILE;
+  process.env.AMADEUS_ART_HISTORY_STATE_FILE = file;
+  try {
+    resetArtHistoryForTesting();
+    const start = Date.now();
+    const group = 'restart-group';
+    const brief = { ...turn('pack-req', 'person-a'), group, request: '再来一套麋鹿牧濑贴纸' };
+    const works = ['热可可', '递礼物', '扶鹿角', '圣诞快乐'].map(idea => ({ medium: 'sticker' as const, idea, caption: idea }));
+    rememberArtBatch(brief, 'reindeer-pack-1', works, start, { stickerKind: 'static', count: 4, name: '麋鹿牧濑的圣诞夜' });
+
+    // Simulate container restart by clearing all in-memory state.
+    resetArtHistoryForTesting();
+
+    const restored = resolveStickerContinuation(group, 'after-restart-msg', '再来一套', undefined, start + 60_000);
+    assert.ok(restored);
+    assert.equal(restored.sourceId, 'reindeer-pack-1');
+    assert.equal(restored.stickerKind, 'static');
+    assert.equal(restored.requestedCount, 4);
+    assert.deepEqual(restored.previous.map(work => work.idea), ['热可可', '递礼物', '扶鹿角', '圣诞快乐']);
+
+    // Corrupt persistence file must fail open instead of throwing.
+    writeFileSync(file, '{corrupt', 'utf8');
+    resetArtHistoryForTesting();
+    assert.equal(resolveStickerContinuation(group, 'after-corrupt', '再来一套', undefined, start + 60_000), null);
+  } finally {
+    resetArtHistoryForTesting();
+    if (prevEnv === undefined) delete process.env.AMADEUS_ART_HISTORY_STATE_FILE;
+    else process.env.AMADEUS_ART_HISTORY_STATE_FILE = prevEnv;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { ArtBrief, ArtMedium, StickerContinuation } from './mayuri-art.js';
 
 type Work = { medium: ArtMedium; idea: string; caption: string; editable?: boolean };
@@ -8,9 +10,83 @@ type Entry = Work & {
 type Pending = { brief: ArtBrief; prompts: string[]; receipts: Set<string>; expires: number };
 const ttl = 30 * 60_000;
 const shared = globalThis as typeof globalThis & {
-  __labArtMemory?: { entries: Entry[]; pending: Map<string, Pending> };
+  __labArtMemory?: { entries: Entry[]; pending: Map<string, Pending>; loadedFrom?: string | null };
 };
-const memory: NonNullable<typeof shared.__labArtMemory> = shared.__labArtMemory ??= { entries: [], pending: new Map<string, Pending>() };
+const memory: NonNullable<typeof shared.__labArtMemory> = shared.__labArtMemory ??= { entries: [], pending: new Map<string, Pending>(), loadedFrom: null };
+
+function persistencePath(): string | undefined {
+  const configured = process.env.AMADEUS_ART_HISTORY_STATE_FILE?.trim();
+  if (configured) return configured;
+  return existsSync('/data') ? '/data/lab-art-history.json' : undefined;
+}
+
+function isValidEntry(value: unknown): value is Entry {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Record<string, unknown>;
+  if (
+    typeof row.scope !== 'string' ||
+    typeof row.group !== 'string' ||
+    typeof row.requestId !== 'string' ||
+    typeof row.outputId !== 'string' ||
+    typeof row.expires !== 'number' ||
+    !Number.isFinite(row.expires) ||
+    typeof row.request !== 'string' ||
+    typeof row.idea !== 'string' ||
+    typeof row.caption !== 'string' ||
+    (row.medium !== 'sticker' && row.medium !== 'image' && row.medium !== 'animation')
+  ) {
+    return false;
+  }
+  if (row.editable !== undefined && typeof row.editable !== 'boolean') return false;
+  if (row.pack !== undefined) {
+    if (!row.pack || typeof row.pack !== 'object') return false;
+    const pack = row.pack as Record<string, unknown>;
+    if ((pack.stickerKind !== 'static' && pack.stickerKind !== 'animated') || typeof pack.count !== 'number' || !Number.isFinite(pack.count)) {
+      return false;
+    }
+    if (pack.name !== undefined && typeof pack.name !== 'string') return false;
+  }
+  return true;
+}
+
+function ensureLoaded(now: number): void {
+  const file = persistencePath();
+  if (!file || memory.loadedFrom === file) return;
+  memory.loadedFrom = file;
+  try {
+    if (!existsSync(file)) return;
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(parsed)) return;
+    const restored = parsed.filter(isValidEntry).filter((item) => item.expires > now).slice(-256);
+    if (restored.length) {
+      const seen = new Set(memory.entries.map((item) => `${item.scope}\u0000${item.outputId}\u0000${item.idea}`));
+      const merged = [...restored.filter((item) => !seen.has(`${item.scope}\u0000${item.outputId}\u0000${item.idea}`)), ...memory.entries];
+      memory.entries = merged.slice(-256);
+    }
+  } catch {
+    // Fail open on unreadable or corrupt persistence file.
+  }
+}
+
+function savePersisted(now: number): void {
+  const file = persistencePath();
+  if (!file) return;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const fresh = memory.entries.filter((item) => item.expires > now).slice(-256);
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(fresh), { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmp, file);
+  } catch {
+    // Persistence is best-effort and must never block delivery.
+  }
+}
+
+export function resetArtHistoryForTesting(): void {
+  memory.entries = [];
+  memory.pending.clear();
+  memory.loadedFrom = null;
+}
 
 function scopeOf(brief?: ArtBrief) {
   if (!brief?.orders?.scope || brief.duel !== undefined) return;
@@ -18,6 +94,7 @@ function scopeOf(brief?: ArtBrief) {
 }
 
 function prune(now: number) {
+  ensureLoaded(now);
   memory.entries = memory.entries.filter(item => item.expires > now);
   for (const [key, value] of memory.pending) if (value.expires <= now) memory.pending.delete(key);
 }
@@ -44,6 +121,7 @@ export function rememberArtBatch(brief: ArtBrief | undefined, outputId: string |
       ...(editable === undefined ? {} : { editable }) });
     if (memory.entries.length > 256) memory.entries.shift();
   }
+  savePersisted(now);
 }
 
 export function resolveStickerContinuation(group: string, messageId: string, text: string, quoteId?: string,
