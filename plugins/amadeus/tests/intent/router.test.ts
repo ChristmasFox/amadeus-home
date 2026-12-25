@@ -345,18 +345,40 @@ test('chat route emits calibrated modalityHint and group silence suggestion with
   );
 });
 
-test('Jev V2 hard silence short-circuits group turns while respecting mentions and quotes', () => {
-  assert.deepEqual(
-    resolveTurnRoute(GROUP_FACTS, classified({ silenceP: 0.92 })),
-    { kind: 'silent', reason: 'addressed_elsewhere' },
-  );
-  assert.deepEqual(
-    resolveTurnRoute({ ...GROUP_FACTS, accountId: 'okabe' }, classified({ silenceP: 0.95 })),
-    { kind: 'silent', reason: 'addressed_elsewhere' },
-  );
+test('Jev V2 hard silence short-circuits group turns only on group_responder=none or verified V1 mentionedOther', () => {
   assert.deepEqual(
     resolveTurnRoute(GROUP_FACTS, classified({ responder: 'none', responderP: 0.91 })),
     { kind: 'silent', reason: 'group_responder_none' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, accountId: 'okabe' }, classified({ responder: 'none', responderP: 0.91 })),
+    { kind: 'silent', reason: 'group_responder_none' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, mentionedOther: true }, classified({ silenceP: 0.92 })),
+    { kind: 'silent', reason: 'addressed_elsewhere' },
+  );
+  // Shared classification uses main (Kurisu) perspective: high addressed_elsewhere must not
+  // hard-silence all Lab members when group_responder is any, medium-confidence Lab member, or absent without mentionedOther.
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ responder: 'any', responderP: 0.92, silenceP: 0.96 })),
+    { kind: 'chat', suggestSilence: true },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, accountId: 'okabe' }, classified({ responder: 'any', responderP: 0.92, silenceP: 0.96 })),
+    { kind: 'chat' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, accountId: 'mayuri' }, classified({ responder: 'mayuri', responderP: 0.80, silenceP: 0.96 })),
+    { kind: 'chat' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ silenceP: 0.95 })),
+    { kind: 'chat', suggestSilence: true },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, accountId: 'okabe' }, classified({ silenceP: 0.95 })),
+    { kind: 'chat' },
   );
   assert.deepEqual(
     resolveTurnRoute({ ...GROUP_FACTS, mentionedAccount: 'secondary' }, classified({ silenceP: 0.96, responder: 'none', responderP: 0.96 })),

@@ -138,15 +138,19 @@ function resolveChatRoute(
   }
 
   if (canGroupShortCircuit && !targetAccount) {
-    if ((intent.addressedElsewhere?.probability ?? 0) >= policy.hardSilenceProbability) {
-      return { kind: 'silent', reason: 'addressed_elsewhere' };
-    }
     if (
       intent.groupResponder?.value === 'none' &&
       intent.groupResponder.probability >= policy.responderNoneProbability &&
       intent.groupResponder.confidence >= policy.responderConfidence
     ) {
       return { kind: 'silent', reason: 'group_responder_none' };
+    }
+    if (
+      !intent.groupResponder &&
+      facts.mentionedOther &&
+      (intent.addressedElsewhere?.probability ?? 0) >= policy.hardSilenceProbability
+    ) {
+      return { kind: 'silent', reason: 'addressed_elsewhere' };
     }
   }
 
