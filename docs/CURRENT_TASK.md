@@ -1,5 +1,6 @@
-# Current Task — Idle (Lab v1.17.5 Live)
+# Current task
 
-- **Active Goal**: None (all P0 performance, PUBG/Steam UX, SearXNG web search, and per-session memory isolation tasks shipped in `lab/v1.17.5`).
-- **Lab Status**: `Amadeus 1.17.5` (`lab/v1.17.5`, commit `b7fb7c91`) is live and healthy in OrbStack VM `nyannyan`.
-- **Gate** — [Frozen since 2026-12-14](GATE_FREEZE.md). No active tasks, automatic M2 resumption, or deployments.
+Active work follows the current operator instruction in [AGENTS.md](../AGENTS.md). Do not record mutable versions, commit SHAs, or one-off task snapshots in this file.
+
+- **Current release and candidate status**: see [PROJECT_STATE.md](PROJECT_STATE.md).
+- **Gate**: frozen per [GATE_FREEZE.md](GATE_FREEZE.md). No active tasks or deployments.

@@ -122,6 +122,17 @@ export function checkArchitecture(root = REPO_ROOT) {
       errors.push(`${relative} refers to retired local shared-package paths; use the @rine-kit dependencies`);
     }
   }
+  const projectMapActive = text(root, 'docs/PROJECT_MAP.md').replace(/<details>[\s\S]*?<\/details>/gu, '');
+  if (/packages\/(?:pubg-domain|presentation)(?:\/|`|\b)/u.test(projectMapActive)) {
+    errors.push('docs/PROJECT_MAP.md refers to retired local shared-package paths; use the @rine-kit dependencies');
+  }
+  const statePointerDocs = ['docs/PROJECT_STATE.md', 'docs/CURRENT_TASK.md', '.agent/state.md'];
+  for (const relative of statePointerDocs) {
+    const content = text(root, relative);
+    if (/(?:lab\/v\d+\.\d+\.\d+|Amadeus\s+\d+\.\d+\.\d+|VERSION=\d+\.\d+\.\d+|\bv1\.\d+\.\d+\b|commit\s+`?[0-9a-f]{7,40}`?)/iu.test(content)) {
+      errors.push(`${relative} hardcodes mutable release version or commit SHA; point to VERSION and lab-auto-release status instead`);
+    }
+  }
   if (/smoke-agent-runtime\.sh/u.test(text(root, 'skills/developer-workflow/SKILL.md'))) {
     errors.push('developer-workflow skill refers to a retired smoke script');
   }

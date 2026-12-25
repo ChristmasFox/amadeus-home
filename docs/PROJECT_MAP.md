@@ -21,7 +21,7 @@ OpenClaw native channel event
   -> packages/identity (private canonical Person/account bindings)
   -> @rine-kit/pubg-domain (PUBG API client, deterministic query/review logic)
   -> private SQLite match, telemetry-feature, sync, result-set and context data
-  -> packages/presentation (validated contracts/renderers)
+  -> @rine-kit/presentation (validated contracts/renderers)
 ```
 
 The private plugin owns OpenClaw integration, external team/API-key path

@@ -1,5 +1,7 @@
 # Canonical context — 2026-10-10
 
+> Historical archive only. Do not use this snapshot for current Lab state; see [PROJECT_STATE.md](PROJECT_STATE.md).
+
 Read this with `docs/CURRENT_TASK.md`; Amadeus 1.10.3 is deployed on CasaOS
 `example-node` as immutable image
 `local/openclaw-amadeus:git-e1a862c1ca96-20261010022421`. The heartbeat final
