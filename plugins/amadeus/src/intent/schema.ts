@@ -44,6 +44,22 @@ export type ContextSpeakerKind = typeof CONTEXT_SPEAKER_KINDS[number];
 export const REPLY_MODALITY_KINDS = ['voice', 'text', 'any'] as const;
 export type ReplyModalityKind = typeof REPLY_MODALITY_KINDS[number];
 
+export const GROUP_RESPONDER_KINDS = ['any', 'kurisu', 'okabe', 'mayuri', 'none'] as const;
+export type GroupResponderKind = typeof GROUP_RESPONDER_KINDS[number];
+
+export const TOOL_DOMAIN_KINDS = [
+  'none',
+  'pubg',
+  'steam',
+  'market',
+  'web_search',
+  'homelab_ops',
+  'media_nas',
+  'memory',
+  'art',
+] as const;
+export type ToolDomainKind = typeof TOOL_DOMAIN_KINDS[number];
+
 export type IntentSurface = 'whatsapp_group' | 'whatsapp_dm';
 export type IntentActor = 'main' | 'okabe' | 'mayuri';
 export type IntentAccount = 'secondary' | 'okabe' | 'mayuri';
@@ -92,6 +108,8 @@ export type TurnIntent =
       editSpecificMissingMedia: CalibratedNoul;
       modality: CalibratedChoice<ReplyModalityKind>;
       addressedElsewhere?: CalibratedNoul;
+      groupResponder?: CalibratedChoice<GroupResponderKind>;
+      toolDomain?: CalibratedChoice<ToolDomainKind>;
     }>;
 
 export type IntentThresholds = Readonly<{
@@ -102,6 +120,12 @@ export type IntentThresholds = Readonly<{
   missingMediaProbability: number;
   modalityProbability: number;
   silenceProbability: number;
+  hardSilenceProbability: number;
+  responderProbability: number;
+  responderConfidence: number;
+  responderNoneProbability: number;
+  toolDomainProbability: number;
+  toolDomainConfidence: number;
 }>;
 
 export const DEFAULT_INTENT_THRESHOLDS: IntentThresholds = {
@@ -112,6 +136,12 @@ export const DEFAULT_INTENT_THRESHOLDS: IntentThresholds = {
   missingMediaProbability: 0.70,
   modalityProbability: 0.80,
   silenceProbability: 0.85,
+  hardSilenceProbability: 0.92,
+  responderProbability: 0.88,
+  responderConfidence: 0.85,
+  responderNoneProbability: 0.90,
+  toolDomainProbability: 0.85,
+  toolDomainConfidence: 0.80,
 };
 
 export type IntentInput = Readonly<{
@@ -185,6 +215,10 @@ export function parseJevResponse(
   const modality = parseCalibratedChoice(answers.reply_modality, REPLY_MODALITY_KINDS);
   const addressedElsewhere =
     answers.addressed_elsewhere !== undefined ? parseCalibratedNoul(answers.addressed_elsewhere) : undefined;
+  const groupResponder =
+    answers.group_responder !== undefined ? parseCalibratedChoice(answers.group_responder, GROUP_RESPONDER_KINDS) : undefined;
+  const toolDomain =
+    answers.tool_domain !== undefined ? parseCalibratedChoice(answers.tool_domain, TOOL_DOMAIN_KINDS) : undefined;
   if (
     !art ||
     !requestRelation ||
@@ -192,7 +226,9 @@ export function parseJevResponse(
     !editSpecificMissingMedia ||
     !modality ||
     (options.requireAddressedElsewhere && !addressedElsewhere) ||
-    (answers.addressed_elsewhere !== undefined && !addressedElsewhere)
+    (answers.addressed_elsewhere !== undefined && !addressedElsewhere) ||
+    (answers.group_responder !== undefined && !groupResponder) ||
+    (answers.tool_domain !== undefined && !toolDomain)
   ) {
     return { kind: 'unavailable', reason: 'invalid_payload', ms: options.ms };
   }
@@ -207,5 +243,7 @@ export function parseJevResponse(
     editSpecificMissingMedia,
     modality,
     ...(addressedElsewhere ? { addressedElsewhere } : {}),
+    ...(groupResponder ? { groupResponder } : {}),
+    ...(toolDomain ? { toolDomain } : {}),
   };
 }

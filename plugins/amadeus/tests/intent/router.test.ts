@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveTurnRoute, type RouteFacts } from '../../src/intent/router.js';
-import type { ArtIntentKind, ReplyModalityKind, RequestRelationKind, TurnIntent } from '../../src/intent/schema.js';
+import type {
+  ArtIntentKind,
+  GroupResponderKind,
+  ReplyModalityKind,
+  RequestRelationKind,
+  ToolDomainKind,
+  TurnIntent,
+} from '../../src/intent/schema.js';
 
 function classified(options: {
   art?: ArtIntentKind;
@@ -16,6 +23,12 @@ function classified(options: {
   modalityP?: number;
   modalityConf?: number;
   silenceP?: number;
+  responder?: GroupResponderKind;
+  responderP?: number;
+  responderConf?: number;
+  toolDomain?: ToolDomainKind;
+  toolDomainP?: number;
+  toolDomainConf?: number;
 } = {}): Extract<TurnIntent, { kind: 'classified' }> {
   const artValue = options.art ?? 'none';
   const artP = options.artP ?? 0.92;
@@ -68,6 +81,42 @@ function classified(options: {
       },
     },
     ...(options.silenceP !== undefined ? { addressedElsewhere: { probability: options.silenceP } } : {}),
+    ...(options.responder !== undefined
+      ? {
+          groupResponder: {
+            value: options.responder,
+            probability: options.responderP ?? 0.92,
+            confidence: options.responderConf ?? options.responderP ?? 0.92,
+            probabilities: {
+              any: options.responder === 'any' ? (options.responderP ?? 0.92) : 0.01,
+              kurisu: options.responder === 'kurisu' ? (options.responderP ?? 0.92) : 0.01,
+              okabe: options.responder === 'okabe' ? (options.responderP ?? 0.92) : 0.01,
+              mayuri: options.responder === 'mayuri' ? (options.responderP ?? 0.92) : 0.01,
+              none: options.responder === 'none' ? (options.responderP ?? 0.92) : 0.01,
+            },
+          },
+        }
+      : {}),
+    ...(options.toolDomain !== undefined
+      ? {
+          toolDomain: {
+            value: options.toolDomain,
+            probability: options.toolDomainP ?? 0.92,
+            confidence: options.toolDomainConf ?? options.toolDomainP ?? 0.92,
+            probabilities: {
+              none: options.toolDomain === 'none' ? (options.toolDomainP ?? 0.92) : 0.01,
+              pubg: options.toolDomain === 'pubg' ? (options.toolDomainP ?? 0.92) : 0.01,
+              steam: options.toolDomain === 'steam' ? (options.toolDomainP ?? 0.92) : 0.01,
+              market: options.toolDomain === 'market' ? (options.toolDomainP ?? 0.92) : 0.01,
+              web_search: options.toolDomain === 'web_search' ? (options.toolDomainP ?? 0.92) : 0.01,
+              homelab_ops: options.toolDomain === 'homelab_ops' ? (options.toolDomainP ?? 0.92) : 0.01,
+              media_nas: options.toolDomain === 'media_nas' ? (options.toolDomainP ?? 0.92) : 0.01,
+              memory: options.toolDomain === 'memory' ? (options.toolDomainP ?? 0.92) : 0.01,
+              art: options.toolDomain === 'art' ? (options.toolDomainP ?? 0.92) : 0.01,
+            },
+          },
+        }
+      : {}),
   };
 }
 
@@ -284,14 +333,87 @@ test('chat route emits calibrated modalityHint and group silence suggestion with
     { kind: 'chat' },
   );
   assert.deepEqual(
-    resolveTurnRoute({ ...GROUP_FACTS, accountId: 'okabe' }, classified({ silenceP: 0.95 })),
+    resolveTurnRoute({ ...GROUP_FACTS, accountId: 'okabe' }, classified({ silenceP: 0.89 })),
     { kind: 'chat' },
   );
   assert.deepEqual(
     resolveTurnRoute(
       { ...GROUP_FACTS, mentionedOther: true },
-      classified({ art: 'create_sticker_animated', silenceP: 0.92 }),
+      classified({ art: 'create_sticker_animated', silenceP: 0.89 }),
     ),
     { kind: 'chat', suggestSilence: true },
   );
+});
+
+test('Jev V2 hard silence short-circuits group turns while respecting mentions and quotes', () => {
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ silenceP: 0.92 })),
+    { kind: 'silent', reason: 'addressed_elsewhere' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, accountId: 'okabe' }, classified({ silenceP: 0.95 })),
+    { kind: 'silent', reason: 'addressed_elsewhere' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ responder: 'none', responderP: 0.91 })),
+    { kind: 'silent', reason: 'group_responder_none' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, mentionedAccount: 'secondary' }, classified({ silenceP: 0.96, responder: 'none', responderP: 0.96 })),
+    { kind: 'chat' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, hasQuote: true }, classified({ silenceP: 0.96, responder: 'none', responderP: 0.96 })),
+    { kind: 'chat' },
+  );
+});
+
+test('Jev V2 group_responder routes high-confidence role addressing and falls back to open chat on any or low confidence', () => {
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ responder: 'mayuri', responderP: 0.91, responderConf: 0.88 })),
+    { kind: 'chat', targetAccount: 'mayuri' },
+  );
+  // Addressing a Lab member (e.g. Mayuri) from Kurisu's perspective can score high on addressed_elsewhere;
+  // explicit group_responder targeting a Lab member must win over hard silence.
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ responder: 'mayuri', responderP: 0.99, silenceP: 0.95 })),
+    { kind: 'chat', targetAccount: 'mayuri' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ responder: 'okabe', responderP: 0.90, responderConf: 0.86 })),
+    { kind: 'chat', targetAccount: 'okabe' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ responder: 'kurisu', responderP: 0.90, responderConf: 0.86 })),
+    { kind: 'chat', targetAccount: 'secondary' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ responder: 'any', responderP: 0.95 })),
+    { kind: 'chat' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ responder: 'mayuri', responderP: 0.80 })),
+    { kind: 'chat' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute({ ...GROUP_FACTS, mentionedOther: true }, classified({ responder: 'mayuri', responderP: 0.95 })),
+    { kind: 'chat' },
+  );
+});
+
+test('Jev V2 tool_domain attaches directTools and prompt hints when confident', () => {
+  const pubgRoute = resolveTurnRoute(GROUP_FACTS, classified({ toolDomain: 'pubg', toolDomainP: 0.93 }));
+  assert.equal(pubgRoute.kind, 'chat');
+  assert.equal(pubgRoute.toolDomain, 'pubg');
+  assert.ok(pubgRoute.directTools?.includes('pubg_query_stats'));
+  assert.ok(pubgRoute.toolPromptHint?.includes('PUBG'));
+
+  const noneRoute = resolveTurnRoute(DM_FACTS, classified({ toolDomain: 'none', toolDomainP: 0.91 }));
+  assert.equal(noneRoute.kind, 'chat');
+  assert.equal(noneRoute.toolDomain, 'none');
+  assert.equal(noneRoute.directTools, undefined);
+  assert.ok(noneRoute.toolPromptHint?.includes('普通对话'));
+
+  const lowConf = resolveTurnRoute(DM_FACTS, classified({ toolDomain: 'steam', toolDomainP: 0.70 }));
+  assert.deepEqual(lowConf, { kind: 'chat' });
 });

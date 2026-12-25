@@ -3,12 +3,15 @@ import {
   DEFAULT_INTENT_THRESHOLDS,
   type ArtIntentKind,
   type ArtOrderMedium,
+  type GroupResponderKind,
   type IntentAccount,
   type IntentSurface,
   type IntentThresholds,
   type RequestRelationKind,
+  type ToolDomainKind,
   type TurnIntent,
 } from './schema.js';
+import { directToolsForDomain, promptHintForDomain } from './tool-domains.js';
 
 export type RouteFacts = Readonly<{
   surface: IntentSurface;
@@ -41,13 +44,22 @@ export type WorkshopModelTurnRoute = Readonly<{
   promptHint: string;
 }>;
 
+export type SilentTurnRoute = Readonly<{
+  kind: 'silent';
+  reason: 'addressed_elsewhere' | 'group_responder_none';
+}>;
+
 export type ChatTurnRoute = Readonly<{
   kind: 'chat';
   modalityHint?: 'voice' | 'text';
   suggestSilence?: boolean;
+  targetAccount?: IntentAccount;
+  toolDomain?: ToolDomainKind;
+  directTools?: readonly string[];
+  toolPromptHint?: string;
 }>;
 
-export type ResolvedRoute = DirectArtGroupRoute | WorkshopModelTurnRoute | ChatTurnRoute | Readonly<{
+export type ResolvedRoute = DirectArtGroupRoute | WorkshopModelTurnRoute | ChatTurnRoute | SilentTurnRoute | Readonly<{
   kind: 'clarify_sticker_continuation';
   ownerAccount: IntentAccount;
 }>;
@@ -85,11 +97,59 @@ function mapArtTask(
   }
 }
 
+function mapResponderAccount(responder: GroupResponderKind): IntentAccount | undefined {
+  switch (responder) {
+    case 'kurisu':
+      return 'secondary';
+    case 'okabe':
+      return 'okabe';
+    case 'mayuri':
+      return 'mayuri';
+    case 'any':
+    case 'none':
+      return undefined;
+    default: {
+      const _exhaustive: never = responder;
+      return _exhaustive;
+    }
+  }
+}
+
 function resolveChatRoute(
   facts: RouteFacts,
   intent: Extract<TurnIntent, { kind: 'classified' }>,
   policy: IntentThresholds,
-): ChatTurnRoute {
+): ChatTurnRoute | SilentTurnRoute {
+  const canGroupShortCircuit =
+    facts.surface === 'whatsapp_group' &&
+    facts.groupRoundsEnabled &&
+    !facts.mentionedAccount &&
+    !facts.hasQuote;
+
+  let targetAccount: IntentAccount | undefined;
+  if (
+    canGroupShortCircuit &&
+    !facts.mentionedOther &&
+    intent.groupResponder &&
+    intent.groupResponder.probability >= policy.responderProbability &&
+    intent.groupResponder.confidence >= policy.responderConfidence
+  ) {
+    targetAccount = mapResponderAccount(intent.groupResponder.value);
+  }
+
+  if (canGroupShortCircuit && !targetAccount) {
+    if ((intent.addressedElsewhere?.probability ?? 0) >= policy.hardSilenceProbability) {
+      return { kind: 'silent', reason: 'addressed_elsewhere' };
+    }
+    if (
+      intent.groupResponder?.value === 'none' &&
+      intent.groupResponder.probability >= policy.responderNoneProbability &&
+      intent.groupResponder.confidence >= policy.responderConfidence
+    ) {
+      return { kind: 'silent', reason: 'group_responder_none' };
+    }
+  }
+
   let modalityHint: 'voice' | 'text' | undefined;
   if (
     !facts.inboundVoice &&
@@ -104,11 +164,31 @@ function resolveChatRoute(
     facts.accountId === 'secondary' &&
     !facts.mentionedAccount &&
     !facts.hasQuote &&
+    !targetAccount &&
     (intent.addressedElsewhere?.probability ?? 0) >= policy.silenceProbability;
+
+  let toolDomain: ToolDomainKind | undefined;
+  let directTools: readonly string[] | undefined;
+  let toolPromptHint: string | undefined;
+  if (
+    intent.toolDomain &&
+    intent.toolDomain.probability >= policy.toolDomainProbability &&
+    intent.toolDomain.confidence >= policy.toolDomainConfidence
+  ) {
+    toolDomain = intent.toolDomain.value;
+    const tools = directToolsForDomain(toolDomain);
+    if (tools.length > 0) directTools = tools;
+    toolPromptHint = promptHintForDomain(toolDomain);
+  }
+
   return {
     kind: 'chat',
     ...(modalityHint ? { modalityHint } : {}),
     ...(suggestSilence ? { suggestSilence: true } : {}),
+    ...(targetAccount ? { targetAccount } : {}),
+    ...(toolDomain ? { toolDomain } : {}),
+    ...(directTools ? { directTools } : {}),
+    ...(toolPromptHint ? { toolPromptHint } : {}),
   };
 }
 

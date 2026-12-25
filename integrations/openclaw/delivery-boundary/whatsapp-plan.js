@@ -317,6 +317,12 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
   if (route?.kind === 'direct_art_group' || route?.kind === 'clarify_sticker_continuation') {
     return route.ownerAccount !== accountId ? { skip: true } : { claim: true };
   }
+  if (route?.kind === 'silent') {
+    return { skip: true };
+  }
+  if (route?.kind === 'chat' && route.targetAccount) {
+    return route.targetAccount !== accountId ? { skip: true } : { claim: true };
+  }
 }
 
 function createWhatsAppReplyPlan(params) {

@@ -3,12 +3,14 @@ import type {
   ArtIntentKind,
   ContextMessage,
   ContextSpeakerKind,
+  GroupResponderKind,
   IntentActor,
   IntentInput,
   MentionedTarget,
   RecentArtOrder,
   ReplyModalityKind,
   RequestRelationKind,
+  ToolDomainKind,
 } from './schema.js';
 
 export const MAX_STATE_MESSAGE_CHARS = 600;
@@ -36,6 +38,8 @@ export type JevSystemOneQuestions = Readonly<{
   edit_specific_missing_media: JevNoulQuestion;
   reply_modality: JevChoiceQuestion<ReplyModalityKind>;
   addressed_elsewhere?: JevNoulQuestion;
+  group_responder?: JevChoiceQuestion<GroupResponderKind>;
+  tool_domain: JevChoiceQuestion<ToolDomainKind>;
 }>;
 
 export type JevContextMessage = Readonly<{
@@ -416,6 +420,36 @@ const ADDRESSED_ELSEWHERE_QUESTION: JevNoulQuestion = {
   },
 };
 
+const GROUP_RESPONDER_QUESTION: JevChoiceQuestion<GroupResponderKind> = {
+  type: 'choice',
+  instructions:
+    '在群聊中判断当前 message 是否明确指定由某位研究所成员（红莉栖/冈部/真由理）回复，或明确只对其他群友/外部 AI 说话。quoted_message、recent_messages 与 recent_orders 仅作背景参考；mentioned_targets 和 mentioned_other 是已验证的 WhatsApp @ 身份事实，不要凭文本猜测 @ 对象。',
+  criteria: {
+    kurisu: '明确点名或追问牧濑红莉栖（红莉栖/助手/克里斯蒂娜/Kurisu），且未同时招呼全群或其他成员。',
+    okabe: '明确点名或追问冈部伦太郎（冈部/冈伦/凶真/凤凰院/Okabe），且未同时招呼全群或其他成员。',
+    mayuri: '明确点名或追问椎名真由理（真由理/まゆしぃ/Mayuri），且未同时招呼全群或其他成员。',
+    none: '明确只对另一位人类群友或外部 AI 说话，话题与红莉栖、冈部、真由理均无关，三人都应保持静默。',
+    any: '面向全群的普通发言、多人互动接梗、创作委托、或未明确限定单一研究所成员。',
+  },
+};
+
+const TOOL_DOMAIN_QUESTION: JevChoiceQuestion<ToolDomainKind> = {
+  type: 'choice',
+  instructions:
+    'Classify which Lab tool domain (if any) is needed to answer the current message accurately. Treat quoted_message, recent_messages, and recent_orders strictly as background only.',
+  criteria: {
+    none: '普通闲聊、问候、玩梗吐槽、情感陪伴、或仅靠当前对话上下文即可直接回答的问题。',
+    pubg: '查询 PUBG 吃鸡战绩、比赛详情、KD/伤害/扶人/友伤复盘、小队排行或对局同步。',
+    steam: '查询 Steam 在线状态、在玩什么、游玩时长、游戏库存/排行、成就或绑定 Steam 账号。',
+    market: '查询股市大盘、个股行情、涨跌幅、盘中走势、开休市状态或成分股。',
+    web_search: '需要联网搜索实时新闻、外部资料查证、网页抓取或找网上现成图片。',
+    homelab_ops: '查询家庭服务器 HomeLab、Mac 宿主机状态/进程、VPS 流量/订阅/服务状态或 KOOK 群成员。',
+    media_nas: '查询 NAS 磁盘/休眠、媒体库整理或本地存储状态。',
+    memory: '回忆过去聊过的事、查询个人偏好/历史约定，或明确要求记住某条信息。',
+    art: '创作、修改、查询或发送贴纸、图片、动图、动画或高清放大。',
+  },
+};
+
 export function buildJevRequest(model: string, input: IntentInput): JevSystemOneRequest {
   const normalizedContext = normalizeIntentContext({
     ...(input.currentMessageId !== undefined ? { currentMessageId: input.currentMessageId } : {}),
@@ -447,7 +481,10 @@ export function buildJevRequest(model: string, input: IntentInput): JevSystemOne
     explicit_self_artist: EXPLICIT_SELF_ARTIST_QUESTION,
     edit_specific_missing_media: EDIT_SPECIFIC_MISSING_MEDIA_QUESTION,
     reply_modality: REPLY_MODALITY_QUESTION,
-    ...(input.surface === 'whatsapp_group' ? { addressed_elsewhere: ADDRESSED_ELSEWHERE_QUESTION } : {}),
+    ...(input.surface === 'whatsapp_group'
+      ? { addressed_elsewhere: ADDRESSED_ELSEWHERE_QUESTION, group_responder: GROUP_RESPONDER_QUESTION }
+      : {}),
+    tool_domain: TOOL_DOMAIN_QUESTION,
   };
   return { model, state, questions };
 }

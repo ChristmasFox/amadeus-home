@@ -105,6 +105,8 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
     const mentionHints = group ? [WHATSAPP_GROUP_MEMBER_MENTION_HINT] : [];
     if (activeIntentRoute?.kind === 'workshop_model_turn') {
       mentionHints.push(activeIntentRoute.promptHint);
+    } else if (activeIntentRoute?.kind === 'chat' && activeIntentRoute.toolPromptHint) {
+      mentionHints.push(activeIntentRoute.toolPromptHint);
     }
     const duel = group && context.runId && context.sessionKey &&
       deliveryRuns.artBrief(context.runId, context.sessionKey)?.duel !== undefined;

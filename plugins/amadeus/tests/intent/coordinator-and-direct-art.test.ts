@@ -542,3 +542,51 @@ test('direct Mayuri image creation falls back to verbatim brief.request when wor
   assert.match(generatedPrompts[0]!, /阳光下打盹的柴犬插画/u);
   assert.ok(logs.includes('amadeus delegation image verbatim_passthrough'));
 });
+
+test('IntentCoordinator.directToolsFor exposes active tool_domain and workshop art tools only while bound', () => {
+  const coordinator = new IntentCoordinator();
+  const sessionKey = 'agent:main:whatsapp:group:120363999@g.us:thread:whatsapp-account-secondary';
+  const dummyIntent = { kind: 'skipped', reason: 'off' } as const;
+
+  assert.deepEqual(coordinator.directToolsFor(sessionKey), []);
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm1',
+    mode: 'active',
+    intent: dummyIntent,
+    route: {
+      kind: 'chat',
+      toolDomain: 'pubg',
+      directTools: ['pubg_query_stats', 'pubg_search_matches'],
+    },
+  });
+  assert.deepEqual(coordinator.directToolsFor(sessionKey), ['pubg_query_stats', 'pubg_search_matches']);
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm2',
+    mode: 'shadow',
+    intent: dummyIntent,
+    route: {
+      kind: 'chat',
+      toolDomain: 'pubg',
+      directTools: ['pubg_query_stats'],
+    },
+  });
+  assert.deepEqual(coordinator.directToolsFor(sessionKey), []);
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm3',
+    mode: 'active',
+    intent: dummyIntent,
+    route: {
+      kind: 'workshop_model_turn',
+      task: 'image',
+      relation: 'new',
+      promptHint: 'hint',
+    },
+  });
+  assert.ok(coordinator.directToolsFor(sessionKey).includes('image_generate'));
+
+  coordinator.clearSession(sessionKey);
+  assert.deepEqual(coordinator.directToolsFor(sessionKey), []);
+});

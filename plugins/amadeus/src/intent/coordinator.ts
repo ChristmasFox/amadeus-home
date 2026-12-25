@@ -1,6 +1,7 @@
 import { classifyTurnIntent } from './jev-client.js';
 import type { ResolvedRoute } from './router.js';
 import type { ContextMessage, IntentInput, IntentMode, TurnIntent } from './schema.js';
+import { directToolsForDomain } from './tool-domains.js';
 
 export const INTENT_COORDINATOR_GLOBAL = '__amadeusIntentCoordinatorV1';
 const CACHE_TTL_MS = 5 * 60_000;
@@ -203,6 +204,12 @@ export class IntentCoordinator {
             modality: intent.modality.value,
             modality_p: round3(intent.modality.probability),
             ...(intent.addressedElsewhere ? { silence_p: round3(intent.addressedElsewhere.probability) } : {}),
+            ...(intent.groupResponder
+              ? { responder: intent.groupResponder.value, responder_p: round3(intent.groupResponder.probability) }
+              : {}),
+            ...(intent.toolDomain
+              ? { tool_domain: intent.toolDomain.value, tool_domain_p: round3(intent.toolDomain.probability) }
+              : {}),
             ...(route ? { route } : {}),
           }
         : {
@@ -237,6 +244,18 @@ export class IntentCoordinator {
       return undefined;
     }
     return entry;
+  }
+
+  directToolsFor(sessionKey: string): readonly string[] {
+    const bound = this.turnIntentFor(sessionKey);
+    if (!bound || bound.mode !== 'active') return [];
+    if (bound.route.kind === 'chat' && bound.route.directTools?.length) {
+      return bound.route.directTools;
+    }
+    if (bound.route.kind === 'workshop_model_turn') {
+      return directToolsForDomain('art');
+    }
+    return [];
   }
 
   clearSession(sessionKey: string): void {

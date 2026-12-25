@@ -24,21 +24,32 @@ const TARGET = `function isDirectVisibleCatalogTool(tool, directToolNames) {
 
 const REPLACEMENT = `// ${MARKER}
 const AMADEUS_DIRECT_UTILITY_TOOLS = new Set(["memory_search", "memory_get", "web_search", "web_fetch"]);
+function amadeusIntentDirectTools(sessionKey) {
+\tif (typeof sessionKey !== "string" || !sessionKey) return [];
+\tconst coordinator = globalThis.__amadeusIntentCoordinatorV1;
+\tconst names = typeof coordinator?.directToolsFor === "function" ? coordinator.directToolsFor(sessionKey) : [];
+\treturn Array.isArray(names) ? names.filter((name) => typeof name === "string" && name.length > 0) : [];
+}
 function isDirectVisibleCatalogTool(tool, directToolNames) {
 \tconst classified = classifyTool(tool);
 \treturn classified.source === "openclaw" && (directToolNames.has(tool.name) || AMADEUS_DIRECT_UTILITY_TOOLS.has(tool.name) || isCoreCodingSurfaceToolName(tool.name) && classified.sourceName === "core");
 }`;
 
+const DIRECT_NAMES_TARGET = 'const directToolNames = new Set(normalizeStringEntries(Array.from(params.directToolNames ?? [])));';
+const DIRECT_NAMES_REPLACEMENT = 'const directToolNames = new Set(normalizeStringEntries([...Array.from(params.directToolNames ?? []), ...amadeusIntentDirectTools(params.sessionKey)]));';
+
 export function patchDirectToolsSource(original) {
   if (original.includes(MARKER)) {
-    if (!original.includes('AMADEUS_DIRECT_UTILITY_TOOLS.has(tool.name)')) {
+    if (!original.includes('AMADEUS_DIRECT_UTILITY_TOOLS.has(tool.name)') || !original.includes('amadeusIntentDirectTools(params.sessionKey)')) {
       throw new Error('incomplete direct utility tools patch');
     }
     return original;
   }
   const count = original.split(TARGET).length - 1;
   if (count !== 1) throw new Error(`pinned direct-tools anchor count=${count}; refusing to patch`);
-  return original.replace(TARGET, REPLACEMENT);
+  const directCount = original.split(DIRECT_NAMES_TARGET).length - 1;
+  if (directCount !== 2) throw new Error(`pinned direct-tool-names anchor count=${directCount}; refusing to patch`);
+  return original.replace(TARGET, REPLACEMENT).replaceAll(DIRECT_NAMES_TARGET, DIRECT_NAMES_REPLACEMENT);
 }
 
 function main(argv = process.argv.slice(2)) {

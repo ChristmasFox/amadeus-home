@@ -437,3 +437,50 @@ test('classifyTurnIntent calls /v1/systemone and fails open on auth, HTTP, timeo
   assert.equal(invalidJson.kind, 'unavailable');
   if (invalidJson.kind === 'unavailable') assert.equal(invalidJson.reason, 'invalid_payload');
 });
+
+test('Jev V2 buildJevRequest and parseJevResponse handle group_responder and tool_domain', () => {
+  const groupReq = buildJevRequest('amadeus-intent', GROUP_INPUT);
+  assert.ok(groupReq.questions.group_responder);
+  assert.ok(groupReq.questions.tool_domain);
+
+  const dmReq = buildJevRequest('amadeus-intent', DM_INPUT);
+  assert.equal(dmReq.questions.group_responder, undefined);
+  assert.ok(dmReq.questions.tool_domain);
+
+  const parsed = parseJevResponse(
+    groupResponse({
+      group_responder: {
+        type: 'choice',
+        choice: 'mayuri',
+        confidence: 0.91,
+        probabilities: { any: 0.04, kurisu: 0.02, okabe: 0.02, mayuri: 0.91, none: 0.01 },
+      },
+      tool_domain: {
+        type: 'choice',
+        choice: 'pubg',
+        confidence: 0.94,
+        probabilities: { pubg: 0.94, none: 0.06 },
+      },
+    }),
+    { requireAddressedElsewhere: true, fallbackModel: 'amadeus-intent', ms: 42 },
+  );
+  assert.equal(parsed.kind, 'classified');
+  if (parsed.kind === 'classified') {
+    assert.equal(parsed.groupResponder?.value, 'mayuri');
+    assert.equal(parsed.groupResponder?.probability, 0.91);
+    assert.equal(parsed.toolDomain?.value, 'pubg');
+    assert.equal(parsed.toolDomain?.probability, 0.94);
+  }
+
+  const badResponder = parseJevResponse(
+    groupResponse({ group_responder: { type: 'choice', choice: 'unknown_role', probabilities: { unknown_role: 1 } } }),
+    { requireAddressedElsewhere: true, fallbackModel: 'amadeus-intent', ms: 10 },
+  );
+  assert.equal(badResponder.kind, 'unavailable');
+
+  const badToolDomain = parseJevResponse(
+    groupResponse({ tool_domain: { type: 'choice', choice: 'invalid_domain', probabilities: { invalid_domain: 1 } } }),
+    { requireAddressedElsewhere: true, fallbackModel: 'amadeus-intent', ms: 10 },
+  );
+  assert.equal(badToolDomain.kind, 'unavailable');
+});

@@ -20,7 +20,9 @@ VALUES = {
     "art": {"none", "create_sticker_static", "create_sticker_animated", "create_image", "create_animation"},
     "rel": {"new", "continue", "revise", "status_query", "cancel", "uncertain"},
     "modality": {"voice", "text", "any"},
-    "route": {"chat", "direct_art_group", "workshop_model_turn", "clarify_sticker_continuation"},
+    "responder": {"any", "kurisu", "okabe", "mayuri", "none"},
+    "tool_domain": {"none", "pubg", "steam", "market", "web_search", "homelab_ops", "media_nas", "memory", "art"},
+    "route": {"chat", "silent", "direct_art_group", "workshop_model_turn", "clarify_sticker_continuation"},
 }
 
 
@@ -43,7 +45,7 @@ def intent_events(logs, start_ns, end_ns):
             continue
         if type(ms := data.get("ms")) is int and 0 <= ms <= 120_000:
             event["ms"] = ms
-        for key in ("art_p", "rel_p", "modality_p", "silence_p"):
+        for key in ("art_p", "rel_p", "modality_p", "silence_p", "responder_p", "tool_domain_p"):
             if type(score := data.get(key)) in (int, float) and 0 <= score <= 1:
                 event[key] = score
         yield timestamp, event
