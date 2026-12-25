@@ -551,14 +551,28 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         return bytes;
       });
       failure = '这次没能把收藏的贴纸打包。';
-      const pack = cards.length > 1 ? await packFor(actor, cards, stickerPackBuilder) : undefined;
+      const canPack = cards.length > 1 && Boolean(port.sendStickerPack);
+      const pack = canPack ? await packFor(actor, cards, stickerPackBuilder) : undefined;
       if (!active()) return;
       failure = '没能确认贴纸送达，先看看有没有收到吧。';
-      const receipt = pack ? await sendPack(port, pack) : await port.sendSavedSticker?.(cards[0]!, true);
-      if (!receipt?.messageId) throw Error('missing_sticker_receipt');
-      try { album.markUsed(ids); } catch { api.logger.warn('amadeus sticker usage unavailable'); }
-    } catch {
-      api.logger.warn('amadeus fresh sticker delivery failed');
+      if (pack) {
+        const receipt = await sendPack(port, pack);
+        if (!receipt?.messageId) throw Error('missing_sticker_receipt');
+        try { album.markUsed(ids); } catch { api.logger.warn('amadeus sticker usage unavailable'); }
+      } else {
+        const delivered: string[] = [];
+        for (let i = 0; i < cards.length; i++) {
+          if (!active()) return;
+          const receipt = await port.sendSavedSticker?.(cards[i]!, true);
+          if (!receipt?.messageId) throw Error('missing_sticker_receipt');
+          delivered.push(ids[i]!);
+        }
+        try { album.markUsed(delivered); } catch { api.logger.warn('amadeus sticker usage unavailable'); }
+      }
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : '';
+      const reason = /^[A-Za-z0-9_.:-]{1,64}$/u.test(raw) ? raw : error instanceof Error ? error.name : 'unknown';
+      api.logger.warn('amadeus fresh sticker delivery failed reason=' + reason);
       if (active()) await port.sendText(failure);
     }
     return;

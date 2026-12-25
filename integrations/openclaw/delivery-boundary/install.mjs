@@ -74,9 +74,23 @@ export async function amadeusRelayStickerPack(sock, jid, pack, messageId, lib, q
   async function upload(data, mediaType, packKey) {
     const file = await encryptedStream(data, mediaType, { packKey });
     try {
-      const result = await sock.waUploadToServer(file.encFilePath, {
+      const attempt = () => sock.waUploadToServer(file.encFilePath, {
         mediaType, fileEncSha256B64: file.fileEncSha256.toString('base64'), timeoutMs: 15000,
       });
+      let result;
+      try {
+        result = await attempt();
+      } catch (error) {
+        const code = error?.cause?.code ?? error?.code;
+        const msg = String(error?.message ?? '');
+        const transient = (typeof code === 'string' && /^(?:ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|ENOTFOUND|EAI_AGAIN|UND_ERR_)/u.test(code)) ||
+          /fetch failed|ECONNRESET|ETIMEDOUT|socket|timeout|network/iu.test(msg);
+        if (!transient) throw error;
+        const reason = typeof code === 'string' && /^[A-Z0-9_]{1,48}$/u.test(code) ? code : 'NETWORK';
+        console.warn('AMADEUS_STICKER_PACK_UPLOAD=retry cause=' + reason);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        result = await attempt();
+      }
       if (!result?.directPath) throw Error('sticker_pack_upload_failed');
       return { ...file, directPath: result.directPath };
     } finally {
