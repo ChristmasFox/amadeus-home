@@ -257,6 +257,7 @@ for (const agent of ['main', 'okabe'])
           assert.equal(purpose, 'art_handoff');
           assert.equal(progress, task !== 'clarify' && !offline);
           sent.push(line + (theater ? '+story' : ''));
+          if (medium !== 'sticker') theater?.play(async frame => { frames.push(frame); });
           if (medium === 'sticker' && theater) {
             frames.push(theater.first);
             if (task === 'status-failed') throw Error('receipt unavailable');
@@ -282,6 +283,7 @@ for (const agent of ['main', 'okabe'])
               return receipt;
             },
             async sendIntro(line, theater) {
+              theater?.play(async frame => { frames.push(frame); });
               sent.push(line + (theater ? '+story' : ''));
               if (slow) await status.wait;
               return receipt;
@@ -405,7 +407,7 @@ for (const agent of ['main', 'okabe'])
       if (medium === 'sticker' && !offline) {
         if (quota?.stickerKind === 'animated') assert.match(frames[0]!, /单次最多 3 张/);
         if (task === 'status-failed' || task === 'edit-failed') assert.ok(sent.includes('sticker'));
-        else assert.match(frames.at(-1)!, uncertain ? /送达未确认/ : clarify ? /等待补充/ : failed ? /这次没成/ : /完成啦/);
+        else assert.match(frames.at(-1)!, uncertain ? /还没确认送达/ : clarify ? /等待补充/ : failed ? /这次没成/ : /完成啦/);
         if (task === 'motion-pack') assert.ok(frames.some(frame => frame.includes('1/2')));
         else if (pack) {
           assert.doesNotMatch(frames.join('\n'), /\d+\/\d+/);
@@ -436,7 +438,16 @@ for (const agent of ['main', 'okabe'])
         assert.equal(saved[0]?.uses,1);
         assert.equal(saved[0]?.description,'下雨时用来接招');
       }
-      if (batch) assert.equal(generated.size, task === 'partial' ? 2 : 3);
+      if (batch) {
+        assert.equal(generated.size, task === 'partial' ? 2 : 3);
+        const progress = frames.join('\n');
+        assert.match(progress, /画呀画呀～ 0\/3.*画好啦～ 1\/3.*发送中～.*画呀画呀～ 1\/3/s);
+        if (task === 'partial') {
+          assert.doesNotMatch(progress, /2\/3|3\/3|完成啦/);
+          assert.match(frames.at(-1)!, /这次没成/);
+        } else assert.match(progress, /画好啦～ 3\/3.*发送中～.*完成啦～/s);
+      }
+      if (task === 'unconfirmed') assert.match(frames.at(-1)!, /还没确认送达/);
       if (pack) {
         assert.equal(generated.size, 2);
         const next = recentArt({ group, sender: 'mayuri', request: '继续', messageId: 'next', quoteId: runId,

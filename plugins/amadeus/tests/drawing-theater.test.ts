@@ -38,6 +38,9 @@ test('delegation uses the actual artist, refreshes elapsed time and closes only 
   assert.ok(story);
   assert.equal(job.ack,'交接台词');
   job.play(async s => { edits.push(s); });
+  job.progress({ stage: 'drawing' });
+  await flush();
+  assert.match(edits.shift()!, /画呀画呀/);
   for (const elapsed of [20,40,60,92,120]) {
     ms = elapsed * 1000;
     t.mock.timers.tick(20_000);
@@ -50,7 +53,7 @@ test('delegation uses the actual artist, refreshes elapsed time and closes only 
   t.mock.timers.tick(60_000);
   assert.equal(edits.length,6);
   assert.ok(edits[5]?.includes(story[5].replace(/^\S+ /u, '')));
-  assert.ok(edits[5]?.includes('……「完成啦 02:00」`'));
+  assert.ok(edits[5]?.includes('……「完成啦～ 02:00」`'));
 });
 
 test('queued animation waits for its slot and handles terminal failure', async t => {
@@ -58,16 +61,18 @@ test('queued animation waits for its slot and handles terminal failure', async t
   let start!: () => void;
   const queue = new Promise<void>(resolve => { start = resolve; });
   const job = drawingTheater('okabe','okabe','animation', () => {}, queue);
-  assert.ok(job.first.includes('排队中'));
+  assert.ok(job.first.includes('排队待命'));
   const edits: string[] = [];
   job.play(async s => { edits.push(s); });
   start();
   await flush();
+  job.progress({ stage: 'animating' });
+  await flush();
   t.mock.timers.tick(20_000);
   await flush();
   await job.finish(false);
-  assert.ok(edits[0]?.includes('作战执行中'));
-  assert.ok(edits[1]?.includes('这次没成'));
+  assert.ok(edits[0]?.includes('动画作战中'));
+  assert.ok(edits.at(-1)?.includes('作战失败'));
 });
 
 test('rejected edits are never replayed and the edit window is bounded', async t => {
@@ -90,7 +95,7 @@ test('sticker receipts use the requester voice and Mayuri scenes for every speak
     for (const success of [true, false]) {
       const job = drawingTheater(speaker + '剪纸', 'mayuri', 'sticker', () => {});
       assert.equal(job.ack,speaker + '剪纸');
-      assert.match(job.first, /^`✂️ 真由理[^\n]+……「已接单 00:00」`$/u);
+      assert.match(job.first, /^`✂️ 真由理[^\n]+……「收到啦～ 00:00」`$/u);
       const edits: string[] = [];
       job.play(async body => { edits.push(body); });
       await job.finish(success);
@@ -159,4 +164,44 @@ test('task intros keep a single reaction separate from handoff prose and reject 
   for (const receiptText of ['@mayuri','[react:🤔]','NO_REPLY','MEDIA:/file','a\nb','x'.repeat(121),null]) {
     assert.equal(taskIntro({receiptText,receiptEmoji:'🙄🙄'}),'');
   }
+});
+
+test('single animated stickers never show fractions or change the story on a status edit', async () => {
+  for (const actor of ['main','mayuri','okabe'] as const) {
+    const job = drawingTheater('', actor, 'sticker', () => {}, undefined, { now: () => 0 });
+    const edits: string[] = [];
+    job.play(async body => { edits.push(body); });
+    job.progress({ stage: 'making', animated: true, total: 1 });
+    await flush();
+    for (const stage of ['proof','made'] as const) {
+      job.progress({ stage, completed: 1, total: 1 });
+      await flush();
+    }
+    assert.equal(edits.length, 3);
+    for (const frame of edits) {
+      assert.equal(frame.split('「')[0], job.first.split('「')[0]);
+      assert.doesNotMatch(frame, /\d+\/\d+/);
+    }
+    await job.finish(true);
+  }
+});
+
+test('long waits keep the scene across rapid stage edits and then rotate it', async () => {
+  let ms = 0;
+  const job = drawingTheater('', 'main', 'image', () => {}, undefined, { now: () => ms });
+  const edits: string[] = [];
+  job.play(async body => { edits.push(body); });
+  ms = 180_000;
+  job.progress({ stage: 'drawing' });
+  await flush();
+  ms += 500;
+  job.progress({ stage: 'drawn' });
+  await flush();
+  assert.equal(edits[0]!.split('「')[0], edits[1]!.split('「')[0]);
+  assert.match(edits[1]!, /图像已生成 03:00/);
+  ms += 30_000;
+  job.refresh();
+  await flush();
+  assert.notEqual(edits[1]!.split('「')[0], edits[2]!.split('「')[0]);
+  await job.finish(true);
 });

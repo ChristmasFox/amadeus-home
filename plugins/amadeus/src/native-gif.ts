@@ -59,7 +59,8 @@ export async function readReference(state: string, path: string, session: string
   }
 }
 
-export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn, signal: AbortSignal): Promise<Buffer> {
+export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn, signal: AbortSignal,
+  progress?: (stage: 'preparing' | 'animating') => void): Promise<Buffer> {
   const configured = api.config.agents?.defaults?.mediaModels?.image;
   const configuredLogicalModel = (typeof configured === 'string' ? configured : configured?.primary)?.trim();
   if (!configuredLogicalModel) throw Error('animation_image_model_unconfigured');
@@ -67,6 +68,7 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   const mode = animationReferenceMode(input, available.length > 0);
   const paths = mode === 'none' ? [] : available;
   if (mode !== 'none' && !paths.length) throw Error('animation_reference_missing');
+  if (paths.length) progress?.('preparing');
   const inputImages = await Promise.all(paths.map(async path => {
     try { return await readReference(api.runtime.state.resolveStateDir(), path, turn.session); }
     catch (error) {
@@ -89,6 +91,7 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   };
   signal.throwIfAborted();
   if (!deliveryRuns.animationActive(turn.runId, turn.session)) throw Error('expired_turn');
+  progress?.('animating');
   const { images } = await api.runtime.imageGeneration.generate(request);
   signal.throwIfAborted();
   const gif = images[0]?.buffer;

@@ -417,9 +417,11 @@ async function runMayuriOrder(
         if (video) {
           let stage: 'image' | 'render' = 'image';
           try {
-            const gif = await generateGif(api, { ...work, useReference }, { session, runId, references: paths }, signal);
+            const gif = await generateGif(api, { ...work, useReference }, { session, runId, references: paths }, signal,
+              stage => theater?.progress({ stage }));
             if (!active()) return;
             stage = 'render';
+            theater?.progress({ stage: 'converting' });
             bytes = await (options.animationRenderer ?? renderAnimation)(work, signal, gif);
           } catch (error) {
             failure = animationFailures[animationFailure(stage, error, signal)];
@@ -441,6 +443,7 @@ async function runMayuriOrder(
             prompt: imageReferencePrompt(work.extraPrompts[index - 1] ?? work.prompt, work.referenceMode),
             ...(useReference ? { inputImages: refs } : {}),
           };
+          theater?.progress({ stage: 'drawing', completed: index, total: count });
           const { images } = await api.runtime.imageGeneration.generate(params).catch(error => {
             const reason = classifyImageGenerationFailure(error);
             if (reason !== 'unknown') failure = fallbackMessage('chinese', {
@@ -452,6 +455,7 @@ async function runMayuriOrder(
           bytes = images[0].buffer;
         }
         if (!active()) return;
+        theater?.progress(video ? { stage: 'videoReady' } : { stage: 'drawn', completed: index + 1, total: count });
         const mimeType = video ? 'video/mp4' : imageType(bytes);
         const asset = {
           bytes, mimeType, byteSize: bytes.length, ...(video ? { gifPlayback: work.loop } : {}),
@@ -463,6 +467,7 @@ async function runMayuriOrder(
         if (!active()) return;
         failure = '当前作品已尝试发送，送达情况未确认。';
         outcome = 'unknown';
+        theater?.progress({ stage: 'sending' });
         const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption, count > 1);
         if (!sent?.messageId) throw Error('artwork_unconfirmed');
         rememberArt(brief, sent.messageId, work.action, video ? work.prompt : work.extraPrompts[index - 1] ?? work.prompt);
@@ -502,7 +507,7 @@ async function runMayuriOrder(
     if (sticker) {
       sticker.finish(outcome === 'sent' || outcome === 'unknown' || outcome === 'clarify' ? outcome : 'failed');
     } else if (active()) {
-      await theater?.finish(success);
+      await theater?.finish(outcome === 'unknown' || outcome === 'clarify' ? outcome : success);
       const terminalIcon = outcome === 'clarify' ? '❓' : success ? '✅' : '❌';
       if (accepted) {
         if (directSelf) await port.endImageStatus?.(terminalIcon)?.catch(() => undefined);

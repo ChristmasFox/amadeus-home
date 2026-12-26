@@ -762,10 +762,10 @@ test('a long animation order overlaps the next generation with a local proof and
   job.plan.finalize({});
   await started.promise;
   assert.equal(job.requests.length, 2);
-  assert.ok(!job.messages.some(line => line.includes('已出稿')));
+  assert.ok(!job.messages.some(line => line.includes('出稿啦～')));
   proof.resolve();
   await new Promise(resolve => setImmediate(resolve));
-  assert.ok(job.messages.some(line => line.includes('已出稿 1/2')));
+  assert.ok(job.messages.some(line => line.includes('出稿啦～ 1/2')));
   assert.deepEqual(job.packs, []);
   second.resolve();
   await Promise.all(job.jobs);
@@ -793,11 +793,14 @@ for (const actor of ['main', 'okabe', 'mayuri']) {
       assert.doesNotMatch(JSON.stringify([job.requests, job.reviews, job.messages, job.reports]), /晨星与晚风/);
       assert.equal(job.theaters, 1);
       assert.deepEqual(job.reactions, [actor + '✂️', actor + '✅']);
-      if (operation === 'animate') assert.ok(job.messages.some(line => line.includes('已制作 1/2')));
-      else assert.doesNotMatch(job.messages.join('\n'), /\d+\/\d+/);
-      assert.ok(job.messages.some(line => line.includes('打包中')));
-      assert.ok(job.messages.some(line => line.includes('发送中')));
-      assert.match(job.messages.at(-1)!, /完成啦/);
+      const frames = job.messages.join('\n');
+      const expected = actor === 'main' ? ['已制作', '打包中', '发送中', '实验完成']
+        : actor === 'okabe' ? ['制作完毕', '成果封装中', '成果传输中', '作战成功']
+        : ['做好啦～', '打包中～', '发送中～', '完成啦～'];
+      if (operation === 'animate') assert.ok(frames.includes(expected[0] + ' 1/2'));
+      else assert.doesNotMatch(frames, /\d+\/\d+/);
+      for (const label of expected.slice(1)) assert.ok(frames.includes('「' + label + ' '));
+      assert.ok(job.messages.at(-1)!.includes('「' + expected[3] + ' '));
       assert.deepEqual(job.captions, []);
       assert.deepEqual(job.messages.filter(line => line.endsWith(':pack')), [actor + ':pack']);
       assert.deepEqual(pack.stickers.map(item => item.isAnimated), Array(2).fill(operation === 'animate'));
@@ -921,7 +924,7 @@ test('failed batches never leak a partial sticker, retry as singles or archive w
     assert.equal(job.theaters, 1);
     const unknown = fault === 'transport' || fault === 'receipt';
     assert.deepEqual(job.reactions, ['mayuri✂️', unknown ? 'mayuri❓' : 'mayuri❌']);
-    assert.match(job.messages.at(-1)!, unknown ? /送达未确认/ : /这次没成/);
+    assert.match(job.messages.at(-1)!, unknown ? /还没确认送达/ : /这次没成/);
     assert.deepEqual(new StickerAlbum(join(state, 'life.json'), group).list(), []);
   }
 });
@@ -1470,11 +1473,12 @@ for (const operation of ['create', 'animate']) {
       const frames = job.messages.join('\n');
       if (operation === 'create') {
         assert.doesNotMatch(frames, /\d+\/\d+/);
-        assert.match(frames, /正在验稿/);
+        assert.match(frames, /画整版啦～.*整版画好啦～.*裁切中～.*正在验稿/s);
+        assert.doesNotMatch(frames, /出稿啦～/);
       } else {
         assert.ok(frames.includes('0/' + count));
-        assert.ok(frames.includes('已出稿 1/' + count));
-        assert.ok(frames.includes('已制作 1/' + count));
+        assert.ok(frames.includes('出稿啦～ 1/' + count));
+        assert.ok(frames.includes('做好啦～ 1/' + count));
       }
       assert.match(frames, /打包中/);
       assert.equal(job.packs.length, 1);

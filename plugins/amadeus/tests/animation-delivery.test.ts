@@ -204,8 +204,9 @@ for (const agent of ['main', 'okabe', 'mayuri']) for (const chat of ['direct', '
   assert.equal(prompts.length, 1);
   assert.match(prompts[0]!, /橘猫追鱼/u);
   if (chat !== 'group') {
-    assert.equal(edits.length, 1);
-    assert.match(edits[0]!, /完成啦/u);
+    assert.match(edits.join(' '), /转码中|转格式中|格式转换中/);
+    assert.match(edits.at(-2)!, /发送中|成果传输中/);
+    assert.match(edits.at(-1)!, /完成啦|实验完成|作战成功/u);
   }
   assert.deepEqual(sent, [...start, '在呢', ...(delegated ? ['mayuri:video', 'mayuri:✅'] : ['video:猫追上啦！', '✅'])]);
 });

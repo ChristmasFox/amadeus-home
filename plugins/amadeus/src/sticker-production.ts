@@ -160,7 +160,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
       const overlap = !cells && next && !next.reuse && ['create', 'edit', 'animate'].includes(next.item.action);
       const [current, following] = await Promise.all([
         proof(plan, source).then(value => {
-          if (plans.length > 1 && active()) progress?.({ stage: 'proof', completed: index + 1, total: plans.length });
+          if (!sheet && plans.length > 1 && active()) progress?.({ stage: 'proof', completed: index + 1, total: plans.length });
           return value;
         }),
         overlap ? generate(next) : undefined,
@@ -247,9 +247,11 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
   for (const pass of ['original', 'redraw'] as const) {
     check();
     const redraw = pass === 'redraw';
-    if (redraw) progress?.({ stage: 'redraw' });
+    progress?.({ stage: redraw ? 'redraw' : 'sheet' });
     const request = redraw ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout, issue) : sheet;
     const image = await generate(first, redraw ? first.itemId + '-redraw' : first.itemId, request);
+    progress?.({ stage: 'sheetReady' });
+    progress?.({ stage: 'cutting' });
     const page = await splitPage(image);
     if (!page || page.cells.some(cell => !cell)) await retainRejectedSheet(api, scope, first.itemId, pass, image);
     if (!redraw && (!page || page.damaged)) {

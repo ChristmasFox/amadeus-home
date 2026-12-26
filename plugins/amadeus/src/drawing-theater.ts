@@ -1,4 +1,4 @@
-import { asyncReceipt, type AsyncReceipt, type ReceiptFrame } from './async-receipt.js';
+import { asyncReceipt, type ReceiptFrame } from './async-receipt.js';
 import { library, type Artist } from './theater-library.js';
 
 const recent = new WeakMap<object, number>();
@@ -38,25 +38,51 @@ export function albumScope(session: string, conversation: string) {
 
 const clocks = [0, 20, 40, 80, 120, 180];
 export const artistNames = { main: '红莉栖', mayuri: '真由理', okabe: '冈部' };
-export type DrawingTheater = AsyncReceipt;
+export type DrawingTheater = ReturnType<typeof drawingTheater>;
+export type AnimationStage = 'preparing' | 'animating' | 'converting' | 'videoReady';
+type ArtProgress =
+  | { stage: AnimationStage }
+  | { stage: 'drawing' | 'drawn'; completed?: number; total?: number };
 export type StickerProgress =
-  | { stage: 'accepted' | 'redraw' | 'review' | 'packing' | 'sending' }
+  | { stage: 'accepted' | 'sheet' | 'sheetReady' | 'cutting' | 'redraw' | 'review' | 'packing' | 'sending' }
   | { stage: 'making'; animated: boolean; total: number; requested?: number }
   | { stage: 'repair'; position: number }
   | { stage: 'proof' | 'made'; completed: number; total: number };
 
-function stickerClock(progress: StickerProgress, status: string, animated: boolean) {
-  switch (progress.stage) {
-    case 'accepted': return '已接单';
-    case 'making': return animated && progress.total > 1 ? status + ' 0/' + progress.total : status;
-    case 'proof': return animated ? '已出稿 ' + progress.completed + '/' + progress.total : '已出稿';
-    case 'redraw': return '正在重画整版';
-    case 'review': return '正在验稿';
-    case 'repair': return '补画第 ' + progress.position + ' 张';
-    case 'made': return animated ? '已制作 ' + progress.completed + '/' + progress.total : '已制作';
-    case 'packing': return '打包中';
-    case 'sending': return '发送中';
+const labels = {
+  accepted: { main: '已受理', mayuri: '收到啦～', okabe: '作战受理' },
+  queued: { main: '排队中', mayuri: '排队中～', okabe: '排队待命' },
+  drawn: { main: '图像已生成', mayuri: '画好啦～', okabe: '绘图成果就绪' },
+  preparing: { main: '读取素材中', mayuri: '读素材啦～', okabe: '素材载入中' },
+  animating: { main: '动画生成中', mayuri: '动呀动呀～', okabe: '动画作战中' },
+  converting: { main: '转码中', mayuri: '转格式中～', okabe: '格式转换中' },
+  videoReady: { main: '转码完成', mayuri: '动图做好啦～', okabe: '影片就绪' },
+  making: { main: '贴纸制作中', mayuri: '剪剪贴贴～', okabe: '贴纸制造中' },
+  sheet: { main: '整版绘制中', mayuri: '画整版啦～', okabe: '整版绘制作战中' },
+  sheetReady: { main: '整版已出稿', mayuri: '整版画好啦～', okabe: '整版原稿就绪' },
+  cutting: { main: '整版裁切中', mayuri: '裁切中～', okabe: '裁切作战中' },
+  proof: { main: '已出稿', mayuri: '出稿啦～', okabe: '初稿就绪' },
+  redraw: { main: '整版重绘中', mayuri: '正在重画整版～', okabe: '整版重绘作战中' },
+  review: { main: '核对画稿中', mayuri: '正在验稿～', okabe: '成果检验中' },
+  made: { main: '已制作', mayuri: '做好啦～', okabe: '制作完毕' },
+  packing: { main: '打包中', mayuri: '打包中～', okabe: '成果封装中' },
+  sending: { main: '发送中', mayuri: '发送中～', okabe: '成果传输中' },
+  sent: { main: '实验完成', mayuri: '完成啦～', okabe: '作战成功' },
+  failed: { main: '实验失败', mayuri: '这次没成', okabe: '作战失败' },
+  clarify: { main: '等待补充', mayuri: '等待补充～', okabe: '等待补充情报' },
+  unknown: { main: '送达未确认', mayuri: '还没确认送达', okabe: '传输结果未确认' },
+};
+
+function progressLabel(artist: Artist, event: StickerProgress | ArtProgress, animated: boolean) {
+  if (event.stage === 'repair') {
+    const target = '第 ' + event.position + ' 张';
+    return { main: '补绘' + target, mayuri: '补画' + target + '～', okabe: '修复' + target }[artist];
   }
+  const label = event.stage === 'drawing' ? library[artist].clock : labels[event.stage][artist];
+  if (!('total' in event) || !event.total || event.total <= 1) return label;
+  if (!animated && (event.stage === 'making' || event.stage === 'proof' || event.stage === 'made')) return label;
+  const count = event.stage === 'making' ? 0 : event.completed;
+  return count === undefined ? label : label + ' ' + count + '/' + event.total;
 }
 
 export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'animation' | 'sticker',
@@ -70,32 +96,33 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
   const story = !sticker && storyRoll < 0.2 ? pick(book.stories) : undefined;
   const scenes = sticker ? paperScenes[artist] : book.phases;
   const icon = sticker ? '✂️' : '🎨';
-  const status = sticker ? (artist === 'mayuri' ? '剪剪贴贴～' : '贴纸制作中') : video && artist === 'mayuri' ? '动呀动呀～' : book.clock;
   let phase = -1;
+  let lastSceneAt = 0;
   let line = '';
-  let progress: StickerProgress = { stage: 'accepted' };
+  let progress: StickerProgress | ArtProgress = { stage: 'accepted' };
   let animated = false;
   let lastProgressAt = 0;
 
   function frame({ time, activeMs, outcome }: ReceiptFrame) {
-    let clock = sticker ? stickerClock(progress, status, animated) : status;
+    let clock = progressLabel(artist, progress, animated);
     const quota = limit ? '单次最多 ' + limit + ' 张 · ' : '';
     if (outcome === 'clarify' || outcome === 'unknown') {
-      return '`' + icon + ' ' + quota + (outcome === 'clarify' ? '等待补充' : '送达未确认') + ' ' + time + '`';
+      return '`' + icon + ' ' + quota + labels[outcome][artist] + ' ' + time + '`';
     }
     if (outcome !== undefined) {
       const success = outcome === 'sent';
-      clock = success ? '完成啦' : '这次没成';
+      clock = labels[outcome][artist];
       if (sticker) line = artistNames[artist] + (success ? '把新贴纸捧到了你面前' : '把没剪好的彩纸放到了一旁');
       else line = !success ? pick(book.failures)
         : video ? pick(videoEndings[artist])
         : story && phase >= 4 ? story[5] : pick(book.endings);
     } else if (activeMs === undefined) {
-      clock = '排队中';
+      clock = labels.queued[artist];
       line = sticker ? artistNames[artist] + '把你的贴纸委托夹进了手账' : '🎟️ ' + artistNames[artist] + '把动图排在了上一份委托后面';
     } else {
       const next = sticker && progress.stage === 'accepted' ? 0 : clocks.filter(t => activeMs >= t * 1000).length - 1;
-      if (next !== phase || phase === 5) {
+      if (next !== phase || (phase === 5 && activeMs - lastSceneAt >= 30_000)) {
+        lastSceneAt = activeMs;
         phase = Math.max(0, next);
         line = (story && phase < 5 ? story[phase] : undefined) ?? pick(scenes[phase]!);
       }
@@ -107,7 +134,7 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
   const receipt = asyncReceipt({ mode: 'theater', ack, queue, now, active, frame, log: stage => log(owner + ' ' + medium + ' ' + stage) });
   return {
     ...receipt,
-    progress(event: StickerProgress) {
+    progress(event: StickerProgress | ArtProgress) {
       if (event.stage === 'making') {
         animated = event.animated;
         if (event.requested) limit = event.requested > event.total ? event.total : undefined;

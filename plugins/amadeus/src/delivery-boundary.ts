@@ -9,7 +9,7 @@ import type { StickerPack } from './sticker-pack.js';
 import { readFileSync } from 'node:fs';
 import { photoPrefix, resolvePhoto } from './status-photo.js';
 import { LabLifeStateStore } from './lab-life-state.js';
-import { mediaArtist, albumScope, drawingTheater, type DrawingTheater } from './drawing-theater.js';
+import { mediaArtist, albumScope, drawingTheater, type AnimationStage, type DrawingTheater } from './drawing-theater.js';
 import { TEST_GROUP_IDS, WORKSHOP_MODEL } from './thinking-level.js';
 import { matchesAi, readExternalAis, groupAis, resetExternalInvitations, resolveAiMentions } from './external-ais.js';
 import { animationFailures, type AnimationStatus } from './animation-status.js';
@@ -503,7 +503,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       if (envelope.silent || !envelope.parts.every(part => part.kind === 'text')) return;
       return envelope.parts.map(part => part.text).join('\n\n');
     },
-    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string, animationStatus?: AnimationStatus, queue?: Promise<void>, intro: TaskIntro & { deliverAs?: 'self' | 'mayuri' } = {}): Promise<string> {
+    async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string, animationStatus?: AnimationStatus, queue?: Promise<void>, intro: TaskIntro & { deliverAs?: 'self' | 'mayuri' } = {},
+      subscribe?: (update: (stage: AnimationStage) => void) => void): Promise<string> {
       const agentId = animationAgent(sessionKey);
       const port = completionPorts.get(sessionKey);
       const active = () => deliveryRuns.runIdFor(sessionKey) === runId && !deliveryRuns.agentFailed(runId)
@@ -526,6 +527,12 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       const message = theater ? theater.ack || theater.first : await lifecycleMessageEnricher({ ...lifecycleSemanticInput(input, kind), medium: 'animation', ...(animationStatus ? { animationStatus } : {}) });
       if (!message || !active()) return '';
       if (kind === 'accepted') await port.send(lifecycleEnvelope(input, kind, message), undefined, theater);
+      if (theater && subscribe) {
+        // The renderer may resume before the receipt's queue clock starts.
+        const listen = () => subscribe(stage => theater.progress({ stage }));
+        if (queue) void queue.then(listen, () => {});
+        else listen();
+      }
       return message;
     },
     async acceptImageGeneration(input: ImageGenerationLifecycleInput): Promise<void> {
@@ -578,6 +585,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             ...(task?.delegate ? { delegated: true } : {}),
           });
           await sendLifecycleNotice(input, 'accepted', message, theater);
+          theater?.progress({ stage: 'drawing' });
         });
       } catch {
         api.logger.warn(`amadeus image lifecycle ${JSON.stringify({ task_id: input.taskId, stage: 'accepted', final_status: 'notification_failed' })}`);
@@ -621,6 +629,9 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
               taskId: input.taskId, agentId: input.requesterAgentId, sessionKey: input.sessionKey, channel: input.channel,
               ...requestContext,
             });
+            const task = imageStatusPorts.get(input.taskId);
+            if (task?.sessionKey === input.sessionKey && task.conversationId === input.conversationId)
+              task.theater?.progress({ stage: 'drawn' });
             const config = configFor(api);
             try {
               completionImages = await Promise.all(parts.map((part) => resolveRegisteredImageModelInput(config, part)));
@@ -822,6 +833,12 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             return receipt;
           },
           sendAttachment: async (part: AttachmentPart) => {
+            if (animationRun === envelope.runId && part.mimeType.startsWith('video/')) {
+              animationTheater?.progress({ stage: 'sending' });
+            } else if (envelope.origin === 'media_completion' && part.mimeType.startsWith('image/')) {
+              const taskId = imageTaskId(envelope.runId);
+              if (taskId) imageStatusPorts.get(taskId)?.theater?.progress({ stage: 'sending' });
+            }
             const receipt = await sendAttachment(part); visible = true;
             if (receipt.messageId && !part.assetId.startsWith(photoPrefix)) {
               const video = receipt.providerPrimitive === 'video';

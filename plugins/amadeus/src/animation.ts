@@ -1,3 +1,4 @@
+import type { AnimationStage } from './drawing-theater.js';
 import { geometryFields, artQuality, MAX_ART_PROMPT, qualityField, referenceModeField, referenceModes, validArtPrompt } from './mayuri-art.js';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -50,7 +51,7 @@ export async function renderAnimation(input: Pick<Animation, 'seconds' | 'loop'>
   }
 }
 
-type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string, status?: AnimationStatus, queue?: Promise<void>, intro?: TaskIntro) => Promise<string>;
+type AnimationNotice = (runId: string, session: string, kind: 'accepted' | 'failed', subject: string, status?: AnimationStatus, queue?: Promise<void>, intro?: TaskIntro, subscribe?: (update: (stage: AnimationStage) => void) => void) => Promise<string>;
 
 export function registerAnimation(api: OpenClawPluginApi, renderClip: (input: Animation, signal: AbortSignal, gif: Buffer) => Promise<Buffer> = renderAnimation, notice?: AnimationNotice): void {
   api.registerTool(context => {
@@ -93,8 +94,19 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip: (input: An
     }
     const subject = input.prompt;
     const prior = tail;
+    // Rendering can advance while the receipt is still being delivered.
+    let latest: AnimationStage | undefined;
+    let listener: ((stage: AnimationStage) => void) | undefined;
+    const subscribe = (update: (stage: AnimationStage) => void) => {
+      listener = update;
+      if (latest) update(latest);
+    };
+    function progress(stage: AnimationStage) {
+      latest = stage;
+      listener?.(stage);
+    }
     const notify = async (kind: 'accepted' | 'failed', status?: AnimationStatus) => {
-      try { return await notice?.(runId, session, kind, subject, status, kind === 'accepted' ? prior : undefined, input); }
+      try { return await notice?.(runId, session, kind, subject, status, kind === 'accepted' ? prior : undefined, input, kind === 'accepted' ? subscribe : undefined); }
       catch { api.logger.warn('amadeus animation notification failed stage=' + kind); return undefined; }
     };
     const deadline = AbortSignal.timeout(480_000);
@@ -113,12 +125,14 @@ export function registerAnimation(api: OpenClawPluginApi, renderClip: (input: An
       if (prior) await prior;
       check();
       stage = 'image';
-      const gif = await generateGif(api, input, { session, runId, references }, signal);
+      const gif = await generateGif(api, input, { session, runId, references }, signal, progress);
       check();
       stage = 'render';
+      progress('converting');
       const bytes = await renderClip(input, signal, gif);
       check();
       stage = 'registration';
+      progress('videoReady');
       const part = registerAnimationAsset(runId, bytes, input.loop === true);
       api.logger.info('amadeus animation ready format=gif seconds=' + (input.seconds ?? 5) + ' bytes=' + bytes.length);
       return [part];

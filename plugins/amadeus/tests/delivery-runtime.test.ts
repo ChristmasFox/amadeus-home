@@ -348,6 +348,7 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
     };
     const conversationId = scenario === 'direct' ? 'peer' : scenario === 'other-group' ? '123456@g.us' : [...TEST_GROUP_IDS][0]!;
     const sessionKey = scenario === 'direct' ? 'agent:main:whatsapp:secondary:direct:peer' : scenario === 'original' ? 'whatsapp:dup-guard-session' : `agent:main:whatsapp:group:${conversationId}:thread:whatsapp-account-secondary`;
+    const frames: string[] = [];
     const taskId = '00000000-0000-4000-8000-00000000078' + index;
     const plan = boundary.createWhatsAppPlan({
       sessionKey, accountId: 'secondary', conversationId, messageId: 'msg-dup', inboundVoice: false,
@@ -363,7 +364,8 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
       endImageStatus: async emoji => { reactions.push('creator:' + emoji); },
       sendText: async (text, _progress, theater) => {
         if (!sends.length && local) {
-          assert.ok(theater?.first.includes(delegated ? library.mayuri.clock : library.main.clock));
+          assert.ok(theater?.first.includes(delegated ? '收到啦～' : '已受理'));
+          theater?.play(async frame => { frames.push(frame); });
           assert.equal(text,scenario === 'offline' ? theater?.first : delegated ? '真由理来画这只猫。' : '我来画这只猫。');
           ack = text;
         }
@@ -406,6 +408,10 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
       taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId,
       attachments: [{ type: 'image', path: generatedPath, mimeType: 'image/png' }],
     });
+    if (local) {
+      assert.ok(frames[0]?.includes(delegated ? library.mayuri.clock : library.main.clock));
+      assert.match(frames.at(-1)!, /画好啦|图像已生成/);
+    }
     const handoff = scenario === 'handoff';
     assert.equal(route.mayuriSessionKey, handoff ? `agent:mayuri:whatsapp:group:${conversationId}:thread:whatsapp-account-mayuri` : undefined);
     const captionSession = route.mayuriSessionKey ?? sessionKey;
@@ -422,6 +428,10 @@ test('detached image receipt, caption and duplicate guard: ' + scenario, async (
     await boundary.finishImageGeneration({
       taskId, sessionKey, requesterAgentId: 'main', channel: 'whatsapp', accountId: 'secondary', conversationId,
     });
+    if (local) {
+      assert.match(frames.at(-2)!, /发送中/);
+      assert.match(frames.at(-1)!, /完成啦|实验完成/);
+    }
     assert.deepEqual(reactions, handoff ? ['creator:', 'mayuri:🎨', 'mayuri:✅'] :
       scenario === 'disconnected' ? ['creator:', 'mayuri:🎨', 'creator:🎨', 'creator:✅'] : ['creator:🎨', 'creator:✅']);
     assert.deepEqual(sends, [
