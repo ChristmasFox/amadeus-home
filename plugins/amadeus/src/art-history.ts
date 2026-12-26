@@ -4,6 +4,7 @@ import { stickerLimit, type ArtBrief, type ArtMedium, type StickerContinuation }
 
 type Work = { medium: ArtMedium; idea: string; caption: string; editable?: boolean };
 type Entry = Work & {
+  image?: import('./delivery-envelope.js').AttachmentPart;
   scope: string; group: string; requestId: string; outputId: string; expires: number; request: string;
   pack?: Readonly<{ stickerKind: StickerContinuation['stickerKind']; count: number; name?: string | undefined }>;
 };
@@ -196,11 +197,34 @@ export function trackNativeArt(brief: ArtBrief, medium: 'image' | 'animation', i
   if (memory.pending.size > 128) memory.pending.delete(memory.pending.keys().next().value!);
 }
 
-export function nativeArtReceipt(group: string, medium: 'image' | 'animation', id: string, messageId: string) {
+export function nativeArtReceipt(group: string, medium: 'image' | 'animation', id: string, messageId: string, image?: Entry['image']) {
   prune(Date.now());
   const pending = memory.pending.get(medium + ':' + id);
   if (!pending || pending.brief.group !== group || pending.receipts.has(messageId) || pending.receipts.size >= 4) return;
   const index = pending.receipts.size;
   pending.receipts.add(messageId);
   rememberArt(pending.brief, messageId, medium, pending.prompts[index] ?? pending.prompts[0]!);
+  if (medium === 'image' && image && pending.prompts.length === 1) bindArtwork(pending.brief, messageId, image);
+}
+
+export function bindArtwork(brief: ArtBrief, outputId: string, image: NonNullable<Entry['image']>) {
+  const scope = scopeOf(brief);
+  if (!scope || !image.sha256 || !image.mimeType.startsWith('image/')) return;
+  const entry = memory.entries.find(item => item.scope === scope && item.requestId === brief.messageId &&
+    item.outputId === outputId && item.medium === 'image');
+  if (!entry) return;
+  const { assetId, mimeType, byteSize, sha256 } = image;
+  entry.image = { kind: 'attachment', assetId, mimeType, disposition: 'inline', fileName: 'reference', sha256,
+    ...(byteSize ? { byteSize } : {}) };
+  savePersisted(Date.now());
+}
+
+export function latestArtwork(group: string, requester: string, now = Date.now()) {
+  if (!group || !requester) return;
+  prune(now);
+  const images = memory.entries.filter(item => item.group === group && item.medium === 'image');
+  const last = images.at(-1);
+  if (!last?.image || last.scope !== JSON.stringify([group, requester]) ||
+      images.some(item => item !== last && item.requestId === last.requestId)) return;
+  return { image: last.image, request: last.request, outputId: last.outputId };
 }

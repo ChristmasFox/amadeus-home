@@ -322,6 +322,21 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
   }
   facts.stickerContinuation ??= boundary.resolveStickerContinuation?.(group, String(event.id), rawText, replyContext?.id ?? params.msg.quote?.id);
   const route = boundary.resolveInboundRoute(facts, intent);
+  const recipient = route?.ownerAccount ?? route?.targetAccount ?? mentionedAccount ?? 'secondary';
+  if (recipient === accountId && !hasQuote && !payload.media && !payload.mediaList?.length &&
+      !mentionedOther && (route?.kind === 'chat' || route?.kind === 'direct_art_group') &&
+      intent?.kind === 'classified' && boundary.sharedArtwork && typeof amadeusTurnJournal === 'function' &&
+      (intent.requestRelation?.value === 'revise' || intent.requestRelation?.value === 'continue' ||
+       intent.toolDomain?.value === 'art' || (intent.upscale && intent.upscale.value !== 'none'))) {
+    try {
+      const orders = amadeusTurnJournal().artOrders(group, sender.lid || sender.e164, event.id);
+      const image = orders?.scope && await boundary.sharedArtwork(group, orders.scope, rawText);
+      if (image) {
+        payload.media = image;
+        payload.mediaList = [image];
+      }
+    } catch { /* An unavailable reference must not block clarification. */ }
+  }
   if (route?.kind === 'direct_art_group' || route?.kind === 'clarify_sticker_continuation') {
     return route.ownerAccount !== accountId ? { skip: true } : { claim: true };
   }

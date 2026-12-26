@@ -2,7 +2,7 @@ import { artFailureText, cappedStickerOrder } from './art-failure.js';
 import { animationFailure, animationFailures } from './animation-status.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
-import { rememberArt, trackNativeArt } from './art-history.js';
+import { bindArtwork, rememberArt, trackNativeArt } from './art-history.js';
 import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
@@ -18,7 +18,7 @@ import { deliverSticker, artworkCaption, listStickers, resolveSticker, startStic
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
-import { imageReferencePrompt } from './image-assets.js';
+import { imageReferencePrompt, imageAssetAttachment, importImageBytes } from './image-assets.js';
 import { taskIntro } from './task-intro.js';
 import { MAX_ART_PROMPT, validArtPrompt, type ArtBrief, type ArtOrderState, type Delegation } from './mayuri-art.js';
 
@@ -473,6 +473,13 @@ async function runMayuriOrder(
         const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption, count > 1);
         if (!sent?.messageId) throw Error('artwork_unconfirmed');
         rememberArt(brief, sent.messageId, work.action, video ? work.prompt : work.extraPrompts[index - 1] ?? work.prompt);
+        if (!video && count === 1 && brief.orders?.scope) {
+          try {
+            const stored = await importImageBytes(configFor(api), bytes, mimeType, 'generated',
+              { channel: 'whatsapp', conversationId: brief.group, messageId: sent.messageId }, AbortSignal.timeout(5000));
+            bindArtwork(brief, sent.messageId, imageAssetAttachment(stored, 'inline'));
+          } catch { api.logger.warn('amadeus shared artwork registration unavailable'); }
+        }
         if (index + 1 < count) {
           confirmed = index + 1;
           failure = '其余图片未能完成。';

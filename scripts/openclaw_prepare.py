@@ -580,7 +580,8 @@ LEGACY_COMPANION_TOOLS = ['memory_search', 'memory_get', 'amadeus_remember', 'im
 COMPANION_PRE_STICKER = [*LEGACY_COMPANION_TOOLS, 'amadeus_animation']
 COMPANION_PRE_STATUS_PHOTO = [*COMPANION_PRE_STICKER, 'amadeus_sticker']
 COMPANION_PRE_DELEGATE = [*COMPANION_PRE_STATUS_PHOTO, 'amadeus_status_photo']
-COMPANION_TOOLS = [*COMPANION_PRE_DELEGATE, 'amadeus_delegate']
+COMPANION_PRE_UPSCALE = [*COMPANION_PRE_DELEGATE, 'amadeus_delegate']
+COMPANION_TOOLS = [*COMPANION_PRE_UPSCALE, 'amadeus_image_upscale']
 
 
 def ensure_companion_animation(whatsapp: dict) -> None:
@@ -590,7 +591,7 @@ def ensure_companion_animation(whatsapp: dict) -> None:
             continue
         groups = account.get('groups')
         if any(groups == {'*': {'requireMention': True, 'tools': {'allow': tools}}}
-               for tools in (LEGACY_COMPANION_TOOLS, COMPANION_PRE_STICKER, COMPANION_PRE_STATUS_PHOTO, COMPANION_PRE_DELEGATE)):
+               for tools in (LEGACY_COMPANION_TOOLS, COMPANION_PRE_STICKER, COMPANION_PRE_STATUS_PHOTO, COMPANION_PRE_DELEGATE, COMPANION_PRE_UPSCALE)):
             groups['*']['tools']['allow'] = list(COMPANION_TOOLS)
         elif groups != {'*': {'requireMention': True, 'tools': {'allow': COMPANION_TOOLS}}}:
             raise ValueError(f'unexpected {name} group policy; refusing to overwrite')

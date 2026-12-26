@@ -172,7 +172,10 @@ export const WeaponMasteryParameters = Type.Object({
   personId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   personAlias: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   playerName: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-  accountId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+  accountId: Type.Optional(Type.String({
+    pattern: '^account\\.[a-zA-Z0-9_-]+$', maxLength: 128,
+    description: 'Only a verified official PUBG account ID. Omit when using personId, personAlias or playerName. Never use Steam or messaging identifiers.',
+  })),
   weapon: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 64,

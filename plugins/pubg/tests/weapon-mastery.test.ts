@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  WeaponMasteryParameters,
   fetchWeaponMastery,
   normalizePubgApiKey,
   parseWeaponMasterySummaries,
@@ -93,4 +94,10 @@ test('fetchWeaponMastery sends single Bearer header and parses official response
   assert.equal(seenAuth, 'Bearer test-token-123');
   assert.equal(seenUrl, 'https://api.pubg.com/shards/steam/players/account.29044012052444c0848d617ba100fe1e/weapon_mastery');
   assert.equal(weapons[0]?.total.kills, 884);
+});
+
+test('weapon tool advertises the official account identifier format', () => {
+  const format = new RegExp(WeaponMasteryParameters.properties.accountId.pattern!);
+  assert.ok(format.test('account.valid_id-123'));
+  for (const invalid of ['person:owner', '123456', 'accountXabc', 'account.']) assert.ok(!format.test(invalid));
 });

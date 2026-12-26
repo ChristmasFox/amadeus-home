@@ -147,12 +147,12 @@ test('registered memory tool can add, replace and forget one group fact without 
   const prompt = hooks.get('before_prompt_build')!({}, { sessionKey: GROUP, runId: 'memory-tool' });
   const tool = createTool(ctx(dir, GROUP, false));
   assert.equal(tool.name, 'amadeus_remember');
-  const schema = tool.parameters as { properties: Record<'text' | 'previousText', { maxLength: number }> };
+  const schema = tool.parameters as { properties: {text: {maxLength:number}; previousText: {anyOf: {maxLength?:number}[]}} };
   assert.equal(schema.properties.text.maxLength, MAX_ENTRY_CHARS);
-  assert.equal(schema.properties.previousText.maxLength, MAX_ENTRY_CHARS);
+  assert.equal(schema.properties.previousText.anyOf[0]?.maxLength, MAX_ENTRY_CHARS);
   for (const field of ['text', 'scope=public', 'action=forget', 'action=replace', 'previousText']) assert.ok(prompt.appendSystemContext.includes(field));
   const path = join(dir, groupMemoryRelativePath(GROUP));
-  const added = await tool.execute('add', { text: '周五围棋活动', scope: 'public' });
+  const added = await tool.execute('add', { text: '周五围棋活动', scope: 'public', action: 'add', previousText: null, event: null });
   assert.equal((added.details as { status: string }).status, 'added');
   const before = await readFile(path, 'utf8');
   assert.match(before, /周五围棋活动/u);

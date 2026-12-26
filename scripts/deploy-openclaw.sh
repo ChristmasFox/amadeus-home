@@ -1355,7 +1355,7 @@ for channel in ('whatsapp', 'telegram'):
         for companion_id in ('okabe', 'mayuri'):
             if companion_id in channel_config.get('accounts', {}):
                 companion_group = channel_config['accounts'][companion_id].get('groups')
-                if companion_group != {'*': {'requireMention': True, 'tools': {'allow': ['memory_search', 'memory_get', 'amadeus_remember', 'image_generate', 'amadeus_animation', 'amadeus_sticker', 'amadeus_status_photo', 'amadeus_delegate']}}}:
+                if companion_group != {'*': {'requireMention': True, 'tools': {'allow': ['memory_search', 'memory_get', 'amadeus_remember', 'image_generate', 'amadeus_animation', 'amadeus_sticker', 'amadeus_status_photo', 'amadeus_delegate', 'amadeus_image_upscale']}}}:
                     raise SystemExit(f'{companion_id} group policy must require a mention and keep the narrow tool set')
     for groups in scopes:
         if not isinstance(groups, dict):

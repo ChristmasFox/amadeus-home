@@ -237,7 +237,15 @@ export async function runRemember(
 export function registerRemember(api: OpenClawPluginApi, dependencies: RememberDependencies = {}): void {
   const ToolParameters = Type.Object({
     ...RememberParameters.properties,
-    event: Type.Optional(EventChange),
+    previousText: Type.Optional(Type.Union([RememberParameters.properties.previousText, Type.Null()], {
+      description: '只在 replace 时填写完整旧句，新增和忘记时填 null。',
+    })),
+    action: Type.Optional(Type.Union([RememberParameters.properties.action, Type.Null()], {
+      description: '普通记忆用 add、replace 或 forget。仅实验室事件变更填 null。',
+    })),
+    event: Type.Optional(Type.Union([EventChange, Type.Null()], {
+      description: '普通记忆包括游戏约定一律填 null。只用于独立的实验室事件变更。',
+    })),
   }, { additionalProperties: false });
   const registry = dependencies.registry ?? turnTrust;
   registerTool(
@@ -247,7 +255,12 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     ToolParameters,
     async (params, context) => {
       if (!Value.Check(ToolParameters, params)) return refuse('invalid_request');
-      if (!params.event) return runRemember(api, params, context, { infer: structured(api.config, WORKSHOP_MODEL), ...dependencies, registry });
+      if (!params.event) {
+        if (params.action === null) return refuse('invalid_request');
+        const { event, previousText, ...rest } = params;
+        const fact = previousText == null ? rest : { ...rest, previousText };
+        return runRemember(api, fact, context, { infer: structured(api.config, WORKSHOP_MODEL), ...dependencies, registry });
+      }
       if (params.scope !== 'public' || params.action || params.previousText ||
           authorizeRemember(context, params.scope, registry)) return refuse('invalid_request');
       const events = sessionEvents(configFor(api), context.sessionKey);

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { nativeArtReceipt, recentArt, rememberArt, rememberArtBatch, resetArtHistoryForTesting, resolveStickerContinuation, trackNativeArt } from '../src/art-history.js';
+import { bindArtwork, latestArtwork, nativeArtReceipt, recentArt, rememberArt, rememberArtBatch, resetArtHistoryForTesting, resolveStickerContinuation, trackNativeArt } from '../src/art-history.js';
 import type { ArtBrief } from '../src/mayuri-art.js';
 
 function turn(messageId: string, scope = 'one'): ArtBrief {
@@ -119,4 +119,25 @@ test('delivered sticker pack continuations survive a simulated process restart v
     else process.env.AMADEUS_ART_HISTORY_STATE_FILE = prevEnv;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('one confirmed image follows the same requester across artists and expires, never guess a batch', () => {
+  resetArtHistoryForTesting();
+  const part = { kind: 'attachment', assetId: 'img_' + 'a'.repeat(32), sha256: 'a'.repeat(64), mimeType: 'image/png',
+    fileName: 'result.png', disposition: 'inline' } as const;
+  const brief = turn('first');
+  bindArtwork(brief, 'a', part);
+  assert.equal(latestArtwork('lab', 'one'), undefined);
+  rememberArt(brief, 'a', 'image', 'penguin');
+  bindArtwork(brief, 'a', part);
+  assert.equal(latestArtwork('lab', 'one')?.image.assetId, part.assetId);
+  assert.equal(latestArtwork('lab', 'other'), undefined);
+  assert.equal(latestArtwork('other', 'one'), undefined);
+  rememberArt(brief, 'b', 'image', 'second');
+  assert.equal(latestArtwork('lab', 'one'), undefined);
+  trackNativeArt({ ...turn('edit'), sender: 'mayuri' }, 'image', 'test-task', {prompt: 'green umbrella'});
+  nativeArtReceipt('lab', 'image', 'test-task', 'edited', part);
+  assert.equal(latestArtwork('lab', 'one')?.outputId, 'edited');
+  assert.equal(latestArtwork('lab', 'one', Date.now() + 31 * 60_000), undefined);
+  resetArtHistoryForTesting();
 });

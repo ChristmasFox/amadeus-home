@@ -276,7 +276,7 @@ async function importImageAsset(config: AmadeusConfig, path: string, mimeType: s
   return importImageBytes(config, await readFile(path), mimeType, sourceKind, origin, signal);
 }
 
-async function importImageBytes(config: AmadeusConfig, body: Buffer, mimeType: string, sourceKind: string, origin: ImageAssetOrigin, signal?: AbortSignal): Promise<ImageAssetResult> {
+export async function importImageBytes(config: AmadeusConfig, body: Buffer, mimeType: string, sourceKind: string, origin: ImageAssetOrigin, signal?: AbortSignal): Promise<ImageAssetResult> {
   const headers = await serviceHeaders(config);
   headers.set('Content-Type', mimeType);
   headers.set('X-Amadeus-Source-Kind', sourceKind);
