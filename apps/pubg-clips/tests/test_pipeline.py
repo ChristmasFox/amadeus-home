@@ -85,6 +85,55 @@ class PipelineTest(unittest.TestCase):
     def run_day(self, now=NOW):
         return daily.reconcile(self.home, DAY, now=now)
 
+    def test_idle_and_changed_controls(self):
+        import select
+        if not hasattr(select, "kqueue"):
+            self.skipTest("macOS vnode test")
+        drop = self.home.inbox / "drop"
+        with watch.directory_events([drop]) as wait:
+            self.assertFalse(wait(0.01))
+            with patch("clips.ingest_wire.utc", return_value="2026-01-01T16:00:08Z"):
+                self.queue.press()
+            self.sender.send(self.queue.outstanding()[0])
+            self.assertTrue(wait(1))
+        changed = {name.partition(".")[0] for name in watch._controls(self.home.inbox)}
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(watch.receive(self.home, changed)["pending"], 1)
+        with patch.object(ingest, "_process") as process:
+            watch.receive(self.home, set())
+            process.assert_called_once()
+
+    def test_cached_automatic_analysis_and_delivery(self):
+        from automation import deliver
+        self.collect(FIRST)
+        self.collect(SECOND)
+        item = self.accept(self.record())
+        path = Path(item["path"])
+        manifest = path.parent / "manifest.json"
+        with patch.object(ingest.wire, "read_json", wraps=ingest.wire.read_json) as read:
+            ingest.catalog(self.home.state, self.home.library)
+            self.assertNotIn(manifest, [call.args[0] for call in read.call_args_list])
+            manifest.touch()
+            ingest.catalog(self.home.state, self.home.library)
+            self.assertIn(manifest, [call.args[0] for call in read.call_args_list])
+
+        def run():
+            return daily.reconcile(self.home, DAY, now=NOW, automatic=True)
+
+        with patch.object(daily, "_edit", wraps=daily._edit) as edit:
+            movie = run()
+            self.assertEqual(movie["status"], "published")
+            daily._marker(self.home, DAY, "completed", {})
+            self.assertEqual(run()["status"], "reused")
+            self.assertEqual(run()["status"], "reused")
+            with patch.object(day, "now_utc", return_value=NOW):
+                self.assertEqual(deliver.current(self.home, DAY)["id"], movie["id"])
+                path.touch()
+                self.assertIsNone(deliver.current(self.home, DAY))
+            self.assertEqual(edit.call_count, 1)
+            run()
+            self.assertEqual(edit.call_count, 2)
+
     def test_midnight_pending_upload_original_replay_and_on_demand_narration(self):
         self.collect(FIRST)
         self.assertEqual(self.run_day(FIRST)["reason"], "second_check_required")

@@ -1,5 +1,6 @@
 """Reconcile a closed Shanghai day and, when safe, publish one original edition."""
 
+import json
 import sqlite3
 import subprocess
 from datetime import datetime, timedelta
@@ -83,6 +84,32 @@ def _edit(home: Home, report: dict, catalog: list[dict], choices: dict, *, gener
     return materials, edit
 
 
+def analysis_key(home, report, catalog, choices):
+    return editions._hash([1, report["day"], report["revision"], home.player_id, choices,
+                           home.hype_from, home.vision_from, home.bpm, home.beat_offset,
+                           [(m, source.signature(m)) for m in catalog]])
+
+
+def _automatic_edit(home, report, catalog, choices, key):
+    # Keep the plan even if there are no shots or the renderer is busy.
+    path = home.state / "days" / (report["day"] + ".analysis.json")
+    try:
+        data = json.loads(ingest_wire.read_regular(path, 8 << 20))
+        if (data["key"] == key and data["digest"] == editions._hash(data["plan"])):
+            rows, edit = data["plan"]
+            paths = {m["sha256"]: m["path"] for m in catalog}
+            return [dict(m, path=paths[m["sha256"]]) for m in rows], edit
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    materials, edit = _edit(home, report, catalog, choices, generate=True)
+    if analysis_key(home, report, catalog, choices) != key:
+        raise ValueError("original_changed")
+    plan = [[{k: v for k, v in m.items() if k != "path"} for m in materials], edit]
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ingest_wire.publish(path, dict(key=key, plan=plan, digest=editions._hash(plan)))
+    return materials, edit
+
+
 def preview(home: Home, date: str, *, now: datetime | None = None, manual=False) -> dict:
     home.check_storage()
     report = day.verify(home.state, home.archive, date, home.player_id, now=now)
@@ -149,7 +176,15 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
                 prior_movie = jobs.latest(home.exports, date)
                 if prior_movie and prior_movie["id"] == completed["job"]:
                     return {**summary, "status": "reused", "id": prior_movie["id"], "path": prior_movie["path"]}
-        materials, edit = _edit(home, report, catalog, choices, generate=automatic)
+        key = analysis_key(home, report, catalog, choices)
+        if automatic:
+            if completed.get("analysis") == key:
+                movie = jobs.latest(home.exports, date)
+                if movie and movie["id"] == completed["job"]:
+                    return {**summary, "status": "reused", "id": movie["id"], "path": movie["path"]}
+            materials, edit = _automatic_edit(home, report, catalog, choices, key)
+        else:
+            materials, edit = _edit(home, report, catalog, choices)
         if not edit["shots"]:
             reason = "no_trusted_shots" if materials else "no_footage"
             _notice(home, date, "edit_skipped", revision + reason, reason=reason)
@@ -161,11 +196,12 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
             home.check_storage()
             latest = day.verify(home.state, home.archive, date, home.player_id, now=now)
             return bool(latest and latest["revision"] == revision and latest["status"] == "ready"
-                        and not _marker(home, date, "lock").get("pinned") and inputs == _inputs(home, report))
+                        and not _marker(home, date, "lock").get("pinned") and inputs == _inputs(home, report)
+                        and analysis_key(home, report, catalog, choices) == key)
 
         result = editions.original(home, date, edit, materials, report=report, current=current, automatic=automatic)
         if result["status"] in ("published", "reused"):
-            record = {"job": result["id"], "keys": keys, "choices": choices, "revision": revision}
+            record = {"analysis": key, "job": result["id"], "keys": keys, "choices": choices, "revision": revision}
             if _marker(home, date, "completed") != record:
                 _marker(home, date, "completed", record)
         return {**summary, **result}

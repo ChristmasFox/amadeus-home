@@ -69,7 +69,16 @@ def _candidates(library: Path):
             yield path
 
 
-def _folders(library: Path) -> dict[str, Path]:
+def _folders(library: Path, state: Path | None = None) -> dict[str, Path]:
+    # Only cache validated identities. Paths always come from the live directory.
+    old = {}
+    if state:
+        index = state / "folder-index.json"
+        try:
+            old = wire.read_json(index)
+        except (OSError, ValueError, TypeError):
+            pass
+    current = {}
     folders = {}
     for folder in _candidates(library):
         key = folder.name
@@ -77,11 +86,21 @@ def _folders(library: Path) -> dict[str, Path]:
             if folder.is_symlink() or not folder.is_dir():
                 continue
             try:
-                item = wire.read_json(folder / "manifest.json")
-                key = f"{item['device_id']}_{item['capture_id']}"
-                if not wire.KEY.fullmatch(key):
-                    continue
-                wire.identity(key, item)
+                manifest = folder / "manifest.json"
+                info = manifest.lstat()
+                stamp = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+                name = str(folder.relative_to(library))
+                entry = old.get(name)
+                if (isinstance(entry, list) and len(entry) == 2 and entry[0] == stamp
+                        and isinstance(entry[1], str) and wire.KEY.fullmatch(entry[1])):
+                    key = entry[1]
+                else:
+                    item = wire.read_json(manifest)
+                    key = f"{item['device_id']}_{item['capture_id']}"
+                    if not wire.KEY.fullmatch(key):
+                        continue
+                    wire.identity(key, item)
+                current[name] = [stamp, key]
             except (OSError, ValueError, KeyError, TypeError):
                 continue
         elif folder.parent != library or not wire.KEY.fullmatch(key):
@@ -89,6 +108,9 @@ def _folders(library: Path) -> dict[str, Path]:
         if key in folders:
             raise ValueError("duplicate_original")
         folders[key] = folder
+    if state and current != old:
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        wire.publish(index, current)
     return folders
 
 
@@ -99,7 +121,7 @@ def retired(state: Path) -> set[str]:
 
 def catalog(state: Path, library: Path) -> list[dict]:
     entries = []
-    folders = _folders(library.resolve())
+    folders = _folders(library.resolve(), state)
     with closing(_database(state)) as db:
         for key, raw in db.execute("SELECT id,item FROM library WHERE id NOT IN (SELECT id FROM retired) ORDER BY id"):
             item = json.loads(raw)
@@ -357,12 +379,13 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
         wire.publish(answer, expected, shared=True)
 
 
-def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = None) -> list[dict]:
+def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = None,
+            changed: set[str] | None = None) -> list[dict]:
     drop, replies = roots(state, inbox, library, volume_id)
     with closing(_database(state)) as db, (state / "ingest.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         last, = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM events").fetchone()
-        folders = _folders(library)
+        folders = _folders(library, state)
         keys = set(folders)
         removals = set()
         for name in os.listdir(drop):
@@ -373,6 +396,10 @@ def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = 
                     keys.add(key)
                 if suffix in {"pending.json", "plan.json", "ready.json"} and wire.KEY.fullmatch(key):
                     keys.add(key)
+        if changed is not None:
+            # A stalled or interrupted upload must still advance without a new control file.
+            active = {key for key, in db.execute("SELECT id FROM incoming")}
+            keys.intersection_update(changed | active | removals)
         for key in sorted(keys):
             try:
                 folder = folders.get(key, library / key)

@@ -26,9 +26,15 @@ def due(d, now):
 
 
 def current(h, d):
+    completed = daily._marker(h, d, "completed")
+    if not completed.get("analysis"):
+        return None
     h.check_storage()
     movie = jobs.latest(h.exports, d)
-    if not movie or daily._marker(h, d, "lock").get("pinned"):
+    if not movie:
+        daily._marker(h, d, "recheck", {"missing": completed["job"]})
+        return None
+    if daily._marker(h, d, "lock").get("pinned"):
         return None
     report = day.verify(h.state, h.archive, d, h.player_id)
     if report["status"] != "ready":
@@ -36,9 +42,9 @@ def current(h, d):
     pending, catalog, choices = daily._inputs(h, report)
     if pending:
         return None
-    _, edit = daily._edit(h, report, catalog, choices)
-    if edit["revision"] == movie["edit"]["revision"]:
+    if movie["id"] == completed["job"] and daily.analysis_key(h, report, catalog, choices) == completed["analysis"]:
         return dict(movie, matches=report["matches"], captures=len(catalog))
+    daily._marker(h, d, "recheck", {"stale": movie["id"]})
     return None
 
 
@@ -97,12 +103,19 @@ def deliver(h, d, machine, now=None):
     def clock():
         return now or datetime.now(day.SHANGHAI)
 
-    if d not in daily.closed_days(h, clock()):
+    started = clock()
+    if d not in daily.closed_days(h, started):
         return
     work = h.state / "automation"
     receipt, uncertain = work / (d + ".sent"), work / (d + ".sending")
-    movie = current(h, d)
     cache, stamp = work / (d + ".mobile"), work / (d + ".mobile.json")
+    if not due(d, started) and stamp.is_file() and cache.is_file():
+        meta = ingest_wire.read_json(stamp)
+        if (meta.get("profile") == PROFILE and meta.get("id")
+                and meta["id"] == daily._marker(h, d, "completed").get("job")
+                and meta.get("bytes") == cache.stat().st_size):
+            return
+    movie = current(h, d)
     if not movie or not prepare(h, movie, cache, stamp):
         return
     text = comment(work, d, movie, machine)
@@ -161,4 +174,7 @@ def run(h, machine):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    run(Home.load(Path(sys.argv[1])), sys.argv[2])
+    config = Path(sys.argv[1])
+    state = Path(json.loads(config.read_bytes())["state"])
+    if day.automatic_days(state, datetime.now(day.SHANGHAI)):
+        run(Home.load(config), sys.argv[2])
