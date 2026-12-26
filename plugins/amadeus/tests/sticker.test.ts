@@ -977,6 +977,26 @@ test('fresh supports up to 30 unique stickers with custom packName, persona asid
   assert.equal(job.packs[0]!.stickers.length, 2);
   assert.ok(job.messages.includes('哼，既然你想要，我就顺手帮你挑了一整包，可别到处乱发啊！'));
   assert.deepEqual(job.reactions, ['main🎄']);
+
+  // LLM-selected ids can immediately re-send already-used stickers and deduplicate repeated ids.
+  const allIds = album.list().map(item => item.id);
+  const job2 = turn('mayuri', [], state, false, undefined, false);
+  job2.submit({
+    command: {
+      action: 'fresh',
+      ids: [allIds[0]!, allIds[1]!, allIds[0]!],
+      packName: '真由理挑的贴纸',
+      aside: '嘟嘟噜♪ 真由理把最可爱的都挑出来啦～',
+      emoji: '🌟',
+    },
+  });
+  job2.plan.finalize({});
+  await Promise.all(job2.jobs);
+  assert.equal(job2.packs.length, 1);
+  assert.equal(job2.packs[0]!.name, '真由理挑的贴纸');
+  assert.equal(job2.packs[0]!.stickers.length, 2);
+  assert.ok(job2.messages.includes('嘟嘟噜♪ 真由理把最可爱的都挑出来啦～'));
+  assert.deepEqual(job2.reactions, ['mayuri🌟']);
 });
 
 test('fresh goes directly through the requesting account once without creating an artwork job', async t => {

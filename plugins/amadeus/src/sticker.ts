@@ -89,9 +89,13 @@ const staticBatchFields = {
 };
 export const duelDesignFields = { ...originalDesign, prompt: stickerPromptField };
 
+const idPattern = /^[0-9a-f]{8}$/u;
+const idField = Type.String({ pattern: idPattern.source, description: 'Use the exact ID offered in this turn or returned by list.' });
 export const MAX_STICKER_PACK_SIZE = 30;
 const packNameLimit = 64;
 const freshFields = {
+  ids: Type.Optional(Type.Array(idField, { minItems: 1, maxItems: MAX_STICKER_PACK_SIZE,
+    description: '从 list 中由你语义挑出的真实贴纸 id 列表（1 到 30 个，单次包内自动去重）。' })),
   count: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_STICKER_PACK_SIZE })),
   keyword: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
   animated: Type.Optional(Type.Boolean({ description: 'Only for fresh. Omit for both formats.' })),
@@ -107,8 +111,6 @@ const makeMetadata = {
   ...introFields,
   useReference: Type.Optional(Type.Boolean({ description: 'For animate with an attached or quoted still.' })),
 };
-const idPattern = /^[0-9a-f]{8}$/u;
-const idField = Type.String({ pattern: idPattern.source, description: 'Use the exact ID offered in this turn or returned by list.' });
 const generated = ['animate', 'create', 'edit'] as const;
 const local = ['convert', 'caption', 'revise'] as const;
 const actions = [...generated, ...local];
@@ -179,7 +181,8 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (p.packName !== undefined && typeof p.packName !== 'string') return false;
   if (p.sheetLayout !== undefined && (p.action !== 'create' || !validArtPrompt(p.sheetLayout))) return false;
   if (p.sharedPrompt !== undefined && (!generated.some(value => value === p.action) || !validArtPrompt(p.sharedPrompt))) return false;
-  if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'keyword', 'count', 'animated', 'period', 'packName', 'aside', 'emoji'].includes(k))
+  if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'ids', 'keyword', 'count', 'animated', 'period', 'packName', 'aside', 'emoji'].includes(k))
+    && (p.ids === undefined || Array.isArray(p.ids) && p.ids.length >= 1 && p.ids.length <= MAX_STICKER_PACK_SIZE && p.ids.every(validId))
     && (p.keyword === undefined || typeof p.keyword === 'string' && !!p.keyword.trim() && p.keyword.length <= 32 && !/\p{C}/u.test(p.keyword))
     && (p.count === undefined || typeof p.count === 'number' && Number.isInteger(p.count) && p.count >= 1 && p.count <= MAX_STICKER_PACK_SIZE)
     && (p.animated === undefined || typeof p.animated === 'boolean')
@@ -187,7 +190,7 @@ export function validSticker(input: unknown): input is StickerCommand {
     && (p.packName === undefined || typeof p.packName === 'string' && p.packName.length <= packNameLimit)
     && (p.aside === undefined || typeof p.aside === 'string')
     && (p.emoji === undefined || typeof p.emoji === 'string' && p.emoji.length <= 16 && !/\p{C}/u.test(p.emoji));
-  if (['keyword', 'count', 'animated', 'period', 'aside', 'emoji'].some(k => k in p)) return false;
+  if (['ids', 'keyword', 'count', 'animated', 'period', 'aside', 'emoji'].some(k => k in p)) return false;
   if (p.packName !== undefined && p.extras === undefined) return false;
   if (p.quality !== undefined && !artQuality(p.quality)) return false;
   if (p.id !== undefined && !validId(p.id)) return false;
@@ -554,21 +557,24 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   if (input.action === 'fresh') {
     let failure = '这次没能读完收藏册。';
     try {
-      const ids = album.fresh(input);
-      if (!ids.length) return void await port.sendText('没找到符合条件、最近几分钟又没发过的贴纸。');
+      const requestedIds = input.ids?.length ? [...new Set(input.ids)] : album.fresh(input);
+      if (!requestedIds.length) return void await port.sendText('收藏册里暂时还没有符合条件的贴纸。');
       const uniqueIds: string[] = [];
       const cards: Buffer[] = [];
       const seenHashes = new Set<string>();
-      for (const id of ids) {
+      for (const id of requestedIds) {
         const bytes = album.take(id);
-        if (!bytes) throw Error('missing_saved_sticker');
+        if (!bytes) {
+          if (input.ids?.length) continue;
+          throw Error('missing_saved_sticker');
+        }
         const digest = createHash('sha256').update(bytes).digest('hex');
         if (seenHashes.has(digest)) continue;
         seenHashes.add(digest);
         uniqueIds.push(id);
         cards.push(bytes);
       }
-      if (!cards.length) return void await port.sendText('没找到符合条件、最近几分钟又没发过的贴纸。');
+      if (!cards.length) return void await port.sendText('收藏册里暂时还没有符合条件的贴纸。');
       failure = '这次没能把收藏的贴纸打包。';
       const title = publicPackName(input.packName);
       const canPack = cards.length > 1 && Boolean(port.sendStickerPack);

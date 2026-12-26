@@ -188,7 +188,7 @@ test('stock rebalances from successful saves and rejects another caption on the 
   assert.deepEqual(open('another').recentStock(), []);
 });
 
-test('fresh selections respect local midnight, unseen priority, scope, explicit saves and repeat suppression', t => {
+test('fresh selections respect local midnight, unseen priority, scope, explicit saves and allow re-sending used stickers', t => {
   const { open } = fixture(t);
   const now = Date.parse('2026-12-24T00:02:00+08:00');
   const album = open();
@@ -202,8 +202,10 @@ test('fresh selections respect local midnight, unseen priority, scope, explicit 
   assert.deepEqual(album.fresh({ ...fresh, animated: true }, now), []);
   assert.deepEqual(open('another').fresh(fresh, now), []);
   album.markUsed(recent, now);
-  assert.deepEqual(album.fresh({ ...fresh, period: 'any' }, now), [saved, old]);
-  assert.deepEqual(album.fresh(fresh, now), [old]);
+  const anyRes = album.fresh({ ...fresh, period: 'any' }, now);
+  assert.equal(anyRes[0], saved);
+  assert.deepEqual(new Set(anyRes), new Set([saved, recent, old]));
+  assert.deepEqual(new Set(album.fresh(fresh, now)), new Set([recent, old]));
 });
 
 test('autonomous batches use independent sources, skip repeated or private ideas and yield to user work', async t => {
