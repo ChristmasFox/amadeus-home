@@ -116,6 +116,7 @@ def _without(names: list[str], *removed: str) -> list[str]:
 
 
 LEGACY_GROUP_NO_BATCH_TOOL_ALLOWLIST = _without(GROUP_BASE_TOOL_ALLOWLIST, *_STEAM_BATCH)
+LEGACY_GROUP_PRE_WEAPON_MASTERY = _without(GROUP_IMAGE_TOOL_ALLOWLIST, "amadeus_pubg_weapon_mastery")
 LEGACY_GROUP_OWNER_NO_BATCH_TOOL_ALLOWLIST = _without(GROUP_OWNER_TOOL_ALLOWLIST, *_STEAM_BATCH)
 LEGACY_GROUP_NO_OWNED_TOOL_ALLOWLIST = _without(GROUP_BASE_TOOL_ALLOWLIST, "steam_get_owned_games", *_STEAM_BATCH)
 LEGACY_GROUP_OWNER_NO_OWNED_TOOL_ALLOWLIST = _without(GROUP_OWNER_TOOL_ALLOWLIST, "steam_get_owned_games", *_STEAM_BATCH)
@@ -549,7 +550,8 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
             if not isinstance(group, dict):
                 raise SystemExit("group config must be an object")
             old_tools = group.get("tools")
-            legacy_tools = ({"allow": LEGACY_GROUP_PRE_DELEGATE},
+            legacy_tools = ({"allow": LEGACY_GROUP_PRE_WEAPON_MASTERY},
+                            {"allow": LEGACY_GROUP_PRE_DELEGATE},
                             {"allow": LEGACY_GROUP_PRE_STATUS_PHOTO},
                             {"allow": LEGACY_GROUP_PRE_STICKER},
                             {"allow": LEGACY_GROUP_PRE_ANIMATION},
