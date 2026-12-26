@@ -24,12 +24,12 @@ def _eligible(row, queue, replies, now, apply):
     plan = wire.plan(key, json.loads(row["plan"]))
     if wire.receipt(dict(plan, stored_at=receipt["stored_at"])) != receipt:
         raise ValueError("receipt_mismatch")
-    permit = replies / f"{key}.release.json"
+    permit = wire.reply_path(replies, key, "release")
     try:
         approved = wire.read_json(permit)
     except FileNotFoundError:
         return False
-    if approved != receipt or wire.read_json(replies / f"{key}.receipt.json") != receipt:
+    if approved != receipt or wire.read_json(wire.reply_path(replies, key, "receipt")) != receipt:
         raise ValueError("release_mismatch")
     if signature(path.stat()) != row["signature"]:
         return False

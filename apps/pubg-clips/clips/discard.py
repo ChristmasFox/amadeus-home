@@ -57,7 +57,13 @@ def process(state, db, drop, replies, key, folder, *, staging=None):
                     path.unlink(missing_ok=True)
             if not any(parts.iterdir()):
                 parts.rmdir()
+        archived = wire.archive_folder(drop.parent, key)
+        for path in archived.glob(f"{key}.*"):
+            if re.fullmatch(r"(?:[0-9]+\.part|(?:pending|ready|plan)\.json)", path.name[len(key)+1:]):
+                path.unlink(missing_ok=True)
         for label in ("release", "receipt", "progress", "error", "ack"):
-            (replies / f"{key}.{label}.json").unlink(missing_ok=True)
+            name = f"{key}.{label}.json"
+            (replies / name).unlink(missing_ok=True)
+            (wire.archive_folder(replies, key) / name).unlink(missing_ok=True)
         wire.publish(answer, wire.removal(secret, key, nonce, "discarded"), shared=True)
         request.unlink(missing_ok=True)

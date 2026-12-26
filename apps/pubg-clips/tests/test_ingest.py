@@ -230,6 +230,55 @@ class IngestTests(unittest.TestCase):
         self.assertTrue(self.source.exists())
         self.assertEqual(self.queue.transfers()[0].phase, "accepted")
 
+    def test_compact_completed_only_and_resume_receipt(self):
+        from contextlib import closing
+        from types import SimpleNamespace
+        from clips import retention
+        self.pair()
+        self.save()
+        self.send()
+        home = SimpleNamespace(state=self.state, inbox=self.inbox)
+        with closing(ingest._database(self.state)) as db:
+            self.assertEqual(retention.compact_inbox(home, db), 0)
+            self.assertTrue(self.part.exists())
+            self.receive()
+            raw = self.receipt.read_bytes()
+            self.assertGreater(retention.compact_inbox(home, db), 0)
+            self.assertEqual(retention.compact_inbox(home, db), 0)
+        self.assertFalse(self.part.exists())
+        self.assertFalse(self.receipt.exists())
+        history = wire.archive_folder(self.inbox, self.key)
+        self.assertEqual((history/self.part.name).read_bytes(), self.fixture.read_bytes())
+        self.assertEqual(wire.reply_path(self.replies, self.key, "receipt").read_bytes(), raw)
+        self.assertEqual(self.send(), "accepted")
+        self.receive()
+        self.assertFalse(self.receipt.exists())
+        self.queue.discard([self.key])
+        self.assertEqual(self.send(), "deleting")
+        self.receive()
+        self.assertFalse((history/self.part.name).exists())
+        self.assertEqual(self.send(), "discarded")
+
+    def test_filed_blocks_and_release(self):
+        from types import SimpleNamespace
+        from datetime import timedelta
+        from clips import retention, local_retention
+        self.save()
+        self.send()
+        self.receive()
+        self.assertEqual(self.send(), "accepted")
+        item, = ingest.catalog(self.state, self.library)
+        now = wire.timestamp(item["stored_at"]) + timedelta(days=2)
+        home = SimpleNamespace(state=self.state, inbox=self.inbox, library=self.library,
+                               check_storage=lambda: None, staging=self.root/"ssd")
+        with patch("clips.retention.completed", return_value={self.key}):
+            result = retention.sweep(home, now, apply=True)
+        self.assertEqual(result["blocks"], 1)
+        self.assertEqual(result["released"], 1)
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(local_retention.sweep(self.queue, self.replies, now, apply=False)["files"], 1)
+        self.assertTrue(self.source.exists())
+
     def test_retention(self):
         from datetime import timedelta
         from types import SimpleNamespace

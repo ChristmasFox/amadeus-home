@@ -318,12 +318,12 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
     pending_path = drop / f"{key}.pending.json"
     plan_path = drop / f"{key}.plan.json"
     ready = drop / f"{key}.ready.json"
-    answer = replies / f"{key}.receipt.json"
+    answer = wire.reply_path(replies, key, "receipt")
     if row:
         if db.execute("SELECT 1 FROM retired WHERE id=?", (key,)).fetchone():
             return
         if not (folder / "original.mkv").exists():
-            (replies / f"{key}.release.json").unlink(missing_ok=True)
+            (wire.reply_path(replies, key, "release")).unlink(missing_ok=True)
             return
         item = json.loads(row[0])
         source = folder / "original.mkv"

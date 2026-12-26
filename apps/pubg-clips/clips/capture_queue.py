@@ -465,7 +465,7 @@ class Sender:
         if status != "upload":
             return status
         self.phase = "receipt"
-        answer = self.replies / f"{key}.receipt.json"
+        answer = wire.reply_path(self.replies, key, "receipt")
         if answer.exists() and row["plan"]:
             reply = wire.read_json(answer)
             wire.timestamp(reply["stored_at"])

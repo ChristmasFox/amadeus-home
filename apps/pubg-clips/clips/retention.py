@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import re
 from contextlib import closing
 from datetime import timedelta
 
@@ -25,10 +26,48 @@ def completed(home):
     return result
 
 
+def compact_inbox(home, db):
+    """Move completed transfer files by rename under the ingest lock. No deletions."""
+    drop, replies = home.inbox / "drop", home.inbox / "replies"
+    moved = 0
+    with (home.state / "ingest.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rows = dict(db.execute("SELECT id,item FROM library WHERE id NOT IN (SELECT id FROM incoming)"))
+        candidates = {}
+        for root, pattern in ((drop, r"(?:pending|plan|ready)\.json|[0-9]+\.part"),
+                              (replies, r"(?:ack|progress|receipt|release)\.json")):
+            for path in root.iterdir():
+                key, _, suffix = path.name.partition(".")
+                if key in rows and wire.KEY.fullmatch(key) and re.fullmatch(pattern, suffix):
+                    candidates.setdefault(key, []).append(path)
+        for key, paths in candidates.items():
+            if (drop / f"{key}.discard.json").exists():
+                continue
+            receipt = wire.reply_path(replies, key, "receipt")
+            if not receipt.exists() or wire.read_json(receipt) != wire.receipt(json.loads(rows[key])):
+                continue
+            folders = {}
+            for path in paths:
+                # The writable drop is untrusted. Store completed blocks outside its share.
+                root = home.inbox if path.parent == drop else replies
+                if root not in folders:
+                    folders[root] = wire.archive_folder(root, key, create=True)
+                dest = folders[root] / path.name
+                if path.is_symlink() or not path.is_file() or os.path.lexists(dest):
+                    # A reconnect can create another pending notice. Never replace the original.
+                    continue
+                path.rename(dest)
+                moved += 1
+    return moved
+
+
 def _parts(drop, key, item):
     if item.get("staged_on_ssd"):
         return []
-    plan = drop / f"{key}.plan.json"
+    archived = wire.archive_folder(drop.parent, key)
+    plan = archived / f"{key}.plan.json"
+    if not plan.exists():
+        plan = drop / plan.name
     if not plan.exists():
         return []
     info = wire.plan(key, wire.read_json(plan))
@@ -36,9 +75,11 @@ def _parts(drop, key, item):
         raise ValueError("different_upload")
     files = []
     for i in range(len(info["blocks"])):
-        path = drop / f"{key}.{i}.part"
+        path = archived / f"{key}.{i}.part"
+        if not os.path.lexists(path):
+            path = drop / path.name
         if os.path.lexists(path):
-            ingest._part(drop, key, i, info)
+            ingest._part(path.parent, key, i, info)
             files.append(path)
     return files
 
@@ -61,7 +102,7 @@ def _sweep(home, db, now, apply):
         item = json.loads(raw)
         age = now - wire.timestamp(item["stored_at"])
         folder = folders.get(key)
-        permit = replies / f"{key}.release.json"
+        permit = wire.reply_path(replies, key, "release")
         try:
             if not folder or not (folder / "original.mkv").exists():
                 stats["missing"] += 1
@@ -75,7 +116,7 @@ def _sweep(home, db, now, apply):
                 continue
             expire = age >= timedelta(days=7)
             receipt = wire.receipt(item)
-            if wire.read_json(replies / f"{key}.receipt.json") != receipt:
+            if wire.read_json(wire.reply_path(replies, key, "receipt")) != receipt:
                 raise ValueError("receipt_mismatch")
             if permit.exists() and wire.read_json(permit) == receipt and not expire:
                 continue
@@ -119,6 +160,8 @@ def sweep(home, now, *, apply=False):
     with (home.state / "render.lock").open("a") as render:
         fcntl.flock(render, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with closing(ingest._database(home.state)) as db:
+            if apply and getattr(home, "staging", None):
+                compact_inbox(home, db)
             return _sweep(home, db, now, apply)
 
 

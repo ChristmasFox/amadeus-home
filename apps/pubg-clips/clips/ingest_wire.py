@@ -173,3 +173,27 @@ def authenticated(secret: bytes, key: str, message: dict, action: str) -> bool:
     import hmac
     expected = removal(secret, key, message["nonce"], action)
     return message.get("action") == action and hmac.compare_digest(message["mac"], expected["mac"])
+
+
+def archive_folder(root: Path, key: str, *, create=False) -> Path:
+    """Keep each SMB directory small, even after years of receipts."""
+    if not KEY.fullmatch(key):
+        raise ValueError("invalid_key")
+    folder = root
+    for name in ("by-id", key[-2:], key):
+        folder = folder / name
+        if folder.is_symlink():
+            raise ValueError("unsafe_archive")
+        if create:
+            folder.mkdir(mode=0o700, exist_ok=True)
+    return folder
+
+
+def reply_path(replies: Path, key: str, kind: str) -> Path:
+    """Accept either layout while a completed recording is being filed."""
+    name = f"{key}.{kind}.json"
+    flat = replies / name
+    if flat.exists():
+        return flat
+    folder = archive_folder(replies, key)
+    return folder / name if folder.is_dir() else flat
