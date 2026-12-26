@@ -299,6 +299,7 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
     duelActive: false,
     groupRoundsEnabled: true,
     stickerContinuation: boundary.resolveStickerContinuation?.(group, String(event.id), rawText, replyContext?.id ?? params.msg.quote?.id),
+    latestStickerPack: boundary.latestStickerPackContinuation?.(group, String(event.id), replyContext?.id ?? params.msg.quote?.id),
   };
   let intent;
   try {
@@ -823,6 +824,9 @@ function createWhatsAppReplyPlan(params) {
       ? boundary.resolveStickerContinuation?.(
           companionTurn.chatJid, String(messageId), artTranscript ?? params.inbound.message?.rawBody?.trim() ?? '', quoteId,
         )
+      : undefined,
+    latestStickerPack: humanGroup && messageId && !fromExternal
+      ? boundary.latestStickerPackContinuation?.(companionTurn.chatJid, String(messageId), quoteId)
       : undefined,
   } : undefined;
   const intentMode = boundary.intentMode?.() ?? 'off';

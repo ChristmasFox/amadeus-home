@@ -124,6 +124,30 @@ export function rememberArtBatch(brief: ArtBrief | undefined, outputId: string |
   savePersisted(now);
 }
 
+export function latestStickerPackContinuation(
+  group: string,
+  messageId: string,
+  quoteId?: string,
+  now = Date.now(),
+): StickerContinuation | undefined {
+  prune(now);
+  const packs = memory.entries.filter(entry => entry.group === group && entry.requestId !== messageId && entry.pack);
+  const matching = quoteId
+    ? packs.filter(entry => entry.outputId === quoteId || entry.requestId === quoteId)
+    : packs;
+  const selected = matching.at(-1);
+  if (!selected?.pack) return undefined;
+  return {
+    sourceId: selected.outputId,
+    stickerKind: selected.pack.stickerKind,
+    requestedCount: selected.pack.count,
+    transparent: false,
+    previous: matching
+      .filter(entry => entry.outputId === selected.outputId)
+      .map(({ request, idea, caption }) => ({ medium: 'sticker', request, idea, caption })),
+  };
+}
+
 export function resolveStickerContinuation(group: string, messageId: string, text: string, quoteId?: string,
   now = Date.now()): StickerContinuation | null | undefined {
   const normalized = text.trim().replace(/[\s，。！、,!.]+/gu, '');

@@ -24,6 +24,7 @@ export type RouteFacts = Readonly<{
   duelActive: boolean;
   groupRoundsEnabled: boolean;
   stickerContinuation?: StickerContinuation | null;
+  latestStickerPack?: StickerContinuation;
 }>;
 
 export type DirectArtGroupRoute = Readonly<{
@@ -246,6 +247,13 @@ export function resolveTurnRoute(
     }
     return resolveChatRoute(facts, intent, policy);
   }
+  const semanticContinuation =
+    mapped.task === 'sticker' && relationConfident && relation === 'continue' && facts.latestStickerPack
+      ? {
+          ...facts.latestStickerPack,
+          ...(mapped.stickerKind ? { stickerKind: mapped.stickerKind } : {}),
+        }
+      : undefined;
   return {
     kind: 'direct_art_group',
     ownerAccount: facts.mentionedAccount ?? 'secondary',
@@ -253,5 +261,6 @@ export function resolveTurnRoute(
     ...(mapped.stickerKind ? { stickerKind: mapped.stickerKind } : {}),
     relation,
     verbatimFallbackAllowed: !facts.hasInboundMedia && !facts.hasQuote && relation === 'new',
+    ...(semanticContinuation ? { continuation: semanticContinuation } : {}),
   };
 }

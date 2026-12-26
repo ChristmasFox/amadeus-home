@@ -1,5 +1,5 @@
 import { SpeechFeedback } from './speech-feedback.js';
-import { nativeArtReceipt, resolveStickerContinuation } from './art-history.js';
+import { latestStickerPackContinuation, nativeArtReceipt, resolveStickerContinuation } from './art-history.js';
 import { cappedStickerOrder } from './art-failure.js';
 import { foregroundArt } from './sticker-stock.js';
 import { StickerDuel } from './sticker-duel.js';
@@ -418,6 +418,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       return intentCoordinator.recentContextMessages(chatKey, excludeId);
     },
     resolveStickerContinuation,
+    latestStickerPackContinuation,
     buildMayuriReferenceContext(input: NormalizeIntentContextInput): readonly ArtReferenceContextItem[] {
       return toMayuriReferenceContext(input);
     },

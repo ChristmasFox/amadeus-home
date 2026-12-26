@@ -7,7 +7,7 @@ import { registerAnimatedSticker } from './animated-sticker.js';
 import { preparePack, registerStickerPackPreview, type StickerPack } from './sticker-pack.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
 import { fallbackMessage } from './image-generation-messages.js';
-import { artFailureText, cappedStickerOrder, type CappedStickerOrder } from './art-failure.js';
+import { artFailureText, cappedStickerOrder, stickerAlbumReply, type CappedStickerOrder } from './art-failure.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -536,7 +536,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   const album = new StickerAlbum(configFor(api).labLifeStateFile, scope);
   if (!active()) return;
   if (input.action === 'save') {
-    let reply = '请引用一张原生贴纸，我才能收进收藏册。';
+    let fact = '需要引用一张原生贴纸才能收进收藏册。';
     if (port.inboundSticker) {
       try {
         const { buffer } = await readReference(api.runtime.state.resolveStateDir(), port.inboundSticker, port.sessionKey);
@@ -544,22 +544,28 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         const info = { source: 'member', description: input.description } as const;
         if (animatedWebP(buffer)) await album.saveAnimated(buffer, info);
         else album.save(buffer, info);
-        reply = actor === 'mayuri' ? '嘟嘟噜♪ 已经贴进收藏册啦～'
-          : actor === 'okabe' ? '哼哼，已收录进本研究所的收藏册！' : '收好了，下次就能直接用了。';
+        fact = '已把这张贴纸收进本会话的收藏册。';
       } catch (error) {
-        reply = error instanceof Error && error.message === 'sticker_album_full'
-          ? '收藏册装满啦，大家特意收藏的贴纸都保留着。'
-          : '这张没能收进收藏册，请检查贴纸格式和大小。';
+        fact = error instanceof Error && error.message === 'sticker_album_full'
+          ? '收藏册已满，已保留大家特意收藏的贴纸，这张未能收录。'
+          : '这张贴纸格式或大小不合要求，未能收进收藏册。';
       }
     }
-    if (active()) await port.sendText(reply);
+    if (active()) {
+      const line = await stickerAlbumReply(api, actor, fact, port.artRequest ?? port.artTranscript, language);
+      if (active()) await port.sendText(line);
+    }
     return;
   }
   if (input.action === 'fresh') {
     let failure = '这次没能读完收藏册。';
     try {
       const requestedIds = input.ids?.length ? [...new Set(input.ids)] : album.fresh(input);
-      if (!requestedIds.length) return void await port.sendText('收藏册里暂时还没有符合条件的贴纸。');
+      if (!requestedIds.length) {
+        const line = await stickerAlbumReply(api, actor, '收藏册里暂时没有符合条件的贴纸。', port.artRequest ?? port.artTranscript, language);
+        if (active()) await port.sendText(line);
+        return;
+      }
       const uniqueIds: string[] = [];
       const cards: Buffer[] = [];
       const seenHashes = new Set<string>();
@@ -575,13 +581,17 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
         uniqueIds.push(id);
         cards.push(bytes);
       }
-      if (!cards.length) return void await port.sendText('收藏册里暂时还没有符合条件的贴纸。');
+      if (!cards.length) {
+        const line = await stickerAlbumReply(api, actor, '收藏册里暂时没有符合条件的贴纸。', port.artRequest ?? port.artTranscript, language);
+        if (active()) await port.sendText(line);
+        return;
+      }
       failure = '这次没能把收藏的贴纸打包。';
       const title = publicPackName(input.packName);
       const canPack = cards.length > 1 && Boolean(port.sendStickerPack);
       const pack = canPack ? await packFor(actor, cards, stickerPackBuilder, title) : undefined;
       if (!active()) return;
-      failure = '没能确认贴纸送达，先看看有没有收到吧。';
+      failure = '贴纸已尝试发送，但未能确认送达，请先看看有没有收到。';
       if (pack) {
         const receipt = await sendPack(port, pack);
         if (!receipt?.messageId) throw Error('missing_sticker_receipt');
@@ -608,7 +618,10 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       const raw = error instanceof Error ? error.message : '';
       const reason = /^[A-Za-z0-9_.:-]{1,64}$/u.test(raw) ? raw : error instanceof Error ? error.name : 'unknown';
       api.logger.warn('amadeus fresh sticker delivery failed reason=' + reason);
-      if (active()) await port.sendText(failure);
+      if (active()) {
+        const line = await stickerAlbumReply(api, actor, failure, port.artRequest ?? port.artTranscript, language);
+        if (active()) await port.sendText(line);
+      }
     }
     return;
   }
@@ -617,13 +630,17 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     try { bytes = port.sendSavedSticker && album.take(input.id); }
     catch { api.logger.warn('amadeus sticker album unavailable'); }
     if (!bytes || !port.sendSavedSticker) {
-      await port.sendText('这次没法从收藏册取出这张贴纸。');
+      const line = await stickerAlbumReply(api, actor, '这次没法从收藏册取出这张贴纸。', port.artRequest ?? port.artTranscript, language);
+      if (active()) await port.sendText(line);
       return;
     }
     const receipt = await port.sendSavedSticker(bytes).catch(() => undefined);
     if (receipt?.messageId) {
       try { album.markUsed(input.id); } catch { api.logger.warn('amadeus sticker usage unavailable'); }
-    } else if (active()) await port.sendText('没能确认贴纸送达，先看看有没有收到吧。');
+    } else if (active()) {
+      const line = await stickerAlbumReply(api, actor, '这张贴纸已尝试发送，但未能确认送达，请先看看有没有收到。', port.artRequest ?? port.artTranscript, language);
+      if (active()) await port.sendText(line);
+    }
     return;
   }
   const delegate = !direct && actor !== 'mayuri';
