@@ -422,15 +422,16 @@ export function stickerReferences(input: MakeSticker, attached: boolean) {
   return { mode, needsReference: modes.some(value => value !== 'none'), needsDraft: modes.includes('edit') };
 }
 
-export async function artworkCaption(api: OpenClawPluginApi, scope: string, runId: string, bytes: Buffer, count: number, requestContext?: string, imageMime?: string, captioner?: ReturnType<typeof createImageCaptionEnricher>) {
+export async function artworkCaption(api: OpenClawPluginApi, scope: string, runId: string, bytes: Buffer, count: number, requestContext?: string, imageMime?: string, captioner?: ReturnType<typeof createImageCaptionEnricher>, medium?: 'sticker' | 'sticker_pack') {
   const dir = await mkdtemp(join(tmpdir(), 'lab-sticker-'));
   try {
     const filePath = join(dir, 'preview.' + (imageMime?.split('/')[1] ?? 'webp'));
     await writeFile(filePath, bytes, { mode: 0o600 });
     const describe = captioner ?? createImageCaptionEnricher(api, undefined, { timeoutMs: 35_000, maxAttempts: 1 });
     const direct = directArtist(scope);
+    const resolvedMedium = medium ?? (!imageMime ? 'sticker' : undefined);
     const { caption } = await describe({
-      taskId: runId, ...(!imageMime ? {medium: 'sticker' as const} : {}), ...(requestContext ? { requestContext } : {}), ...(count > 1 ? { stickerChoices: count } : {}), filePath, mimeType: imageMime ?? 'image/webp', agentId: direct ?? 'mayuri',
+      taskId: runId, ...(resolvedMedium ? { medium: resolvedMedium } : {}), ...(requestContext ? { requestContext } : {}), ...(count > 1 ? { stickerChoices: count } : {}), filePath, mimeType: imageMime ?? 'image/webp', agentId: direct ?? 'mayuri',
       sessionKey: direct ? scope : 'agent:mayuri:whatsapp:group:' + scope + ':thread:whatsapp-account-mayuri',
       channel: 'whatsapp', requestLanguage: 'chinese',
     });
@@ -753,6 +754,17 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     const receipt = pack ? await sendPack(sender, pack) : await sender.sendSticker!(finished[0]!.bytes, finished[0]!.caption);
     if (!receipt?.messageId) throw Error('missing_sticker_receipt');
     outcome = 'sent';
+
+    if (pack && active()) {
+      const answer = await describe(api, scope, runId, pack.preview, 1, port.artRequest, 'image/png', undefined, 'sticker_pack').catch(() => undefined);
+      const remark = selectSticker([pack.preview], answer).caption;
+      if (remark && active()) {
+        const say = 'sendArtistText' in sender && sender.sendArtistText
+          ? () => sender.sendArtistText!(remark)
+          : () => port.sendText(remark);
+        await say().catch(() => api.logger.warn('amadeus sticker pack remark unavailable'));
+      }
+    }
 
     // Only a confirmed send establishes artwork. Archive each editable source
     // separately so a member can quote a sticker they took out of the pack.

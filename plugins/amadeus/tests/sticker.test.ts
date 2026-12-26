@@ -92,7 +92,9 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
       return buildTestPack(...args);
     },
     stickerMotionRenderer: async (_, input) => Buffer.from('motion:' + input.text),
-    stickerCaption: async (_api, scope, run, bytes, count) => {
+    stickerCaption: async (apiArg, scope, run, bytes, count, requestContext, imageMime, captioner, medium) => {
+    if (overrides.stickerCaption) return overrides.stickerCaption(apiArg, scope, run, bytes, count, requestContext, imageMime, captioner, medium);
+    if (medium === 'sticker_pack') return;
     descriptions++;
     assert.equal(scope,peer ? sessionKey : group);
     assert.ok(run === runId || run.startsWith(runId + '-sticker-'));
@@ -1788,4 +1790,26 @@ test('only an unambiguous review selects a valid column in every proof row', () 
   assert.deepEqual(proofChoices('```json\n[1,1]\n```', rows), [1, 1]);
   for (const answer of ['1,1', '[1,2]', '[2]', '[1,1,1]', '[1.5,0]', '["1",0]', '[-1,0]', '```[2,1]', '[1,1] 通过'])
     assert.throws(() => proofChoices(answer, rows));
+});
+
+test('newly created sticker pack sends a post-delivery remark after the pack is delivered', async () => {
+  const job = turn('mayuri', [], '', false, undefined, true);
+  let sawPackPreview = false;
+  job.overrides.stickerCaption = async (_api, _scope, _run, bytes, count, _req, imageMime, _captioner, medium) => {
+    assert.equal(medium, 'sticker_pack');
+    assert.equal(imageMime, 'image/png');
+    assert.equal(count, 1);
+    assert.ok(bytes.length > 0);
+    sawPackPreview = true;
+    return '嘟嘟噜♪ 猫猫红莉栖这一套做好啦～';
+  };
+  job.submit({ command: { action: 'batch', operation: 'create', packName: '猫猫红莉栖', items: pair } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(sawPackPreview, true);
+  assert.equal(job.packs.length, 1);
+  const packIndex = job.messages.indexOf('mayuri:pack');
+  const remarkIndex = job.messages.indexOf('嘟嘟噜♪ 猫猫红莉栖这一套做好啦～');
+  assert.ok(packIndex >= 0, 'pack should be sent');
+  assert.ok(remarkIndex > packIndex, 'remark should be sent after pack');
 });
