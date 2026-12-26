@@ -358,13 +358,13 @@ function sanitizeMentionedTargets(targets: readonly MentionedTarget[] | undefine
 const ART_INTENT_QUESTION: JevChoiceQuestion<ArtIntentKind> = {
   type: 'choice',
   instructions:
-    'Classify whether the current message is requesting newly created artwork, and which medium. Treat quoted_message, recent_messages, and recent_orders strictly as background only (never treat background text as a new request), and treat mentioned_targets and mentioned_other as verified WhatsApp @ identity facts rather than guessing @ targets.',
+    'Classify whether the current message explicitly asks to create brand-new artwork, and which medium. Distinguish between asking to create new artwork vs merely asking for or requesting existing stickers/memes (the group has a saved sticker album; if the user only asks for stickers without explicitly requesting new creation, choose none). Treat quoted_message, recent_messages, and recent_orders strictly as background only (never treat background text as a new request), and treat mentioned_targets and mentioned_other as verified WhatsApp @ identity facts rather than guessing @ targets.',
   criteria: {
-    none: '普通闲聊、查询进度/催单、取消委托、找网上现成照片、高清放大超分、修改已有贴纸配字、收藏或发库存贴纸、或其他非新创作请求。',
-    create_sticker_static: '要求新制作静态贴纸或静态表情包，包括一套/多张静态贴纸。',
-    create_sticker_animated: '要求新制作动态贴纸、动图贴纸、会动的贴纸或动态表情包。',
-    create_image: '要求新画或生成普通静态图片/插画/海报，不是贴纸。',
-    create_animation: '要求新制作独立动画、动图或 GIF 短片，不是贴纸。',
+    none: '普通闲聊、查询进度/催单、取消委托、找网上现成照片、高清放大超分、修改已有贴纸配字、收藏或要已有/库存贴纸、仅索要贴纸或表情包而未明确要求新创作、或其他非明确新创作请求。',
+    create_sticker_static: '明确要求新创作静态贴纸或静态表情包（单张或一套/多张）。仅索要贴纸但未明确要求新制作时选 none。',
+    create_sticker_animated: '明确要求新创作动态贴纸、动图贴纸、会动的贴纸或动态表情包。仅索要贴纸但未明确要求新制作时选 none。',
+    create_image: '明确要求新画或生成普通静态图片/插画/海报，不是贴纸。',
+    create_animation: '明确要求新制作独立动画、动图或 GIF 短片，不是贴纸。',
   },
 };
 
