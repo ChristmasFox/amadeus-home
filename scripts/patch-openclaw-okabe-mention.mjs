@@ -193,7 +193,19 @@ function patchOkabe(source) {
   if (source.split(ANCHOR).length !== 2 || source.split('async function applyGroupGating(params) {').length !== 2) throw new Error('pinned WhatsApp group gating anchor mismatch');
   const insertion = `${ANCHOR}
   if (!shouldBypassMention && typeof amadeusDuelRecipient === "function" && !activationCommand.hasCommand) {
-    const duel = amadeusDuelRecipient(params, conversationId, sender);
+    let duel = amadeusDuelRecipient(params, conversationId, sender);
+    // Text turns are seated by the shared intent decision. Okabe can arrive
+    // before either other listener, and a stop removes the active game.
+    const game = globalThis.__amadeusDeliveryBoundaryV2_20260930?.stickerDuel;
+    if (!duel && admission.accountId === "okabe" && game && typeof amadeusIntentRecipient === "function") {
+      const id = params.msg.event?.id;
+      if (id && game.active?.(conversationId) && !game.turn?.(conversationId, id)) {
+        const reply = getReplyContext(params.msg, params.authDir);
+        const artist = amadeusArtworkRecipient(params, conversationId, reply, sender);
+        if (!artist) await amadeusIntentRecipient(params, conversationId, reply, sender, artist);
+      }
+      if (id) duel = game.turn?.(conversationId, id)?.account;
+    }
     if (duel) {
       if (duel !== admission.accountId) return { shouldProcess: false };
       params.msg.groupMention = { wasMentioned: true, requireMention: true };

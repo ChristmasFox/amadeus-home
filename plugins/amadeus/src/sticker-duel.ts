@@ -9,6 +9,10 @@ export class StickerDuel {
   private readonly games = new Map<string, Round>();
   private readonly turns = new Map<string, Round>();
 
+  active(group: string, now = Date.now()) {
+    return (this.games.get(group)?.expires ?? 0) > now;
+  }
+
   turn(group: string, id: string, now = Date.now()) {
     const round = this.turns.get(JSON.stringify([group, id]));
     if (round && round.expires > now) return round;

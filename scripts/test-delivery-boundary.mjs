@@ -123,6 +123,9 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   let mode = 'active';
   let classifyCalls = 0;
   let routeKind = 'direct_art_group';
+  let duelAction = 'none';
+  const rounds = new Map();
+  let playing = false;
   const observedActors = [];
   const observedInputs = [];
   const contextBuffer = new Map();
@@ -130,6 +133,16 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   const gate = vm.runInNewContext(parts.join('\n')+'\napplyGroupGating',{
     __amadeusDeliveryBoundaryV2_20260930:{
       groupRoundsEnabled: group => group==='lab',
+      stickerDuel: {
+        active: () => playing,
+        turn: (_, id) => rounds.get(id),
+        route: (_, id, action) => {
+          if (action !== 'continue' && action !== 'stop') return;
+          playing = action !== 'stop';
+          rounds.set(id, { account: 'okabe' });
+          return 'okabe';
+        },
+      },
       intentMode: () => mode,
       externalAis: () => [saul],
       matchesAi: (peer, value) => value === peer.lid || value === peer.e164,
@@ -144,7 +157,7 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
         classifyCalls++;
         observedActors.push(input.actor);
         observedInputs.push(input);
-        return { kind: 'classified', text: input.text };
+        return { kind: 'classified', text: input.text, duel: {value:duelAction, probability:1, confidence:1} };
       },
       resolveInboundRoute: (facts) => routeKind === 'direct_art_group' && !facts.mentionedOther
         ? { kind: 'direct_art_group', ownerAccount: facts.mentionedAccount ?? 'secondary', task: 'sticker', stickerKind: 'animated', relation: 'new', verbatimFallbackAllowed: true }
@@ -239,6 +252,17 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   const beforeAudioCalls = classifyCalls;
   assert.deepEqual(await admitted([], 'human', '<media:audio>', { kind: 'audio', type: 'audio/ogg' }), ['secondary']);
   assert.equal(classifyCalls, beforeAudioCalls);
+  routeKind = 'chat';
+  playing = true;
+  assert.deepEqual(await admitted([], 'human', '普通闲聊'), ['secondary']);
+  duelAction = 'continue';
+  assert.deepEqual(await admitted([], 'human', '换人接招'), ['okabe']);
+  accounts.reverse();
+  duelAction = 'stop';
+  assert.deepEqual(await admitted([], 'human', '结束对战'), ['okabe']);
+  assert.equal(playing, false);
+  duelAction = 'none';
+  assert.deepEqual(await admitted([], 'human', '普通闲聊'), ['secondary']);
   console.log('WHATSAPP_INTENT_GROUP_ROUTING=passed');
 }
 {
