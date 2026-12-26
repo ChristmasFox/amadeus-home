@@ -184,7 +184,7 @@ def _listen(home, stop, workers):
                     _log("receive", **result)
                 active = bool(result["pending"] or discarding)
             previous = marks
-            timeout = 15 if active else 300
+            timeout = 15 if active else 6 * 60 * 60
             if wait:
                 while not wait(timeout):
                     if active or stop.is_set() or any(not w.is_alive() for w in workers) or _signature(watched) != before:
