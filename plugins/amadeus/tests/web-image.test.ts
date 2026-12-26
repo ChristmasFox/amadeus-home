@@ -64,6 +64,7 @@ test('search skips candidates that cannot be downloaded and stops at count', asy
   const payload = { results: ['bad', 'sink', 'good1', 'good2', 'good3'].map((name) => ({ title: name, img_src: `https://${name}.example.com/x.png`, url: `https://${name}.example.com/` })) };
   const found = await findWebImages('http://searxng:8080', 'monkey', 2, {
     requestJson: async (url) => { assert.match(String(url), /categories=images/u); assert.match(String(url), /format=json/u); return payload; },
+    rank: async () => ({indices:[0,1,2,3,4]}),
     lookup: async (host) => host.startsWith('sink') ? ['0.0.0.0'] : ['93.184.216.34'],
     fetch: async (url) => url.includes('bad.') ? reply('nope', 'text/html', 200) : reply(url.includes('good2') ? JPEG : PNG, url.includes('good2') ? 'image/jpeg' : 'image/png'),
   });
@@ -90,6 +91,7 @@ test('tool imports bytes as a web_search asset and queues inline attachments wit
   const api = { pluginConfig: { imageAssetServiceBaseUrl: `http://127.0.0.1:${port}`, imageAssetServiceTokenFile: join(root, 'token'), imageAssetContainerRoot: root, searxngBaseUrl: 'http://searx.test' }, logger: { info() {}, warn() {} }, on(name: string, fn: (...args: any[]) => any) { hooks.set(name, [...(hooks.get(name) ?? []), fn]); }, registerTool(factory: any, options: { name: string }) { tools.set(options.name, factory); } } as unknown as OpenClawPluginApi;
   registerImageAssets(api);
   webImageDeps.current = {
+    rank: async () => ({indices:[0]}),
     requestJson: async (url) => { assert.match(String(url), /^http:\/\/searx\.test\/search\?/u); return { results: [{ title: 'Macaque', img_src: 'https://m.example.com/m.png', url: 'https://m.example.com/macaque' }] }; },
     lookup: publicLookup,
     fetch: async () => reply(PNG, 'image/png'),
@@ -118,4 +120,18 @@ test('tool imports bytes as a web_search asset and queues inline attachments wit
     webImageDeps.current = {};
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('web photos require an independently selected candidate and reject fabricated indices', async () => {
+  const requestJson = async () => ({ results: ['unrelated', 'rover'].map(title => ({
+    title, img_src: 'https://media.example.com/' + title + '.png', url: 'https://example.com/' + title,
+  })) });
+  const downloads: string[] = [];
+  for (const choice of [undefined, {}, {indices: [-1, 12, '1']}, {indices: [1,1]}]) {
+    await findWebImages('https://search.example.com', 'Perseverance', 1, {
+      requestJson, rank: async () => choice, lookup: publicLookup,
+      fetch: async url => { downloads.push(url); return reply(PNG, 'image/png'); },
+    });
+  }
+  assert.deepEqual(downloads,['https://media.example.com/rover.png']);
 });

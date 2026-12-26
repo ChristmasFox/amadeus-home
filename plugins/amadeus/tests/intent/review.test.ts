@@ -19,3 +19,27 @@ test('the model receives untrusted text as data and only calibrated decisions su
   for (const result of [run('team',0.5,1),run('team',1,0.4),run('other',1,1),run('none',2,1)]) assert.deepEqual(await result,{});
   assert.deepEqual(await decide({},'fixture',500,state,{claim:claimQuestion},async () => { throw Error(); }),{});
 });
+
+test('unresolved drafts receive one independent review shared by both guards, never default to safe', async t => {
+  const { currentDraftReview } = await import('../../src/intent/draft.js');
+  const key = 'OPENCLAW_9ROUTER_API_KEY';
+  const prior = process.env[key];
+  t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
+  process.env[key] = 'fixture';
+  for (const output of ['none', 'individual', 'constructor', 'not-a-claim', null]) {
+    let calls = 0;
+    const send: typeof fetch = async (_, init) => {
+      calls++;
+      const request = JSON.parse(String(init?.body));
+      if (request.questions) return Response.json({answers:{}});
+      assert.equal(request.model,'kurisu-private-combo');
+      if (!output) throw Error('offline');
+      return Response.json({choices:[{message:{content:JSON.stringify({claim:output})}}]});
+    };
+    const run = () => currentDraftReview({config:{}} as never, 'review-' + output, '游戏时长', [], send);
+    const [a,b] = await Promise.all([run(),run()]);
+    assert.equal(calls,2);
+    assert.equal(a.claim, output === 'none' || output === 'individual' ? output : undefined);
+    assert.deepEqual(a,b);
+  }
+});

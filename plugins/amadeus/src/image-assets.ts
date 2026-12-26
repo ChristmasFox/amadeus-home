@@ -1,3 +1,5 @@
+import { structured, type Infer } from './intent/structured.js';
+import { WORKSHOP_MODEL } from './thinking-level.js';
 import { turnMeaning } from './intent/coordinator.js';
 import { imageGenerationPolicy } from './image-generation-policy.js';
 import { lstat, readFile, realpath } from 'node:fs/promises';
@@ -372,11 +374,11 @@ export async function upscaleImage(config: AmadeusConfig, input: ImageUpscalePar
 /** Test seam: replaces DNS/fetch/SearXNG without touching the network. */
 export const webImageDeps: { current: WebImageDeps } = { current: {} };
 
-export async function findAndImportWebImages(config: AmadeusConfig, input: WebImageParameters, context: OpenClawPluginToolContext, signal?: AbortSignal): Promise<unknown> {
+export async function findAndImportWebImages(config: AmadeusConfig, input: WebImageParameters, context: OpenClawPluginToolContext, rank: Infer, signal?: AbortSignal): Promise<unknown> {
   const query = input.query.trim();
   if (!query) throw new Error('web_image_query_required');
-  const found = await findWebImages(config.searxngBaseUrl, query, input.count ?? 1, webImageDeps.current, signal);
-  if (!found.length) return { status: 'error', message: 'No downloadable image was found for this query; say so plainly and do not claim an image was sent.' };
+  const found = await findWebImages(config.searxngBaseUrl, query, input.count ?? 1, { rank, ...webImageDeps.current }, signal);
+  if (!found.length) return { status: 'error', message: 'No verified match. Try a shorter subject query once. If still unavailable, say so and do not claim an image was sent.' };
   const origin = originForContext(context, currentContextFor(context.sessionKey));
   const images: Array<Record<string, unknown>> = [];
   const attachments: AttachmentPart[] = [];
@@ -619,7 +621,7 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
     return job.then(() => undefined);
   }, { matcher: ['image_generate', 'amadeus_image_upscale', 'amadeus_web_image', 'luckin_confirm_order'], timeoutMs: 60_000 });
 
-  registerTool(api, 'amadeus_web_image', 'Find real photos on the internet (SearXNG image search), download them safely, and attach them to the reply with their source page link as the caption. Use this, not image_generate, whenever the person asks to find, search for, look up or be sent an existing picture or photo of something ("找一张…的图发我", "搜张…的照片", "find me a picture of…"). image_generate is only for newly drawn or made-up images.', WebImageParameters, async (params, context, _notifier, signal) => findAndImportWebImages(configFor(api), params, context, signal));
+  registerTool(api, 'amadeus_web_image', 'Find real photos on the internet (SearXNG image search), download them safely, and attach them to the reply with their source page link as the caption. Use this, not image_generate, whenever the person asks to find, search for, look up or be sent an existing picture or photo of something ("找一张…的图发我", "搜张…的照片", "find me a picture of…"). image_generate is only for newly drawn or made-up images.', WebImageParameters, async (params, context, _notifier, signal) => findAndImportWebImages(configFor(api), params, context, structured(api.config, WORKSHOP_MODEL), signal));
   registerTool(api, 'amadeus_image_upscale', 'Upscale one existing image on the configured host service. Default to scale:2; an explicit user 4x/4倍 request uses scale:4. 4K/2K are resolution profiles, not multipliers. The current inbound turn also constrains an unambiguous explicit multiplier. Reply context wins over the current conversation’s recent image.', ImageUpscaleParameters, async (params, context, _notifier, signal) => upscaleImage(configFor(api), params, context, signal));
 }
 
