@@ -275,8 +275,8 @@ test('Lab treats text-only new art separately from editing a specific attachment
       assert.match(creator, /间隔.*一枚.*特效.*单独重画/);
     }
     for (const context of [prompt, dm]) {
-      assert.match(context, /静态 6 张、动态 3 张/);
-      assert.match(context, /7 张及以上静态或 4 张及以上动态.*按上限提交一次/);
+      assert.match(context, /静态 9 张、动态 3 张/);
+      assert.match(context, /10 张及以上静态或 4 张及以上动态.*按上限提交一次/);
       assert.match(context, /不因数量拒绝、追问或拆单/);
       assert.match(context, /套数不当作张数/);
       assert.match(context, /receiptText.*实际会做几张/);
