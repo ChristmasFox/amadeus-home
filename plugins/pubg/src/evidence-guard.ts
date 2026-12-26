@@ -181,7 +181,23 @@ function unboundSelf(turn: unknown[], target: SelfTarget): boolean {
   return confirmed;
 }
 
+function hasVerifiedWeaponMastery(messages: unknown): boolean {
+  if (!Array.isArray(messages)) return false;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index] as { role?: string; toolName?: string; isError?: boolean; content?: unknown } | undefined;
+    if (!message || typeof message !== 'object') continue;
+    if (message.role === 'user') return false;
+    if (message.role !== 'toolResult' || message.toolName !== 'amadeus_pubg_weapon_mastery' || message.isError) continue;
+    try {
+      const parsed = JSON.parse(messageText(message.content));
+      if (parsed?.status === 'ok') return true;
+    } catch { /* ignore malformed tool result */ }
+  }
+  return false;
+}
+
 function assessReport(messages: unknown, reply: string, policy: Policy | undefined) {
+  if (hasVerifiedWeaponMastery(messages)) return 'verified';
   if (!policy?.reportHash || !Array.isArray(messages)) return assessPubgEvidence(messages, reply);
   let failed: boolean | undefined;
   for (let index = messages.length - 1; index >= 0; index--) {

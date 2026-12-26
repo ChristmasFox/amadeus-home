@@ -19,6 +19,7 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'pubg_get_review_facts',
       'pubg_compare_stats',
       'pubg_query_team_damage',
+      'amadeus_pubg_weapon_mastery',
     ],
     promptHint: '前置意图判定：本轮为 PUBG 战绩查询，核心 pubg_* 工具已直接展开，可直接调用。',
   },

@@ -15,6 +15,7 @@ import { registerEmptyReplyGuard } from './empty-reply-guard.js';
 import { IGNORED_RECENT_MATCHES, recentMatchesIgnored, statsSelector } from './recent-matches.js';
 import { registerDailyReviewService } from './daily-review-service.js';
 import { dailyStatsSource } from './daily-review-stats.js';
+import { normalizePubgApiKey, registerPubgWeaponMasteryTool } from './weapon-mastery.js';
 import { KURISU_REPLY_EXAMPLES, jsonToolResult as sharedJsonToolResult, queryShareFor as sharedQueryShareFor, type ShareAppender } from '@rine-kit/pubg-reply';
 import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@agent/identity';
 import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
@@ -441,7 +442,8 @@ function makeService(config: PluginConfig): PubgDomainService {
   const teamConfigFile = configString(config, 'teamConfigFile', 'PUBG_TEAM_CONFIG_FILE');
   const { team, clipsPlayerId } = readLabTeam(teamConfigFile);
   const apiKeyFile = configString(config, 'apiKeyFile', 'PUBG_API_KEY_FILE');
-  const apiKey = apiKeyFile ? readFileSync(apiKeyFile, 'utf8').trim() : process.env.PUBG_API_KEY?.trim();
+  const rawApiKey = apiKeyFile ? readFileSync(apiKeyFile, 'utf8') : process.env.PUBG_API_KEY;
+  const apiKey = normalizePubgApiKey(rawApiKey) || undefined;
   const apiBaseUrl = configString(config, 'apiBaseUrl', 'PUBG_API_BASE_URL');
   const Client = clipsPlayerId ? LabPubgApiClient : PubgApiClient;
   const apiClient = apiKey
@@ -1425,6 +1427,11 @@ const entry = defineToolPlugin({
 const registerTools = entry.register;
 entry.register = (api) => {
   registerTools(api);
+  registerPubgWeaponMasteryTool(
+    api,
+    (config) => serviceFor(config as PluginConfig),
+    (ctx) => contextSessionId({}, ctx),
+  );
   registerPubgEvidenceGuard(api);
   registerPubgRepeatGuard(api);
   registerEmptyReplyGuard(api);
