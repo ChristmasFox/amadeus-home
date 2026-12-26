@@ -1123,3 +1123,15 @@ test('group damage commentary keeps the exact card, account IDs and reaction, an
     }
   }
 });
+
+test('period weapon breakdown and lifetime mastery cannot substitute for each other', () => {
+  const review = 'pubg_get_period_review';
+  const mastery = 'amadeus_pubg_weapon_mastery';
+  const period = [user('本周各枪械表现'), call(review, {}), result(review, 'partial')];
+  const career = [user('武器生涯'), call(mastery, {}), { ...result(mastery, 'ok'),
+    content: [{ type: 'text', text: JSON.stringify({ status: 'ok', data: { weapons: [] } }) }] }];
+  assert.equal(verify(period, 'individual'), 'verified');
+  assert.equal(verify(period, 'weapon'), 'missing_data');
+  assert.equal(verify(career, 'weapon'), 'verified');
+  assert.equal(verify(career, 'individual'), 'missing_data');
+});
