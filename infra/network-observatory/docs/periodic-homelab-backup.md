@@ -35,4 +35,6 @@ age -d -i "$HOME/.config/amadeus/homelab-backup-age.key" /path/to/backup.tar.age
 
 每日包包含最近 24 小时内的原生快照、服务配置和 Compose 文件。加密后先在临时目录解密校验归档、身份证书和 SQLite 完整性，再保存到 `~/.local/state/amadeus/homelab-backup/daily/`。Avalon 副本目录为 `/Volumes/Avalon/backups/bitwarden/`。复制超时或不一致均报告失败，本地加密包保留，下次运行补传。归档不自动删除。恢复时先解密外层包，再按 Bitwarden Lite 原生归档格式在隔离环境恢复。不要把配置或解密文件提交到仓库。
 
+每日仍生成可独立恢复的完整加密包。SSD 上的 `bitwarden-replicas.json` 保存两端的文件标识、大小及修改和状态变更时间。首次或索引损坏时逐字节核对全部副本，之后只比对新增或属性变化的文件。缺失会补传，冲突会报错且不覆盖。文件属性未变化的静默损坏需用 `--replicate --full` 核对，此命令也会补传缺失副本。
+
 `bitwarden.json` 独立记录每日任务状态。每分钟上报的 job 为 `bitwarden-backup`。仅在 Avalon 副本核对通过后更新成功时间。失败沿用 ScheduledJobFailed，周备份的八天超期阈值不适用于每日包。

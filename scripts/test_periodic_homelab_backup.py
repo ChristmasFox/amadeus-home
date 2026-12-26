@@ -96,6 +96,40 @@ class DailyBackupTest(unittest.TestCase):
                 module.replicate()
             self.assertEqual(dest.read_bytes(), b'other')
 
+    def test_incremental_replication_and_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(module, 'STATE_DIR', Path(tmp)), \
+             patch.object(module, 'ROOT', Path(tmp)/'weekly'), patch.object(Path, 'is_mount', return_value=True):
+            src = Path(tmp)/'daily/bitwarden-a.tar.age'
+            dest = Path(tmp)/'bitwarden'/src.name
+            index = Path(tmp)/'bitwarden-replicas.json'
+            src.parent.mkdir()
+            src.write_bytes(b'first')
+            module.replicate()
+            with patch.object(module, 'verify_copy', wraps=module.verify_copy) as verify:
+                module.replicate()
+                verify.assert_not_called()
+                module.replicate(full=True)
+                verify.assert_called_once_with(src, dest)
+                verify.reset_mock()
+                index.write_text('broken')
+                module.replicate()
+                verify.assert_called_once_with(src, dest)
+            dest.unlink()
+            module.replicate()
+            self.assertEqual(dest.read_bytes(), b'first')
+            previous = index.read_bytes()
+            stamp = dest.stat()
+            dest.write_bytes(b'other')
+            os.utime(dest, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            with self.assertRaises(RuntimeError):
+                module.replicate()
+            self.assertEqual(index.read_bytes(), previous)
+            self.assertEqual(dest.read_bytes(), b'other')
+            dest.unlink()
+            dest.symlink_to(src)
+            with self.assertRaises(RuntimeError):
+                module.replicate()
+
     def test_metrics_remain_separate(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(module,'STATE_DIR',Path(tmp)), patch.object(module,'command') as send:
             for name, code in [('status',0), ('bitwarden',1)]:

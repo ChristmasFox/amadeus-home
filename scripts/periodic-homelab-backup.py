@@ -3,7 +3,7 @@
 import argparse
 import datetime as dt
 import fcntl
-import filecmp
+import stat
 import json
 import os
 from pathlib import Path
@@ -139,24 +139,74 @@ def verify_bitwarden(bundle):
         con.close()
 
 
-def replicate():
+def replica_stamp(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeError('unexpected archive type')
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def verify_copy(src, dest):
+    with src.open('rb') as left, dest.open('rb') as right:
+        while True:
+            chunk = left.read(1024 * 1024)
+            if chunk != right.read(1024 * 1024):
+                raise RuntimeError('archive conflict')
+            if not chunk:
+                return
+
+
+def replicate(full=False):
     if not Path('/Volumes/Avalon').is_mount():
         raise RuntimeError('Avalon offline')
     target = ROOT.parent / 'bitwarden'
+    if target.is_symlink():
+        raise RuntimeError('unexpected replica directory')
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    index = STATE_DIR/'bitwarden-replicas.json'
+    prior = {}
+    if not full:
+        try:
+            data = json.loads(index.read_text())
+            if isinstance(data, dict):
+                prior = data
+        except (OSError, ValueError):
+            pass
+    current = {}
+    checked = copied = 0
     for src in sorted((STATE_DIR/'daily').glob('bitwarden-*.tar.age')):
         dest = target/src.name
-        if not dest.exists():
-            with tempfile.NamedTemporaryFile(dir=target, prefix='.bitwarden-', delete=False) as out:
-                with src.open('rb') as data:
+        source = replica_stamp(src)
+        try:
+            replica = replica_stamp(dest)
+        except FileNotFoundError:
+            # Publish only verified bytes and never replace a concurrent replica.
+            with tempfile.TemporaryDirectory(dir=target, prefix='.bitwarden-') as tmp:
+                staged = Path(tmp)/'copy'
+                with staged.open('xb') as out, src.open('rb') as data:
                     shutil.copyfileobj(data, out)
-                out.flush()
-                os.fsync(out.fileno())
-            if not filecmp.cmp(src, out.name, shallow=False):
-                raise RuntimeError('copy mismatch')
-            os.replace(out.name, dest)
-        if not filecmp.cmp(src, dest, shallow=False):
-            raise RuntimeError('archive conflict')
+                    out.flush()
+                    os.fsync(out.fileno())
+                verify_copy(src, staged)
+                if replica_stamp(src) != source:
+                    raise RuntimeError('source changed')
+                os.link(staged, dest)
+            copied += 1
+            replica = replica_stamp(dest)
+        stamps = [source, replica]
+        if prior.get(src.name) != stamps:
+            verify_copy(src, dest)
+            if stamps != [replica_stamp(src), replica_stamp(dest)]:
+                raise RuntimeError('archive changed during verification')
+            checked += 1
+        current[src.name] = stamps
+    if current != prior:
+        with tempfile.NamedTemporaryFile(mode='w', dir=STATE_DIR, delete=False) as out:
+            json.dump(current, out)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(out.name, index)
+    print(f'BITWARDEN_REPLICAS total={len(current)} checked={checked} copied={copied}')
 
 
 def bitwarden():
@@ -250,9 +300,12 @@ def main():
     parser.add_argument('--metrics',action='store_true')
     parser.add_argument('--scheduled',action='store_true')
     parser.add_argument('--replicate',action='store_true')
+    parser.add_argument('--full', action='store_true', help='compare all replica contents with --replicate')
     args=parser.parse_args()
+    if args.full and not args.replicate:
+        parser.error('--full requires --replicate')
     if sum((args.run, args.metrics, args.bitwarden, args.scheduled, args.replicate)) != 1: parser.error('choose one backup mode')
-    if args.replicate: replicate(); return
+    if args.replicate: replicate(full=args.full); return
     if args.metrics: push_metrics(); return
     STATE_DIR.mkdir(mode=0o700,parents=True,exist_ok=True)
     os.chmod(STATE_DIR,0o700)
