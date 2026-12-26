@@ -5,6 +5,7 @@ import { getChannelRuntimeContext } from 'openclaw/plugin-sdk/channel-runtime-co
 import { ownerRouting } from './config.js';
 import { ownerDigits } from './dm-digest.js';
 import { StickerLocalFailure } from './sticker-local.js';
+import { stickerLimit } from './mayuri-art.js';
 
 export type StickerPack = {
   name: string;
@@ -125,7 +126,7 @@ export function packDelivery(owner: () => Promise<string | undefined>, listener:
     const { name, idempotencyKey, stickers } = params;
     if (Object.keys(params).length !== 3 || typeof name !== 'string' || !name.trim() || name.length > 64 || /\p{C}/u.test(name) ||
         typeof idempotencyKey !== 'string' || !/^[a-zA-Z0-9_-]{12,96}$/u.test(idempotencyKey) ||
-        !Array.isArray(stickers) || stickers.length < 2 || stickers.length > 6 || new Set(stickers).size !== stickers.length ||
+        !Array.isArray(stickers) || stickers.length < 2 || stickers.length > stickerLimit(false) || new Set(stickers).size !== stickers.length ||
         !stickers.every(b => typeof b === 'string' && b.length > 0 && b.length <= 666668 && Buffer.from(b, 'base64').toString('base64') === b)) {
       throw Error('invalid_request');
     }

@@ -24,7 +24,7 @@ test('one pack goes to the configured owner only and never falls back to individ
   for (const overrides of [
     { group: 'test@g.us' }, { to: 'peer' }, { accountId: 'mayuri' }, { name: ' ' }, { idempotencyKey: '' },
     { stickers: ['YQ=='] }, { stickers: ['YQ==', 'YQ=='] }, { stickers: ['YQ==', '?'] },
-    { stickers: Array.from({length: 7}, (_, i) => Buffer.of(i).toString('base64')) },
+    { stickers: Array.from({length: 10}, (_, i) => Buffer.of(i).toString('base64')) },
   ]) await assert.rejects(send({ ...params, ...overrides }), /invalid_request/);
   assert.deepEqual(calls, []);
   const [one, two] = await Promise.all([send(params), send(params)]);

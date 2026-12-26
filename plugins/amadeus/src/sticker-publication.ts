@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { getChannelRuntimeContext } from 'openclaw/plugin-sdk/channel-runtime-context';
+import { stickerLimit } from './mayuri-art.js';
 import { configFor } from './config.js';
 import { groupAddressing } from './identity.js';
 import { mainLabGroup } from './lab-events.js';
@@ -95,7 +96,7 @@ export function registerMainPack(api: OpenClawPluginApi) {
     const { expectedGroup, idempotencyKey, stickers, descriptions } = params;
     if (!group || group !== expectedGroup || Object.keys(params).length !== 4 ||
         typeof idempotencyKey !== 'string' || !/^[a-zA-Z0-9_-]{12,96}$/u.test(idempotencyKey) ||
-        !Array.isArray(stickers) || stickers.length < 2 || stickers.length > 6 || new Set(stickers).size !== stickers.length ||
+        !Array.isArray(stickers) || stickers.length < 2 || stickers.length > stickerLimit(false) || new Set(stickers).size !== stickers.length ||
         !Array.isArray(descriptions) || descriptions.length !== stickers.length ||
         !stickers.every(s => typeof s === 'string' && s.length > 0 && s.length <= 666668 && Buffer.from(s, 'base64').toString('base64') === s)) {
       return respond(false, undefined, { code: 'INVALID_REQUEST', message: 'invalid_main_pack' });
