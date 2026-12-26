@@ -104,7 +104,8 @@
       "pubg_get_period_review",
       "pubg_query_team_damage",
       "pubg_prefetch_telemetry",
-      "pubg_telemetry_sync_report"
+      "pubg_telemetry_sync_report",
+      "amadeus_pubg_weapon_mastery"
     ]
   }
 }

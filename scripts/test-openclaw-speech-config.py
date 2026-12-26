@@ -82,7 +82,7 @@ for channel in ("whatsapp", "telegram"):
         "pubg_resolve_players", "pubg_search_matches", "pubg_query_stats",
         "pubg_compare_stats", "pubg_get_match", "pubg_get_review_facts",
         "pubg_get_period_review", "pubg_query_team_damage",
-        "pubg_prefetch_telemetry", "pubg_telemetry_sync_report",
+        "pubg_prefetch_telemetry", "pubg_telemetry_sync_report", "amadeus_pubg_weapon_mastery",
         "amadeus_macos_host_status", "amadeus_macos_host_processes",
         "steam_link_account", "steam_unlink", "steam_set_broadcast",
         "steam_get_profile", "steam_get_playtime", "steam_get_recent_games",

@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type } from 'typebox';
 import type { PubgDomainService, ResolvePlayersInput } from '@rine-kit/pubg-domain';
@@ -166,7 +165,10 @@ export async function fetchWeaponMastery(params: Readonly<{
   return parseWeaponMasterySummaries(json);
 }
 
-const WeaponMasteryParameters = Type.Object({
+export const WEAPON_MASTERY_DESCRIPTION =
+  'Fetch a player’s official lifetime PUBG weapon mastery stats (kills, groggies/knocks, damage, headshots, longest kill, level/tier) split by official (normal) and competitive (ranked) plus combined totals. Pass weapon (optional English/ID substring) or omit it to inspect all weapons and match any nickname semantically.';
+
+export const WeaponMasteryParameters = Type.Object({
   personId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   personAlias: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   playerName: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
@@ -179,78 +181,73 @@ const WeaponMasteryParameters = Type.Object({
   top: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 }, { additionalProperties: false });
 
-export function registerPubgWeaponMasteryTool(
-  api: OpenClawPluginApi,
+export function createPubgWeaponMasteryTool(
+  config: Record<string, unknown>,
   getService: (config: Record<string, unknown>) => PubgDomainService,
-  resolveSessionId: (ctx: { sessionKey?: string; sessionId?: string }) => string,
-): void {
-  api.registerTool(
-    (ctx) => ({
-      name: 'amadeus_pubg_weapon_mastery',
-      label: 'PUBG Weapon Mastery',
-      description: 'Fetch a player’s official lifetime PUBG weapon mastery stats (kills, groggies/knocks, damage, headshots, longest kill, level/tier) split by official (normal) and competitive (ranked) plus combined totals. Pass weapon (optional English/ID substring) or omit it to inspect all weapons and match any nickname semantically.',
-      parameters: WeaponMasteryParameters,
-      async execute(_id, raw, signal) {
-        const params = (raw && typeof raw === 'object' ? raw : {}) as {
-          personId?: string; personAlias?: string; playerName?: string; accountId?: string; weapon?: string; top?: number;
+  sessionId: string,
+) {
+  return {
+    name: 'amadeus_pubg_weapon_mastery',
+    label: 'PUBG Weapon Mastery',
+    description: WEAPON_MASTERY_DESCRIPTION,
+    parameters: WeaponMasteryParameters,
+    async execute(_id: string, raw: unknown, signal?: AbortSignal) {
+      const params = (raw && typeof raw === 'object' ? raw : {}) as {
+        personId?: string; personAlias?: string; playerName?: string; accountId?: string; weapon?: string; top?: number;
+      };
+      const apiKeyFile = typeof config.apiKeyFile === 'string' && config.apiKeyFile.trim()
+        ? config.apiKeyFile.trim()
+        : process.env.PUBG_API_KEY_FILE?.trim();
+      const apiKey = normalizePubgApiKey(apiKeyFile ? readFileSync(apiKeyFile, 'utf8') : process.env.PUBG_API_KEY);
+      if (!apiKey) {
+        const payload = { status: 'error', error: { code: 'api_key_missing', message: 'PUBG API key is not configured.' } };
+        return textResult(JSON.stringify(payload), payload);
+      }
+      const apiBaseUrl = typeof config.apiBaseUrl === 'string' && config.apiBaseUrl.trim()
+        ? config.apiBaseUrl.trim()
+        : process.env.PUBG_API_BASE_URL?.trim();
+      let accountId = params.accountId?.trim();
+      let playerName = params.playerName?.trim();
+      let platform = 'steam';
+      if (!accountId) {
+        const service = getService(config);
+        const resolveInput: ResolvePlayersInput = {
+          sessionId,
+          ...(params.personId ? { personIds: [params.personId] } : {}),
+          ...(params.personAlias ? { personAliases: [params.personAlias] } : {}),
+          ...(params.playerName ? { playerNames: [params.playerName] } : {}),
         };
-        const pluginCfg = (api.pluginConfig ?? {}) as Record<string, unknown>;
-        const apiKeyFile = typeof pluginCfg.apiKeyFile === 'string' && pluginCfg.apiKeyFile.trim()
-          ? pluginCfg.apiKeyFile.trim()
-          : process.env.PUBG_API_KEY_FILE?.trim();
-        const apiKey = normalizePubgApiKey(apiKeyFile ? readFileSync(apiKeyFile, 'utf8') : process.env.PUBG_API_KEY);
-        if (!apiKey) {
-          const payload = { status: 'error', error: { code: 'api_key_missing', message: 'PUBG API key is not configured.' } };
+        const resolved = await service.resolvePlayers(resolveInput);
+        const players = (resolved.data as { players?: Array<{ accountId?: string; name?: string }>; platform?: string } | undefined)?.players;
+        const first = players?.[0];
+        if (resolved.status !== 'ok' || !first?.accountId) {
+          const payload = { status: 'error', error: { code: 'player_not_resolved', message: 'Could not resolve PUBG accountId for the requested player.' } };
           return textResult(JSON.stringify(payload), payload);
         }
-        const apiBaseUrl = typeof pluginCfg.apiBaseUrl === 'string' && pluginCfg.apiBaseUrl.trim()
-          ? pluginCfg.apiBaseUrl.trim()
-          : process.env.PUBG_API_BASE_URL?.trim();
-        let accountId = params.accountId?.trim();
-        let playerName = params.playerName?.trim();
-        let platform = 'steam';
-        if (!accountId) {
-          const service = getService(pluginCfg);
-          const sessionId = resolveSessionId(ctx);
-          const resolveInput: ResolvePlayersInput = {
-            sessionId,
-            ...(params.personId ? { personIds: [params.personId] } : {}),
-            ...(params.personAlias ? { personAliases: [params.personAlias] } : {}),
-            ...(params.playerName ? { playerNames: [params.playerName] } : {}),
-          };
-          const resolved = await service.resolvePlayers(resolveInput);
-          const players = (resolved.data as { players?: Array<{ accountId?: string; name?: string }>; platform?: string } | undefined)?.players;
-          const first = players?.[0];
-          if (resolved.status !== 'ok' || !first?.accountId) {
-            const payload = { status: 'error', error: { code: 'player_not_resolved', message: 'Could not resolve PUBG accountId for the requested player.' } };
-            return textResult(JSON.stringify(payload), payload);
-          }
-          accountId = first.accountId;
-          playerName = first.name ?? playerName;
-          platform = (resolved.data as { platform?: string } | undefined)?.platform ?? platform;
-        }
-        try {
-          const allWeapons = await fetchWeaponMastery({ accountId, platform, apiKey, apiBaseUrl, signal });
-          const selection = selectWeaponMastery(allWeapons, params.weapon, params.top);
-          const payload = {
-            status: 'ok',
-            data: {
-              player: { accountId, ...(playerName ? { name: playerName } : {}), platform },
-              totalWeapons: allWeapons.length,
-              matched: selection.matched,
-              ...(params.weapon ? { weaponQuery: params.weapon } : {}),
-              weapons: selection.weapons,
-            },
-            replyGuide: 'Use exact numbers from official (normal), competitive (ranked), and total (official + competitive). Groggies means knocks (击倒). Never invent stats for weapons not present in weapons.',
-          };
-          return textResult(JSON.stringify(payload), payload);
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : 'weapon_mastery_failed';
-          const payload = { status: 'error', error: { code: 'weapon_mastery_unavailable', message: detail } };
-          return textResult(JSON.stringify(payload), payload);
-        }
-      },
-    }),
-    { name: 'amadeus_pubg_weapon_mastery' },
-  );
+        accountId = first.accountId;
+        playerName = first.name ?? playerName;
+        platform = (resolved.data as { platform?: string } | undefined)?.platform ?? platform;
+      }
+      try {
+        const allWeapons = await fetchWeaponMastery({ accountId, platform, apiKey, apiBaseUrl, signal });
+        const selection = selectWeaponMastery(allWeapons, params.weapon, params.top);
+        const payload = {
+          status: 'ok',
+          data: {
+            player: { accountId, ...(playerName ? { name: playerName } : {}), platform },
+            totalWeapons: allWeapons.length,
+            matched: selection.matched,
+            ...(params.weapon ? { weaponQuery: params.weapon } : {}),
+            weapons: selection.weapons,
+          },
+          replyGuide: 'Use exact numbers from official (normal), competitive (ranked), and total (official + competitive). Groggies means knocks (击倒). Never invent stats for weapons not present in weapons.',
+        };
+        return textResult(JSON.stringify(payload), payload);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'weapon_mastery_failed';
+        const payload = { status: 'error', error: { code: 'weapon_mastery_unavailable', message: detail } };
+        return textResult(JSON.stringify(payload), payload);
+      }
+    },
+  };
 }

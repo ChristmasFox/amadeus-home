@@ -40,6 +40,7 @@ GROUP_PUBG_TOOL_ALLOWLIST = [
     "pubg_query_team_damage",
     "pubg_prefetch_telemetry",
     "pubg_telemetry_sync_report",
+    "amadeus_pubg_weapon_mastery",
 ]
 GROUP_MAC_HOST_TOOL_ALLOWLIST = [
     "amadeus_macos_host_status",

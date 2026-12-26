@@ -15,7 +15,7 @@ import { registerEmptyReplyGuard } from './empty-reply-guard.js';
 import { IGNORED_RECENT_MATCHES, recentMatchesIgnored, statsSelector } from './recent-matches.js';
 import { registerDailyReviewService } from './daily-review-service.js';
 import { dailyStatsSource } from './daily-review-stats.js';
-import { normalizePubgApiKey, registerPubgWeaponMasteryTool } from './weapon-mastery.js';
+import { createPubgWeaponMasteryTool, normalizePubgApiKey, WEAPON_MASTERY_DESCRIPTION, WeaponMasteryParameters } from './weapon-mastery.js';
 import { KURISU_REPLY_EXAMPLES, jsonToolResult as sharedJsonToolResult, queryShareFor as sharedQueryShareFor, type ShareAppender } from '@rine-kit/pubg-reply';
 import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@agent/identity';
 import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
@@ -1421,17 +1421,22 @@ const entry = defineToolPlugin({
         (service, input) => telemetrySyncReportWithNotification(service, input as TelemetrySyncReportInput),
       ),
     }),
+    tool({
+      name: 'amadeus_pubg_weapon_mastery',
+      description: WEAPON_MASTERY_DESCRIPTION,
+      parameters: WeaponMasteryParameters,
+      factory: ({ config, toolContext }) => createPubgWeaponMasteryTool(
+        (config ?? {}) as Record<string, unknown>,
+        (cfg) => serviceFor(cfg as PluginConfig),
+        contextSessionId({}, toolContext),
+      ),
+    }),
   ],
 });
 
 const registerTools = entry.register;
 entry.register = (api) => {
   registerTools(api);
-  registerPubgWeaponMasteryTool(
-    api,
-    (config) => serviceFor(config as PluginConfig),
-    (ctx) => contextSessionId({}, ctx),
-  );
   registerPubgEvidenceGuard(api);
   registerPubgRepeatGuard(api);
   registerEmptyReplyGuard(api);

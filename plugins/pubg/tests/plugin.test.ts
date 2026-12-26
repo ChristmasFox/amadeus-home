@@ -16,6 +16,7 @@ const EXPECTED_TOOLS = [
   'pubg_query_team_damage',
   'pubg_prefetch_telemetry',
   'pubg_telemetry_sync_report',
+  'amadeus_pubg_weapon_mastery',
 ];
 
 test('native OpenClaw plugin loads with the pinned SDK and declares the PUBG tools', () => {
