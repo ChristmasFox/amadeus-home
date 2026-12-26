@@ -40,10 +40,11 @@ tray = request["id"] + ".png"
 archive = io.BytesIO()
 preview = Image.new("RGBA", (600, 600))
 count = len(request["stickers"])
-columns = 2 if count <= 4 else 3
+preview_count = min(count, 9)
+columns = 2 if preview_count <= 4 else 3
 pitch = preview.width // columns
 side = 5 * pitch // 6
-rows = (count + columns - 1) // columns
+rows = (preview_count + columns - 1) // columns
 items = []
 with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as z:
     for index, encoded in enumerate(request["stickers"]):
@@ -85,11 +86,12 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=Fa
         items.append({"fileName": name, "isAnimated": animated, "mimetype": "image/webp"})
         if not index:
             icon = png(first.resize((252, 252), Image.Resampling.LANCZOS))
-        row, col = divmod(index, columns)
-        cells = min(columns, count - row * columns)
-        x = (preview.width - (cells - 1) * pitch - side) // 2 + col * pitch
-        y = (preview.height - (rows - 1) * pitch - side) // 2 + row * pitch
-        preview.alpha_composite(first.resize((side, side), Image.Resampling.LANCZOS), (x, y))
+        if index < preview_count:
+            row, col = divmod(index, columns)
+            cells = min(columns, preview_count - row * columns)
+            x = (preview.width - (cells - 1) * pitch - side) // 2 + col * pitch
+            y = (preview.height - (rows - 1) * pitch - side) // 2 + row * pitch
+            preview.alpha_composite(first.resize((side, side), Image.Resampling.LANCZOS), (x, y))
     z.writestr(tray, icon)
 print(json.dumps({"stickers": items, "archive": encode(archive.getvalue()), "preview": encode(png(preview))}))
 `;
@@ -97,7 +99,7 @@ print(json.dumps({"stickers": items, "archive": encode(archive.getvalue()), "pre
 export function preparePack(name: string, id: string, stickers: string[]): Promise<StickerPack> {
   return new Promise((resolve, reject) => {
     const child = execFile('/usr/bin/python3', ['-I', '-c', build], {
-      timeout: 12_000, maxBuffer: 7 * 1024 * 1024, env: { PATH: '/usr/bin:/bin' },
+      timeout: 30_000, maxBuffer: 32 * 1024 * 1024, env: { PATH: '/usr/bin:/bin' },
     }, (error, output) => {
       if (error?.killed || error?.code === 'EAGAIN') return reject(new StickerLocalFailure('pack_busy'));
       if (error) return reject(Error('invalid_stickers'));

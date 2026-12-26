@@ -13,6 +13,7 @@ type StickerInfo = { description: string; source: 'member' | 'main' | 'okabe' | 
 type Entry = StickerInfo & { id: string; uses: number; lastUsed: number };
 export type FreshRequest = {
   action: 'fresh'; count?: number; keyword?: string; animated?: boolean; period?: 'today' | 'recent' | 'any';
+  packName?: string; aside?: string; emoji?: string;
 };
 export const draftLimit = 16 * 1024 * 1024;
 const capacity = 1000;

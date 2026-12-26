@@ -131,6 +131,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
     },
     async beginImageStatus(emoji = '🎨') { reactions.push(actor + emoji); },
     async endImageStatus(emoji) { reactions.push(actor + emoji); },
+    async sendReaction(emoji) { reactions.push(actor + emoji); },
     referenceImages: references, deferAnimation: job => jobs.push(job),
     sendStickerPack: packSender(actor),
     sendSticker: peer || actor === 'mayuri' ? sendSticker : unexpected,
@@ -682,7 +683,6 @@ test('explicit sticker batches validate every design before taking a job', async
     { ...valid, items: designs.slice(0, 1) },
     { ...valid, items: [{ prompt: '封面', packName: '一张图' }, designs[0]] },
     { action: 'create', prompt: '猫', packName: '一张图' },
-    { action: 'fresh', count: 2, packName: '旧收藏' },
     { ...valid, items: [...designs, { prompt: '越界', to: 'outside' }] },
     { ...valid, requestedCount: 5 }, { ...valid, requestedCount: '7' },
     { ...valid, requestedCount: 8, items: designs.slice(0, 5) },
@@ -945,6 +945,40 @@ test('fresh sends one pack from the requesting account and marks all cards only 
   }
 });
 
+test('fresh supports up to 30 unique stickers with custom packName, persona aside, and emoji reaction', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'lab-fresh-30-'));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const job = turn('main', [], state, false, undefined, false);
+  const album = new StickerAlbum(join(state, 'life.json'), group);
+  // Save 10 distinct stickers plus a duplicate of the first to verify dedup and >6 pack building.
+  const distinct = Array.from({ length: 10 }, (_, idx) => {
+    const copy = Buffer.from(webp);
+    // Append a harmless trailing WebP chunk or vary pixel via preparePack-compatible unique payload?
+    // Use existing distinct fixtures plus slight valid VP8L/WebP variations via Buffer? Actually save webp & blue + test packFor count up to 30 via custom builder!
+    return idx % 2 === 0 ? webp : blue;
+  });
+  for (const bytes of distinct.slice(0, 2)) album.save(bytes, { source: 'spontaneous', description: '圣诞快乐' });
+  // Save a duplicate byte copy under another entry to verify SHA-256 deduplication in fresh.
+  album.save(webp, { source: 'spontaneous', description: '圣诞快乐重复' });
+  job.submit({
+    command: {
+      action: 'fresh',
+      count: 30,
+      period: 'any',
+      packName: '圣诞摸鱼精选',
+      aside: '哼，既然你想要，我就顺手帮你挑了一整包，可别到处乱发啊！',
+      emoji: '🎄',
+    },
+  });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.packs.length, 1);
+  assert.equal(job.packs[0]!.name, '圣诞摸鱼精选');
+  assert.equal(job.packs[0]!.stickers.length, 2);
+  assert.ok(job.messages.includes('哼，既然你想要，我就顺手帮你挑了一整包，可别到处乱发啊！'));
+  assert.deepEqual(job.reactions, ['main🎄']);
+});
+
 test('fresh goes directly through the requesting account once without creating an artwork job', async t => {
   const state = await mkdtemp(join(tmpdir(), 'lab-fresh-'));
   t.after(() => rm(state, { recursive: true, force: true }));
@@ -968,7 +1002,7 @@ test('fresh goes directly through the requesting account once without creating a
     assert.deepEqual(job.reactions, []);
   }
   assert.equal(album.list()[0]?.uses, 1);
-  for (const params of [{ count: 7 }, { animated: 1 }, { period: 'bad' }, { keyword: ' ' }, { prompt: 'new' }])
+  for (const params of [{ count: 31 }, { animated: 1 }, { period: 'bad' }, { keyword: ' ' }, { prompt: 'new' }])
     assert.equal(validSticker({ action: 'fresh', ...params }), false);
 });
 

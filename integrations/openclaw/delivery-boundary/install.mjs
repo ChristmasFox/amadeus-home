@@ -65,7 +65,7 @@ export async function amadeusRelayStickerPack(sock, jid, pack, messageId, lib, q
     globalThis.__amadeusDeliveryBoundaryV2_20260930?.mainStickerGroup?.(jid) : quoted ? (phone || group || /^\d+@lid$/u.test(jid)) && quoted.key?.remoteJid === jid &&
     quoted.key.id && quoted.key.fromMe === false && (!group || quoted.key.participant) : phone;
   if (!valid || !/^[0-9A-F]{32}$/u.test(messageId) || pack?.stickerPackId !== messageId ||
-      !Array.isArray(pack.stickers) || pack.stickers.length < 2 || pack.stickers.length > 6 ||
+      !Array.isArray(pack.stickers) || pack.stickers.length < 2 || pack.stickers.length > 30 ||
       !Buffer.isBuffer(pack.archive) || !Buffer.isBuffer(pack.preview)) {
     throw Error('invalid_sticker_pack');
   }

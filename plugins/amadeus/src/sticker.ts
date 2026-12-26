@@ -1,6 +1,6 @@
 import { registerMainPack } from './sticker-publication.js';
 import { stickerLimit, STICKER_CAPACITY, STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { sanitizeEntry } from './memory-store.js';
 import { rememberArtBatch } from './art-history.js';
 import { registerAnimatedSticker } from './animated-sticker.js';
@@ -89,11 +89,19 @@ const staticBatchFields = {
 };
 export const duelDesignFields = { ...originalDesign, prompt: stickerPromptField };
 
+export const MAX_STICKER_PACK_SIZE = 30;
+const packNameLimit = 64;
 const freshFields = {
-  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 6 })),
+  count: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_STICKER_PACK_SIZE })),
   keyword: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
   animated: Type.Optional(Type.Boolean({ description: 'Only for fresh. Omit for both formats.' })),
   period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('recent'), Type.Literal('any')])),
+  packName: Type.Optional(Type.String({ maxLength: packNameLimit,
+    description: '给这套挑选出的贴纸取一个贴合主题和性格的包名。' })),
+  aside: Type.Optional(Type.String({
+    description: '贴纸发出后附上的正常人设话语，不限字数，自然聊一句。' })),
+  emoji: Type.Optional(Type.String({ maxLength: 16,
+    description: '给对方这条消息点的正常表情反应（单个 emoji，可选）。' })),
 };
 const makeMetadata = {
   ...introFields,
@@ -105,7 +113,6 @@ const generated = ['animate', 'create', 'edit'] as const;
 const local = ['convert', 'caption', 'revise'] as const;
 const actions = [...generated, ...local];
 
-const packNameLimit = 64;
 const localBatchFields = {
   packName: Type.Optional(Type.String({ maxLength: packNameLimit,
     description: '给这套贴纸取一个贴合内容、适合公开展示的短名。用户指定了包名就沿用。' })),
@@ -172,12 +179,16 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (p.packName !== undefined && typeof p.packName !== 'string') return false;
   if (p.sheetLayout !== undefined && (p.action !== 'create' || !validArtPrompt(p.sheetLayout))) return false;
   if (p.sharedPrompt !== undefined && (!generated.some(value => value === p.action) || !validArtPrompt(p.sharedPrompt))) return false;
-  if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'keyword', 'count', 'animated', 'period'].includes(k))
+  if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'keyword', 'count', 'animated', 'period', 'packName', 'aside', 'emoji'].includes(k))
     && (p.keyword === undefined || typeof p.keyword === 'string' && !!p.keyword.trim() && p.keyword.length <= 32 && !/\p{C}/u.test(p.keyword))
-    && (p.count === undefined || typeof p.count === 'number' && Number.isInteger(p.count) && p.count >= 1 && p.count <= 6)
+    && (p.count === undefined || typeof p.count === 'number' && Number.isInteger(p.count) && p.count >= 1 && p.count <= MAX_STICKER_PACK_SIZE)
     && (p.animated === undefined || typeof p.animated === 'boolean')
-    && (p.period === undefined || ['today', 'recent', 'any'].includes(String(p.period)) && typeof p.period === 'string');
-  if (['keyword', 'count', 'animated', 'period'].some(k => k in p)) return false;
+    && (p.period === undefined || ['today', 'recent', 'any'].includes(String(p.period)) && typeof p.period === 'string')
+    && (p.packName === undefined || typeof p.packName === 'string' && p.packName.length <= packNameLimit)
+    && (p.aside === undefined || typeof p.aside === 'string')
+    && (p.emoji === undefined || typeof p.emoji === 'string' && p.emoji.length <= 16 && !/\p{C}/u.test(p.emoji));
+  if (['keyword', 'count', 'animated', 'period', 'aside', 'emoji'].some(k => k in p)) return false;
+  if (p.packName !== undefined && p.extras === undefined) return false;
   if (p.quality !== undefined && !artQuality(p.quality)) return false;
   if (p.id !== undefined && !validId(p.id)) return false;
   if (p.description !== undefined && (typeof p.description !== 'string' || !p.description.trim()
@@ -493,7 +504,7 @@ type FinishedSticker = {
 };
 
 async function packFor(artist: keyof typeof artistNames, cards: Buffer[], build = preparePack, title?: string) {
-  if (cards.length < 2 || cards.length > 6 || cards.some(card => !card.length || card.length > 500_000)) {
+  if (cards.length < 2 || cards.length > MAX_STICKER_PACK_SIZE || cards.some(card => !card.length || card.length > 500_000)) {
     throw Error('invalid_stickers');
   }
   const id = randomBytes(16).toString('hex').toUpperCase();
@@ -545,29 +556,46 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     try {
       const ids = album.fresh(input);
       if (!ids.length) return void await port.sendText('没找到符合条件、最近几分钟又没发过的贴纸。');
-      const cards = ids.map(id => {
+      const uniqueIds: string[] = [];
+      const cards: Buffer[] = [];
+      const seenHashes = new Set<string>();
+      for (const id of ids) {
         const bytes = album.take(id);
         if (!bytes) throw Error('missing_saved_sticker');
-        return bytes;
-      });
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        if (seenHashes.has(digest)) continue;
+        seenHashes.add(digest);
+        uniqueIds.push(id);
+        cards.push(bytes);
+      }
+      if (!cards.length) return void await port.sendText('没找到符合条件、最近几分钟又没发过的贴纸。');
       failure = '这次没能把收藏的贴纸打包。';
+      const title = publicPackName(input.packName);
       const canPack = cards.length > 1 && Boolean(port.sendStickerPack);
-      const pack = canPack ? await packFor(actor, cards, stickerPackBuilder) : undefined;
+      const pack = canPack ? await packFor(actor, cards, stickerPackBuilder, title) : undefined;
       if (!active()) return;
       failure = '没能确认贴纸送达，先看看有没有收到吧。';
       if (pack) {
         const receipt = await sendPack(port, pack);
         if (!receipt?.messageId) throw Error('missing_sticker_receipt');
-        try { album.markUsed(ids); } catch { api.logger.warn('amadeus sticker usage unavailable'); }
+        try { album.markUsed(uniqueIds); } catch { api.logger.warn('amadeus sticker usage unavailable'); }
       } else {
         const delivered: string[] = [];
         for (let i = 0; i < cards.length; i++) {
           if (!active()) return;
           const receipt = await port.sendSavedSticker?.(cards[i]!, true);
           if (!receipt?.messageId) throw Error('missing_sticker_receipt');
-          delivered.push(ids[i]!);
+          delivered.push(uniqueIds[i]!);
         }
         try { album.markUsed(delivered); } catch { api.logger.warn('amadeus sticker usage unavailable'); }
+      }
+      const reaction = typeof input.emoji === 'string' ? input.emoji.trim() : '';
+      if (reaction && active()) void port.sendReaction?.(reaction).catch(() => undefined);
+      const note = typeof input.aside === 'string'
+        ? input.aside.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, '').trim()
+        : '';
+      if (note && !/MEDIA\s*[:：]\s*\S|\/\.openclaw\/media\/|\/var\/lib\/amadeus\/image-assets\//iu.test(note) && active()) {
+        await port.sendText(note).catch(() => undefined);
       }
     } catch (error) {
       const raw = error instanceof Error ? error.message : '';
