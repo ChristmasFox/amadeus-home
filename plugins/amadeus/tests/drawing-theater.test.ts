@@ -5,11 +5,15 @@ import { drawingTheater, labArtist } from '../src/drawing-theater.js';
 import { library } from '../src/theater-library.js';
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
-test('each artist has six timed pools and four continuous stories for either medium', () => {
+test('each artist has six timed pools and at least seven continuous stories for either medium', () => {
   for (const actor of ['main','mayuri','okabe'] as const) {
     const book = library[actor];
     assert.equal(book.phases.length, 6);
-    assert.equal(book.stories.length, 4);
+    assert.ok(book.stories.length >= 7);
+    for (const pool of book.phases) {
+      assert.ok(new Set(pool).size >= 10, actor);
+    }
+    for (const story of book.stories) assert.equal(story.length, 6);
     for (const line of [...book.phases.flat(), ...book.stories.flat(), ...book.endings, ...book.failures]) {
       assert.match(line, /^\p{Extended_Pictographic}\S* \S/u);
       assert.doesNotMatch(line, /[`_@\n]/);
