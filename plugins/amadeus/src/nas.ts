@@ -56,7 +56,10 @@ async function remote(config: AmadeusConfig, command: string, signal?: AbortSign
   else args.push('-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null');
   args.push(`${config.macSshUser}@${config.macSshHost}`, command);
   return await new Promise<string>((resolve, reject) => {
-    const child = spawn('ssh', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    // Use the system SSH client with its own libc, independent of the OpenClaw loader.
+    const child = spawn('ssh', args, {
+      stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', LANG: 'C' },
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });

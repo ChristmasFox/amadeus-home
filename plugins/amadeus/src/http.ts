@@ -36,7 +36,7 @@ export async function requestJson(url: string, options: JsonRequestOptions = {})
   }
 }
 
-export async function requestFormJson(url: string, fields: Record<string, string>, options: Omit<JsonRequestOptions, 'body'> = {}): Promise<unknown> {
+export async function requestFormJson(url: string, fields: Record<string, string>, options: Omit<JsonRequestOptions, 'body'> & { maxResponseChars?: number } = {}): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
   const abort = (): void => controller.abort();
@@ -49,7 +49,8 @@ export async function requestFormJson(url: string, fields: Record<string, string
       body: new URLSearchParams(fields).toString(),
       signal: controller.signal,
     });
-    const text = (await response.text()).slice(0, 2_000_000);
+    const text = await response.text();
+    if (text.length > (options.maxResponseChars ?? 2_000_000)) throw new Error('form_response_too_large');
     let payload: unknown = undefined;
     try { payload = text ? JSON.parse(text) as unknown : undefined; } catch { payload = text; }
     if (!response.ok) {

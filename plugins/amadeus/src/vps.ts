@@ -254,6 +254,8 @@ async function kiwiCall(config: AmadeusConfig, endpoint: KiwiEndpoint, signal?: 
   try {
     value = await requestFormJson(`${config.kiwiVmBaseUrl}/${endpoint}`, { veid: credentials.veid, api_key: credentials.apiKey }, {
       method: 'POST',
+      // A full history includes thousands of samples, even when only the last 168 are retained.
+      ...(endpoint === 'getRawUsageStats' ? { maxResponseChars: 8_000_000 } : {}),
       timeoutMs: endpoint === 'getLiveServiceInfo' ? 25_000 : 15_000,
       includeErrorDetail: false,
       ...(signal ? { signal } : {}),

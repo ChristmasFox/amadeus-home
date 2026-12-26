@@ -121,7 +121,7 @@ test('VPS usage computes numeric counters and persists only the successful basel
     await writeFile(current.kiwiVmCredentialsFile, JSON.stringify({ veid: '12345', apiKey: 'test-api-key' }));
     const responses: unknown[] = [
       { error: 0, data_counter: 200, plan_monthly_data: 1_000, data_next_reset: 1_800_000_000 },
-      { error: 0, data: [{ timestamp: 1_799_999_000, network_in_bytes: 10, network_out_bytes: 5 }] },
+      { error: 0, padding: ' '.repeat(2_000_000), data: [{ timestamp: 1_799_999_000, network_in_bytes: 10, network_out_bytes: 5 }] },
       { error: 0, data_counter: 250, plan_monthly_data: 1_000, data_next_reset: 1_800_000_000 },
       { error: 0, data: [] },
     ];
@@ -133,6 +133,7 @@ test('VPS usage computes numeric counters and persists only the successful basel
     };
 
     const first = await getVpsUsage(current);
+    assert.equal((first as { history: { points: { totalBytes: number }[] } }).history.points[0]?.totalBytes, 15);
     assert.equal((first as { status: string }).status, 'ok');
     assert.deepEqual((first as { usage: unknown }).usage, {
       usedBytes: 200,

@@ -3,13 +3,17 @@ import { test } from 'node:test';
 import { renderOwnerNotification } from '@rine-kit/presentation';
 import { buildMarketNotification, formatCompact, formatPercent, formatPrice, formatSigned, directionGlyph } from '../src/market.js';
 import { intradayResult, normalizeConstituents, normalizeQuote, normalizeSession, normalizeTradingDays } from '../src/market/normalize.js';
-import { normalizeSymbol } from '../src/market/symbols.js';
+import { DEFAULT_INDEX_SYMBOLS, normalizeSymbol } from '../src/market/symbols.js';
 
-test('normalizes public index aliases and explicit US equities', () => {
-  assert.equal(normalizeSymbol('Nasdaq Composite').symbol, '.IXIC.US');
-  assert.equal(normalizeSymbol('纳指100').symbol, '.NDX.US');
-  assert.equal(normalizeSymbol('S&P 500').symbol, '.SPX.US');
-  assert.equal(normalizeSymbol('Dow Jones').symbol, '.DJI.US');
+test('all overview symbols round-trip, leaving natural language resolution to the model', () => {
+  assert.deepEqual(DEFAULT_INDEX_SYMBOLS, ['.IXIC.US', '.NDX.US', '.SPX.US', '.DJI.US']);
+  for (const symbol of DEFAULT_INDEX_SYMBOLS) {
+    const instrument = normalizeSymbol(symbol.toLowerCase());
+    assert.equal(instrument.kind, 'index');
+    assert.equal(instrument.symbol, symbol);
+  }
+  for (const raw of ['纳指100','Nasdaq Composite','Dow Jones','S&P 500','.UNKNOWN.US'])
+    assert.throws(() => normalizeSymbol(raw));
   assert.equal(normalizeSymbol('AMD.US').symbol, 'AMD.US');
   assert.throws(() => normalizeSymbol('AMD'), /explicit US equity/u);
 });
