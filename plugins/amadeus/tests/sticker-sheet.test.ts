@@ -9,14 +9,20 @@ import { MAX_ART_PROMPT } from '../src/mayuri-art.js';
 import { preparePack } from '../src/sticker-pack.js';
 
 test('sheet geometry reserves space for each silhouette and leaves spare slots empty', () => {
-  for (const count of [2, 3, 4, 5, 6]) {
+  for (const count of [2, 3, 4, 5, 6, 7, 8, 9]) {
     const items = Array.from({ length: count }, (_, i) => ({ prompt: String(i) }));
-    const sheet = JSON.parse(sheetRequest(items).prompt);
+    const req = sheetRequest(items);
+    const sheet = JSON.parse(req.prompt);
     assert.equal(sheet.clearMarginPercentPerSide, 24);
     assert.equal(sheet.artworkMaxWidthPercentOfCell, 52);
     assert.equal(sheet.artworkMaxHeightPercentOfCell, 52);
     assert.deepEqual(sheet.cells.flat().slice(0, count), items);
-    if (count % 2) assert.deepEqual(sheet.cells.at(-1).at(-1), { blank: true });
+    if (count >= 7) {
+      assert.equal(req.size, '2304x2304');
+      assert.equal(sheet.columns, 3);
+      assert.equal(sheet.rows, 3);
+    }
+    if (count < sheet.columns * sheet.rows) assert.deepEqual(sheet.cells.at(-1).at(-1), { blank: true });
   }
 });
 

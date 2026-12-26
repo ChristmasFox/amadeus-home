@@ -43,10 +43,10 @@ for (const agent of ['main', 'okabe'])
       const offline = task === 'offline' || task === 'sticker-offline';
       const slow = task === 'slow-status' || task === 'late-reset';
       const paused = task === 'sticker' || task === 'sticker-reset';
-      const quota = ['sticker-reset', 'sticker-offline', 'sticker-missing'].includes(task) ? { requestedCount: 7, stickerKind: 'static' } :
+      const quota = ['sticker-reset', 'sticker-offline', 'sticker-missing'].includes(task) ? { requestedCount: 10, stickerKind: 'static' } :
         ['sticker-clarify', 'invalid-submit'].includes(task) ? { requestedCount: 9, stickerKind: 'animated' } : undefined;
       const workerBatch = task === 'sticker-batch-failed';
-      const requested = workerBatch ? 8 : quota?.requestedCount;
+      const requested = workerBatch ? 11 : quota?.requestedCount;
       const originalRequest = requested ? '保留这把伞，做' + requested + '款贴纸' : '保留这把伞';
       const frames: string[] = [];
       const submission = task === 'invalid-submit' ? 'submission_rejected' : task === 'no-submit' ? 'not_submitted'
@@ -116,7 +116,7 @@ for (const agent of ['main', 'okabe'])
                 assert.equal(JSON.parse(job.message).handoff, '真由理来啦');
                 if (quota) {
                   assert.equal(JSON.parse(job.message).requestedCount, quota.requestedCount);
-                  assert.equal(JSON.parse(job.message).makeCount, quota.stickerKind === 'animated' ? 3 : 6);
+                  assert.equal(JSON.parse(job.message).makeCount, quota.stickerKind === 'animated' ? 3 : 9);
                 }
                 assert.match(job.extraSystemPrompt, /纯文字可以创作/);
                 assert.ok(job.extraSystemPrompt.includes(persona));
@@ -153,7 +153,7 @@ for (const agent of ['main', 'okabe'])
                     pack || workerBatch ? { command: {
                       action: 'batch', operation: task === 'motion-pack' ? 'animate' : 'edit', packName: '伞下四季',
                       ...(workerBatch ? { requestedCount: requested } : {}),
-                      items: (workerBatch ? ['早', '晚', '晴', '雨', '风', '雪'] : ['早', '晚'])
+                      items: (workerBatch ? ['早', '晚', '晴', '雨', '风', '雪', '春', '夏', '秋'] : ['早', '晚'])
                         .map(text => ({ prompt: '雨伞上的水珠' + text, quality: 'high', text })),
                       ...(agent === 'okabe' ? { aside: '小伞呀～' } : {}),
                     } } : clarify
@@ -376,7 +376,7 @@ for (const agent of ['main', 'okabe'])
         assert.deepEqual(sent, ['✂️', '真由理来啦+story']);
         assert.equal(frames.length, 1);
         assert.match(frames[0]!, /^`✂️ 真由理.+00:00/u);
-        if (quota) assert.match(frames[0]!, /单次最多 6 张/);
+        if (quota) assert.match(frames[0]!, /单次最多 9 张/);
         if (task === 'sticker-reset') deliveryRuns.clearSession(sessionKey);
         design.release();
       }
@@ -420,7 +420,7 @@ for (const agent of ['main', 'okabe'])
         assert.doesNotMatch(notice.message, /private-provider-detail/);
         const context = JSON.parse(notice.message);
         if (quota || workerBatch) {
-          assert.equal(context.makeCount, quota?.stickerKind === 'animated' ? 3 : 6);
+          assert.equal(context.makeCount, quota?.stickerKind === 'animated' ? 3 : 9);
           assert.equal(context.request, undefined);
           assert.ok(!notice.message.includes(originalRequest));
         } else assert.equal(context.request, originalRequest);
@@ -523,7 +523,7 @@ test('Mayuri only submits multiple designs on an explicit sticker batch from eit
     assert.ok(single.work.action === 'sticker');
     assert.deepEqual(single.work.input, { ...conversion, quality: undefined, prompt: undefined });
     for (const action of ['create', 'animate'] as const) {
-      const limit = action === 'animate' ? 3 : 6;
+      const limit = action === 'animate' ? 3 : 9;
       const designs = Array.from({ length: limit + 1 }, (_, i) => ({ prompt: '小狗' + i }));
       command = { action: 'batch', operation: action, items: designs, packName: '小狗的日常', sharedPrompt: '水彩', aside: '它跑起来啦。' };
       const capped = await askMayuri(api, { group, sender, messageId: randomUUID(), request: '做一组' },

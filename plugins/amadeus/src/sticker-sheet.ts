@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { describeImageFile } from 'openclaw/plugin-sdk/media-understanding-runtime';
-import { MAX_ART_PROMPT } from './mayuri-art.js';
+import { MAX_ART_PROMPT, stickerLimit } from './mayuri-art.js';
 import { directArtist } from './drawing-theater.js';
 
 type SheetSize = { width: number; height: number };
@@ -202,7 +202,10 @@ def ink_components(mask):
 
 def contour_cells(image, columns, rows, count, accepted=None):
     width, height = image.width / columns, image.height / rows
-    if width * height < 480 ** 2 or max(width, height) > 1.6 * min(width, height):
+    min_side = 384 if rows >= 3 else 480
+    min_span = 168 if rows >= 3 else 224
+    min_box = 192 if rows >= 3 else 256
+    if width * height < min_side ** 2 or max(width, height) > 1.6 * min(width, height):
         return
     flat, ink = foreground(image)
     parts = []
@@ -225,7 +228,7 @@ def contour_cells(image, columns, rows, count, accepted=None):
         if index >= count or centers[index] or abs(x/width-col-0.5) > 0.25 or abs(y/height-row-0.5) > 0.25:
             return
         span = max(b for _, _, b in runs) - min(a for _, a, _ in runs)
-        if min(runs[-1][0] - runs[0][0] + 1, span) < 224:
+        if min(runs[-1][0] - runs[0][0] + 1, span) < min_span:
             return
         centers[index] = (x, y)
     spans = [{} for _ in centers]
@@ -252,7 +255,7 @@ def contour_cells(image, columns, rows, count, accepted=None):
         x, y, right, bottom = box
         if min(x, y, image.width-right, image.height-bottom) < 4:
             return
-        if min(right-x, bottom-y) < 256 or right-x > 1.2*width or bottom-y > 1.2*height:
+        if min(right-x, bottom-y) < min_box or right-x > 1.2*width or bottom-y > 1.2*height:
             return
         boxes.append(box)
     halo = 16
@@ -290,12 +293,13 @@ def contour_cells(image, columns, rows, count, accepted=None):
 def split(image, columns, rows, count):
     width, height = image.width / columns, image.height / rows
     short, long = sorted((width, height))
-    if width * height < 512 ** 2 or 3 * long > 4 * short:
+    min_side = 384 if rows >= 3 else 512
+    if width * height < min_side ** 2 or 3 * long > 4 * short:
         recovered = contour_cells(image, columns, rows, count)
         if recovered:
             return recovered, {}
-        reject(image, "low_resolution" if width * height < 512 ** 2 else "wrong_aspect")
-    min_art = short / 10 if short >= 512 and 0.85 <= width / height <= 1.18 else 256
+        reject(image, "low_resolution" if width * height < min_side ** 2 else "wrong_aspect")
+    min_art = short / 10 if short >= min_side and 0.85 <= width / height <= 1.18 else 256
     flat, ink = foreground(image)
     mask = ink_with_perimeter_neighbor(ink)
     remaining = mask.copy()
@@ -396,7 +400,7 @@ function pillow(program: string, input: Buffer, args: string[] = []) {
 }
 
 export function stickerGrid(count: number) {
-  if (!Number.isInteger(count) || count < 2 || count > 6) throw Error('invalid_sticker_count');
+  if (!Number.isInteger(count) || count < 2 || count > stickerLimit(false)) throw Error('invalid_sticker_count');
   const columns = count < 5 ? 2 : 3;
   const rows = Math.ceil(count / columns);
   const side = 768;
@@ -473,7 +477,7 @@ export function checkedChoices(result: unknown, rows: StickerProofRow[]): ProofC
 
 export async function reviewStickerProofs(api: OpenClawPluginApi, scope: string, rows: StickerProofRow[],
   inspect = describeImageFile, active = () => true, explain = false) {
-  if (!rows.length || rows.length > 6 || rows.some(row => !row.variants.length || row.variants.length > 6))
+  if (!rows.length || rows.length > stickerLimit(false) || rows.some(row => !row.variants.length || row.variants.length > 6))
     throw Error('invalid_sticker_proofs');
   const data = rows.map(({ variants }) => variants.map(bytes => bytes.toString('base64')));
   const sheet = await pillow(proofs, Buffer.from(JSON.stringify(data)));

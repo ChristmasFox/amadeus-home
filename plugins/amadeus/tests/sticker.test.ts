@@ -728,7 +728,7 @@ test('one batch shares the first source across captions and generates distinct e
   assert.ok(!validSticker({ ...request, action: 'animate' }));
   assert.ok(!validSticker({ ...request, extras: [{ text: '晴' }] }));
   assert.ok(!validSticker({ ...request, extras: [{ text: '早安', to: 'other' }] }));
-  assert.ok(!validSticker({ ...request, extras: Array.from({length: 6}, (_, i) => ({ text: String(i) })) }));
+  assert.ok(!validSticker({ ...request, extras: Array.from({length: 9}, (_, i) => ({ text: String(i) })) }));
   const { action: operation, extras, ...first } = request;
   job.submit({ command: { action: 'batch', operation, items: [first, ...extras] } });
   job.plan.finalize({});
@@ -1244,13 +1244,13 @@ function taggedSticker(tag: number) {
 }
 
 for (const members of [995, 1000]) {
-  test(`with ${members} member stickers a delivered pack and six revisions stay quotable`, async t => {
+  test(`with ${members} member stickers a delivered pack and nine revisions stay quotable`, async t => {
     const state = await realpath(await mkdtemp(join(tmpdir(), 'sheet-quotes-')));
     t.after(() => rm(state, { recursive: true, force: true }));
     const open = (scope = group) => new StickerAlbum(join(state, 'life.json'), scope);
     const album = open();
     for (let i = 1; i <= members; i++) album.save(taggedSticker(i), { source: 'member', description: '收藏' });
-    const items = scenes(6);
+    const items = scenes(9);
     async function deliver(fault = '') {
       const job = turn('mayuri', [], state);
       job.faults.pack = fault;
@@ -1270,21 +1270,21 @@ for (const members of [995, 1000]) {
     assert.ok(failed.cards.every(card => !open().draft(card)));
 
     const { cards, archived } = await deliver();
-    assert.equal(archived?.completed, 6);
+    assert.equal(archived?.completed, 9);
     assert.deepEqual(cards.map(card => open().draft(card)?.options.text), items.map(item => item.text));
     const cover = cards[0]!;
     const id = createHash('sha256').update(cover).digest('hex').slice(0, 8);
     assert.equal(open().take(id), undefined);
-    assert.ok(!open().fresh({ action: 'fresh', count: 6 }).includes(id));
+    assert.ok(!open().fresh({ action: 'fresh', count: 9 }).includes(id));
     assert.equal(open('other').draft(cover), undefined);
-    assert.equal(open().draft(taggedSticker(1013)), undefined);
+    assert.equal(open().draft(taggedSticker(1019)), undefined);
 
     await mkdir(join(state, 'media/inbound'), { recursive: true });
     const path = join(state, 'media/inbound/quoted.webp');
-    for (let i = 5; i >= 0; i--) {
+    for (let i = 8; i >= 0; i--) {
       await writeFile(path, cards[i]!);
       const revise = turn('mayuri', [path], state);
-      const revised = taggedSticker(1012 - i);
+      const revised = taggedSticker(1018 - i);
       revise.overrides.stickerRenderer = async source => {
         assert.deepEqual(source, Buffer.concat([png, Buffer.of(i)]));
         return { variants: [revised], preview: revised };
@@ -1295,7 +1295,7 @@ for (const members of [995, 1000]) {
       assert.deepEqual(revise.requests, []);
       assert.equal(open().draft(revised)?.options.text, '改字' + i);
     }
-    for (let i = 1001; i <= 1012; i++) assert.ok(open().draft(taggedSticker(i)));
+    for (let i = 1001; i <= 1018; i++) assert.ok(open().draft(taggedSticker(i)));
     const entries = open().list(1001);
     assert.equal(entries.length, 1000);
     assert.equal(entries.filter(entry => entry.source === 'member').length, members);
@@ -1378,13 +1378,13 @@ test('a capped sheet failure omits the original request and rejects an invented 
   const job = turn('okabe', [], '', false, undefined, false, undefined, 'peer');
   job.overrides.stickerSheetSplitter = async () => splitResult([png]);
   job.overrides.stickerProofReview = async (_, _scope, rows) => rows.map(() => 0);
-  job.faults.wording = '七款贴纸还没分出来。';
-  await job.submit({ command: { action: 'batch', operation: 'create', requestedCount: 7, items: scenes(6) } });
+  job.faults.wording = '十款贴纸还没分出来。';
+  await job.submit({ command: { action: 'batch', operation: 'create', requestedCount: 10, items: scenes(9) } });
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.equal(job.notices.length, 1);
   const notice = job.notices[0]!;
-  assert.equal(notice.makeCount, 6);
+  assert.equal(notice.makeCount, 9);
   assert.equal(notice.request, undefined);
   assert.match(notice.fact, /整包尚未发出/);
   assert.ok(job.messages.includes(notice.fact));
@@ -1436,24 +1436,24 @@ test('a single stays single and an overfilled proposal never changes the user co
   const single = turn('mayuri');
   assert.equal((await single.submit({ command: { action: 'create', requestedCount: 1, prompt: '猫' } }))?.details.status, 'queued');
   assert.deepEqual(deliveryRuns.stickerFor(single.runId), { action: 'create', prompt: '猫' });
-  for (const [operation, requestedCount] of [['create', 7], ['animate', 4]] as const) {
+  for (const [operation, requestedCount] of [['create', 10], ['animate', 4]] as const) {
     const job = turn('mayuri');
     const command = { action: 'batch', operation, requestedCount, items: scenes(requestedCount + 2) };
     assert.equal((await job.submit({ command }))?.details.status, 'queued');
     const input = deliveryRuns.stickerFor(job.runId);
     assert.ok(input && 'extras' in input);
     assert.equal(input.requestedCount, requestedCount);
-    assert.equal(input.extras?.length, operation === 'animate' ? 2 : 5);
+    assert.equal(input.extras?.length, operation === 'animate' ? 2 : 8);
   }
 });
 
 for (const operation of ['create', 'animate']) {
-  for (const requested of operation === 'create' ? [2, 3, 4, 5, 6, 7] : [2, 3, 4]) {
+  for (const requested of operation === 'create' ? [2, 3, 4, 5, 6, 7, 8, 9, 10] : [2, 3, 4]) {
     test(operation + ' delivers the ordered ' + requested + '-design request in one capped pack', async () => {
       const job = turn('mayuri');
       job.faults.returnGif = true;
       const tool = job.factory({ sessionKey: job.sessionKey })!;
-      const count = Math.min(requested, operation === 'create' ? 6 : 3);
+      const count = Math.min(requested, operation === 'create' ? 9 : 3);
       const items = scenes(requested);
       const command = { action: 'batch', operation, sharedPrompt: '海边的猫', items, receiptText: '海浪还没退呢。' };
       const prepared = tool.prepareArguments({ command });
@@ -1490,9 +1490,9 @@ for (const operation of ['create', 'animate']) {
         assert.equal(body.sharedPrompt, '海边的猫');
         if (operation === 'create') {
           assert.equal(request.imageRouteContext.sticker, true);
-          assert.equal(request.size, count === 2 ? '1536x768' : count > 4 ? '2304x1536' : '1536x1536');
+          assert.equal(request.size, count === 2 ? '1536x768' : count > 6 ? '2304x2304' : count > 4 ? '2304x1536' : '1536x1536');
           assert.deepEqual(body.cells.flat().slice(0, count), items.slice(0, count).map(({ prompt }) => ({ prompt })));
-          if (count % 2) assert.deepEqual(body.cells.flat().at(-1), { blank: true });
+          if (count < body.columns * body.rows) assert.deepEqual(body.cells.flat().at(-1), { blank: true });
           assert.deepEqual(job.reviews, [items.slice(0, count).map(({ prompt }) => '海边的猫\n' + prompt)]);
         } else {
           assert.equal(request.imageRouteContext.nativeGif, true);
@@ -1538,13 +1538,13 @@ for (const defect of ['split', 'review']) {
 
 test('a damaged sheet gets one wider redraw with the same artwork, lettering and receipt', async () => {
   const job = turn('okabe', [], '', false, undefined, false, undefined, 'peer');
-  const items = scenes(6);
+  const items = scenes(9);
   const designs = items.map((item, i) => i === 1 ? { ...item, letteringMode: 'image' } : item);
   const fresh = designs.map((_, i) => Buffer.of(i + 1));
   job.overrides.stickerSheetSplitter = async () => job.requests.length === 1
-    ? { width: 2304, height: 1536, cells: [png, png, undefined, undefined, undefined, undefined], rejectedBy: { edge: 3, small: 1 } }
+    ? { width: 2304, height: 2304, cells: [png, png, undefined, undefined, undefined, undefined, undefined, undefined, undefined], rejectedBy: { edge: 5, small: 2 } }
     : splitResult(fresh);
-  await job.submit({ command: { action: 'batch', operation: 'create', items: designs, sharedPrompt: '街角', requestedCount: 7, receiptText: '我挑了六个瞬间。' } });
+  await job.submit({ command: { action: 'batch', operation: 'create', items: designs, sharedPrompt: '街角', requestedCount: 10, receiptText: '我挑了九个瞬间。' } });
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.deepEqual(job.requests.map(req => req.quality), ['high', 'high']);
@@ -1562,7 +1562,7 @@ test('a damaged sheet gets one wider redraw with the same artwork, lettering and
   assert.deepEqual(job.sources, fresh);
   assert.deepEqual(job.reviews, [items.map(item => '街角\n' + item.prompt)]);
   assert.equal(job.theaters, 1);
-  assert.ok(job.messages.some(line => line.includes('单次最多 6 张') && line.includes('整版')));
+  assert.ok(job.messages.some(line => line.includes('单次最多 9 张') && line.includes('整版')));
   assert.deepEqual(job.reactions, ['okabe✂️', 'okabe✅']);
   assert.deepEqual(job.notices, []);
   assert.equal(job.packs.length, 1);
@@ -1571,8 +1571,8 @@ test('a damaged sheet gets one wider redraw with the same artwork, lettering and
   assert.equal(rejected.length, 1);
   const [event] = rejected;
   assert.deepEqual([event.reason, event.count, event.width, event.height, event.rejected],
-    ['damaged_cells', 6, 2304, 1536, 4]);
-  assert.deepEqual(event.rejectedBy, { edge: 3, small: 1 });
+    ['damaged_cells', 9, 2304, 2304, 7]);
+  assert.deepEqual(event.rejectedBy, { edge: 5, small: 2 });
   assert.doesNotMatch(job.reports.join(''), /街角|后期字|瞬间/);
 });
 
@@ -1727,18 +1727,18 @@ test('a GIF reference caps local lettering without enabling GIF input for ordina
   const gif = Buffer.from('GIF89a');
   await writeFile(path, gif);
   const job = turn('mayuri', [path], state);
-  const items = ['一', '二', '三', '四', '五', '六', '七'].map(text => ({ text }));
+  const items = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'].map(text => ({ text }));
   job.submit({ command: { action: 'batch', operation: 'caption', items } });
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.deepEqual(job.sources, [gif, gif, gif]);
   assert.match(job.firstFrames[0]!, /单次最多 3 张/);
-  assert.doesNotMatch(job.messages.join(''), /单次最多 6 张/);
+  assert.doesNotMatch(job.messages.join(''), /单次最多 9 张/);
   assert.match(job.messages.at(-1)!, /单次最多 3 张/);
   assert.equal(job.packs.length, 1);
   const lost = turn('mayuri', [path], state);
   lost.faults.pack = 'receipt';
-  lost.faults.wording = '这 ６ 张还没确认送达。';
+  lost.faults.wording = '这 ９ 张还没确认送达。';
   await lost.submit({ command: { action: 'batch', operation: 'caption', items } });
   lost.plan.finalize({});
   await Promise.all(lost.jobs);
@@ -1751,10 +1751,10 @@ test('a GIF reference caps local lettering without enabling GIF input for ordina
   await still.submit({ command: { action: 'batch', operation: 'caption', items } });
   still.plan.finalize({});
   await Promise.all(still.jobs);
-  assert.match(still.firstFrames[0]!, /单次最多 6 张/);
-  assert.equal(still.packs[0]?.stickers.length, 6);
+  assert.match(still.firstFrames[0]!, /单次最多 9 张/);
+  assert.equal(still.packs[0]?.stickers.length, 9);
   const short = turn('mayuri', [stillPath], state);
-  await short.submit({ command: { action: 'batch', operation: 'caption', items: items.slice(0, 4), requestedCount: 7 } });
+  await short.submit({ command: { action: 'batch', operation: 'caption', items: items.slice(0, 4), requestedCount: 10 } });
   short.plan.finalize({});
   await Promise.all(short.jobs);
   assert.deepEqual(short.packs, []);

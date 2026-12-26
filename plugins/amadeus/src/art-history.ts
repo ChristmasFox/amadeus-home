@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { ArtBrief, ArtMedium, StickerContinuation } from './mayuri-art.js';
+import { stickerLimit, type ArtBrief, type ArtMedium, type StickerContinuation } from './mayuri-art.js';
 
 type Work = { medium: ArtMedium; idea: string; caption: string; editable?: boolean };
 type Entry = Work & {
@@ -155,7 +155,7 @@ export function recentArt(brief?: ArtBrief, now = Date.now()) {
   const mine = memory.entries.filter(item => item.scope === scope && item.requestId !== brief.messageId);
   const selected = brief.quoteId
     ? mine.filter(item => item.outputId === brief.quoteId || item.requestId === brief.quoteId)
-    : mine.slice(-6);
+    : mine.slice(-stickerLimit(false));
   if (!selected.length) return;
   return selected.map(({ medium, request, idea, caption, editable }) => ({ medium, request, idea, caption, editable }));
 }
