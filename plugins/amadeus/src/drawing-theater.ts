@@ -44,7 +44,7 @@ type ArtProgress =
   | { stage: AnimationStage }
   | { stage: 'drawing' | 'drawn'; completed?: number; total?: number };
 export type StickerProgress =
-  | { stage: 'accepted' | 'sheet' | 'sheetReady' | 'cutting' | 'redraw' | 'review' | 'packing' | 'sending' }
+  | { stage: 'accepted' | 'preparing' | 'planning' | 'sheet' | 'sheetReady' | 'cutting' | 'redraw' | 'review' | 'packing' | 'sending' }
   | { stage: 'making'; animated: boolean; total: number; requested?: number }
   | { stage: 'repair'; position: number }
   | { stage: 'proof' | 'made'; completed: number; total: number };
@@ -54,6 +54,7 @@ const labels = {
   queued: { main: '排队中', mayuri: '排队中～', okabe: '排队待命' },
   drawn: { main: '图像已生成', mayuri: '画好啦～', okabe: '绘图成果就绪' },
   preparing: { main: '读取素材中', mayuri: '读素材啦～', okabe: '素材载入中' },
+  planning: { main: '设计方案中', mayuri: '构思中～', okabe: '拟定作战方案中' },
   animating: { main: '动画生成中', mayuri: '动呀动呀～', okabe: '动画作战中' },
   converting: { main: '转码中', mayuri: '转格式中～', okabe: '格式转换中' },
   videoReady: { main: '转码完成', mayuri: '动图做好啦～', okabe: '影片就绪' },

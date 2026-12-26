@@ -376,7 +376,8 @@ for (const agent of ['main', 'okabe'])
       if (paused) {
         await workshopStarted.wait;
         assert.deepEqual(sent, ['✂️', '真由理来啦+story']);
-        assert.equal(frames.length, 1);
+        assert.match(frames.join('\n'), /收到啦～.*读素材啦～.*构思中～/s);
+        assert.match(frames.at(-1)!, /构思中～/);
         assert.match(frames[0]!, /^`✂️ 真由理.+00:00/u);
         if (quota) assert.match(frames[0]!, /单次最多 9 张/);
         if (task === 'sticker-reset') deliveryRuns.clearSession(sessionKey);
@@ -385,7 +386,8 @@ for (const agent of ['main', 'okabe'])
       await Promise.all(jobs);
       if (task === 'sticker-reset') {
         assert.deepEqual(sent, ['✂️', '真由理来啦+story']);
-        assert.equal(frames.length, 1);
+        assert.equal(frames.length, 3);
+        assert.match(frames.at(-1)!, /构思中～/);
         assert.deepEqual(states, ['working', 'unknown']);
         return;
       }

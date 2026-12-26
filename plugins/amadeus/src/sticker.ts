@@ -674,6 +674,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
       if (port.inboundSticker) paths.add(port.inboundSticker);
       const [path] = paths;
       if (!path || paths.size !== 1) throw Error('missing_reference');
+      if (!assignment?.reference) status?.progress({ stage: 'preparing' });
       reference = assignment?.reference ?? (await readReference(api.runtime.state.resolveStateDir(), path, port.sessionKey,
         input.action === 'caption' || input.action === 'revise')).buffer;
       if (!active()) return;

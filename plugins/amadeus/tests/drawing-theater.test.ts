@@ -205,3 +205,27 @@ test('long waits keep the scene across rapid stage edits and then rotate it', as
   assert.notEqual(edits[1]!.split('「')[0], edits[2]!.split('「')[0]);
   await job.finish(true);
 });
+
+test('a slow sticker brief shows planning before the sheet request even if the receipt binds late', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let ms = 0;
+  const job = drawingTheater('', 'mayuri', 'sticker', () => {}, undefined, { now: () => ms });
+  const edits: string[] = [];
+  job.progress({ stage: 'planning' });
+  ms = 43;
+  job.play(async frame => { edits.push(frame); });
+  await flush();
+  assert.match(edits[0]!, /构思中～ 00:00/);
+  ms += 20_000;
+  t.mock.timers.tick(20_000);
+  await flush();
+  assert.match(edits[1]!, /构思中～ 00:20/);
+  ms = 29_036;
+  job.progress({ stage: 'making', animated: false, total: 9 });
+  await flush();
+  job.progress({ stage: 'sheet' });
+  await flush();
+  assert.match(edits.at(-1)!, /画整版啦～ 00:29/);
+  assert.doesNotMatch(edits.join(''), /收到啦|\d+\/\d+/);
+  await job.finish(true);
+});

@@ -339,6 +339,7 @@ async function runMayuriOrder(
     const refs: ArtReference[] = [];
     failure = '这次没能读到素材，请重新附图或引用原图吧。';
     let total = 0;
+    if (paths.length) sticker?.progress({ stage: 'preparing' });
     for (const path of paths) {
       const ref = await readReference(api.runtime.state.resolveStateDir(), path, session, request.task === 'sticker');
       total += ref.buffer.length;
@@ -359,6 +360,7 @@ async function runMayuriOrder(
       !brief.duel &&
       (!request.requestedCount || request.requestedCount === 1) &&
       brief.request.trim().length > 0;
+    sticker?.progress({ stage: 'planning' });
     const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft, request.receiptText, request).catch(
       (error: unknown) => {
         const fallback =
