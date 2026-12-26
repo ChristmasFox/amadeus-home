@@ -1063,6 +1063,19 @@ export function jsonToolResult(
       const detail = partial ? { ...shared, data: { ...data, warning: error } } : shared;
       if (partial) delete detail.error;
       let wire = JSON.stringify(payload);
+      if (wire.length > 18000 && period && verified > 0 && Array.isArray(reviews) &&
+          (partial || (status === 'ok' && !error && verified === reviews.length))) {
+        const weapons = record(data?.weaponSummary);
+        const totals = Array.isArray(weapons?.totals) ? weapons.totals : [];
+        const summary = {
+          ...payload, displayText: undefined, omitted: 'per_match_details',
+          reviewedMatches: reviews.length, verifiedMatches: verified,
+          weaponCoverageComplete: weapons?.complete === true,
+          replyGuide: '仅报告已核验场次和已有汇总。必须注明覆盖缺口，未核验不代表没有遥测，缺失不算零。逐场明细需缩小范围重查。',
+        };
+        wire = JSON.stringify({ ...summary, weaponTotals: totals });
+        if (wire.length > 18000) wire = JSON.stringify({ ...summary, omitted: 'per_match_details_and_totals' });
+      }
       if (wire.length > 18000) {
         wire = JSON.stringify({ ...payload, displayText: undefined, omitted: true, status: 'error',
           replyGuide: '明细过长，请缩小范围重查，不得推断未提供的数值。' });

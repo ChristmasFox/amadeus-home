@@ -4,6 +4,7 @@ import test from 'node:test';
 import { Value } from 'typebox/value';
 import { PUBG_SKILL_RULES } from '@rine-kit/pubg-reply';
 import { jsonToolResult, ToolOutputSchema } from '../src/index.js';
+import { assessPubgEvidence } from '../src/semantic-review.js';
 import { FIXTURES } from './shared-glue-fixtures.js';
 
 /*
@@ -239,4 +240,33 @@ test('partial period distinguishes usable telemetry from unavailable or failed r
     assert.equal(parsed.warning?.code, usable ? code : undefined);
     assert.equal(parsed.error?.code, usable ? undefined : code);
   }
+});
+
+test('oversized per-match weapon lines preserve a partial coverage receipt and bounded totals', () => {
+  const tool = 'pubg_get_period_review';
+  const row = { playerName: 'player', weapon: 'M416', kills: 1, knocks: 1 };
+  const reviews = Array.from({ length: 51 }, (_, i) => ({
+    matchId: 'm' + i, status: i ? 'ok' : 'partial', data: { facts: {} },
+  }));
+  const result = jsonToolResult(tool, { ...FIXTURES.match_list!.envelope, status: 'partial',
+    error: { code: 'period_review_partial', retryable: true, reason: 'incomplete' }, queryResolved: { tool },
+    data: { reviews, weaponSummary: { complete: false, totals: [row],
+      matches: reviews.map(r => ({ matchId: r.matchId, weapons: Array(32).fill(row) })) } },
+  } as never);
+  const block = result.content[0];
+  assert.ok(block?.type === 'text' && block.text.length < 18000);
+  const model = JSON.parse(block.text);
+  assert.equal(model.status, 'partial');
+  assert.equal(model.reviewedMatches, 51);
+  assert.equal(model.verifiedMatches, 50);
+  assert.equal(model.weaponCoverageComplete, false);
+  assert.deepEqual(model.weaponTotals, [row]);
+  const turn = [
+    { role: 'user', content: 'period review' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'review', name: tool, arguments: {} }] },
+    { role: 'toolResult', toolName: tool, toolCallId: 'review', isError: false, content: result.content },
+  ];
+  assert.equal(assessPubgEvidence(turn, 'individual', 'self'), 'verified');
+  assert.equal(assessPubgEvidence(turn, 'unknown', 'self'), 'missing_data');
+  assert.equal(model.error, undefined);
 });
