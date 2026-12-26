@@ -39,6 +39,10 @@ export type JevSystemOneQuestions = Readonly<{
   reply_modality: JevChoiceQuestion<ReplyModalityKind>;
   addressed_elsewhere?: JevNoulQuestion;
   group_responder?: JevChoiceQuestion<GroupResponderKind>;
+  duel?: JevChoiceQuestion<'start'|'continue'|'stop'|'none'>;
+  household?: JevChoiceQuestion<'yes'|'no'>;
+  upscale: JevChoiceQuestion<'double'|'quadruple'|'2k'|'4k'|'none'>;
+  memory: JevChoiceQuestion<'none'|'recall'|'observe'|'schedule'|'decline'>;
   tool_domain: JevChoiceQuestion<ToolDomainKind>;
 }>;
 
@@ -105,7 +109,7 @@ function truncateSafe(text: string, maxChars: number): string {
   return out;
 }
 
-function sanitizeStateMessage(text: string): string {
+export function sanitizeStateMessage(text: string): string {
   return truncateSafe(cleanText(text), MAX_STATE_MESSAGE_CHARS);
 }
 
@@ -485,6 +489,16 @@ export function buildJevRequest(model: string, input: IntentInput): JevSystemOne
       ? { addressed_elsewhere: ADDRESSED_ELSEWHERE_QUESTION, group_responder: GROUP_RESPONDER_QUESTION }
       : {}),
     tool_domain: TOOL_DOMAIN_QUESTION,
+    ...(input.isGroup ? { duel: {
+      type: 'choice' as const, instructions: '当前说话人是否在邀请或参与实时贴纸对战？转述、制图、索取表情包和普通聊天都选 none。',
+      criteria: { start: '明确邀请开始斗图', continue: '明确接招或要求对方继续出图对战', stop: '结束对战', none: '没有参与对战' },
+    }} : {}),
+    ...(!input.isGroup ? { household: { type: 'choice' as const, instructions: '是否在查询或操作家居设备？',
+      criteria: { yes: '设备操作、状态或可能的跟进请求', no: '明确无关' } } } : {}),
+    upscale: { type: 'choice', instructions: '仅判断当前消息明确要求的图片超分规格，不把对比讨论或历史参数当请求。',
+      criteria: { double: '放大两倍', quadruple: '放大四倍', '2k': '长边目标 2K', '4k': '长边目标 4K', none: '没有明确且唯一规格' } },
+    memory: { type: 'choice', instructions: '本轮是否需要联想或更新可信记忆？转述、假设、敏感、不确定、无关时不记录。',
+      criteria: { none: '普通闲聊或无关任务', recall: '需要回忆过去的信息、群梗或依赖个人背景', observe: '本人明确陈述或更正可记忆的偏好、近况、关系、计划等事实', schedule: '询问本群约定的游戏时间', decline: '要求不记忆、删除或保密' } },
   };
   return { model, state, questions };
 }

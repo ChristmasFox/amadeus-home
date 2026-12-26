@@ -31,7 +31,7 @@ async function amadeusInboundStream(msg, sticker, context) {
 }
 
 // Only a human invitation or subsequent human play may select a single Lab actor.
-function amadeusDuelRecipient(params, group, sender) {
+function amadeusDuelRecipient(params, group, sender, decision) {
   const boundary = globalThis.__amadeusDeliveryBoundaryV2_20260930;
   const { platform, event, payload } = params.msg;
   if (!boundary?.stickerDuel || !boundary.groupRoundsEnabled(group) || !event?.id ||
@@ -54,8 +54,8 @@ function amadeusDuelRecipient(params, group, sender) {
   const mentions = getMentionIdentities(params.msg, params.authDir);
   const target = mentions.map(bot).find(account => accounts.includes(account));
   if (mentions.length && !target) return;
-  const text = String(payload.commandBody ?? payload.body ?? '');
-  return boundary.stickerDuel.route(group, event.id, target ? text.replace(/@\d+\b/gu, '').trim() : text,
+  if (!decision && !sticker) return;
+  return boundary.stickerDuel.route(group, event.id, decision,
     sticker, accounts, target);
 }
 
@@ -225,7 +225,8 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
   if (!rawText || rawText.startsWith('/')) return;
   const mediaKind = payload.media?.kind;
   if (mediaKind === 'audio' || String(payload.media?.type ?? '').startsWith('audio/')) return;
-  if (boundary.stickerDuel?.turn?.(group, event.id)) return;
+  const seated = boundary.stickerDuel?.turn?.(group, event.id);
+  if (seated) return seated.account === accountId ? { claim: true } : { skip: true };
   const accounts = ['secondary', 'okabe', 'mayuri'].filter(id =>
     params.cfg.channels?.whatsapp?.accounts?.[id]?.enabled === true);
   if (!allGroupCompanionsIdentified(params.cfg, accounts)) return;
@@ -314,6 +315,12 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
     return;
   }
   if (boundary.intentMode?.() !== 'active') return;
+  if (intent?.kind === 'classified' && intent.duel?.probability >= 0.88 && intent.duel.confidence >= 0.85 &&
+      intent.duel.value !== 'none' && !artRecipient) {
+    const seat = amadeusDuelRecipient(params, group, sender, intent.duel.value);
+    if (seat) return seat === accountId ? { claim: true } : { skip: true };
+  }
+  facts.stickerContinuation ??= boundary.resolveStickerContinuation?.(group, String(event.id), rawText, replyContext?.id ?? params.msg.quote?.id);
   const route = boundary.resolveInboundRoute(facts, intent);
   if (route?.kind === 'direct_art_group' || route?.kind === 'clarify_sticker_continuation') {
     return route.ownerAccount !== accountId ? { skip: true } : { claim: true };

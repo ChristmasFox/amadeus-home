@@ -19,7 +19,7 @@ test('the model owns the entire paragraph, including its tone, length, and choic
     '别光顾着笑人家，SG_LabmemNo004 一个人扛着输出呢。',
     '「打得开心就好」这句话我倒是同意。你们能互相拉一把就挺好。',
   ]) {
-    assert.equal(teamParagraph(draft, card), draft);
+    assert.equal(teamParagraph(draft, card, true), draft);
   }
 });
 
@@ -31,10 +31,10 @@ test('unsafe or empty commentary is omitted without inserting a canned replaceme
     '看这里 https://bad.example/', '戳 bad.example 看战绩', '＠小王听着', '@Alpha', '[[reply_to_current]]好的。',
     'MEDIA:file:///tmp/hi', '下次找 SG_LabmemNo004 吧', 'A12345678910 也来了。',
   ]) {
-    assert.equal(teamParagraph(draft, { players: new Map() }), '', draft);
+    assert.equal(teamParagraph(draft, { players: new Map() }, false), '', draft);
   }
-  assert.equal(teamParagraph('SG_LabmemNo0045 真强。', report()), '');
-  assert.equal(teamParagraph('SG_LabmemNo004 这就九杀了？', report()), '');
+  assert.equal(teamParagraph('SG_LabmemNo0045 真强。', report(), true), '');
+  assert.equal(teamParagraph('SG_LabmemNo004 这就九杀了？', report(), false), '');
 });
 
 function result(key: string, groupReport: boolean) {
@@ -70,27 +70,27 @@ test('a zero-padded nickname can refer to a unique visible player and the titles
     '你们那个助攻王呢？提醒他来拿布丁。',
     '004 伤害第一，救援王是 007。你要把布丁给谁？',
     '助攻王当然是 **004**，给他留着吧。',
-  ]) assert.equal(teamParagraph(draft, card), draft);
+  ]) assert.equal(teamParagraph(draft, card, true), draft);
   for (const draft of [
     '刚才 007 可是伤害第一。', '004 是救援王。', '007 才是助攻王！',
     '伤害第一是 007。', '助攻王是 **007**。', '004 的场均伤害第一。', '004 排第一名。', '要我说，008 也不差。', '听说 0004 也在？',
     '拿了 004 杀。', '一共 007 次救援。', '助攻 004。', 'KD 004。', '004.007 伤害。', '第 004 名。',
-  ]) assert.equal(teamParagraph(draft, card), '', draft);
+  ]) assert.equal(teamParagraph(draft, card, false), '', draft);
 });
 
 test('absent, hidden or ambiguous nicknames cannot mask numbers, even with a matching title', () => {
   const { model } = result('stats_ok', true);
   const draft = '这回 004 是助攻王，布丁分他吧。';
   const hidden = { ...model, displayText: model.displayText.replace('**SG_LabmemNo004**', '其他人') };
-  assert.equal(teamParagraph(draft, completeTeamReport(hidden)!), '');
+  assert.equal(teamParagraph(draft, completeTeamReport(hidden)!, true), '');
   const duplicate = structuredClone(model);
   duplicate.presentation.rows[0].label = 'Other004';
   duplicate.displayText = duplicate.displayText.replace('**kim_kkl**', '**Other004**');
-  assert.equal(teamParagraph(draft, completeTeamReport(duplicate)!), '');
+  assert.equal(teamParagraph(draft, completeTeamReport(duplicate)!, true), '');
   const missing = { ...model, displayText: model.displayText.replace('（全队助攻王）', '') };
-  assert.equal(teamParagraph(draft, completeTeamReport(missing)!), '');
+  assert.equal(teamParagraph(draft, completeTeamReport(missing)!, false), '');
   const phone = structuredClone(model);
   phone.presentation.rows[0].label = 'A12345678910';
   phone.displayText = phone.displayText.replace('**kim_kkl**', '**A12345678910**');
-  assert.equal(teamParagraph('A12345678910 也来了。', completeTeamReport(phone)!), '');
+  assert.equal(teamParagraph('A12345678910 也来了。', completeTeamReport(phone)!, false), '');
 });

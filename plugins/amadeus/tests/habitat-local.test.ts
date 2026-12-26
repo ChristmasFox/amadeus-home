@@ -117,10 +117,10 @@ test('M204 local requests use a distinct capability, native scoped dispatch and 
     } } },
   } as unknown as OpenClawPluginApi;
 
-  registerHabitat(api);
+  registerHabitat(api, undefined, undefined, async () => ({ kind: 'status', devices: ['living_room_light'] }));
   const inboundRoute = route;
   // A prepared native registry can resolve the tool factory separately.
-  registerHabitat(api);
+  registerHabitat(api, undefined, undefined, async () => ({ kind: 'status', devices: ['living_room_light'] }));
   route = inboundRoute;
   assert.equal(route?.match, 'exact');
   assert.equal(route?.auth, 'plugin');

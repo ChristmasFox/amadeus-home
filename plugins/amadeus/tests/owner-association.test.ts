@@ -1,3 +1,4 @@
+import { memoryIntent, infer } from './owner-meaning.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,7 +39,7 @@ function fixture(t: TestContext, ownerMemoryMode: unknown = 'auto') {
     const hooks: Record<string, Hook> = {};
     const api = { config, pluginConfig, on(name: string, fn: Hook) { hooks[name] = fn; } };
     registerOwnerAssociation(api as unknown as OpenClawPluginApi, {
-      now: () => clock.now, readProvenance: () => marker.read(), markProvenance: async () => marker.record,
+      memoryIntent, infer, now: () => clock.now, readProvenance: () => marker.read(), markProvenance: async () => marker.record,
     });
     return hooks;
   }
@@ -598,7 +599,7 @@ test('a pronoun needs one adjacent, successful statement from this session, stil
       case 'expiry': f.clock.now += 300_000; break;
       case 'source missing': f.marker.read = async () => undefined; break;
       case 'forgotten': await rememberFact({ workspaceDir: f.workspaceDir, action: 'forget', scope: 'private',
-        text: '小林', now: new Date(f.clock.now + 10), markProvenance: f.marker.record }); break;
+        text: '小林是我的同事', now: new Date(f.clock.now + 10), markProvenance: f.marker.record }); break;
       case 'replay': await first.stage(); break;
       case 'revoked': writeFileSync(f.ownerTargetFile, '15550100999'); break;
       case 'different owner file':
@@ -904,7 +905,7 @@ test('the next observation removes a legacy duplicate plan only when its exact t
   await f.marker.record({ workspaceDir: f.workspaceDir, relativePath: 'MEMORY.md', contentAfter, observedAt: f.clock.now });
   await f.send('我爱喝美式');
   assert.deepEqual(f.saved(), [...rows.filter((_, i) => i !== 0 && i !== 5), '我爱喝美式']);
-  assert.match(await f.send('明天跟小夏开会吗？'), /上午九点.*取消/u);
+  assert.match(await f.send('明天跟小夏开会吗？'), /上午九点.*取消/su);
   assert.match(await f.send('明天还有几场会？'), /晚上八点和小林/u);
   assert.match(await f.send('昨天和谁见面？'), /小王.*确认完成/u);
 });

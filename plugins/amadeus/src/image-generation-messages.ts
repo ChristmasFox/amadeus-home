@@ -126,7 +126,7 @@ export function createImageGenerationMessageEnricher(
             ? input.animationStatus === 'queued'
               ? 'The animation request has joined the queue. Naturally mention the queue and the requested motion. Do not claim rendering started or estimate time.'
               : 'The requested animation is starting now. React in character to the specific motion or scene and naturally convey that you are animating it. Do not imply completion or delivery.'
-            : 'The animation failed. Include this verified reason verbatim, with no speculation, additional causes or retry promises: ' + (fact ?? '具体原因未确认'))
+            : 'The animation failed. Return only this verified reason verbatim, with no speculation, additional causes or retry promises: ' + (fact ?? '具体原因未确认'))
           : input.kind === 'accepted'
           ? input.delegated
             ? 'The drawing task is accepted. In your own voice react to the request and casually let them know 真由理 will bring the picture. No @ mentions, no claim of completion. End with a single contextual [react:emoji] tag, e.g. [react:👌] or [react:😏].'
@@ -158,7 +158,7 @@ export function createImageGenerationMessageEnricher(
           });
           const message = normalizeLifecycleMessage(generated?.text);
           if (!message) return { languageMismatch: false };
-          if (fact && (!message.includes(fact) || /版权|防护|安全限制|审核|权限|政策|copyright|policy/iu.test(message))) return { languageMismatch: false };
+          if (fact && message.replace(/[。.!！]$/u, '') !== fact.replace(/[。.!！]$/u, '')) return { languageMismatch: false };
           if (imageResponseMatchesRequestLanguage(requestContext, message, input.requestLanguage)) return { message, languageMismatch: false };
           languageMismatch = true;
         }

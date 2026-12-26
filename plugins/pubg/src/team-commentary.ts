@@ -1,5 +1,4 @@
-import { FACT } from '@rine-kit/pubg-reply';
-import { commentaryAddressRule, isAmount, playerNumber, type GroupNames } from './group-addressing.js';
+import { commentaryAddressRule, playerNumber, type GroupNames } from './group-addressing.js';
 import type { PubgStatsPresentation } from '@rine-kit/presentation';
 
 export const teamRoastStyle = '沿用当前人设，像熟人互损那样写一段锐评吐槽。挑这张卡上最有槽点的表现或反差，点名损两句。群里刚聊的梗能接就接，没有就直接拿表现开涮。'
@@ -15,7 +14,7 @@ type TeamReport = { players: Map<string, ReadonlySet<string> | null> };
 export function completeTeamReport(result: Record<string, unknown>): TeamReport | undefined {
   const stats = result.presentation as PubgStatsPresentation | undefined;
   const coverage = result.coverage as { complete?: boolean; status?: string } | undefined;
-  if (result.status !== 'ok' || result.error || typeof result.displayText !== 'string' || !FACT.test(result.displayText) ||
+  if (result.status !== 'ok' || result.error || typeof result.displayText !== 'string' || !result.displayText.trim() ||
       stats?.type !== 'pubg_stats' || stats.status !== 'ok' || stats.operation !== 'report' || stats.groupBy !== 'player' ||
       !Array.isArray(stats.rows) || !stats.rows.length || coverage?.complete !== true || coverage.status !== 'OK') return;
   const players: TeamReport['players'] = new Map();
@@ -33,46 +32,19 @@ export function completeTeamReport(result: Record<string, unknown>): TeamReport 
       if (name) players.set(name, players.has(name) ? null : titles);
     }
   }
+  if (!stats.rows.some(row => result.displayText && String(result.displayText).includes(row.label))) return;
   return { players };
 }
 
 const unsafeText = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@]|\[\[|(?:https?|media|file|data|ftp|javascript):|(?:[a-z0-9-]+\.)+[a-z]{2,}\b/iu;
-const unsupportedResult = /冠军|吃鸡|决赛圈|团灭|赢了|输了|全队战绩|第[零〇一二两三四五六七八九十百千万]+(?!眼|印象|反应|感觉|时间|天)/u;
-const score = /[零〇一二两三四五六七八九十百千万]+\s*(?:次|场|局|杀|个?人头|分(?!钟)|连|点(?:伤害|输出)|名|助攻|救援|击杀|淘汰|伤害)|(?<!拉)[一二两三四五六七八九十百千万]+把/u;
-
-const namedAfterTitle = /^[\s*]*(?:是|当然是|归|属于|给|当属|还得是|:)?[\s*]*([a-z0-9_-]+)/iu;
-
-// Mask only references supported by this card, then check the remaining text for invented figures.
-function referencesMatch(text: string, report: TeamReport): boolean {
-  let subject: ReadonlySet<string> | undefined;
-  let valid = true;
-  const rest = text.replace(/[a-z0-9_-]+|(?<!均)伤害第一|助攻王|救援王|破点王|[。!?;]/giu, (token, index: number) => {
-    if (/^[。!?;]$/u.test(token)) {
-      subject = undefined;
-      return token;
-    }
-    if (/^\p{Script=Han}/u.test(token)) {
-      const name = namedAfterTitle.exec(text.slice(index + token.length))?.[1]?.toLowerCase();
-      const owner = name ? report.players.get(name) : subject;
-      const supported = owner ? owner.has(token) : !name && [...report.players.values()].some(titles => titles?.has(token));
-      if (!supported) valid = false;
-      return '';
-    }
-    const player = report.players.get(token.toLowerCase());
-    if (!player) return token;
-    if (isAmount(text, token, index)) return token;
-    subject = player;
-    return '';
-  });
-  return valid && !/\p{N}/u.test(rest) && !unsupportedResult.test(rest);
-}
-
 // Never compose a substitute. A rejected reaction leaves the verified card intact.
-export function teamParagraph(draft: string, report: TeamReport, names?: GroupNames): string {
+export function teamParagraph(draft: string, report: TeamReport, approved: boolean, names?: GroupNames): string {
   const text = draft.trim();
-  if (!text || text.length > 240 || !/\p{L}/u.test(text)) return '';
+  if (!approved || !text || text.length > 240 || !/\p{L}/u.test(text)) return '';
   const checked = text.normalize('NFKC');
-  if (unsafeText.test(checked) || score.test(checked) || /(.)\1{5}/u.test(checked)) return '';
-  if (!referencesMatch(names?.forVerification(checked) ?? checked, report)) return '';
-  return names?.forChat(text) ?? text;
+  if (unsafeText.test(checked) || /(.)\1{5}/u.test(checked)) return '';
+  const rest = (names?.forVerification(checked) ?? checked).replace(/[a-z0-9_-]+/giu,
+    token => report.players.get(token.toLowerCase()) ? '' : token);
+  if (/\p{N}/u.test(rest)) return '';
+  return names?.forChat(text, true) ?? text;
 }

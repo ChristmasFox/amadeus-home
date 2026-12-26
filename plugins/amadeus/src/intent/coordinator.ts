@@ -279,3 +279,9 @@ export function getIntentCoordinator(): IntentCoordinator {
   registry[INTENT_COORDINATOR_GLOBAL] = created;
   return created;
 }
+
+export function turnMeaning(session: string, messageId?: string) {
+  const bound = getIntentCoordinator().turnIntentFor(session);
+  if (!messageId || !bound || bound.mode !== 'active' || bound.messageId !== messageId || bound.intent.kind !== 'classified') return;
+  return bound.intent;
+}

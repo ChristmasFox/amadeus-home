@@ -87,6 +87,9 @@ function resolveKit(root, name, ...parts) {
 export function checkArchitecture(root = REPO_ROOT) {
   const errors = [];
   const taskRules = text(root, 'AGENTS.md');
+  if (!taskRules.startsWith('# Lab 第一原则 · 永久遵守') || !taskRules.includes('只有 LLM 判断自然语言语义')) {
+    errors.push('AGENTS.md must keep the Lab semantic decision rule first');
+  }
   if (Buffer.byteLength(taskRules, 'utf8') > MAX_AGENT_INSTRUCTION_BYTES) {
     errors.push(`AGENTS.md exceeds the ${MAX_AGENT_INSTRUCTION_BYTES}-byte auto-loaded instruction budget`);
   }

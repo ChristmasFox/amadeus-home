@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { DeliveryContext } from './delivery-envelope.js';
 
 // Convert only model-owned fields. Continue through the same v2 validation as legacy replies.
@@ -20,20 +21,14 @@ export function expandSpeechPlan(context: DeliveryContext, plan: Record<string, 
 
 export const SPEECH_FACT_FALLBACK = 'Lab 的朗读由独立服务处理，你无需安装插件。我无法确认这次的语音状态。';
 
-// Check affirmative installation claims only. Questions, negations and unrelated products are valid.
-export function claimsSpeechDependency(value: string): boolean {
-  const text = value.normalize('NFKC').replace(/[*_`]/gu, '');
-  if (/(?:サウンド|sound)プラグイン(?:を|が)(?:追加|有効|インストール|必要)/iu.test(text)
-    && !/不要|必要(?:は|が)?(?:ない|ありません)|要らない|間違|勘違い/u.test(text)) return true;
-  if (!/sound\s*(?:插件|plugin)|音频插件|语音插件/iu.test(text)) return false;
-  // A correction may quote the previous diagnosis in one sentence and retract it in the next.
-  const corrected = text.replace(/(?:刚才|之前|先前).{0,10}(?:说|认为)[「“][^」”\n]{1,140}[」”](?=.{0,18}(?:说错|搞错|不对|收回))/gu, '');
-  return corrected.split(/[。！!\n]/u).some(sentence => {
-    if (/(?:在|使用|关于)\s*(?:ChatGPT|Codex)/iu.test(sentence) && !/WhatsApp|Lab/iu.test(sentence)) return false;
-    if (/[?？](?:\s*\[react:[^\]]+\])?$/u.test(sentence.trim()) || /不需要|无需|不用|不必|不依赖|不要求|说错|误解|搞错|不对|并非|勘違い|收回|并不|说得不对|判断失误|判断错|说法不对|说得不准|不准确|不成立|不属实|说法有误|does not require|do not need/iu.test(sentence)) return false;
-    return /(?:需要|请|得先|必须|要先|还得|缺少|没有|没法|没(?:有)?(?:可用|接入|启用|安装)|未安装|添加|安装|启用|接上|装上|need|install|add|enable).{0,20}(?:sound\s*(?:插件|plugin)|语音插件|音频插件)/iu.test(sentence)
-      || /sound\s*(?:插件|plugin).{0,12}(?:才能|才可以|没接通|不可用|未安装|is required)/iu.test(sentence);
-  });
+// Bind an adverse model review to precisely this draft, never a later revision.
+const rejected = new Map<string, string>();
+export function rejectSpeechDraft(run: string, raw: string) {
+  rejected.set(run, createHash('sha256').update(raw).digest('hex'));
+  if (rejected.size > 256) rejected.delete(rejected.keys().next().value!);
+}
+export function rejectedSpeechDraft(run: string, raw: unknown) {
+  return typeof raw === 'string' && rejected.get(run) === createHash('sha256').update(raw).digest('hex');
 }
 
 export type SpeechPlanIntentHint = Readonly<{

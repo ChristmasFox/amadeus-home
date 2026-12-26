@@ -1,3 +1,5 @@
+import { turnMeaning } from '../../intent/coordinator.js';
+import { record, structured, type Infer } from '../../intent/structured.js';
 import { readFile } from 'node:fs/promises';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { configFor } from '../../config.js';
@@ -11,22 +13,6 @@ const commandTool = 'amadeus_habitat_command';
 const turnLifetimeMs = 5 * 60_000;
 const maxTrackedTurns = 128;
 const directRoute = /^agent:main:whatsapp:([^:]+):direct:(.+)$/u;
-const aliases: [Device, RegExp][] = [
-  ['living_room_light', /客[厅廳](?:的|主|顶|吸顶)?灯|living[ _-]+room[ _-]+light/iu],
-  ['wall_switch_right', /(?:墙壁)?开关(?:的)?右(?:键|边|路)|右(?:键|边|路)(?:的)?(?:墙壁)?开关|wall[ _-]+switch[ _-]+right/iu],
-  ['bedside_lamp', /床[头頭]灯|卧室台灯|bedside[ _-]+lamp/iu],
-  ['bedroom_ac', /卧室(?:的)?(?:冷锋|空调)|(?:美的)?冷[锋鋒]|美的(?:的)?空调|bedroom[ _-]+ac/iu],
-  ['living_room_ac', /客[厅廳](?:的)?空调|living[ _-]+room[ _-]+ac/iu],
-  ['apple_tv', /apple\s*tv|苹果盒子|M201/iu],
-  ['speaker_pro', /小爱(?:音箱|同学)?\s*pro|speaker[ _-]+pro|\bS12\b/iu],
-];
-const genericDevice = /空[调調]|音箱|小爱|开关|(?:^|[^\p{L}])(?:a\/?c|speaker|light)(?:$|[^\p{L}])|灯/u;
-const commandIntent = /打开|关闭|关掉|关上|开(?:一下|到|机)|开(?:灯|空调)|(?:开|关)(?:卧室|客厅|床头)|切到|调(?:到|高|低|亮|暗|为|成|整)|设(?:为|到|置)|升高|降低|启动|播放|暂停|继续|静音|唤醒|待机|休眠|帮我[开关调]|^(?:请)?[开关]|\b(?:turn|set|play|pause|wake|sleep|mute)\b/iu;
-const queryIntent = /吗|么|嘛|没有|现在|状态|室温|湿度|温度|几度|多亮|多少|看(?:看|一下)|查|开着|关着|是否|是不是|\b(?:status|is|what|check)\b|[?？]/iu;
-const followUp = /^(?:那|再|帮我|请|把它|把温度|温度|就|改)?(?:再)?\s*(?:调(?:到|为|成)|设(?:到|为)|改(?:到|为|成)|升到|降到|改成)\s*\d{1,2}(?:\.\d+)?\s*(?:°\s*[Cc]?|℃|度)(?:吧|好吗|[。！!])?$/u;
-const shortPower = /^(?:(?:那|再|请|帮我)\s*){0,3}(打开|关掉|关闭|关上)(?:它)?(?:吧|好吗)?[。！!？?]?$/u;
-const relativeTemperature = /^(?:那|再|帮我|请|把温度|温度|把它)*(?:调|设)(高|低)(?:一?点|一些|一点点)(?:吧|好吗|[。！!？?]){0,2}$/u;
-const climateTopic = /空[调調]|冷[锋鋒]|美的|制[冷热]|暖风|吹暖|吹凉|摆风|温控|卧室|寝室|卧房|睡觉那|睡觉的房间|温度|风速|thermostat|climate|temperature|bedroom|(?:^|[^\p{L}])a\/?c(?:$|[^\p{L}])/iu;
 const deviceNotes: Partial<Record<Device, string>> = {
   bedroom_ac: '卧室美的冷锋通过美的云查询和回读。hvacAction 是当前运行状态，mode 是设定模式。按用户所问报告状态。set_fan_mode 的档位为 silent/low/medium/high/full/auto；set_swing_mode 为 off/both/horizontal/vertical；set_preset_mode 为 none/eco/comfort/boost。状态字段分别为 fanMode、swingMode、presetMode。仅执行用户点名的设置。回复简短，保留 Kurisu 口吻，省略作息评论。',
   living_room_ac: '客厅空调使用红外，无法回读空调本体状态。回复限一至两句，说明本轮红外指令和下发结果。始终把历史设温和相对增减视为指令，不得据此推算当前温度、模式、风速、电源或房间环境。不要提出自动补发。温度或风速的相对调整只支持增减一格；不支持指定风速档或摆风。',
@@ -40,7 +26,7 @@ const guidance = [
   'confirmed 才能说真机已到目标。accepted 表示已下发、暂未确认。unknown 表示结果未明，提醒可能已执行并避免自动重发。rejected 表示未受理。查询时如实表达不可用或未知，读取云数据时用自然语言注明来源和时效。设备状态和控制路径以本轮工具回执为准。保留角色口吻，天气、作息等没有依据的细节略过。',
 ].join('\n');
 
-type Intent = { devices: Device[]; writable: boolean; temperatureDirection?: '高' | '低'; powerAction?: 'turn_on' | 'turn_off'; plannedCommands?: HabitatRequest[]; planNotice?: string };
+type Intent = { devices: Device[]; writable: boolean; plannedCommands?: HabitatRequest[]; planNotice?: string };
 type PendingTurn = { expires: number; blocked: boolean; intent: Intent | undefined; runId?: string; nextStep?: number; planBusy?: boolean };
 type Pending = PendingTurn & (
   | { source: 'whatsapp'; owner: string; nativeSenderId: string | undefined; accountId: string; includeTranscript: boolean }
@@ -77,28 +63,34 @@ function phone(value: unknown): string | undefined {
   return /^[1-9]\d{6,14}$/u.test(number) ? number : undefined;
 }
 
-export function householdIntent(body: string, previous?: Device): Intent | undefined {
-  const text = body.trim();
-  if (!text || text.length > 2000 || /(?:^|[，。；])\s*(?:转发|引用|复述|举例|翻译)[:：]/u.test(text)) return;
-  const power = shortPower.exec(text)?.[1];
-  if (power) {
-    const powerAction = power === '打开' ? 'turn_on' : 'turn_off';
-    const target = previous && devices[previous].some((action) => action === powerAction) ? previous : undefined;
-    return target ? { devices: [target], writable: true, powerAction } : { devices: [], writable: false };
+export type DeviceDecision = { kind: 'none' | 'clarify' | 'bedroom_ac' | 'living_room_ac' }
+  | { kind: 'status'; devices: Device[] } | { kind: 'command'; commands: HabitatRequest[] };
+
+export function householdIntent(value: unknown): DeviceDecision {
+  if (!record(value)) return { kind: 'none' };
+  const { kind } = value;
+  if (kind === 'bedroom_ac' || kind === 'living_room_ac' || kind === 'clarify') return { kind };
+  if (kind === 'status' && Array.isArray(value.devices) && value.devices.length && value.devices.length <= Object.keys(devices).length &&
+      value.devices.every(d => typeof d === 'string' && Object.hasOwn(devices, d))) return { kind, devices: [...new Set<Device>(value.devices)] };
+  if (kind === 'command' && Array.isArray(value.commands) && value.commands.length && value.commands.length <= 4) {
+    const commands: HabitatRequest[] = [];
+    for (const raw of value.commands) {
+      const request = parseRequest(raw, true);
+      if (!request || request.device === 'bedroom_ac' || request.device === 'living_room_ac') return { kind: 'clarify' };
+      commands.push(request);
+    }
+    return { kind, commands };
   }
-  const relative = relativeTemperature.exec(text)?.[1];
-  if (relative === '高' || relative === '低') {
-    const devices: Device[] = previous === 'bedroom_ac' || previous === 'living_room_ac' ? [previous] : [];
-    return { devices, writable: false, temperatureDirection: relative };
-  }
-  if (followUp.test(text)) return { devices: previous === 'bedroom_ac' || previous === 'living_room_ac' ? [previous] : [], writable: true };
-  const targets = aliases.filter(([, alias]) => alias.test(text)).map(([device]) => device);
-  const query = queryIntent.test(text);
-  const command = commandIntent.test(text);
-  if ((targets.length || genericDevice.test(text)) && (query || command)) {
-    return { devices: targets, writable: command && (!query || /[，,、；;]|帮我|请|可以|能不能|好不好/u.test(text)) };
-  }
+  return { kind: 'none' };
 }
+
+const deviceQuestion = [
+  '判断主人本轮是否明确要求查询或立即控制家中的设备。忽略引述、示例、否定、条件、转发和未来计划。无关返回 {"kind":"none"}，含糊返回 {"kind":"clarify"}。previous 仅用于明确承接。',
+  '卧室美的冷锋或客厅空调单独交专用分类器，kind 分别为 bedroom_ac 或 living_room_ac。多台空调或跨设备的混合空调控制一律 clarify。',
+  '客厅灯 living_room_light，墙壁开关右键 wall_switch_right，床头灯 bedside_lamp，苹果盒子 apple_tv，小爱音箱 Pro 或 S12 为 speaker_pro。',
+  '查询输出 {"kind":"status","devices":["设备ID"]}。控制输出 {"kind":"command","commands":[{"device":"设备ID","action":"操作","value":数值或布尔值}]}。按顺序最多四项，电源和无参数操作省略 value。可用操作如下。',
+  JSON.stringify(devices),
+].join('\n');
 
 function trimmed(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -118,7 +110,7 @@ function toolContext(context: OpenClawPluginToolContext): RuntimeContext {
   };
 }
 
-export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassifier = bedroomClassifier(api.config), classifyInfrared: ClimateClassifier = livingRoomClassifier(api.config)): void {
+export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassifier = bedroomClassifier(api.config), classifyInfrared: ClimateClassifier = livingRoomClassifier(api.config), infer: Infer = structured(api.config)): void {
   const config = configFor(api);
   if (!config.habitatServiceTokenFile) return;
   const tokenFile = config.habitatServiceTokenFile;
@@ -136,10 +128,14 @@ export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassif
   const intentFor = async (body: string, previous?: Device, local = false): Promise<Intent | undefined> => {
     const text = body.trim();
     if (!text || text.length > 2000) return;
-    const fallback = householdIntent(text, previous);
-    const targets = aliases.filter(([, alias]) => alias.test(text)).map(([device]) => device);
-    const infrared = (targets.length === 1 && targets[0] === 'living_room_ac') || (targets.length === 0 && previous === 'living_room_ac');
-    if (infrared) {
+    const decision = householdIntent(await infer(deviceQuestion, { message: text, previous }));
+    if (decision.kind === 'none') return;
+    if (decision.kind === 'clarify') return { devices: [], writable: false };
+    if (decision.kind === 'status') return { devices: decision.devices, writable: false };
+    if (decision.kind === 'command') return {
+      devices: [...new Set(decision.commands.map(c => c.device))], writable: true, plannedCommands: decision.commands,
+    };
+    if (decision.kind === 'living_room_ac') {
       const result = await classifyInfrared(text, previous === 'living_room_ac');
       if (result.kind === 'command') return { devices: ['living_room_ac'], writable: true, plannedCommands: result.commands };
       if (result.kind === 'status') return { devices: ['living_room_ac'], writable: false };
@@ -147,9 +143,6 @@ export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassif
       return { devices: [], writable: false, planNotice: '请求未获得可执行的客厅空调指令。若需要澄清，说明红外支持的动作，告诉用户本轮没有下发。' };
     }
     const hasBedroomContext = previous === 'bedroom_ac';
-    const explicitlyOther = aliases.some(([device, alias]) => device !== 'bedroom_ac' && alias.test(text))
-      && !hasBedroomContext && !/(?:卧室|卧房|寝室|冷[锋鋒]|美的|bedroom)/iu.test(text);
-    if (explicitlyOther || (!local && !hasBedroomContext && !climateTopic.test(text))) return fallback;
     const semantic = await classify(text, hasBedroomContext);
     switch (semantic.kind) {
       case 'command':
@@ -172,12 +165,8 @@ export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassif
       case 'clarify':
         return { devices: [], writable: false, planNotice: '请求中的设备或设置不明确。简短澄清；本轮未执行设备操作。' };
       case 'unavailable':
-        if (fallback?.devices.includes('bedroom_ac') || hasBedroomContext || local) {
-          return { devices: [], writable: false, planNotice: '本轮未能验证空调意图。告知用户没有执行，避免声称操作成功。' };
-        }
-        return;
-      case 'none':
-        return fallback?.devices.includes('bedroom_ac') ? undefined : fallback;
+        return { devices: [], writable: false, planNotice: '无法确认空调意图，没有执行操作。' };
+      case 'none': return;
     }
   };
   const remember = <T>(map: Map<string, T>, id: string, entry: T) => {
@@ -216,7 +205,10 @@ export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassif
     const previous = lastTarget.get(sessionKey);
     const previousDevice = previous && previous.expires > Date.now() ? previous.device : undefined;
     const body = inbound.transcript || (inbound.audio ? '' : inbound.body) || '';
-    const intent = blocked ? householdIntent(body, previousDevice) : await intentFor(body, previousDevice);
+    if (event.replyToIsQuote || event.replyToBody || event.replyToId || context.replyToId || context.replyToBody) return;
+    const decision = turnMeaning(sessionKey, messageId)?.household;
+    if (!inbound.audio && !previousDevice && decision?.value === 'no' && decision.probability >= 0.9 && decision.confidence >= 0.8) return;
+    const intent = blocked ? { devices: [], writable: false } : await intentFor(body, previousDevice);
     if (!intent && !inbound.audio) return;
     if (turns.has(key(sessionKey, messageId))) return;
     if (!blocked && intent && intent.devices.length > 1) lastTarget.delete(sessionKey);
@@ -261,19 +253,13 @@ export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassif
     const explicitlyAllowed = intent?.devices.length ? `本轮可信设备候选：${intent.devices.join('、')}。` : '本轮设备未明确，先询问用户，暂不调用设备工具。';
     const localStyle = turn?.source === 'local' ? '此回合来自 M204 的本地文本入口。保留 Kurisu 的说话习惯，用单一 text part 回复，避免 WhatsApp 反应标记和语音 part。' : '';
     const specifics = intent?.devices.map((device) => deviceNotes[device]).filter(Boolean) ?? [];
-    const relative = intent?.temperatureDirection && intent.devices.length > 0
-      ? `用户想把刚才的空调设定温度调${intent.temperatureDirection}，还没有说目标温度。用已绑定的设备查询当前设定温度，简短询问要调到几度。本轮只查询。`
-      : '';
-    const power = intent?.powerAction
-      ? `用户明确要求${intent.powerAction === 'turn_on' ? '打开' : '关闭'}同一会话中刚才确认的设备。只执行 ${intent.powerAction}，然后依据本轮回执回复。`
-      : '';
     const nextReceipt = intent?.devices.includes('living_room_ac')
       ? '红外回执 accepted 表示指令已下发，可以继续下一步。'
       : '只在回执 confirmed 后继续。';
     const plan = intent?.plannedCommands
       ? `该用户回合已识别并验证的控制计划为 ${JSON.stringify(intent.plannedCommands)}。逐次调用且等待回执后再发下一步。${nextReceipt}`
       : intent?.planNotice;
-    return { appendSystemContext: [guidance, explicitlyAllowed, ...specifics, relative, power, plan, localStyle].filter(Boolean).join('\n') };
+    return { appendSystemContext: [guidance, explicitlyAllowed, ...specifics, plan, localStyle].filter(Boolean).join('\n') };
   });
   api.on('before_tool_call', (event, context) => {
     const run = activeRun(context.runId);
@@ -310,12 +296,11 @@ export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassif
     }
     const request = parseRequest(raw, command);
     const intent = current.turn.intent;
-    const plannedMutation = command && (request?.device === 'bedroom_ac' || request?.device === 'living_room_ac');
+    const plannedMutation = command;
     const plan = intent?.plannedCommands;
     const stepIndex = current.turn.nextStep ?? 0;
     const step = plan?.[stepIndex];
     if (!request || !intent?.devices.includes(request.device) || (command && (!intent.writable
-      || intent.powerAction && request.action !== intent.powerAction
       || plannedMutation && (current.turn.planBusy || !step || step.device !== request.device || step.action !== request.action || step.value !== request.value)))) {
       return { status: 'rejected', reason: 'device_or_action_out_of_scope' };
     }

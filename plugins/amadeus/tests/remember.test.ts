@@ -142,7 +142,8 @@ test('registered memory tool can add, replace and forget one group fact without 
     logger: logger(logs),
     on: (name: string, handler: never) => hooks.set(name, handler),
     registerTool: (factory: typeof createTool) => { createTool = factory; },
-  } as never, { registry: new TurnTrustRegistry(), markProvenance: async () => undefined, now: () => new Date('2026-10-31') });
+  } as never, { infer: async (_, state) => ({slots: (state as {facts:string[]}).facts.map(() => null)}),
+    registry: new TurnTrustRegistry(), markProvenance: async () => undefined, now: () => new Date('2026-10-31') });
   const prompt = hooks.get('before_prompt_build')!({}, { sessionKey: GROUP, runId: 'memory-tool' });
   const tool = createTool(ctx(dir, GROUP, false));
   assert.equal(tool.name, 'amadeus_remember');
@@ -170,7 +171,9 @@ test('registered memory tool can add, replace and forget one group fact without 
   assert.equal((replaced.details as { status: string }).status, 'replaced');
   assert.equal(await readFile(path, 'utf8'), before.replace('周五', '周六').replace(SECTION_START, SECTION_START + '\n<!--@mvvmww00-->'));
   assert.doesNotMatch(logs.join('\n'), /周五|周六|a@b/u);
-  const forgotten = await tool.execute('forget', { text: '围棋活动', action: 'forget', scope: 'public' });
+  const partial = await tool.execute('forget', { text: '围棋活动', action: 'forget', scope: 'public' });
+  assert.equal((partial.details as {status:string}).status,'refused');
+  const forgotten = await tool.execute('forget', { text: '周六围棋活动', action: 'forget', scope: 'public' });
   assert.equal((forgotten.details as { status: string }).status, 'forgotten');
   assert.doesNotMatch(await readFile(path, 'utf8'), /围棋活动/u);
   assert.deepEqual(await readdir(dir), ['memory']);
@@ -343,7 +346,8 @@ test('exceeding the prompt budget retains dated facts until the file ceiling', a
   try {
     const add = (text: string, day = 1) => rememberFact({ workspaceDir: dir, scope: 'private', action: 'add', text, now: new Date(Date.UTC(2026, 9, day)) });
     assert.equal((await add('喜欢黑咖啡不加糖')).ok && (await add('喜欢黑咖啡，不加糖！')).status, 'duplicate');
-    const forgot = await rememberFact({ workspaceDir: dir, scope: 'private', action: 'forget', text: '黑咖啡' });
+    assert.equal((await rememberFact({ workspaceDir: dir, scope: 'private', action: 'forget', text: '黑咖啡' })).status, 'refused');
+    const forgot = await rememberFact({ workspaceDir: dir, scope: 'private', action: 'forget', text: '喜欢黑咖啡不加糖' });
     assert.equal(forgot.ok && forgot.removed, 1);
     assert.equal((await rememberFact({ workspaceDir: dir, scope: 'private', action: 'forget', text: '不存在的东西' })).ok, false);
     let compacted = false;

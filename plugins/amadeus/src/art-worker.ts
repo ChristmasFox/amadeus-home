@@ -54,8 +54,8 @@ type Ticket = StickerQuantity & {
 const shared = globalThis as typeof globalThis & { __amadeusArtistTickets?: Map<string, Ticket> };
 const tickets = (shared.__amadeusArtistTickets ??= new Map<string, Ticket>());
 const name = 'amadeus_workshop';
-const REF_IMAGE_CLARIFY = /(?:参考图|静态图|原图|底图|发一张|发张|补一张|补发.*图|配图|素材)/u;
-const SPECIFIC_PRIOR_WORK_CLARIFY = /(?:哪一张|哪张|哪个|引用|上一张|刚才那张|原本那张|要改的)/u;
+const clarification = Type.Optional(Type.Union([Type.Literal('reference'), Type.Literal('prior'), Type.Literal('other')],
+  { description: '澄清原因。reference 要求提供新的参考图片，prior 确认要改的旧作品，other 其他问题。' }));
 
 function schema({ medium, duel }: Ticket) {
   const common = {
@@ -70,13 +70,13 @@ function schema({ medium, duel }: Ticket) {
   if (medium === 'sticker') return Type.Object({
     command: Type.Union([
       ...stickerWorkCommands({ aside: common.aside }),
-      Type.Required(Type.Object({ action: Type.Literal('clarify'), question: common.question }), { additionalProperties: false }),
+      Type.Required(Type.Object({ action: Type.Literal('clarify'), question: common.question, clarification }), { additionalProperties: false }),
     ]),
   }, { additionalProperties: false });
   return Type.Object(
     {
       action: Type.Union([Type.Literal(medium), Type.Literal('clarify')]),
-      ...common,
+      ...common, clarification,
       prompt: designFields.prompt,
       quality: qualityField,
       referenceMode: referenceModeField,
@@ -113,7 +113,7 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
       params = { ...batch, aside };
     } else {
       if (Object.keys(command).some(key => key !== 'action' &&
-          (command.action === 'clarify' ? key !== 'question' : !Object.hasOwn(designFields, key)))) return;
+          (command.action === 'clarify' ? key !== 'question' && key !== 'clarification' : !Object.hasOwn(designFields, key)))) return;
       params = payload;
     }
   } else if (Object.keys(params).some((key) => !Object.hasOwn(schema(ticket).properties, key))) return;
@@ -125,8 +125,7 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
       message &&
       ticket.references === 0 &&
       ticket.textOnlyNew === true &&
-      REF_IMAGE_CLARIFY.test(message) &&
-      !SPECIFIC_PRIOR_WORK_CLARIFY.test(message)
+      params.clarification === 'reference'
     ) {
       ticket.refClarifyNudge = true;
       return;

@@ -6,11 +6,11 @@ import { root } from 'openclaw/plugin-sdk/infra-runtime';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { resolveAgentWorkspaceDir } from 'openclaw/plugin-sdk/memory-core-host-engine-foundation';
 import { pendingRevision } from './association-turns.js';
-import { expiredObservation, renewable } from './association-language.js';
+
 import { ownerRouting } from './config.js';
 import { assistantHistoryParts } from './delivery-decoder.js';
 import { shanghaiDay, validDay } from './memory-calendar.js';
-import { contentHash, managedSection, privateDigestText, readManagedNote, serializedFileWrite } from './memory-store.js';
+import { contentHash, managedSection, readManagedNote, serializedFileWrite } from './memory-store.js';
 import { chatKind, groupMemoryRelativePath, REMEMBER_TOOL_NAME } from './remember.js';
 import { OWNER_DM_MODEL } from './thinking-level.js';
 import { extractReactTag } from './whatsapp-react.js';
@@ -62,25 +62,23 @@ export function digestSources(dir: string, owner: boolean, sessionKey?: string) 
 
 type Sources = ReturnType<typeof digestSources>;
 
-function digestStamp(sources: Sources, lengths = sources.map(({ body }) => body.length), allowRenewal = true): string {
-  let version = 'v1';
+function digestStamp(sources: Sources, lengths = sources.map(({ body }) => body.length)): string {
+
   const digester = createHash('sha256');
   for (const [i, source] of sources.entries()) {
     const text = source.body.slice(0, lengths[i]);
-    const projected = allowRenewal && source.path === 'MEMORY.md' ? privateDigestText(text) : undefined;
-    if (projected !== undefined) version = 'v2';
     digester.update(JSON.stringify([source.path, text.length, source.revisedAtMs]));
-    digester.update(projected ?? text, 'utf16le');
+    digester.update(text, 'utf16le');
   }
   const hash = digester.digest('hex');
-  return `<!-- amadeus-digest:${version} ${lengths.join(',')} ${hash} -->`;
+  return `<!-- amadeus-digest:v1 ${lengths.join(',')} ${hash} -->`;
 }
 
 function matchesDigestStamp(sources: Sources, stamp: string): boolean {
   const match = /^<!-- amadeus-digest:(v[12]) (\d+(?:,\d+)?) [a-f0-9]{64} -->$/u.exec(stamp);
   if (!match) return false;
   const lengths = match[2]!.split(',').map(Number);
-  return lengths.length === sources.length && digestStamp(sources, lengths, match[1] === 'v2') === stamp;
+  return lengths.length === sources.length && digestStamp(sources, lengths) === stamp;
 }
 
 function legacyDigestIsCurrent(sources: Sources, mtimeMs: number): boolean {
@@ -135,18 +133,10 @@ export function renderDigestContext(digest: string, header = DIGEST_HEADER): str
   return `${header}\n${capDigest(digest)}`;
 }
 
-function expiredReport(value: string, day: string, today: string) {
-  const text = value.replace(/^(?:主人|用户)(?=最近|这周|现在)/u, '我')
-    .replace(/^最近我?/u, '我最近').replace(/[。.!！]$/u, '');
-  return renewable(text) && expiredObservation(day, today, text);
-}
-
 function activeDigest(digest: string, today: string) {
-  if (!/最近|这周|现在/u.test(digest)) return digest;
   return digest.split('\n').filter(line => {
-    const match = /^- \((\d{4}-\d\d-\d\d)\) (.+)$/u.exec(line.trim());
-    if (!match || !validDay(match[1]!)) return true;
-    return !expiredReport(match[2]!, match[1]!, today);
+    const until = /\[until=(\d{4}-\d\d-\d\d)\]$/u.exec(line.trim())?.[1];
+    return !until || validDay(until) && today < until;
   }).join('\n').trim();
 }
 
@@ -191,7 +181,6 @@ export function buildTranscript(messages: unknown[], sessionKey = 'history', cut
     let date = '';
     if (today && typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp >= 1e12 && timestamp <= now) {
       const day = shanghaiDay(timestamp);
-      if (role === 'user' && expiredReport(text, day, today)) continue;
       if (day !== today) date = '(' + day + ')';
     }
     lines.push(`${speaker}${date}: ${text.slice(0, MESSAGE_MAX_CHARS)}`);
@@ -210,6 +199,7 @@ export function buildDigestPrompt(previousDigest: string | undefined, transcript
     '- 不要把助手的拒绝、内容尺度或露骨程度、边界、红线、需留意是否合适等安全评价记成偏好或备忘；这些是模型行为，不是主人的偏好，直接略去。也不要评价私聊内容的露骨程度。',
     '- 不要写电话号码、账号、密码、密钥、链接；不要引用原话；不要输出标题、解释或代码块。',
     `- 今天是 ${today}。按发言旁标注的上海日期理解“明天”等说法。保留原日期，日期未知的新内容以今天为记录日。`,
+    '- 临时状态行末必须加 [until=YYYY-MM-DD] 表示失效首日。近期状态从原发言日起七天、本周状态到下周一失效。已失效的不写入，不延长旧状态。',
     '- 本人新说法优先。区分计划、完成和取消。不要把助手建议当作用户决定，也不要把过去的近况延续到今天。',
     '',
     '【已有备忘】',

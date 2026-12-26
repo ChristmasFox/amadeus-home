@@ -64,6 +64,9 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
       agent: { resolveAgentDir: () => '.', resolveAgentWorkspaceDir: () => '.' },
       subagent: { complete: async ({agentId, message}: {agentId: string; message: string}) => {
         notices.push(JSON.parse(message));
+        const quantities = new Map([['十款贴纸还没分出来。',10],['七份贴纸还没分出来。',7],['可以再发一张原图给我吗？',null],
+          ['三张贴纸有没有送到，我还不能确定呀。',3],['四张都还缺底图。',4],['这 ９ 张还没确认送达。',9]]);
+        if (quantities.has(faults.wording)) return {text: JSON.stringify({text:faults.wording,count:quantities.get(faults.wording)})};
         designsBy.push(agentId);
         return { text: faults.wording || 'high|sleepy cat hiding in a hat' };
       } },
@@ -1013,7 +1016,7 @@ test('fresh goes directly through the requesting account once without creating a
   for (const actor of ['main', 'mayuri', 'okabe']) {
     const job = turn(actor, [], state, false, undefined, false, undefined, undefined, message);
     const tool = job.factory({ sessionKey: job.sessionKey })!;
-    const query = { action: 'fresh', count: 3, keyword: '红莉栖', animated: false, period: 'recent' };
+    const query = { action: 'fresh', count: 3, ids: [album.list()[0]!.id], animated: false, period: 'recent' };
     const prepared = tool.prepareArguments({ ...filled, ...query });
     assert.deepEqual(prepared, { command: query });
     assert.ok(Value.Check(tool.parameters, prepared));
@@ -1089,7 +1092,7 @@ test('integrated lettering is never saved as a blank draft', async t => {
 });
 
 const design = { quality: 'auto', referenceMode: 'none', letteringMode: 'local', prompt: '贴纸', text: '', layout: 'auto' };
-const filled = { ...design, count: 6, keyword: '猫', period: 'recent', animated: false, extras: [design], id: '00000000', useReference: false };
+const filled = { ...design, count: 6, period: 'recent', animated: false, extras: [design], id: '00000000', useReference: false };
 
 function duelTurn(actor: 'main' | 'okabe' | 'mayuri', state: string, duel = 1) {
   const job = turn(actor, [], state);
@@ -1194,7 +1197,7 @@ for (const actor of ['main', 'okabe', 'mayuri'] as const) {
 }
 
 test('ordinary album filters and explicit static or animated batches survive the command schema', () => {
-  const filter = { action: 'fresh', count: 4, period: 'today', keyword: '猫', animated: true };
+  const filter = { action: 'fresh', count: 4, period: 'today', animated: true };
   for (const actor of ['main', 'okabe', 'mayuri']) {
     const items = [{ prompt: '猫醒了', quality: 'medium' }, { prompt: '猫伸懒腰', quality: 'high' }];
     for (const command of [filter, ...['create', 'animate'].map(operation => ({

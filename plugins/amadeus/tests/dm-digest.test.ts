@@ -473,7 +473,7 @@ for (const previous of ['none', 'legacy', 'stamped']) {
   });
 }
 
-test('only a renewed automatic recent date survives signed reads and concurrent digest generation', async t => {
+test('any change including an automatic renewal invalidates signed and in-flight digests', async t => {
   const workspaceDir = await workspace();
   t.after(() => rm(workspaceDir, { recursive: true, force: true }));
   const file = join(workspaceDir, 'MEMORY.md');
@@ -496,9 +496,10 @@ test('only a renewed automatic recent date survives signed reads and concurrent 
     assert.equal((await renew(next)).status, 'duplicate');
     assert.equal((await renew(day)).status, 'duplicate');
     assert.equal(await readFile(file, 'utf8'), renewed);
-    assert.equal(await readDigest(workspaceDir), good);
+    assert.equal(await readDigest(workspaceDir), undefined);
     return '- 周末搬家';
-  }), 'updated');
+  }), 'failed');
+  assert.equal(await update(async () => '- 周末搬家'), 'updated');
   assert.equal(await readDigest(workspaceDir), '- 周末搬家');
   for (const edit of [
     renewed.replace('加班', '晚睡'), renewed.replace(next, '2027-02-30'), renewed.replace(day, next),
@@ -1006,10 +1007,10 @@ test('dated temporary owner notes expire in both reply context and the next summ
   const dir = await workspace();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const prior = [
-    '- (2026-12-13) 这周已经不用加班了',
-    '- (2026-12-07) 主人最近一直加班。',
-    '- (2026-12-07) 最近在做 Atlas 项目',
-    '- (2026-12-07) 用户最近喜欢喝红茶',
+    '- (2026-12-13) 这周已经不用加班了 [until=2026-12-14]',
+    '- (2026-12-07) 主人最近一直加班。 [until=2026-12-14]',
+    '- (2026-12-07) 最近在做 Atlas 项目 [until=2026-12-14]',
+    '- (2026-12-07) 用户最近喜欢喝红茶 [until=2026-12-14]',
     '- (2026-12-01) 我爱吃火锅',
     '- (2026-12-01) 周六讨论过加班制度',
     '- (2026-12-01) 我负责 Demo 项目',
@@ -1036,7 +1037,7 @@ test('dated temporary owner notes expire in both reply context and the next summ
   assert.match(prompt, /我爱吃火锅/u);
 });
 
-test('a new owner digest keeps Shanghai message days and cannot renew old temporary reports through the raw transcript', async t => {
+test('a new owner digest keeps Shanghai message days and gives the model explicit expiration instructions', async t => {
   const dir = await workspace();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const today = Date.parse('2026-12-14T00:00:02+08:00');
@@ -1061,7 +1062,8 @@ test('a new owner digest keeps Shanghai message days and cannot renew old tempor
   await t.waitFor(() => assert.ok(logs.some(s => s.endsWith('updated'))));
   assert.equal(prompts.length, 1);
   const transcript = prompts[0]!.split('\n【最新对话】\n')[1]!;
-  assert.doesNotMatch(transcript, /Atlas|加班/u);
+  assert.match(transcript, /2026-12-07.*Atlas/u);
+  assert.match(prompts[0]!, /until=YYYY-MM-DD/u);
   assert.match(transcript, /2026-12-07.*Python/u);
   assert.match(transcript, /2026-12-08.*睡不好/u);
   assert.match(transcript, /2026-12-13.*明天下午三点和小林开会/u);

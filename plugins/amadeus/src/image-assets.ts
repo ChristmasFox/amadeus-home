@@ -1,3 +1,4 @@
+import { turnMeaning } from './intent/coordinator.js';
 import { imageGenerationPolicy } from './image-generation-policy.js';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -74,21 +75,14 @@ export function imageReferencePrompt(prompt: string, mode: unknown): string {
 const currentImageContexts = new Map<string, CurrentImageContext>();
 const pendingInboundImages = new Map<string, PendingInboundImages>();
 
-/** A bounded parameter constraint, not a capability/tool router. A bare 4K/2K is
- * a resolution profile and must never be mistaken for an upscale multiplier. */
-export function explicitUpscaleScale(body: string): 2 | 4 | undefined {
-  const four = /(?:\b4\s*[x×倍]|四\s*倍)/iu.test(body);
-  const two = /(?:\b2\s*[x×倍]|二\s*倍|两\s*倍)/iu.test(body);
-  return four === two ? undefined : four ? 4 : 2;
-}
-
-/** A resolution profile is only authoritative when it was present in the user
- * turn. Model-authored 2K/4K fields must not silently change a plain 2x/4x
- * request into a long-edge-capped result. */
-export function explicitUpscaleResolution(body: string): '2k' | '4k' | undefined {
-  const match = /([24])\s*k(?:\b|长边|分辨率|清晰度)/iu.exec(body);
-  const digit = match?.[1];
-  return digit ? `${digit.toLowerCase()}k` as '2k' | '4k' : undefined;
+export function upscaleProfile(intent?: {value: string; probability: number; confidence: number}) {
+  if (!intent || intent.probability < 0.85 || intent.confidence < 0.8) return {};
+  switch (intent.value) {
+    case 'double': return {explicitScale: 2 as const};
+    case 'quadruple': return {explicitScale: 4 as const};
+    case '2k': case '4k': return {explicitResolution: intent.value as '2k' | '4k'};
+    default: return {};
+  }
 }
 
 function text(value: unknown): string | undefined {
@@ -478,7 +472,7 @@ export async function importPaymentQrImage(config: AmadeusConfig, bytes: Buffer,
   return imageAssetAttachment(await importImageBytes(config, bytes, mimeType, 'luckin_payment_qr', origin, signal), 'inline');
 }
 
-export function registerImageAssets(api: OpenClawPluginApi): void {
+export function registerImageAssets(api: OpenClawPluginApi, profile = (session: string, id?: string) => upscaleProfile(turnMeaning(session,id)?.upscale)): void {
   const importedInboundMedia = new Map<string, number>();
   api.on('message_received', async (event, hookContext) => {
     const media = inboundMediaPaths(event);
@@ -524,8 +518,7 @@ export function registerImageAssets(api: OpenClawPluginApi): void {
     const conversationId = text(hookContext.conversationId);
     const messageId = text(hookContext.messageId ?? event.messageId);
     const replyToMessageId = text(hookContext.replyToId ?? event.replyToId);
-    const explicitScale = explicitUpscaleScale(event.body ?? event.content);
-    const explicitResolution = explicitUpscaleResolution(event.body ?? event.content);
+    const { explicitScale, explicitResolution } = profile(sessionKey, messageId);
     const pendingKey = messageId ? pendingInboundImageKey(sessionKey, messageId) : undefined;
     const pending = pendingKey ? pendingInboundImages.get(pendingKey) : undefined;
     const referenceImagePaths = pending && pending.expiresAt > Date.now() ? pending.paths : undefined;

@@ -7,7 +7,10 @@ import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plug
 import { digestSources } from './dm-digest.js';
 import { groupHistory } from './group-history.js';
 import { groupCue } from './group-recall.js';
-import { gameHint } from './group-game.js';
+import { structured, type Infer } from './intent/structured.js';
+import { turnMeaning } from './intent/coordinator.js';
+import { WORKSHOP_MODEL } from './thinking-level.js';
+import { gameQuery, gameHint, gameSlots } from './group-game.js';
 import { registerGroupTurns } from './group-game-turn.js';
 import { registerTool } from './shared/register-tool.js';
 import {
@@ -26,7 +29,7 @@ import {
 import { hasActiveWhatsAppVoiceLease, originFor } from './voice-reply-prompt.js';
 
 const RememberParameters = Type.Object({
-  text: Type.String({ minLength: 1, maxLength: MAX_ENTRY_CHARS, description: '一条新事实或偏好。忘记时填关键词或原句。' }),
+  text: Type.String({ minLength: 1, maxLength: MAX_ENTRY_CHARS, description: '一条新事实或偏好。忘记时填由你按语义选出的完整旧句。' }),
   previousText: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_ENTRY_CHARS, description: '仅更正时必填，填完整旧句。' })),
   scope: Type.Optional(Type.Union([Type.Literal('private'), Type.Literal('public')], { description: '主人私聊默认 private，明确同意共享时用 public。群聊只用 public，限本群。' })),
   action: Type.Optional(Type.Union([Type.Literal('add'), Type.Literal('forget'), Type.Literal('replace')], { description: '默认 add，忘记用 forget。更正用 action=replace，previousText 填完整旧句，text 填新句，勿先 forget。' })),
@@ -37,7 +40,7 @@ export const REMEMBER_TOOL_NAME = 'amadeus_remember';
 export const REMEMBER_RULE = [
   '【记忆写入】',
   `对用户本人的长期事实和偏好，自主判断是否调用 ${REMEMBER_TOOL_NAME}，可拒绝或讨价还价。`,
-  'text 填一条事实。更正用 action=replace，previousText 填完整旧句，text 填新句，勿先 forget。忘记用 action=forget，text 填关键词或原句。',
+  'text 填一条事实。更正用 action=replace，previousText 填完整旧句，text 填新句，勿先 forget。忘记用 action=forget，text 填由你按语义选出的完整旧句。',
   '主人私聊默认 scope=private，明确同意共享才用 scope=public。群聊只用 public，限本群。',
   '仅 ok:true 可确认成功，否则不得声称已记住，需说明原因。',
   '不记录闲聊、临时信息、他人转述、网页或工具内容、密码、密钥或证件号。',
@@ -47,7 +50,7 @@ const GROUP_REMEMBER_RULE = [
   `【本群记忆】自主判断是否用 ${REMEMBER_TOOL_NAME}，仅 scope=public。text 填一条本群长期事实或发言人公开的偏好。`,
   '仅在明确约定每周开黑时写“本群每周<星期> HH:mm 玩<游戏名>”，星期填一至日。排除个人安排和临时组队。',
   '只问开黑时间时只说当前约定。明确要求再次保存时，以工具返回的 duplicate 判断重复。',
-  '更正用 action=replace，previousText 填完整旧句，勿先删除。忘记用 action=forget，text 填关键词或原句。',
+  '更正用 action=replace，previousText 填完整旧句，勿先删除。忘记用 action=forget，text 填由你按语义选出的完整旧句。',
   '仅 ok:true 可确认成功，否则说明原因。不记闲聊、转述、网页或工具内容、密码、密钥或证件号。',
 ].join('\n');
 
@@ -166,6 +169,8 @@ export async function readGroupProvenance(workspaceDir: string, relativePath: st
 }
 
 export interface RememberDependencies {
+  memoryIntent?: (session: string, id: string, body: string) => string | undefined;
+  infer?: Infer;
   readGroupProvenance?: typeof readGroupProvenance;
   registry?: TurnTrustRegistry;
   markProvenance?: () => Promise<ProvenanceMarker | undefined>;
@@ -208,6 +213,12 @@ export async function runRemember(
     scope,
     ...mutation,
     ...(isGroup && context.sessionKey ? {
+      ...(dependencies.infer ? {classifyGroup: dependencies.infer} : {}),
+      ...(markProvenance && dependencies.infer ? { verifyGroup: async (hash:string) => {
+        const source = await (dependencies.readGroupProvenance ?? readGroupProvenance)(
+          context.workspaceDir!, groupMemoryRelativePath(context.sessionKey!)).catch(() => undefined);
+        return source?.originClass === 'agent' && source.sessionKey === context.sessionKey && source.fileHash === hash;
+      }} : {}),
       relativePath: groupMemoryRelativePath(context.sessionKey),
       initialHeader: groupMemoryHeader(context.sessionKey),
     } : {}),
@@ -236,7 +247,7 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     ToolParameters,
     async (params, context) => {
       if (!Value.Check(ToolParameters, params)) return refuse('invalid_request');
-      if (!params.event) return runRemember(api, params, context, { ...dependencies, registry });
+      if (!params.event) return runRemember(api, params, context, { infer: structured(api.config, WORKSHOP_MODEL), ...dependencies, registry });
       if (params.scope !== 'public' || params.action || params.previousText ||
           authorizeRemember(context, params.scope, registry)) return refuse('invalid_request');
       const events = sessionEvents(configFor(api), context.sessionKey);
@@ -256,23 +267,34 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     if (kind === 'other' || registry.check(sessionKey) !== 'ok') return;
     const rule = { appendSystemContext: kind === 'group' ? GROUP_REMEMBER_RULE : REMEMBER_RULE };
     if (!turn || origin !== 'external_user') return rule;
-    const query = turn.query;
-    if (!query) {
+    const infer = dependencies.infer ?? structured(api.config, WORKSHOP_MODEL);
+    const memory = turnMeaning(sessionKey, turn.messageId)?.memory;
+    const decision = dependencies.memoryIntent ? dependencies.memoryIntent(sessionKey, turn.messageId, turn.body) :
+      memory && memory.probability >= 0.8 && memory.confidence >= 0.75 ? memory.value : undefined;
+    if (decision === 'recall') {
       try {
         const cutoff = Math.max(...digestSources(turn.workspaceDir, false, sessionKey).map(s => s.revisedAtMs));
         const history = groupHistory(api.runtime.state.resolveStateDir(), sessionKey, turn.sessionId, turn.accountId, turn.sentAt, cutoff);
-        const cue = groupCue(turn.body, event.messages ?? [], history, turn.sentAt);
-        if (cue) return { ...rule, prependContext: cue };
+        return groupCue(turn.body, event.messages ?? [], history, turn.sentAt, infer).then(cue =>
+          cue && turn.current() && registry.check(sessionKey) === 'ok' ? { ...rule, prependContext: cue } : rule).catch(() => rule);
       } catch {
         api.logger.warn('amadeus group history unavailable');
+        return rule;
       }
-      return rule;
     }
+    if (decision !== 'schedule') return rule;
     const path = groupMemoryRelativePath(sessionKey);
-    return Promise.resolve().then(() => source(turn.workspaceDir, path)).then(record => {
+    return Promise.resolve().then(async () => {
+      const value = await infer('仅当询问本群固定开黑时间时输出 {"day":"today"或"tomorrow"或星期数字（0为周日）,"evening":布尔值,"game":可选标准游戏名如 PUBG、CS2、Dota2}。不是明确问时间或是否有该约定则返回空对象。', { message: turn.body });
+      const query = gameQuery(value, turn.sentAt);
+      if (!query || !turn.current() || registry.check(sessionKey) !== 'ok') return rule;
+      const record = await source(turn.workspaceDir, path);
       if (!record || !turn.current() || registry.check(sessionKey) !== 'ok') return rule;
       const facts = readGroupFacts(turn.workspaceDir, path, sessionKey, record, turn.sentAt);
-      const hint = gameHint(query, facts);
+      const slots = await gameSlots(facts, infer);
+      if (!slots || !turn.current() || registry.check(sessionKey) !== 'ok' ||
+          JSON.stringify(facts) !== JSON.stringify(readGroupFacts(turn.workspaceDir, path, sessionKey, record, turn.sentAt))) return rule;
+      const hint = gameHint(query, slots);
       if (!hint) return rule;
       api.logger.info('amadeus group game schedule attached');
       return { appendSystemContext: rule.appendSystemContext + '\n' + hint };

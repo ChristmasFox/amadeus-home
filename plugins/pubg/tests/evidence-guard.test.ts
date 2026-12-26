@@ -1,15 +1,17 @@
+import { assessPubgEvidence as verify } from '../src/semantic-review.js';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { SAFE_REPLY } from '@rine-kit/pubg-reply';
 import type { ReadGroupRoster } from '../src/group-addressing.js';
 import { registerEmptyReplyGuard } from '../src/empty-reply-guard.js';
-import { assessPubgEvidence, droppedReplyFacts, forceTeamScope, isBareRecordRequest, registerPubgEvidenceGuard } from '../src/evidence-guard.js';
+import { assessPubgEvidence, registerPubgEvidenceGuard } from './review-fixture.js';
+import { droppedReplyFacts, forceTeamScope } from '../src/evidence-guard.js';
 
 const user = (value: string) => ({ role: 'user', content: [{ type: 'text', text: value }] });
 const assistant = (value: string) => ({ role: 'assistant', content: [{ type: 'text', text: value }] });
-const call = (name: string, args: Record<string, unknown>) => ({ role: 'assistant', content: [{ type: 'toolCall', name, arguments: args }] });
-const result = (name: string, status: string) => ({ role: 'toolResult', toolName: name, content: [{ type: 'text', text: JSON.stringify({ status }) }] });
+const call = (name: string, args: Record<string, unknown>) => ({ role: 'assistant', content: [{ type: 'toolCall', id: 'fixture-'+name, name, arguments: args }] });
+const result = (name: string, status: string) => ({ role: 'toolResult', toolCallId: 'fixture-'+name, toolName: name, content: [{ type: 'text', text: JSON.stringify({ status }) }] });
 const reply = '今天一局都没有打，PUBG 战绩为零。';
 
 test('reproduced group failure: no data tool means no factual reply, regardless of old cached context', () => {
@@ -91,7 +93,7 @@ test('a 战绩 reply that dropped a card gets one rewrite request, then goes out
       { label: 'SG_LabmemNo004', evidenceRefs: [], values: { kd: 1.33, damage: 2630.4 } },
     ],
   };
-  const stats = { role: 'toolResult', toolName: 'pubg_query_stats', content: [{ type: 'text', text: JSON.stringify({ status: 'ok', presentation }) }] };
+  const stats = { role: 'toolResult', toolName: 'pubg_query_stats', toolCallId: 'fixture-pubg_query_stats', content: [{ type: 'text', text: JSON.stringify({ status: 'ok', presentation }) }] };
   const short = '今天 PUBG 战绩：Nori KD 1.56，1935.3 伤害，团队合计 …';
   const full = `${short}\n变态猴 KD 1.33，2630.4 伤害（全队伤害第一）`;
   assert.deepEqual(droppedReplyFacts([user('今日战绩'), call('pubg_query_stats', { team: true }), stats], full), []);
@@ -116,7 +118,7 @@ test('incomplete verified stats reply uses the current tool card at delivery', (
   registerPubgEvidenceGuard({ on: (name: string, handler: any) => hooks.set(name, handler), logger: { warn() {} } } as unknown as OpenClawPluginApi);
   const presentation = { type: 'pubg_stats', status: 'ok', operation: 'report', groupBy: 'player', rows: [{ label: 'PlayerA', values: { kd: 1.5, damage: 1200 } }, { label: 'PlayerB', values: { kd: 2.0, damage: 2400 } }] };
   const card = '完整战报\nPlayerA KD 1.5 伤害 1200\nPlayerB KD 2.0 伤害 2400';
-  const result = { role: 'toolResult', toolName: 'pubg_query_stats', content: [{ type: 'text', text: JSON.stringify({ status: 'ok', displayText: card, presentation }) }] };
+  const result = { role: 'toolResult', toolName: 'pubg_query_stats', toolCallId: 'fixture-pubg_query_stats', content: [{ type: 'text', text: JSON.stringify({ status: 'ok', displayText: card, presentation }) }] };
   const reply = '今日战绩 PlayerA KD 1.5 伤害 1200';
   hooks.get('before_agent_finalize')!({ runId: 'r-card', sessionKey: 'group', lastAssistantMessage: reply, messages: [user('今日战绩'), call('pubg_query_stats', { team: true }), result] }, { sessionKey: 'group', trigger: 'user' });
   const send = hooks.get('reply_payload_sending')!;
@@ -129,7 +131,7 @@ test('incomplete verified stats reply uses the current tool card at delivery', (
 test('an image completion or an image request that mentions 吃鸡 is not a PUBG record claim', () => {
   const comment = '这 MAPPA 画风的咒术回战吃鸡小队给你端上来了！决赛圈对面怕是直接蒸发了。';
   const completion = user('<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>> OpenClaw runtime context (internal): [Internal task completion event] source: image_generation ... 原始请求：生成四人吃鸡图片');
-  assert.equal(assessPubgEvidence([completion, assistant(comment)], comment), 'not_applicable');
+  assert.equal(verify([completion, assistant(comment)], 'none'), 'not_applicable');
   assert.equal(assessPubgEvidence([user('生成吃鸡小队图片'), call('image_generate', { prompt: 'squad' }), assistant('开始画了，这次吃鸡小队包你满意。')], '开始画了，这次吃鸡小队包你满意。'), 'not_applicable');
   // A real 战绩 question with no data tool is still caught.
   assert.equal(assessPubgEvidence([user('今天吃鸡几局'), assistant('今天吃鸡 2 局')], '今天吃鸡 2 局'), 'missing_data');
@@ -161,13 +163,8 @@ test('bare record request: a person the model carried in from earlier chat is re
   assert.equal(warnings.length, 1);
 });
 
-test('bare record detection and scope rewrite', () => {
-  for (const request of ['今日战绩', '今天战绩', '昨日战绩', '昨天战绩', '本周战绩', '@Kurisu 今天战绩']) assert.equal(isBareRecordRequest(request), true, request);
-  for (const request of ['我的战绩', '我今日战绩', '猴昨日战绩', '']) assert.equal(isBareRecordRequest(request), false, request);
-  assert.equal(isBareRecordRequest(undefined), false);
+test('structured team scope rewrite', () => {
   assert.deepEqual(forceTeamScope({ personIds: ['p'], metrics: ['matches'] }), { metrics: ['matches'], personIds: [], playerNames: [], playerIds: [], team: true });
-  for (const request of ['昨日战报', '昨天战报', '@Kurisu 昨日战报', '今日日报']) assert.equal(isBareRecordRequest(request), true, request);
-  for (const request of ['我昨日战报', '猴昨日战报', '昨日小队战绩']) assert.equal(isBareRecordRequest(request), false, request);
   assert.equal(forceTeamScope({ team: true, metrics: ['matches'] }), undefined);
 });
 
@@ -703,7 +700,7 @@ test('bound native reports use the same whole-team scope for the tool and the cu
     assert.deepEqual(query.personIds, []);
     assert.equal(query.recentMatches, count);
     assert.equal(query.selector, undefined);
-    const messages = [user(body), call('pubg_query_stats', { team: true, recentMatches: count }), statsResult];
+    const messages = [user(body), statsCall('stats', { recentMatches: count }), statsResult];
     assert.equal(turn.check(messages), undefined);
     assert.equal(turn.check([user('我的近五场战绩'), ...messages.slice(1)]), 'pubg_wrong_scope');
     assert.equal(turn.check([user('我的近五场战绩'), ...messages.slice(1)], { runId: 'unbound' }), 'pubg_wrong_scope');
@@ -814,7 +811,7 @@ test('a verified personal card can repair a text draft but never replace a voice
     const ctx = { ...groupCtx, senderId: '+15550100000' };
     nativeReport(runId, body);
     after({ runId, toolName: 'pubg_query_stats', result: { status: 'ok', displayText: report } }, ctx);
-    const messages = [user(body), call('pubg_query_stats', raw === voice ? { team: true } : personal), statsResult];
+    const messages = [user(body), statsCall('stats', raw === voice ? {} : { team: false, ...personal }), statsResult];
     const action = finalize({ runId, messages, lastAssistantMessage: raw }, ctx);
     assert.equal(action?.reason, raw === voice ? 'pubg_reply_incomplete' : undefined, body);
     assert.equal(send(runId, { text: raw }), raw === voice ? voice : report, body);
@@ -907,58 +904,10 @@ test('two unsupported results with a reused run id each get exactly one warning 
   }
 });
 
-test('a weekly PUBG appointment is a schedule only when both the question and the whole text draft agree', (t) => {
-  const registry = globalThis as Record<string, unknown>;
-  const key = '__amadeusDeliveryBoundaryV2_20260930';
-  const old = registry[key];
-  t.after(() => { if (old === undefined) delete registry[key]; else registry[key] = old; });
-  const { finalize, send } = deliveryHooks();
-  const request = '@123456 请把「我们群每周五20:30打吃鸡」原样作为本群每周开黑约定再记一次。如果重复了直接告诉我。';
-  const answer = '已经有这条约定了，本群每周五 20:30 玩 PUBG，不用再记。';
-  const question = '周五几点打吃鸡？';
-  const schedule = '本群约定每周五 20:30 打吃鸡。';
-  const search = [call('memory_search', { query: '开黑' }), { role: 'toolResult', toolName: 'memory_search',
-    content: JSON.stringify({ results: [{ source: 'memory', snippet: '- (2026-10-01) 本群每周五 20:30 玩PUBG' }] }) }];
-  const examples: [string, string, boolean][] = [
-    [request, answer, true], [question, schedule, true], [question, answer, false],
-    [request, '重复了。群里已经记了「本群每周五 20:30 玩PUBG」，这次没再写入。', true],
-    [question, '本群曾约定每周五 20:30（上海时间）玩 PUBG。', true],
-    [question + '昨天战绩呢？', schedule, false], ['他说「周五几点打吃鸡？」', schedule, false],
-    [question, '本群每周五 20:30 吃鸡。', false], [question, schedule + '昨晚吃鸡了。', false],
-    [question, '本群周五 20:30 打吃鸡了。', false], [question, '本群每周五 20:30 玩 PUBG 了。', false],
-    [question, schedule + '上次赢了。', false], [question, schedule + '3 杀。', false],
-    [question, schedule + '他绑定了某账号。', false], [request, answer.replace('20:30', '21:30'), false],
-  ];
-  for (const [i, [body, text, allowed]] of examples.entries()) {
-    const runId = 'weekly-' + i;
-    const raw = wire(text);
-    registry[key] = { projectTextDraft: (value: string) => value === raw ? text : undefined };
-    const messages = [user(body), ...search];
-    const action = finalize({ runId, messages, lastAssistantMessage: raw }, groupCtx);
-    assert.equal(send(runId, { text: raw }), allowed ? raw : SAFE_REPLY, text);
-    assert.equal(action?.reason, allowed ? undefined : 'pubg_missing_data');
-    assert.equal(send(runId, { text: draft }), undefined);
-  }
-  for (const [index, result] of [
-    { results: [] }, { results: [{ source: 'memory', snippet: '本群每周五 21:30 玩 PUBG' }] },
-    { results: [{ source: 'memory', snippet: '本群每周四 20:30 玩 PUBG' }] },
-    { results: [{ source: 'memory', snippet: '本群每周五 20:30 玩 CS2' }] },
-    { error: 'offline', results: [{ source: 'memory', snippet: '本群每周五 20:30 玩 PUBG' }] },
-  ].entries()) {
-    const raw = wire(answer);
-    const runId = 'weekly-other-' + index;
-    registry[key] = { projectTextDraft: () => answer };
-    const messages = [user(request), search[0], { ...search[1], content: JSON.stringify(result) }];
-    finalize({ runId, messages, lastAssistantMessage: raw }, groupCtx);
-    assert.equal(send(runId, { text: raw }), SAFE_REPLY);
-  }
-  const raw = wire(schedule);
-  registry[key] = { projectTextDraft: (value: string) => value === raw ? schedule : undefined };
-  finalize({ runId: 'no-schedule-proof', messages: [user(question)], lastAssistantMessage: raw }, groupCtx);
-  assert.equal(send('no-schedule-proof', { text: raw }), SAFE_REPLY);
-  const runId = 'weekly-changed';
-  finalize({ runId, messages: [user(question), ...search], lastAssistantMessage: raw }, groupCtx);
-  assert.equal(send(runId, { text: draft }), SAFE_REPLY);
+test('an appointment is a conversation, but adding a fabricated game result still needs evidence', async () => {
+  const messages = [user('本周我们什么时候玩？'), result('memory_search', 'ok')];
+  assert.equal(verify(messages, 'none'), 'not_applicable');
+  assert.equal(verify(messages, 'team'), 'missing_data');
 });
 
 test('a blocked PUBG draft cannot attach the tool link, even if the refusal has no match claims', t => {
@@ -1159,9 +1108,12 @@ test('group damage commentary keeps the exact card, account IDs and reaction, an
     assert.match(hint.appendSystemContext, /锐评吐槽.*本群名册/u);
     const text = wire(intro + '\n\n' + card + '\n\n007 你看呢？[react:🙃]');
     const { before_agent_finalize: finalize, reply_payload_sending: send } = guardHooks();
-    assert.equal(finalize!({ runId, messages: current, lastAssistantMessage: text }, { ...ctx, senderId: who }), undefined);
+    const rejected = [1, 4, 5].includes(i);
+    assert.equal(finalize!({ runId, messages: current, lastAssistantMessage: text }, { ...ctx, senderId: who })?.reason, rejected ? 'pubg_missing_data' : undefined);
     const evt = { payload: { text }, runId, sessionKey: group };
-    if (i === 0) {
+    if (rejected) {
+      assert.equal(send!(evt, { channelId: 'whatsapp' }).payload.text, SAFE_REPLY);
+    } else if (i === 0) {
       assert.equal(send!(evt, { channelId: 'whatsapp', conversationId: 'other@g.us' }).cancel, true);
       const output = send!(evt, { channelId: 'whatsapp' });
       assert.equal(output.payload.text, wire('小雨，刚才还好意思笑 阿蓝！\n\n' + card + '\n\n小雨 你看呢？[react:🙃]'));

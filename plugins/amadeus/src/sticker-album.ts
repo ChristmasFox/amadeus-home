@@ -12,7 +12,7 @@ type Draft = { source: Buffer; options: StickerOptions; stockDay?: string; embed
 type StickerInfo = { description: string; source: 'member' | 'main' | 'okabe' | 'mayuri' | 'spontaneous' };
 type Entry = StickerInfo & { id: string; uses: number; lastUsed: number };
 export type FreshRequest = {
-  action: 'fresh'; count?: number; keyword?: string; animated?: boolean; period?: 'today' | 'recent' | 'any';
+  action: 'fresh'; count?: number; animated?: boolean; period?: 'today' | 'recent' | 'any';
   ids?: readonly string[]; packName?: string; aside?: string; emoji?: string;
 };
 export const draftLimit = 16 * 1024 * 1024;
@@ -357,9 +357,9 @@ export class StickerAlbum {
     const since = input.period === 'today' ? Math.floor((now + 8 * hour) / (24 * hour)) * 24 * hour - 8 * hour
       : input.period === 'any' ? 0 : now - 7 * 24 * hour;
     return this.query(db => db.prepare(`SELECT id,substr(bytes,13,9) header FROM stickers
-      WHERE added>=? AND instr(lower(description),lower(?))>0
+      WHERE added>=?
       AND (source!='member' OR ?=1) ORDER BY uses>0, random()`)
-      .all(since, input.keyword?.trim() ?? '', Number(input.period === 'any'))
+      .all(since, Number(input.period === 'any'))
       .filter(row => {
         const header = Buffer.from(row.header as Uint8Array);
         return input.animated === undefined ||

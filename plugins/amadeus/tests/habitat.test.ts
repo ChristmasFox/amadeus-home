@@ -9,22 +9,14 @@ import { householdIntent, registerHabitat } from '../src/capabilities/habitat/re
 import { livingRoomClassifier, parseClimateIntent } from '../src/capabilities/habitat/climate-intent.js';
 import { parseRequest } from '../src/capabilities/habitat/protocol.js';
 
-test('Habitat recognizes device aliases, explicit controls, ambiguous choices, and temperature follow-up', () => {
-  assert.deepEqual(householdIntent('暂停 S12 音箱'), { devices: ['speaker_pro'], writable: true });
+test('Habitat validates structured decisions and cannot accept raw prose, unknown devices or unreviewed climate commands', () => {
+  for (const value of ['开空调', '暂停 S12 音箱', undefined, {kind:'status',devices:['unknown']}]) {
+    assert.deepEqual(householdIntent(value), {kind:'none'});
+  }
+  assert.deepEqual(householdIntent({kind:'command',commands:[{device:'bedroom_ac',action:'turn_on'}]}), {kind:'clarify'});
+  assert.deepEqual(householdIntent({kind:'command',commands:[{device:'speaker_pro',action:'pause'}]}),
+    {kind:'command',commands:[{device:'speaker_pro', action:'pause'}]});
   assert.equal(parseRequest({ device: 'speaker_s12', action: 'play' }, true), undefined);
-  assert.deepEqual(householdIntent('客厅灯现在开着吗'), { devices: ['living_room_light'], writable: false });
-  assert.deepEqual(householdIntent('把卧室冷锋开到 26℃'), { devices: ['bedroom_ac'], writable: true });
-  assert.deepEqual(householdIntent('关掉客厅灯，同时暂停 Apple TV'), { devices: ['living_room_light', 'apple_tv'], writable: true });
-  assert.deepEqual(householdIntent('开空调'), { devices: [], writable: true });
-  assert.deepEqual(householdIntent('调到 27℃', 'bedroom_ac'), { devices: ['bedroom_ac'], writable: true });
-  assert.deepEqual(householdIntent('调到 27℃'), { devices: [], writable: true });
-  assert.deepEqual(householdIntent('那再调高一点。', 'bedroom_ac'), { devices: ['bedroom_ac'], writable: false, temperatureDirection: '高' });
-  assert.deepEqual(householdIntent('调低一点', 'living_room_light'), { devices: [], writable: false, temperatureDirection: '低' });
-  assert.deepEqual(householdIntent('打开吧', 'living_room_light'), { devices: ['living_room_light'], writable: true, powerAction: 'turn_on' });
-  assert.deepEqual(householdIntent('打开吧'), { devices: [], writable: false });
-  assert.deepEqual(householdIntent('打开吧', 'apple_tv'), { devices: [], writable: false });
-  assert.equal(householdIntent('翻译：把卧室冷锋开到 26℃'), undefined);
-  assert.equal(householdIntent('帮我查一下服务器状态'), undefined);
   for (const [action, value] of [['turn_on', true], ['turn_off', false]] as const) {
     const power = { device: 'living_room_light', action };
     assert.deepEqual(parseRequest({ ...power, value }, true), power);
@@ -167,6 +159,17 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
       return parseClimateIntent('{"kind":"command","commands":[{"action":"fan_up"},{"action":"temperature_down"}]}', 'living_room_ac');
     }
     return { kind: 'none' };
+  }, async (_, input) => {
+    const { message, previous } = input as {message: string; previous?: string};
+    switch (message) {
+      case '客厅灯现在开着吗': case '客厅灯现在开着吗？': return {kind:'status', devices:['living_room_light']};
+      case '客厅灯和床头灯现在开着吗？': return {kind:'status', devices:['living_room_light','bedside_lamp']};
+      case '打开吧': return previous ? {kind:'command',commands:[{device:previous,action:'turn_on'}]} : {kind:'clarify'};
+      case '打开客厅灯': return {kind:'command',commands:[{device:'living_room_light',action:'turn_on'}]};
+      case '客厅空调开着吗？': case '客厅空调先把风开大一格，再降一格温度': return {kind:'living_room_ac'};
+      case '关掉客厅灯': return {kind:'command',commands:[{device:'living_room_light',action:'turn_off'}]};
+      default: return {kind:'bedroom_ac'};
+    }
   });
 
   const statusName = 'amadeus_habitat_status';
@@ -288,16 +291,15 @@ test('only a verified current owner DM reaches the service; voice, persona, sett
   const power = { device: 'living_room_light', action: 'turn_on' };
   assert.equal((await call(commandName, 'explicit-power', { ...power, value: false })).status, 'rejected');
   assert.equal((await call(commandName, 'explicit-power', { ...power, value: true })).status, 'accepted');
-  assert.equal((await call(commandName, 'explicit-power', power)).status, 'accepted');
+  assert.equal((await call(commandName, 'explicit-power', power)).status, 'rejected');
   assert.equal((await call(commandName, 'explicit-power', { ...power, value: 0 })).status, 'rejected');
-  assert.equal((await call(commandName, 'explicit-power', { ...power, value: 1 })).status, 'accepted');
-  assert.equal(requests.length, 8);
+  assert.equal((await call(commandName, 'explicit-power', { ...power, value: 1 })).status, 'rejected');
+  assert.equal(requests.length, 6, 'one authorized action can only run once');
   const sent = requests[5]?.body;
   assert.equal(sent?.device, 'living_room_light');
   assert.equal(sent?.action, 'turn_on');
   assert.equal(Object.hasOwn(sent ?? {}, 'value'), false);
-  assert.deepEqual(requests[5], requests[6]);
-  assert.deepEqual(requests[5], requests[7]);
+
 
   await admit('infrared-plan', '客厅空调先把风开大一格，再降一格温度');
   assert.deepEqual(globals.__amadeusHabitatToolPolicyV1(runtime('infrared-plan')), [statusName, commandName]);

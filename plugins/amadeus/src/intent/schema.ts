@@ -47,6 +47,9 @@ export type ReplyModalityKind = typeof REPLY_MODALITY_KINDS[number];
 export const GROUP_RESPONDER_KINDS = ['any', 'kurisu', 'okabe', 'mayuri', 'none'] as const;
 export type GroupResponderKind = typeof GROUP_RESPONDER_KINDS[number];
 
+export const DUEL_KINDS = ['start','continue','stop','none'] as const;
+export const UPSCALE_KINDS = ['double','quadruple','2k','4k','none'] as const;
+export const MEMORY_KINDS = ['none','recall','observe','schedule','decline'] as const;
 export const TOOL_DOMAIN_KINDS = [
   'none',
   'pubg',
@@ -109,6 +112,10 @@ export type TurnIntent =
       modality: CalibratedChoice<ReplyModalityKind>;
       addressedElsewhere?: CalibratedNoul;
       groupResponder?: CalibratedChoice<GroupResponderKind>;
+      duel?: CalibratedChoice<typeof DUEL_KINDS[number]>;
+      household?: CalibratedChoice<'yes' | 'no'>;
+      upscale?: CalibratedChoice<typeof UPSCALE_KINDS[number]>;
+      memory?: CalibratedChoice<typeof MEMORY_KINDS[number]>;
       toolDomain?: CalibratedChoice<ToolDomainKind>;
     }>;
 
@@ -208,6 +215,10 @@ export function parseJevResponse(
     return { kind: 'unavailable', reason: 'invalid_payload', ms: options.ms };
   }
   const { answers } = raw;
+  const duel = parseCalibratedChoice(answers.duel, DUEL_KINDS);
+  const household = parseCalibratedChoice(answers.household, ['yes','no'] as const);
+  const upscale = parseCalibratedChoice(answers.upscale, UPSCALE_KINDS);
+  const memory = parseCalibratedChoice(answers.memory, MEMORY_KINDS);
   const art = parseCalibratedChoice(answers.art_intent, ART_INTENT_KINDS);
   const requestRelation = parseCalibratedChoice(answers.request_relation, REQUEST_RELATION_KINDS);
   const explicitSelfArtist = parseCalibratedNoul(answers.explicit_self_artist);
@@ -244,6 +255,10 @@ export function parseJevResponse(
     modality,
     ...(addressedElsewhere ? { addressedElsewhere } : {}),
     ...(groupResponder ? { groupResponder } : {}),
+    ...(duel ? { duel } : {}),
+    ...(household ? { household } : {}),
+    ...(upscale ? { upscale } : {}),
+    ...(memory ? { memory } : {}),
     ...(toolDomain ? { toolDomain } : {}),
   };
 }

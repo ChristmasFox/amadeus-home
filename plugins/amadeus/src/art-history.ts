@@ -148,25 +148,23 @@ export function latestStickerPackContinuation(
   };
 }
 
-export function resolveStickerContinuation(group: string, messageId: string, text: string, quoteId?: string,
+export type PackRequest = { name?: string; count?: number; kind?: 'static'|'animated'; transparent?: boolean };
+export function resolveStickerContinuation(group: string, messageId: string, request: PackRequest | undefined, quoteId?: string,
   now = Date.now()): StickerContinuation | null | undefined {
-  const normalized = text.trim().replace(/[\s，。！、,!.]+/gu, '');
-  const request = /^(?:接着[「“](?<name>[^」”]+)[」”])?(?:请|帮我|帮忙)?(?:再做|再来)(?:一套|一组|一包|(?<count>[2-9]|[1-9][0-9]|[二两三四五六七八九十])张)(?<kind>动态|静态)?(?<background>无背景|透明底|透明背景|去背景)?(?:的)?(?<medium>贴纸|表情包)?(?:吧|啦|呗)?$/u.exec(normalized);
-  if (!request?.groups) return;
-  const { name, count, kind, background, medium } = request.groups;
-  if (count && !quoteId && !name && !medium) return;
+  if (!request) return;
+  const { name, count, kind, transparent } = request;
+  if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 30)) return null;
   prune(now);
   const packs = memory.entries.filter(entry => entry.group === group && entry.requestId !== messageId && entry.pack);
   const matching = packs.filter(entry =>
-    (!quoteId || entry.outputId === quoteId || entry.requestId === quoteId) && (!name || entry.pack?.name?.replace(/[\s，。！、,!.]+/gu, '') === name));
+    (!quoteId || entry.outputId === quoteId || entry.requestId === quoteId) && (!name || entry.pack?.name === name));
   const selected = matching.at(-1);
   if (!selected?.pack || ((quoteId || name) && matching.some(entry => entry.outputId !== selected.outputId))) return null;
-  const chineseCounts: Readonly<Record<string, number>> = { 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
   return {
     sourceId: selected.outputId,
-    stickerKind: kind ? (kind === '动态' ? 'animated' : 'static') : selected.pack.stickerKind,
-    requestedCount: count ? (chineseCounts[count] ?? Number(count)) : selected.pack.count,
-    transparent: Boolean(background),
+    stickerKind: kind ?? selected.pack.stickerKind,
+    requestedCount: count ?? selected.pack.count,
+    transparent: transparent === true,
     previous: matching.filter(entry => entry.outputId === selected.outputId).map(({ request, idea, caption }) =>
       ({ medium: 'sticker', request, idea, caption })),
   };

@@ -97,7 +97,6 @@ const freshFields = {
   ids: Type.Optional(Type.Array(idField, { minItems: 1, maxItems: MAX_STICKER_PACK_SIZE,
     description: '从 list 中由你语义挑出的真实贴纸 id 列表（1 到 30 个，单次包内自动去重）。' })),
   count: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_STICKER_PACK_SIZE })),
-  keyword: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
   animated: Type.Optional(Type.Boolean({ description: 'Only for fresh. Omit for both formats.' })),
   period: Type.Optional(Type.Union([Type.Literal('today'), Type.Literal('recent'), Type.Literal('any')])),
   packName: Type.Optional(Type.String({ maxLength: packNameLimit,
@@ -181,16 +180,15 @@ export function validSticker(input: unknown): input is StickerCommand {
   if (p.packName !== undefined && typeof p.packName !== 'string') return false;
   if (p.sheetLayout !== undefined && (p.action !== 'create' || !validArtPrompt(p.sheetLayout))) return false;
   if (p.sharedPrompt !== undefined && (!generated.some(value => value === p.action) || !validArtPrompt(p.sharedPrompt))) return false;
-  if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'ids', 'keyword', 'count', 'animated', 'period', 'packName', 'aside', 'emoji'].includes(k))
+  if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'ids', 'count', 'animated', 'period', 'packName', 'aside', 'emoji'].includes(k))
     && (p.ids === undefined || Array.isArray(p.ids) && p.ids.length >= 1 && p.ids.length <= MAX_STICKER_PACK_SIZE && p.ids.every(validId))
-    && (p.keyword === undefined || typeof p.keyword === 'string' && !!p.keyword.trim() && p.keyword.length <= 32 && !/\p{C}/u.test(p.keyword))
     && (p.count === undefined || typeof p.count === 'number' && Number.isInteger(p.count) && p.count >= 1 && p.count <= MAX_STICKER_PACK_SIZE)
     && (p.animated === undefined || typeof p.animated === 'boolean')
     && (p.period === undefined || ['today', 'recent', 'any'].includes(String(p.period)) && typeof p.period === 'string')
     && (p.packName === undefined || typeof p.packName === 'string' && p.packName.length <= packNameLimit)
     && (p.aside === undefined || typeof p.aside === 'string')
     && (p.emoji === undefined || typeof p.emoji === 'string' && p.emoji.length <= 16 && !/\p{C}/u.test(p.emoji));
-  if (['ids', 'keyword', 'count', 'animated', 'period', 'aside', 'emoji'].some(k => k in p)) return false;
+  if (['ids', 'count', 'animated', 'period', 'aside', 'emoji'].some(k => k in p)) return false;
   if (p.packName !== undefined && p.extras === undefined) return false;
   if (p.quality !== undefined && !artQuality(p.quality)) return false;
   if (p.id !== undefined && !validId(p.id)) return false;

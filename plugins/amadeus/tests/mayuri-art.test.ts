@@ -97,6 +97,7 @@ for (const agent of ['main', 'okabe'])
           subagent: {
             async complete(input: typeof notices[number]) {
               notices.push(input);
+              if (input.extraSystemPrompt.includes('仅输出 JSON')) return {text: JSON.stringify({text:wording,count:null})};
               return { text: task === 'invalid-wording' ? 'MEDIA:internal' : wording };
             },
             async run(job: {
@@ -233,7 +234,7 @@ for (const agent of ['main', 'okabe'])
         throw Error();
       };
       if (task === 'duel') {
-        boundary.stickerDuel.route(group, runId, '来斗图吧', true, ['secondary', 'okabe', 'mayuri'], agent === 'main' ? 'secondary' : 'okabe');
+        boundary.stickerDuel.route(group, runId, 'start', true, ['secondary', 'okabe', 'mayuri'], agent === 'main' ? 'secondary' : 'okabe');
       }
       const states: string[] = [];
       rememberArt({ group, sender: 'mayuri', request: '第一幅', messageId: 'first',
@@ -626,7 +627,7 @@ test('text-only new art blocks missing-reference clarify requests and nudges dir
       subagent: {
         async run(job: { sessionKey: string }) {
           const tool = factory(job)!;
-          const blocked = await tool.execute('c1', { command: { action: 'clarify', question: '请发一张参考图或静态图再做动态贴纸呀～' } }) as { details: { status: string }; content: { text: string }[] };
+          const blocked = await tool.execute('c1', { command: { action: 'clarify', clarification: 'reference', question: '请发一张参考图或静态图再做动态贴纸呀～' } }) as { details: { status: string }; content: { text: string }[] };
           assert.equal(blocked.details.status, 'invalid');
           nudgeTexts.push(blocked.content[0]?.text ?? '');
           const ok = await tool.execute('c2', { command: { action: 'animate', prompt: '大黄开心蹦跳', description: '大黄开心' } });
@@ -705,7 +706,7 @@ for (const failureMode of ['not_submitted', 'submission_rejected'] as const) {
           async run(job: { sessionKey: string }) {
             if (failureMode === 'submission_rejected') {
               const workshop = tools.get('amadeus_workshop')!(job)!;
-              await workshop.execute('bad-ref', { command: { action: 'clarify', question: '请先发参考图' } });
+              await workshop.execute('bad-ref', { command: { action: 'clarify', clarification: 'reference', question: '请先发参考图' } });
             }
             return { sessionKey: job.sessionKey, runId: 'refused-worker' };
           },

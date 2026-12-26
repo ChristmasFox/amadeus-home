@@ -1,3 +1,4 @@
+import { resolveStickerContinuation } from '../../src/art-history.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -405,7 +406,7 @@ for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) 
     const route: ResolvedRoute = continuation ? boundary.resolveInboundRoute({
       accountId: ownerAccount, surface: 'whatsapp_group', groupRoundsEnabled: true, hasInboundMedia: false,
       hasQuote: false, duelActive: false, inboundVoice: false,
-      stickerContinuation: boundary.resolveStickerContinuation(group, messageId, artRequest) ?? null,
+      stickerContinuation: resolveStickerContinuation(group, messageId, {transparent:true}) ?? null,
     }, await lowConfidenceIntent()) : {
       kind: 'direct_art_group',
       ownerAccount,

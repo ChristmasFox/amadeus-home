@@ -7,14 +7,7 @@ export function playerNumber(account: string): string | undefined {
   return /[a-z_-](0\d\d)$/iu.exec(account)?.[1];
 }
 
-const beforeAmount = /(?:第|伤害|击杀|助攻|救援|人头|击倒|KD|K\/D|\.)\s*[:*]*\s*$/iu;
-const afterAmount = /^[\s*]*(?:[.%]|杀|次|场|局|分|名|把|个?人头|点|助攻(?!王)|救援(?!王)|伤害(?!第一)|击倒|击杀|淘汰)/u;
-
-export function isAmount(text: string, token: string, index: number): boolean {
-  return /^\d+$/u.test(token) && (beforeAmount.test(text.slice(0, index)) || afterAmount.test(text.slice(index + token.length)));
-}
-
-export type GroupNames = { forChat(text: string): string; forVerification(text: string): string };
+export type GroupNames = { forChat(text: string, numericNames?: boolean): string; forVerification(text: string): string };
 
 function unique(map: Map<string, string | null>, key: string, value: string) {
   map.set(key, map.has(key) ? null : value);
@@ -60,8 +53,8 @@ export function groupNames(read: ReadGroupRoster | undefined, groupId: string, h
   const pattern = [...toHandle.keys()].sort((a, b) => b.length - a.length).join('|');
   const names = new RegExp('(?<![a-z0-9_-])(?:' + pattern + ')(?![a-z0-9_-])', 'giu');
   return {
-    forChat: text => text.replace(/[a-z0-9_-]+/giu, (token, index: number) =>
-      isAmount(text, token, index) ? token : toName.get(token.toLowerCase()) ?? token),
+    forChat: (text, numericNames = false) => text.replace(/[a-z0-9_-]+/giu, token =>
+      !numericNames && /^\d+$/u.test(token) ? token : toName.get(token.toLowerCase()) ?? token),
     forVerification: text => text.replace(names, name => toHandle.get(name.toLowerCase()) ?? name),
   };
 }

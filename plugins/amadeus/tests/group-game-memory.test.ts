@@ -43,6 +43,22 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
     },
   }), contentHash, randomUUID);
   const recorder: { mark: ProvenanceMarker | undefined } = { mark };
+  const agreements = new Map<string,object>();
+  for (const game of ['CS2','PUBG','Dota2']) for (const time of ['20:00','20:30','21:00','21:30','22:00']) {
+    agreements.set('本群每周五'+time+'玩'+game,{day:5,time,game});
+  }
+  agreements.set(original,{day:5,time:'20:00',game:'PUBG'});
+  agreements.set('我们群每星期五晚九点半打绝地求生',{day:5,time:'21:30',game:'PUBG'});
+  agreements.set('本群每周六20:00玩PUBG',{day:6,time:'20:00',game:'PUBG'});
+  agreements.set('本群每星期五08:00玩CS2',{day:5,time:'08:00',game:'CS2'});
+  const schedules = new Map<string, object>();
+  for (const text of ['今晚几点开黑？','今天晚上开黑几点？','@15550100002 今晚几点开黑？']) schedules.set(text,{day:'today',evening:true});
+  for (const text of ['周五老时间吗','@999000000000005 周五老时间吗？']) schedules.set(text,{day:5,evening:false});
+  schedules.set('明晚有人吃鸡吗？',{day:'tomorrow',evening:true,game:'PUBG'});
+  schedules.set('明晚老时间吗',{day:'tomorrow',evening:true});
+  schedules.set('今晚有人玩CS2吗',{day:'today',evening:true,game:'CS2'});
+  schedules.set('周五几点玩CS2？',{day:5,evening:false,game:'CS2'});
+  schedules.set('今晚有人吃鸡吗',{day:'today',evening:true,game:'PUBG'});
   function register() {
     const hooks: Record<string, (...args: any[]) => any> = {};
     let tool!: AnyAgentTool;
@@ -53,6 +69,8 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
       on(name: string, handler: never) { hooks[name] = handler; },
       registerTool(factory: (context: object) => AnyAgentTool) { tool = factory({ ...base, workspaceDir }); },
     } as never, {
+      memoryIntent: (_,__,body) => body === '月光宝盒呢' ? 'recall' : schedules.has(body) ? 'schedule' : 'none',
+      infer: async (_,state) => 'facts' in state ? {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)} : 'message' in state ? schedules.get(String(state.message)) : {index:0},
       registry: new TurnTrustRegistry(), now: () => new Date(clock.now), markProvenance: async () => recorder.mark,
       readGroupProvenance: async (_dir: string, path: string) => {
         reads.push(path);
@@ -300,14 +318,17 @@ test('forgetting a question keeps the agreement and forgetting an alias keeps qu
   assert.equal((await save(alias, 'forget')).removed, 1);
   assert.ok((await readFile(file, 'utf8')).includes(original + '？'));
   assert.match(await ask(), /21:30/u);
-  assert.equal((await save('PUBG', 'forget')).removed, 1);
+  assert.equal((await save('PUBG', 'forget')).reason, 'not_found');
+  assert.match(await ask(), /21:30/u);
 });
 
 test('multiple stored spellings of a weekly agreement refuse destructive edits', async t => {
-  const { save, file } = await fixture(t);
+  const { save, file, source } = await fixture(t);
   await save(original);
   const content = (await readFile(file, 'utf8')).replace(original, original + '\n- (2026-12-10) ' + alias);
   await writeFile(file, content);
+  const path = groupMemoryRelativePath(group);
+  source.set(path, {...source.get(path)!,fileHash:contentHash(content)});
   assert.equal((await save(alias, 'forget')).reason, 'ambiguous_match');
   assert.equal((await save('本群每周五21:00玩PUBG', 'replace', original)).reason, 'ambiguous_match');
   assert.equal(await readFile(file, 'utf8'), content);

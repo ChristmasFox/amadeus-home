@@ -90,7 +90,8 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   }
   assert.deepEqual(await recipients(undefined),['secondary','mayuri']);
   assert.deepEqual(await recipients('image',[],'mayuri','human','elsewhere'),['secondary','mayuri']);
-  assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '来斗图吧'), ['okabe']);
+  // The transport alone cannot infer an invitation. The intent hook owns text routing.
+  assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '来斗图吧'), ['secondary']);
   assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '', true), ['okabe']);
   assert.deepEqual(await recipients(undefined, ['mayuri'], 'someone', 'human', 'lab', '', true), ['mayuri']);
   assert.deepEqual(await recipients(undefined, [], 'someone', 'human', 'lab', '', 'missing'), ['secondary']);
@@ -432,6 +433,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       mock.timers.tick(ms);
       await new Promise(resolve => setImmediate(resolve));
     };
+    const incomplete = new Set(['帮我查一下']);
     const delivered = [], read = [], errors = [], decisions = new Map();
     const isolation = Symbol.for('amadeus.whatsapp.single-text');
     const resolveAgentRoute = mock.fn(() => ({ accountId: 'primary', agentId: 'base', sessionKey: 'base' }));
@@ -450,7 +452,9 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
         return messageDebouncer;
       }
     `, {
-      Date, __amadeusDeliveryBoundaryV2_20260930: { groupRoundsEnabled: id => id === 'room@g.us' },
+      Date, __amadeusDeliveryBoundaryV2_20260930: { groupRoundsEnabled: id => id === 'room@g.us',
+        standaloneQuestion: async text => !incomplete.has(text),
+      },
       hasControlCommand: () => false, isControlCommandMessage: () => false, amadeusGroupBot: () => false,
       ...native, fanInChannelIngressLifecycles, shouldDebounceTextInbound, setTimeout, clearTimeout, performance, getPrimaryIdentityId: sender => sender?.jid ?? sender?.lid,
       resolveAgentRoute, resolveWhatsAppGroupSessionRoute, resolveConfiguredBindingRoute, resolveGroupActivationFor,
@@ -765,6 +769,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       ['@1000001 昨天战绩', [bob], undefined],
       ['@1000001 昨天战绩', [], undefined],
     ]) {
+      incomplete.add(body.slice('@1000001 '.length));
       await proof.enqueue(groupText(body, alice, targets));
       await tick(899);
       assert.deepEqual(marked, [], body);
@@ -772,6 +777,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       assert.deepEqual(marked.splice(0), [[body, expected]], body);
       assert.deepEqual(read.splice(0), [body]);
     }
+    incomplete.clear();
     for (const [body, target = jid] of [
       [stats], [party], [online], [ping],
       ['@1000002 昨天战绩', lid], ['@1000002 昨天战绩', '1000002:3@lid'],

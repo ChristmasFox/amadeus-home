@@ -3,17 +3,16 @@ import { TEST_GROUP_IDS } from '../src/thinking-level.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createServer} from 'node:http';import {mkdtemp,mkdir,writeFile,rm,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';
 import type {OpenClawPluginApi,OpenClawPluginToolContext} from 'openclaw/plugin-sdk/core';
-import {registerImageAssets,explicitUpscaleScale,explicitUpscaleResolution} from '../src/image-assets.js';import {registerVoiceReplyPrompt} from '../src/voice-reply-prompt.js';import {DELIVERY_BOUNDARY_GLOBAL,registerDeliveryBoundary,type WhatsAppDeliveryPort} from '../src/delivery-boundary.js';import {settleTelegramDelivery} from '../src/telegram-runtime.js';import {createAttachmentPart,createDeliveryEnvelope} from '../src/delivery-envelope.js';import {INVALID_STRUCTURED_OUTPUT_MESSAGE} from '../src/delivery-decoder.js';
+import {registerImageAssets,upscaleProfile} from '../src/image-assets.js';import {registerVoiceReplyPrompt} from '../src/voice-reply-prompt.js';import {DELIVERY_BOUNDARY_GLOBAL,registerDeliveryBoundary,type WhatsAppDeliveryPort} from '../src/delivery-boundary.js';import {settleTelegramDelivery} from '../src/telegram-runtime.js';import {createAttachmentPart,createDeliveryEnvelope} from '../src/delivery-envelope.js';import {INVALID_STRUCTURED_OUTPUT_MESSAGE} from '../src/delivery-decoder.js';
 
 test('explicit multiplier is a bounded parameter constraint, not a 4K resolution guess',()=>{
- assert.equal(explicitUpscaleScale('把刚才私聊的图超分 4x'),4);
- assert.equal(explicitUpscaleScale('不写倍率，默认超分'),undefined);
- assert.equal(explicitUpscaleScale('请做4倍超分'),4);
- assert.equal(explicitUpscaleScale('超分两倍'),2);
- assert.equal(explicitUpscaleScale('做4K长边'),undefined);
- assert.equal(explicitUpscaleScale('比较2x和4x'),undefined);
- assert.equal(explicitUpscaleResolution('做4K长边'),'4k');
- assert.equal(explicitUpscaleResolution('超分 2x'),undefined);
+ const choice = (value:string, probability=1) => upscaleProfile({value,probability,confidence:1});
+ assert.deepEqual(choice('double'),{explicitScale:2});
+ assert.deepEqual(choice('quadruple'),{explicitScale:4});
+ assert.deepEqual(choice('4k'),{explicitResolution:'4k'});
+ assert.deepEqual(choice('none'),{});
+ assert.deepEqual(choice('quadruple',0.5),{});
+ assert.deepEqual(upscaleProfile(),{});
 });
 
 let taskCounter=1;
@@ -29,7 +28,7 @@ for(const [mimeType,source] of [['image/png','upscale'],['image/jpeg','upscale']
   const hooks=new Map<string,Array<(...args:any[])=>any>>();const tools=new Map<string,(ctx:OpenClawPluginToolContext)=>any>();
   const api={rootDir:new URL('../',import.meta.url).pathname,config:{},pluginConfig:{imageAssetServiceBaseUrl:`http://127.0.0.1:${port}`,imageAssetServiceTokenFile:join(root,'token'),imageAssetContainerRoot:root},logger:{info(){},warn(){}},on(name:string,fn:(...args:any[])=>any){hooks.set(name,[...(hooks.get(name)??[]),fn]);},registerTool(factory:any,options:{name:string}){tools.set(options.name,factory);}} as unknown as OpenClawPluginApi;
   const captionInputs:any[]=[];const lifecycleInputs:any[]=[];
-  registerVoiceReplyPrompt(api,{captionEnricher:async input=>{captionInputs.push(input);if(source==='caption-error')throw new Error('raw model provider error');if(source==='caption-omitted')return {};return source==='caption-malformed'?{caption:'{"caption":"raw caption protocol"}'}:{caption:`Kurisu caption for ${input.mimeType}`};},lifecycleMessageEnricher:async input=>{lifecycleInputs.push(input);return input.kind==='accepted'?'生成を始めたわ。':'生成に失敗したわ。';}});registerImageAssets(api);
+  registerVoiceReplyPrompt(api,{captionEnricher:async input=>{captionInputs.push(input);if(source==='caption-error')throw new Error('raw model provider error');if(source==='caption-omitted')return {};return source==='caption-malformed'?{caption:'{"caption":"raw caption protocol"}'}:{caption:`Kurisu caption for ${input.mimeType}`};},lifecycleMessageEnricher:async input=>{lifecycleInputs.push(input);return input.kind==='accepted'?'生成を始めたわ。':'生成に失敗したわ。';}});registerImageAssets(api,()=>source==='upscale4'?{explicitScale:4 as const}:{});
   // OpenClaw registers the plugin once per registry; the WhatsApp plan uses the latest global boundary while completion hooks may belong to an earlier registration.
   const laterHooks=new Map<string,Array<(...args:any[])=>any>>();
   if(source==='completion-second-registry')registerVoiceReplyPrompt({...api,on(name:string,fn:(...args:any[])=>any){laterHooks.set(name,[...(laterHooks.get(name)??[]),fn]);}} as unknown as OpenClawPluginApi,{captionEnricher:async()=>({}),lifecycleMessageEnricher:async input=>{lifecycleInputs.push(input);return input.kind==='accepted'?'生成を始めたわ。':'生成に失敗したわ。';}});

@@ -3,8 +3,9 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, type
 import { chown, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import { FsSafeError, root } from 'openclaw/plugin-sdk/infra-runtime';
-import { weeklyGame } from './group-game.js';
-import { recentState, renewable } from './association-language.js';
+import { gameSlots } from './group-game.js';
+import type { Infer } from './intent/structured.js';
+
 import { dayValidator, shanghaiDay, validDay } from './memory-calendar.js';
 
 export type MemoryScope = 'private' | 'public';
@@ -67,6 +68,8 @@ export type RememberRequest = {
   scope: MemoryScope;
   relativePath?: string;
   initialHeader?: string;
+  classifyGroup?: Infer;
+  verifyGroup?: (hash:string) => Promise<boolean>;
   markProvenance?: ProvenanceMarker | undefined;
 });
 
@@ -134,13 +137,10 @@ function normalizeForCompare(value: string): string {
     .replace(/[。、,!?;.]+$/u, '').trimEnd();
 }
 
-function weeklyKey(text: string) {
-  const slot = weeklyGame(text);
-  return slot && `${slot.weekday} ${slot.time} ${slot.game}`;
-}
+type Lookup = (text:string) => string | undefined;
 
-function containsFact(bullets: string[], text: string, group = false): boolean {
-  const slot = group && weeklyKey(text);
+function containsFact(bullets: string[], text: string, weeklyKey?: Lookup): boolean {
+  const slot = weeklyKey?.(text);
   const key = normalizeForCompare(text);
   if (!key) return false;
   return bullets.some((line) => {
@@ -148,7 +148,7 @@ function containsFact(bullets: string[], text: string, group = false): boolean {
     if (!isFactLine(bullet)) return false;
     const entries = bullet.startsWith(COMPACT_PREFIX) ? bullet.slice(COMPACT_PREFIX.length).split(COMPACT_SEPARATOR) : [bulletText(bullet)];
     return entries.some((entry) => {
-      const prior = group && weeklyKey(entry);
+      const prior = weeklyKey?.(entry);
       return slot || prior ? slot === prior : normalizeForCompare(entry) === key;
     });
   });
@@ -307,16 +307,12 @@ function compactEntry(text: string): string {
   return text.replaceAll(COMPACT_SEPARATOR, ';');
 }
 
-function removeMatching(bullets: string[], query: string, group: boolean) {
-  const slot = group && weeklyKey(query);
-  if (slot) return removeFacts(bullets, entry => weeklyKey(entry) === slot);
+function removeMatching(bullets: string[], query: string, weeklyKey?: Lookup) {
+  const slot = weeklyKey?.(query);
+  if (weeklyKey && slot) return removeFacts(bullets, entry => weeklyKey(entry) === slot);
   const needle = normalizeForCompare(query);
-  const exact = containsFact(bullets, query);
-  if (!exact && needle.length < 2) return { bullets, removed: 0 };
-  return removeFacts(bullets, (entry) => {
-    const value = normalizeForCompare(entry);
-    return exact ? value === needle && !(group && weeklyGame(entry)) : value.includes(needle);
-  });
+  if (!needle) return { bullets, removed: 0 };
+  return removeFacts(bullets, entry => normalizeForCompare(entry) === needle && !weeklyKey?.(entry));
 }
 
 function removeFacts(bullets: string[], matches: (entry: string, compacted: boolean, automatic: boolean) => boolean) {
@@ -466,20 +462,10 @@ export async function atomicWriteFile(
   }
 }
 
-function renewableDay(line: string, forDigest = false): string | undefined {
+function renewableDay(line: string): string | undefined {
   const match = DATED_PREFIX.exec(line);
   if (!match?.[2] || !validDay(match[1]!)) return;
-  const text = line.slice(match[0].length).replace(/\r?\n$/u, '');
-  if (forDigest ? recentState(text) : renewable(text)) return match[1];
-}
-
-export function privateDigestText(body: string): string | undefined {
-  if (!body.includes(' 自动) ')) return;
-  const rows = body.split(/(?<=\n)/u).map(line => {
-    const day = renewableDay(line, true);
-    return day ? { renewable: line.replace(day, '') } : line;
-  });
-  if (rows.some(row => typeof row !== 'string')) return JSON.stringify(rows);
+  return match[1];
 }
 
 function withoutAutomaticMatch(lines: string[], text: string): string[] {
@@ -560,10 +546,19 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
       if (automatic && before.length > FILE_BUDGET.private) return refuse('file_too_large');
       const section = splitSection(before) ?? newSection(before);
       if (section === 'invalid') return refuse('invalid_managed_section');
-      if (group && !request.markProvenance &&
-          ((cleaned && weeklyGame(cleaned.text)) || datedFacts(section.lines, 'public').some(({ text }) => weeklyGame(text)))) {
+      if (group && existing && request.verifyGroup && !await request.verifyGroup(sha256(before))) {
         return refuse('group_provenance_failed');
       }
+      const notes = group ? datedFacts(section.lines, 'public').map(row => row.text) : [];
+      const slots = group && request.classifyGroup
+        ? await gameSlots([...new Set([...notes, cleaned?.text, previous?.text].filter((s): s is string => !!s))], request.classifyGroup)
+        : new Map<string, {weekday:string;time:string;game:string}>();
+      if (!slots) return refuse('invalid_request');
+      if (slots.size && !request.markProvenance) return refuse('group_provenance_failed');
+      const weeklyKey: Lookup = text => {
+        const slot = slots.get(text);
+        return slot && JSON.stringify([slot.weekday,slot.time,slot.game]);
+      };
       let bullets = section.lines;
       let removed: number | undefined;
       if (automatic) {
@@ -575,9 +570,9 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         bullets = updated;
       } else if (!cleaned) return refuse('invalid_request');
       else if (request.action === 'forget') {
-        const outcome = removeMatching(bullets, cleaned.text, group);
+        const outcome = removeMatching(bullets, cleaned.text, weeklyKey);
         if (outcome.removed === 0) return refuse('not_found');
-        if (outcome.removed > 1 && group && weeklyGame(cleaned.text)) return refuse('ambiguous_match');
+        if (outcome.removed > 1 && weeklyKey(cleaned.text)) return refuse('ambiguous_match');
         bullets = outcome.bullets;
         removed = outcome.removed;
       } else {
@@ -601,7 +596,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         const day = shanghaiDay(request.now?.getTime() ?? Date.now());
         if (!day) return refuse('invalid_request');
         if (request.scope === 'private') bullets = withoutAutomaticMatch(bullets, cleaned.text);
-        const targetExists = containsFact(bullets, cleaned.text, group);
+        const targetExists = containsFact(bullets, cleaned.text, weeklyKey);
         if (unchanged || (!previous && targetExists)) {
           return { ok: true, status: 'duplicate', file: relativePath, scope: request.scope, provenance: 'unchanged' };
         }

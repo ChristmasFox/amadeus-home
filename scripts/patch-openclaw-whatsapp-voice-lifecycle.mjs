@@ -152,13 +152,6 @@ function patchWhatsAppSingleTextSource(original) {
 		const mention = /^@(\d+) +([^@＠]+)$/u.exec(payload.body.trim());
 		if (mention && (mention[1] === jid?.split("@")[0] || mention[1] === lid?.split("@")[0])) return mention[2];
 	};
-	const isStandaloneQuestion = (text) => {
-		const question = text.replace(/[?？]$/u, "");
-		return question === "在吗"
-			|| /^(?:我的)?(?:[今昨][天日]|最?近(?:[1-9]\d?|100|[一二两三四五六七八九十])[场局把盘])(?:战绩|战报)$/u.test(question)
-			|| /^(?:今晚|明晚|周[一二三四五六日天])(?:几点开黑|有人吃鸡吗|老时间吗)$/u.test(question)
-			|| /^(?:看[下看] *我的 *Steam *资料|(?:我的? *)?Steam *(?:好友谁在线|今天玩了多久|生涯总时长是多少))$/iu.test(question);
-	};
 	const singleTexts = new Map();
 	const isolation = Symbol.for("amadeus.whatsapp.single-text");
 	const clearBatchTimer = (batch) => {
@@ -174,6 +167,8 @@ function patchWhatsAppSingleTextSource(original) {
 			if (message.admission.conversation.kind === "group") {
 				try {
 					if (await options.previewGroupActivation(message.admission) !== "always") return;
+					const question = groupMentionText(message);
+					if (!question || await globalThis.__amadeusDeliveryBoundaryV2_20260930?.standaloneQuestion?.(question) !== true) return;
 				} catch {
 					return;
 				}
@@ -195,7 +190,15 @@ function patchWhatsAppSingleTextSource(original) {
 		}, 400);
 		first.timer.unref?.();
 	};`;
-  const previousGuards = legacy ? `${pending}\n${legacy.guards}` : applied ? guards : pending;
+  let previousTimer;
+  let priorWindow;
+  if (original.includes(marker) && !original.includes('?.standaloneQuestion?.(question)')) {
+    priorWindow = original.match(/\tconst pendingKeys = \/\* @__PURE__ \*\/ new Map\(\);\n\tconst nativeUser[\s\S]*?first\.timer\.unref\?\.\(\);\n\t\};/u)?.[0];
+    previousTimer = original.match(/\t\t\t\/\/ amadeus-whatsapp-single-text-v2[\s\S]*?watchSingleText\(key, message\);\n\t\t\t\t\}/u)?.[0];
+    if (!priorWindow || !previousTimer || createHash('sha256').update(priorWindow).update(previousTimer).digest('hex') !==
+        '4609588853818f76ccf029bd08df959e3a29666c82f99ec390b94f09f0300a84') throw new Error('WhatsApp v2 single text patch mismatch');
+  }
+  const previousGuards = priorWindow ?? (legacy ? `${pending}\n${legacy.guards}` : applied ? guards : pending);
   result = replaceOnce(result, previousGuards, guards, 'WhatsApp single text window');
   const combined = 'await options.onMessage(combinedMessage);';
   const merged = `delete combinedMessage.amadeusSelfMention;\n\t\t\t\t\t\t${combined}`;
@@ -252,10 +255,10 @@ function patchWhatsAppSingleTextSource(original) {
 				} else if (startsBatch && decision === true && message.debounceMs === 900 && plainText
 					&& typeof admission.accountId === "string" && admission.accountId.trim()
 					&& admission.accountId === options.singleTextAccountId
-					&& (admission.conversation.kind === "direct" || (mention && isStandaloneQuestion(mention)))) {
+					&& (admission.conversation.kind === "direct" || Boolean(mention))) {
 					watchSingleText(key, message);
 				}`;
-  return replaceOnce(result, legacy?.timer ?? (applied ? withTimer : tracking), withTimer, 'WhatsApp single text timer');
+  return replaceOnce(result, previousTimer ?? legacy?.timer ?? (applied ? withTimer : tracking), withTimer, 'WhatsApp single text timer');
 }
 
 export function patchWhatsAppNativeBatchingSource(original) {

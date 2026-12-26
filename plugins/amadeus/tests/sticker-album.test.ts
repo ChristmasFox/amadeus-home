@@ -195,7 +195,7 @@ test('fresh selections respect local midnight, unseen priority, scope, explicit 
   const old = album.save(image(1), info, now - hour);
   const saved = album.save(image(2), { ...info, source: 'member' }, now);
   const recent = album.save(image(3), info, now);
-  const fresh = { action: 'fresh', count: 6, keyword: '瞌睡' } as const;
+  const fresh = { action: 'fresh', count: 6 } as const;
   album.markUsed(old, now - 4 * minute);
   assert.deepEqual(album.fresh(fresh, now), [recent, old]);
   assert.deepEqual(album.fresh({ ...fresh, period: 'today' }, now), [recent]);

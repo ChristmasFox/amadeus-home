@@ -26,18 +26,18 @@ function card() {
 test('only the current group and displayed players contribute forms of address, in prose only', () => {
   const report = card();
   const names = groupNames(members, group, report.players.keys())!;
-  assert.equal(names.forChat('**004 是助攻王**，布丁给 SG_LabmemNo007 还是 kim_kkl？'), '**阿蓝 是助攻王**，布丁给 小雨 还是 Kite？');
+  assert.equal(names.forChat('**004 是助攻王**，布丁给 SG_LabmemNo007 还是 kim_kkl？', true), '**阿蓝 是助攻王**，布丁给 小雨 还是 Kite？');
   assert.equal(names.forChat('别把 0045、SG_LabmemNo004x 和 absent 认错。'), '别把 0045、SG_LabmemNo004x 和 absent 认错。');
   assert.equal(names.forChat('给 SG_LABMEMNO004！'), '给 阿蓝！');
-  assert.equal(teamParagraph('004 是伤害第一，007 是救援王。', report, names), '阿蓝 是伤害第一，小雨 是救援王。');
-  assert.equal(teamParagraph('小雨是救援王，布丁分给阿蓝。', report, names), '小雨是救援王，布丁分给阿蓝。');
-  assert.equal(teamParagraph('阿蓝是救援王。', report, names), '');
-  assert.equal(teamParagraph('助攻王是小雨。', report, names), '');
-  assert.equal(teamParagraph('007 是助攻王。', report, names), '');
-  assert.equal(teamParagraph('004 杀，也太夸张了。', report, names), '');
+  assert.equal(teamParagraph('004 是伤害第一，007 是救援王。', report, true, names), '阿蓝 是伤害第一，小雨 是救援王。');
+  assert.equal(teamParagraph('小雨是救援王，布丁分给阿蓝。', report, true, names), '小雨是救援王，布丁分给阿蓝。');
+  assert.equal(teamParagraph('阿蓝是救援王。', report, false, names), '');
+  assert.equal(teamParagraph('助攻王是小雨。', report, false, names), '');
+  assert.equal(teamParagraph('007 是助攻王。', report, false, names), '');
+  assert.equal(teamParagraph('004 杀，也太夸张了。', report, false, names), '');
   const elsewhere = groupNames(members, 'another@g.us', report.players.keys());
-  assert.equal(teamParagraph('004 的助攻很抢眼。', report, elsewhere), '别群昵称 的助攻很抢眼。');
-  assert.equal(teamParagraph('004 的助攻很抢眼。', report), '004 的助攻很抢眼。');
+  assert.equal(teamParagraph('004 的助攻很抢眼。', report, true, elsewhere), '别群昵称 的助攻很抢眼。');
+  assert.equal(teamParagraph('004 的助攻很抢眼。', report, true), '004 的助攻很抢眼。');
 });
 
 test('addressing fails closed on ambiguity, wrong groups and unsafe addresses', () => {

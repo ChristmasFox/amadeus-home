@@ -1,6 +1,6 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configuredSessionWorkspaces } from './dm-digest.js';
-import { gameQuery } from './group-game.js';
+
 
 type Native = {
   body?: string; unchanged?: boolean; audio?: boolean; transcript?: unknown; provenance?: string;
@@ -14,7 +14,7 @@ type Agent = {
 };
 type Turn = {
   workspaceDir: string; sessionKey: string; messageId: string; accountId: string; senderId: string;
-  at: number; body: string; query: ReturnType<typeof gameQuery>;
+  at: number; body: string;
   state: 'pending' | 'reading' | 'closed';
 };
 
@@ -62,11 +62,10 @@ export function registerGroupTurns(api: OpenClawPluginApi, now: () => number) {
         !sameSender || transport.groupJid !== route[1] ||
         transport.forwarded !== false || transport.batched !== false || transport.fromMe !== false) return;
     if (native.body.trimStart().startsWith('@') && transport.selfMention !== true) return;
-    const query = gameQuery(native.body, event.timestamp);
-    if (!query && (native.body.length > 120 || native.body.trim().length < 3)) return;
+    if (native.body.length > 120 || !native.body.trim()) return;
     const [workspaceDir] = configuredSessionWorkspaces(api, sessionKey);
     if (!workspaceDir) return;
-    const turn: Turn = { workspaceDir, sessionKey, messageId, senderId, accountId, at: event.timestamp, body: native.body, query, state: 'pending' };
+    const turn: Turn = { workspaceDir, sessionKey, messageId, senderId, accountId, at: event.timestamp, body: native.body, state: 'pending' };
     turns.add(turn);
     setTimeout(() => turns.delete(turn), lifetime + 1000).unref();
   });
@@ -89,6 +88,6 @@ export function registerGroupTurns(api: OpenClawPluginApi, now: () => number) {
           origin.originSessionId !== undefined || (origin.sourceChannel !== undefined && origin.sourceChannel !== 'whatsapp'))) ||
         configuredSessionWorkspaces(api, ctx.sessionKey)[0] !== turn.workspaceDir) return;
     turn.state = 'reading';
-    return { body: turn.body, sessionId: ctx.sessionId, accountId: turn.accountId, query: turn.query, sentAt: turn.at, workspaceDir: turn.workspaceDir, current: () => turn.state === 'reading' && fresh(turn.at) };
+    return { body: turn.body, sessionId: ctx.sessionId, accountId: turn.accountId, messageId: turn.messageId, sentAt: turn.at, workspaceDir: turn.workspaceDir, current: () => turn.state === 'reading' && fresh(turn.at) };
   };
 }

@@ -1,3 +1,5 @@
+import { rejectSpeechDraft } from './speech-plan.js';
+import { currentDraftReview } from './intent/draft.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { onceLogger } from './dm-digest.js';
 import { chatKind } from './remember.js';
@@ -121,22 +123,35 @@ export function registerTruncatedOutputGuard(api: OpenClawPluginApi): void {
   const attempts = new Map<string, number>();
   const logOnce = onceLogger(api);
   api.on('before_agent_finalize', (event, context) => {
-    try {
-      const decision = decideFinalize({
-        runId: event.runId ?? context.runId,
-        sessionKey: event.sessionKey ?? context.sessionKey,
-        lastAssistantMessage: event.lastAssistantMessage,
-        messages: event.messages,
-        trigger: context.trigger,
-      }, attempts);
-      if (decision.action === 'revise') {
-        api.logger.warn(`amadeus ${decision.reason} detected; requesting one more model pass`);
-        return decision;
+    if (!event || !context) return;
+    const run = event.runId ?? context.runId;
+    const session = event.sessionKey ?? context.sessionKey;
+    const raw = event.lastAssistantMessage;
+    if (run && raw && session?.includes(':whatsapp:') && context.trigger === 'user' && event.messages?.length) {
+      return currentDraftReview(api, run, raw, event.messages).then(result => {
+        if (result.speech === 'invalid') rejectSpeechDraft(run, raw);
+        return finalize();
+      });
+    }
+    return finalize();
+    function finalize() {
+      try {
+        const decision = decideFinalize({
+          runId: event.runId ?? context.runId,
+          sessionKey: event.sessionKey ?? context.sessionKey,
+          lastAssistantMessage: event.lastAssistantMessage,
+          messages: event.messages,
+          trigger: context.trigger,
+        }, attempts);
+        if (decision.action === 'revise') {
+          api.logger.warn(`amadeus ${decision.reason} detected; requesting one more model pass`);
+          return decision;
+        }
+        if (event.runId && isDegenerateRun(event.runId)) logOnce('amadeus truncated final answer persisted after retry; it will not be posted');
+        return undefined;
+      } catch {
+        return undefined;
       }
-      if (event.runId && isDegenerateRun(event.runId)) logOnce('amadeus truncated final answer persisted after retry; it will not be posted');
-      return undefined;
-    } catch {
-      return undefined;
     }
   });
 }

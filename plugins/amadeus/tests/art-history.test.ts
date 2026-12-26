@@ -68,22 +68,22 @@ test('sticker continuations use delivered group packs across requesters, with ex
   rememberArtBatch(latest, 'holiday-pack', works, start + 1, { stickerKind: 'animated', count: 3, name: '平安夜' });
   rememberArtBatch({ ...latest, group: 'other-group' }, 'foreign-pack', works, start + 2, { stickerKind: 'static', count: 3 });
   rememberArtBatch({ ...latest, messageId: 'awaiting-delivery' }, undefined, works, start + 3, { stickerKind: 'static', count: 3 });
-  const find = (request: string, quote?: string) => resolveStickerContinuation(group, 'person-c-message', request, quote, start + 4);
-  const next = find('再做一套无背景的');
+  const find = (request: Parameters<typeof resolveStickerContinuation>[2], quote?: string) => resolveStickerContinuation(group, 'person-c-message', request, quote, start + 4);
+  const next = find({transparent:true});
   assert.equal(next?.sourceId, 'holiday-pack');
   assert.equal(next?.stickerKind, 'animated');
   assert.equal(next?.requestedCount, 3);
   assert.equal(next?.transparent, true);
   assert.deepEqual(next?.previous.map(work => work.idea), ['真由理', '红莉栖', '冈伦']);
-  assert.equal(find('再做一套', 'earlier')?.sourceId, 'penguin-pack');
-  assert.equal(find('接着「小企鹅」再做一套')?.sourceId, 'penguin-pack');
-  assert.equal(find('再做两张静态贴纸')?.requestedCount, 2);
-  assert.equal(find('再做两张静态贴纸')?.stickerKind, 'static');
-  assert.equal(find('再做一套', 'foreign-pack'), null);
-  assert.equal(find('再做一套', 'missing'), null);
-  assert.equal(find('做了没'), undefined);
-  assert.equal(find('再做三张'), undefined);
-  assert.equal(resolveStickerContinuation(group, 'later', '再做一套', undefined, start + 1_800_002), null);
+  assert.equal(find({}, 'earlier')?.sourceId, 'penguin-pack');
+  assert.equal(find({name:'小企鹅'})?.sourceId, 'penguin-pack');
+  assert.equal(find({count:2,kind:'static'})?.requestedCount, 2);
+  assert.equal(find({count:2,kind:'static'})?.stickerKind, 'static');
+  assert.equal(find({}, 'foreign-pack'), null);
+  assert.equal(find({}, 'missing'), null);
+  assert.equal(find(undefined), undefined);
+  assert.equal(find(undefined), undefined);
+  assert.equal(resolveStickerContinuation(group, 'later', {}, undefined, start + 1_800_002), null);
 });
 
 test('delivered sticker pack continuations survive a simulated process restart via persisted state', () => {
@@ -102,7 +102,7 @@ test('delivered sticker pack continuations survive a simulated process restart v
     // Simulate container restart by clearing all in-memory state.
     resetArtHistoryForTesting();
 
-    const restored = resolveStickerContinuation(group, 'after-restart-msg', '再来一套', undefined, start + 60_000);
+    const restored = resolveStickerContinuation(group, 'after-restart-msg', {}, undefined, start + 60_000);
     assert.ok(restored);
     assert.equal(restored.sourceId, 'reindeer-pack-1');
     assert.equal(restored.stickerKind, 'static');
@@ -112,7 +112,7 @@ test('delivered sticker pack continuations survive a simulated process restart v
     // Corrupt persistence file must fail open instead of throwing.
     writeFileSync(file, '{corrupt', 'utf8');
     resetArtHistoryForTesting();
-    assert.equal(resolveStickerContinuation(group, 'after-corrupt', '再来一套', undefined, start + 60_000), null);
+    assert.equal(resolveStickerContinuation(group, 'after-corrupt', {}, undefined, start + 60_000), null);
   } finally {
     resetArtHistoryForTesting();
     if (prevEnv === undefined) delete process.env.AMADEUS_ART_HISTORY_STATE_FILE;

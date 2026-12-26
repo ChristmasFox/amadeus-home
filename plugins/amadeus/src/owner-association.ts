@@ -2,13 +2,13 @@ import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isPromise } from 'node:util/types';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { associationContext, declinesMemory, factText, indexFacts, type FactIndex } from './association-facts.js';
+import { structured, type Infer } from './intent/structured.js';
+import { turnMeaning } from './intent/coordinator.js';
 import { turns, type Turn } from './association-turns.js';
 import { checkedEntries, interpret, referenceFor } from './association-updates.js';
 import { ownerRouting } from './config.js';
 import { configuredSessionWorkspaces, isOwnerDirectSession, onceLogger, ownerLookups, type OwnerDependencies } from './dm-digest.js';
-import { shanghaiDay } from './memory-calendar.js';
-import { privateFactReader, rememberFact, sanitizeEntry, type PrivateFact, type ProvenanceMarker } from './memory-store.js';
+import { privateFactReader, rememberFact, sanitizeEntry, type ProvenanceMarker } from './memory-store.js';
 import { loadProvenanceMarker, readPrivateProvenance } from './remember.js';
 
 const lifetime = 5 * 60_000;
@@ -59,19 +59,14 @@ function reply(value: { replyToId?: string; replyToIdFull?: string; replyToBody?
 
 function suitable(body: unknown): body is string {
   return typeof body === 'string' && body.length <= 300 &&
-    !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>「」“”"\[\]]|转发|引用|转述|隐私|保密|验证码|身份证|密钥|token|secret/iu.test(body) &&
-    !declinesMemory(body) &&
+    !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>「」“”"\[\]]|验证码|身份证|密钥|token|secret/iu.test(body) &&
     'text' in sanitizeEntry(body, 'public');
-}
-
-function unrelated(body: string) {
-  const text = body.trim().replace(/[。！!？?.~～]+$/u, '');
-  if (/^(?:好[的呀啊吧]?|嗯+|收到|行|明白了?|知道了|谢谢你?|多谢|不客气|早安?|晚安|你好|嗨|再见|哈哈+|ok(?:ay)?|thanks?|hello|hi)$/iu.test(text)) return true;
-  return /^(?:请)?(?:帮我|给我)?(?:写|生成|实现)一?[个段份](?!.*(?:记忆|偏好|习惯|我|之前|上次|常用))[^，。！？]{0,50}(?:函数|程序|代码|脚本|算法|正则表达式)$/u.test(text);
 }
 
 interface Dependencies extends OwnerDependencies {
   now?: () => number;
+  infer?: Infer;
+  memoryIntent?: (body: string) => string | undefined;
   markProvenance?: () => Promise<ProvenanceMarker | undefined>;
   readProvenance?: typeof readPrivateProvenance;
 }
@@ -85,15 +80,8 @@ export function registerOwnerAssociation(api: OpenClawPluginApi, dependencies: D
   const owner = ownerLookups(api, dependencies);
   const readSource = dependencies.readProvenance ?? readPrivateProvenance;
   const readPrivate = privateFactReader(workspaceDir);
-  let cached: { rows: PrivateFact[]; day: string; index: FactIndex } | undefined;
-  const read = async (at: number) => {
-    const snapshot = readPrivate(await readSource(workspaceDir) ?? null);
-    if (!snapshot) { cached = undefined; return; }
-    const day = shanghaiDay(at);
-    const { rows, revisedAtMs } = snapshot;
-    if (cached?.rows !== rows || cached.day !== day) cached = { rows, day, index: indexFacts(rows, day) };
-    return { rows, revisedAtMs, index: cached.index };
-  };
+  const read = async () => readPrivate(await readSource(workspaceDir) ?? null);
+  const infer = dependencies.infer ?? structured(api.config);
   const logOnce = onceLogger(api);
   const now = dependencies.now ?? (() => Date.now());
   const fresh = (at: number) => Number.isSafeInteger(at) && at <= now() + 999 && now() - at < lifetime;
@@ -137,14 +125,14 @@ export function registerOwnerAssociation(api: OpenClawPluginApi, dependencies: D
         native.transcript !== undefined || (native.provenance !== undefined && native.provenance !== 'external_user') ||
         event.messageId !== messageId || event.sessionKey !== sessionKey || ctx.accountId !== accountId ||
         event.channel !== 'whatsapp' || ctx.channelId !== 'whatsapp' || event.isGroup !== false || reply(event) || reply(ctx) ||
-        !sentAt || !fresh(sentAt) || !suitable(native.body) || unrelated(native.body) || turns.size >= 256) return;
+        !sentAt || !fresh(sentAt) || !suitable(native.body) || turns.size >= 256) return;
     const digits = owner.getSync();
     if (!digits || !isOwnerDirectSession(sessionKey, digits) || phone(event.senderId) !== digits || phone(ctx.senderId) !== digits ||
         transport.senderE164 !== '+' + digits || configuredSessionWorkspaces(api, sessionKey)[0] !== workspaceDir) return;
     let root: string;
     try { root = realpathSync(workspaceDir); } catch { return; }
     if (prior && (prior.sentAt > sentAt || prior.root !== root || prior.mode !== mode ||
-        prior.ownerTargetFile !== ownerTargetFile || !/[他她]|[这那][个场]会/u.test(native.body))) prior = undefined;
+        prior.ownerTargetFile !== ownerTargetFile)) prior = undefined;
     const turn: Turn = { workspaceDir, root, mode, accountId, ownerTargetFile, sessionKey, messageId, sentAt, latest: true,
       state: { kind: 'staged', body: native.body, excluded: new Set(), prior } };
     if (transport.singleText !== undefined) {
@@ -181,35 +169,36 @@ export function registerOwnerAssociation(api: OpenClawPluginApi, dependencies: D
       }
       const bound = turn.state;
       const prior = bound.prior;
-      const prepare = (snapshot: NonNullable<Awaited<ReturnType<typeof read>>>) => {
-        const { index, revisedAtMs } = snapshot;
+      const choice = turnMeaning(turn.sessionKey, turn.messageId)?.memory;
+      const intent = dependencies.memoryIntent ? dependencies.memoryIntent(body) :
+        choice && choice.probability >= 0.8 && choice.confidence >= 0.75 ? choice.value : undefined;
+      if (intent !== 'observe' && intent !== 'recall') return close(turn);
+      const prepare = async (snapshot: NonNullable<Awaited<ReturnType<typeof read>>>) => {
+        const { rows, revisedAtMs } = snapshot;
         const hash = prior && fresh(prior.sentAt) && prior.sentAt >= revisedAtMs &&
           prior.state.kind === 'closed' && prior.state.sessionId === sessionId ? prior.state.reference : undefined;
-        const { hint, plan, query } = interpret(body, turn.sentAt, index, hash);
-        const candidate = mode === 'auto' && turn.sentAt > revisedAtMs ? plan : undefined;
-        const cue = hint ?? (candidate ? undefined : associationContext(query ?? body, turn.sentAt, index));
-        return { cue, candidate, hash };
+        const result = await interpret(infer, body, turn.sentAt, rows, hash,
+          intent === 'observe' && mode === 'auto' && turn.sentAt > revisedAtMs);
+        if (result) return { cue: result.cue, candidate: result.plan, hash: result.hash };
       };
-      const initial = await read(turn.sentAt);
-      let prepared = initial && prepare(initial);
-      const pending = active.flatMap(t => {
-        if (t.sessionKey !== turn.sessionKey || t.state.kind !== 'saving') return [];
-        if (!initial || prior === t) return [t.state.task];
-        const { plan } = t.state;
-        const day = shanghaiDay(t.sentAt);
-        const kept = initial.rows.filter(r => !plan.supersedes.some(old => r.automatic && r.day === old.day && r.text === old.text));
-        const rows = kept.concat(plan.facts.map(f => ({ day, text: factText(f), automatic: true })));
-        const preview = prepare({ ...initial, rows, index: indexFacts(rows, shanghaiDay(turn.sentAt)) });
-        return JSON.stringify(preview) !== JSON.stringify(prepared) ? [t.state.task] : [];
+      const initial = await read();
+      if (!initial || !current(turn,ctx)) return close(turn);
+      const pending = active.filter(t => t.sessionKey === turn.sessionKey && t.state.kind === 'saving');
+      let prepared = await prepare(initial);
+      const waits = pending.flatMap(t => {
+        if (t.state.kind !== 'saving') return [];
+        const changesCue = t.state.plan.supersedes.some(row => prepared?.cue?.includes(row.text));
+        if (prior === t || !prepared?.cue || prepared.candidate || changesCue) return [t.state.task];
+        return [];
       });
-      if (pending.length) {
+      if (waits.length) {
         let timer: NodeJS.Timeout;
-        const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, 200); });
-        const completed = await Promise.race([Promise.all(pending), timeout]);
+        const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, 300); });
+        const completed = await Promise.race([Promise.all(waits), timeout]);
         clearTimeout(timer!);
         if (!completed) return close(turn);
-        const committed = await read(turn.sentAt);
-        prepared = committed && prepare(committed);
+        const committed = await read();
+        prepared = committed && await prepare(committed);
       }
       if (prepared?.candidate && turn.singleText) {
         let timer: NodeJS.Timeout;
@@ -258,7 +247,7 @@ export function registerOwnerAssociation(api: OpenClawPluginApi, dependencies: D
       if (!current(turn, ctx)) return close(turn);
     } catch { return close(turn); }
     if (turn.state.kind === 'saving') return turn.state.task;
-    const { body, prior, ready } = turn.state;
+    const { prior, ready } = turn.state;
     if (!ready) return close(turn);
     const { plan, hash } = ready;
     const stillCurrent = () => turn.state.kind === 'saving' && ctx.runId === turn.runId && ctx.sessionId === sessionId &&
@@ -270,7 +259,7 @@ export function registerOwnerAssociation(api: OpenClawPluginApi, dependencies: D
       const result = await rememberFact({
         workspaceDir, sessionKey: turn.sessionKey, sessionId, now: new Date(now()), markProvenance,
         scope: 'private', action: 'observe', observedAtMs: turn.sentAt, stillCurrent,
-        entries: previous => checkedEntries(body, turn.sentAt, previous, hash, plan),
+        entries: previous => checkedEntries(previous, plan),
       });
       if (!result.ok) return logOnce('amadeus owner memory skipped reason=' + result.reason);
       const reference = referenceFor(plan);

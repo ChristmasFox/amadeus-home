@@ -14,17 +14,15 @@ export class StickerDuel {
     if (round && round.expires > now) return round;
   }
 
-  route(group: string, id: string, body: string, sticker: boolean, accounts: Account[], target?: Account, now = Date.now()) {
+  route(group: string, id: string, decision: string, sticker: boolean, accounts: Account[], target?: Account, now = Date.now()) {
     if (!id || !accounts.length) return;
     const prior = this.turn(group, id, now);
     if (prior) return prior.account;
-    const text = body.trim().replace(/[！!。～~？?]+$/u, '').trim();
-    const start = /^(?:一起)?(?:来|开始|开一局)?斗图(?:吧|啦|啊|吗|不)?$/u.test(text);
+    const start = decision === 'start';
     const game = this.games.get(group);
     const active = game && game.expires > now;
-    const stop = /^(?:不斗了|不玩了|结束斗图|停止斗图|停战|收手吧|斗图结束)$/u.test(text);
-    const themed = /^.{1,60}主题(?:的)?[，,、\s]*继续斗图(?:吧)?$/u.test(text);
-    if (!start && (!active || (!stop && !sticker && !themed && !/^(?:继续斗图|再来一张|接招|换你了)$/u.test(text)))) return;
+    const stop = decision === 'stop';
+    if (!start && (!active || (!stop && !sticker && decision !== 'continue'))) return;
     const previous = active && !start ? accounts.indexOf(game.account) : -1;
     const account = target && accounts.includes(target) ? target : accounts[(previous + 1) % accounts.length]!;
     const number = stop ? 0 : previous < 0 ? 1 : game!.number + 1;

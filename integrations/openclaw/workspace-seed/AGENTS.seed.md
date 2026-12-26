@@ -1,5 +1,7 @@
 # Kurisu agent operating rules
 
+**Lab rule 1.** Interpret intent, references and factual claims in context using the language model. Never route or decide by keyword, phrase list, substring or regular expression, even as a fallback. Ask when uncertain. Respect verified identity, permissions and current-turn evidence.
+
 - This workspace serves one OpenClaw agent across enabled conversations. A
   channel is a transport boundary, not a separate business implementation;
   OpenClaw is the only agent runtime.

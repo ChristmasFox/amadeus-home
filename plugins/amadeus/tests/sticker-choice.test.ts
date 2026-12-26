@@ -112,7 +112,7 @@ test('duels offer scoped album sends despite casual cooldown, then fresh creatio
   const { id, album, turn } = fixture(t);
   assert.ok(album.reserve(id));
   assert.equal((await turn('main')).hint.includes(id), false);
-  const first = await turn('main', {play:'来斗图吧'});
+  const first = await turn('main', {play:'start'});
   assert.ok(first.hint.includes(id));
   assert.doesNotMatch(first.hint, /群内贴纸始终交给真由理|偏爱无语猫/);
   assert.match(first.hint, /本轮正在斗图.*只从本群收藏.*fresh/);
@@ -123,7 +123,7 @@ test('duels offer scoped album sends despite casual cooldown, then fresh creatio
   const third = await turn('mayuri', {play:''});
   assert.match(third.hint, /没有可用收藏.*自己现做/);
   assert.doesNotMatch((await turn('main')).hint, /本轮正在斗图/);
-  assert.match((await turn('main', {play:'不斗了'})).hint,/对方已结束斗图/);
+  assert.match((await turn('main', {play:'stop'})).hint,/对方已结束斗图/);
 });
 
 test('all duelists can browse beyond eight, without crossing chat or recent-use boundaries', t => {

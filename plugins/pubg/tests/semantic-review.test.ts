@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { assessPubgEvidence as verify, semanticReview } from '../src/semantic-review.js';
+
+const user = { role:'user', content:'新版支持 PUBG 武器生涯战绩查询' };
+const name = 'amadeus_pubg_weapon_mastery';
+const tool = { id:'openclaw:pubg:' + name, name };
+const call = { role:'assistant', content:[{type:'toolCall', name:'tool_call', id:'a', arguments:{id:tool.id,args:{}}}] };
+const details = {status:'ok',data:{weapons:[{name:'test'}]}};
+const message = (data:unknown) => [{type:'text',text:JSON.stringify(data)}];
+const result = {content:message(details), details};
+const receipt = {role:'toolResult',toolName:'tool_call',toolCallId:'a',content:message({tool,result})};
+
+test('a release greeting needs no receipt, an unsolicited claim still does', async t => {
+  const key = '__amadeusDeliveryBoundaryV2_20260930';
+  const registry = globalThis as Record<string,unknown>;
+  const old = registry[key];
+  t.after(() => { registry[key] = old; });
+  const input = {request:user.content, draft:'恭喜发布！', previous:'', raw:'', messages:[user]};
+  registry[key] = {reviewPubgClaim:async ()=>'none'};
+  assert.equal(verify([user],await semanticReview.claim(input)),'not_applicable');
+  registry[key] = {reviewPubgClaim:async ()=>'weapon'};
+  assert.equal(verify([user],await semanticReview.claim({...input,draft:'你用它拿下了首杀'})),'missing_data');
+  delete registry[key];
+  assert.equal(verify([user,call,receipt],await semanticReview.claim(input)),'missing_data');
+});
+test('weapon receipts must be successful, scoped to this turn and paired with their directory call', () => {
+  assert.equal(verify([user,call,receipt],'weapon'),'verified');
+  assert.equal(verify([user,call,receipt],'team'),'missing_data');
+  for (const messages of [[user,receipt],[user,receipt,call],[user,call,receipt,user],[user,call,{...receipt,toolCallId:'b'}],
+    [user,call,{...receipt,isError:true}], [user,call,{...receipt,toolName:name}],
+    [user,call,{...receipt,content:message({tool:{...tool,id:'other'},result})}],
+    [user,call,{...receipt,content:message({tool,result:{...result,details:{status:'error'}}})}],
+    [user,call,{...receipt,content:message({tool,result:{content:message({status:'ok'})}})}],
+    [user,call,{...receipt,content:'invalid'}]]) assert.equal(verify(messages,'weapon'),'missing_data');
+});
+test('a team receipt cannot validate a player answer', () => {
+  const name = 'pubg_query_stats';
+  const messages = [user,{role:'assistant',content:[{type:'toolCall',id:'a',name,arguments:{team:true}}]},
+    {...receipt,toolName:name,content:message({status:'ok'})}];
+  assert.equal(verify(messages,'team'),'verified');
+  assert.equal(verify(messages,'individual'),'wrong_scope');
+  assert.equal(verify(messages,'team','self'),'wrong_scope');
+});
