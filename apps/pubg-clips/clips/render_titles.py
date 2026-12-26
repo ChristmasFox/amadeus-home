@@ -103,6 +103,12 @@ def build(folder: Path, edit: dict, voice: tuple, stem: str, *, title=None) -> P
             for frame in range(duration):
                 effects[frame] = ("title", min(10, frame+1, duration-frame))
         for index, shot in enumerate(edit["shots"][1:], 1):
+            if edit.get("template") == "hype-v2":
+                prev = edit["shots"][index-1]
+                if (shot["sha256"] == prev["sha256"] or index % 3 == 1
+                        or min((abs(t-shot["at_frame"]) for t in
+                                prev["event_frames"] + shot["event_frames"]), default=99) < 24):
+                    continue
             for delta in range(-10, 11):
                 frame = shot["at_frame"] + delta
                 if 0 <= frame < total:

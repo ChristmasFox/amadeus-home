@@ -5,7 +5,7 @@ import sqlite3
 import subprocess
 from datetime import datetime, timedelta
 
-from . import day, director, editions, ingest, ingest_wire, jobs, notify, source
+from . import composer, day, director, editions, ingest, ingest_wire, jobs, notify, source
 from .home import Home
 from .telemetry import instant
 
@@ -81,11 +81,20 @@ def _edit(home: Home, report: dict, catalog: list[dict], choices: dict, *, gener
     edit = director.plan(materials, report, overrides=choices, bpm=home.bpm,
                          beat_offset=home.beat_offset, player_id=home.player_id,
                          hype=bool(home.hype_from and report["day"] >= home.hype_from))
+    if edit["shots"] and edit["template"] == "hype-v2" and composer.enabled(home, report["day"]):
+        plan = composer.arrangement(home, report, edit, generate)
+        if plan:
+            materials = [dict(m, direction=plan["lead"]) for m in materials]
+            edit = director.plan(materials, report, overrides=choices, bpm=plan["bpm"],
+                                 player_id=home.player_id, hype=True)
+        cues = {e["id"]: [e[k] for k in ("throw_ms", "attack_ms") if k in e]
+                for match in report["matches"] for e in match["events"] if e["actor"] == "self"}
+        materials = [dict(m, combat=cues) for m in materials]
     return materials, edit
 
 
 def analysis_key(home, report, catalog, choices):
-    return editions._hash([1, report["day"], report["revision"], home.player_id, choices,
+    return editions._hash([2 if composer.enabled(home, report["day"]) else 1, report["day"], report["revision"], home.player_id, choices,
                            home.hype_from, home.vision_from, home.bpm, home.beat_offset,
                            [(m, source.signature(m)) for m in catalog]])
 

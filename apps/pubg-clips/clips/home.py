@@ -28,13 +28,14 @@ class Home:
     vision_from: str | None = None
     vision_machine: str | None = None
     staging: Path | None = None
+    compose_from: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Home":
         data = json.loads(path.read_bytes())
         keys = ("state", "inbox", "library", "exports", "archive")
         if not isinstance(data, dict) or data.keys() - {
-                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications", "hype_from", "vision_from", "vision_machine", "staging"}:
+                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications", "hype_from", "vision_from", "vision_machine", "staging", "compose_from"}:
             raise ValueError("invalid_settings")
         if "staging" in data:
             data["staging"] = Path(data["staging"])
@@ -49,6 +50,11 @@ class Home:
             data["music"] = Path(music)
         player = os.environ.get("PUBG_CLIPS_PLAYER_ID", "").strip()
         home = cls(**data, player_id=player)
+        if home.compose_from is not None and (
+                not isinstance(home.compose_from, str) or not home.vision_from or music != "rotate"
+                or date.fromisoformat(home.compose_from).isoformat() != home.compose_from
+                or home.compose_from < home.vision_from):
+            raise ValueError("invalid_composer_settings")
         if home.vision_from is not None:
             import re
             if (not home.hype_from or date.fromisoformat(home.vision_from).isoformat() != home.vision_from

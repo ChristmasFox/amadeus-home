@@ -9,7 +9,7 @@ from contextlib import closing
 import tempfile
 from pathlib import Path
 
-from . import director, ingest, jobs, narration, render, score, source
+from . import composer, director, ingest, jobs, narration, render, score, source
 from .home import Home
 
 
@@ -82,7 +82,7 @@ def _render(home, edit, materials, path, settings, voice=(), locked_score=None):
     track = locked_score or _music_path(home, settings["music"], edit, path.parent)
     metrics = render.render(edit, materials, path, voice=voice, score=track,
                             music_db=settings["music_db"], encoder=settings["encoder"],
-                            title=settings["music"].split("-")[0].upper() if settings.get("style") else None)
+                            title=settings.get("band", settings["music"].split("-")[0]).upper() if settings.get("style") else None)
     used = {shot["sha256"] for shot in edit["shots"]}
     if any(source.signature(m) != m["signature"] for m in materials if m["sha256"] in used):
         raise ValueError("original_changed")
@@ -97,12 +97,20 @@ def _tracks(edit: dict, materials: list[dict]) -> list[dict]:
 def original(home: Home, date: str, edit: dict, materials: list[dict], *,
              report: dict | None, current, automatic: bool = False) -> dict:
     director.validate(edit, materials)
-    music = _music(home, _hash([date, edit["revision"]]))
+    daily = bool(report and edit["template"] == "hype-v2" and composer.enabled(home, date))
+    plan = composer.arrangement(home, report, edit, False) if daily else None
+    if plan and plan["bpm"] != edit["bpm"]:
+        plan = None
+    music = _music(home, _hash([date, "daily" if daily else edit["revision"]]))
     settings = {"version": 1, "music": music, "music_db": home.music_db if music else 0,
                 "encoder": home.encoder, "tracks": _tracks(edit, materials)}
 
     if edit["template"] in ("hype-v1", "hype-v2"):
         settings.update(style=edit["template"], music_db=-1)
+
+    if plan:
+        settings.update(arrangement=_hash(plan), band=plan["band"], music="daily-"+plan["band"],
+                        backup=music)
 
     def create(path: Path) -> dict:
         if report:
@@ -112,7 +120,13 @@ def original(home: Home, date: str, edit: dict, materials: list[dict], *,
             ]} for match in report["matches"]]
             facts = {"status": "ready", "day": date, "matches": evidence}
             (path.parent / "evidence.json").write_text(json.dumps(facts))
-        metrics = _render(home, edit, materials, path, settings)
+        track = None
+        if plan:
+            pin = home.state / "arrangements" / (date + ".wav")
+            track, used = composer.soundtrack(path.parent, plan, edit, music, pin)
+        metrics = _render(home, edit, materials, path, settings, locked_score=track)
+        if plan:
+            metrics["performance"] = used
         if report and edit["template"] == "hype-v2":
             audit = director.coverage(edit, report)
             (path.parent / "coverage.json").write_text(json.dumps(audit))

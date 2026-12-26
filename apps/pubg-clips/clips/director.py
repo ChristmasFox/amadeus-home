@@ -25,6 +25,7 @@ class Mark:
     conversion: str | None = None
     teammate: bool = False
     score: int = 0
+    setup: int = 0
 
 
 @dataclass(frozen=True)
@@ -131,7 +132,7 @@ def validate(edit: dict, materials: list[dict]) -> None:
             raise ValueError("invalid_timing")
         seen.update(ids)
         at = stop
-    if at != edit["frames"] or at > (120 * FPS if edit["template"] == "hype-v2" else MAX_FRAMES):
+    if at != edit["frames"] or at > MAX_FRAMES:
         raise ValueError("invalid_length")
 
 
@@ -279,7 +280,7 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
     marks = []
     review = source.get("review", {}) if multi else {}
     for event in sorted(match["events"], key=lambda e: _time(e["at"])):
-        if multi and event["kind"] == "revive":
+        if multi and event["kind"] in ("revive", "win"):
             continue
         kind = _action(event)
         decision = review.get(event["id"])
@@ -291,7 +292,8 @@ def _candidate(source: dict, matches: list[dict], player: str | None,
         if kind:
             marks.append(Mark(event["id"], _time(event["at"]) - origin, kind, event.get("knock_id"),
                               teammate=event["actor"] == "squad" and kind in ("kill", "knock"),
-                              score=decision[0] if decision else 0))
+                              score=decision[0] if decision else 0,
+                              setup=round(max(event.get("attack_ms", 0), event.get("throw_ms", 0)) * FPS / 1000)))
             if kind == "death" and not multi:
                 break
     correction = _aligned(marks, anchors, frames) if anchors else None
@@ -397,7 +399,10 @@ def _encounters(pool: list[Candidate], gap: int = 9) -> list[Candidate]:
     common = set()
     for options in sorted(views.values(), key=lambda v: position(v[0])):
         sources = {c.cut.source["sha256"] for c, _ in options}
-        if (common & sources and position(options[0]) - position(groups[-1][-1][0]) <= gap * FPS
+        mark = options[0][1]
+        # A delayed finish gets a brief result cut, not the whole wait.
+        spacing = min(4, gap) if mark.knock_id and mark.kind == "kill" else gap
+        if (common & sources and position(options[0]) - position(groups[-1][-1][0]) <= spacing * FPS
                 and position(options[0]) - position(groups[-1][0][0]) <= (22 if gap == 9 else 14) * FPS):
             groups[-1].append(options)
             common &= sources
@@ -432,21 +437,27 @@ def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected
     kills = len({m.uid for m in marks if m.kind == "kill"} | {m.conversion for m in marks if m.conversion})
     paired = {m.knock_id for m in marks if m.kind == "kill"}
     knocks = sum(m.kind == "knock" and m.uid not in paired and not m.conversion for m in marks)
-    seconds = (6 + 4 * len({c.match_id for c in scenes}) + 7 * kills + 4 * knocks
-               + 8 * sum(m.kind == "win" for m in marks))
+    seconds = 6 + 5 * len({c.match_id for c in scenes}) + 10 * kills + 7 * knocks
     beat = FPS * 60 / bpm
     # Reserve the full span between marks, including their clock error.
     def bounds(item, scale):
         cut = item.cut
-        win = cut.marks[-1].kind == "win"
+        first = cut.marks[0]
         margin = math.ceil(cut.source["clock_uncertainty_ms"] * FPS / 1000)
-        lead = round((1.5 + 3 * scale) * FPS) + margin
-        tail = round((4 if win else 1 + 1.5 * scale) * FPS) + margin
+        finish = first.kind == "kill" and first.knock_id and len(cut.marks) == 1
+        target = cut.source.get("direction", {}).get(first.uid, 7)
+        lead = round((1 if finish else 2 + (target-2)*scale) * FPS) + margin
+        setup = max(m.setup - (m.frame-first.frame) for m in cut.marks)
+        if setup > 0:
+            lead = max(lead, setup + 2*FPS + margin)
+        tail = round((1 if cut.marks[-1].knock_id else 1.4 + .65*scale) * FPS) + margin
         personal = {m.uid if m.kind == "kill" else m.conversion for m in cut.marks
                     if not m.teammate and (m.kind == "kill" or m.conversion)}
-        if len(personal) >= 2:
+        if len(personal) >= 2 and not first.knock_id:
             lead = max(lead, round((6 + 3 * scale) * FPS) + margin)
             tail = max(tail, 2 * FPS + margin)
+        if first.setup and first.kind == "knock":
+            lead = min(lead, first.setup + 4*FPS + margin)
         return (max(cut.first, cut.marks[0].frame - lead),
                 min(cut.stop, cut.marks[-1].frame + tail))
 
@@ -479,7 +490,9 @@ def _hype(pool: list[Candidate], bpm: float, offset: float, limit: int, rejected
     final = max(selected, key=lambda c: (_weight(c), c.origin)).match_id
     selected.sort(key=lambda c: (c.match_id == final, c.origin + c.cut.marks[0].frame))
     budget = min(limit, max(seconds * FPS, reserve))
-    scale = min(1, (budget - reserve) / (len(selected) * FPS * 4.5))
+    # Share the remaining time across encounters instead of starving the finale.
+    full = sum(bounds(c, 1)[1] - bounds(c, 1)[0] for c in selected)
+    scale = min(1, (budget - reserve) / max(1, full - reserve))
     cuts, at = [], 0
     for i, item in enumerate(selected):
         cut = item.cut
@@ -598,7 +611,7 @@ def _story(catalog: dict, report: dict | None, options: dict, bpm: float, offset
         else:
             pool.append(result)
     if hype:
-        limit = 120 * FPS - (outro.stop - outro.first if outro else 0)
+        limit = MAX_FRAMES - (outro.stop - outro.first if outro else 0)
         cuts = _hype(pool, bpm, offset, limit, rejected)
         if outro:
             cuts.append(outro)

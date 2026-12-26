@@ -122,7 +122,13 @@ def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
             events[uid]["knock_id"] = knocks.pop(target)
 
     knocks = {}
+    attacks = []
     for item in logs:
+        if item["_T"] in ("LogPlayerUseThrowable", "LogPlayerAttack"):
+            owner = item.get("attacker") or item.get("character") or {}
+            if isinstance(owner, dict) and owner.get("accountId") == player_id:
+                attacks.append((instant(item["_D"]), item["_T"] == "LogPlayerUseThrowable"))
+            continue
         if item["_T"] == "LogPlayerCreate" and (item.get("character") or {}).get("accountId") == player_id:
             at = instant(item["_D"])
             if start < at < end:
@@ -150,6 +156,20 @@ def _normalize(logs: list[dict], match_id: str, player_id: str) -> dict:
     if any(r.get("teamId") == team and r.get("rank") == 1 for r in results):
         add(end, "win", None)
     timeline = sorted(events.values(), key=lambda e: instant(e["at"]))
+    # Preserve the approach to a confirmed action without adding speculative kills.
+    for event in timeline:
+        if event["actor"] != "self" or event["kind"] not in ("knock", "kill") or event.get("knock_id"):
+            continue
+        at = instant(event["at"])
+        nearby = sorted((round((at-t).total_seconds()*1000), thrown) for t, thrown in attacks
+                        if 0 <= (at-t).total_seconds() <= 12000)
+        previous = 0
+        for ms, thrown in nearby:
+            if thrown and ms <= 8000:
+                event["throw_ms"] = ms
+            if ms - previous <= 1800:
+                previous = ms
+                event["attack_ms"] = ms
     # Start alive. A knock is not a death. Include earlier life transitions even
     # when the OBS replay starts long after the player switched to spectating.
     dead_since = None

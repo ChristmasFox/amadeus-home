@@ -37,7 +37,7 @@ def brief(day, edit, matches, music, captures, recent):
         cuts.append({"段落": shot["role"], "片中起点秒": round(shot["at_frame"]/60, 1),
                      "时长秒": round((shot["out_frame"]-shot["in_frame"])/60, 1), "入选事件": selected})
     return {"日期": day, "成片秒数": round(edit["frames"]/60, 1), "当日对局数": len(matches),
-            "候选录像数": captures, "配乐": music if music in BUILTIN else ("自选" if music else None),
+            "候选录像数": captures, "配乐": music if music in BUILTIN or str(music).startswith("daily-") else ("自选" if music else None),
             "剪辑顺序": cuts, "近期短评": recent[:5]}
 
 

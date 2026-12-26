@@ -206,6 +206,7 @@ def mix(edit: dict, materials: list[dict], output: Path, *, voice=(), score: Pat
     background = np.zeros_like(program)
     dialogue = np.zeros(frames, dtype=bool)
     unknown = np.zeros_like(dialogue)
+    combat = np.zeros_like(dialogue)
     tracks = []
     cursor = 0
     for shot in edit["shots"]:
@@ -214,6 +215,12 @@ def mix(edit: dict, materials: list[dict], output: Path, *, voice=(), score: Pat
         stop = cursor + shot["out_frame"] - shot["in_frame"]
         if cursor != shot["at_frame"] or not cursor < stop <= frames:
             raise ValueError("invalid_audio_cut")
+        if "combat" in item:
+            for uid, point in zip(shot["evidence"], shot["event_frames"]):
+                for ms in [0, *item["combat"].get(uid, [])]:
+                    t = point - round(ms * 60 / 1000)
+                    if cursor <= t < stop:
+                        combat[max(cursor, t-22):min(stop, t+26)] = True
         roles = _roles(item)
         if not roles:
             raise ValueError("missing_audio")
@@ -252,6 +259,7 @@ def mix(edit: dict, materials: list[dict], output: Path, *, voice=(), score: Pat
         music = _read(score, 0, 0, len(program))
         _balance(music, "music")
         music *= 10 ** (music_db / 20)
+        _duck(music, combat, -5)
         _duck(music, dialogue | unknown, -10)
         _fade(music, 960, 12000)
         program += music

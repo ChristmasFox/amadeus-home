@@ -59,17 +59,21 @@ class HypeTests(unittest.TestCase):
             self.assertEqual(audit["included"] + audit["time_budget"], count)
             if count <= 20:
                 self.assertEqual(audit["included"], count)
-            self.assertLessEqual(edit["frames"], 120 * 60)
+            self.assertLessEqual(edit["frames"], director.MAX_FRAMES)
+            if count == 50:
+                self.assertGreater(edit["frames"], 120 * 60)
             if count == 1:
                 self.assertLess(edit["frames"], 15 * 60)
 
-    def test_long_wait_removed_and_win_held(self):
+    def test_short_finish_without_win(self):
         report = ready(event("a", 5), event("b", 35, "kill", knock_id="a"),
                        event("c", 39, "win", actor="squad"))
         edit = director.plan([material()], report, hype=True)
         self.assertEqual(len(edit["shots"]), 2)
         self.assertLess(edit["frames"], 30 * 60)
-        self.assertGreaterEqual(edit["frames"] - edit["shots"][-1]["event_frames"][-1], 240)
+        self.assertEqual(edit["shots"][-1]["evidence"], ["b"])
+        self.assertLess(edit["frames"] - edit["shots"][-1]["event_frames"][-1], 120)
+        self.assertFalse(director.plan([material()], ready(event("c", 39, "win", actor="squad")), hype=True)["shots"])
 
     def test_visual_clock_requires_distinct_sequence(self):
         frames = np.random.default_rng(2).uniform(0, 255, (40, 100))

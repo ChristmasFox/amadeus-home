@@ -99,7 +99,8 @@ def _encode(edit, sources, audio, overlay, movie, encoder):
         try:
             for shot in edit["shots"]:
                 if edit["template"] in ("hype-v1", "hype-v2"):
-                    shot = dict(shot, transition=True, closing=shot is edit["shots"][-1])
+                    closing = shot is edit["shots"][-1]
+                    shot = dict(shot, transition=closing or edit["template"] == "hype-v1", closing=closing)
                 _feed(shot, sources[_identity(shot)], process.stdin)
             process.stdin.close()
             if process.wait(timeout=120):
