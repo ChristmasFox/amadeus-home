@@ -1037,6 +1037,39 @@ export function jsonToolResult(
       shared.replyGuide = '指定方向须同时给出两位不同的队员。查全部方向时同时省略 actorPlayer 和 victimPlayer。不要重复错误参数。';
     }
   }
+  // The host truncates large text blocks mid-JSON. Keep the evidence receipt
+  // parseable and retain the full domain result in details for local consumers.
+  const period = name === 'pubg_get_period_review';
+  const search = name === 'pubg_search_matches';
+  if (period || search || name === 'pubg_get_review_facts') {
+    const data = record(shared.data);
+    const reviews = data?.reviews;
+    const verified = period && Array.isArray(reviews)
+      ? reviews.filter(row => row?.status === 'ok' && row.data?.facts && !row.error).length : 0;
+    const partial = record(shared.presentation)?.type === 'pubg_period_review' && verified > 0 && shared.status === 'partial' &&
+      record(shared.error)?.code === 'period_review_partial';
+    if (partial || JSON.stringify(shared).length > 18000) {
+      const { status, asOf, metricVersion, resultSetId, replyLink, error, displayText, replyGuide, dataSourceRange } = shared;
+      const coverage = record(shared.coverage);
+      const payload = {
+        status, asOf, metricVersion, resultSetId, replyLink, dataSourceRange,
+        coverage: { status: coverage?.status, complete: coverage?.complete, freshness: coverage?.freshness },
+        ...(partial ? { warning: error, verifiedMatches: verified } : { error }),
+        replyGuide: partial ? '必须注明遥测不完整，只报告已有证据的结果，缺失不算零。全期总数请另查 pubg_query_stats。' : replyGuide,
+        ...(search ? { total: data?.total, page: data?.page, hasMore: data?.hasMore,
+          matchIds: Array.isArray(data?.matches) ? data.matches.map(row => row.matchId) : [] } : {}),
+        displayText,
+      };
+      const detail = partial ? { ...shared, data: { ...data, warning: error } } : shared;
+      if (partial) delete detail.error;
+      let wire = JSON.stringify(payload);
+      if (wire.length > 18000) {
+        wire = JSON.stringify({ ...payload, displayText: undefined, omitted: true, status: 'error',
+          replyGuide: '明细过长，请缩小范围重查，不得推断未提供的数值。' });
+      }
+      return textResult(wire, detail);
+    }
+  }
   const damageReply = compactTeamDamageReply(shared, envelope, groupReport);
   if (!damageReply) {
     if (SLIM_PUBG_DISPLAY_TOOLS.has(name) && typeof shared.displayText === 'string' && shared.displayText.trim()) {

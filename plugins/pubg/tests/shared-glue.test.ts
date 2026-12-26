@@ -210,3 +210,33 @@ test('the skill file Lab loads is the same text the shared package carries (no d
   const skill = readFileSync(new URL('../skills/pubg/SKILL.md', import.meta.url), 'utf8');
   assert.equal(skill.split('---').slice(2).join('---').replace(/^\n+/u, ''), PUBG_SKILL_RULES);
 });
+
+test('large search preserves ordered match IDs and search handle as complete JSON', () => {
+  const input = structuredClone(FIXTURES.match_list!.envelope);
+  const result = jsonToolResult('pubg_search_matches', { ...input, data: { ...input.data, padding: 'x'.repeat(60000) } } as never);
+  const block = result.content[0];
+  assert.ok(block?.type === 'text' && block.text.length < 18000);
+  const parsed = JSON.parse(block.text);
+  assert.equal(parsed.resultSetId, 'rs-fixture');
+  assert.deepEqual(parsed.matchIds, ['m1']);
+});
+
+test('partial period distinguishes usable telemetry from unavailable or failed reviews', () => {
+  for (const [status, code, usable] of [['ok', 'period_review_partial', true], ['partial', 'period_review_partial', false], ['ok', 'source_failed', false]] as const) {
+    const tool = 'pubg_get_period_review';
+    const result = jsonToolResult(tool, { ...FIXTURES.match_list!.envelope, status: 'partial',
+      error: { code, retryable: true, reason: 'incomplete' }, queryResolved: { tool },
+      data: { period: { orderedMatchIds: ['a','b'] }, reviews: [
+        { matchId: 'a', status, data: { facts: { padding: 'x'.repeat(60000) } } },
+        { matchId: 'b', status: 'partial', data: {} },
+      ] },
+    } as never);
+    const block = result.content[0];
+    assert.ok(block?.type === 'text' && block.text.length < 18000);
+    const parsed = JSON.parse(block.text);
+    assert.equal(parsed.status, 'partial');
+    assert.equal(parsed.verifiedMatches, usable ? 1 : undefined);
+    assert.equal(parsed.warning?.code, usable ? code : undefined);
+    assert.equal(parsed.error?.code, usable ? undefined : code);
+  }
+});
