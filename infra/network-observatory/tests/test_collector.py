@@ -77,6 +77,13 @@ class CollectorUnitTests(unittest.TestCase):
         self.assertNotIn("synthetic-password", repr(result))
         self.assertIn("<redacted>@", result["proxy"])
 
+    def test_snapshot_redaction_skips_url_scan_without_scheme(self):
+        with mock.patch.object(collector.re, "sub", wraps=collector.re.sub) as sub:
+            self.assertEqual(collector.redact("abc123"), "abc123")
+            self.assertEqual(sub.call_count, 1)
+        self.assertEqual(collector.redact("token=example"), "token=<redacted>")
+        self.assertEqual(collector.redact("a" * 107000), "a" * 107000)
+
     def test_archive_marker_fails_closed(self):
         archive = _tmp / "archive-marker-case"
         archive.mkdir()

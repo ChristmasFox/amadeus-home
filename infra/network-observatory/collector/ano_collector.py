@@ -347,11 +347,13 @@ def redact(value):
     if isinstance(value, list):
         return [redact(item) for item in value]
     if isinstance(value, str):
-        value = re.sub(
-            r"(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+:[^/@\s]+@",
-            r"\1<redacted>@",
-            value,
-        )
+        # Large base64 snapshot sections cannot contain a URL scheme delimiter.
+        if "://" in value:
+            value = re.sub(
+                r"(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+:[^/@\s]+@",
+                r"\1<redacted>@",
+                value,
+            )
         return re.sub(
             r"(?i)(password|passwd|psk|secret|token|api[_-]?key|authorization|cookie)([=:][\s]*|[\s]+)(bearer[\s]+)?([^\s&;,]+)",
             r"\1\2<redacted>",
