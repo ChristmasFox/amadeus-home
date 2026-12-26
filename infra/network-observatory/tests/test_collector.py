@@ -1,3 +1,5 @@
+import hashlib
+import io
 import importlib
 import json
 import os
@@ -25,6 +27,15 @@ collector = importlib.import_module("ano_collector")
 
 
 class CollectorUnitTests(unittest.TestCase):
+    def setUp(self):
+        case = tempfile.TemporaryDirectory()
+        self.addCleanup(case.cleanup)
+        self.root = Path(case.name)
+        collector.STORE = collector.storage.Store(self.root)
+        patch = mock.patch.object(collector.storage, "RESERVE", 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_capture_id_rejects_path_traversal(self):
         for value in ("../outside", "%2e%2e%2foutside", "a/b", ""):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -159,7 +170,11 @@ class CollectorUnitTests(unittest.TestCase):
             '"sha256":"def","integrity_status":"VERIFIED","archive_path":"snapshots/snapshot.json"}',
             encoding="utf-8",
         )
-        with mock.patch.object(collector, "ARCHIVE", archive):
+        with collector.STORE.db() as db:
+            for kind, name, size in [("pcap", "capture", 100), ("snapshots", "snapshot", 10)]:
+                raw = (archive / "manifests" / kind / (name + ".json")).read_text()
+                db.execute("INSERT INTO items VALUES (?,?,?,0,?,NULL,NULL)", (kind, name, size, raw))
+        with mock.patch.object(collector, "ARCHIVE", None):
             result = collector.find_time_window("2026-11-30T12:00:00Z", "2026-11-30T12:00:30Z")
         self.assertEqual([item["capture_id"] for item in result["pcaps"]], ["capture"])
         self.assertEqual([item["snapshot_id"] for item in result["snapshots"]], ["snapshot"])
@@ -189,18 +204,128 @@ class CollectorUnitTests(unittest.TestCase):
         old = (now - collector.timedelta(days=10)).isoformat().replace("+00:00", "Z")
         future = (now + collector.timedelta(days=20)).isoformat().replace("+00:00", "Z")
         (manifest_root / "expired.json").write_text(
-            json.dumps({"capture_id": "expired", "started_at": old, "archive_path": "pcap/expired.pcap", "retention": "ordinary"}),
+            json.dumps({"file_size": 7, "capture_id": "expired", "started_at": old, "archive_path": "pcap/expired.pcap", "retention": "ordinary"}),
             encoding="utf-8",
         )
         (manifest_root / "pinned.json").write_text(
-            json.dumps({"capture_id": "pinned", "started_at": old, "pinned_until": future, "archive_path": "pcap/pinned.pcap", "retention": "pinned"}),
+            json.dumps({"file_size": 6, "capture_id": "pinned", "started_at": old, "pinned_until": future, "archive_path": "pcap/pinned.pcap", "retention": "pinned"}),
             encoding="utf-8",
         )
         with mock.patch.object(collector, "ARCHIVE", archive), mock.patch.object(collector, "MARKER_FILE", marker):
+            (archive / "manifests/snapshots").mkdir()
+            collector.STORE.index_archive(archive)
+            collector.STORE.update(indexed="yes")
             result = collector.retention_sweep()
         self.assertEqual(result["removed"]["pcap"], 1)
         self.assertFalse(expired.exists())
         self.assertTrue(pinned.exists())
+
+
+    def upload(self, key="sample", data=None):
+        now = collector.datetime.now(collector.timezone.utc).isoformat()
+        handler = object.__new__(collector.Handler)
+        handler._authorized = lambda: True
+        handler._json = mock.Mock()
+        kind = "snapshot" if data else "pcap"
+        raw = json.dumps(data).encode() if data else bytes.fromhex("d4c3b2a1") + bytes(20)
+        handler.path = f"/v1/{kind}/{key}"
+        handler.rfile = io.BytesIO(raw)
+        handler.headers = {
+            "Content-Length": str(len(raw)), "X-ANO-Source-Size": str(len(raw)),
+            "X-ANO-SHA256": hashlib.sha256(raw).hexdigest(), "X-ANO-Interface": "br-lan",
+            "X-ANO-Started-At": now, "X-ANO-Snaplen": "96",
+            "X-ANO-Profile": "br-lan-all-packets-snaplen-96-v1",
+        }
+        handler.do_PUT()
+        return handler._json.call_args[0][0]
+
+    def test_no_avalon_io_for_health_upload_stats_and_dedup(self):
+        with mock.patch.object(collector, "ARCHIVE", None):
+            self.assertEqual(self.upload(), 201)
+            collector.STORE = collector.storage.Store(self.root)
+            self.assertEqual(self.upload(), 200)
+            self.assertEqual(collector.usage_report()["pending_pcap_bytes"], 24)
+            handler = object.__new__(collector.Handler)
+            handler.path = "/healthz"
+            handler._json = mock.Mock()
+            handler.do_GET()
+            self.assertEqual(handler._json.call_args[0][0], 200)
+            with mock.patch.object(collector.storage, "LIMIT", 24):
+                self.assertEqual(self.upload("full"), 503)
+                self.assertEqual(self.upload(), 200)
+
+    def test_index_import_catches_up_without_reopening_known_files(self):
+        archive = self.root / "cold"
+        folder = archive / "manifests/pcap"
+        folder.mkdir(parents=True)
+        (archive / "manifests/snapshots").mkdir()
+        def add(key):
+            (folder / (key + ".json")).write_text(json.dumps(dict(capture_id=key, file_size=12)))
+        add("old")
+        add("keep")
+        collector.STORE.index_archive(archive)
+        self.assertEqual(self.upload(), 201)
+        (folder / "old.json").unlink()
+        (folder / "keep.json").write_text("not read during incremental sync")
+        add("late")
+        collector.STORE.index_archive(archive, incremental=True)
+        self.assertEqual(collector.STORE.usage(), {(0, "pcap"): 24, (1, "pcap"): 24})
+        self.assertIsNone(collector.STORE.lookup("pcap", "old"))
+        self.assertTrue(collector.STORE.lookup("pcap", "late"))
+
+    def test_collision_does_not_discard_ssd_copy(self):
+        archive = self.root / "cold"
+        self.assertEqual(self.upload(), 201)
+        row = collector.STORE.lookup("pcap", "sample")
+        rel = json.loads(row["manifest"])["archive_path"]
+        target = archive / rel
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"existing")
+        with self.assertRaisesRegex(ValueError, "collision"):
+            collector.STORE.flush(archive, lambda: True, collector.archive_copy_verified, collector.atomic_json)
+        self.assertEqual(collector.STORE.queued_bytes(), 24)
+        self.assertTrue((collector.STORE.queue / rel).is_file())
+        self.assertEqual(target.read_bytes(), b"existing")
+
+    def test_daily_batch_restart_failure_and_retry(self):
+        archive = self.root / "volume"
+        for kind in collector.storage.KINDS:
+            (archive / "manifests" / kind).mkdir(parents=True)
+        secret = self.root / "marker"
+        secret.write_text("expected")
+        marker = archive / ".ano-volume-id"
+        marker.write_text("expected")
+        clock = collector.datetime.now(collector.storage.SHANGHAI).replace(hour=2, minute=59, second=0)
+        tick = collector.timedelta(minutes=1)
+        with mock.patch.object(collector, "ARCHIVE", archive), mock.patch.object(collector, "MARKER_FILE", secret):
+            self.assertEqual(collector.archive_batch(clock)["status"], "indexed")
+            self.assertEqual(self.upload(), 201)
+            snap = dict(schema_version=1, source_device="immortalwrt", captured_at=clock.isoformat(),
+                        trigger="scheduled", collector_version="test", snapshot_id="first", sections={})
+            self.assertEqual(self.upload("first", snap), 201)
+            self.assertEqual(collector.archive_batch(clock)["status"], "not_due")
+            marker.write_text("wrong")
+            with self.assertRaises(ValueError):
+                collector.archive_batch(clock + tick)
+            self.assertFalse((archive / "pcap").exists())
+            collector.STORE = collector.storage.Store(self.root)
+            marker.write_text("expected")
+            self.assertEqual(collector.archive_batch(clock + tick)["status"], "not_due")
+            with mock.patch.object(collector, "atomic_json", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    collector.archive_batch(clock + tick, force=True)
+            self.assertEqual(collector.usage_report()["pending_pcap_bytes"], 24)
+            self.assertEqual(collector.archive_batch(clock + tick, force=True)["copied"], 2)
+            self.assertEqual(collector.usage_report()["pcap_bytes"], 24)
+            self.assertEqual(collector.usage_report()["pending_pcap_bytes"], 0)
+            self.assertFalse(list(collector.STORE.queue.rglob("*.pcap")))
+            self.assertTrue((archive / "indexes/snapshot-diffs/first.json").is_file())
+            with mock.patch.object(collector, "ARCHIVE", None):
+                self.assertEqual(self.upload(), 200)
+                snap.update(snapshot_id="second", previous_snapshot_id="first")
+                self.assertEqual(self.upload("second", snap), 201)
+                row = collector.STORE.lookup("snapshots", "second")
+                self.assertEqual(json.loads(row["diff"])["status"], "unchanged")
 
 
 if __name__ == "__main__":

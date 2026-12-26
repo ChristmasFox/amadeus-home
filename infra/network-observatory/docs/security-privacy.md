@@ -17,4 +17,4 @@
 
 ## Retention and backup
 
-PCAP retention is seven days by default and 30 days when pinned. Snapshots retain for 30 days. Avalon's backup and encryption status is unconfirmed; treat it as the only archive copy, not as a backup. Access to the host and Avalon volume therefore grants access to sensitive network evidence.
+PCAP retention is seven days by default and 30 days when pinned. Snapshots retain for 30 days. Avalon's backup and encryption status is unconfirmed; treat it as the only archive copy, not as a backup. Both the SSD queue and Avalon contain sensitive network evidence. Keep the state directory private and exclude it from public diagnostics.

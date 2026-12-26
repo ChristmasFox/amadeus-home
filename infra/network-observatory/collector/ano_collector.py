@@ -10,15 +10,18 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import ssl
+import sys
 import tempfile
 import threading
 import time
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote
 from urllib.request import Request, urlopen
+
+import storage
 
 
 TOKEN_FILE = Path(os.environ["ANO_INGEST_TOKEN_FILE"])
@@ -43,9 +46,9 @@ SENSITIVE_KEY_RE = re.compile(
     r"(?i)(password|passwd|psk|secret|token|api[_-]?key|authorization|cookie|uuid|subscription|private[_-]?key)"
 )
 
+STORE: storage.Store
 _counter_lock = threading.Lock()
 _counters = {"ingest_ok": 0, "ingest_rejected": 0}
-_retention_lock = threading.Lock()
 _ingest_lock = threading.Lock()
 
 
@@ -87,43 +90,32 @@ def archive_marker_ok() -> bool:
     return bool(expected) and hmac.compare_digest(expected, actual)
 
 
-def total_bytes(root: Path, suffix: str) -> int:
-    total = 0
-    if not root.exists():
-        return total
-    for path in root.rglob(f"*{suffix}"):
-        try:
-            if path.is_file() and not path.name.endswith(".part"):
-                total += path.stat().st_size
-        except FileNotFoundError:
-            continue
-    return total
-
-
 def usage_report() -> dict:
-    try:
-        marker_ok = archive_marker_ok()
-    except OSError:
-        marker_ok = False
     try:
         loki_usage = sum(p.stat().st_size for p in LOKI_DATA.rglob("*") if p.is_file())
     except OSError:
         loki_usage = -1
-    try:
-        with _counter_lock:
-            counters = dict(_counters)
-        return {
-            "status": "ok" if marker_ok else "degraded",
-            "archive_marker": marker_ok,
-            "pcap_bytes": total_bytes(ARCHIVE / "pcap", ".pcap") if marker_ok else -1,
-            "pcap_quota_bytes": PCAP_QUOTA,
-            "snapshot_bytes": total_bytes(ARCHIVE / "snapshots", ".json") if marker_ok else -1,
-            "snapshot_quota_bytes": SNAPSHOT_QUOTA,
-            "loki_disk_bytes": loki_usage,
-            **counters,
-        }
-    except OSError:
-        return {"status": "degraded", "archive_marker": False, "loki_disk_bytes": loki_usage}
+    state = STORE.status()
+    usage = STORE.usage()
+    with _counter_lock:
+        counters = dict(_counters)
+    ok = state.get("result") == "ok"
+    return {
+        "status": "ok" if ok and STORE.ready() else "degraded",
+        "archive_marker": state.get("marker") == "ok",
+        "last_archive_check": state.get("checked"),
+        "last_archive_success": state.get("success"),
+        "archive_result": state.get("result", "unindexed"),
+        "pcap_bytes": usage.get((0, "pcap"), 0) if "indexed" in state else -1,
+        "pcap_quota_bytes": PCAP_QUOTA,
+        "snapshot_bytes": usage.get((0, "snapshots"), 0) if "indexed" in state else -1,
+        "snapshot_quota_bytes": SNAPSHOT_QUOTA,
+        "pending_pcap_bytes": usage.get((1, "pcap"), 0),
+        "pending_snapshot_bytes": usage.get((1, "snapshots"), 0),
+        "pending_limit_bytes": storage.LIMIT,
+        "loki_disk_bytes": loki_usage,
+        **counters,
+    }
 
 
 def push_loki_health() -> None:
@@ -142,102 +134,49 @@ def push_loki_health() -> None:
             raise OSError(f"Loki push returned HTTP {response.status}")
 
 
+def expire_quarantine(root, now):
+    for path in (root / "quarantine").glob("*"):
+        if path.is_file() and now.timestamp() - path.stat().st_mtime > 3 * 86400:
+            path.unlink(missing_ok=True)
+
+
 def retention_sweep() -> dict:
-    """Apply age retention, then oldest-first quota cleanup; never touch pinned-unexpired files."""
-    with _retention_lock:
-        if not archive_marker_ok():
-            return {"status": "skipped", "reason": "archive marker check failed"}
-        now = datetime.now(timezone.utc)
-        removed = {"pcap": 0, "snapshots": 0}
+    if not archive_marker_ok() or not STORE.status().get("indexed"):
+        return {"status": "skipped", "reason": "archive unavailable or not indexed"}
+    now = datetime.now(timezone.utc)
+    quotas = {"pcap": PCAP_QUOTA, "snapshots": SNAPSHOT_QUOTA}
+    removed = STORE.expire(ARCHIVE, archive_marker_ok, quotas, now)
+    expire_quarantine(ARCHIVE, now)
+    return {"status": "ok", "removed": removed}
 
-        def parse_time(value: str) -> datetime | None:
-            try:
-                dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-                return dt.astimezone(timezone.utc) if dt.tzinfo else None
-            except (TypeError, ValueError):
-                return None
 
-        pcap_items = []
-        for manifest_path in (ARCHIVE / "manifests" / "pcap").glob("*.json"):
-            try:
-                record = json.loads(manifest_path.read_text(encoding="utf-8"))
-                if record.get("retention") == "pinned":
-                    when = parse_time(record.get("pinned_until"))
-                    if when is None:
-                        when = parse_time(record.get("verified_at"))
-                        when = when + timedelta(days=30) if when else None
-                else:
-                    when = parse_time(record.get("started_at"))
-                    when = when + timedelta(days=7) if when else None
-                relative = Path(record.get("archive_path", ""))
-                if relative.is_absolute() or ".." in relative.parts:
-                    continue
-                artifact = ARCHIVE / relative
-                pcap_items.append((when or datetime.max.replace(tzinfo=timezone.utc), artifact, manifest_path, record.get("retention") == "pinned"))
-            except (OSError, ValueError, TypeError):
-                continue
-
-        snapshot_items = []
-        for manifest_path in (ARCHIVE / "manifests" / "snapshots").glob("*.json"):
-            try:
-                record = json.loads(manifest_path.read_text(encoding="utf-8"))
-                captured = parse_time(record.get("captured_at"))
-                when = captured + timedelta(days=30) if captured else None
-                relative = Path(record.get("archive_path", ""))
-                if relative.is_absolute() or ".." in relative.parts:
-                    continue
-                snapshot_items.append((when or datetime.max.replace(tzinfo=timezone.utc), ARCHIVE / relative, manifest_path, False))
-            except (OSError, ValueError, TypeError):
-                continue
-
-        def remove_item(item, kind: str) -> None:
-            _, artifact, manifest, _ = item
-            try:
-                artifact.unlink(missing_ok=True)
-                manifest.unlink(missing_ok=True)
-                if kind == "snapshots":
-                    (ARCHIVE / "indexes" / "snapshot-diffs" / f"{manifest.stem}.json").unlink(missing_ok=True)
-                removed[kind] += 1
-            except OSError:
-                pass
-
-        for item in pcap_items:
-            expires, _, _, pinned = item
-            if not pinned and expires <= now:
-                remove_item(item, "pcap")
-            elif pinned and expires <= now:
-                remove_item(item, "pcap")
-        for item in snapshot_items:
-            if item[0] <= now:
-                remove_item(item, "snapshots")
-
-        quarantine = ARCHIVE / "quarantine"
-        if quarantine.exists():
-            for path in quarantine.iterdir():
-                try:
-                    if path.is_file() and now.timestamp() - path.stat().st_mtime > 3 * 86400:
-                        path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-
-        pcap_total = total_bytes(ARCHIVE / "pcap", ".pcap")
-        if pcap_total > PCAP_QUOTA:
-            for item in sorted((x for x in pcap_items if not x[3]), key=lambda x: x[0]):
-                if pcap_total <= PCAP_QUOTA:
-                    break
-                before = item[1].stat().st_size if item[1].exists() else 0
-                remove_item(item, "pcap")
-                pcap_total -= before
-
-        snapshot_total = total_bytes(ARCHIVE / "snapshots", ".json")
-        if snapshot_total > SNAPSHOT_QUOTA:
-            for item in sorted(snapshot_items, key=lambda x: x[0]):
-                if snapshot_total <= SNAPSHOT_QUOTA:
-                    break
-                before = item[1].stat().st_size if item[1].exists() else 0
-                remove_item(item, "snapshots")
-                snapshot_total -= before
-        return {"status": "ok", "removed": removed}
+def archive_batch(now, *, force=False, index_only=False):
+    with STORE.maintenance():
+        state = STORE.status()
+        today = storage.slot(now)
+        if not force and state.get("slot", "") >= today:
+            return {"status": "not_due"}
+        STORE.update(slot=today, checked=now.isoformat(), result="running", marker="unknown")
+        try:
+            expire_quarantine(STATE, now)
+            if not archive_marker_ok():
+                raise ValueError("archive marker check failed")
+            STORE.update(marker="ok")
+            if index_only or not state.get("indexed"):
+                STORE.index_archive(ARCHIVE, incremental=not index_only)
+                STORE.update(indexed="yes")
+                if index_only or (not force and "slot" not in state):
+                    STORE.update(result="ok")
+                    return {"status": "indexed"}
+            copied = STORE.flush(ARCHIVE, archive_marker_ok, archive_copy_verified, atomic_json)
+            result = retention_sweep()
+            if result["status"] != "ok" or not archive_marker_ok():
+                raise ValueError("archive identity changed")
+            STORE.update(result="ok", success=datetime.now(timezone.utc).isoformat())
+            return {**result, "copied": copied}
+        except Exception:
+            STORE.update(result="failed", marker="unknown")
+            raise
 
 
 def background_services() -> None:
@@ -249,18 +188,18 @@ def background_services() -> None:
                 print(f"ANO health event push failed: {type(exc).__name__}", flush=True)
             time.sleep(60)
 
-    def retention_loop() -> None:
+    def archive_loop() -> None:
         while True:
             try:
-                result = retention_sweep()
-                if result.get("removed", {}).get("pcap") or result.get("removed", {}).get("snapshots"):
-                    print(f"ANO retention sweep: {result}", flush=True)
+                result = archive_batch(datetime.now(timezone.utc))
+                if result["status"] != "not_due":
+                    print(f"ANO archive: {result}", flush=True)
             except Exception as exc:
-                print(f"ANO retention sweep failed: {type(exc).__name__}", flush=True)
-            time.sleep(3600)
+                print(f"ANO daily archive failed: {type(exc).__name__}", flush=True)
+            time.sleep(60)
 
     threading.Thread(target=health_loop, daemon=True).start()
-    threading.Thread(target=retention_loop, daemon=True).start()
+    threading.Thread(target=archive_loop, daemon=True).start()
 
 
 def fsync_dir(path: Path) -> None:
@@ -340,24 +279,6 @@ def snapshot_diff_data(payload: dict, previous: dict | None) -> dict:
     }
 
 
-def write_snapshot_diff(payload: dict) -> Path:
-    previous = None
-    previous_id = payload.get("previous_snapshot_id")
-    if previous_id:
-        safe_id(previous_id)
-        root = ARCHIVE / "snapshots" / "device=immortalwrt"
-        for path in root.glob(f"date=*/{previous_id}.json"):
-            try:
-                previous = json.loads(path.read_text(encoding="utf-8"))
-                break
-            except (OSError, json.JSONDecodeError):
-                continue
-    diff = snapshot_diff_data(payload, previous)
-    target = ARCHIVE / "indexes" / "snapshot-diffs" / f"{payload['snapshot_id']}.json"
-    atomic_json(target, diff)
-    return target
-
-
 def parse_instant(value: str) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
@@ -372,30 +293,34 @@ def find_time_window(start_text: str, end_text: str) -> dict:
         raise ValueError("time window end precedes start")
 
     pcaps = []
-    for path in (ARCHIVE / "manifests" / "pcap").glob("*.json"):
+    for row in STORE.records("pcap"):
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = json.loads(row["manifest"])
+            record["storage"] = "ssd" if row["pending"] else "avalon"
             capture_start = parse_instant(record["started_at"])
             capture_end = parse_instant(record["ended_at"])
             if capture_start <= end and capture_end >= start:
                 pcaps.append({key: record.get(key) for key in (
                     "capture_id", "started_at", "ended_at", "interface", "profile",
-                    "file_size", "sha256", "integrity_status", "retention", "archive_path",
+                    "file_size", "sha256", "integrity_status", "retention", "archive_path", "storage",
                 )})
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
             continue
 
     snapshots = []
-    for path in (ARCHIVE / "manifests" / "snapshots").glob("*.json"):
+    for row in STORE.records("snapshots"):
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = json.loads(row["manifest"])
+            record["storage"] = "ssd" if row["pending"] else "avalon"
             captured = parse_instant(record["captured_at"])
             if start <= captured <= end:
                 item = {key: record.get(key) for key in (
-                    "snapshot_id", "captured_at", "sha256", "integrity_status", "archive_path",
+                    "snapshot_id", "captured_at", "sha256", "integrity_status", "archive_path", "storage",
                 )}
-                diff = ARCHIVE / "indexes" / "snapshot-diffs" / f"{record['snapshot_id']}.json"
-                item["diff_path"] = str(diff.relative_to(ARCHIVE)) if diff.is_file() else None
+                if row["pending"]:
+                    item["diff"] = json.loads(row["diff"])
+                else:
+                    item["diff_path"] = f"indexes/snapshot-diffs/{record['snapshot_id']}.json"
                 snapshots.append(item)
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
             continue
@@ -463,10 +388,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/healthz":
             try:
-                marker_ok = archive_marker_ok()
-            except OSError:
-                marker_ok = False
-            self._json(200 if marker_ok else 503, {"status": "ok" if marker_ok else "degraded", "archive_marker": marker_ok})
+                ready = STORE.ready()
+            except (OSError, sqlite3.Error):
+                ready = False
+            self._json(200 if ready else 503, {"status": "ok" if ready else "degraded", "storage": "ssd"})
             return
         if self.path == "/v1/status" and self._authorized():
             state = usage_report()
@@ -480,11 +405,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(403, {"error": "authentication rejected"})
             count("ingest_rejected")
             return
-        if not archive_marker_ok():
-            self._json(503, {"error": "archive volume identity check failed"})
-            count("ingest_rejected")
-            return
-
         route = self.path.split("?", 1)[0]
         try:
             with _ingest_lock:
@@ -494,7 +414,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._receive_snapshot(safe_id(route.removeprefix("/v1/snapshot/")))
                 else:
                     self._json(404, {"error": "unknown endpoint"})
-        except (ValueError, OSError, json.JSONDecodeError) as exc:
+        except (OSError, sqlite3.Error):
+            self.close_connection = True
+            self._json(503, {"error": "SSD queue unavailable"})
+            count("ingest_rejected")
+        except ValueError as exc:
             # A rejected upload may leave unread request bytes on the socket. Do not
             # let http.server parse those bytes as a second request line.
             self.close_connection = True
@@ -573,29 +497,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if size < 24 or magic not in {b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d"}:
                 self._quarantine(temp, capture_id, "invalid classic PCAP header")
                 raise ValueError("uploaded artifact is not a valid classic PCAP")
-            root = ARCHIVE / "pcap" / "device=immortalwrt" / f"date={day}" / f"interface={interface}"
-            final = root / f"{capture_id}.pcap"
-            manifest = ARCHIVE / "manifests" / "pcap" / f"{capture_id}.json"
-            if final.exists():
-                existing = hashlib.sha256(final.read_bytes()).hexdigest()
-                if existing == digest:
-                    if not manifest.exists():
-                        atomic_json(manifest, self._pcap_manifest_data(capture_id, interface, profile, started_at, ended_at, snaplen, size, digest, final))
-                    self._json(200, {"status": "verified", "duplicate": True, "sha256": digest})
-                    count("ingest_ok")
-                    return
-                self._quarantine(temp, capture_id, "capture id already exists with different content")
-                raise ValueError("capture id conflicts with an existing artifact")
-            if total_bytes(ARCHIVE / "pcap", ".pcap") + size > PCAP_QUOTA:
-                retention_sweep()
-            if total_bytes(ARCHIVE / "pcap", ".pcap") + size > PCAP_QUOTA:
-                raise ValueError("PCAP archive quota exceeded")
-            if not archive_marker_ok():
-                raise ValueError("archive volume identity changed before promotion")
-            archive_copy_verified(temp, final, digest, size)
-            manifest_data = self._pcap_manifest_data(capture_id, interface, profile, started_at, ended_at, snaplen, size, digest, final)
-            atomic_json(manifest, manifest_data)
-            self._json(201, {"status": "verified", "duplicate": False, "sha256": digest, "size": size})
+            final = Path("pcap") / "device=immortalwrt" / f"date={day}" / f"interface={interface}" / f"{capture_id}.pcap"
+            meta = self._pcap_manifest_data(capture_id, interface, profile, started_at, ended_at, snaplen, size, digest, final)
+            try:
+                duplicate = STORE.stage("pcap", capture_id, meta, temp.read_bytes(), atomic_bytes)
+            except ValueError as exc:
+                self._quarantine(temp, capture_id, str(exc))
+                raise
+            self._json(200 if duplicate else 201, {"status": "verified", "duplicate": duplicate,
+                                                  "storage": "ssd", "sha256": digest, "size": size})
             count("ingest_ok")
         finally:
             temp.unlink(missing_ok=True)
@@ -614,7 +524,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "sha256": digest,
             "integrity_status": "VERIFIED",
             "verified_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-            "archive_path": str(final.relative_to(ARCHIVE)),
+            "archive_path": str(final),
             "retention": "ordinary",
             "router_dropped_packets": self.headers.get("X-ANO-Dropped", "unknown"),
             "stop_reason": self.headers.get("X-ANO-Stop-Reason", "unknown"),
@@ -642,46 +552,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("previous_snapshot_id must be a string")
             if previous_snapshot_id:
                 safe_id(previous_snapshot_id)
+            if not all(isinstance(section, dict) for section in payload["sections"].values()):
+                raise ValueError("invalid snapshot section")
             redacted = redact(payload)
             canonical = (json.dumps(redacted, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
             digest = hashlib.sha256(canonical).hexdigest()
             day, captured_at = utc_day(str(payload.get("captured_at", "")))
-            root = ARCHIVE / "snapshots" / "device=immortalwrt" / f"date={day}"
-            final = root / f"{snapshot_id}.json"
-            manifest = ARCHIVE / "manifests" / "snapshots" / f"{snapshot_id}.json"
-            if final.exists():
-                existing = hashlib.sha256(final.read_bytes()).hexdigest()
-                if existing == digest:
-                    if not manifest.exists():
-                        atomic_json(manifest, {
-                            "schema_version": 1,
-                            "snapshot_id": snapshot_id,
-                            "source_device": "immortalwrt",
-                            "captured_at": captured_at,
-                            "file_size": len(canonical),
-                            "sha256": digest,
-                            "source_file_size": source_size,
-                            "source_sha256": source_digest,
-                            "integrity_status": "VERIFIED",
-                            "archive_path": str(final.relative_to(ARCHIVE)),
-                            "state_hash": redacted.get("state_hash", ""),
-                            "previous_state_hash": redacted.get("previous_state_hash", ""),
-                            "previous_snapshot_id": redacted.get("previous_snapshot_id", ""),
-                            "retention": "ordinary",
-                        })
-                    write_snapshot_diff(redacted)
-                    self._json(200, {"status": "verified", "duplicate": True, "sha256": digest})
-                    count("ingest_ok")
-                    return
-                raise ValueError("snapshot id conflicts with an existing artifact")
-            if total_bytes(ARCHIVE / "snapshots", ".json") + len(canonical) > SNAPSHOT_QUOTA:
-                retention_sweep()
-            if total_bytes(ARCHIVE / "snapshots", ".json") + len(canonical) > SNAPSHOT_QUOTA:
-                raise ValueError("snapshot archive quota exceeded")
-            if not archive_marker_ok():
-                raise ValueError("archive volume identity changed before promotion")
-            atomic_bytes(final, canonical)
-            atomic_json(manifest, {
+            final = Path("snapshots") / "device=immortalwrt" / f"date={day}" / f"{snapshot_id}.json"
+            meta = {
                 "schema_version": 1,
                 "snapshot_id": snapshot_id,
                 "source_device": "immortalwrt",
@@ -691,66 +569,83 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "source_file_size": source_size,
                 "source_sha256": source_digest,
                 "integrity_status": "VERIFIED",
-                "archive_path": str(final.relative_to(ARCHIVE)),
+                "archive_path": str(final),
                 "state_hash": redacted.get("state_hash", ""),
                 "previous_state_hash": redacted.get("previous_state_hash", ""),
                 "previous_snapshot_id": redacted.get("previous_snapshot_id", ""),
                 "retention": "ordinary",
-            })
-            write_snapshot_diff(redacted)
-            self._json(201, {"status": "verified", "duplicate": False, "sha256": digest})
+            }
+            previous = STORE.lookup("snapshots", previous_snapshot_id)
+            baseline = json.loads(previous["hashes"]) if previous and previous["hashes"] else None
+            diff = snapshot_diff_data(redacted, baseline)
+            duplicate = STORE.stage("snapshots", snapshot_id, meta, canonical, atomic_bytes,
+                                    diff, storage.hashes(redacted))
+            self._json(200 if duplicate else 201, {"status": "verified", "duplicate": duplicate,
+                                                  "storage": "ssd", "sha256": digest})
             count("ingest_ok")
         finally:
             temp.unlink(missing_ok=True)
 
     def _quarantine(self, source: Path, artifact_id: str, reason: str) -> None:
-        root = ARCHIVE / "quarantine"
+        root = STATE / "quarantine"
         root.mkdir(parents=True, exist_ok=True)
         size = source.stat().st_size if source.exists() else 0
         used = sum(path.stat().st_size for path in root.iterdir() if path.is_file())
-        if used + size + 1024 > QUARANTINE_QUOTA:
+        if used + size + 1024 > QUARANTINE_QUOTA or shutil.disk_usage(STATE).free < storage.RESERVE + size:
             source.unlink(missing_ok=True)
             atomic_json(root / ".overflow.json", {"status": "QUARANTINE_QUOTA_REACHED", "dropped_bytes": size})
             return
         target = root / f"{artifact_id}-{int(time.time())}.part"
         if source.exists():
-            os.replace(source, target)
+            atomic_bytes(target, source.read_bytes())
         atomic_json(target.with_suffix(".json"), {"artifact_id": artifact_id, "reason": reason, "status": "QUARANTINED", "file_size": size})
 
 
 def main() -> None:
+    global STORE
+    os.umask(0o077)
     for required in (TOKEN_FILE, MARKER_FILE, TLS_CERT, TLS_KEY):
         if not required.is_file():
             raise SystemExit(f"required runtime secret missing: {required.name}")
     STATE.mkdir(parents=True, exist_ok=True)
     TEMP.mkdir(parents=True, exist_ok=True)
+    STORE = storage.Store(STATE)
     if len(sys.argv) > 1:
         if sys.argv[1] == "--time-window" and len(sys.argv) == 4:
-            if not archive_marker_ok():
-                raise SystemExit("archive marker check failed")
             print(json.dumps(find_time_window(sys.argv[2], sys.argv[3]), ensure_ascii=False, sort_keys=True, indent=2))
             return
+        if sys.argv[1] in {"--archive-once", "--index-only"}:
+            print(json.dumps(archive_batch(datetime.now(timezone.utc), force=True,
+                                           index_only=sys.argv[1] == "--index-only")))
+            return
         if sys.argv[1] == "--retention-once":
-            print(json.dumps(retention_sweep(), sort_keys=True))
+            with STORE.maintenance():
+                result = retention_sweep()
+                print(json.dumps(result, sort_keys=True))
             return
         if sys.argv[1] in {"--pin", "--unpin"} and len(sys.argv) == 3:
             capture_id = safe_id(sys.argv[2])
-            path = ARCHIVE / "manifests" / "pcap" / f"{capture_id}.json"
-            if not archive_marker_ok() or not path.is_file():
-                raise SystemExit("archive marker failed or manifest does not exist")
-            record = json.loads(path.read_text(encoding="utf-8"))
-            if sys.argv[1] == "--pin":
-                record["retention"] = "pinned"
-                record["pinned_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-                record["pinned_until"] = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(timespec="seconds").replace("+00:00", "Z")
-            else:
-                record["retention"] = "ordinary"
-                record.pop("pinned_at", None)
-                record.pop("pinned_until", None)
-            atomic_json(path, record)
+            with STORE.maintenance():
+                path = ARCHIVE / "manifests" / "pcap" / f"{capture_id}.json"
+                row = STORE.lookup("pcap", capture_id)
+                if not row or (not row["pending"] and (not archive_marker_ok() or not path.is_file())):
+                    raise SystemExit("archive marker failed or manifest does not exist")
+                record = json.loads(row["manifest"] if row["pending"] else path.read_text())
+                if sys.argv[1] == "--pin":
+                    record["retention"] = "pinned"
+                    record["pinned_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                    record["pinned_until"] = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(timespec="seconds").replace("+00:00", "Z")
+                else:
+                    record["retention"] = "ordinary"
+                    record.pop("pinned_at", None)
+                    record.pop("pinned_until", None)
+                if not row["pending"]:
+                    atomic_json(path, record)
+                with STORE.db() as db:
+                    db.execute("UPDATE items SET manifest=? WHERE kind='pcap' AND id=?", (json.dumps(record), capture_id))
             print(f"{record['capture_id']} retention={record['retention']}")
             return
-        raise SystemExit("usage: ano_collector.py [--time-window START END | --retention-once | --pin CAPTURE_ID | --unpin CAPTURE_ID]")
+        raise SystemExit("usage: ano_collector.py [--time-window START END | --archive-once | --index-only | --retention-once | --pin CAPTURE_ID | --unpin CAPTURE_ID]")
     background_services()
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Handler)
     server.daemon_threads = True

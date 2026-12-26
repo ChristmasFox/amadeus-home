@@ -10,7 +10,7 @@ The [IBM-5100 gaming dashboard](docs/ibm5100.md) adds Windows hardware, network 
 - ImmortalWrt uses local-time RFC3164 headers without an offset. The M204 host relay converts them to RFC5424 with an explicit Asia/Shanghai offset before forwarding, so Loki stores the original event time correctly.
 - Closed PCAP segments and JSON snapshots are uploaded over end-to-end TLS on host TCP 8443 with a bearer token. The native host relay checks the router source before passing TLS through to the loopback-only collector. The receiver compares the router-supplied source size and SHA-256 with its computed values before archive promotion.
 - Loki stores logs on the `nyannyan` machine under the ANO data directory. Grafana requires authentication and stays bound to loopback in OrbStack. Optional LAN access uses a macOS host TCP forwarder bound only to the M204 LAN address; it passes TLS through to Grafana and does not expose Loki, Alloy or collector.
-- PCAP and snapshots are stored beneath the configured Avalon archive. An identity marker is checked before every write; a missing or mismatched marker fails closed.
+- The collector acknowledges PCAP and snapshots after verification on the persistent OrbStack SSD. It moves the queue to Avalon daily at 03:00 Asia/Shanghai. A missing or mismatched volume marker stops the batch. See [storage and recovery](docs/storage-retention.md).
 
 The candidate capture profile is **all packets seen on `br-lan`, snaplen 96 bytes**. It includes packets to/from the router as well as forwarded traffic, to the extent visible on that bridge. Snaplen is a byte limit, not a header parser: some application bytes can be retained. Payload is truncated, never decrypted. Treat PCAP as sensitive household data.
 

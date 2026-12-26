@@ -8,8 +8,8 @@ The main router remains the household gateway. ImmortalWrt is the side router. A
 
 ```text
 Household traffic routed through ImmortalWrt
-  ├─ br-lan packet capture ── TLS upload ──> collector ──> Avalon PCAP archive
-  ├─ router snapshots ─────── TLS upload ──> collector ──> Avalon JSON archive/index
+  ├─ br-lan packet capture ── TLS upload ──> collector ──> SSD ── daily ──> Avalon PCAP archive
+  ├─ router snapshots ─────── TLS upload ──> collector ──> SSD ── daily ──> Avalon JSON archive/index
   ├─ system/OpenClash logs ── UDP Syslog ─> host source filter ─> Alloy ─> Loki
   └─ operator queries ───────────────────────────────────────────> Grafana
 ```

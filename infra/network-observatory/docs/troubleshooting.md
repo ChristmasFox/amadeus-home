@@ -78,7 +78,8 @@ The result identifies overlapping PCAP manifests, snapshots, and the Loki select
 ## Recovery
 
 - Collector restart: leave router queues intact; the transfer loop retries until the receiver responds `verified`.
-- Avalon unavailable: collector must fail closed; restore the volume and verify the identity marker before retrying.
+- An unavailable Avalon stops the daily batch. A running collector can still accept uploads until the SSD queue fills. A full queue returns HTTP 503 and prolonged outages can exhaust the router queues. Restore the original volume before recreating the container because Docker needs the bind mount.
+- The next scheduled batch retries outstanding items. After confirming the volume identity, use the same Compose command with `--archive-once` for an immediate retry, or `--index-only` to refresh archived metadata after manual changes. These commands access Avalon. Inspect `archive_result` and pending byte counts afterwards. Preserve the database and pending directory during rollback and drain the queue with the new version before reverting when possible.
 - Bad PCAP or digest mismatch: inspect quarantine metadata only, retain the router source until a verified response, and do not mark the artifact verified manually.
 - Router candidate rollback: use `scripts/rollback-router-candidate.sh` with the local host environment; verify routing independently afterward.
 
