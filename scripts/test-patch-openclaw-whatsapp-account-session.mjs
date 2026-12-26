@@ -165,6 +165,7 @@ try {
     /^session-ingestion-[^/]+\.mjs$/u,
     /^tools-[^/]+\.mjs$/u,
     /^dreaming-phases-[^/]+\.mjs$/u,
+    /^agent-runner-memory-[^/]+\.mjs$/u,
     /^session-backfill-[^/]+\.mjs$/u,
   ];
   for (const entry of fs.readdirSync(runtimeRoot, { withFileTypes: true })) {

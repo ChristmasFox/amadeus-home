@@ -10,6 +10,7 @@ import {
   directSessionMatchesPeer,
   normalizeDreamingPeer,
   normalizeWhatsAppPeer,
+  patchGroupFlushSource,
   patchChildEnvSource,
   patchDreamingIndexResultSource,
   patchDreamingNoCorpusSource,
@@ -427,3 +428,18 @@ assert.equal(patchedManifest.configSchema.properties.memoryPolicy.properties.all
 assert.equal(patchedManifest.configSchema.properties.memoryPolicy.properties.allowlistedDirectPeerFiles.properties.telegram.type, 'string');
 
 console.log('OPENCLAW_MEMORY_CORE_PATCH_TESTS=passed');
+
+{
+  const source = '(params) => { const memoryFlushWritable = (() => { return params.write; })(); return memoryFlushWritable; }';
+  const patched = patchGroupFlushSource(source);
+  assert.equal(patchGroupFlushSource(patched), patched);
+  assert.throws(() => patchGroupFlushSource(source + source));
+  assert.throws(() => patchGroupFlushSource(patched.replace('return false;', 'return true;')));
+  const writable = runInNewContext(patched);
+  for (const agent of ['main', 'mayuri', 'okabe']) {
+    assert.equal(writable({sessionKey: 'agent:' + agent + ':whatsapp:group:1@g.us:thread:whatsapp-account-secondary', write: true}), false);
+    assert.equal(writable({sessionKey: 'agent:' + agent + ':whatsapp:direct:owner', write: true}), true);
+  }
+  assert.equal(writable({sessionKey: 'agent:main:telegram:group:2', write: true}), true);
+  assert.equal(writable({write: false}), false);
+}

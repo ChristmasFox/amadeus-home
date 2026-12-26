@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const MARKERS = Object.freeze({
+  groupFlush: 'amadeus-memory-group-flush-v1',
   visibleNotes: 'amadeus-memory-visible-notes-v1',
   previewChunks: 'amadeus-memory-preview-chunks-v1',
   childEnv: 'amadeus-memory-knn-loader-path-v1',
@@ -24,6 +25,7 @@ export const MARKERS = Object.freeze({
 
 export const PIN = Object.freeze({
   version: '2026.9.4',
+  groupFlushSha256: '29333ad099c799901a19fd8d29e187d43ea9910a254e639c207662cd3b3531fd',
   childEnvSha256: 'a3d7355f2615621421f078b8870923ae89af6f2bf2d18a4aab648c1953261fa9',
   sessionAdmissionSha256: 'c8df902d4f91a9069b4372409e700e8c43c48308e4dc0c052bab86ff812399c4',
   dreamingPhasesSha256: '07644badc9be12fd6e83ad30f39760fa92299263fd5691d1f14101010705560a',
@@ -761,6 +763,20 @@ export function patchPluginManifest(source, verifyPinnedDigest = true) {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
+// WhatsApp groups use scoped amadeus_remember. Native daily notes would
+// require a general workspace writer, which the group policy excludes.
+export function patchGroupFlushSource(source) {
+  const anchor = 'const memoryFlushWritable = (() => {';
+  const guard = anchor + '\n\t\t/* ' + MARKERS.groupFlush + ' */\n' +
+    '\t\tif (/^agent:(?:main|mayuri|okabe):whatsapp:group:/u.test(params.sessionKey ?? "")) return false;';
+  if (source.split(anchor).length !== 2) throw Error('unexpected memory flush gate');
+  if (source.includes(MARKERS.groupFlush)) {
+    if (!source.includes(guard)) throw Error('invalid memory flush gate');
+    return source;
+  }
+  return source.replace(anchor, guard);
+}
+
 function patchFile(filePath, expectedHash, marker, transform, label, apply) {
   const original = fs.readFileSync(filePath, 'utf8');
   if (!original.includes(marker) && hash(original) !== expectedHash) {
@@ -817,6 +833,11 @@ function main(argv = process.argv.slice(2)) {
   const backfillFile = backfillFiles[0];
   const backfillSource = fs.readFileSync(backfillFile, 'utf8');
   verifySessionBackfillAdmissionBeforeScan(backfillSource, !backfillSource.includes(MARKERS.sessionBackfill));
+  const runners = files.filter(name => name.startsWith('agent-runner-memory-') && name.endsWith('.mjs'))
+    .map(name => path.join(coreRoot, name))
+    .filter(file => fs.readFileSync(file, 'utf8').includes('async function runMemoryFlushIfNeeded(params)'));
+  if (runners.length !== 1) throw Error('expected one pinned memory flush runner');
+  patchFile(runners[0], PIN.groupFlushSha256, MARKERS.groupFlush, patchGroupFlushSource, 'memory flush runner', apply);
   patchFile(runtimeFile, PIN.childEnvSha256, MARKERS.childEnv, patchMemoryManagerSource, 'memory manager', apply);
   patchFile(sessionFile, PIN.sessionAdmissionSha256, MARKERS.sessionAdmission, patchSessionAdmissionSource, 'Dreaming session admission', apply);
   patchFile(dreamingFile, PIN.dreamingPhasesSha256, MARKERS.dreamingNoCorpus, patchDreamingNoCorpusSource, 'Dreaming no-corpus result', apply);
