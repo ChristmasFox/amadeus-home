@@ -47,7 +47,7 @@ bash "$app/start.sh" check
 |---|---|
 | com.amadeus.pubg-intelligence-lab-refresh | 每小时第 20 分钟复用快照脚本，收集日结证据 |
 | com.amadeus.pubg-clips-receive | 登录后常驻 watch，异常退出重启，处理入库、日结和失败通知 |
-| com.amadeus.pubg-clips-delivery | 每 90 秒补查，另在本地时间 09:30 触发。投递下限始终为上海开局日次日 09:30 |
+| com.amadeus.pubg-clips-delivery | 每 90 秒补查，另在本地时间 09:30 触发。仅在上海开局日次日 09:30 至当天结束前投递，已有回执或发送结果不明时跳过 |
 
 没有新增监听端口。手机副本提前编码，使用同一渲染锁，保留 1080p60，目标视频码率 6 Mbps，单个副本小于 96 MB。使用前确认目标 WhatsApp 账户的 mediaMaxMb 已设为 100 或更高。收件、快照、投递各有本地日志。模型只收到文字摘要，失败时只发视频。发送前重新核对版本、配对、私聊会话和连接。只有明确尚未发送的预检错误可自动重试。收到确认后写入 .sent 并清理手机副本。若只有 .sending，先在本人私聊和 Gateway 日志核查，禁止盲目清除标记。
 

@@ -190,7 +190,16 @@ class PipelineTest(unittest.TestCase):
             self.run_day(MIDNIGHT + timedelta(hours=hour))
         self.assertEqual(self.notices(), ["对局数据待核验"])
         self.assertEqual(daily.closed_days(self.home, NOW), [DAY])
-        self.assertEqual(len(daily.closed_days(self.home, NOW + timedelta(days=10))), 7)
+        later = NOW + timedelta(days=10)
+        self.assertEqual(daily.closed_days(self.home, later), ["2026-01-11"])
+        with patch.object(day, "verify", side_effect=AssertionError("unexpected read")):
+            self.assertEqual(daily.reconcile(self.home, DAY, now=later, automatic=True)["status"], "skipped")
+            work = self.home.state / "automation"
+            work.mkdir(exist_ok=True)
+            (work / f"{DAY}.sent").touch()
+            self.assertEqual(daily.closed_days(self.home, NOW), [])
+            self.assertEqual(daily.reconcile(self.home, DAY, now=NOW, automatic=True)["status"], "skipped")
+            self.assertEqual(daily.closed_days(self.home, MIDNIGHT + timedelta(days=1)), ["2026-01-02"])
 
     def test_private_configuration_required(self):
         config = self.root / "host.json"

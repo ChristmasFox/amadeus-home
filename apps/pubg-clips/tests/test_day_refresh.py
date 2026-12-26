@@ -51,11 +51,13 @@ orb() {
                                       capture_output=True, text=True, check=True)
 
             now = datetime.now(UTC)
-            target = (now.astimezone(day.SHANGHAI).date() - timedelta(days=2)).isoformat()
-            snapshot(source, now - timedelta(hours=1))
+            target = (now.astimezone(day.SHANGHAI).date() - timedelta(days=1)).isoformat()
+            snapshot(source, now - timedelta(microseconds=1))
             with sqlite3.connect(source) as db:
                 db.execute("CREATE TABLE telemetry_features(feature_version text)")
             self.assertIn("SNAPSHOT=updated", refresh().stdout)
+            with sqlite3.connect(state / "calendar.sqlite") as db:
+                self.assertEqual(db.execute("SELECT day FROM days").fetchall(), [(target,)])
             original = (dashboard / "snapshot.sqlite").read_bytes()
             snapshot(source, now)
             self.assertIn("SNAPSHOT=unchanged", refresh().stdout)

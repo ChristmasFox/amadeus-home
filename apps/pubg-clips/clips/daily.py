@@ -109,6 +109,8 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
     _, end = day.window(date)
     if end > local:
         raise ValueError("unclosed_day")
+    if automatic and date not in closed_days(home, local):
+        return {"day": date, "status": "skipped", "reason": "outside_delivery_window"}
     overdue = local >= end + timedelta(hours=3)
     report = day.verify(home.state, home.archive, date, home.player_id, now=now)
     facts = {k: report[k] for k in ("expected", "verified")}
@@ -154,6 +156,8 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
             return {**summary, "status": "skipped", "reason": reason}
 
         def current() -> bool:
+            if automatic and date not in closed_days(home, day.now_utc(now)):
+                return False
             home.check_storage()
             latest = day.verify(home.state, home.archive, date, home.player_id, now=now)
             return bool(latest and latest["revision"] == revision and latest["status"] == "ready"
@@ -171,11 +175,4 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
 
 
 def closed_days(home: Home, now: datetime) -> list[str]:
-    """Start with yesterday. After interruptions revisit tracked days within the evidence horizon."""
-    yesterday = now.astimezone(day.SHANGHAI).date() - timedelta(days=1)
-    path = home.state / "started.json"
-    if not path.exists():
-        ingest_wire.publish(path, {"first": yesterday.isoformat()})
-    start = datetime.fromisoformat(ingest_wire.read_json(path)["first"]).date()
-    return [(yesterday - timedelta(days=i)).isoformat() for i in range(7)
-            if yesterday - timedelta(days=i) >= start]
+    return day.automatic_days(home.state, now)

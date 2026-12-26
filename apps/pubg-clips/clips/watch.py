@@ -79,6 +79,10 @@ def _monitor(home: Home, stop: threading.Event) -> None:
                     daily._notice(home, now.date().isoformat(), "cleanup_failed", "avalon")
                     next_sweep = monotonic() + 1800
             days = daily.closed_days(home, now)
+            if not days:
+                last = None
+                stop.wait(2)
+                continue
             markers = [decisions / f"{date}.json" for date in days]
             markers.extend(home.state / "days" / f"{date}.lock.json" for date in days)
             signature = (days, now.hour >= 3, _signature([ledger, home.state / "ingest.sqlite", home.archive, *markers]))

@@ -83,6 +83,17 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(self.send.call_count, 2)
         self.assertTrue((self.work / (self.d + ".sending")).exists())
 
+    def test_shanghai_midnight_stops_preparation_and_send(self):
+        self.tick("16:00")
+        self.current.assert_not_called()
+        with patch.object(deliver, "datetime", wraps=datetime) as clock:
+            before = datetime.fromisoformat("2025-01-02T23:59:59+08:00")
+            after = datetime.fromisoformat("2025-01-03T00:00:00+08:00")
+            clock.now.side_effect = [before, before, after]
+            deliver.deliver(self.home, self.d, "fixture")
+        self.send.assert_not_called()
+        self.assertFalse((self.work / (self.d + ".sending")).exists())
+
     def test_changed_before_send(self):
         self.current.side_effect = [self.movie, None]
         self.tick("02:00")

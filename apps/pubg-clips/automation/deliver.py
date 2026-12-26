@@ -93,17 +93,20 @@ def prepare(h, movie, cache, stamp):
     return True
 
 
-def deliver(h, d, machine, now):
+def deliver(h, d, machine, now=None):
+    def clock():
+        return now or datetime.now(day.SHANGHAI)
+
+    if d not in daily.closed_days(h, clock()):
+        return
     work = h.state / "automation"
     receipt, uncertain = work / (d + ".sent"), work / (d + ".sending")
-    if receipt.exists() or uncertain.exists():
-        return
     movie = current(h, d)
     cache, stamp = work / (d + ".mobile"), work / (d + ".mobile.json")
     if not movie or not prepare(h, movie, cache, stamp):
         return
     text = comment(work, d, movie, machine)
-    if not due(d, now) or (current(h, d) or {}).get("id") != movie["id"]:
+    if not due(d, clock()) or (current(h, d) or {}).get("id") != movie["id"]:
         return
     raw = cache.read_bytes()
     meta = ingest_wire.read_json(stamp)
@@ -117,6 +120,8 @@ def deliver(h, d, machine, now):
     header = json.dumps(dict(pin=pin, text=text, digest=meta["sha256"], size=len(raw))).encode()
     cmd = ["orb", "-m", machine, "-u", "root", "docker", "exec", "-i", "-w", "/app",
            "openclaw", "node", "--input-type=module", "-e", (HERE / "send.mjs").read_text()]
+    if d not in daily.closed_days(h, clock()):
+        return
     ingest_wire.publish(uncertain, meta)
     result = subprocess.run(cmd, input=header + b"\n" + raw, capture_output=True, timeout=300)
     reply = json.loads(result.stdout)
@@ -146,7 +151,7 @@ def run(h, machine):
             return
         for d in daily.closed_days(h, datetime.now(day.SHANGHAI)):
             try:
-                deliver(h, d, machine, datetime.now(day.SHANGHAI))
+                deliver(h, d, machine)
             except Exception as error:
                 print(d, "failed", type(error).__name__, file=sys.stderr)
                 if (work / (d + ".sending")).exists():

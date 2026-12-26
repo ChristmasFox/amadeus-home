@@ -15,6 +15,14 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 MAX_AGE = timedelta(hours=2)
 
 
+def automatic_days(state: Path, now: datetime) -> list[str]:
+    yesterday = (now.astimezone(SHANGHAI).date() - timedelta(days=1)).isoformat()
+    work = state / "automation"
+    if any((work / f"{yesterday}.{suffix}").exists() for suffix in ("sent", "sending")):
+        return []
+    return [yesterday]
+
+
 @dataclass(frozen=True)
 class Check:
     checked_at: str | None
@@ -236,8 +244,7 @@ def main() -> int:
 
     try:
         if args.action == "collect":
-            today = datetime.now(SHANGHAI).date()
-            days = [args.day] if args.day else [(today - timedelta(days=i)).isoformat() for i in range(1, 8)]
+            days = [args.day] if args.day else automatic_days(args.state, datetime.now(SHANGHAI))
             records = [collect(args.state, args.snapshot, day, player) for day in days]
             print(json.dumps(records))
             return int(any(r["reason"] == "snapshot_invalid" for r in records))
