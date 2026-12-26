@@ -7,6 +7,7 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -301,9 +302,11 @@ class Handshake:
 
 
 class Sender:
-    def __init__(self, queue: Queue, drop: Path, replies: Path, *, check_route: Callable[[], None] | None = None):
+    def __init__(self, queue: Queue, drop: Path, replies: Path, *, staging: Path | None = None,
+                 check_route: Callable[[], None] | None = None):
         self.queue, self.drop, self.replies = queue, drop, replies
         self.check_route = check_route
+        self.staging = staging
         self.sent: dict[str, Handshake] = {}
         self.staged: dict[str, str] = {}
         self.next_poll = self.next_route = 0.0
@@ -498,12 +501,39 @@ class Sender:
         del self.staged[key]
         return "rejected" if failure.exists() else "checking"
 
+    def _part_folder(self, key, size):
+        if not self.staging:
+            return self.drop
+        # One sender per desktop. Reserve space for the entire remaining upload.
+        root = self.staging
+        folder = root / key
+        if not wire.KEY.fullmatch(key) or root.is_symlink() or folder.is_symlink():
+            raise ValueError("unsafe_staging")
+        used = own = 0
+        for group in root.iterdir():
+            if group.is_symlink():
+                raise ValueError("unsafe_staging")
+            if not group.is_dir():
+                used += group.stat().st_size
+                continue
+            for part in group.iterdir():
+                length = part.lstat().st_size
+                used += length
+                if group == folder and part.name.startswith(key + ".") and part.suffix == ".part":
+                    own += length
+        needed = max(0, size - own) + wire.BLOCK
+        if used + needed > 10 << 30 or shutil.disk_usage(root).free < (30 << 30) + needed:
+            raise OSError("low_space")
+        folder.mkdir(exist_ok=True)
+        return folder
+
     def _stage(self, row: dict, path: Path) -> str:
         key = row["key"]
         self.queue.progress(key, "preparing")
         self.phase = "local_read"
         with closed_file(path, row["signature"]) as file:
             plan = self._plan(row, file)
+            parts = self._part_folder(key, plan["bytes"])
             self.phase = "plan"
             wire.publish(self.drop / f"{key}.plan.json", plan)
             self.phase = "progress"
@@ -514,7 +544,7 @@ class Sender:
                 if self.queue.deleting(key):
                     return ""
                 self.phase = f"block_{i}"
-                part = self.drop / f"{key}.{i}.part"
+                part = parts / f"{key}.{i}.part"
                 if verified.get(str(i), [None])[0] != digest or not part.exists():
                     file.seek(i * wire.BLOCK)
                     data = file.read(wire.BLOCK)

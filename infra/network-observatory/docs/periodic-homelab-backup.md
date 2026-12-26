@@ -6,9 +6,9 @@
 
 归档不包含 Avalon 影视、照片和下载文件，不包含 Mac 和 VPS 数据，也不包含缓存或旧备份。Avalon 是这些媒体的原始存储位置，因此本备份不保护媒体盘故障。不同服务的快照依次创建，不构成跨服务的同一时间点快照。
 
-归档保存在 `/Volumes/Avalon/backups/homelab-periodic/`，使用 age 加密。私钥位于 `~/.config/amadeus/homelab-backup-age.key`，权限为 0600。将私钥安全地另存到独立设备。丢失私钥后无法解密备份。备份过程中，受限权限的临时目录会在 Mac 和 OrbStack 上短暂存放未加密数据。异常终止后需要检查临时目录。
+周备份由 Restic 加密去重，仓库位于 `/Volumes/Avalon/backups/homelab-restic/`。每次在私有临时目录生成完整的未加密 bundle.tar，Restic 读取该数据流，仅向 Avalon 写入新块和快照元数据。需要为快照及临时包保留足够的 SSD 空间。每次核对新增加密包的 SHA-256，检查仓库结构并轮换校验 1/13 的数据包。可手动运行 `restic check --read-data` 全验。脚本不删除历史快照。快照共享数据块，仓库损坏可能影响多个日期。
 
-脚本不删除旧备份。监控 Avalon 的可用空间，另行决定保留策略。每次运行结束后对归档进行完整解密和 tar 结构检查。归档检查不等于完整业务恢复演练。
+本机口令文件为 `~/.config/amadeus/homelab-restic.password`，权限 0600。恢复凭据的加密副本在仓库旁的 `homelab-restic.password.age`，可使用原 Homelab age 私钥在隔离环境解密。须独立保管私钥。原 `homelab-periodic/` 的 age 归档仍可独立恢复。
 
 ## 检查备份
 
@@ -19,7 +19,18 @@
 先确认有足够空间并选择一个空目录。以下命令只提取归档，不覆盖线上服务：
 
 ```sh
+export RESTIC_REPOSITORY=/Volumes/Avalon/backups/homelab-restic
+export RESTIC_PASSWORD_FILE="$HOME/.config/amadeus/homelab-restic.password"
+umask 077
 mkdir -m 700 /path/to/empty-restore-directory
+restic snapshots
+restic restore latest --target /path/to/empty-restore-directory --verify
+tar -xf /path/to/empty-restore-directory/bundle.tar -C /path/to/empty-restore-directory
+```
+
+恢复旧版 age 归档时另选空目录并使用旧命令。
+
+```sh
 age -d -i "$HOME/.config/amadeus/homelab-backup-age.key" /path/to/backup.tar.age | tar -xf - -C /path/to/empty-restore-directory
 ```
 
@@ -27,7 +38,7 @@ age -d -i "$HOME/.config/amadeus/homelab-backup-age.key" /path/to/backup.tar.age
 
 ## 安装或更新
 
-运行 `python3 scripts/install-periodic-homelab-backup.py --apply` 安装新任务。已有任务使用 `--apply --update` 更新运行脚本。更新会保留原脚本，并在备份运行时拒绝更新。安装前须先安全创建 age 私钥。所有源码、私钥和备份必须保持分离，私钥不得提交到 Git。
+运行 `python3 scripts/install-periodic-homelab-backup.py --apply` 安装新任务。已有任务使用 `--apply --update` 更新运行脚本。更新会保留原脚本，并在备份运行时拒绝更新。安装前须先安全创建 age 私钥，安装 Restic 到 `/opt/homebrew/bin/restic`，生成随机口令及其加密副本，并初始化 v2 仓库。调度脚本不自动创建新仓库。所有源码、私钥和备份必须保持分离，私钥不得提交到 Git。
 
 ## Bitwarden 每日备份
 

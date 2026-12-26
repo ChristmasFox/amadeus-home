@@ -232,7 +232,7 @@ def _part(drop: Path, key: str, i: int, plan: dict) -> bytes:
     return data
 
 
-def _store(library: Path, drop: Path, key: str, plan: dict, clock: dict) -> dict:
+def _store(library: Path, drop: Path, key: str, plan: dict, clock: dict, *, staged=False) -> dict:
     temp = library / f".receiving-{key}"
     if temp.exists():
         if temp.is_symlink():
@@ -255,6 +255,8 @@ def _store(library: Path, drop: Path, key: str, plan: dict, clock: dict) -> dict
             raise ValueError("bad_digest")
         item = {k: v for k, v in plan.items() if k != "blocks"}
         item.update(_probe(path, plan["tracks"]), **clock, stored_at=wire.utc())
+        if staged:
+            item["staged_on_ssd"] = True
         wire.publish(temp / "manifest.json", item)
         _sync(temp)
         target = destination(library, item)
@@ -305,7 +307,13 @@ def _progress(drop: Path, replies: Path, key: str, plan: dict) -> int:
     return len(verified)
 
 
-def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, library: Path, folder: Path) -> None:
+def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, library: Path, folder: Path,
+             staging: Path | None = None) -> None:
+    parts = drop
+    if staging and (staging / key).is_symlink():
+        raise ValueError("unsafe_staging")
+    if staging and (staging / key).is_dir():
+        parts = staging / key
     row = db.execute("SELECT item FROM library WHERE id=?", (key,)).fetchone()
     pending_path = drop / f"{key}.pending.json"
     plan_path = drop / f"{key}.plan.json"
@@ -355,13 +363,13 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
         if wire.identity(key, plan) != who:
             raise ValueError("bad_plan")
         if not ready.exists():
-            _track(db, key, _progress(drop, replies, key, plan))
+            _track(db, key, _progress(parts, replies, key, plan))
             return
         clock = wire.timing(key, plan, wire.read_json(ready))
         try:
-            item = _store(library, drop, key, plan, clock)
+            item = _store(library, parts, key, plan, clock, staged=parts != drop)
         except (OSError, ValueError):
-            _progress(drop, replies, key, plan)
+            _progress(parts, replies, key, plan)
             raise
         _index(db, key, item)
     if plan_path.exists():
@@ -373,14 +381,25 @@ def _process(db: sqlite3.Connection, key: str, drop: Path, replies: Path, librar
         matches = wire.read_json(answer) == expected
     except (FileNotFoundError, ValueError, TypeError):
         matches = False
+    cleanup = parts != drop and item.get("staged_on_ssd")
+    if row and (not matches or cleanup) and _recover(folder, key) != item:
+        raise ValueError("receipt_conflict")
+    if cleanup:
+        (replies / f"{key}.error.json").unlink(missing_ok=True)
+        # The original is fsynced, hashed, probed and indexed. Keep uncommitted blocks on errors.
+        for i in range((item["bytes"] + wire.BLOCK - 1) // wire.BLOCK):
+            (parts / f"{key}.{i}.part").unlink(missing_ok=True)
+        if not any(parts.iterdir()):
+            parts.rmdir()
     if not matches:
-        if row and _recover(folder, key) != item:
-            raise ValueError("receipt_conflict")
         wire.publish(answer, expected, shared=True)
 
 
 def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = None,
-            changed: set[str] | None = None) -> list[dict]:
+            changed: set[str] | None = None, staging: Path | None = None) -> list[dict]:
+    if staging and (staging.is_symlink() or not staging.is_dir() or staging.stat().st_mode & 0o077
+                    or staging.stat().st_dev != state.stat().st_dev):
+        raise ValueError("unsafe_staging")
     drop, replies = roots(state, inbox, library, volume_id)
     with closing(_database(state)) as db, (state / "ingest.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -404,9 +423,9 @@ def receive(state: Path, inbox: Path, library: Path, *, volume_id: str | None = 
             try:
                 folder = folders.get(key, library / key)
                 if key in removals:
-                    discard.process(state, db, drop, replies, key, folder)
+                    discard.process(state, db, drop, replies, key, folder, staging=staging)
                 elif not db.execute("SELECT 1 FROM retired WHERE id=?", (key,)).fetchone():
-                    _process(db, key, drop, replies, library, folder)
+                    _process(db, key, drop, replies, library, folder, staging)
             except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError) as error:
                 db.rollback()
                 reason = "upload_invalid"

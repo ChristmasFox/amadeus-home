@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -103,7 +104,16 @@ def _windows_regular(fd: int, limit: int) -> bool:
 
 def read_regular(path: Path, limit: int) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as file:
+    # A Windows SMB lease can briefly prevent the Mac from opening a progress file.
+    for attempt in range(6):
+        try:
+            fd = os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+            break
+        except BlockingIOError:
+            if attempt == 5:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+    with os.fdopen(fd, "rb") as file:
         try:
             info = os.fstat(file.fileno())
         except OSError as exc:

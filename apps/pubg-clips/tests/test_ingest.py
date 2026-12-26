@@ -64,6 +64,46 @@ class IngestTests(unittest.TestCase):
         self.plan = self.drop / f"{self.key}.plan.json"
         self.ready = self.drop / f"{self.key}.ready.json"
 
+    def test_ssd_retain_on_failure_and_release_on_commit(self):
+        from clips import retention
+        staging = self.root / "staging"
+        staging.mkdir(mode=0o700)
+        self.sender.staging = staging
+        self.save()
+        self.assertEqual(self.send(), "checking")
+        staged = staging / self.key / self.part.name
+        self.assertTrue(staged.exists())
+        self.assertFalse(self.part.exists())
+        with patch.object(ingest, "_probe", side_effect=ValueError("bad_tracks")):
+            ingest.receive(self.state, self.inbox, self.library, staging=staging)
+        self.assertTrue(staged.exists())
+        self.assertFalse(self.receipt.exists())
+        ingest.receive(self.state, self.inbox, self.library, staging=staging)
+        self.assertFalse(staged.parent.exists())
+        self.assertFalse((self.replies / f"{self.key}.error.json").exists())
+        self.assertEqual(self.send(), "accepted")
+        item, = ingest.catalog(self.state, self.library)
+        self.assertEqual(Path(item["path"]).read_bytes(), self.fixture.read_bytes())
+        self.assertEqual(retention._parts(self.drop, self.key, item), [])
+        self.assertTrue(self.source.exists())
+
+    def test_ssd_quota_and_unavailable_share_never_fall_back(self):
+        staging = self.root / "staging"
+        self.sender.staging = staging
+        self.save()
+        with self.assertRaises(OSError):
+            self.send()
+        staging.mkdir(mode=0o700)
+        with patch("shutil.disk_usage") as usage:
+            usage.return_value.free = 30 << 30
+            with self.assertRaises(OSError):
+                self.send()
+            usage.return_value.free = 100 << 30
+            with self.assertRaises(OSError):
+                self.sender._part_folder(self.key, 11 << 30)
+        self.assertFalse(self.part.exists())
+        self.assertTrue(self.source.exists())
+
     def test_daily_cleanup_is_opt_in_catches_up_once_and_retries(self):
         from datetime import datetime, timedelta
         from types import SimpleNamespace

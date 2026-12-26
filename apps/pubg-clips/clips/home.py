@@ -27,14 +27,17 @@ class Home:
     hype_from: str | None = None
     vision_from: str | None = None
     vision_machine: str | None = None
+    staging: Path | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Home":
         data = json.loads(path.read_bytes())
         keys = ("state", "inbox", "library", "exports", "archive")
         if not isinstance(data, dict) or data.keys() - {
-                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications", "hype_from", "vision_from", "vision_machine"}:
+                *keys, "volume_id", "music", "music_db", "bpm", "beat_offset", "encoder", "notifications", "hype_from", "vision_from", "vision_machine", "staging"}:
             raise ValueError("invalid_settings")
+        if "staging" in data:
+            data["staging"] = Path(data["staging"])
         for key in keys:
             data[key] = Path(data[key])
         if not isinstance(data.get("volume_id"), str) or not data["volume_id"].strip():
@@ -64,6 +67,8 @@ class Home:
         if music in ("rejoin", "rotate") and (home.bpm != score.BPM or home.beat_offset != 0):
             raise ValueError("rejoin_fixed_grid")
         roots = [home.state, home.inbox, home.library, home.exports, home.archive]
+        if home.staging:
+            roots.append(home.staging)
         if any(not p.is_absolute() or p.is_symlink() or ".." in p.parts for p in roots):
             raise ValueError("absolute_private_roots_required")
         for i, p in enumerate(roots):

@@ -26,6 +26,8 @@ def completed(home):
 
 
 def _parts(drop, key, item):
+    if item.get("staged_on_ssd"):
+        return []
     plan = drop / f"{key}.plan.json"
     if not plan.exists():
         return []

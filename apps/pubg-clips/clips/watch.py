@@ -21,7 +21,8 @@ ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error,
 
 def receive(home: Home, changed: set[str] | None = None) -> dict:
     try:
-        events = ingest.receive(home.state, home.inbox, home.library, volume_id=home.volume_id, changed=changed)
+        events = ingest.receive(home.state, home.inbox, home.library, volume_id=home.volume_id,
+                                changed=changed, staging=home.staging)
     except ERRORS:
         today = datetime.now(day.SHANGHAI).date().isoformat()
         daily._notice(home, today, "upload_failed", "storage", reason="volume_unavailable")

@@ -7,7 +7,7 @@ import re
 from . import ingest_wire as wire
 
 
-def process(state, db, drop, replies, key, folder):
+def process(state, db, drop, replies, key, folder, *, staging=None):
     request = drop / f"{key}.discard.json"
     secret = wire.read_regular(state / "discard.key", 32)
     msg = wire.read_json(request)
@@ -50,6 +50,13 @@ def process(state, db, drop, replies, key, folder):
         for path in drop.glob(f"{key}.*"):
             if re.fullmatch(r"(?:[0-9]+\.part|(?:pending|ready|plan)\.json)", path.name[len(key)+1:]):
                 path.unlink(missing_ok=True)
+        if staging and (staging / key).is_dir() and not (staging / key).is_symlink():
+            parts = staging / key
+            for path in parts.glob(f"{key}.*.part"):
+                if re.fullmatch(r"[0-9]+\.part", path.name[len(key)+1:]):
+                    path.unlink(missing_ok=True)
+            if not any(parts.iterdir()):
+                parts.rmdir()
         for label in ("release", "receipt", "progress", "error", "ack"):
             (replies / f"{key}.{label}.json").unlink(missing_ok=True)
         wire.publish(answer, wire.removal(secret, key, nonce, "discarded"), shared=True)

@@ -14,6 +14,32 @@ spec.loader.exec_module(module)
 
 
 class SnapshotTest(unittest.TestCase):
+    @unittest.skipUnless(Path(module.RESTIC).is_file(), 'Restic not installed')
+    def test_encrypted_snapshots_reuse_packs_and_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            password = root/'password'
+            password.write_text(os.urandom(32).hex())
+            password.chmod(0o600)
+            repo = root/'repo'
+            cmd = [module.RESTIC, '-p', str(password), '-r', str(repo)]
+            subprocess.run([*cmd, 'init', '--repository-version', '2'], check=True, capture_output=True)
+            raw = root/'bundle.tar'
+            raw.write_bytes(os.urandom(2 << 20))
+            module.snapshot(raw, repo, password)
+            first = set((repo/'data').glob('??/*'))
+            self.assertTrue(first)
+            module.snapshot(raw, repo, password)
+            # The second snapshot may add a small tree pack for the new timestamp.
+            second = set((repo/'data').glob('??/*'))
+            self.assertTrue(first <= second)
+            self.assertLess(sum(p.stat().st_size for p in second - first), 65536)
+            restored = subprocess.check_output([*cmd, 'dump', 'latest', '/bundle.tar'])
+            self.assertEqual(restored, raw.read_bytes())
+            password.chmod(0o644)
+            with self.assertRaises(RuntimeError):
+                module.snapshot(raw, repo, password)
+
     def test_failed_run_preserves_last_success_and_reports_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)

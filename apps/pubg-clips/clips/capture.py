@@ -45,6 +45,8 @@ def validate(config: dict) -> None:
         raise ValueError("需要家庭内网地址")
     if not all(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", config[k]) for k in ("drop", "replies")):
         raise ValueError("仅填写共享名")
+    if "staging_share" in config and not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", config["staging_share"]):
+        raise ValueError("暂存共享名无效")
     if config["drop"].lower() == config["replies"].lower():
         raise ValueError("需要两个独立共享")
     if not 1 <= config["port"] <= 65535:
@@ -173,8 +175,10 @@ def tray(state: Path, config: dict, password: str) -> None:
         raise ValueError("需要本机固定磁盘")
     queue = Queue(state, folder, "gaming", config["tracks"])
     host = smb_server(config)
+    staging = (Path(share(host, config["staging_share"])) / "AmadeusClipsStaging"
+               if "staging_share" in config else None)
     sender = Sender(queue, Path(share(host, config["drop"])), Path(share(host, config["replies"])),
-                    check_route=lambda: check_target(config))
+                    staging=staging, check_route=lambda: check_target(config))
     finished = threading.Event()
     wake = threading.Event()
     panel = Panel(queue, wake, finished)

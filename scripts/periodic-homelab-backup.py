@@ -5,6 +5,7 @@ import datetime as dt
 import fcntl
 import stat
 import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -230,16 +231,51 @@ tar cf - "$latest" settings.env -C /var/lib/casaos/apps/bitwarden docker-compose
     return ROOT.parent/'bitwarden'/final.name
 
 
+RESTIC = '/opt/homebrew/bin/restic'
+PASSWORD = Path.home()/'.config/amadeus/homelab-restic.password'
+
+
+def snapshot(raw, repo, password):
+    """Chunk the unencrypted tar locally. Only encrypted, unique packs reach Avalon."""
+    if (password.is_symlink() or not password.is_file() or password.stat().st_mode & 0o077
+            or repo.is_symlink() or not (repo/'config').is_file()):
+        raise RuntimeError('missing repository or unsafe password file')
+    cmd = [RESTIC, '-r', str(repo), '-p', str(password)]
+    env = dict(os.environ, GOMAXPROCS='2', GOMEMLIMIT='512MiB')
+    def packs():
+        return set((repo/'data').glob('??/' + '?' * 64))
+    existing = packs()
+    with raw.open('rb') as stream:
+        result = command(*cmd, 'backup', '--json', '--stdin', '--stdin-filename', 'bundle.tar',
+                         '--tag', 'homelab', stdin=stream, stdout=subprocess.PIPE, env=env)
+    summary, = [row for line in result.stdout.splitlines()
+                if (row := json.loads(line)).get('message_type') == 'summary']
+    if summary['total_bytes_processed'] != raw.stat().st_size or not summary['snapshot_id']:
+        raise RuntimeError('incomplete snapshot')
+    # Local restic v2 data pack names are SHA-256 digests of the encrypted files.
+    added = packs() - existing
+    for path in added:
+        with path.open('rb') as f:
+            if hashlib.file_digest(f, 'sha256').hexdigest() != path.name:
+                raise RuntimeError('pack verification failed')
+    week = dt.date.today().toordinal() // 7
+    command(*cmd, 'check', '--read-data-subset', f'{week % 13 + 1}/13', env=env)
+    print(f"RESTIC_VERIFIED snapshot={summary['snapshot_id']} new_packs={len(added)} "
+          f"added_bytes={summary.get('data_added_packed', summary['data_added'])}")
+    return repo
+
+
 def run():
-    recipient = prepare(ROOT)
+    if not Path('/Volumes/Avalon').is_mount():
+        raise RuntimeError('Avalon offline')
+    repo = ROOT.parent/'homelab-restic'
     stage = None
-    snapshot = subprocess.Popen(['orb','-m','nyannyan','-u','root','python3','-c',GUEST],stdout=subprocess.PIPE,text=True)
+    guest_process = subprocess.Popen(['orb','-m','nyannyan','-u','root','python3','-c',GUEST],stdout=subprocess.PIPE,text=True)
     try:
-        stage = snapshot.stdout.readline().strip()
-        if not stage.startswith('/DATA/.homelab-snapshot-') or snapshot.stdout.readline().strip() != 'SNAPSHOTS_VERIFIED' or snapshot.wait() != 0:
+        stage = guest_process.stdout.readline().strip()
+        if not stage.startswith('/DATA/.homelab-snapshot-') or guest_process.stdout.readline().strip() != 'SNAPSHOTS_VERIFIED' or guest_process.wait() != 0:
             raise RuntimeError('database snapshot failed')
         stamp=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        final=ROOT/(stamp+'.tar.age')
         items=['AppData/openclaw/config','AppData/openclaw/data','AppData/openclaw/workspace',
                'AppData/openclaw/notifications','AppData/openclaw/secrets','AppData/openclaw/openclaw.env',
                'AppData/9router','AppData/immich','AppData/emby','AppData/qbittorrent',
@@ -272,9 +308,9 @@ def run():
                 'excluded': ['Avalon media and downloads', 'VPS state', 'macOS state', 'caches', 'old backups'],
             }, indent=2)+'\n')
             command('tar','-rf',str(raw),'-C',tmp,'sqlite','bolt','immich-postgres.dump','casaos-apps.tar','backup-manifest.json')
-            return publish(raw, recipient, final)
+            return snapshot(raw, repo, PASSWORD)
     finally:
-        if snapshot.poll() is None: snapshot.terminate(); snapshot.wait()
+        if guest_process.poll() is None: guest_process.terminate(); guest_process.wait()
         if stage and stage.startswith('/DATA/.homelab-snapshot-'):
             subprocess.run(['orb','-m','nyannyan','-u','root','rm','-rf','--',stage],check=False)
 
