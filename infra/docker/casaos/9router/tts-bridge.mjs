@@ -7,8 +7,9 @@
  */
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { appendFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 export const CLOUD_MODELS = Object.freeze(['fish-audio/s3-pro-free', 'fish-audio/s3-pro']);
@@ -199,12 +200,26 @@ function detectAudioFormat(audio) {
 
 function remainingMs(deadlineAt) { return Math.max(0, deadlineAt - Date.now()); }
 
-function readBounded(stream, limit, deadlineAt = Number.POSITIVE_INFINITY) {
+const elapsedMs = start => Math.round((performance.now() - start) * 1000) / 1000;
+
+// Monotonic offsets from the start of the successful Fish fetch. An older
+// router or an invalid timing header must not invalidate usable audio.
+function fishTiming(header) {
+  if (!header || header.length > 96 || !/^(?:\d+(?:\.\d{1,3})?,){4}\d+(?:,\d+(?:\.\d{1,3})?)?$/.test(header)) return;
+  const [headers_ms, first_byte_ms, last_byte_ms, end_ms, chunks, first_kib_ms] = header.split(',').map(Number);
+  if (!(headers_ms <= first_byte_ms && first_byte_ms <= last_byte_ms && last_byte_ms <= end_ms &&
+    end_ms <= DEFAULT_DEADLINE_MS && chunks >= 1 && chunks <= MAX_AUDIO)) return;
+  if (first_kib_ms !== undefined && !(first_byte_ms <= first_kib_ms && first_kib_ms <= last_byte_ms)) return;
+  return { headers_ms, first_byte_ms, last_byte_ms, end_ms, chunks, first_kib_ms };
+}
+
+function readBounded(stream, limit, deadlineAt = Number.POSITIVE_INFINITY, onChunk) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
     const timer = Number.isFinite(deadlineAt) ? setTimeout(() => { stream.destroy(); reject(Object.assign(new Error('deadline_exceeded'), { category: 'deadline_exceeded' })); }, remainingMs(deadlineAt)) : null;
     stream.on('data', (chunk) => {
+      if (chunk.length) onChunk?.();
       total += chunk.length;
       if (total > limit) { stream.destroy(); reject(Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' })); }
       else chunks.push(chunk);
@@ -267,13 +282,20 @@ export function applyOpusHeaderGain(audio, gainDb) {
   return out;
 }
 
-export async function convertAudio(audio, inputFormat, outputFormat, deadlineAt, spawnFn = spawn, gainDb = 0) {
-  if (inputFormat === outputFormat && gainDb === 0 && validAudio(audio, outputFormat)) return audio;
+export async function convertAudio(audio, inputFormat, outputFormat, deadlineAt, spawnFn = spawn, gainDb = 0, timing = {}) {
+  if (inputFormat === outputFormat && gainDb === 0 && validAudio(audio, outputFormat)) {
+    timing.audio_path = 'passthrough';
+    return audio;
+  }
   if (inputFormat === 'opus' && outputFormat === 'opus' && validAudio(audio, 'opus')) {
     const adjusted = applyOpusHeaderGain(audio, gainDb);
-    if (adjusted) return adjusted;
+    if (adjusted) {
+      timing.audio_path = 'opus_gain';
+      return adjusted;
+    }
   }
   if (remainingMs(deadlineAt) <= 0) throw Object.assign(new Error('deadline_exceeded'), { category: 'deadline_exceeded' });
+  timing.audio_path = 'ffmpeg';
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', inputFormat === 'opus' ? 'ogg' : inputFormat, '-i', 'pipe:0', '-ac', '1'];
   if (gainDb !== 0) args.push('-af', `volume=${gainDb}dB`);
   if (outputFormat === 'wav') args.push('-ar', '24000', '-f', 'wav', 'pipe:1');
@@ -391,7 +413,15 @@ export function classifyLocalFailure(error) {
   return { fallback: false, result: failure(502, 'provider_unavailable') };
 }
 
-export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudVoiceId, mayuriCloudVoiceId, mayuriV2CloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, fetchFn = fetch, spawnFn = spawn, cloudTimeoutMs = CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB, cloudConcurrency = CLOUD_CONCURRENCY, localConcurrency = LOCAL_CONCURRENCY, maxQueued = MAX_TTS_QUEUE, nowFn = () => Date.now(), freeCloudCooldownMs = FREE_CLOUD_COOLDOWN_MS, freeCloudMaxCooldownMs = FREE_CLOUD_MAX_COOLDOWN_MS, freeCloudFailureThreshold = FREE_CLOUD_FAILURE_THRESHOLD }) {
+const metricFailures = new Set(['provider_timeout', 'provider_unavailable', 'deadline_exceeded', 'busy',
+  'quota_or_rate_limit', 'primary_cooldown', 'audio_invalid', 'rate_limited', 'cloud_request_failed']);
+const metricFailure = reason => metricFailures.has(reason) ? reason : 'unknown';
+
+function appendTtsMetric(metric) {
+  return appendFile('/app/data/tts-metrics.jsonl', JSON.stringify(metric) + '\n', 'utf8');
+}
+
+export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudVoiceId, mayuriCloudVoiceId, mayuriV2CloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, fetchFn = fetch, spawnFn = spawn, writeMetric = appendTtsMetric, cloudTimeoutMs = CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB, cloudConcurrency = CLOUD_CONCURRENCY, localConcurrency = LOCAL_CONCURRENCY, maxQueued = MAX_TTS_QUEUE, nowFn = () => Date.now(), freeCloudCooldownMs = FREE_CLOUD_COOLDOWN_MS, freeCloudMaxCooldownMs = FREE_CLOUD_MAX_COOLDOWN_MS, freeCloudFailureThreshold = FREE_CLOUD_FAILURE_THRESHOLD }) {
   if (!bridgeKey || bridgeKey.length < 32 || !cloudKey || cloudKey.length < 20 || !/^[a-f0-9]{32}$/u.test(cloudVoiceId || '') || (okabeCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(okabeCloudVoiceId)) || (mayuriCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(mayuriCloudVoiceId)) || (mayuriV2CloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(mayuriV2CloudVoiceId)) || !localKey || localKey.length < 32) throw new Error('protected_tts_keys_required');
   validateCloudStyle(style); const endpoint = validCloudEndpoint(cloudUrl); const localEndpoint = new URL(localUrl);
   if (localEndpoint.protocol !== 'http:' || localEndpoint.port !== '18794' || localEndpoint.pathname !== '/v1/audio/speech') throw new Error('invalid_local_tts_endpoint');
@@ -400,12 +430,9 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudV
   const freeCloudCircuit = createFreeCloudCircuit({ nowFn, cooldownMs: freeCloudCooldownMs, maxCooldownMs: freeCloudMaxCooldownMs, failureThreshold: freeCloudFailureThreshold });
   return createServer(async (req, res) => {
     const started = Date.now();
+    const bridgeStart = performance.now();
     const runId = String(req.headers['x-amadeus-run-id'] || 'unknown').replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 96) || 'unknown';
     const sendJson = (status, body) => { const payload = Buffer.from(JSON.stringify(body)); res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': payload.length }); res.end(payload); };
-const recordTtsMetric = (entry) => {
-  import('node:fs/promises').then(({ appendFile }) => appendFile('/app/data/tts-metrics.jsonl', `${JSON.stringify(entry)}\n`, 'utf8')).catch(() => {});
-};
-const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 'Content-Type': MIME_BY_FORMAT[format], 'Content-Length': audio.length, 'X-Amadeus-TTS-Provider': provider, ...(fallback ? { 'X-Amadeus-TTS-Fallback': fallback } : {}) }); res.end(audio); };
     if (req.url === '/healthz' && req.method === 'GET') return sendJson(200, { status: 'ready', model: 'amadeus-tts', localModel: LOCAL_MODEL, localProvider: LOCAL_PROVIDER, fallbackOrder: [...CLOUD_MODELS, LOCAL_PROVIDER], emotionControlsEnabled: emotionsEnabled, voice: VOICE_ID, supportedVoices: VOICE_IDS, deadlineMs: DEFAULT_DEADLINE_MS, cloudConcurrency, localConcurrency, maxQueued, freeCloudCircuit: freeCloudCircuit.status() });
     if (req.url !== '/v1/audio/speech' || req.method !== 'POST') return sendJson(404, failure(404, 'provider_unavailable').body);
     if (!authMatches(req.headers.authorization, bridgeKey)) return sendJson(401, failure(401, 'provider_unavailable').body);
@@ -423,6 +450,22 @@ const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 
     if (data.language !== undefined && data.language !== 'ja') return sendJson(400, failure(400, 'audio_invalid').body);
     const requested = Number(req.headers['x-amadeus-deadline-ms']); const deadlineMs = Number.isFinite(requested) && requested > 0 ? Math.min(DEFAULT_DEADLINE_MS, requested) : DEFAULT_DEADLINE_MS; const deadlineAt = started + deadlineMs;
     let lastReason = 'provider_unavailable';
+    const tts_trace = randomUUID();
+    const attempts = [];
+    const timing = { tts_trace, attempts };
+    const sendAudio = (audio, format, provider, fallback) => {
+      res.writeHead(200, { 'Content-Type': MIME_BY_FORMAT[format], 'Content-Length': audio.length,
+        'X-Amadeus-TTS-Provider': provider, 'X-Amadeus-TTS-Trace': tts_trace,
+        ...(fallback ? { 'X-Amadeus-TTS-Fallback': fallback } : {}) });
+      res.end(audio);
+    };
+    const recordTtsMetric = (entry) => {
+      const metric = { ...entry, ...timing, bridge_ms: elapsedMs(bridgeStart) };
+      void Promise.resolve().then(() => writeMetric(metric)).catch(() => {});
+    };
+    // No top-level model on terminal errors. The morning report only matches
+    // successful provider rows to synthesized clips.
+    const recordFailure = reason => recordTtsMetric({ ts: Date.now(), ok: false, failure: metricFailure(reason) });
     // Each agent has its own cloud clone id. Without Okabe's id, keep his
     // request local-only so it can never fall back to Kurisu's voice.
     const cloudVoiceIdForRequest = data.voice === VOICE_ID ? cloudVoiceId
@@ -439,8 +482,10 @@ const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 
       let primaryAttempted = false;
       let primaryFailedCategory = null;
       let primaryWasProbe = false;
+      const queued = performance.now();
       try {
         releaseCloud = await cloudSemaphore.acquire(deadlineAt - RESERVE_MS);
+        timing.cloud_queue_ms = elapsedMs(queued);
         for (let index = 0; index < cloudModels.length; index += 1) {
           const cloudModel = cloudModels[index];
           const gate = freeCloudCircuit.beginAttempt(cloudModel);
@@ -458,17 +503,30 @@ const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 
             lastReason = 'deadline_exceeded';
             break;
           }
+          const attempt = { model: cloudModel };
+          attempts.push(attempt);
+          const active = performance.now();
           try {
             const response = await fetchWithDeadline(fetchFn, endpoint, { method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${cloudKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(buildCloudRequest({ text: data.input, voiceId: cloudVoiceIdForRequest, format, emotion, model: cloudModel, speakerVoice: data.voice })) }, cloudDeadline);
             if (!response.ok) {
-              if (![402, 408, 429, 500, 502, 503, 504].includes(response.status)) return sendJson(502, failure(502, 'cloud_request_failed').body);
+              if (![402, 408, 429, 500, 502, 503, 504].includes(response.status)) {
+                attempt.elapsed_ms = elapsedMs(active);
+                attempt.failure = 'cloud_request_failed';
+                recordFailure(attempt.failure);
+                return sendJson(502, failure(502, 'cloud_request_failed').body);
+              }
               lastReason = response.status === 402 || response.status === 429 ? 'quota_or_rate_limit' : 'provider_unavailable';
               if (cloudModel === CLOUD_MODEL) primaryFailedCategory = lastReason;
             } else {
               const raw = await readBounded(response.body && typeof response.body.getReader === 'function' ? Readable.fromWeb(response.body) : response.body, MAX_AUDIO, cloudDeadline);
+              attempt.request_ms = elapsedMs(active);
+              attempt.upstream = fishTiming(response.headers?.get?.('x-amadeus-fish-ms'));
               const detected = detectAudioFormat(raw);
               if (!detected) throw Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' });
-              const audio = await convertAudio(raw, detected, format, cloudDeadline, spawnFn, cloudGainDb);
+              const processing = performance.now();
+              const audio = await convertAudio(raw, detected, format, cloudDeadline, spawnFn, cloudGainDb, attempt);
+              attempt.processing_ms = elapsedMs(processing);
+              attempt.elapsed_ms = elapsedMs(active);
               if (cloudModel === CLOUD_MODEL) {
                 freeCloudCircuit.recordSuccess(cloudModel);
                 primaryWasProbe = false;
@@ -477,38 +535,65 @@ const sendAudio = (audio, format, provider, fallback) => { res.writeHead(200, { 
                 primaryWasProbe = false;
               }
               sendAudio(audio, format, cloudModel, index > 0 ? 'cloud' : false);
-              recordTtsMetric({ ts: Date.now(), model: cloudModel, voice: data.voice, ok: true, synth_ms: Date.now() - cloudStarted });
-              console.info(JSON.stringify({ run_id: runId, tts_provider: cloudModel, provider_ms: Date.now() - cloudStarted, ...(index > 0 ? { fallback_reason: lastReason } : {}), final_status: 'success' }));
+              const fallback = index > 0 ? { fallback_reason: metricFailure(lastReason) } : {};
+              recordTtsMetric({ ts: Date.now(), model: cloudModel, voice: data.voice, ok: true, synth_ms: Date.now() - cloudStarted, ...fallback });
+              console.info(JSON.stringify({ run_id: runId, tts_trace, tts_provider: cloudModel, provider_ms: Date.now() - cloudStarted, ...fallback, final_status: 'success' }));
               return;
             }
           } catch (error) {
             lastReason = classifyCloudFailure(error).category;
             if (cloudModel === CLOUD_MODEL) primaryFailedCategory = lastReason;
           }
+          attempt.elapsed_ms = elapsedMs(active);
+          attempt.failure = metricFailure(lastReason);
         }
       } catch (error) {
         lastReason = error?.category || 'busy';
       } finally {
+        timing.cloud_queue_ms ??= elapsedMs(queued);
         freeCloudCircuit.releaseProbe(primaryWasProbe);
         if (releaseCloud) releaseCloud();
       }
     }
     const localStarted = Date.now();
-    let releaseLocal;
+    const localQueued = performance.now();
+    let releaseLocal, localActive;
     try {
       releaseLocal = await localSemaphore.acquire(deadlineAt - RESERVE_MS);
+      timing.local_queue_ms = elapsedMs(localQueued);
       const localActiveAt = Date.now();
       const localDeadline = Math.min(deadlineAt - RESERVE_MS, localActiveAt + Math.min(localTimeoutMs, LOCAL_BUDGET_MS));
+      const active = localActive = performance.now();
+      const upstream = { chunks: 0 };
+      const attempt = { model: LOCAL_PROVIDER, upstream, audio_path: 'passthrough' };
+      attempts.push(attempt);
       const response = await fetchWithDeadline(fetchFn, localEndpoint, { method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${localKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'amadeus-tts', voice: data.voice, input: data.input, response_format: format, style: emotion }) }, localDeadline);
       if (!response.ok || !response.body) throw Object.assign(new Error('provider_unavailable'), { category: 'provider_unavailable' });
-      const audio = await readBounded(typeof response.body.getReader === 'function' ? Readable.fromWeb(response.body) : response.body, MAX_AUDIO, localDeadline);
+      upstream.headers_ms = elapsedMs(active);
+      const audio = await readBounded(typeof response.body.getReader === 'function' ? Readable.fromWeb(response.body) : response.body, MAX_AUDIO, localDeadline, () => {
+        upstream.last_byte_ms = elapsedMs(active);
+        upstream.first_byte_ms ??= upstream.last_byte_ms;
+        upstream.chunks++;
+      });
+      upstream.end_ms = attempt.elapsed_ms = attempt.request_ms = elapsedMs(active);
       if (!validAudio(audio, format)) throw Object.assign(new Error('audio_invalid'), { category: 'audio_invalid' });
       sendAudio(audio, format, LOCAL_PROVIDER, localOnly ? false : 'local');
-      recordTtsMetric({ ts: Date.now(), model: LOCAL_PROVIDER, voice: data.voice, ok: true, synth_ms: Date.now() - localStarted });
-      console.info(JSON.stringify({ run_id: runId, tts_provider: LOCAL_PROVIDER, provider_ms: Date.now() - localStarted, ...(localOnly ? {} : { fallback_reason: lastReason }), final_status: 'success' }));
+      const fallback = localOnly ? {} : { fallback_reason: metricFailure(lastReason) };
+      recordTtsMetric({ ts: Date.now(), model: LOCAL_PROVIDER, voice: data.voice, ok: true, synth_ms: Date.now() - localStarted, ...fallback });
+      console.info(JSON.stringify({ run_id: runId, tts_trace, tts_provider: LOCAL_PROVIDER, provider_ms: Date.now() - localStarted, ...fallback, final_status: 'success' }));
       return;
-    } catch (error) { lastReason = error?.category === 'busy' ? 'busy' : (classifyLocalFailure(error).category || 'provider_unavailable'); }
-    finally { if (releaseLocal) releaseLocal(); }
+    } catch (error) {
+      lastReason = error?.category === 'busy' ? 'busy' : (classifyLocalFailure(error).category || 'provider_unavailable');
+      if (localActive !== undefined) {
+        const attempt = attempts.at(-1);
+        attempt.elapsed_ms = elapsedMs(localActive);
+        attempt.failure = metricFailure(lastReason);
+      }
+    } finally {
+      timing.local_queue_ms ??= elapsedMs(localQueued);
+      if (releaseLocal) releaseLocal();
+    }
+    recordFailure(lastReason);
     const status = lastReason === 'deadline_exceeded' ? 504 : 503;
     sendJson(status, failure(status, lastReason).body); console.info(JSON.stringify({ run_id: runId, delivery_id: req.headers['x-amadeus-delivery-id'] || 'unknown', origin: req.headers['x-amadeus-origin'] || 'unknown', modality: 'voice', source: 'reply_envelope', tts_requested: true, deadline_ms: deadlineMs, final_status: 'failed', fallback_reason: lastReason }));
   });

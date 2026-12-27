@@ -15,7 +15,7 @@ export function oggOpusDurationMs(audio: Buffer): number | undefined {
   return Math.round(Number(granule) / 48);
 }
 
-async function recordSpeechMetric(entry: { ts: number; model: string; voice: string; ok: boolean; audio_ms?: number; synth_ms: number }): Promise<void> {
+async function recordSpeechMetric(entry: { ts: number; model: string; voice: string; ok: boolean; audio_ms?: number; synth_ms: number; waveform_ms?: number; tts_trace?: string }): Promise<void> {
   try {
     await appendFile(SPEECH_METRICS_PATH, `${JSON.stringify(entry)}\n`, 'utf8');
   } catch { /* best-effort metric logging must never block speech delivery */ }
@@ -96,11 +96,16 @@ export function createDeliverySpeech(api: OpenClawPluginApi) {
       throw new Error('speech_audio_invalid');
     }
     const synthMs = Date.now() - synthStart;
+    const trace = response.headers.get('x-amadeus-tts-trace');
+    const ttsTrace = trace && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(trace) ? trace : undefined;
     const providerModel = response.headers.get('x-amadeus-tts-provider')?.trim() || model;
     const audioMs = oggOpusDurationMs(audio);
+    const waveformStart = performance.now();
     const waveform = await opusWaveform(audio);
-    void recordSpeechMetric({ ts: Date.now(), model: providerModel, voice, ok: true, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs });
-    api.logger?.info?.(`amadeus speech ${JSON.stringify({ model: providerModel, voice, emotion, audio_bytes: audio.length, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs })}`);
-    return { audio, durationMs: audioMs, mimeType: 'audio/ogg; codecs=opus', ...(waveform ? { waveform } : {}) };
+    const metric = { model: providerModel, voice, ...(audioMs !== undefined ? { audio_ms: audioMs } : {}), synth_ms: synthMs,
+      waveform_ms: Math.round((performance.now() - waveformStart) * 1000) / 1000, ...(ttsTrace ? { tts_trace: ttsTrace } : {}) };
+    void recordSpeechMetric({ ts: Date.now(), ok: true, ...metric });
+    api.logger?.info?.(`amadeus speech ${JSON.stringify({ ...metric, emotion, audio_bytes: audio.length })}`);
+    return { audio, durationMs: audioMs, mimeType: 'audio/ogg; codecs=opus', ...(waveform ? { waveform } : {}), ...(ttsTrace ? { ttsTrace } : {}) };
   };
 }

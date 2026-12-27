@@ -30,3 +30,31 @@ an independent cloud clone by setting the non-secret
 agent's cloud request uses its own clone id and speech direction. If the Okabe
 id is unset, his request stays local-only and still cannot fall back to
 Kurisu's voice.
+
+### Speech timings
+
+Join one 9Router `/app/data/tts-metrics.jsonl` row and one Lab
+`/data/speech-metrics.jsonl` row by `tts_trace`. The bridge generates a fresh
+random UUID for each request. The corresponding WhatsApp `amadeus delivery`
+event includes the same value in `speech_timing.tts_trace`. Use the existing
+delivery event's run ID to select the conversation. Exclude unpaired rows,
+saved clips, smoke requests and failed sends from successful chat percentiles.
+Report their counts separately. Missing timings are unknown.
+
+- `bridge_ms` includes queueing and all attempts. Each `attempts[]` entry
+  measures one provider attempt. A cooldown skip creates no attempt.
+  Terminal errors have `ok: false` and no top-level model.
+- `upstream.headers_ms`, `first_byte_ms`, `first_kib_ms`, `last_byte_ms` and
+  `end_ms` are offsets from the start of the same fetch. The first nonempty
+  body chunk may only contain container headers. Fish reports the optional
+  first KiB milestone when reached. Last minus first measures the observed
+  receive interval, which can include continuing synthesis. These offsets
+  are nested in `request_ms`. Do not add them together.
+- `processing_ms` measures the bridge audio step. Split by `audio_path`
+  (`opus_gain`, `passthrough` or `ffmpeg`). Lab `synth_ms` covers the full
+  router round trip. Lab then measures `waveform_ms`.
+- WhatsApp `prepare_ms` includes synthesis and waveform generation.
+  `voice_send_ms` and `text_send_ms` time the adapter calls.
+  `voice_sent_at_ms` and `text_sent_at_ms` are epoch milliseconds on
+  successful adapter returns. They do not measure handset receipt.
+  `duration_ms` remains playback length.

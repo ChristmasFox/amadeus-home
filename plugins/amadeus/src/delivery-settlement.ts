@@ -3,6 +3,15 @@ import type { SpeakerVoiceId } from './speech-profile.js';
 
 export type DeliveryReceipt = Readonly<{ messageId?: string }>;
 export type AttachmentPrimitive = 'image' | 'document' | 'video';
+type SpeechTiming = {
+  tts_trace?: string;
+  prepare_ms?: number;
+  voice_send_ms?: number;
+  voice_sent_at_ms?: number;
+  text_send_ms?: number;
+  text_sent_at_ms?: number;
+};
+const elapsedMs = (start: number) => Math.round((performance.now() - start) * 1000) / 1000;
 export type DeliveryTelemetry = Readonly<{
   run_id: string; delivery_id: string; channel: string;
   part_kinds: readonly DeliveryPart['kind'][]; attachment_count: number;
@@ -11,12 +20,13 @@ export type DeliveryTelemetry = Readonly<{
   provider_primitives: readonly ('text' | 'voice' | AttachmentPrimitive)[];
   final_status: 'silent' | 'sent' | 'duplicate' | 'text_fallback' | 'failed';
   duration_ms?: number; speech_error?: 'timeout' | 'too_long' | 'configuration' | 'synthesis';
+  speech_timing?: Readonly<SpeechTiming>;
   failure_stage?: 'text' | 'tts' | 'voice' | 'attachment'; fallback_reason?: string;
 }>;
 export type DeliverySettlementContext = { settled: Map<string, DeliveryTelemetry>; inFlight: Map<string, Promise<DeliveryTelemetry>> };
 export type DeliverySettlementAdapters = Readonly<{
   sendText(part: { kind: 'text'; text: string }): Promise<DeliveryReceipt>;
-  synthesize(input: { text: string; emotion: DeliveryEmotion; clipId?: VoicePart['clipId']; deadlineAt: number; speakerVoice?: SpeakerVoiceId }): Promise<{ audio: Buffer; mimeType: string; waveform?: Uint8Array; durationMs?: number | undefined }>;
+  synthesize(input: { text: string; emotion: DeliveryEmotion; clipId?: VoicePart['clipId']; deadlineAt: number; speakerVoice?: SpeakerVoiceId }): Promise<{ audio: Buffer; mimeType: string; waveform?: Uint8Array; durationMs?: number | undefined; ttsTrace?: string }>;
   sendVoice(part: VoicePart, audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendAttachment(part: AttachmentPart): Promise<DeliveryReceipt & { providerPrimitive: AttachmentPrimitive }>;
   now?: () => number; deadlineMs?: number; record?: (telemetry: DeliveryTelemetry) => void;
@@ -51,9 +61,12 @@ async function settleOnce(envelope: DeliveryEnvelope, adapters: DeliverySettleme
   if (envelope.silent) return telemetry(envelope, 'silent');
   const primitives: Array<'text' | 'voice' | AttachmentPrimitive> = [];
   const now = adapters.now ?? Date.now;
-  const speech: { duration_ms?: number; speech_error?: NonNullable<DeliveryTelemetry['speech_error']> } = {};
+  const timing: SpeechTiming | undefined = envelope.channel === 'whatsapp' && envelope.parts[0]?.kind === 'voice' ? {} : undefined;
+  const speech: { duration_ms?: number; speech_error?: NonNullable<DeliveryTelemetry['speech_error']>; speech_timing?: SpeechTiming } =
+    timing ? { speech_timing: timing } : {};
   for (const part of envelope.parts) {
     if (part.kind === 'voice') {
+      const preparing = performance.now();
       let audio: Awaited<ReturnType<DeliverySettlementAdapters['synthesize']>>;
       try { audio = await adapters.synthesize({ text: part.speechText, emotion: part.emotion, ...(part.clipId ? { clipId: part.clipId } : {}), deadlineAt: now() + (adapters.deadlineMs ?? 110_000) }); }
       catch (error) {
@@ -62,13 +75,32 @@ async function settleOnce(envelope: DeliveryEnvelope, adapters: DeliverySettleme
           : message === 'speech_deadline_exceeded' || (error instanceof Error && error.name === 'TimeoutError') ? 'timeout'
           : ['speech_route_invalid','speech_credential_unavailable'].includes(message) ? 'configuration' : 'synthesis';
         continue;
+      } finally {
+        if (timing) timing.prepare_ms = elapsedMs(preparing);
       }
       if (typeof audio.durationMs === 'number' && Number.isFinite(audio.durationMs) && audio.durationMs > 0) speech.duration_ms = audio.durationMs;
-      try { await adapters.sendVoice(part, audio); primitives.push('voice'); }
+      const { ttsTrace, ...media } = audio;
+      if (timing && ttsTrace) timing.tts_trace = ttsTrace;
+      const sending = performance.now();
+      try {
+        await adapters.sendVoice(part, media);
+        if (timing) timing.voice_sent_at_ms = Date.now();
+        primitives.push('voice');
+      }
       catch { return telemetry(envelope, 'failed', { ...speech, provider_primitives: primitives, failure_stage: 'voice', fallback_reason: 'voice_send_failed' }); }
+      finally { if (timing) timing.voice_send_ms = elapsedMs(sending); }
     } else {
       try {
-        if (part.kind === 'text') { await adapters.sendText(part); primitives.push('text'); }
+        if (part.kind === 'text') {
+          const sending = performance.now();
+          try {
+            await adapters.sendText(part);
+            if (timing) timing.text_sent_at_ms = Date.now();
+            primitives.push('text');
+          } finally {
+            if (timing) timing.text_send_ms = (timing.text_send_ms ?? 0) + elapsedMs(sending);
+          }
+        }
         else { const result = await adapters.sendAttachment(part); primitives.push(result.providerPrimitive); }
       } catch {
         return telemetry(envelope, 'failed', { ...speech, provider_primitives: primitives, failure_stage: part.kind, fallback_reason: `${part.kind}_delivery_failed` });

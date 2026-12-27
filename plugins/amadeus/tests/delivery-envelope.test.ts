@@ -28,6 +28,33 @@ test('voice + visible text preserves explicit order without JSON', async () => {
   await settleDelivery(envelope, adapters(calls), createDeliverySettlementContext());
   assert.deepEqual(calls, ['tts:結論です。', 'voice', `text:${text.text}`]);
 });
+test('speech timings stay in telemetry and each sent timestamp follows its adapter receipt', async () => {
+  const calls: string[] = [];
+  const envelope = decodeAgentReply(context, wire([voice, text])).envelope;
+  const trace = '9602da6e-0d54-4880-a3c6-9bf00212a855';
+  const ledger = createDeliverySettlementContext();
+  let voiceDone = 0, textDone = 0;
+  const timed: DeliverySettlementAdapters = {
+    ...adapters(calls),
+    synthesize: async () => ({ audio: Buffer.from('audio'), mimeType: 'audio/ogg', durationMs: 12345, ttsTrace: trace }),
+    sendVoice: async (_, media) => {
+      assert.ok(!('ttsTrace' in media));
+      calls.push('voice');
+      voiceDone = Date.now();
+      return {};
+    },
+    sendText: async () => { calls.push('text'); textDone = Date.now(); return {}; },
+  };
+  const result = await settleDelivery(envelope, timed, ledger);
+  const timing = result.speech_timing!;
+  assert.equal(result.duration_ms, 12345);
+  assert.equal(timing.tts_trace, trace);
+  assert.ok(timing.prepare_ms! >= 0 && timing.voice_send_ms! >= 0 && timing.text_send_ms! >= 0);
+  assert.ok(timing.voice_sent_at_ms! >= voiceDone && timing.voice_sent_at_ms! <= textDone);
+  assert.ok(timing.text_sent_at_ms! >= textDone);
+  assert.equal((await settleDelivery(envelope, timed, ledger)).speech_timing, undefined);
+  assert.deepEqual(calls, ['voice', 'text']);
+});
 test('decoder accepts reordered keys and whitespace, freezes parts', () => {
   const result = decodeAgentReply(context, ` { "parts": [ {"text":"ok", "kind":"text"} ], "silent": false, "version": 2 } `);
   assert.equal(result.status, 'structured'); assert.ok(Object.isFrozen(result.envelope.parts)); assert.ok(Object.isFrozen(result.envelope.parts[0]));
@@ -169,6 +196,8 @@ test('internal origins always silence, inbound voice policy uses the visible fal
 test('TTS failure uses only typed text fallback, no implicit speech or raw JSON', async () => {
   const calls: string[] = []; const result = await settleDelivery(decodeAgentReply(context,wire([voice,text])).envelope, { ...adapters(calls), synthesize: async () => { throw new Error('private provider detail'); } }, createDeliverySettlementContext());
   assert.deepEqual(calls,[`text:${text.text}`]); assert.equal(result.final_status,'text_fallback'); assert.equal(result.fallback_reason,'tts_failed');
+  assert.equal(result.speech_timing?.voice_sent_at_ms, undefined);
+  assert.ok(result.speech_timing?.text_sent_at_ms);
 });
 test('text/voice/attachment send failures cannot trigger duplicate text or compression fallback', async () => {
   for (const stage of ['text','voice','attachment'] as const) {
@@ -178,6 +207,8 @@ test('text/voice/attachment send failures cannot trigger duplicate text or compr
       ...(stage==='voice'?{sendVoice:async()=>{calls.push('voice-failed');throw new Error('fail');}}:{}),
       ...(stage==='attachment'?{sendAttachment:async()=>{calls.push('document-failed');throw new Error('fail');}}:{}),
     },createDeliverySettlementContext()); assert.equal(result.final_status,'failed'); assert.equal(result.failure_stage,stage); assert.equal(calls.filter(x=>x.startsWith('text:')).length,stage==='attachment'?1:0);
+    assert.equal(!!result.speech_timing?.voice_sent_at_ms, stage !== 'voice');
+    assert.equal(!!result.speech_timing?.text_sent_at_ms, stage === 'attachment');
   }
 });
 for (const [mimeType, disposition] of [['image/png','document'],['image/jpeg','document'],['image/png','inline']] as const) test(`${mimeType} ${disposition} survives tool -> envelope -> WhatsApp`, async () => {
