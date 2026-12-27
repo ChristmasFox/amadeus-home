@@ -45,7 +45,7 @@ type ArtProgress =
   | { stage: 'drawing' | 'drawn'; completed?: number; total?: number };
 export type StickerProgress =
   | { stage: 'accepted' | 'preparing' | 'planning' | 'sheet' | 'sheetReady' | 'cutting' | 'redraw' | 'review' | 'packing' | 'sending' }
-  | { stage: 'making'; animated: boolean; total: number; requested?: number }
+  | { stage: 'making'; animated: boolean; sheet: boolean; total: number; requested?: number }
   | { stage: 'repair'; position: number }
   | { stage: 'proof' | 'made'; completed: number; total: number };
 
@@ -81,7 +81,8 @@ function progressLabel(artist: Artist, event: StickerProgress | ArtProgress, ani
   }
   const label = event.stage === 'drawing' ? library[artist].clock : labels[event.stage][artist];
   if (!('total' in event) || !event.total || event.total <= 1) return label;
-  if (!animated && (event.stage === 'making' || event.stage === 'proof' || event.stage === 'made')) return label;
+  // Sheets have their own stages. Static finishing would restart the proof count after review.
+  if ((event.stage === 'making' && event.sheet) || (event.stage === 'made' && !animated)) return label;
   const count = event.stage === 'making' ? 0 : event.completed;
   return count === undefined ? label : label + ' ' + count + '/' + event.total;
 }
@@ -143,7 +144,7 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
       const sameStep = progress.stage === event.stage && (event.stage === 'proof' || event.stage === 'made');
       progress = event;
       const at = now();
-      if (sameStep && (!animated || at - lastProgressAt < 1500)) return;
+      if (sameStep && (animated ? at - lastProgressAt < 1500 : event.stage === 'made')) return;
       lastProgressAt = at;
       receipt.refresh();
     },

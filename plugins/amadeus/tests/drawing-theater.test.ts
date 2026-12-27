@@ -105,30 +105,70 @@ test('sticker receipts use the requester voice and Mayuri scenes for every speak
   }
 });
 
-test('static sticker stages refresh on the timer without per-item edits or counts', async t => {
+test('static sheets and their local finishing steps never count cells as individual drawings', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let ms = 0;
   const edits: string[] = [];
   const job = drawingTheater('剪纸', 'main', 'sticker', () => {}, undefined, { now: () => ms });
   job.play(async body => { edits.push(body); });
-  job.progress({ stage: 'making', animated: false, total: 6 });
+  job.progress({ stage: 'making', animated: false, sheet: true, total: 6 });
   await flush();
   assert.match(edits.at(-1)!, /贴纸制作中 00:00/);
-  for (const stage of ['proof', 'made'] as const) {
-    job.progress({ stage, completed: 1, total: 6 });
+  for (const stage of ['sheet', 'sheetReady', 'cutting', 'review'] as const) {
+    job.progress({ stage });
     await flush();
-    const before = edits.length;
-    ms += 2_000;
-    job.progress({ stage, completed: 2, total: 6 });
-    await flush();
-    assert.equal(edits.length, before);
-    ms += 18_000;
-    t.mock.timers.tick(20_000);
-    await flush();
-    assert.match(edits.at(-1)!, stage === 'proof' ? /已出稿 00:20/ : /已制作 00:40/);
   }
+  job.progress({ stage: 'made', completed: 1, total: 6 });
+  await flush();
+  const before = edits.length;
+  ms += 2_000;
+  job.progress({ stage: 'made', completed: 2, total: 6 });
+  await flush();
+  assert.equal(edits.length, before);
+  ms += 18_000;
+  t.mock.timers.tick(20_000);
+  await flush();
+  assert.match(edits.at(-1)!, /已制作 00:20/);
   await job.finish('sent');
   assert.doesNotMatch(edits.join('\n'), /\d+\/\d+/);
+});
+
+test('independent static drawings count only finished proofs through the timer and never restart after review', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const actor of ['main', 'mayuri', 'okabe'] as const) {
+    let ms = 0;
+    const job = drawingTheater('', actor, 'sticker', () => {}, undefined, { now: () => ms });
+    const edits: string[] = [];
+    job.play(async body => { edits.push(body); });
+    job.progress({ stage: 'making', animated: false, sheet: false, total: 5 });
+    await flush();
+    assert.match(edits.at(-1)!, /0\/5 00:00/);
+    for (const [index, elapsed] of [78, 130, 173, 211, 261].entries()) {
+      ms = elapsed * 1000;
+      job.progress({ stage: 'proof', completed: index + 1, total: 5 });
+      await flush();
+      assert.ok(edits.at(-1)!.includes((index + 1) + '/5 '));
+      if (index === 2) {
+        ms = 178_000;
+        job.refresh();
+        await flush();
+        assert.match(edits.at(-1)!, /3\/5 02:58/);
+        ms += 20_000;
+        t.mock.timers.tick(20_000);
+        await flush();
+        assert.match(edits.at(-1)!, /3\/5 03:18/);
+      }
+    }
+    const afterProof = edits.length;
+    job.progress({ stage: 'review' });
+    await flush();
+    for (let completed = 1; completed <= 5; completed++) {
+      job.progress({ stage: 'made', completed, total: 5 });
+      await flush();
+    }
+    await job.finish('sent');
+    assert.doesNotMatch(edits.slice(afterProof).join('\n'), /\d+\/\d+/);
+  }
 });
 
 test('slow progress edits coalesce into one terminal edit unless the session resets', async () => {
@@ -142,12 +182,12 @@ test('slow progress edits coalesce into one terminal edit unless the session res
       await gate;
       edits.push(body);
     });
-    job.progress({ stage: 'making', animated: true, total: 2 });
+    job.progress({ stage: 'making', animated: true, sheet: false, total: 2 });
     job.progress({ stage: 'made', completed: 1, total: 2 });
     job.progress({ stage: 'packing' });
     job.progress({ stage: 'sending' });
     const done = job.finish('sent');
-    job.progress({ stage: 'making', animated: true, total: 2 });
+    job.progress({ stage: 'making', animated: true, sheet: false, total: 2 });
     active = !reset;
     release();
     await done;
@@ -166,12 +206,12 @@ test('task intros keep a single reaction separate from handoff prose and reject 
   }
 });
 
-test('single animated stickers never show fractions or change the story on a status edit', async () => {
-  for (const actor of ['main','mayuri','okabe'] as const) {
+test('single stickers never show fractions or change the story on a status edit', async () => {
+  for (const actor of ['main','mayuri','okabe'] as const) for (const animated of [false, true]) {
     const job = drawingTheater('', actor, 'sticker', () => {}, undefined, { now: () => 0 });
     const edits: string[] = [];
     job.play(async body => { edits.push(body); });
-    job.progress({ stage: 'making', animated: true, total: 1 });
+    job.progress({ stage: 'making', animated, sheet: false, total: 1 });
     await flush();
     for (const stage of ['proof','made'] as const) {
       job.progress({ stage, completed: 1, total: 1 });
@@ -221,7 +261,7 @@ test('a slow sticker brief shows planning before the sheet request even if the r
   await flush();
   assert.match(edits[1]!, /构思中～ 00:20/);
   ms = 29_036;
-  job.progress({ stage: 'making', animated: false, total: 9 });
+  job.progress({ stage: 'making', animated: false, sheet: true, total: 9 });
   await flush();
   job.progress({ stage: 'sheet' });
   await flush();

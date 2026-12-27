@@ -1242,6 +1242,55 @@ test('Mayuri can create after an empty draw, keeping the primary design, receipt
 const scenes = (count: number) => Array.from({ length: count }, (_, i) =>
   ({ prompt: '画面' + i, text: '后期字' + i, description: '作品简述' + i, quality: 'high' }));
 
+test('a sheet that exceeds the prompt budget counts the actual individual drawings', async () => {
+  const job = turn('mayuri');
+  const items = pair.map(item => ({ ...item, prompt: item.prompt.repeat(4_100) }));
+  await job.submit({ command: { action: 'batch', operation: 'create', items } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.requests.length, 2);
+  assert.match(job.messages.join('\n'), /剪剪贴贴～ 0\/2.*出稿啦～ 1\/2.*出稿啦～ 2\/2/s);
+  assert.doesNotMatch(job.messages.join(''), /画整版|裁切中/);
+});
+
+test('a five-sticker reference redraw shows each completed proof while the next image is pending', async t => {
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'sticker-redraw-')));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const dir = join(state, 'media/inbound');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, 'reference.png');
+  await writeFile(path, png);
+  const job = turn('mayuri', [path], state);
+  const items = scenes(5).map(item => ({ ...item, referenceMode: 'inspire' }));
+  let release!: () => void;
+  job.faults.holdSecond = new Promise(resolve => { release = resolve; });
+  let ready!: () => void;
+  const first = new Promise<void>(resolve => { ready = resolve; });
+  job.overrides.stickerRenderer = async (_, design) => {
+    const preview = Buffer.from(design.text!);
+    ready();
+    return { variants: [preview], preview };
+  };
+  assert.equal((await job.submit({ command: { action: 'batch', operation: 'create', items } }))?.details.status, 'queued');
+  job.plan.finalize({});
+  try {
+    await first;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(job.requests.length, 2);
+    assert.ok(job.messages.some(line => line.includes('剪剪贴贴～ 0/5')));
+    assert.ok(job.messages.at(-1)?.includes('出稿啦～ 1/5'));
+    assert.equal(job.packs.length, 0);
+  } finally {
+    release();
+    await Promise.all(job.jobs);
+  }
+  assert.equal(job.requests.length, 5);
+  assert.deepEqual(job.messages.flatMap(line => line.match(/\d+\/5/g) ?? []), ['0/5','1/5','2/5','3/5','4/5','5/5']);
+  assert.doesNotMatch(job.messages.join(''), /画整版|裁切中/);
+  assert.equal(job.packs.length, 1);
+  assert.equal(job.theaters, 1);
+});
+
 function taggedSticker(tag: number) {
   const card = Buffer.concat([webp, Buffer.from('4a554e4b020000000000', 'hex')]);
   card.writeUInt32LE(card.length - 8, 4);
@@ -1527,6 +1576,7 @@ for (const defect of ['split', 'review']) {
     const [sheet, repair] = job.requests.map(request => JSON.parse(request.prompt));
     assert.ok(job.messages.some(line => line.includes('正在验稿')));
     assert.ok(job.messages.some(line => line.includes('补画第 2 张')));
+    assert.doesNotMatch(job.messages.join(''), /\d+\/\d+/);
     if (defect === 'split') assert.deepEqual(stickerEvents(job.reports).find(e => e.rejectedBy)?.rejectedBy, { edge: 1 });
     assert.deepEqual(sheet.cells.flat()[1], { prompt: '午饭' });
     assert.equal(sheet.renderText, false);

@@ -413,7 +413,8 @@ for (const agent of ['main', 'okabe'])
         else assert.match(frames.at(-1)!, uncertain ? /还没确认送达/ : clarify ? /等待补充/ : failed ? /这次没成/ : /完成啦/);
         if (task === 'motion-pack') assert.ok(frames.some(frame => frame.includes('1/2')));
         else if (pack) {
-          assert.doesNotMatch(frames.join('\n'), /\d+\/\d+/);
+          assert.deepEqual(frames.flatMap(frame => frame.match(/\d+\/\d+/g) ?? []), ['0/2', '1/2', '2/2']);
+          assert.match(frames.join('\n'), /出稿啦～ 1\/2.*出稿啦～ 2\/2/s);
           assert.ok(frames.some(frame => frame.includes('打包中')));
         }
       }

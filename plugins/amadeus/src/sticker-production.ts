@@ -53,7 +53,7 @@ export async function stickerSource(api: OpenClawPluginApi, input: MakeSticker, 
 export function stickerPlans(input: MakeSticker, runId: string, mode: ReferenceMode, options: StickerOptions,
   animated: boolean, reference?: Buffer, visibleReference?: Buffer, draftDescription?: string) {
   let firstDesign: StickerOptions;
-  return [undefined, ...(input.extras ?? [])].map((extra, index) => {
+  const plans = [undefined, ...(input.extras ?? [])].map((extra, index) => {
     const intent = extra?.referenceMode ?? mode;
     const reuse = !!extra && !extra.prompt;
     const revision = input.action === 'revise' ? { ...options, ...lettering(extra ?? input, true) } : undefined;
@@ -75,9 +75,18 @@ export function stickerPlans(input: MakeSticker, runId: string, mode: ReferenceM
       description: extra?.description || extra?.text || input.description || design.text || draftDescription || '原创贴纸',
     };
   });
+  const first = plans[0]!;
+  const compatible = plans.length > 1 && first.item.action === 'create' &&
+    plans.every(({ item, design, reuse }) => !reuse && item.referenceMode === 'none' && !design.keepBackground &&
+      (item.quality ?? 'auto') === (first.item.quality ?? 'auto'));
+  const artwork = plans.map(plan => plan.artwork);
+  const grid = compatible ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout) : undefined;
+  const sheet = grid && grid.prompt.length <= MAX_ART_PROMPT ? grid : undefined;
+  return { plans, artwork, sheet };
 }
 
-type Plan = ReturnType<typeof stickerPlans>[number];
+type Production = ReturnType<typeof stickerPlans>;
+type Plan = Production['plans'][number];
 
 export type StickerTrace = (event: StickerProgress |
   { stage: 'sent' | 'unknown' | 'failed' | 'clarify' | 'cancelled' | 'receipt' | 'receipt_failed' } |
@@ -90,7 +99,7 @@ export type StickerTrace = (event: StickerProgress |
   { stage: 'retry' | 'local_failure'; reason: StickerLocalFailure['reason'] } |
   { stage: 'archived'; completed: number; total: number }) => void;
 
-export async function prepareStickers(api: OpenClawPluginApi, scope: string, plans: Plan[],
+export async function prepareStickers(api: OpenClawPluginApi, scope: string, { plans, artwork, sheet }: Production,
   { stickerRenderer: render = renderStickerProofs, stickerSheetSplitter: split = splitStickerSheet,
     stickerProofReview: review = reviewStickerProofs }: StickerDeliveryOptions,
   active: () => boolean, generationFailed: (error: unknown, id: string) => void,
@@ -99,12 +108,6 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, pla
     if (!active()) throw Error('sticker_cancelled');
   };
   const first = plans[0]!;
-  const compatible = plans.length > 1 && first.item.action === 'create' &&
-    plans.every(({ item, design, reuse }) => !reuse && item.referenceMode === 'none' && !design.keepBackground &&
-      (item.quality ?? 'auto') === (first.item.quality ?? 'auto'));
-  const artwork = plans.map(plan => plan.artwork);
-  const grid = compatible ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout) : undefined;
-  const sheet = grid && grid.prompt.length <= MAX_ART_PROMPT ? grid : undefined;
   async function generate(plan: Plan, id = plan.itemId, grid?: ReturnType<typeof sheetRequest>) {
     check();
     const remote = ['create', 'edit', 'animate'].includes(plan.item.action);
