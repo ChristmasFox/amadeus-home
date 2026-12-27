@@ -5,6 +5,7 @@ import { getChannelRuntimeContext } from 'openclaw/plugin-sdk/channel-runtime-co
 import { ownerRouting } from './config.js';
 import { ownerDigits } from './dm-digest.js';
 import { StickerLocalFailure } from './sticker-local.js';
+import { soundDelivery, type SoundSender } from './sound-sticker.js';
 import { stickerLimit } from './mayuri-art.js';
 
 export type StickerPack = {
@@ -20,7 +21,7 @@ type PackListener = {
   assertSendReady(to: string): Promise<void>;
   sendOwnerStickerPack(to: string, pack: StickerPack, messageId: string): Promise<PackReceipt>;
 };
-type Controller = { getActiveListener(): PackListener | undefined };
+type Controller = { getActiveListener(): (PackListener & SoundSender) | undefined };
 
 // Use the image's existing Pillow runtime. Preserve WebP bytes (including
 // animation) and produce a stored ZIP, a tray icon and the chat preview.
@@ -154,10 +155,21 @@ export function packDelivery(owner: () => Promise<string | undefined>, listener:
 }
 
 export function registerStickerPackPreview(api: OpenClawPluginApi) {
-  const deliver = packDelivery(async () => ownerRouting(api).ownerWhatsappAccountId === 'secondary' ? ownerDigits(api) : undefined,
+  const owner = async () => ownerRouting(api).ownerWhatsappAccountId === 'secondary' ? ownerDigits(api) : undefined;
+  const listener =
     () => (getChannelRuntimeContext({
       channelRuntime: api.runtime.channel, channelId: 'whatsapp', accountId: 'secondary', capability: 'connection-controller',
-    }) as Controller | undefined)?.getActiveListener());
+    }) as Controller | undefined)?.getActiveListener();
+  const deliver = packDelivery(owner, listener);
+  const sound = soundDelivery(owner, listener);
+  api.registerGatewayMethod('amadeus.sticker.sound.preview', async ({ params, respond }) => {
+    try { respond(true, await sound(params)); }
+    catch (error) {
+      const reason = error instanceof Error && /^(invalid_request|invalid_audio|invalid_animation|invalid_sticker_size|owner_unavailable|missing_receipt)$/u.test(error.message)
+        ? error.message : 'delivery_failed';
+      respond(false, undefined, { code: 'UNAVAILABLE', message: reason });
+    }
+  }, { scope: 'operator.admin' });
   api.registerGatewayMethod('amadeus.sticker.pack.preview', async ({ params, respond }) => {
     try { respond(true, await deliver(params)); }
     catch (error) {

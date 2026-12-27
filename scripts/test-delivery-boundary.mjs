@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { amadeusRelayStickerPack } from '../integrations/openclaw/delivery-boundary/install.mjs';
+import { amadeusRelayStickerPack, amadeusRelaySoundSticker } from '../integrations/openclaw/delivery-boundary/install.mjs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
@@ -1799,6 +1799,32 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
         return options.messageId;
       },
     };
+    const soundPayload = { sticker: Buffer.from('webp'), sound: Buffer.from('opus'), seconds: 2 };
+    const soundLib = { ...baileys, async prepareWAMessageMedia(media) {
+      if (media.audio) return { audioMessage: { directPath: '/audio', seconds: media.seconds } };
+      return { stickerMessage: { directPath: '/sticker', isAnimated: media.isAnimated } };
+    } };
+    let soundSends = 0;
+    const soundSocket = { ...socket, async relayMessage(to, message, options) {
+      assert.equal(to, jid);
+      assert.deepEqual(Object.keys(message), ['audioStickerMessage']);
+      const item = message.audioStickerMessage.message.stickerMessage;
+      assert.equal(item.isAnimated, true);
+      assert.equal(item.audioMessage.seconds, 2);
+      soundSends++;
+      ev.emit('messages.update', [{ key: { id, fromMe: true }, update: { status: 3 } }]);
+      return options.messageId;
+    } };
+    await assert.rejects(amadeusRelaySoundSticker(soundSocket, '123@g.us', soundPayload, id, soundLib), /invalid_sound/);
+    await assert.rejects(amadeusRelaySoundSticker(soundSocket, jid, soundPayload, id, {
+      ...soundLib, async prepareWAMessageMedia(media) {
+        if (media.audio) throw Error('audio_failed');
+        return soundLib.prepareWAMessageMedia(media);
+      },
+    }), /audio_failed/);
+    assert.equal((await amadeusRelaySoundSticker(soundSocket, jid, soundPayload, id, soundLib)).packDelivered, true);
+    assert.equal(soundSends, 1);
+    assert.equal(ev.listenerCount('messages.update'), 0);
     const relay = (sock, to = jid) => amadeusRelayStickerPack(sock, to, pack, id, baileys);
     await assert.rejects(relay(socket, 'test@g.us'), /invalid_sticker_pack/);
     assert.deepEqual(uploads, []);

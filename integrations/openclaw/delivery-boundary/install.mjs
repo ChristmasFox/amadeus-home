@@ -15,15 +15,33 @@ export const PIN = Object.freeze({
 });
 function parser(hostRoot) { return createRequire(join(hostRoot, 'package.json'))('acorn'); }
 // The pinned WhatsApp client (Baileys 7.0.0-rc14) has StickerPackMessage
-// but predates the native pack sender. Keep the three small format additions
-// pinned to its exact sources. Remove once the channel ships the 7.2.4 API.
+// but predates the native pack and sound senders. Keep format additions
+// pinned to its exact sources. Remove once the channel ships native support for both.
 // https://baileys.wiki/release-notes/v7-2-4
+// Outbound only. rc14 drops unknown fields during fromObject, so attach
+// these after constructing the ordinary message. No inbound schema changes.
+function soundField(type, indent, field, tag, nested) {
+  const pad = ' '.repeat(indent);
+  const start = `
+${pad}${type}.encode = function encode(m, w) {
+${pad}    if (!w)
+${pad}        w = $Writer.create();`;
+  return [start, start + `
+${pad}    if (m.${field} != null && Object.hasOwnProperty.call(m, "${field}"))
+${pad}        $root.proto.Message.${nested}.encode(m.${field}, w.uint32(${tag * 8 + 2}).fork()).ldelim();`];
+}
+
 const packSupport = [
+  ['../WAProto/index.js', '87c18c860e17ec66ecd5e1e5d4cf95a901bc4968d3318ad9238a66e20eee1684', [
+    soundField('Message', 8, 'audioStickerMessage', 134, 'FutureProofMessage'),
+    soundField('StickerMessage', 12, 'audioMessage', 26, 'AudioMessage'),
+  ]],
   ['Defaults/index.js', 'e89ef7fb3384c931b96918592b125bbbf96e5d177c0803a72ae437e7c46d7d64', [
     ["sticker: '/mms/image',", "sticker: '/mms/image',\n    'sticker-pack': '/mms/sticker-pack',\n    'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack',"],
     ["sticker: 'Image',", "sticker: 'Image',\n    'sticker-pack': 'Sticker Pack',\n    'thumbnail-sticker-pack': 'Sticker Pack Thumbnail',"],
   ]],
   ['Socket/messages-send.js', '81387f00b457ea28b481b1320bfdbf5ada766305f6f2bc7033931f49811519dc', [
+    ['const getMediaType = (message) => {', 'const getMediaType = (message) => {\n        if (message.audioStickerMessage) return "sticker";'],
     ['else if (message.stickerMessage) {', "else if (message.stickerPackMessage) return 'sticker_pack';\n        else if (message.stickerMessage) {"],
   ]],
   ['Utils/messages-media.js', '22730bc93f1728e6b5866f8d50af67cdcaff6e23a1260450ac7b4bd082e187c0', [
@@ -46,7 +64,9 @@ export async function installPackSupport(lib, verify = false) {
       return text.replace(before, after);
     }, original);
     if (current === next) continue;
-    if (verify || current !== original) throw Error('sticker_pack_patch_mismatch:' + file);
+    // The persistent WhatsApp install can already carry the pack-only patch.
+    const previous = file === 'Socket/messages-send.js' && current === original.replace(...edits[1]);
+    if (verify || (current !== original && !previous)) throw Error('sticker_pack_patch_mismatch:' + file);
     changes.push({ path, next });
   }
   for (const { path, next } of changes) {
@@ -108,12 +128,38 @@ export async function amadeusRelayStickerPack(sock, jid, pack, messageId, lib, q
   } }, { userJid: sock.user.id, messageId, quoted });
   if (!full.message?.stickerPackMessage || full.key.id !== messageId || full.key.remoteJid !== jid || !full.key.fromMe)
     throw Error('invalid_sticker_pack_message');
+  return amadeusRelayWithReceipt(sock, jid, full, messageId, proto, !quoted);
+}
+
+export async function amadeusRelaySoundSticker(sock, jid, payload, messageId, lib) {
+  const { sticker, sound, seconds } = payload;
+  if (!/^[1-9]\d{6,14}@s\.whatsapp\.net$/u.test(jid) || !/^[0-9A-F]{32}$/u.test(messageId) ||
+      !Buffer.isBuffer(sticker) || !Buffer.isBuffer(sound) || !Number.isInteger(seconds) || seconds < 1 || seconds > 10)
+    throw Error('invalid_sound_sticker');
+  const options = { jid, upload: sock.waUploadToServer };
+  const { stickerMessage } = await lib.prepareWAMessageMedia({
+    sticker, mimetype: 'image/webp', isAnimated: true, width: 512, height: 512,
+  }, options);
+  const { audioMessage } = await lib.prepareWAMessageMedia({
+    audio: sound, mimetype: 'audio/ogg; codecs=opus', seconds,
+  }, options);
+  if (!stickerMessage?.isAnimated || !audioMessage?.directPath || !stickerMessage.directPath)
+    throw Error('invalid_sound_upload');
+  const full = lib.generateWAMessageFromContent(jid, { stickerMessage }, { userJid: sock.user.id, messageId });
+  if (full.key.id !== messageId || full.key.remoteJid !== jid || !full.key.fromMe)
+    throw Error('invalid_sound_message');
+  stickerMessage.audioMessage = audioMessage;
+  full.message = { audioStickerMessage: { message: { stickerMessage } } };
+  return amadeusRelayWithReceipt(sock, jid, full, messageId, lib.proto, true);
+}
+
+async function amadeusRelayWithReceipt(sock, jid, full, messageId, proto, waitForDelivery) {
   const relay = async () => {
     if (await sock.relayMessage(jid, full.message, { messageId }) !== messageId) throw Error('missing_pack_receipt');
   };
   // Chat sends use the same provider acceptance boundary as a single sticker.
   // Standalone publications and owner previews also wait for a device receipt.
-  if (quoted) {
+  if (!waitForDelivery) {
     await relay();
     return full;
   }
@@ -166,6 +212,8 @@ export function installSource(original, template, hostRoot, statusTemplate) {
   output = output.slice(0, start) + 'const { reply, sendMedia } = amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage);\n' + output.slice(end);
   output += `
 ${amadeusRelayStickerPack.toString()}
+${amadeusRelaySoundSticker.toString()}
+${amadeusRelayWithReceipt.toString()}
 // Keep the stanza edit flag and original key. Only the body of the owner DM
 // progress edit changes. A failed relay must never become a new text message.
 async function amadeusWrappedEdit(sock, jid, content) {
@@ -226,8 +274,9 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['const sendTrackedMessage = async (jid, content, sendOptions) => {',
       'const sendTrackedMessage = async (jid, content, sendOptions, specialSend = false) => {'],
     ['const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:',
-      `if (specialSend === true || specialSend === "sticker-pack" || specialSend === "main-pack") {
+      `if (specialSend === true || specialSend === "sound-sticker" || specialSend === "sticker-pack" || specialSend === "main-pack") {
           const send = specialSend === true ? amadeusWrappedEdit(currentSock, jid, content) :
+            specialSend === "sound-sticker" ? amadeusRelaySoundSticker(currentSock, jid, content, sendOptions.messageId, await import('baileys')) :
             amadeusRelayStickerPack(currentSock, jid, content, sendOptions.messageId, await import('baileys'), sendOptions.quoted, specialSend === 'main-pack');
           const sent = await withWhatsAppSocketOperationTimeout("sendMessage", send, sendOperationTimeoutMs,
             () => trackLateAcceptedSend(jid, send));
@@ -236,12 +285,19 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
         }
         const result = await createWhatsAppSocketOperationTimeoutAdapter(currentSock, sendOperationTimeoutMs, { onSendMessageTimeout:`],
     ['if (!shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;',
-      'if (specialSend === true || specialSend === "sticker-pack" || specialSend === "main-pack" || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
+      'if (specialSend === true || specialSend === "sound-sticker" || specialSend === "sticker-pack" || specialSend === "main-pack" || !shouldRetryDisconnect() || !isRetryableSendDisconnectError(error)) throw error;'],
     ['async function processMessage(params) {\n\tconst admission', 'async function processNativeWhatsAppMessage(params) {\n\tconst admission'],
     ['const { finalize, ...replyPlan } = createWhatsAppReplyPlan({', 'const { finalize, ...replyPlan } = createWhatsAppReplyPlan({ amadeusTurn: params.amadeusTurn, amadeusQuoteSender: visibleReplyTo?.sender, amadeusQuoteId: visibleReplyTo?.id, dispatchReplyFromConfig: params.dispatchReplyFromConfig,'],
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,
+        sendOwnerSoundSticker: options.accountId === "secondary" ? async (jid, payload, messageId) => {
+          const ownerSession = 'agent:main:whatsapp:secondary:direct:+' + jid.split('@')[0];
+          if (!globalThis.__amadeusDeliveryBoundaryV2_20260930?.wrappedReceiptEdit?.(ownerSession, options.accountId))
+            throw Error('owner_unavailable');
+          const result = await socketSession.sendTrackedMessage(jid, payload, { messageId }, "sound-sticker");
+          return { ...normalizeWhatsAppSendResult(result, "sticker"), delivered: result.packDelivered };
+        } : undefined,
         sendOwnerStickerPack: options.accountId === "secondary" ? async (jid, pack, messageId) => {
           const ownerSession = 'agent:main:whatsapp:secondary:direct:+' + jid.split('@')[0];
           if (!globalThis.__amadeusDeliveryBoundaryV2_20260930?.wrappedReceiptEdit?.(ownerSession, options.accountId))
@@ -326,6 +382,7 @@ export function verifyLiveSource(live, template, hostRoot, statusTemplate) {
   const missing = expected.filter((key) => !actual.has(key));
   if (!live.includes('__amadeusDeliveryBoundaryV2_20260930')) missing.push('boundary_global');
   if (statusTemplate !== undefined && !live.includes(statusTemplate.trim())) missing.push('status_reaction_controller');
+  if (!live.includes('sendOwnerSoundSticker:') || !live.includes('amadeusRelaySoundSticker(')) missing.push('sound_sticker');
   if (!live.includes('sendOwnerStickerPack:') || !live.includes('amadeusRelayStickerPack(')) missing.push('sticker_pack');
   if (missing.length) throw new Error(`live_whatsapp_boundary_hooks_missing:${missing.join(',')}`);
   return expected;
