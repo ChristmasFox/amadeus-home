@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createTtsServer, buildCloudRequest, convertAudio, applyOpusHeaderGain, CLOUD_GAIN_DB, CLOUD_MODELS, LOCAL_PROVIDER } from './tts-bridge.mjs';
+import { createTtsServer, buildCloudRequest, convertAudio, applyOpusHeaderGain, CLOUD_GAIN_DB, CLOUD_MODELS, FREE_CLOUD_BUDGET_MS, PAID_CLOUD_BUDGET_MS, LOCAL_PROVIDER } from './tts-bridge.mjs';
 
 const key = 'k'.repeat(40), voice = 'a'.repeat(32);
 assert.equal(buildCloudRequest({ text: 'ティーナって言うな。', voiceId: voice, format: 'mp3', emotion: 'angry' }).input, '[composed, proud, slightly indignant, clear articulation, firm ending, conversational volume, no shouting] ティーナって言うな。');
@@ -39,6 +39,10 @@ const request = (model = 'amadeus-tts') => fetch(base + '/v1/audio/speech', { me
 try {
   let health = await (await fetch(base + '/healthz')).json();
   assert.deepEqual(health.fallbackOrder, [...CLOUD_MODELS, LOCAL_PROVIDER]);
+  assert.equal(health.freeCloudBudgetMs, 40_000);
+  assert.equal(health.paidCloudBudgetMs, 15_000);
+  assert.equal(FREE_CLOUD_BUDGET_MS, 40_000);
+  assert.equal(PAID_CLOUD_BUDGET_MS, 15_000);
   let result = await request(); assert.equal(result.status, 200); assert.equal(result.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[0]);
   assert.equal(metrics.length, 1);
   assert.equal(metrics[0].tts_trace, result.headers.get('x-amadeus-tts-trace'));
@@ -326,3 +330,43 @@ try {
   assert.equal(health.freeCloudCircuit.consecutiveFailures, 0);
   console.log('TTS free-cloud cooldown circuit breaker checks passed');
 } finally { cbServer.close(); }
+
+// Split cloud budgets: free tier gets a longer window than paid tier.
+const budgetServer = createTtsServer({
+  writeMetric: capture,
+  bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, cloudGainDb: 0,
+  freeCloudTimeoutMs: 140, paidCloudTimeoutMs: 40,
+  fetchFn: async (url, init) => {
+    if (!String(url).includes(':20128/')) {
+      return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+    }
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 80);
+      init.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      });
+    });
+    return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+  },
+});
+budgetServer.listen(0, '127.0.0.1'); await once(budgetServer, 'listening');
+const budgetBase = `http://127.0.0.1:${budgetServer.address().port}`;
+try {
+  const freeOk = await fetch(`${budgetBase}/v1/audio/speech`, {
+    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'amadeus-tts', voice: 'kurisu-v1', input: 'テスト。', response_format: 'mp3' }),
+  });
+  assert.equal(freeOk.status, 200);
+  assert.equal(freeOk.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[0]);
+
+  const paidTimeout = await fetch(`${budgetBase}/v1/audio/speech`, {
+    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'amadeus-paid', voice: 'kurisu-v1', input: 'テスト。', response_format: 'mp3' }),
+  });
+  assert.equal(paidTimeout.status, 200);
+  assert.equal(paidTimeout.headers.get('x-amadeus-tts-provider'), LOCAL_PROVIDER);
+  assert.equal(metrics.at(-1).attempts[0].model, CLOUD_MODELS[1]);
+  assert.equal(metrics.at(-1).attempts[0].failure, 'provider_timeout');
+  console.log('TTS split cloud budget checks passed');
+} finally { budgetServer.close(); }

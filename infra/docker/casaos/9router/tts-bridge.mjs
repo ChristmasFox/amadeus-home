@@ -31,7 +31,9 @@ export const MAX_CLOUD_RESPONSE_BODY = Math.ceil(MAX_AUDIO * 4 / 3) + 64 * 1024;
 export const DEFAULT_PORT = 20130;
 export const DEFAULT_DEADLINE_MS = 110_000;
 export const RESERVE_MS = 5_000;
-export const CLOUD_BUDGET_MS = 25_000;
+export const FREE_CLOUD_BUDGET_MS = 40_000;
+export const PAID_CLOUD_BUDGET_MS = 15_000;
+export const CLOUD_BUDGET_MS = FREE_CLOUD_BUDGET_MS;
 export const LOCAL_BUDGET_MS = 55_000;
 export const DEFAULT_CLOUD_TIMEOUT_MS = CLOUD_BUDGET_MS;
 export const DEFAULT_LOCAL_TIMEOUT_MS = LOCAL_BUDGET_MS;
@@ -421,7 +423,7 @@ function appendTtsMetric(metric) {
   return appendFile('/app/data/tts-metrics.jsonl', JSON.stringify(metric) + '\n', 'utf8');
 }
 
-export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudVoiceId, mayuriCloudVoiceId, mayuriV2CloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, fetchFn = fetch, spawnFn = spawn, writeMetric = appendTtsMetric, cloudTimeoutMs = CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB, cloudConcurrency = CLOUD_CONCURRENCY, localConcurrency = LOCAL_CONCURRENCY, maxQueued = MAX_TTS_QUEUE, nowFn = () => Date.now(), freeCloudCooldownMs = FREE_CLOUD_COOLDOWN_MS, freeCloudMaxCooldownMs = FREE_CLOUD_MAX_COOLDOWN_MS, freeCloudFailureThreshold = FREE_CLOUD_FAILURE_THRESHOLD }) {
+export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudVoiceId, mayuriCloudVoiceId, mayuriV2CloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, fetchFn = fetch, spawnFn = spawn, writeMetric = appendTtsMetric, cloudTimeoutMs = undefined, freeCloudTimeoutMs = cloudTimeoutMs ?? FREE_CLOUD_BUDGET_MS, paidCloudTimeoutMs = cloudTimeoutMs ?? PAID_CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB, cloudConcurrency = CLOUD_CONCURRENCY, localConcurrency = LOCAL_CONCURRENCY, maxQueued = MAX_TTS_QUEUE, nowFn = () => Date.now(), freeCloudCooldownMs = FREE_CLOUD_COOLDOWN_MS, freeCloudMaxCooldownMs = FREE_CLOUD_MAX_COOLDOWN_MS, freeCloudFailureThreshold = FREE_CLOUD_FAILURE_THRESHOLD }) {
   if (!bridgeKey || bridgeKey.length < 32 || !cloudKey || cloudKey.length < 20 || !/^[a-f0-9]{32}$/u.test(cloudVoiceId || '') || (okabeCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(okabeCloudVoiceId)) || (mayuriCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(mayuriCloudVoiceId)) || (mayuriV2CloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(mayuriV2CloudVoiceId)) || !localKey || localKey.length < 32) throw new Error('protected_tts_keys_required');
   validateCloudStyle(style); const endpoint = validCloudEndpoint(cloudUrl); const localEndpoint = new URL(localUrl);
   if (localEndpoint.protocol !== 'http:' || localEndpoint.port !== '18794' || localEndpoint.pathname !== '/v1/audio/speech') throw new Error('invalid_local_tts_endpoint');
@@ -433,7 +435,7 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudV
     const bridgeStart = performance.now();
     const runId = String(req.headers['x-amadeus-run-id'] || 'unknown').replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 96) || 'unknown';
     const sendJson = (status, body) => { const payload = Buffer.from(JSON.stringify(body)); res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': payload.length }); res.end(payload); };
-    if (req.url === '/healthz' && req.method === 'GET') return sendJson(200, { status: 'ready', model: 'amadeus-tts', localModel: LOCAL_MODEL, localProvider: LOCAL_PROVIDER, fallbackOrder: [...CLOUD_MODELS, LOCAL_PROVIDER], emotionControlsEnabled: emotionsEnabled, voice: VOICE_ID, supportedVoices: VOICE_IDS, deadlineMs: DEFAULT_DEADLINE_MS, cloudConcurrency, localConcurrency, maxQueued, freeCloudCircuit: freeCloudCircuit.status() });
+    if (req.url === '/healthz' && req.method === 'GET') return sendJson(200, { status: 'ready', model: 'amadeus-tts', localModel: LOCAL_MODEL, localProvider: LOCAL_PROVIDER, fallbackOrder: [...CLOUD_MODELS, LOCAL_PROVIDER], emotionControlsEnabled: emotionsEnabled, voice: VOICE_ID, supportedVoices: VOICE_IDS, deadlineMs: DEFAULT_DEADLINE_MS, freeCloudBudgetMs: FREE_CLOUD_BUDGET_MS, paidCloudBudgetMs: PAID_CLOUD_BUDGET_MS, cloudConcurrency, localConcurrency, maxQueued, freeCloudCircuit: freeCloudCircuit.status() });
     if (req.url !== '/v1/audio/speech' || req.method !== 'POST') return sendJson(404, failure(404, 'provider_unavailable').body);
     if (!authMatches(req.headers.authorization, bridgeKey)) return sendJson(401, failure(401, 'provider_unavailable').body);
     const size = Number(req.headers['content-length'] || 0);
@@ -498,7 +500,10 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudV
             primaryWasProbe = gate.isProbe;
           }
           const cloudStarted = Date.now();
-          const cloudDeadline = Math.min(deadlineAt - RESERVE_MS, cloudStarted + Math.min(cloudTimeoutMs, CLOUD_BUDGET_MS));
+          const modelBudgetMs = cloudModel === CLOUD_MODEL
+            ? Math.min(freeCloudTimeoutMs, FREE_CLOUD_BUDGET_MS)
+            : Math.min(paidCloudTimeoutMs, PAID_CLOUD_BUDGET_MS);
+          const cloudDeadline = Math.min(deadlineAt - RESERVE_MS, cloudStarted + modelBudgetMs);
           if (cloudDeadline <= cloudStarted) {
             lastReason = 'deadline_exceeded';
             break;
