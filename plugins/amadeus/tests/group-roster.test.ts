@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { IdentityStore } from '@agent/identity';
+import { identityAddAlias } from '../src/identity.js';
+import { configFor } from '../src/config.js';
 import { GROUP_VOICE_ANCHOR, groupIdFromSessionKey, registerGroupRoster, renderGroupRoster, renderLabAiRoster } from '../src/group-roster.js';
 import { discoverLabPersonas, parseWhatsAppCredsIdentity } from '../src/lab-personas.js';
 
@@ -78,6 +83,126 @@ test('the local group voice anchor quotes no literal gesture, sign-off or catchp
   assert.match(GROUP_VOICE_ANCHOR, /replyGuide/u);
   assert.match(GROUP_VOICE_ANCHOR, /工具给出的现成内容.*按工具返回的原样交付/u);
   assert.match(GROUP_VOICE_ANCHOR, /不套模板」只约束你自己说话时的措辞和句式/u);
+});
+
+test('a queued group roster is read-only, single-use and revalidated against the active turn and both SQLite writers', async t => {
+  const { registerDeliveryBoundary, DELIVERY_BOUNDARY_GLOBAL } = await import('../src/delivery-boundary.js');
+  const registry = globalThis as Record<string, unknown>;
+  const previous = registry[DELIVERY_BOUNDARY_GLOBAL];
+  const dir = await mkdtemp(join(tmpdir(), 'queued-roster-'));
+  t.after(async () => {
+    registry[DELIVERY_BOUNDARY_GLOBAL] = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const group = '101@g.us';
+  const route = { accountId: 'secondary', agentId: 'main', sessionKey: 'agent:main:whatsapp:group:' + group + ':thread:whatsapp-account-secondary' };
+  const db = join(dir, 'identity.sqlite');
+  const presets = join(dir, 'people.json');
+  const target = join(dir, 'target');
+  const seed = (addressAs: string) => writeFile(presets, JSON.stringify({ persons: [{
+    personId: 'alice', displayName: 'Alice', addressing: [{ scope: 'group', scopeId: group, addressAs }],
+  }] }));
+  await seed('first');
+  await writeFile(target, group);
+  const logs: string[] = [];
+  const hooks = new Map<string, (event: unknown, ctx: unknown) => { appendSystemContext?: string } | undefined>();
+  const pluginConfig = { identityDatabasePath: db, identityPresetsFile: presets, labChatterGroupTargetFile: target };
+  const api = {
+    config: {}, pluginConfig, logger: { info: (line: string) => logs.push(line), warn() {} },
+    on: (name: string, handler: (event: unknown, ctx: unknown) => undefined) => hooks.set(name, handler),
+  } as unknown as OpenClawPluginApi;
+  const boundary = registerDeliveryBoundary(api);
+  registerGroupRoster(api);
+  const list = IdentityStore.prototype.listAddressing;
+  const reads = t.mock.method(IdentityStore.prototype, 'listAddressing');
+  const ctx = { ...route, amadeusMessageId: 'm2', channel: 'whatsapp', trigger: 'user' };
+  const turn = (extra = {}) => hooks.get('before_prompt_build')!({}, { ...ctx, ...extra })?.appendSystemContext ?? '';
+  const prepare = () => boundary.prepareGroupRoster(route, group);
+  const staged = () => {
+    const slot = prepare();
+    assert.ok(slot);
+    slot.bind('m2');
+    return slot;
+  };
+  assert.equal(prepare(), undefined);
+  assert.equal(existsSync(db), false);
+  const original = turn();
+  assert.match(original, /first/u);
+  const slot = staged();
+  assert.equal(reads.mock.callCount(), 2);
+  assert.equal(turn(), original);
+  assert.equal(reads.mock.callCount(), 2, 'the prepared roster replaces the per-person queries');
+  assert.equal(turn(), original);
+  assert.equal(reads.mock.callCount(), 3, 'a retry reads fresh data');
+  slot.close();
+  assert.ok(logs.some(line => line.includes('roster') && line.includes('hit')));
+  assert.doesNotMatch(logs.join('\n'), /Alice|101@g\.us|secondary|m2|first/u);
+  assert.equal(boundary.prepareGroupRoster({ ...route, accountId: 'okabe' }, group), undefined);
+  assert.equal(boundary.prepareGroupRoster(route, '202@g.us'), undefined);
+  for (const other of [
+    { accountId: 'okabe' }, { agentId: 'mayuri' }, { amadeusMessageId: 'm1' },
+    { sessionKey: route.sessionKey.replace('101@', '202@') }, { sessionKey: route.sessionKey + ':thread:other' },
+    { channel: 'telegram' }, { messageProvider: 'telegram' }, { trigger: 'heartbeat' },
+    { inputProvenance: { kind: 'inter_session' } },
+  ]) {
+    const current = staged();
+    const count = reads.mock.callCount();
+    const result = turn(other);
+    if ('sessionKey' in other && other.sessionKey?.includes('202@')) assert.doesNotMatch(result, /Alice/u);
+    assert.equal(reads.mock.callCount(), count + 1);
+    current.close();
+  }
+  const stale = async (invalidate: () => unknown, expected: RegExp) => {
+    const current = staged();
+    const count = reads.mock.callCount();
+    await invalidate();
+    assert.match(turn(), expected);
+    assert.equal(reads.mock.callCount(), count + 1);
+    current.close();
+  };
+  await stale(() => hooks.get('before_reset')!({}, route), /first/u);
+  let now = performance.now();
+  const clock = t.mock.method(performance, 'now', () => now);
+  await stale(() => { now += 60_000; }, /first/u);
+  clock.mock.restore();
+  const noLogger = staged();
+  const fail = t.mock.method(api.logger, 'info', () => { throw Error('logger unavailable'); });
+  assert.equal(turn(), original);
+  fail.mock.restore();
+  noLogger.close();
+  await stale(() => writeFile(target, '202@g.us'), /first/u);
+  await writeFile(target, group);
+  await stale(() => identityAddAlias(configFor(api), {
+    personId: 'alice', alias: 'updatedAlias', source: 'confirmed', scope: 'global',
+  }, { senderIsOwner: true }), /updatedAlias/u);
+  const changeFromOutside = () => {
+    const other = new DatabaseSync(db);
+    try { other.exec("UPDATE addressing SET address_as = address_as || ' external'"); } finally { other.close(); }
+  };
+  await stale(changeFromOutside, /external/u);
+  reads.mock.mockImplementationOnce(function (this: IdentityStore, scope, id) {
+    const rows = list.call(this, scope, id);
+    changeFromOutside();
+    return rows;
+  });
+  assert.equal(prepare(), undefined, 'a writer during the roster read invalidates the whole snapshot');
+  await stale(() => seed('new preset'), /new preset/u);
+  const pending = staged();
+  const otherHooks = new Map(hooks);
+  registerGroupRoster({
+    ...api, pluginConfig: { identityDatabasePath: join(dir, 'other.sqlite'), labChatterGroupTargetFile: target },
+    on: (name: string, handler: (event: unknown, ctx: unknown) => undefined) => otherHooks.set(name, handler),
+  } as unknown as OpenClawPluginApi);
+  const other = otherHooks.get('before_prompt_build')!({}, ctx)?.appendSystemContext;
+  assert.ok(other);
+  assert.doesNotMatch(other, /Alice|new preset/u, 'an independent plugin registration uses its own database');
+  pending.close();
+  const old = staged();
+  old.close();
+  const count = reads.mock.callCount();
+  assert.match(turn(), /new preset/u);
+  assert.equal(reads.mock.callCount(), count + 1);
+  assert.ok(logs.some(line => line.includes('roster') && line.includes('stale')));
 });
 
 test('the anchor describes natural speech: nicknames over fixed catchphrases, no counting or position rules', () => {

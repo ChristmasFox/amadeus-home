@@ -58,3 +58,16 @@ Report their counts separately. Missing timings are unknown.
   `voice_sent_at_ms` and `text_sent_at_ms` are epoch milliseconds on
   successful adapter returns. They do not measure handset receipt.
   `duration_ms` remains playback length.
+
+### WhatsApp delivery context
+
+Lab marks the current session's speech instructions and receipt with
+`amadeus-speech-turn-v1`. The Codex adapter moves that block just before the
+last user message after it converts the request to Responses. This keeps the
+earlier prompt and history stable across delivery updates. The adapter accepts
+only the OpenClaw plugin section in instructions or leading developer messages.
+It leaves ambiguous requests unchanged and never writes to chat history.
+
+Run `node infra/docker/casaos/9router/test-speech-turn.mjs` at the repository
+root to check the plugin and adapter together. Compare provider cached tokens
+on the first model call of each turn. Count tool follow-ups separately.

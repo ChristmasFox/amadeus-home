@@ -537,13 +537,48 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       group: { mentions: { jids: mentions } },
       platform: { fromMe: false, senderJid, self: { jid, lid } },
     });
+    for (const fault of ['prepare', 'bind', 'close']) {
+      const calls = [];
+      const busy = Promise.withResolvers();
+      const check = step => { if (step === fault) throw Error(step); };
+      const enqueue = vm.runInNewContext(`${roundFunctions}\ncreateGroupRounds`, {
+        setTimeout, clearTimeout, Date, __amadeusDeliveryBoundaryV2_20260930: {
+          prepareGroupRoster() {
+            check('prepare');
+            return {
+              bind(id) { calls.push('bind:' + id); check('bind'); },
+              close() { calls.push('close'); check('close'); },
+            };
+          },
+        },
+      })(items => {
+        calls.push(items.map(({ msg }) => msg.event.id).join('+'));
+        if (calls.length === 1) return busy.promise;
+        return 'sent';
+      });
+      const send = n => enqueue('room', {
+        route: { accountId: 'primary' }, msg: { ...groupText(String(n)), receiveOrder: n },
+      }, 1);
+      const prior = assert.rejects(send(1), /previous_failed/u);
+      await tick(1);
+      const next = Promise.all([send(3), send(2)]);
+      busy.reject(Error('previous_failed'));
+      await prior;
+      assert.deepEqual(await next, ['sent', 'sent']);
+      const last = send(4);
+      await tick(1);
+      assert.equal(await last, 'sent');
+      assert.deepEqual(calls, fault === 'prepare' ? ['1', '2+3', '4'] : ['1', 'bind:3', '2+3', 'close', '4']);
+    }
     {
       const turns = [];
+      const prepared = [];
       const busy = Promise.withResolvers();
       const roundQueue = queue(900, {
         onMessage: msg => processAdmitted(msg, async ({ msg }) => {
           turns.push(msg);
           if (turns.length === 1) await busy.promise;
+          if (turns.length === 2) assert.deepEqual(prepared, ['room:room@g.us', 'later?']);
         }),
       });
       const processAdmitted = vm.runInNewContext(`
@@ -558,6 +593,12 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
         }
       `, {
         fanInChannelIngressLifecycles, setTimeout, clearTimeout, Date,
+        __amadeusDeliveryBoundaryV2_20260930: {
+          prepareGroupRoster(route, group) {
+            prepared.push(route.sessionKey + ':' + group);
+            return { bind: id => prepared.push(id), close: () => prepared.push('closed') };
+          },
+        },
         getSelfIdentity: () => ({}), resolveWhatsAppInboundPolicy: () => ({ account: {} }),
         resolveChannelContextVisibilityMode: () => 'filtered',
         resolveVisibleWhatsAppReplyContext: () => ({ body: 'visible' }),
@@ -584,6 +625,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       await tick(1);
       assert.equal(turns.length, 1);
       assert.equal(turns[0].payload.channelStructuredContext.length, 4);
+      assert.deepEqual(prepared, [], 'an idle queue does not prepare a second copy');
       assert.deepEqual(Array.from(turns[0].payload.mediaList, item => item.path), ['1', '2', '3', '4']);
       const first = chat('hi', alice);
       first.group.mentions.jids = [jid, bob];
@@ -594,9 +636,11 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       await roundQueue.enqueue(chat('later?', bob));
       await tick(1);
       assert.equal(turns.length, 1);
+      assert.deepEqual(prepared, ['room:room@g.us'], 'one roster for the whole next batch while the previous send is pending');
       busy.resolve();
       await tick(0);
       assert.equal(turns.length, 2);
+      assert.deepEqual(prepared, ['room:room@g.us', 'later?', 'closed']);
       assert.equal(turns[1].platform.senderJid, undefined);
       assert.equal(turns[1].amadeusMixedRound, true);
       assert.deepEqual(Array.from(turns[1].group.mentions.jids), [jid, bob]);
@@ -615,6 +659,7 @@ assert.equal(acornParse(withLifecycle).type, 'Program');
       await tick(900);
       assert.equal(turns[2].payload.body, '🙂');
       assert.equal(turns[2].amadeusRound, true);
+      assert.deepEqual(prepared, ['room:room@g.us', 'later?', 'closed']);
       assert.deepEqual(read.splice(0), ['🙂']);
 
       // A captionless native sticker is its own contribution even after someone else's text.

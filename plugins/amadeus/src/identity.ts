@@ -81,8 +81,12 @@ function object(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
+function storeKey(config: AmadeusConfig) {
+  return `${config.identityDatabasePath}\u0000${config.identityPresetsFile ?? ''}`;
+}
+
 function identityStore(config: AmadeusConfig): IdentityStore {
-  const key = `${config.identityDatabasePath}\u0000${config.identityPresetsFile ?? ''}`;
+  const key = storeKey(config);
   const existing = stores.get(key);
   if (existing) {
     if (config.identityPresetsFile) existing.refreshPresets(config.identityPresetsFile);
@@ -96,6 +100,23 @@ function identityStore(config: AmadeusConfig): IdentityStore {
 /** The reviewed forms of address for one group (empty when none are configured). */
 export function groupAddressing(config: AmadeusConfig, groupId: string): AddressingRecord[] {
   return identityStore(config).listAddressing('group', groupId);
+}
+
+/** Only borrow an open store. Opening or refreshing it can write presets. */
+export function prepareGroupAddressing(config: AmadeusConfig, groupId: string) {
+  const store = stores.get(storeKey(config));
+  if (!store) return;
+  // data_version covers other connections, total_changes covers our own.
+  const version = store.db.prepare('SELECT data_version, total_changes() AS writes FROM pragma_data_version');
+  const before = version.get();
+  if (!before) return;
+  const unchanged = () => {
+    const now = version.get();
+    return now?.data_version === before.data_version && now?.writes === before.writes;
+  };
+  const records = store.listAddressing('group', groupId);
+  if (!unchanged()) return;
+  return { records, current: (next: AmadeusConfig) => identityStore(next) === store && unchanged() };
 }
 
 export interface GroupMemberMention {

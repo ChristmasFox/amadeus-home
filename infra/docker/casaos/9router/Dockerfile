@@ -56,6 +56,9 @@ RUN node /opt/amadeus/patch-codex-video.mjs /usr/local/lib/node_modules/9router
 
 COPY infra/docker/casaos/9router/patch-openai-stream.mjs /opt/amadeus/patch-openai-stream.mjs
 RUN node /opt/amadeus/patch-openai-stream.mjs /usr/local/lib/node_modules/9router
+COPY infra/docker/casaos/9router/patch-speech-turn.mjs /opt/amadeus/patch-speech-turn.mjs
+RUN node /opt/amadeus/patch-speech-turn.mjs /usr/local/lib/node_modules/9router \
+    && node --check /usr/local/lib/node_modules/9router/app/.next-cli-build/server/chunks/5330.js
 
 COPY infra/docker/casaos/9router/patch-openai-edits.mjs /opt/amadeus/patch-openai-edits.mjs
 RUN node /opt/amadeus/patch-openai-edits.mjs /usr/local/lib/node_modules/9router

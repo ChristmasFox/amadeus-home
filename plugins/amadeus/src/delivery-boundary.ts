@@ -19,8 +19,9 @@ import { animationFailures, type AnimationStatus } from './animation-status.js';
 import { animationAgent, animationCheckpoint, restoreAnimation } from './animation-assets.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { groupAddressing, groupMemberWhatsAppMentions, resolveGroupMemberMentions } from './identity.js';
+import { prepareGroupRoster, type GroupRoute } from './group-roster.js';
 import { isOwnerDirectSession, nineRouterCompleter, ownerLookups, type Completer } from './dm-digest.js';
-import { configFor, ownerRouting } from './config.js';
+import { configFor, ownerRouting, type AmadeusConfig } from './config.js';
 import { bindImageDelivery, resolveRegisteredImageAsset, resolveRegisteredImageModelInput, importGeneratedCompletionAssets, type CompletionImageInput, type GeneratedCompletionAttachment } from './image-assets.js';
 import { createImageCaptionEnricher, normalizeImageCaption, type ImageCaptionEnricher } from './image-caption.js';
 import { fallbackMessage, createImageGenerationMessageEnricher, type ImageGenerationFailureReason, type ImageGenerationMessageEnricher, type ImageGenerationMessageKind, type ImageLifecycleMessageInput } from './image-generation-messages.js';
@@ -226,10 +227,10 @@ function isResetStatusNotice(payload: unknown): boolean {
   return row.isStatusNotice === true && typeof row.text === 'string' && /^✅\s*(?:Session reset|New session started|ACP session reset)\b/u.test(row.text.trim());
 }
 
-export function labGroupEnabled(api: OpenClawPluginApi, groupId: string): boolean {
+export function labGroupEnabled(api: OpenClawPluginApi, groupId: string, config?: AmadeusConfig): boolean {
   if (TEST_GROUP_IDS.has(groupId)) return true;
   try {
-    return groupId === readFileSync(configFor(api).labChatterGroupTargetFile, 'utf8').trim();
+    return groupId === readFileSync((config ?? configFor(api)).labChatterGroupTargetFile, 'utf8').trim();
   } catch {
     return false;
   }
@@ -1129,6 +1130,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
         isOwnerDirectSession(session, ownerLookups(api, {}).getSync());
     },
     groupRoundsEnabled: (groupId: string) => labGroupEnabled(api, groupId),
+    prepareGroupRoster: (route: GroupRoute, groupId: string) => prepareGroupRoster(api, route, groupId, labGroupEnabled),
     mainStickerGroup: (groupId: string) => !TEST_GROUP_IDS.has(groupId) && labGroupEnabled(api, groupId),
     externalAis: () => readExternalAis(configFor(api).externalAisFile),
     resolveGroupMemberMentions(groupId: string, text: string, excludeE164?: string): string {

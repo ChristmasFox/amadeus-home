@@ -265,20 +265,28 @@ export function patchWhatsAppNativeBatchingSource(original) {
   return patchGroupRounds(patchWhatsAppSingleTextSource(patchWhatsAppConversationBatchingSource(original)));
 }
 
-const roundMarker = 'amadeus-whatsapp-group-round-v2';
+const roundMarker = 'amadeus-whatsapp-group-round-v3';
 
 export function createGroupRounds(dispatch) {
   const queues = new Map();
+  function optionalRoster(read) {
+    try { return read(); } catch { return undefined; }
+  }
   async function drain(key, queue) {
     queue.running = true;
     while (queue.pending.length) {
       const batch = queue.pending.splice(0);
+      const roster = queue.roster;
+      queue.roster = undefined;
       batch.sort((a, b) => (a.params.msg.receiveOrder ?? 0) - (b.params.msg.receiveOrder ?? 0));
       try {
+        if (roster) optionalRoster(() => roster.bind(batch.at(-1).params.msg.event.id));
         const result = await dispatch(batch.map(item => item.params));
         for (const item of batch) item.resolve(result);
       } catch (error) {
         for (const item of batch) item.reject(error);
+      } finally {
+        if (roster) optionalRoster(() => roster.close());
       }
     }
     queues.delete(key);
@@ -293,6 +301,13 @@ export function createGroupRounds(dispatch) {
       const now = Date.now();
       queue.ready = Math.max(queue.ready ?? 0, now + delay);
       queue.timer = setTimeout(() => drain(key, queue), Math.min(queue.ready, queue.deadline) - now);
+    } else if (queue.pending.length === 1) {
+      queue.roster = optionalRoster(() => {
+        const { route, msg: { admission } } = params;
+        if (route.accountId === admission.accountId) {
+          return globalThis.__amadeusDeliveryBoundaryV2_20260930?.prepareGroupRoster?.(route, admission.conversation.id);
+        }
+      });
     }
     return item.promise;
   };
@@ -412,6 +427,14 @@ const enqueueGroupRound = createGroupRounds(dispatchGroupRound);
 
 export function patchGroupRounds(source) {
   if (source.includes(roundMarker)) return source;
+  const previous = source.indexOf('// amadeus-whatsapp-group-round-v2\n');
+  if (previous >= 0) {
+    const queue = source.slice(previous, source.indexOf('function mergeGroupRound(', previous));
+    if (createHash('sha256').update(queue).digest('hex') !== '0219d2a3f605ba1e6099eee741ee9400ec287ac85bab05ebb75adf0adafc4365') {
+      throw new Error('WhatsApp group round v2 queue mismatch');
+    }
+    return replaceOnce(source, queue, `// ${roundMarker}\n${createGroupRounds}\n`, 'WhatsApp group round v2 upgrade');
+  }
   const insert = (needle, replacement) => {
     source = replaceOnce(source, needle, replacement, 'WhatsApp group rounds: ' + needle.slice(0,40));
   };

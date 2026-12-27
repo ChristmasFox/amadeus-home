@@ -1,7 +1,7 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { AddressingRecord } from '@agent/identity';
-import { configFor } from './config.js';
-import { groupAddressing } from './identity.js';
+import { configFor, type AmadeusConfig } from './config.js';
+import { groupAddressing, prepareGroupAddressing } from './identity.js';
 import { discoverLabPersonas, readWhatsAppAccountIdentitySync, type LabPersona, type WhatsAppAccountIdentity } from './lab-personas.js';
 import { GROUP_VOICE_ANCHOR } from './voice-anchor.js';
 
@@ -81,10 +81,71 @@ export function renderLabAiRoster(
 
 export { GROUP_VOICE_ANCHOR };
 
+export type GroupRoute = { sessionKey: string; accountId: string; agentId: string };
+type QueuedRoster = GroupRoute & {
+  messageId?: string;
+  text: string | undefined;
+  started: number;
+  prepareMs: number;
+  current: (api: OpenClawPluginApi, config: AmadeusConfig) => boolean;
+};
+const queued = new Set<QueuedRoster>();
+
+export function prepareGroupRoster(
+  api: OpenClawPluginApi, route: GroupRoute, groupId: string,
+  enabled: (api: OpenClawPluginApi, group: string, config: AmadeusConfig) => boolean,
+) {
+  const { sessionKey, agentId, accountId } = route;
+  const thread = accountId === 'default' ? '' : ':thread:whatsapp-account-' + accountId;
+  if (!['main', 'okabe', 'mayuri'].includes(agentId) || !accountId || queued.size >= 64 ||
+      sessionKey !== `agent:${agentId}:whatsapp:group:${groupId}${thread}`) return;
+  const started = performance.now();
+  const prepared = prepareGroupAddressing(configFor(api), groupId);
+  if (!prepared) return;
+  const { current, records } = prepared;
+  const text = renderGroupRoster(records);
+  const slot: QueuedRoster = {
+    sessionKey, agentId, accountId, text, started, prepareMs: performance.now() - started,
+    current: (active, config) => enabled(active, groupId, config) && current(config),
+  };
+  queued.add(slot);
+  return {
+    bind(messageId: string) { slot.messageId = messageId; },
+    close() { queued.delete(slot); },
+  };
+}
+
+function takeQueuedRoster(api: OpenClawPluginApi, config: AmadeusConfig, ctx: Partial<GroupRoute> & {
+  amadeusMessageId?: string; channel?: string; trigger?: string; messageProvider?: string; inputProvenance?: { kind: string };
+}) {
+  if (!queued.size || !ctx.amadeusMessageId) return;
+  const slot = [...queued].find(row => row.sessionKey === ctx.sessionKey && row.messageId === ctx.amadeusMessageId);
+  if (!slot) return;
+  queued.delete(slot);
+  const now = performance.now();
+  let hit = false;
+  try {
+    hit = ctx.channel === 'whatsapp' && ctx.trigger === 'user' &&
+      (ctx.messageProvider === undefined || ctx.messageProvider === 'whatsapp') &&
+      (ctx.inputProvenance === undefined || ctx.inputProvenance.kind === 'external_user') &&
+      slot.agentId === ctx.agentId && slot.accountId === ctx.accountId && now - slot.started < 60_000 && slot.current(api, config);
+  } catch { hit = false; }
+  try {
+    api.logger.info('amadeus queued roster ' + JSON.stringify({
+      result: hit ? 'hit' : 'stale', prepare_ms: +slot.prepareMs.toFixed(3),
+      age_ms: Math.round(now - slot.started), verify_ms: +(performance.now() - now).toFixed(3),
+    }));
+  } catch {}
+  return hit ? slot : undefined;
+}
+
 export function registerGroupRoster(
   api: OpenClawPluginApi,
   readIdentity: (accountId: string) => WhatsAppAccountIdentity | undefined = readWhatsAppAccountIdentitySync,
 ): void {
+  api.on('before_reset', (_event, context) => {
+    for (const slot of queued) if (slot.sessionKey === context.sessionKey) queued.delete(slot);
+  });
   api.on('before_prompt_build', (_event, context) => {
     const isCompanionAgent = typeof context.sessionKey === 'string' && /^agent:(okabe|mayuri):/u.test(context.sessionKey);
     // The full Kurisu identity rule + voice anchor belongs to Kurisu; other unknown agents get nothing.
@@ -95,7 +156,9 @@ export function registerGroupRoster(
       ? renderLabAiRoster(discoverLabPersonas(api.config), agentIdFromSessionKey(context.sessionKey), readIdentity)
       : undefined;
     try {
-      const roster = renderGroupRoster(groupAddressing(configFor(api), groupId));
+      const config = configFor(api);
+      const ready = takeQueuedRoster(api, config, context);
+      const roster = ready ? ready.text : renderGroupRoster(groupAddressing(config, groupId));
       if (isCompanionAgent) {
         const text = [roster, labAiRoster].filter(Boolean).join('\n\n');
         return text ? { appendSystemContext: text } : undefined;
