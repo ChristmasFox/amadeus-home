@@ -436,3 +436,40 @@ test('manual pack keeps the approved title and checks it before claiming deliver
   assert.equal(await publishStickers(job, cards, name), undefined);
   assert.deepEqual(sent, [name]);
 });
+
+test('single main sticker checks readiness, preserves bytes and never retries an uncertain send', async t => {
+  const { publishSingleSticker } = await import('../src/sticker-publication.js');
+  const { validateStaticSticker } = await import('../src/animated-sticker.js');
+  assert.throws(() => validateStaticSticker(Buffer.alloc(100001)), /invalid_sticker_size/);
+  const { open } = fixture(t);
+  const album = open();
+  const group = 'fixture@g.us';
+  const bytes = image(1);
+  const unexpected = async (): Promise<never> => { throw Error('unexpected'); };
+  let calls = 0;
+  let active = true;
+  const job = {
+    album, group, key: 'single-test', current: () => active,
+    sender: () => ({
+      async assertSendReady(to: string) { assert.equal(to, group); },
+      publishMainStickerPack: unexpected, sendStickerCaption: unexpected,
+      async sendSticker(to: string, data: Buffer, { messageId }: { messageId: string }) {
+        assert.equal(to, group);
+        assert.deepEqual(data, bytes);
+        return { messageId, providerAccepted: ++calls === 1 };
+      },
+    }),
+  };
+  const validate = async (data: Buffer) => { assert.deepEqual(data, bytes); };
+  await assert.rejects(publishSingleSticker(job, bytes, unexpected), /unexpected/);
+  assert.equal(await publishSingleSticker(job, bytes, async () => { active = false; }), undefined);
+  assert.equal(album.shareStatus(job.key), undefined);
+  active = true;
+  const results = await Promise.all([job, { ...job, album: open() }].map(j => publishSingleSticker(j, bytes, validate)));
+  assert.equal(results.filter(r => r?.providerAccepted).length, 1);
+  assert.equal(album.shareStatus(job.key), 'complete');
+  const failed = { ...job, key: 'single-unconfirmed' };
+  await assert.rejects(publishSingleSticker(failed, bytes, validate), /missing_sticker_receipt/);
+  assert.equal(await publishSingleSticker({ ...failed, album: open() }, bytes, validate), undefined);
+  assert.equal(calls, 2);
+});

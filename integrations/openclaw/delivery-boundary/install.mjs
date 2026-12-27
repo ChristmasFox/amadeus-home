@@ -291,6 +291,14 @@ function amadeusReplyTransport(chatJid, groupMetadata, sendTrackedMessage) {
     ['detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);',
       'detachMessagesUpsert = socketSession.listen("messages.upsert", handleMessagesUpsertEvent);\n\t\tfor (const batch of sock.amadeusTakeStartupMessages?.() ?? []) handleMessagesUpsertEvent(batch);'],
     ['sendReaction: sendApi.sendReaction', `sendReaction: sendApi.sendReaction,
+        sendOwnerSingleSticker: options.accountId === "secondary" ? async (jid, bytes, { messageId }) => {
+          const ownerSession = 'agent:main:whatsapp:secondary:direct:+' + jid.split('@')[0];
+          if (!/^[1-9][0-9]{6,14}@s[.]whatsapp[.]net$/.test(jid) ||
+              !globalThis.__amadeusDeliveryBoundaryV2_20260930?.wrappedReceiptEdit?.(ownerSession, options.accountId))
+            throw Error('owner_unavailable');
+          const result = await socketSession.sendTrackedMessage(jid, { sticker: bytes, mimetype: "image/webp" }, { messageId });
+          return normalizeWhatsAppSendResult(result, "sticker");
+        } : undefined,
         sendOwnerSoundSticker: options.accountId === "secondary" ? async (jid, payload, messageId) => {
           const ownerSession = 'agent:main:whatsapp:secondary:direct:+' + jid.split('@')[0];
           if (!globalThis.__amadeusDeliveryBoundaryV2_20260930?.wrappedReceiptEdit?.(ownerSession, options.accountId))
@@ -382,6 +390,7 @@ export function verifyLiveSource(live, template, hostRoot, statusTemplate) {
   const missing = expected.filter((key) => !actual.has(key));
   if (!live.includes('__amadeusDeliveryBoundaryV2_20260930')) missing.push('boundary_global');
   if (statusTemplate !== undefined && !live.includes(statusTemplate.trim())) missing.push('status_reaction_controller');
+  if (!live.includes('sendOwnerSingleSticker:')) missing.push('single_sticker');
   if (!live.includes('sendOwnerSoundSticker:') || !live.includes('amadeusRelaySoundSticker(')) missing.push('sound_sticker');
   if (!live.includes('sendOwnerStickerPack:') || !live.includes('amadeusRelayStickerPack(')) missing.push('sticker_pack');
   if (missing.length) throw new Error(`live_whatsapp_boundary_hooks_missing:${missing.join(',')}`);

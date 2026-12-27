@@ -2,16 +2,19 @@ import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { getChannelRuntimeContext } from 'openclaw/plugin-sdk/channel-runtime-context';
 import { stickerLimit } from './mayuri-art.js';
-import { configFor } from './config.js';
+import { ownerDigits } from './dm-digest.js';
+import { configFor, ownerRouting } from './config.js';
 import { groupAddressing } from './identity.js';
 import { mainLabGroup } from './lab-events.js';
 import { StickerAlbum } from './sticker-album.js';
 import { publicArtwork } from './sticker-jokes.js';
 import { preparePack, type StickerPack } from './sticker-pack.js';
 import { mayuriArtContext } from './sticker-persona.js';
+import { validateStaticSticker } from './animated-sticker.js';
 
 type Receipt = { providerAccepted?: boolean; messageId?: string; delivered?: boolean };
 type Publisher = {
+  sendSticker?(group: string, bytes: Buffer, options: { messageId: string }): Promise<Receipt>;
   assertSendReady(group: string): Promise<void>;
   publishMainStickerPack(group: string, pack: StickerPack, id: string, lineId: string): Promise<Receipt>;
   sendStickerCaption(group: string, text: string, id: string): Promise<Receipt>;
@@ -27,6 +30,25 @@ type Publication = {
 
 function messageId(group: string, key: string, part: string) {
   return createHash('sha256').update(JSON.stringify(['mayuri-pack', group, key, part])).digest('hex').slice(0, 32).toUpperCase();
+}
+
+export async function publishSingleSticker(job: Pick<Publication, 'group' | 'key' | 'album'> & {
+  current: () => boolean | Promise<boolean>;
+  sender: () => Pick<Publisher, 'assertSendReady' | 'sendSticker'> | undefined;
+},
+  bytes: Buffer, validate = validateStaticSticker) {
+  const { group, key, album, current } = job;
+  if (!await current() || album.shareStatus(key)) return;
+  await validate(bytes);
+  const sender = job.sender();
+  if (!sender?.sendSticker) throw Error('publisher_unavailable');
+  const id = messageId(group, key, 'sticker');
+  await sender.assertSendReady(group);
+  if (!await current() || !album.claimShare(key)) return;
+  const sent = await sender.sendSticker(group, bytes, { messageId: id });
+  if (sent?.providerAccepted !== true || sent.messageId !== id) throw Error('missing_sticker_receipt');
+  album.recordShare(key, 'complete');
+  return { messageId: id, providerAccepted: true };
 }
 
 export async function publishStickers(job: Publication, selection?: Card[], fixedName?: string) {
@@ -94,6 +116,46 @@ export function mainPublication(api: OpenClawPluginApi, group: string, key: stri
 
 // A separately selected pack is never counted as daily stock. No chat tool or recipient override.
 export function registerMainPack(api: OpenClawPluginApi) {
+  const owner = async () => ownerRouting(api).ownerWhatsappAccountId === 'secondary' ? ownerDigits(api) : undefined;
+  for (const route of ['preview', 'publish'] as const) {
+    api.registerGatewayMethod('amadeus.sticker.single.' + route, async ({ params, respond }) => {
+      const config = configFor(api);
+      const digits = route === 'preview' ? await owner() : undefined;
+      const group = route === 'preview' ? (digits ? digits + '@s.whatsapp.net' : undefined)
+        : mainLabGroup(config.labChatterGroupTargetFile);
+      const { expectedGroup, idempotencyKey, buffer } = params;
+      if (!group || (route === 'preview' ? Object.keys(params).length !== 2 : group !== expectedGroup || Object.keys(params).length !== 3) ||
+          typeof idempotencyKey !== 'string' || !/^[a-zA-Z0-9_-]{12,96}$/u.test(idempotencyKey) ||
+          typeof buffer !== 'string' || !buffer.length || buffer.length > 133336 ||
+          Buffer.from(buffer, 'base64').toString('base64') !== buffer) {
+        return respond(false, undefined, { code: 'INVALID_REQUEST', message: 'invalid_main_sticker' });
+      }
+      try {
+        const key = 'single-' + idempotencyKey;
+        const job = route === 'publish' ? mainPublication(api, group, key, () => true) : {
+          group, key, album: new StickerAlbum(config.labLifeStateFile, group),
+          current: async () => await owner() === digits,
+          sender: () => {
+            type OwnerSender = Pick<Publisher, 'assertSendReady'> & { sendOwnerSingleSticker: NonNullable<Publisher['sendSticker']> };
+            const listener = (getChannelRuntimeContext({
+              channelRuntime: api.runtime.channel, channelId: 'whatsapp', accountId: 'secondary', capability: 'connection-controller',
+            }) as { getActiveListener(): OwnerSender | undefined } | undefined)?.getActiveListener();
+            if (!listener?.sendOwnerSingleSticker) return;
+            return { assertSendReady: listener.assertSendReady.bind(listener), sendSticker: listener.sendOwnerSingleSticker.bind(listener) };
+          },
+        };
+        const result = await publishSingleSticker(job, Buffer.from(buffer, 'base64'));
+        if (!result) throw Error('already_claimed_or_changed');
+        respond(true, result);
+      } catch (error) {
+        const reason = error instanceof Error && ['publisher_unavailable', 'invalid_sticker', 'invalid_sticker_size',
+          'missing_sticker_receipt', 'already_claimed_or_changed'].includes(error.message)
+          ? error.message : 'publication_failed_check_receipts';
+        respond(false, undefined, { code: 'UNAVAILABLE', message: reason });
+      }
+    }, { scope: 'operator.admin' });
+  }
+
   api.registerGatewayMethod('amadeus.sticker.pack.publish', async ({ params, respond }) => {
     const group = mainLabGroup(configFor(api).labChatterGroupTargetFile);
     const { expectedGroup, idempotencyKey, stickers, descriptions, name } = params;

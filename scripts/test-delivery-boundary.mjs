@@ -1304,6 +1304,24 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     normalizeWhatsAppSendResult: (result, kind) => ({ providerAccepted: kind === 'video', messageId: result.key.id }),
   });
   assert.equal(animationSender('secondary'), undefined);
+  const singleStart = transformed.indexOf('sendOwnerSingleSticker: options.accountId');
+  const singleEnd = transformed.indexOf('} : undefined', singleStart) + '} : undefined'.length;
+  const single = accountId => vm.runInNewContext('({' + transformed.slice(singleStart, singleEnd) + '}).sendOwnerSingleSticker', {
+    options: { accountId },
+    __amadeusDeliveryBoundaryV2_20260930: { wrappedReceiptEdit: session => session === 'agent:main:whatsapp:secondary:direct:+1234567' },
+    socketSession: { sendTrackedMessage: async (...args) => { calls.push(args); return { key: { id: 'single' } }; } },
+    normalizeWhatsAppSendResult: result => ({ providerAccepted: true, messageId: result.key.id }),
+  });
+  for (const actor of ['okabe', 'mayuri']) assert.equal(single(actor), undefined);
+  const sendOne = single('secondary');
+  const data = Buffer.from('fixture');
+  for (const wrong of ['1234567@g.us', '1234568@s.whatsapp.net'])
+    await assert.rejects(sendOne(wrong, data, { messageId: 'single' }), /owner_unavailable/);
+  await sendOne('1234567@s.whatsapp.net', data, { messageId: 'single' });
+  const [, payload, options] = calls.pop();
+  assert.equal(payload.sticker, data);
+  assert.equal(payload.mimetype, 'image/webp');
+  assert.equal(options.messageId, 'single');
   const packStart = transformed.indexOf('sendOwnerStickerPack: options.accountId');
   const packEnd = transformed.indexOf('} : undefined', packStart) + '} : undefined'.length;
   const packSender = accountId => vm.runInNewContext('({' + transformed.slice(packStart, packEnd) + '}).sendOwnerStickerPack', {

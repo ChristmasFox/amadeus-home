@@ -15,6 +15,11 @@ const check = `
 from PIL import Image
 import sys, io
 im = Image.open(io.BytesIO(sys.stdin.buffer.read()), formats=["WEBP"])
+if sys.argv[1] == "static":
+    if im.size != (512,512) or im.n_frames != 1:
+        raise ValueError()
+    im.load()
+    sys.exit(0)
 if im.size != (512,512) or not 2 <= im.n_frames <= 150 or im.info.get("loop") != 0:
     raise ValueError()
 total = 0
@@ -28,12 +33,21 @@ for n in range(im.n_frames):
 `;
 
 export function validateAnimatedSticker(bytes: Buffer): Promise<void> {
-  if (!bytes.length || bytes.length > 500000) throw Error('invalid_sticker_size');
+  return validateWebP(bytes, 'animated');
+}
+
+export function validateStaticSticker(bytes: Buffer): Promise<void> {
+  return validateWebP(bytes, 'static');
+}
+
+function validateWebP(bytes: Buffer, kind: 'static' | 'animated'): Promise<void> {
+  if (!bytes.length || bytes.length > (kind === 'static' ? 100000 : 500000)) throw Error('invalid_sticker_size');
+  const failure = kind === 'static' ? 'invalid_sticker' : 'invalid_animation';
   return new Promise((resolve, reject) => {
-    const child = execFile('/usr/bin/python3', ['-I', '-c', check], {
+    const child = execFile('/usr/bin/python3', ['-I', '-c', check, kind], {
       timeout: 6000, maxBuffer: 4096, env: { PATH: '/usr/bin:/bin' },
-    }, error => error ? reject(Error('invalid_animation')) : resolve());
-    child.stdin!.on('error', () => reject(Error('invalid_animation')));
+    }, error => error ? reject(Error(failure)) : resolve());
+    child.stdin!.on('error', () => reject(Error(failure)));
     child.stdin!.end(bytes);
   });
 }
