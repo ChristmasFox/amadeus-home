@@ -401,3 +401,38 @@ test('Mayuri publishes six new local-day stock cards once, then the LLM caption 
   assert.equal(await publishStickers(manual, album.dailyCards(key)), undefined);
   assert.equal(events.length, 2);
 });
+
+test('manual pack keeps the approved title and checks it before claiming delivery', async t => {
+  const { publishStickers } = await import('../src/sticker-publication.js');
+  const { open } = fixture(t);
+  const album = open();
+  const key = 'manual-fixed';
+  const sent: string[] = [];
+  const job = {
+    album, group: 'fixture@g.us', key, names: ['小明'], current: () => true,
+    compose: async () => JSON.stringify({ name: '另一个标题', caption: '来收藏吧！' }),
+    prepare: async (name: string, id: string) => ({
+      name, stickerPackId: id, stickers: [], trayIconFileName: '', preview: image(), archive: image(),
+    }),
+    sender: () => ({
+      async assertSendReady() {},
+      async publishMainStickerPack(_to: string, pack: { name: string }, id: string) {
+        sent.push(pack.name);
+        return { messageId: id, providerAccepted: true };
+      },
+      async sendStickerCaption(_to: string, _text: string, id: string) {
+        return { messageId: id, providerAccepted: true };
+      },
+    }),
+  };
+  const cards = [1, 2].map(n => ({ bytes: image(n), description: '光影' }));
+  for (const invalid of [' ', '小明', 'https://example.org', '长'.repeat(21)]) {
+    await assert.rejects(publishStickers(job, cards, invalid), /invalid_publication/);
+  }
+  const name = '光影「合」';
+  await assert.rejects(publishStickers({ ...job, compose: async () => 'invalid' }, cards, name));
+  assert.equal(album.shareStatus(key), undefined);
+  assert.equal((await publishStickers(job, cards, name))?.name, name);
+  assert.equal(await publishStickers(job, cards, name), undefined);
+  assert.deepEqual(sent, [name]);
+});
