@@ -129,6 +129,9 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   const observedActors = [];
   const observedInputs = [];
   const contextBuffer = new Map();
+  let editing = false;
+  const sharedLookups = [];
+  const attached = [];
   let recentOrdersStub = [{ medium: 'sticker', status: 'working' }, { medium: 'image', status: 'sent' }];
   const gate = vm.runInNewContext(parts.join('\n')+'\napplyGroupGating',{
     __amadeusDeliveryBoundaryV2_20260930:{
@@ -157,14 +160,20 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
         classifyCalls++;
         observedActors.push(input.actor);
         observedInputs.push(input);
-        return { kind: 'classified', text: input.text, duel: {value:duelAction, probability:1, confidence:1} };
+        return { kind: 'classified', text: input.text, ...(editing ? { requestRelation: { value: 'revise' } } : {}), duel: {value:duelAction, probability:1, confidence:1} };
+      },
+      sharedArtwork: async (group, requester, message) => {
+        sharedLookups.push({ group, requester, message });
+        return { kind: 'image', type: 'image/png', path: 'group-reference.png' };
       },
       resolveInboundRoute: (facts) => routeKind === 'direct_art_group' && !facts.mentionedOther
         ? { kind: 'direct_art_group', ownerAccount: facts.mentionedAccount ?? 'secondary', task: 'sticker', stickerKind: 'animated', relation: 'new', verbatimFallbackAllowed: true }
         : { kind: 'chat' },
     },
     amadeusTurnJournal: () => ({
-      artOrders: (group, human) => group === 'lab' && human === 'human@lid' ? { recent: () => recentOrdersStub } : undefined,
+      artOrders: (group, human) => group === 'lab' && human === 'newcomer@lid'
+        ? { scope: 'second-member', recent: () => [] }
+        : group === 'lab' && human === 'human@lid' ? { recent: () => recentOrdersStub } : undefined,
     }),
     getSenderIdentity: msg=>msg.sender, getSelfIdentity: msg=>msg.self,
     requireWhatsAppInboundAdmission: msg=>msg.admission,
@@ -196,6 +205,10 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
         ...(extra.quote ? { quote: extra.quote } : {}),
       };
       if ((await gate({ cfg, msg, replyLogger: { debug() {} } })).shouldProcess) enabled.push(accountId);
+      if (msg.payload.media?.path === 'group-reference.png') {
+        assert.equal(msg.payload.mediaList[0], msg.payload.media);
+        attached.push(accountId);
+      }
     }
     return enabled;
   }
@@ -263,6 +276,23 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
   assert.equal(playing, false);
   duelAction = 'none';
   assert.deepEqual(await admitted([], 'human', '普通闲聊'), ['secondary']);
+  editing = true;
+  const newcomer = { jid: 'newcomer', lid: 'newcomer@lid' };
+  const edit = '把上一张的帽子换成蓝色';
+  for (const actor of accounts) {
+    await admitted([actor], newcomer, edit);
+    assert.deepEqual(attached.splice(0), [actor]);
+    assert.deepEqual(sharedLookups.splice(0), [{ group: 'lab', requester: 'second-member', message: edit }]);
+    assert.equal(observedInputs.at(-1).recentOrders, undefined);
+  }
+  routeKind = 'direct_art_group';
+  assert.deepEqual(await admitted([], newcomer, edit), ['secondary']);
+  assert.deepEqual(attached.splice(0), ['secondary']);
+  assert.equal(sharedLookups.splice(0).length, 1);
+  await admitted([], newcomer, edit, { kind: 'image', path: 'original.png' });
+  await admitted([], newcomer, edit, undefined, { quote: { id: 'selected', sender: { jid: 'human' } } });
+  assert.deepEqual(sharedLookups, []);
+  assert.deepEqual(attached, []);
   console.log('WHATSAPP_INTENT_GROUP_ROUTING=passed');
 }
 {

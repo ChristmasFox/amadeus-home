@@ -57,12 +57,17 @@ type ImageAssetResult = {
 type CurrentImageContext = ImageAssetOrigin & {
   sessionKey: string;
   referenceImagePaths?: readonly string[];
+  groupImageId?: Promise<string | undefined>;
   explicitScale?: 2 | 4;
   explicitResolution?: '2k' | '4k';
   expiresAt: number;
 };
 
-type PendingInboundImages = Readonly<{ paths: readonly string[]; expiresAt: number }>;
+type PendingInboundImages = {
+  paths: readonly string[];
+  groupImageId?: Promise<string | undefined>;
+  expiresAt: number;
+};
 
 const IMAGE_CONTEXT_TTL_MS = 10 * 60 * 1000;
 export const IMAGE_EDIT_PRESERVATION_CONSTRAINT = '【编辑范围约束】只改用户明确要求改变的内容。其余均保持参考图原样，尤其是服装及配饰、人物身份与脸部、发型、体型比例、背景、光线、取景和画风。不得自行替换或重设计。若用户明确要求修改上述某项，只修改所指定的部分。';
@@ -330,11 +335,10 @@ export async function upscaleImage(config: AmadeusConfig, input: ImageUpscalePar
   const current = currentContextFor(context.sessionKey);
   const identity = identityContextFromOpenClaw(context);
   const origin = originForContext(context, current);
-  // The model sometimes copies an inbound filesystem path or filename into
-  // imageId. Only a registry ID is authoritative; invalid values must fall
-  // through to the reply/current-conversation resolver instead of reaching the
-  // service and being rejected as image_id_invalid.
-  const imageId = canonicalImageId(input.target?.imageId);
+  // Another member may post a different image before the upscale runs.
+  // Prefer the current turn's single image and reject paths supplied as IDs.
+  const imageId = current?.groupImageId ? await current.groupImageId : canonicalImageId(input.target?.imageId);
+  if (current?.groupImageId && !imageId) throw new Error('image_reference_registration_failed');
   // A user turn defaults to 2x even when the model invents 4x; explicit user 4x wins.
   // Resolution is equally constrained by the user turn. This prevents the
   // model's optional schema field from turning a plain 2x request into a 2K
@@ -475,19 +479,19 @@ export async function importPaymentQrImage(config: AmadeusConfig, bytes: Buffer,
 }
 
 export function registerImageAssets(api: OpenClawPluginApi, profile = (session: string, id?: string) => upscaleProfile(turnMeaning(session,id)?.upscale)): void {
-  const importedInboundMedia = new Map<string, number>();
+  const importedInboundMedia = new Map<string, { expiresAt: number; imageId: Promise<string | undefined> }>();
   api.on('message_received', async (event, hookContext) => {
     const media = inboundMediaPaths(event);
     if (!media.length) return;
     const sessionKey = text(hookContext.sessionKey ?? event.sessionKey);
     const messageId = text(hookContext.messageId ?? event.messageId);
-    const referenceImagePaths = media.filter((item) => item.mimeType.toLowerCase().startsWith('image/')).slice(0, 5).map((item) => item.path);
-    if (sessionKey && messageId && referenceImagePaths.length) {
-      prunePendingInboundImages();
-      pendingInboundImages.set(pendingInboundImageKey(sessionKey, messageId), {
-        paths: referenceImagePaths,
-        expiresAt: Date.now() + IMAGE_CONTEXT_TTL_MS,
-      });
+    const images = media.filter(item => item.mimeType.toLowerCase().startsWith('image/')).slice(0, 5);
+    if (!images.length) return;
+    const now = Date.now();
+    const pending: PendingInboundImages = { paths: images.map(item => item.path), expiresAt: now + IMAGE_CONTEXT_TTL_MS };
+    if (sessionKey && messageId) {
+      prunePendingInboundImages(now);
+      pendingInboundImages.set(pendingInboundImageKey(sessionKey, messageId), pending);
     }
     const config = configFor(api);
     const channel = text(hookContext.channelId);
@@ -501,16 +505,26 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
       ...(replyToMessageId ? { replyToMessageId } : {}),
       ...(runId ? { runId } : {}),
     };
-    for (const item of media.filter((candidate) => candidate.mimeType.toLowerCase().startsWith('image/')).slice(0, 5)) {
-      const key = `${messageId ?? 'unknown'}\u0000${item.path}`;
-      const importedAt = importedInboundMedia.get(key);
-      if (importedAt && Date.now() - importedAt < IMAGE_CONTEXT_TTL_MS) continue;
-      importedInboundMedia.set(key, Date.now());
-      try {
-        await importImageAsset(config, item.path, item.mimeType, 'inbound', origin);
-      } catch (error) {
-        api.logger.warn(`amadeus inbound image asset registration failed: ${error instanceof Error ? error.message : String(error)}`);
+    for (const [key, entry] of importedInboundMedia) {
+      if (entry.expiresAt <= now) importedInboundMedia.delete(key);
+    }
+    for (const item of images) {
+      const key = JSON.stringify([sessionKey, conversationId, messageId, item.path]);
+      let entry = importedInboundMedia.get(key);
+      if (!entry) {
+        const imageId = importImageAsset(config, item.path, item.mimeType, 'inbound', origin)
+          .then(asset => canonicalImageId(asset.imageId))
+          .catch(error => {
+            api.logger.warn(`amadeus inbound image asset registration failed: ${error instanceof Error ? error.message : String(error)}`);
+            return undefined;
+          });
+        entry = { expiresAt: pending.expiresAt, imageId };
+        importedInboundMedia.set(key, entry);
       }
+      if (images.length === 1 && channel === 'whatsapp' && conversationId?.endsWith('@g.us') && !replyToMessageId) {
+        pending.groupImageId = entry.imageId;
+      }
+      await entry.imageId;
     }
   });
   api.on('before_dispatch', (event, hookContext) => {
@@ -532,6 +546,7 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
       ...(messageId ? { messageId } : {}),
       ...(replyToMessageId ? { replyToMessageId } : {}),
       ...(referenceImagePaths?.length ? { referenceImagePaths } : {}),
+      ...(referenceImagePaths && pending?.groupImageId && !replyToMessageId ? { groupImageId: pending.groupImageId } : {}),
       ...(explicitScale !== undefined ? { explicitScale } : {}),
       ...(explicitResolution !== undefined ? { explicitResolution } : {}),
       expiresAt: Date.now() + IMAGE_CONTEXT_TTL_MS,

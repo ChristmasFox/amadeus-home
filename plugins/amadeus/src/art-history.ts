@@ -5,6 +5,7 @@ import { stickerLimit, type ArtBrief, type ArtMedium, type StickerContinuation }
 type Work = { medium: ArtMedium; idea: string; caption: string; editable?: boolean };
 type Entry = Work & {
   image?: import('./delivery-envelope.js').AttachmentPart;
+  deliveredBy?: ArtBrief['sender'];
   scope: string; group: string; requestId: string; outputId: string; expires: number; request: string;
   pack?: Readonly<{ stickerKind: StickerContinuation['stickerKind']; count: number; name?: string | undefined }>;
 };
@@ -38,6 +39,7 @@ function isValidEntry(value: unknown): value is Entry {
   ) {
     return false;
   }
+  if (row.deliveredBy !== undefined && row.deliveredBy !== 'main' && row.deliveredBy !== 'mayuri' && row.deliveredBy !== 'okabe') return false;
   if (row.editable !== undefined && typeof row.editable !== 'boolean') return false;
   if (row.pack !== undefined) {
     if (!row.pack || typeof row.pack !== 'object') return false;
@@ -197,23 +199,25 @@ export function trackNativeArt(brief: ArtBrief, medium: 'image' | 'animation', i
   if (memory.pending.size > 128) memory.pending.delete(memory.pending.keys().next().value!);
 }
 
-export function nativeArtReceipt(group: string, medium: 'image' | 'animation', id: string, messageId: string, image?: Entry['image']) {
+export function nativeArtReceipt(group: string, medium: 'image' | 'animation', id: string, messageId: string,
+  image?: Entry['image'], deliveredBy?: ArtBrief['sender']) {
   prune(Date.now());
   const pending = memory.pending.get(medium + ':' + id);
   if (!pending || pending.brief.group !== group || pending.receipts.has(messageId) || pending.receipts.size >= 4) return;
   const index = pending.receipts.size;
   pending.receipts.add(messageId);
   rememberArt(pending.brief, messageId, medium, pending.prompts[index] ?? pending.prompts[0]!);
-  if (medium === 'image' && image && pending.prompts.length === 1) bindArtwork(pending.brief, messageId, image);
+  if (medium === 'image' && image && pending.prompts.length === 1) bindArtwork(pending.brief, messageId, image, deliveredBy);
 }
 
-export function bindArtwork(brief: ArtBrief, outputId: string, image: NonNullable<Entry['image']>) {
+export function bindArtwork(brief: ArtBrief, outputId: string, image: NonNullable<Entry['image']>, deliveredBy = brief.sender) {
   const scope = scopeOf(brief);
   if (!scope || !image.sha256 || !image.mimeType.startsWith('image/')) return;
   const entry = memory.entries.find(item => item.scope === scope && item.requestId === brief.messageId &&
     item.outputId === outputId && item.medium === 'image');
   if (!entry) return;
   const { assetId, mimeType, byteSize, sha256 } = image;
+  entry.deliveredBy = deliveredBy;
   entry.image = { kind: 'attachment', assetId, mimeType, disposition: 'inline', fileName: 'reference', sha256,
     ...(byteSize ? { byteSize } : {}) };
   savePersisted(Date.now());
@@ -224,7 +228,9 @@ export function latestArtwork(group: string, requester: string, now = Date.now()
   prune(now);
   const images = memory.entries.filter(item => item.group === group && item.medium === 'image');
   const last = images.at(-1);
-  if (!last?.image || last.scope !== JSON.stringify([group, requester]) ||
+  if (!last?.image?.sha256 || !last.outputId || !last.requestId ||
       images.some(item => item !== last && item.requestId === last.requestId)) return;
-  return { image: last.image, request: last.request, outputId: last.outputId };
+  // The receipt belongs to the group. Authorship only disambiguates references such as “my picture”.
+  return { image: last.image, request: last.request, outputId: last.outputId, deliveredBy: last.deliveredBy,
+    sameRequester: last.scope === JSON.stringify([group, requester]) };
 }

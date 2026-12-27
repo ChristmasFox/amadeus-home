@@ -121,7 +121,7 @@ test('delivered sticker pack continuations survive a simulated process restart v
   }
 });
 
-test('one confirmed image follows the same requester across artists and expires, never guess a batch', () => {
+test('the latest delivered single image follows group members across artists, never a batch or another chat', () => {
   resetArtHistoryForTesting();
   const part = { kind: 'attachment', assetId: 'img_' + 'a'.repeat(32), sha256: 'a'.repeat(64), mimeType: 'image/png',
     fileName: 'result.png', disposition: 'inline' } as const;
@@ -131,13 +131,20 @@ test('one confirmed image follows the same requester across artists and expires,
   rememberArt(brief, 'a', 'image', 'penguin');
   bindArtwork(brief, 'a', part);
   assert.equal(latestArtwork('lab', 'one')?.image.assetId, part.assetId);
-  assert.equal(latestArtwork('lab', 'other'), undefined);
+  assert.equal(latestArtwork('lab', 'one')?.sameRequester, true);
+  assert.equal(latestArtwork('lab', 'other')?.image.assetId, part.assetId);
+  assert.equal(latestArtwork('lab', 'other')?.sameRequester, false);
+  assert.equal(latestArtwork('lab', ''), undefined);
+  assert.equal(recentArt(turn('next', 'other')), undefined);
   assert.equal(latestArtwork('other', 'one'), undefined);
   rememberArt(brief, 'b', 'image', 'second');
   assert.equal(latestArtwork('lab', 'one'), undefined);
-  trackNativeArt({ ...turn('edit'), sender: 'mayuri' }, 'image', 'test-task', {prompt: 'green umbrella'});
+  assert.equal(latestArtwork('lab', 'other'), undefined);
+  trackNativeArt({ ...turn('edit', 'other'), sender: 'mayuri' }, 'image', 'test-task', {prompt: 'green umbrella'});
   nativeArtReceipt('lab', 'image', 'test-task', 'edited', part);
   assert.equal(latestArtwork('lab', 'one')?.outputId, 'edited');
+  assert.equal(latestArtwork('lab', 'other')?.sameRequester, true);
+  assert.equal(latestArtwork('lab', 'third')?.outputId, 'edited');
   assert.equal(latestArtwork('lab', 'one', Date.now() + 31 * 60_000), undefined);
   resetArtHistoryForTesting();
 });

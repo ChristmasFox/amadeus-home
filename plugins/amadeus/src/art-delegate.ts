@@ -477,7 +477,7 @@ async function runMayuriOrder(
           try {
             const stored = await importImageBytes(configFor(api), bytes, mimeType, 'generated',
               { channel: 'whatsapp', conversationId: brief.group, messageId: sent.messageId }, AbortSignal.timeout(5000));
-            bindArtwork(brief, sent.messageId, imageAssetAttachment(stored, 'inline'));
+            bindArtwork(brief, sent.messageId, imageAssetAttachment(stored, 'inline'), directSelf ? brief.sender : 'mayuri');
           } catch { api.logger.warn('amadeus shared artwork registration unavailable'); }
         }
         if (index + 1 < count) {
