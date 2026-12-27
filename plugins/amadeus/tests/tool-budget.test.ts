@@ -54,3 +54,9 @@ test('the hooks block the call past the budget with an answer-now reason and cou
   hooks.after_tool_call!({ toolName: 'web_search', result: chinese }, { ...context, toolCallId: 'two' });
   assert.equal(hooks.before_tool_call!({ toolName: 'web_fetch' }, { ...context, toolCallId: 'three' }).block, true);
 });
+
+test('host-only telemetry details do not exhaust the model budget', () => {
+  const content = [{ type: 'text', text: '本次 24 局' }];
+  assert.equal(resultBytes({ content, details: { reviews: 'a'.repeat(3500000) } }), resultBytes({ content }));
+  assert.ok(resultBytes({ details: 'a'.repeat(250000) }) > MAX_TOOL_RESULT_BYTES_PER_RUN);
+});

@@ -1,3 +1,4 @@
+import { tacticalReview } from './tactics.js';
 import { readFileSync } from 'node:fs';
 import type { AnyAgentTool, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
@@ -1024,7 +1025,14 @@ const STATS_EXAMPLE_SUFFIX = KURISU_REPLY_EXAMPLES.stats && `\n\n${KURISU_REPLY_
 export function jsonToolResult(
   name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender, groupReport = false,
 ): ReturnType<typeof textResult> {
-  const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share) as Record<string, unknown>;
+  const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share && ((source, text, zone, view) =>
+    view.type === 'pubg_status' && view.errorCode === 'presentation_invalid'
+      ? { text } : share(source, text, zone, view))) as Record<string, unknown>;
+  if (record(shared.presentation)?.errorCode === 'presentation_invalid') {
+    const error = { code: 'presentation_invalid', retryable: false, reason: '复盘展示校验失败，不能引用本次结果。' };
+    return textResult(JSON.stringify({ status: 'error', error, displayText: error.reason }),
+      { ...shared, status: 'error', error, displayText: error.reason });
+  }
   if (envelope.error?.code === 'invalid_selector') {
     shared.replyGuide = `工具参数缺少或无效（${envelope.error.reason}）：请修正参数后立即重新调用工具（例如今日/昨日传 selector: { type: "relative_period", value: "today" }），不要把参数错误说成官方数据源故障。`;
   }
@@ -1048,7 +1056,8 @@ export function jsonToolResult(
       ? reviews.filter(row => row?.status === 'ok' && row.data?.facts && !row.error).length : 0;
     const partial = record(shared.presentation)?.type === 'pubg_period_review' && verified > 0 && shared.status === 'partial' &&
       record(shared.error)?.code === 'period_review_partial';
-    if (partial || JSON.stringify(shared).length > 18000) {
+    const tactics = record(data?.tactics);
+    if (partial || tactics || JSON.stringify(shared).length > 18000) {
       const { status, asOf, metricVersion, resultSetId, replyLink, error, displayText, replyGuide, dataSourceRange } = shared;
       const coverage = record(shared.coverage);
       const payload = {
@@ -1062,6 +1071,19 @@ export function jsonToolResult(
       };
       const detail = partial ? { ...shared, data: { ...data, warning: error } } : shared;
       if (partial) delete detail.error;
+      if (tactics && Array.isArray(tactics.rows) && (partial || (status === 'ok' && !error))) {
+        const rows = [...tactics.rows];
+        while (rows.length) {
+          const complete = rows.length === tactics.total && rows.every(row => row?.champion);
+          const effective = complete ? status : rows.some(Boolean) ? 'partial' : 'error';
+          const wire = JSON.stringify({ ...payload, status: effective,
+            displayText: undefined, verifiedMatches: rows.filter(Boolean).length, tactics: { ...tactics, rows },
+            replyGuide: '只分析返回的行，注明缺失及截断，使用局号和时间举证。' });
+          if (wire.length <= 18000) return textResult(wire, { ...detail, status: effective });
+          rows.pop();
+        }
+        return textResult(JSON.stringify({ status: 'error', replyGuide: '战术明细过长，请缩小范围。' }), { ...detail, status: 'error' });
+      }
       let wire = JSON.stringify(payload);
       if (wire.length > 18000 && period && verified > 0 && Array.isArray(reviews) &&
           (partial || (status === 'ok' && !error && verified === reviews.length))) {
@@ -1191,6 +1213,14 @@ function makeTool<Schema extends TypeSchema>(
           : stripIdentityFields(input as Static<Schema> & IdentitySubjectInput);
         if ('status' in prepared && prepared.status === 'error') return jsonToolResult(name, prepared, displayTimezone);
         const result = await execute(service, prepared as Static<Schema>, sessionId, signal);
+        if (name === 'pubg_get_period_review' || name === 'pubg_get_review_facts') {
+          const archive = new RawTelemetryArchive(configString(config, 'telemetryArchiveDir', 'PUBG_TELEMETRY_ARCHIVE_DIR') ?? '/var/lib/amadeus/pubg-telemetry-archive');
+          const data = record(result.data);
+          const source = name === 'pubg_get_period_review' ? result : { ...result,
+            data: { reviews: [{ matchId: result.evidenceRefs?.matchIds?.[0], status: result.status, error: result.error, data }] } };
+          const tactics = await tacticalReview(source, archive, signal);
+          if (data && tactics) data.tactics = tactics;
+        }
         return jsonToolResult(name, result, displayTimezone, queryShareFor(name, config), groupReport);
       } catch (error) {
         return jsonToolResult(name, runtimeError(error), configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai');
@@ -1383,7 +1413,7 @@ const entry = defineToolPlugin({
       parameters: ReviewParameters,
       factory: ({ config, toolContext }) => makeTool(
         'pubg_get_review_facts',
-        'Get deterministic Telemetry facts for one selected match from a fresh search resultSetId.',
+        'Get deterministic Telemetry facts for one selected match from a fresh search resultSetId. Use categories ["tactics"] for downs, deaths and the winning team.',
         ReviewParameters,
         config,
         toolContext,
@@ -1393,11 +1423,11 @@ const entry = defineToolPlugin({
     }),
     tool({
       name: 'pubg_get_period_review',
-      description: 'Build a bounded multi-match review from a fresh search resultSetId; Domain owns order, freshness, and partial coverage.',
+      description: 'Build a bounded multi-match review from a fresh search resultSetId; Domain owns order, freshness, and partial coverage. Use categories ["tactics"] for deaths, knock context, rotations and champion comparisons in one call (up to 32 matches).',
       parameters: PeriodReviewParameters,
       factory: ({ config, toolContext }) => makeTool(
         'pubg_get_period_review',
-        'Build a bounded multi-match review from a fresh search resultSetId.',
+        'Build a bounded multi-match review from a fresh search resultSetId. Use categories ["tactics"] for deaths, knock context, rotations and champion comparisons in one call (up to 32 matches).',
         PeriodReviewParameters,
         config,
         toolContext,

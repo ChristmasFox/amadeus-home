@@ -19,6 +19,11 @@ interface RunUsage { calls: number; bytes: number; seen: Set<string> }
 export function resultBytes(result: unknown): number {
   if (result === undefined || result === null) return 0;
   try {
+    // OpenClaw sends content to the model. The host-only details may contain entire telemetry archives.
+    if (typeof result === 'object' && 'content' in result && Array.isArray(result.content) && 'details' in result) {
+      const { details: _details, ...visible } = result;
+      result = visible;
+    }
     const text = typeof result === 'string' ? result : JSON.stringify(result);
     return text ? Buffer.byteLength(text, 'utf8') : 0;
   } catch { return 0; }
