@@ -62,7 +62,7 @@ test('group upscaling pins the selected image despite interleaved member uploads
   const sessionKey = 'agent:main:whatsapp:group:' + conversationId;
   const ctx = { sessionKey, nativeChannelId: conversationId, messageChannel: 'whatsapp' };
   const uploads: string[] = [];
-  const targets: (string | undefined)[] = [];
+  const targets: { imageId?: string; replyMessageId?: string }[] = [];
   const id = (ch: string) => 'img_' + ch.repeat(32);
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     let imageId = id('d');
@@ -72,7 +72,8 @@ test('group upscaling pins the selected image despite interleaved member uploads
       if (origin.messageId === 'failed') return Response.json({}, { status: 500 });
       imageId = id(origin.messageId);
     } else {
-      targets.push(JSON.parse(String(init.body)).imageId);
+      assert.equal(new URL(url).pathname, '/v1/upscale');
+      targets.push(JSON.parse(String(init.body)));
     }
     return Response.json({ asset: { imageId, storageKey: 'result.png', width: 1, height: 1,
       mimeType: 'image/png', status: 'ready', sha256: 'f'.repeat(64), byteSize: 16 } });
@@ -85,6 +86,7 @@ test('group upscaling pins the selected image despite interleaved member uploads
   };
   const dispatch = (messageId: string, replyToId?: string) => {
     hooks.get('before_dispatch')!({}, { sessionKey, channelId: 'whatsapp', conversationId, messageId, replyToId });
+    hooks.get('before_dispatch')!({}, { sessionKey, channelId: 'whatsapp', conversationId, messageId, replyToId });
     return upscaleImage(config, { target: { imageId: id('c') } }, ctx);
   };
   await received('a');
@@ -92,14 +94,47 @@ test('group upscaling pins the selected image despite interleaved member uploads
   await received('a');
   await dispatch('a');
   await dispatch('b');
+  await dispatch('a');
   const inFlight = received('e');
   await dispatch('e');
   await inFlight;
   assert.deepEqual(uploads, ['a', 'b', 'e']);
-  assert.deepEqual(targets, [id('a'), id('b'), id('e')]);
+  assert.deepEqual(targets.map(t => t.imageId), [id('a'), id('b'), id('a'), id('e')]);
   await received('failed');
   await assert.rejects(dispatch('failed'), /image_reference_registration_failed/);
-  assert.equal(targets.length, 3);
+  assert.equal(targets.length, 4);
   await dispatch('new', 'selected-quote');
-  assert.equal(targets.at(-1), id('c'));
+  assert.equal(targets.at(-1)?.replyMessageId, 'selected-quote');
+  assert.equal(targets.at(-1)?.imageId, undefined);
+});
+
+test('a model-provided asset ID must belong to the WhatsApp group before upscaling', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lab-upscale-origin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'token'), 'fixture');
+  const config = configFor({ config: {}, pluginConfig: { imageAssetServiceTokenFile: join(dir, 'token') } } as never);
+  const conversationId = 'group-b@g.us';
+  const sessionKey = 'agent:okabe:whatsapp:group:' + conversationId + ':thread:whatsapp-account-okabe';
+  const imageId = 'img_' + 'c'.repeat(32);
+  let origin: object | undefined;
+  let upscales = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/upscale') {
+      upscales++;
+      assert.equal(JSON.parse(String(init.body)).imageId, imageId);
+      assert.equal(JSON.parse(String(init.body)).conversationId, conversationId);
+    } else assert.equal(path, '/v1/assets/' + imageId + '/metadata');
+    return Response.json({ asset: { imageId, origin, storageKey: 'result.png', width: 1, height: 1,
+      mimeType: 'image/png', status: 'ready', sha256: 'f'.repeat(64), byteSize: 16 } });
+  });
+  const select = () => upscaleImage(config, { target: { imageId } }, { sessionKey, messageChannel: 'whatsapp' });
+  for (origin of [undefined, { channel: 'whatsapp', conversationId: 'group-a@g.us' },
+    { channel: 'telegram', conversationId }, { channel: 'whatsapp', conversationId: 'direct' }]) {
+    await assert.rejects(select(), /image_asset_group_mismatch/);
+  }
+  assert.equal(upscales, 0);
+  origin = { channel: 'whatsapp', conversationId };
+  await select();
+  assert.equal(upscales, 1);
 });

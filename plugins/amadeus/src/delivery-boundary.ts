@@ -434,7 +434,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       } });
       const stillCurrent = () => latestArtwork(group, requester)?.image === prior.image;
       if (source !== 'latest' || !stillCurrent()) return;
-      const asset = await resolveRegisteredImageAsset(configFor(api), prior.image);
+      const asset = await resolveRegisteredImageAsset(configFor(api), prior.image, group);
       const saved = await api.runtime.channel.media.saveMediaBuffer(asset.bytes, asset.mimeType, 'inbound', 10 * 1024 * 1024);
       if (!stillCurrent()) return;
       api.logger.info('amadeus shared artwork attached');

@@ -37,11 +37,13 @@ test('a second group member can use a delivered image after restart, without inh
   const states: unknown[] = [];
   const staged: Buffer[] = [];
   let choice = 'latest';
+  let assetGroup = group;
   let onReview: (() => void) | undefined;
   let onSave: (() => void) | undefined;
   const metadata = t.mock.method(globalThis, 'fetch', async (url: string) => {
     assert.equal(new URL(url).pathname, '/v1/assets/' + part.assetId + '/metadata');
-    return Response.json({ asset: { imageId: part.assetId, storageKey: 'asset.png', status: 'ready', width: 1, height: 1,
+    return Response.json({ asset: { imageId: part.assetId, origin: { channel: 'whatsapp', conversationId: assetGroup },
+      storageKey: 'asset.png', status: 'ready', width: 1, height: 1,
       byteSize: bytes.length, sha256: part.sha256, mimeType: part.mimeType } });
   });
   const boundary = registerDeliveryBoundary({
@@ -92,4 +94,8 @@ test('a second group member can use a delivered image after restart, without inh
   assert.equal(await select(), undefined);
   assert.equal(metadata.mock.callCount(), 2);
   assert.deepEqual(states.at(-1), { previousRequest: reply.request, previousImage: { sentBy: '冈部', requestedBy: '当前用户' }, message: request });
+  onSave = undefined;
+  assetGroup = 'elsewhere@g.us';
+  await assert.rejects(select(), /image_asset_group_mismatch/);
+  assert.equal(staged.length, 2);
 });

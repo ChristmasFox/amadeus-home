@@ -42,6 +42,7 @@ type ImageAssetOrigin = {
 };
 type ImageAssetResult = {
   imageId: string;
+  origin?: ImageAssetOrigin;
   parentImageId?: string;
   kind?: string;
   mimeType: string;
@@ -101,6 +102,12 @@ function text(value: unknown): string | undefined {
 function canonicalImageId(value: unknown): string | undefined {
   const candidate = text(value);
   return candidate && /^img_[a-f0-9]{32}$/u.test(candidate) ? candidate : undefined;
+}
+
+function whatsAppImageGroup(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  return /^(?:whatsapp:)?([^:\s]+@g\.us)$/u.exec(value)?.[1]
+    ?? /^agent:[^:]+:whatsapp:group:([^:\s]+@g\.us)(?::|$)/u.exec(value)?.[1];
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -322,9 +329,18 @@ export function imageAssetAttachment(asset: ImageAssetResult, disposition: Attac
     ...(caption ? { caption } : {}),
   });
 }
-export async function resolveRegisteredImageAsset(config: AmadeusConfig, part: AttachmentPart) {
-  if (!/^img_[a-f0-9]{32}$/u.test(part.assetId)) throw new Error('asset_id_invalid');
-  const asset = parseServiceResult(await serviceJson(config, `/v1/assets/${part.assetId}/metadata`));
+async function registeredImage(config: AmadeusConfig, imageId: string, group?: string, signal?: AbortSignal) {
+  if (!/^img_[a-f0-9]{32}$/u.test(imageId)) throw new Error('asset_id_invalid');
+  const asset = parseServiceResult(await serviceJson(config, `/v1/assets/${imageId}/metadata`, {}, signal));
+  if (asset.imageId !== imageId) throw new Error('asset_metadata_mismatch');
+  if (group && (asset.origin?.channel !== 'whatsapp' || whatsAppImageGroup(asset.origin.conversationId) !== group)) {
+    throw new Error('image_asset_group_mismatch');
+  }
+  return asset;
+}
+
+export async function resolveRegisteredImageAsset(config: AmadeusConfig, part: AttachmentPart, group?: string) {
+  const asset = await registeredImage(config, part.assetId, group);
   return await readRegisteredAsset(config.imageAssetContainerRoot, part, asset as AssetMetadata);
 }
 export async function bindImageDelivery(config: AmadeusConfig, assetId: string, messageId: string, origin: ImageAssetOrigin): Promise<void> {
@@ -335,10 +351,16 @@ export async function upscaleImage(config: AmadeusConfig, input: ImageUpscalePar
   const current = currentContextFor(context.sessionKey);
   const identity = identityContextFromOpenClaw(context);
   const origin = originForContext(context, current);
-  // Another member may post a different image before the upscale runs.
-  // Prefer the current turn's single image and reject paths supplied as IDs.
-  const imageId = current?.groupImageId ? await current.groupImageId : canonicalImageId(input.target?.imageId);
-  if (current?.groupImageId && !imageId) throw new Error('image_reference_registration_failed');
+  const group = whatsAppImageGroup(context.sessionKey) ?? whatsAppImageGroup(origin.conversationId);
+  // The service prioritizes an image ID over a quote. Never let a model override the user's selection.
+  let imageId = canonicalImageId(input.target?.imageId);
+  if (group && current?.replyToMessageId) imageId = undefined;
+  else if (current?.groupImageId) {
+    imageId = await current.groupImageId;
+    if (!imageId) throw new Error('image_reference_registration_failed');
+  } else if (group && imageId) {
+    await registeredImage(config, imageId, group, signal);
+  }
   // A user turn defaults to 2x even when the model invents 4x; explicit user 4x wins.
   // Resolution is equally constrained by the user turn. This prevents the
   // model's optional schema field from turning a plain 2x request into a 2K
@@ -353,7 +375,7 @@ export async function upscaleImage(config: AmadeusConfig, input: ImageUpscalePar
       ...(scale !== undefined ? { scale } : {}),
       ...(input.mode !== undefined ? { mode: input.mode } : {}),
       ...(resolution !== undefined ? { resolution } : {}),
-      ...(origin.conversationId ? { conversationId: origin.conversationId } : {}),
+      ...(group || origin.conversationId ? { conversationId: group ?? origin.conversationId } : {}),
       ...(current?.replyToMessageId ? { replyMessageId: current.replyToMessageId } : {}),
     }),
   }, signal);
@@ -490,12 +512,12 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
     const now = Date.now();
     const pending: PendingInboundImages = { paths: images.map(item => item.path), expiresAt: now + IMAGE_CONTEXT_TTL_MS };
     if (sessionKey && messageId) {
-      prunePendingInboundImages(now);
       pendingInboundImages.set(pendingInboundImageKey(sessionKey, messageId), pending);
+      prunePendingInboundImages(now);
     }
     const config = configFor(api);
     const channel = text(hookContext.channelId);
-    const conversationId = text(hookContext.conversationId) ?? hookContext.sessionKey;
+    const conversationId = whatsAppImageGroup(sessionKey) ?? text(hookContext.conversationId) ?? hookContext.sessionKey;
     const replyToMessageId = text(event.replyToId);
     const runId = text(event.runId);
     const origin: ImageAssetOrigin = {
@@ -538,7 +560,7 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
     const pendingKey = messageId ? pendingInboundImageKey(sessionKey, messageId) : undefined;
     const pending = pendingKey ? pendingInboundImages.get(pendingKey) : undefined;
     const referenceImagePaths = pending && pending.expiresAt > Date.now() ? pending.paths : undefined;
-    if (pendingKey && pending) pendingInboundImages.delete(pendingKey);
+    // A duplicate dispatch, even after a different message, must recover the same selection until expiry.
     currentImageContexts.set(sessionKey, {
       sessionKey,
       ...(channel ? { channel } : {}),
