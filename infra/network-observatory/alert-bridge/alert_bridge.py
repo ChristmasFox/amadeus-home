@@ -189,7 +189,7 @@ ALERT_COPY = {
                                     "服务探针、Home Assistant 连接或指标采集异常。",
                                     impact="Kurisu 可能无法查询或控制家居设备。请查看 Grafana 的 Habitat 面板。"),
     "BlackboxProbeFailed": AlertCopy("世界线观测", "{target} 拨测失败", "{target} 拨测告警解除",
-                                    "拨测已连续失败 2 分钟。"),
+                                    "拨测已连续失败 4 分钟。"),
     "TlsCertExpiringSoon": AlertCopy("世界线偏移", "{target} 证书即将到期", "{target} 证书到期预警解除",
                                     "TLS 证书有效期不足 14 天。",
                                     impact="证书到期后，客户端可能拒绝 HTTPS 连接。"),

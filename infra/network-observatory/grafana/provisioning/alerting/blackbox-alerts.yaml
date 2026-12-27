@@ -54,7 +54,7 @@ groups:
               type: threshold
         noDataState: OK
         execErrState: Error
-        for: 2m
+        for: 4m
         annotations:
           summary: "Blackbox probe failed for {{ $labels.job }}"
           description: "Blackbox probe_success == 0 for target {{ $labels.job }}."

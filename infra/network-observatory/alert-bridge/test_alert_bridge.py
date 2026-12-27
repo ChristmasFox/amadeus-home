@@ -175,7 +175,7 @@ class BuildOutboxEventsTests(unittest.TestCase):
 
         labels["job"] = "integrations/blackbox/new_probe"
         new_probe, = alert_bridge.build_outbox_events(payload)
-        self.assertEqual(new_probe["summary"], "拨测已连续失败 2 分钟。\n\nEl Psy Kongroo")
+        self.assertEqual(new_probe["summary"], "拨测已连续失败 4 分钟。\n\nEl Psy Kongroo")
 
     def test_idempotency_key_matches_notify_owner_contract(self):
         events_a = alert_bridge.build_outbox_events(SAMPLE_WEBHOOK_PAYLOAD)
