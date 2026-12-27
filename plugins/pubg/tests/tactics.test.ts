@@ -63,6 +63,22 @@ test('period keeps gaps in order and does not read failed or out-of-range review
   const wire = JSON.parse(out.content[0].text);
   assert.equal(wire.status, 'partial');
   assert.equal(wire.tactics.total, 33);
+  assert.equal(wire.tactics.totals.fatalDowns, wire.tactics.rows.length - 2);
+  assert.equal(wire.tactics.totals.finalPairsWithin10s, 0);
   assert.equal(out.details.status, wire.status);
   assert.ok(out.content[0].text.length <= 18000);
+});
+
+test('last two fatal knocks use actual attacker, subsecond times and horizontal locations only', () => {
+  const mate = { accountId: 'c', teamId: 1 };
+  const sample = [
+    { _T: 'LogMatchStart', characters: [victim, mate, attacker].map(character => ({ character })) },
+    { _T: 'LogPlayerMakeGroggy', attacker, victim: { ...victim, location: { x: 0, y: 0 } } },
+    { _T: 'LogPlayerMakeGroggy', attacker, victim: { ...mate, location: { x: 300, y: 400 } } },
+    { _T: 'LogPlayerKillV2', victim },
+    { _T: 'LogPlayerKillV2', victim: mate },
+  ].map((e, i) => ({ ...e, _D: new Date(1250 * i).toISOString() }));
+  const row = tacticsRow(sample, { ...facts, players: [...facts.players, { playerId: 'c', playerName: 'C' }] });
+  assert.deepEqual(row?.finalPair, { seconds: 1.25, meters: 5, sameTeam: true, samePlayer: true });
+  assert.equal(tacticsRow(events, facts)?.finalPair, null);
 });
