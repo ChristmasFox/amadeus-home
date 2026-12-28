@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createTtsServer, buildCloudRequest, convertAudio, applyOpusHeaderGain, CLOUD_GAIN_DB, CLOUD_MODELS, FREE_CLOUD_BUDGET_MS, PAID_CLOUD_BUDGET_MS, LOCAL_PROVIDER } from './tts-bridge.mjs';
+import { createTtsServer, buildCloudRequest, convertAudio, applyOpusHeaderGain, CLOUD_GAIN_DB, CLOUD_MODELS, FREE_CLOUD_BUDGET_MS, PAID_CLOUD_BUDGET_MS, FREE_CLOUD_COOLDOWN_MS, LOCAL_PROVIDER } from './tts-bridge.mjs';
 
 const key = 'k'.repeat(40), voice = 'a'.repeat(32);
 assert.equal(buildCloudRequest({ text: 'ティーナって言うな。', voiceId: voice, format: 'mp3', emotion: 'angry' }).input, '[composed, proud, slightly indignant, clear articulation, firm ending, conversational volume, no shouting] ティーナって言うな。');
@@ -32,7 +32,7 @@ const mockFetch = async (url, options) => {
   }
   return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
 };
-const server = createTtsServer({ bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, fetchFn: mockFetch, cloudGainDb: 0, writeMetric: capture });
+const server = createTtsServer({ bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, fetchFn: mockFetch, cloudGainDb: 0, writeMetric: capture, paidCloudEnabled: true, localFallbackEnabled: true, freeCloudCooldownMs: 0 });
 server.listen(0, '127.0.0.1'); await once(server, 'listening');
 const base = `http://127.0.0.1:${server.address().port}`;
 const request = (model = 'amadeus-tts') => fetch(base + '/v1/audio/speech', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model, voice: 'kurisu-v1', input: '短いテストです。', style: 'soft', response_format: 'mp3' }) });
@@ -43,6 +43,7 @@ try {
   assert.equal(health.paidCloudBudgetMs, 15_000);
   assert.equal(FREE_CLOUD_BUDGET_MS, 40_000);
   assert.equal(PAID_CLOUD_BUDGET_MS, 15_000);
+  assert.equal(FREE_CLOUD_COOLDOWN_MS, 180_000);
   let result = await request(); assert.equal(result.status, 200); assert.equal(result.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[0]);
   assert.equal(metrics.length, 1);
   assert.equal(metrics[0].tts_trace, result.headers.get('x-amadeus-tts-trace'));
@@ -106,6 +107,7 @@ const concurrentMetrics = [];
 const concServer = createTtsServer({
   writeMetric: metric => concurrentMetrics.push(metric),
   bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, cloudGainDb: 0,
+  paidCloudEnabled: true, localFallbackEnabled: true,
   cloudConcurrency: 2, localConcurrency: 1, maxQueued: 1,
   fetchFn: async (url) => {
     if (String(url).includes(':20128/')) {
@@ -147,6 +149,7 @@ const mayuriServer = createTtsServer({
   mayuriCloudVoiceId: '11111111111111111111111111111111',
   mayuriV2CloudVoiceId: '22222222222222222222222222222222',
   localKey: key,
+  cloudGainDb: 0,
   cloudUrl: 'http://127.0.0.1:20128/v1/audio/speech',
   fetchFn: async (_url, init) => {
     const body = JSON.parse(init.body);
@@ -234,6 +237,7 @@ let releaseSlowProbe;
 const cbServer = createTtsServer({
   writeMetric: capture,
   bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, cloudGainDb: 0,
+  paidCloudEnabled: true, localFallbackEnabled: true,
   cloudTimeoutMs: 60, nowFn: () => clock, freeCloudCooldownMs: 300_000, freeCloudMaxCooldownMs: 900_000,
   fetchFn: async (_url, init) => {
     const body = JSON.parse(init.body);
@@ -335,6 +339,7 @@ try {
 const budgetServer = createTtsServer({
   writeMetric: capture,
   bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, cloudGainDb: 0,
+  paidCloudEnabled: true, localFallbackEnabled: true,
   freeCloudTimeoutMs: 140, paidCloudTimeoutMs: 40,
   fetchFn: async (url, init) => {
     if (!String(url).includes(':20128/')) {
@@ -370,3 +375,73 @@ try {
   assert.equal(metrics.at(-1).attempts[0].failure, 'provider_timeout');
   console.log('TTS split cloud budget checks passed');
 } finally { budgetServer.close(); }
+
+// Default mode: free-only (skip paid s3-pro and local MLX fallback) + 3-minute circuit breaker.
+let defaultClock = 5_000_000;
+const defaultCalls = [];
+let defaultMode = 'timeout';
+const defaultServer = createTtsServer({
+  writeMetric: capture,
+  bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key, cloudGainDb: 0,
+  cloudTimeoutMs: 50, nowFn: () => defaultClock,
+  fetchFn: async (url, init) => {
+    const body = JSON.parse(init.body);
+    defaultCalls.push({ url: String(url), model: body.model });
+    if (defaultMode === 'timeout') {
+      await new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      });
+    }
+    return new Response(audio, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+  },
+});
+defaultServer.listen(0, '127.0.0.1'); await once(defaultServer, 'listening');
+const defaultBase = `http://127.0.0.1:${defaultServer.address().port}`;
+const defaultReq = () => fetch(`${defaultBase}/v1/audio/speech`, {
+  method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+  body: JSON.stringify({ model: 'amadeus-tts', voice: 'kurisu-v1', input: 'テスト。', response_format: 'mp3' }),
+});
+try {
+  let health = await (await fetch(`${defaultBase}/healthz`)).json();
+  assert.deepEqual(health.fallbackOrder, [CLOUD_MODELS[0]]);
+  assert.equal(health.paidCloudEnabled, false);
+  assert.equal(health.localFallbackEnabled, false);
+  assert.equal(health.freeCloudCooldownMs, 180_000);
+
+  // 1st timeout: returns 504 directly without calling paid or local; circuit still closed.
+  let r = await defaultReq();
+  assert.equal(r.status, 504);
+  assert.deepEqual(defaultCalls.map(c => c.model), [`${CLOUD_MODELS[0]}/${voice}`]);
+  health = await (await fetch(`${defaultBase}/healthz`)).json();
+  assert.equal(health.freeCloudCircuit.open, false);
+  assert.equal(health.freeCloudCircuit.consecutiveFailures, 1);
+
+  // 2nd consecutive timeout: returns 504 and opens 3-minute circuit.
+  defaultCalls.length = 0;
+  r = await defaultReq();
+  assert.equal(r.status, 504);
+  assert.deepEqual(defaultCalls.map(c => c.model), [`${CLOUD_MODELS[0]}/${voice}`]);
+  health = await (await fetch(`${defaultBase}/healthz`)).json();
+  assert.equal(health.freeCloudCircuit.open, true);
+  assert.equal(health.freeCloudCircuit.cooldownRemainingMs, 180_000);
+
+  // During 3-minute cooldown: fails fast (503 primary_cooldown) with zero upstream calls.
+  defaultCalls.length = 0;
+  defaultClock += 60_000;
+  r = await defaultReq();
+  assert.equal(r.status, 503);
+  assert.equal((await r.json()).error.type, 'primary_cooldown');
+  assert.equal(defaultCalls.length, 0);
+
+  // After 3 minutes: half-open probe runs and recovers cleanly when upstream succeeds.
+  defaultClock += 120_001;
+  defaultMode = 'ok';
+  r = await defaultReq();
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-amadeus-tts-provider'), CLOUD_MODELS[0]);
+  assert.deepEqual(defaultCalls.map(c => c.model), [`${CLOUD_MODELS[0]}/${voice}`]);
+  health = await (await fetch(`${defaultBase}/healthz`)).json();
+  assert.equal(health.freeCloudCircuit.open, false);
+  assert.equal(health.freeCloudCircuit.consecutiveFailures, 0);
+  console.log('TTS default free-only + 3-minute circuit breaker checks passed');
+} finally { defaultServer.close(); }

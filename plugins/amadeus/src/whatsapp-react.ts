@@ -40,10 +40,16 @@ export function stripReactFromEnvelope(envelope: DeliveryEnvelope): { envelope: 
   const parts = envelope.parts.map((part): DeliveryPart => {
     if (part.kind === 'text') {
       const out = extractReactTag(part.text);
-      if (out.text === part.text) return part;
-      changed = true; emoji = out.emoji ?? emoji;
-      sticker = out.sticker ?? sticker;
-      return { ...part, text: out.text };
+      const fallbackOut = part.fallbackText !== undefined ? extractReactTag(part.fallbackText) : undefined;
+      if (out.text === part.text && (!fallbackOut || fallbackOut.text === part.fallbackText)) return part;
+      changed = true; emoji = out.emoji ?? fallbackOut?.emoji ?? emoji;
+      sticker = out.sticker ?? fallbackOut?.sticker ?? sticker;
+      const { fallbackText: _drop, ...base } = part;
+      return {
+        ...base,
+        text: out.text,
+        ...(fallbackOut?.text ? { fallbackText: fallbackOut.text } : {}),
+      };
     }
     if (part.kind === 'voice') {
       const out = extractReactTag(part.speechText);

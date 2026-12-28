@@ -578,7 +578,7 @@ test('WhatsApp feedback survives registry changes and reset, scoped to the actua
  prompt({},{runId,sessionKey,channel:'whatsapp'});
  const reply=await hooks.get('reply_payload_sending')!({runId,sessionKey,channel:'whatsapp',kind:'final',payload:{text:JSON.stringify({mode:'voice',ja:'こんにちは。',zh:'你好。',emotion:'default'})}},{});
  await plan.delivery.deliver(reply.payload,{kind:'final'});
- assert.deepEqual(sent,['中文：你好。\n\n日本語：こんにちは。']);
+ assert.deepEqual(sent,['你好。']);
  const next=async (sessionKey:string)=>(await prompt({},{sessionKey,channel:'whatsapp'})).appendSystemContext;
  assert.match(await next(sessionKey),/"requested":"voice","sent":"text","failure":"configuration"/u);
  assert.doesNotMatch(await next(sessionKey),/こんにちは。/u);

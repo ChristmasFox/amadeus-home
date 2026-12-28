@@ -208,13 +208,14 @@ function normalizeVoiceSubtitles(context: DeliveryContext, envelope: DeliveryEnv
   const actions = /\[\s*(?:react|sticker)\s*[:：][^\]\r\n]*\]/giu;
   const tags = visible.match(actions)?.join('') ?? '';
   const withoutTags = visible.replace(actions, '').trim();
+  const fallbackText = chinese.replace(actions, '').trim();
   const japaneseLine = `日本語：${spoken}`;
   const normalizedText = /(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u.test(withoutTags)
     ? withoutTags.replace(/(^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u, (_m, before: string) => `${before}${japaneseLine}`) + tags
     : `${withoutTags}\n\n${japaneseLine}${tags}`;
   const parts = Object.freeze([
     ...envelope.parts.filter((part) => part.kind !== 'text'),
-    Object.freeze({ kind: 'text' as const, text: normalizedText }),
+    Object.freeze({ kind: 'text' as const, text: normalizedText, ...(fallbackText ? { fallbackText } : {}) }),
   ]);
   return { envelope: Object.freeze({ ...envelope, parts }) };
 }

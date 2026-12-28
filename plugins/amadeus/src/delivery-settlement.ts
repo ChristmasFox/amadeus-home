@@ -94,7 +94,8 @@ async function settleOnce(envelope: DeliveryEnvelope, adapters: DeliverySettleme
         if (part.kind === 'text') {
           const sending = performance.now();
           try {
-            await adapters.sendText(part);
+            const outbound = speech.speech_error && part.fallbackText ? { kind: 'text' as const, text: part.fallbackText } : part;
+            await adapters.sendText(outbound);
             if (timing) timing.text_sent_at_ms = Date.now();
             primitives.push('text');
           } finally {

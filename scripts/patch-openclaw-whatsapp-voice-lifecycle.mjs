@@ -275,6 +275,9 @@ export function createGroupRounds(dispatch) {
   async function drain(key, queue) {
     queue.running = true;
     while (queue.pending.length) {
+      if (typeof waitForAmadeusWhatsAppIngressIdle === 'function') {
+        await waitForAmadeusWhatsAppIngressIdle(queue.pending[0]?.params?.route?.sessionKey);
+      }
       const batch = queue.pending.splice(0);
       const roster = queue.roster;
       queue.roster = undefined;
@@ -393,7 +396,7 @@ function amadeusRoundCandidate(msg, config) {
   const cfg = config();
   const text = payload.commandBody ?? payload.body;
   if (hasControlCommand(text, cfg) || isControlCommandMessage(text, cfg) || /(?:^|\\s)\\/\\S/u.test(text)) return false;
-  return !amadeusGroupBot(cfg, admission.conversation.id, platform.sender);
+  return true;
 }
 async function dispatchGroupRound(items) {
   const params = items.at(-1);

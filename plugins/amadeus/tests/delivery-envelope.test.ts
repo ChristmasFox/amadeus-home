@@ -193,9 +193,9 @@ test('internal origins always silence, inbound voice policy uses the visible fal
   assert.equal(decoded.status,'malformed');
   assert.deepEqual(decoded.envelope.parts, [{ kind: 'text', text: INVALID_STRUCTURED_OUTPUT_MESSAGE }]);
 });
-test('TTS failure uses only typed text fallback, no implicit speech or raw JSON', async () => {
+test('TTS failure uses only typed plain-Chinese text fallback, no implicit speech or raw JSON', async () => {
   const calls: string[] = []; const result = await settleDelivery(decodeAgentReply(context,wire([voice,text])).envelope, { ...adapters(calls), synthesize: async () => { throw new Error('private provider detail'); } }, createDeliverySettlementContext());
-  assert.deepEqual(calls,[`text:${text.text}`]); assert.equal(result.final_status,'text_fallback'); assert.equal(result.fallback_reason,'tts_failed');
+  assert.deepEqual(calls,['text:结论。']); assert.equal(result.final_status,'text_fallback'); assert.equal(result.fallback_reason,'tts_failed');
   assert.equal(result.speech_timing?.voice_sent_at_ms, undefined);
   assert.ok(result.speech_timing?.text_sent_at_ms);
 });
@@ -348,7 +348,7 @@ test('prose before a complete voice envelope is preserved without exposing proto
   const raw = prefix + '\n\n' + wire([{ kind: 'voice', speechText: '[holding back tears] 私たち、勝ったんだよ！', emotion: 'sad' }, { kind: 'text', text: bilingual }]);
   const decoded = decodeAgentReply(context, raw);
   assert.equal(decoded.status, 'structured');
-  assert.deepEqual(decoded.envelope.parts[1], { kind: 'text', text: `${prefix}\n\n${bilingual}` });
+  assert.deepEqual(decoded.envelope.parts[1], { kind: 'text', text: `${prefix}\n\n${bilingual}`, fallbackText: '我们赢了！' });
   for (const badPrefix of ['version: 2', '[[secret]]', '```json']) {
     assert.equal(decodeAgentReply(context, badPrefix + '\n' + wire([voice, text])).status, 'malformed');
   }
@@ -365,7 +365,7 @@ test('mismatched subtitles are deterministically replaced from speechText while 
   assert.equal(decoded.status, 'structured');
   assert.deepEqual(decoded.envelope.parts, [
     { kind: 'voice', speechText: '[slightly embarrassed] こんにちは。', emotion: 'embarrassed' },
-    { kind: 'text', text: '中文：你好。\n\n日本語：こんにちは。[react:😊]' },
+    { kind: 'text', text: '中文：你好。\n\n日本語：こんにちは。[react:😊]', fallbackText: '你好。' },
   ]);
 });
 

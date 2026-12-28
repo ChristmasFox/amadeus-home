@@ -43,6 +43,8 @@ export type DeliveryContext = Readonly<{
 export type TextPart = Readonly<{
   kind: 'text';
   text: string;
+  /** Plain text sent instead of bilingual subtitles when paired voice synthesis fails. */
+  fallbackText?: string;
 }>;
 
 export type VoicePart = Readonly<{
@@ -203,7 +205,9 @@ export function validateDeliveryEnvelope(value: unknown): value is DeliveryEnvel
     if (!part || typeof part !== 'object') return false;
     const candidate = part as Record<string, unknown>;
     if (candidate.kind === 'text') {
+      if (Object.keys(candidate).some((key) => key !== 'kind' && key !== 'text' && key !== 'fallbackText')) return false;
       if (!nonEmpty(candidate.text) || containsControlToken(candidate.text)) return false;
+      if (candidate.fallbackText !== undefined && (!nonEmpty(candidate.fallbackText) || containsControlToken(candidate.fallbackText))) return false;
     } else if (candidate.kind === 'voice') {
       if ((candidate.clipId !== undefined && (candidate.clipId !== 'tuturu-v1' || candidate.speechText !== 'トゥットゥルー。')) || !nonEmpty(candidate.speechText) || !EMOTIONS.has(candidate.emotion as DeliveryEmotion) || !isJapaneseSpeech(candidate.speechText) || containsControlToken(candidate.speechText)) return false;
     } else if (candidate.kind === 'attachment') {

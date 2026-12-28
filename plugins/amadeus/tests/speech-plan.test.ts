@@ -20,6 +20,7 @@ test('plans retain subtitles and reactions through the existing delivery path', 
   const envelope = deliveryRuns.decode(ctx.runId,draft);
   assert.deepEqual(envelope.parts.map(p => p.kind),['voice','text']);
   assert.equal(envelope.parts[1]?.kind === 'text' && envelope.parts[1].text,'中文：晚安。\n\n日本語：おやすみ。');
+  assert.equal(envelope.parts[1]?.kind === 'text' && envelope.parts[1].fallbackText,'晚安。');
   assert.deepEqual(assistantHistoryParts(JSON.stringify(voice),key),['中文：晚安。\n\n日本語：おやすみ。']);
   assert.equal(decode({mode:'silent'}).status,'silent');
   assert.equal(decode(text).status,'structured');
@@ -165,4 +166,23 @@ test('spoken and visible claims are checked, while ordinary technical advice sta
   assert.equal(decodeAgentReply({...ctx,channel:'telegram'},raw).status,'structured');
   assert.equal(decodeAgentReply(ctx,raw).envelope.fallbackReason,'planner_invalid');
   assert.equal(decideFinalize({...ctx,sessionKey:'agent:main:telegram:direct:example',lastAssistantMessage:raw},new Map()).action,'continue');
+});
+
+test('TTS timeout or failure falls back to plain Chinese text without bilingual markers', async () => {
+  const envelope = decode(voice).envelope;
+  const sentOnOk: string[] = [];
+  await settleDelivery(envelope, {
+    ...adapters(),
+    sendText: async (part) => { sentOnOk.push(part.text); return {}; },
+  }, createDeliverySettlementContext());
+  assert.deepEqual(sentOnOk, ['中文：晚安。\n\n日本語：おやすみ。']);
+
+  const sentOnTimeout: string[] = [];
+  const res = await settleDelivery(envelope, {
+    ...adapters(),
+    synthesize: async () => { throw new DOMException('limit', 'TimeoutError'); },
+    sendText: async (part) => { sentOnTimeout.push(part.text); return {}; },
+  }, createDeliverySettlementContext());
+  assert.equal(res.final_status, 'text_fallback');
+  assert.deepEqual(sentOnTimeout, ['晚安。']);
 });

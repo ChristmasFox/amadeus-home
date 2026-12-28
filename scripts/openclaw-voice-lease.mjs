@@ -76,6 +76,15 @@ function startAmadeusVoiceReplyLease(params) {
 
 export const whatsappIngressQueueHelpers = `// ${WHATSAPP_INGRESS_QUEUE_MARKER}: serialize WhatsApp arrivals per session before Agent dispatch.
 const AMADEUS_WHATSAPP_VOICE_INGRESS_TAILS = new Map();
+async function waitForAmadeusWhatsAppIngressIdle(sessionKey) {
+\tconst key = String(sessionKey ?? "").trim();
+\tif (!key) return;
+\twhile (true) {
+\t\tconst tail = AMADEUS_WHATSAPP_VOICE_INGRESS_TAILS.get(key);
+\t\tif (!tail) break;
+\t\tawait tail.catch(() => {});
+\t}
+}
 async function runAmadeusWhatsAppVoiceScopedIngress(params) {
 \tconst sessionKey = String(params.sessionKey ?? "").trim();
 \tconst messageId = String(params.messageId ?? "").trim();
