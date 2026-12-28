@@ -60,6 +60,13 @@ assert.deepEqual(extendSenderPolicyForGroupImage({ ...base, policy: { ...base.po
 const telegram = { ...base, conversation: { ...base.conversation, messageProvider: 'telegram',
   policySessionKey: 'agent:main:telegram:group:fixture-group' } };
 assert.deepEqual(extendSenderPolicyForGroupImage(telegram).allow, amended.allow);
+const gamePolicy = { ...base.policy, groupPolicy: { allow: [
+  'amadeus_ibm5100_games', 'amadeus_ibm5100_launch', 'amadeus_ibm5100_wake', 'amadeus_ibm5100_shutdown',
+] } };
+assert.deepEqual(extendSenderPolicyForGroupImage({ ...base, policy: gamePolicy }).allow,
+  [...base.policy.senderPolicy.allow, 'amadeus_ibm5100_games']);
+assert.deepEqual(extendSenderPolicyForGroupImage({ ...telegram, policy: gamePolicy }).allow,
+  base.policy.senderPolicy.allow);
 
 // Load the exact patched pinned module through its native imports, not a
 // hand-written imitation of the policy resolver.

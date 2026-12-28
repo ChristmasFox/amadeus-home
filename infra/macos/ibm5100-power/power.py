@@ -1,4 +1,4 @@
-"""Loopback-only power control for one configured Windows host."""
+"""Loopback-only game and power control for one configured Windows host."""
 
 import base64
 import hmac
@@ -28,6 +28,11 @@ shutdown.exe /s /t 0
 exit $LASTEXITCODE
 """
 LOCK = threading.Lock()
+READ_SLOT = threading.BoundedSemaphore(2)
+GAMES = r'py -3.12 -I "%LOCALAPPDATA%\Amadeus\Games\games.py"'
+LAUNCH = re.compile(r"/v1/launch/([1-9][0-9]{0,9})")
+LAUNCH_RESULTS = {"launch_requested", "locked", "no_desktop", "not_installed", "running",
+                  "busy", "unavailable", "update_required", "updating"}
 
 
 def private_value(name, pattern):
@@ -68,7 +73,33 @@ def shutdown():
     return "shutdown_requested" if result.returncode == 0 else "unavailable"
 
 
+def game_request(app_id=None):
+    if app_id is not None and (type(app_id) is not int or not 1 <= app_id < 2**32):
+        raise ValueError("invalid Steam app ID")
+    command = GAMES + (" list" if app_id is None else f" launch {app_id}")
+    result = subprocess.run(SSH + [command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=12 if app_id else 7)
+    if result.returncode or len(result.stdout) > 1_000_000:
+        raise ValueError("game service unavailable")
+    data = json.loads(result.stdout)
+    if not isinstance(data, dict):
+        raise ValueError("invalid game response")
+    if app_id is not None:
+        status = data.get("status")
+        return status if isinstance(status, str) and status in LAUNCH_RESULTS else "unavailable"
+    games = data.get("games")
+    if data.get("status") != "ok" or not isinstance(games, list):
+        raise ValueError("invalid game list")
+    fields = ("appId", "name", "state", "buildId", "downloaded", "total")
+    if not all(isinstance(game, dict) for game in games):
+        raise ValueError("invalid game")
+    return {"status": "ok", "games": [{k: game[k] for k in fields if k in game} for game in games]}
+
+
 def dispatch(path, request_id, timestamp):
+    launch = LAUNCH.fullmatch(path)
+    if not launch and path not in ("/v1/wake", "/v1/shutdown"):
+        return "unavailable"
     with closing(sqlite3.connect(ROOT / "audit.sqlite3", timeout=1)) as db:
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -87,7 +118,12 @@ def dispatch(path, request_id, timestamp):
                 return "busy"
         with LOCK:
             try:
-                status = wake(MAC) if path == "/v1/wake" else shutdown()
+                if launch:
+                    status = game_request(int(launch[1]))
+                elif path == "/v1/wake":
+                    status = wake(MAC)
+                else:
+                    status = shutdown()
             except (OSError, ValueError, subprocess.SubprocessError):
                 status = "unavailable"
             with db:
@@ -102,7 +138,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        if (self.path not in ("/v1/wake", "/v1/shutdown") or self.headers.get("Transfer-Encoding")
+        launch = LAUNCH.fullmatch(self.path)
+        if ((self.path not in ("/v1/wake", "/v1/shutdown", "/v1/games")
+             and (not launch or int(launch[1]) >= 2**32)) or self.headers.get("Transfer-Encoding")
                 or self.headers.get_all("Content-Length", ["0"]) != ["0"]):
             return self.reply(400, "unavailable")
         fields = ("X-Timestamp", "X-Request-Id", "X-Signature")
@@ -115,6 +153,16 @@ class Handler(BaseHTTPRequestHandler):
         message = f"{stamp}\n{rid}\n{self.path}".encode("ascii")
         if not hmac.compare_digest(hmac.digest(KEY, message, "sha256").hex(), signature):
             return self.reply(403, "unavailable")
+        if self.path == "/v1/games":
+            if not READ_SLOT.acquire(blocking=False):
+                return self.reply(200, "busy")
+            try:
+                data = game_request()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                data = "unavailable"
+            finally:
+                READ_SLOT.release()
+            return self.reply(200, data)
         try:
             status = dispatch(self.path, rid, stamp)
         except sqlite3.Error:
@@ -122,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, status)
 
     def reply(self, code, status):
-        body = json.dumps({"status": status}).encode("ascii")
+        body = json.dumps(status if isinstance(status, dict) else {"status": status}).encode("ascii")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
