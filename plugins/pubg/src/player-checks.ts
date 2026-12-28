@@ -18,6 +18,21 @@ const MatchList = Type.Object({
   }),
 });
 
+// Tie discovery to this exact query, including overlapping refreshes. A
+// cached coverage row does not prove the API answered this request.
+const attempts = new AsyncLocalStorage<{complete?: boolean}>();
+const verified = new WeakSet<object>();
+export async function observeDiscovery<T extends object>(run: () => Promise<T>): Promise<T> {
+  const attempt: {complete?: boolean} = {};
+  const result = await attempts.run(attempt, run);
+  if (attempt.complete) verified.add(result);
+  return result;
+}
+
+export function discoveryComplete(result: object) {
+  return verified.has(result);
+}
+
 const validLists = new AsyncLocalStorage<Set<string>>();
 const pending = new WeakMap<string[], { valid: Set<string>; snapshots: PlayerMatchSnapshot[] }>();
 
@@ -41,6 +56,13 @@ export class LabPubgApiClient extends PubgApiClient {
   override async syncTeam(...args: Parameters<PubgApiClient['syncTeam']>) {
     const valid = new Set<string>();
     const result = await validLists.run(valid, () => super.syncTeam(...args));
+    const attempt = attempts.getStore();
+    if (attempt) {
+      const selected = new Set(result.discoveredMatchIds);
+      attempt.complete = result.coverage.complete && !result.coverage.sourceUnavailable &&
+        args[0].players.every(player => valid.has(player.id)) &&
+        result.snapshots.every(player => player.found && player.matchIds.every(id => selected.has(id)));
+    }
     if (!result.coverage.sourceUnavailable) {
       pending.set(result.discoveredMatchIds, { valid, snapshots: result.snapshots });
     }

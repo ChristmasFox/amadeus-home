@@ -14,6 +14,7 @@ const EXPECTED_TOOLS = [
   'pubg_get_review_facts',
   'pubg_get_period_review',
   'pubg_aggregate_telemetry',
+  'pubg_check_updates',
   'pubg_query_team_damage',
   'pubg_prefetch_telemetry',
   'pubg_telemetry_sync_report',
@@ -70,6 +71,8 @@ test('bundled PUBG skill has the OpenClaw-required frontmatter', () => {
   assert.match(skill, /最近一局/);
   assert.match(skill, /Every new PUBG factual request must call the relevant native tool/);
   assert.match(skill, /persistent SQLite cache/);
+  assert.match(skill, /visible native result in this conversation/);
+  assert.match(skill, /previous answer alone is never evidence/);
   assert.match(skill, /refresh: true/);
   assert.match(skill, /Never answer a\s+record request with `pubg_search_matches`/);
 

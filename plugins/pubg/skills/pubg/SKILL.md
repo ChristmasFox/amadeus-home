@@ -1,6 +1,6 @@
 ---
 name: pubg
-description: "PUBG 战绩/对局/复盘（昨日战绩、今日战绩、谁伤害最高等）：必须调用原生 PUBG 工具取数，完整战报用 report，单项查证用 detail，按工具证据和 replyGuide 回答。复盘和误伤仅统计竞技。Read before any PUBG answer."
+description: "PUBG 战绩/对局/复盘（昨日战绩、今日战绩、谁伤害最高等）：以原生 PUBG 工具结果为准，按需补查，完整战报用 report，单项查证用 detail，按工具证据和 replyGuide 回答。复盘和误伤仅统计竞技。Read before any PUBG answer."
 user-invocable: false
 ---
 # PUBG
@@ -65,14 +65,17 @@ Tool rules:
 
 - Never invent match IDs, players, metrics, telemetry facts, coverage, or
   timestamps. Use the native tools as the only source of PUBG facts.
-- Every new PUBG factual request must call the relevant native tool, even when
-  the current OpenClaw session already contains a previous answer or tool
-  result. This includes short requests such as “昨天 SG007 踢 kim_kkl 多少脚”,
-  “昨天战绩”, “总伤害”, “今天几局”, or a follow-up that asks for a number.
-  Context may resolve identity, period, and scope only; it must never supply
-  the numeric/event facts. The native tool reads the persistent SQLite cache
-  and applies its default refresh policy, so do not answer directly from
-  conversation context.
+- Every new PUBG factual request must call the relevant native tool. A follow-up
+  that only explains or calculates from a visible native result in this conversation
+  can use that result directly if subject, time, mode, filters and units match.
+  This exception does not override identity checks, fresh reports or refresh requests.
+  A previous answer alone is never evidence. If challenged, verify against fresh data.
+  The native tool reads the persistent SQLite cache with its default refresh policy.
+- Check whether the returned fields actually support the claim. Aggregates do not
+  establish individual events. Query missing detail at the required granularity.
+  If several interpretations would change the answer, clarify the missing distinction.
+  If a lookup fails, separate known facts from unknowns. Only describe a check as
+  completed when it actually succeeded.
   Choose the reply format from the current request. Use `operation=detail`
   for focused lookups and premise checks. Answer directly from the facts.
   Scoreboards use `operation=report`. Keep the mobile layout for a full report.
@@ -201,10 +204,8 @@ Tool rules:
   missing Telemetry; its retry state is persistent. `pubg_telemetry_sync_report`
   summarizes the previous natural calendar day and returns the exact notification
   payload for `amadeus_notify_owner`; preserve its counts and timestamp.
-- Keep the same OpenClaw session for identity and query continuity, but do not
-  reuse prior PUBG facts or prose. Tool results are session-scoped; do not reuse
-  a `resultSetId` from another conversation, and use a new native tool result
-  for every new factual answer.
+- Keep tool results and `resultSetId` within their original conversation.
+  If the source result is no longer visible, query again.
 
 The plugin returns structured JSON. OpenClaw owns interpretation, clarification,
 and the final natural-language response; the plugin does not contain an LLM,

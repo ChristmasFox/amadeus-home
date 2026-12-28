@@ -4,4 +4,8 @@ export const labPresentation = {
     classification: 'intermediate',
     render: (evidence: object) => JSON.stringify(evidence),
   },
+  pubg_check_updates: {
+    classification: 'intermediate',
+    render: (evidence: object) => JSON.stringify(evidence),
+  },
 } as const;

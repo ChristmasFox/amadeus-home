@@ -12,7 +12,8 @@ import { GROUP_VOICE_ANCHOR } from './voice-anchor.js';
  */
 const WHATSAPP_GROUP = /:group:([^:\s]+@g\.us)(?::|$)/u;
 const AGENT_ID_FROM_SESSION = /^agent:([^:]+):/u;
-const GROUP_CURRENT_TURN_EVIDENCE_RULE = `群聊事实核验（硬规则）：本轮回答身份问题前，必须调用 identity_resolve 并查看本轮结果；本轮回答击杀或战绩前，必须调用适用的 PUBG 工具并查看本轮结果，涉及人名或自称时还必须先调用 identity_resolve。不得根据上下文、旧轮次结果或记忆猜测谁是谁、身份、击杀或战绩；缺少本轮工具结果时先调用工具。普通闲聊不受此规则影响。`;
+const GROUP_CURRENT_TURN_EVIDENCE_RULE = `群聊身份：本轮回答身份问题前，必须调用 identity_resolve 并查看本轮结果。涉及具体人名或自称的 PUBG 查询也先用它核对身份，不靠记忆猜。
+PUBG 追问继承范围。问现状先刷新或确认比赛未变；指定原批次就固定场次。仅用可见且口径一致的工具结果解释或计算，旧回复不算证据。缺明细就补查，别从汇总编经过，吐槽也一样。查过才说查过。`;
 
 export function groupIdFromSessionKey(sessionKey: unknown): string | undefined {
   return typeof sessionKey === 'string' ? WHATSAPP_GROUP.exec(sessionKey)?.[1] : undefined;

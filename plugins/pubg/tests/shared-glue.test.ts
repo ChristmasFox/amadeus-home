@@ -209,6 +209,21 @@ test('Lab keeps shared data and identity rules with local card and focused looku
   const body = skill.split('---').slice(2).join('---').replace(/^\n+/u, '');
   const expected = PUBG_SKILL_RULES
     .replace(/such a request;[^\n]+/, 'such a request.')
+    .replace(/- Every new PUBG factual request[^]*?(?=  A repeated or teasing re-ask)/u,
+      '- Every new PUBG factual request must call the relevant native tool. A follow-up\n' +
+      '  that only explains or calculates from a visible native result in this conversation\n' +
+      '  can use that result directly if subject, time, mode, filters and units match.\n' +
+      '  This exception does not override identity checks, fresh reports or refresh requests.\n' +
+      '  A previous answer alone is never evidence. If challenged, verify against fresh data.\n' +
+      '  The native tool reads the persistent SQLite cache with its default refresh policy.\n' +
+      '- Check whether the returned fields actually support the claim. Aggregates do not\n' +
+      '  establish individual events. Query missing detail at the required granularity.\n' +
+      '  If several interpretations would change the answer, clarify the missing distinction.\n' +
+      '  If a lookup fails, separate known facts from unknowns. Only describe a check as\n' +
+      '  completed when it actually succeeded.\n')
+    .replace(/- Keep the same OpenClaw session[^]*?(?=\n\nThe plugin returns structured JSON)/u,
+      '- Keep tool results and `resultSetId` within their original conversation.\n' +
+      '  If the source result is no longer visible, query again.')
     .replace(/  A repeated or teasing re-ask[^\n]+\n[^\n]+/,
       '  Choose the reply format from the current request. Use `operation=detail`\n' +
       '  for focused lookups and premise checks. Answer directly from the facts.\n' +

@@ -333,5 +333,5 @@ test('PUBG provides tools and a daily service without intercepting chat turns or
   } as never);
   assert.deepEqual(hooks, []);
   assert.deepEqual(services, ['pubg-daily-review']);
-  assert.equal(createRegisteredTools({}, {}).size, 12);
+  assert.equal(createRegisteredTools({}, {}).size, 13);
 });

@@ -58,7 +58,10 @@ test('every turn of that group gets its roster, even after a reset; other conver
     const turn = (sessionKey: string) => hooks[0]!({}, { sessionKey }) as { appendSystemContext?: string } | undefined;
     assert.match(turn(SESSION)?.appendSystemContext ?? '', /WhatsApp 推送名 \/ 自称「Example Person \/ Example Push Name \/ Example Self Name」 = 称呼「Example Call Name」 = PUBG 账号「EXAMPLE_PUBG」/u);
     assert.match(turn(SESSION)?.appendSystemContext ?? '', /本轮回答身份问题前，必须调用 identity_resolve/u);
-    assert.match(turn(SESSION)?.appendSystemContext ?? '', /本轮回答击杀或战绩前，必须调用适用的 PUBG 工具/u);
+    const context = turn(SESSION)?.appendSystemContext ?? '';
+    assert.match(context, /可见且口径一致的工具结果解释或计算/u);
+    assert.match(context, /问现状先刷新或确认比赛未变/u);
+    assert.match(context, /指定原批次就固定场次/u);
     assert.ok((turn(SESSION)?.appendSystemContext ?? '').endsWith(GROUP_VOICE_ANCHOR));
     // A reset only changes the session id; the key, and so the roster, stays.
     assert.match(turn(SESSION)?.appendSystemContext ?? '', /Example Push Name/u);

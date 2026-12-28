@@ -1,3 +1,4 @@
+import { snapshot, checkUpdates } from './snapshots.js';
 import { labPresentation } from './lab-presentation.js';
 import { aggregate, aggregateDescription, planFields, validPlan } from './aggregate.js';
 import { Check } from 'typebox/value';
@@ -12,7 +13,7 @@ import { openClawConversationAdapter } from './adapters/openclaw.js';
 import { commentaryAddressRule } from './group-addressing.js';
 import { comparisonGuide, teamRoastStyle } from './team-commentary.js';
 import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
-import { LabPubgApiClient } from './player-checks.js';
+import { LabPubgApiClient, observeDiscovery } from './player-checks.js';
 import { IGNORED_RECENT_MATCHES, recentMatchesIgnored, statsSelector } from './recent-matches.js';
 import { registerDailyReviewService } from './daily-review-service.js';
 import { dailyStatsSource } from './daily-review-stats.js';
@@ -23,7 +24,6 @@ import { adaptWorldlineNotification, formatMetricNumber, type PubgTeamDamagePres
 import {
   assertTeamConfig,
   businessDayWindow,
-  PubgApiClient,
   PubgApiError,
   PubgDomainService,
   SqlitePubgRepository,
@@ -208,6 +208,7 @@ const DataSourceRangeSchema = Type.Object({
 }, { additionalProperties: false });
 export const ToolOutputSchema = Type.Object({
   status: ToolOutputStatus,
+  snapshot: Type.Optional(Type.Unknown()),
   data: Type.Unknown(),
   coverage: Type.Object({
     status: Type.String(),
@@ -458,9 +459,8 @@ function makeService(config: PluginConfig): PubgDomainService {
   const rawApiKey = apiKeyFile ? readFileSync(apiKeyFile, 'utf8') : process.env.PUBG_API_KEY;
   const apiKey = normalizePubgApiKey(rawApiKey) || undefined;
   const apiBaseUrl = configString(config, 'apiBaseUrl', 'PUBG_API_BASE_URL');
-  const Client = clipsPlayerId ? LabPubgApiClient : PubgApiClient;
   const apiClient = apiKey
-    ? new Client({ apiKey, ...(apiBaseUrl ? { baseUrl: apiBaseUrl } : {}) })
+    ? new LabPubgApiClient({ apiKey, ...(apiBaseUrl ? { baseUrl: apiBaseUrl } : {}) })
     : undefined;
   const teamContext = createTeamContext('private', team);
   const sqlite = new SqlitePubgRepository(databasePath);
@@ -1051,7 +1051,7 @@ const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats
 const STATS_EXAMPLE_SUFFIX = KURISU_REPLY_EXAMPLES.stats && `\n\n${KURISU_REPLY_EXAMPLES.stats}`;
 
 export function jsonToolResult(
-  name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender, groupReport = false, mobile?: string,
+  name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender, groupReport = false, mobile?: string, wireLimit = 18000,
 ): ReturnType<typeof textResult> {
   const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share && ((source, text, zone, view) =>
     view.type === 'pubg_status' && view.errorCode === 'presentation_invalid'
@@ -1089,7 +1089,7 @@ export function jsonToolResult(
     const partial = record(shared.presentation)?.type === 'pubg_period_review' && verified > 0 && shared.status === 'partial' &&
       record(shared.error)?.code === 'period_review_partial';
     const tactics = record(data?.tactics);
-    if (partial || tactics || JSON.stringify(shared).length > 18000) {
+    if (partial || tactics || JSON.stringify(shared).length > wireLimit) {
       const { status, asOf, metricVersion, resultSetId, replyLink, error, displayText, replyGuide, dataSourceRange } = shared;
       const coverage = record(shared.coverage);
       const payload = {
@@ -1111,13 +1111,13 @@ export function jsonToolResult(
           const wire = JSON.stringify({ ...payload, status: effective,
             displayText: undefined, verifiedMatches: rows.filter(Boolean).length, tactics: { ...tactics, rows, totals: tacticsTotals(rows) },
             replyGuide: tacticsReplyGuide });
-          if (wire.length <= 18000) return textResult(wire, { ...detail, status: effective });
+          if (wire.length <= wireLimit) return textResult(wire, { ...detail, status: effective });
           rows.pop();
         }
         return textResult(JSON.stringify({ status: 'error', replyGuide: '战术明细过长，请缩小范围。' }), { ...detail, status: 'error' });
       }
       let wire = JSON.stringify(payload);
-      if (wire.length > 18000 && period && verified > 0 && Array.isArray(reviews) &&
+      if (wire.length > wireLimit && period && verified > 0 && Array.isArray(reviews) &&
           (partial || (status === 'ok' && !error && verified === reviews.length))) {
         const weapons = record(data?.weaponSummary);
         const totals = Array.isArray(weapons?.totals) ? weapons.totals : [];
@@ -1128,9 +1128,9 @@ export function jsonToolResult(
           replyGuide: '仅报告已核验场次和已有汇总。必须注明覆盖缺口，未核验不代表没有遥测，缺失不算零。逐场明细需缩小范围重查。',
         };
         wire = JSON.stringify({ ...summary, weaponTotals: totals });
-        if (wire.length > 18000) wire = JSON.stringify({ ...summary, omitted: 'per_match_details_and_totals' });
+        if (wire.length > wireLimit) wire = JSON.stringify({ ...summary, omitted: 'per_match_details_and_totals' });
       }
-      if (wire.length > 18000) {
+      if (wire.length > wireLimit) {
         wire = JSON.stringify({ ...payload, displayText: undefined, omitted: true, status: 'error',
           replyGuide: '明细过长，请缩小范围重查，不得推断未提供的数值。' });
       }
@@ -1214,6 +1214,25 @@ function queryShareFor(name: string, config: PluginConfig): ShareAppender | unde
   });
 }
 
+const UpdateParameters = Type.Object({
+  snapshotId: Type.String({minLength: 1, maxLength: 64}),
+  scope: stringEnum(['latest','original']),
+}, {additionalProperties:false});
+const updateDescription = 'latest 刷新原范围的比赛索引，unchanged 仅代表比赛记录未变，不核验遥测和段位。original 取固定场次 selector。';
+
+function snapshotOwner(ctx: OpenClawPluginToolContext) {
+  if (!ctx.sessionKey && !ctx.sessionId) return '';
+  return JSON.stringify([ctx.sessionKey, ctx.sessionId, ctx.agentAccountId, ctx.requesterSenderId]);
+}
+
+function withSnapshot(reply: ReturnType<typeof textResult>, info: Awaited<ReturnType<typeof snapshot>>) {
+  const block = reply.content[0];
+  if (!info || block?.type !== 'text') return reply;
+  const data = JSON.parse(block.text);
+  if (data.status === 'error') return reply;
+  return textResult(JSON.stringify({...data, snapshot:info}), {...reply.details as object, snapshot:info});
+}
+
 function makeTool<Schema extends TypeSchema>(
   name: string,
   description: string,
@@ -1251,7 +1270,22 @@ function makeTool<Schema extends TypeSchema>(
         // Strict tool adapters can populate all optional fields. Only the
         // explicit operation selects a tactical view or activates filters.
         const domainInput = tactical ? { ...prepared, operation: 'report', groupBy: 'player' } : prepared;
-        const result = await execute(service, domainInput as Static<Schema>, sessionId, signal);
+        const result = await observeDiscovery(() => execute(service, domainInput as Static<Schema>, sessionId, signal));
+        const params = record(domainInput) ?? {};
+        const selection = params.selector ?? params.segments ??
+          (params.recentMatches || params.recentN ? {last: params.recentMatches ?? params.recentN} :
+            params.from || params.to ? {from:params.from,to:params.to} : undefined);
+        const playerIds = result.evidenceRefs.playerIds;
+        const repeat = ['pubg_search_matches','pubg_query_stats','pubg_compare_stats'].includes(name)
+          ? (next?: AbortSignal) => execute(service, {...domainInput,refresh:true} as Static<Schema>, sessionId, next)
+          : name === 'pubg_query_team_damage'
+            ? (next?: AbortSignal) => service.queryStats({sessionId, selector:params.selector as ToolSelectorInput,
+                metrics:['matches'],playerIds,refresh:true,signal:next})
+            : undefined;
+        const info = name === 'pubg_resolve_players' ? undefined :
+          await snapshot(service,sessionId,snapshotOwner(toolContext),result,
+            {tool:name, selection:selection ?? {fixed:true}, mode:params.gameMode,
+              subject:record(input)?.team === true ? 'team' : undefined}, repeat);
         if (name === 'pubg_get_period_review' || name === 'pubg_get_review_facts') {
           const archive = new RawTelemetryArchive(configString(config, 'telemetryArchiveDir', 'PUBG_TELEMETRY_ARCHIVE_DIR') ?? '/var/lib/amadeus/pubg-telemetry-archive');
           const data = record(result.data);
@@ -1287,7 +1321,7 @@ function makeTool<Schema extends TypeSchema>(
               console.warn('pubg analysis coverage',analysis.view,status,analysis.ranks?'rank':'telemetry');
             }
             const base=jsonToolResult(name,result,displayTimezone);
-            return textResult(JSON.stringify(payload),{...base.details as object,status,data:{analysis:facts},replyGuide:payload.replyGuide});
+            return withSnapshot(textResult(JSON.stringify(payload),{...base.details as object,status,data:{analysis:facts},replyGuide:payload.replyGuide}), info);
           }
         }
         if (stats && (operation === 'detail' || tactical) && !result.error) {
@@ -1296,11 +1330,13 @@ function makeTool<Schema extends TypeSchema>(
           if (details.status === 'error') return base;
           const evidence = {
             status: details.status, facts: focusedStats(details, stats.metrics), coverage: details.coverage,
-            replyGuide: '仅依据所查竞技数据回答原问题，先核实前提，缺证据就说明。以 coverage.complete 和 queryCovered 判断覆盖情况，不能单凭 coverageStart 或首局时间推断漏场。无需附榜或链接。' + comparisonGuide,
+            replyGuide: '仅依据所查竞技数据回答原问题，先核实前提，缺证据就说明。每行只代表对应分组，survival_time 是组内玩家存活秒数之和，不能当作团灭时刻。涉及出场人数、顺序或个人经过时查对局明细，不能用模式人数上限代替实际出场人数。以 coverage.complete 和 queryCovered 判断覆盖情况，不能单凭 coverageStart 或首局时间推断漏场。无需附榜或链接。' + comparisonGuide,
           };
-          return textResult(JSON.stringify(evidence), { ...details, replyGuide: evidence.replyGuide });
+          return withSnapshot(textResult(JSON.stringify(evidence), { ...details, replyGuide: evidence.replyGuide }), info);
         }
-        return jsonToolResult(name, result, displayTimezone, queryShareFor(name, config), groupReport,mobile?.text);
+        const wireLimit = info ? 18000 - JSON.stringify({snapshot:info}).length : 18000;
+        const reply = jsonToolResult(name, result, displayTimezone, queryShareFor(name, config), groupReport, mobile?.text, wireLimit);
+        return withSnapshot(reply, info);
       } catch (error) {
         return jsonToolResult(name, runtimeError(error), configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai');
       }
@@ -1537,19 +1573,38 @@ const entry = defineToolPlugin({
             if ('status' in subject) return fail('invalid_subject');
             const timezone=configString(config,'timezone','PUBG_TIMEZONE')??'Asia/Shanghai';
             const start=configString(config,'businessDayStart','PUBG_BUSINESS_DAY_START')??'06:00';
-            const result=await service.queryStats({...subject,sessionId,signal,metrics:['matches'],operation:'report',
-              selector:selectorInput(normalizeDateOnlyStatsSelector(query.selector,timezone,start))} as StatsToolInput);
+            const result=await observeDiscovery(() => service.queryStats({...subject,sessionId,signal,metrics:['matches'],operation:'report',
+              selector:selectorInput(normalizeDateOnlyStatsSelector(query.selector,timezone,start))} as StatsToolInput));
             const source=sources.get(service), ids=result.evidenceRefs?.matchIds;
             if(result.status!=='ok'||!source||!ids?.length||ids.length>100||ids.length!==new Set(ids).size)
               return fail(result.error?.code??'no_complete_selection_or_over_100');
             const matches=ids.flatMap(id=>source.db.getMatch(id)??[]);
             if(matches.length!==ids.length || matches.some(m=>!m.players.some(p=>service.team.players.some(t=>t.id===p.accountId))))
               return fail('unverified_matches');
-            return reply(await aggregate(matches,source.archive,plan,signal));
+            const info = await snapshot(service,sessionId,snapshotOwner(toolContext),result,
+              {tool:'pubg_aggregate_telemetry',selection:selector,subject:'team'}, next => service.queryStats({
+                ...subject,sessionId,signal:next,metrics:['matches'],refresh:true,
+                selector:selectorInput(normalizeDateOnlyStatsSelector(query.selector,timezone,start))} as StatsToolInput));
+            return reply({...await aggregate(matches,source.archive,plan,signal),snapshot:info});
           } catch {
             signal?.throwIfAborted();
             return fail('telemetry_query_unavailable');
           }
+        },
+      }),
+    }),
+    tool({
+      name: 'pubg_check_updates',
+      description: updateDescription,
+      parameters: UpdateParameters,
+      factory: ({config, toolContext}) => ({
+        name:'pubg_check_updates', label:'PUBG match updates', catalogMode:'direct-only' as const,
+        description:updateDescription, parameters:UpdateParameters,
+        async execute(_call: string, raw:unknown, signal?:AbortSignal) {
+          const result = Check(UpdateParameters,raw)
+            ? await checkUpdates(serviceFor(config),snapshotOwner(toolContext),raw.snapshotId,raw.scope==='original',signal)
+            : {status:'unknown',changed:null,reason:'invalid_parameters'};
+          return textResult(labPresentation.pubg_check_updates.render(result), result);
         },
       }),
     }),

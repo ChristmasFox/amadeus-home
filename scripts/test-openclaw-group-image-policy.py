@@ -20,8 +20,11 @@ from openclaw_test_runtime import patch_pinned_runtime_tree
 class GroupImagePolicyTest(unittest.TestCase):
     def test_previous_group_telemetry_policy_migrates_only_exact_known_lists(self):
         current = prepare.GROUP_IMAGE_TOOL_ALLOWLIST
-        previous = [name for name in current if name != "pubg_aggregate_telemetry"]
+        previous = [name for name in current if name not in ("pubg_aggregate_telemetry", "pubg_check_updates")]
         self.assertEqual(len(previous), 51)
+        prior = {"tools": {"allow": [name for name in current if name != "pubg_check_updates"]}}
+        prepare.ensure_group_image_policies({"groups": {"fixture": prior}})
+        self.assertEqual(prior["tools"]["allow"], current)
         for scope in ("groups", "accounts"):
             group = {"tools": {"allow": previous}, "requireMention": True}
             groups = {"fixture": group}
@@ -58,7 +61,8 @@ class GroupImagePolicyTest(unittest.TestCase):
             self.assertIn("amadeus_status_photo", allow)
             self.assertIn("amadeus_pubg_weapon_mastery", allow)
             self.assertIn("pubg_aggregate_telemetry", allow)
-            self.assertEqual(len(allow), 52)
+            self.assertIn("pubg_check_updates", allow)
+            self.assertEqual(len(allow), 53)
             self.assertEqual(len(allow), len(set(allow)), "no duplicates")
             self.assertTrue(set(prepare.GROUP_BASE_TOOL_ALLOWLIST) <= set(allow))
             self.assertTrue(set(prepare.GROUP_EXTRA_TOOL_ALLOWLIST) <= set(allow))

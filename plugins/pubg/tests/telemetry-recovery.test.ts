@@ -65,7 +65,7 @@ async function fixture(t: TestContext, responses: number[] = [], clipsPlayerId?:
       }
       const matchType = url.pathname.endsWith('/ordinary') ? 'normal' : 'competitive';
       return Response.json({
-        data: { id: url.pathname.split('/').at(-1), attributes: { createdAt: at(2), matchType, gameMode: 'squad' } },
+        data: { id: url.pathname.split('/').at(-1), attributes: { createdAt: new Date(Date.now() - 2 * hour).toISOString(), matchType, gameMode: 'squad' } },
         included: [
           ...players.map(p => ({ type: 'participant', attributes: { stats: { playerId: p.id, name: p.name } } })),
           { id: 'current', type: 'asset', attributes: { URL: replacement } },
@@ -419,4 +419,90 @@ test('new discoveries are deduplicated and a feature version change reuses archi
   assert.equal(second.fetchedCount, 1);
   assert.equal((await f.query()).data.totalDamage, 16.5);
   assert.deepEqual(f.assetAuth, [false]);
+});
+
+function followUpTools(f: Awaited<ReturnType<typeof fixture>>) {
+  const tools = createRegisteredTools(f.config, { sessionKey: 'test:group:a' });
+  return async (tool: string, params: object) => {
+    const result = await tools.get(tool)!.execute('call', params);
+    const block = result.content[0];
+    assert.ok(block.type === 'text');
+    return JSON.parse(block.text);
+  };
+}
+
+test('follow-ups refresh the original window, detect corrections, and keep the original batch accessible', async (t) => {
+  const f = await fixture(t);
+  const ask = followUpTools(f);
+  const stats = (selector: object) =>
+    ask('pubg_query_stats', {
+      selector,
+      metrics: ['matches', 'kills'],
+      operation: 'detail',
+      groupBy: 'team',
+      team: true,
+    });
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  f.discover(...ids);
+  const first = await stats(f.selector);
+  assert.equal(first.snapshot.matches, 5);
+  const { snapshotId } = first.snapshot;
+  const check = (scope = 'latest') => ask('pubg_check_updates', { snapshotId, scope });
+  f.calls.length = 0;
+  assert.equal((await check()).status, 'unchanged');
+  assert.deepEqual(f.calls, ['/shards/steam/players']);
+  f.discover(...ids, 'f', 'g');
+  const next = await check();
+  assert.equal(next.status, 'changed');
+  assert.equal(next.currentMatches, 7);
+  assert.equal(next.addedMatches, 2);
+  assert.equal(f.calls.filter((path) => path.includes('/matches/')).length, 2);
+  assert.equal(f.assetAuth.length, 0);
+  assert.equal((await stats(f.selector)).snapshot.matches, 7);
+  f.db.db.exec("UPDATE result_sets SET expires_at='2000-01-01T00:00:00Z'");
+  const fixed = await check('original');
+  assert.equal(fixed.status, 'original');
+  assert.equal((await stats(fixed.selector)).facts.rows[0].values.matches, 5);
+  const latest = await stats(f.selector);
+  f.db.db.exec("UPDATE match_players SET kills=3 WHERE match_id='a'");
+  const corrected = await ask('pubg_check_updates', { snapshotId: latest.snapshot.snapshotId, scope: 'latest' });
+  assert.equal(corrected.correctedMatches, 1);
+  assert.equal(corrected.addedMatches, 0);
+  const other = createRegisteredTools(f.config, { sessionKey: 'test:group:b' }).get('pubg_check_updates')!;
+  assert.deepEqual((await other.execute('call', { snapshotId, scope: 'latest' })).details, {
+    status: 'unknown',
+    changed: null,
+    reason: 'snapshot_unavailable',
+  });
+  f.response({ data: [] });
+  assert.equal((await check()).status, 'unknown');
+});
+
+test('an hour later, today can grow while a rolling last-N replaces games at equal count', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-07T20:00:00+08:00') });
+  const f = await fixture(t);
+  const ask = followUpTools(f);
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const query = { team: true, groupBy: 'player', metrics: ['matches', 'kills'], operation: 'detail' };
+  const today = { ...query, selector: { type: 'relative_period', value: 'today' } };
+  const check = (snapshotId: string) => ask('pubg_check_updates', { snapshotId, scope: 'latest' });
+  f.discover(...ids);
+  const first = await ask('pubg_query_stats', today);
+  const rolling = await ask('pubg_query_stats', { ...query, recentMatches: 5 });
+  assert.equal(first.snapshot.matches, 5);
+  t.mock.timers.tick(hour);
+  f.discover(...ids, 'f', 'g');
+  const update = await check(first.snapshot.snapshotId);
+  assert.equal(update.currentMatches, 7);
+  assert.equal(update.previousMatches, 5);
+  assert.equal(Date.parse(update.checkedAt) - Date.parse(first.snapshot.checkedAt), hour);
+  assert.equal((await ask('pubg_query_stats', today)).snapshot.matches, 7);
+  const replacement = await check(rolling.snapshot.snapshotId);
+  assert.equal(replacement.currentMatches, 5);
+  assert.equal(replacement.removedMatches, 2);
+  assert.equal(replacement.addedMatches, 2);
+  t.mock.timers.tick(10 * hour);
+  const tomorrow = await check(first.snapshot.snapshotId);
+  assert.equal(tomorrow.currentMatches, 0);
+  assert.equal(tomorrow.removedMatches, 5);
 });

@@ -33,7 +33,7 @@ const personal: Record<string, string> = {
   web_search: '联网搜索', web_fetch: '读取网页', image_generate: '生成图片', amadeus_web_image: '搜图',
   amadeus_image_upscale: '放大图片', amadeus_animation: '制作无声短动画', amadeus_sticker: '制作静态或动态贴纸', amadeus_delegate: '委托真由理创作',
   amadeus_status_photo: '在主群重发自己24小时内的动态原图',
-  pubg_search_matches: '搜索 PUBG 对局', pubg_query_stats: '查询 PUBG 战绩', pubg_get_review_facts: '复盘 PUBG',
+  pubg_check_updates: '检查 PUBG 对局更新', pubg_search_matches: '搜索 PUBG 对局', pubg_query_stats: '查询 PUBG 战绩', pubg_get_review_facts: '复盘 PUBG',
   steam_game_info: '查询 Steam 游戏', steam_get_profile: '查询 Steam 资料', steam_get_playtime: '查询 Steam 时长',
 
   memory_search: '搜索记忆', amadeus_remember: '管理记忆', amadeus_market_quote: '查询行情',

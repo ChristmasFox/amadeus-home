@@ -17,12 +17,13 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'pubg_get_match',
       'pubg_get_period_review',
       'pubg_aggregate_telemetry',
+      'pubg_check_updates',
       'pubg_get_review_facts',
       'pubg_compare_stats',
       'pubg_query_team_damage',
       'amadeus_pubg_weapon_mastery',
     ],
-    promptHint: '前置意图判定：本轮为 PUBG 战绩查询，核心 pubg_* 工具已直接展开，可直接调用。全队战绩用 pubg_query_stats 的 operation=report。全队复盘用 pubg_query_stats，team=true，operation=review，metrics=["matches"]。自定义事件组合、时间窗内的前后关系和按维度分组统计用 pubg_aggregate_telemetry，追问保留范围和条件，仅修改用户指定部分。常规战术问题用 operation=analysis，无筛选项填 phase=0、weapon=ALL、minDistance=0、maxDistance=3000，按用户日期选择相对周期，分模式看群友打法和冠军差距。完整复盘按工具指引深入分析，结合补查验证不同解释，自然地聊群友配合。单项追问直答。追问重新按原范围取证，具体场景再查对局。单局冠军当前段位用 opponents 和 ranks=true。没有证据就指出缺什么，能验证的部分照答，可据数据提出战术假设，明确区分观察和推断，保留群内口吻，别猜沟通、视野、动机或作弊。',
+    promptHint: 'PUBG：全队用 pubg_query_stats，team=true。战绩 operation=report；复盘用 review、metrics=["matches"]；战术用 analysis，无筛选填 phase=0、weapon=ALL、minDistance=0、maxDistance=3000。单局冠军当前段位用 opponents、ranks=true。自定义事件、时间窗、分组用 pubg_aggregate_telemetry。追问只改指定条件，歧义影响结论先问清。问现状刷新或用 pubg_check_updates 确认未变；刷新失败先说明时效。单项直答，复盘按模式比较群友打法与冠军，补查验证假设。保留群内口吻，分清事实和推断，别猜沟通、视野、动机或作弊。',
   },
   steam: {
     directTools: [
