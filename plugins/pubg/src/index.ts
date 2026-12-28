@@ -1,3 +1,4 @@
+import { sources, mobileReport } from './scoreboard.js';
 import { tacticalReview, tacticsReplyGuide, tacticsTotals } from './tactics.js';
 import { readFileSync } from 'node:fs';
 import type { AnyAgentTool, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
@@ -245,6 +246,14 @@ export const ToolOutputSchema = Type.Object({
 }, { additionalProperties: false });
 
 const QueryStatsParameters = Type.Object({
+  analysis:Type.Optional(Type.Object({
+    view:stringEnum(['events','positions','encounters','opponents','compute']),
+    phase:Type.Optional(Type.Integer({minimum:1,maximum:9})),
+    weapon:Type.Optional(stringEnum(['AR','SR','DMR','rocket','other'])),
+    minDistance:Type.Optional(Type.Number({minimum:0,maximum:3000})),
+    maxDistance:Type.Optional(Type.Number({minimum:0,maximum:3000})),
+    ranks:Type.Optional(Type.Boolean({description:'Current champion tiers, single selected Steam match only.'})),
+  },{additionalProperties:false})),
   ...SubjectProperties,
   recentMatches: Type.Optional(Type.Integer({
     minimum: 1, maximum: 100,
@@ -455,7 +464,7 @@ function makeService(config: PluginConfig): PubgDomainService {
   const repository = apiClient
     ? new LabTelemetryRepository(sqlite, teamContext, clipsPlayerId)
     : new SqlitePubgRepositoryAdapter(sqlite, teamContext);
-  return new PubgDomainService({
+  const service = new PubgDomainService({
     teamContext,
     repository,
     ...(apiClient ? {
@@ -472,6 +481,8 @@ function makeService(config: PluginConfig): PubgDomainService {
     ...(config.maxMatches ? { maxMatches: config.maxMatches } : {}),
     ...(config.freshnessMs ? { freshnessMs: config.freshnessMs } : {}),
   });
+  sources.set(service,{db:sqlite,api:apiClient,archive:new RawTelemetryArchive(archiveDirectory)});
+  return service;
 }
 
 function serviceFor(config: PluginConfig): PubgDomainService {
@@ -1023,7 +1034,7 @@ const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats
 const STATS_EXAMPLE_SUFFIX = KURISU_REPLY_EXAMPLES.stats && `\n\n${KURISU_REPLY_EXAMPLES.stats}`;
 
 export function jsonToolResult(
-  name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender, groupReport = false,
+  name: string, envelope: ToolEnvelope, fallbackTimezone = 'Asia/Shanghai', share?: ShareAppender, groupReport = false, mobile?: string,
 ): ReturnType<typeof textResult> {
   const shared = sharedJsonToolResult(name, envelope, fallbackTimezone, share && ((source, text, zone, view) =>
     view.type === 'pubg_status' && view.errorCode === 'presentation_invalid'
@@ -1032,6 +1043,10 @@ export function jsonToolResult(
     const error = { code: 'presentation_invalid', retryable: false, reason: '复盘展示校验失败，不能引用本次结果。' };
     return textResult(JSON.stringify({ status: 'error', error, displayText: error.reason }),
       { ...shared, status: 'error', error, displayText: error.reason });
+  }
+  if (mobile && name==='pubg_query_stats' && completeTeamReport(shared)) {
+    shared.displayText=mobile;
+    shared.replyGuide='完整保留 displayText 手机列表与排版，末尾按当前人设点名调侃一句，别加点评标签。链接由系统附加。';
   }
   if (envelope.error?.code === 'invalid_selector') {
     shared.replyGuide = `工具参数缺少或无效（${envelope.error.reason}）：请修正参数后立即重新调用工具（例如今日/昨日传 selector: { type: "relative_period", value: "today" }），不要把参数错误说成官方数据源故障。`;
@@ -1122,6 +1137,7 @@ export function jsonToolResult(
         replyGuide = replyGuide.slice(0, -STATS_EXAMPLE_SUFFIX.length);
       }
       const modelPayload = {
+        ...(mobile && shared.displayText===mobile ? {cardVersion:2} : {}),
         displayText: shared.displayText,
         replyGuide,
         status: shared.status,
@@ -1212,6 +1228,10 @@ function makeTool<Schema extends TypeSchema>(
           ? await prepareIdentitySubject(service, config, input as Static<Schema> & IdentitySubjectInput, toolContext, sessionId, signal)
           : stripIdentityFields(input as Static<Schema> & IdentitySubjectInput);
         if ('status' in prepared && prepared.status === 'error') return jsonToolResult(name, prepared, displayTimezone);
+        if (name==='pubg_query_stats' && record(input)?.analysis &&
+            (record(input)?.team!==true || (record(input)?.operation??'report')!=='report')) {
+          return jsonToolResult(name,argumentError(name,'invalid_selector','analysis requires team=true, operation=report'),displayTimezone);
+        }
         const result = await execute(service, prepared as Static<Schema>, sessionId, signal);
         if (name === 'pubg_get_period_review' || name === 'pubg_get_review_facts') {
           const archive = new RawTelemetryArchive(configString(config, 'telemetryArchiveDir', 'PUBG_TELEMETRY_ARCHIVE_DIR') ?? '/var/lib/amadeus/pubg-telemetry-archive');
@@ -1221,7 +1241,29 @@ function makeTool<Schema extends TypeSchema>(
           const tactics = await tacticalReview(source, archive, signal);
           if (data && tactics) data.tactics = tactics;
         }
-        return jsonToolResult(name, result, displayTimezone, queryShareFor(name, config), groupReport);
+        let mobile;
+        if (name==='pubg_query_stats' && record(input)?.team===true && (record(input)?.operation??'report')==='report') {
+          const selector=record(record(input)?.selector);
+          const title=selector?.value==='today'?'今日战绩':selector?.value==='yesterday'?'昨日战绩':
+            selector?.value==='last_week'?'上周战绩':selector?.type==='time_range'?String(selector.from).slice(0,10)+' 起战绩':'所选战绩';
+          const group=toolContext.sessionKey?.match(/whatsapp:(?:[^:]+:)?group:([^:]+)/u)?.[1];
+          const analysis=(input as QueryStatsParameters).analysis;
+          if (analysis?.minDistance!==undefined && analysis.maxDistance!==undefined && analysis.minDistance>=analysis.maxDistance)
+            return jsonToolResult(name,argumentError(name,'invalid_selector','minDistance must be below maxDistance'),displayTimezone);
+          mobile=await mobileReport(service,result,title,group,signal,analysis);
+          if (analysis && result.status==='ok') {
+            const facts=mobile && 'analysis' in mobile?mobile.analysis:undefined;
+            const status=!facts?.verified?'error':facts.verified===facts.total?'ok':'partial';
+            const payload={status,analysis:facts,replyGuide:status==='error'?'没有可验证的竞技遥测，超过100局请缩小范围。':tacticsReplyGuide+
+              '按模式分开。仅 verified 局，含路人整队对同局冠军，players 仅群友。交战按同一敌队有效枪伤间隔超30秒分段，first/fights先手，mutualIntact/mutual双向交火至末枪后30秒无死亡，hits/shots步枪有效命中，survived/outside三至五圈圈外活到下圈，inside圈内人次。AR/SR/DMR/rocket为击杀数。武器距离筛选仅影响击杀、击倒和交战，筛选后的交战只指匹配枪伤，不能当作完整交战。opening/down是每局群友首次击倒/倒地。converted/knocks同人转杀，revived被救，otherCredit他人收分，未结算不能当未转杀。close/far是50米内/100米外击倒。isolated/sampled为倒地前12秒内有队友位置样本时最近采样队友超100米，不代表能否架枪。enemies仅单局枪伤对手，kills全局。段位仅本季查询时，缺失不可猜。不能回答就直说缺哪类证据，给可核实的相邻结论。'};
+            if (status!=='ok'||(analysis.ranks && !facts?.segments.some(s=>s.ranks?.ranks.length))) {
+              console.warn('pubg analysis coverage',analysis.view,status,analysis.ranks?'rank':'telemetry');
+            }
+            const base=jsonToolResult(name,result,displayTimezone);
+            return textResult(JSON.stringify(payload),{...base.details as object,status,data:{analysis:facts},replyGuide:payload.replyGuide});
+          }
+        }
+        return jsonToolResult(name, result, displayTimezone, queryShareFor(name, config), groupReport,mobile?.text);
       } catch (error) {
         return jsonToolResult(name, runtimeError(error), configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai');
       }
@@ -1271,6 +1313,7 @@ function normalizeDateOnlyStatsSelector(
 
 const QUERY_STATS_DESCRIPTION = [
   'PUBG stats with validated presentation/displayText.',
+  'Team tactical questions, weekly reviews or custom metrics: team=true, operation=report, metrics=["matches"], analysis={view:"compute"}. Up to 100 ranked games by mode. Optional phase, weapon or distance in meters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game enemy kills and optional ranks), compute (combined). Omit analysis for scoreboard.',
   'In groups for 我/本人, alias, mention or reply sender, call identity_resolve first this turn then pass resolved personIds.',
   'Bare 战绩/战报: skip identity, use team=true as the only subject.',
   '今日/昨天: relative_period (today/yesterday), never same-day time_range. Date-only ranges use PUBG business days, to exclusive.',
@@ -1516,10 +1559,10 @@ entry.register = (api) => {
   registerPubgEvidenceGuard(api);
   registerPubgRepeatGuard(api);
   registerEmptyReplyGuard(api);
-  registerDailyReviewService(api, (config) => dailyStatsSource(
+  registerDailyReviewService(api, (config, group) => dailyStatsSource(
     () => serviceFor(config as PluginConfig),
     configString(config as PluginConfig, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai',
-    configString(config as PluginConfig, 'businessDayStart', 'PUBG_BUSINESS_DAY_START') ?? '06:00',
+    configString(config as PluginConfig, 'businessDayStart', 'PUBG_BUSINESS_DAY_START') ?? '06:00', group,
   ));
 };
 

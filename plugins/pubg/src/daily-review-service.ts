@@ -32,7 +32,7 @@ export function nextDailyRunAt(outcome: DailyOutcome | null, now: Date, timezone
  * until the next 09:30. On start it runs once to catch up a day that came due while the gateway was down; the ledger
  * makes that a no-op for a day already handled. stop() clears the timer, so nothing keeps running in the background.
  */
-export function registerDailyReviewService(api: OpenClawPluginApi, statsFor: (config: DailyReviewConfig) => DailyStatsSource): void {
+export function registerDailyReviewService(api: OpenClawPluginApi, statsFor: (config: DailyReviewConfig, group?: string) => DailyStatsSource): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   api.registerService({
@@ -57,7 +57,7 @@ export function registerDailyReviewService(api: OpenClawPluginApi, statsFor: (co
           api.logger.warn(`pubg daily review subscription unavailable: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
-      const stats = statsFor(config);
+      const stats = statsFor(config, subscription?.target);
       const run = async () => {
         let outcome: DailyOutcome | null = null;
         try {

@@ -27,6 +27,8 @@ import {
   type ReportGateway,
 } from './session-review-delivery.js';
 import { composeDailyReview, DAILY_REVIEW_LINK } from './daily-review.js';
+import { sources } from './scoreboard.js';
+import { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
 import { dailyStatsSource } from './daily-review-stats.js';
 import { issueQueryShare, querySharePlayers, queryShareTeamTotals } from './query-share.js';
 
@@ -104,6 +106,7 @@ async function main(): Promise<void> {
   const service = new PubgDomainService({ teamContext, repository: new SqlitePubgRepositoryAdapter(repository, teamContext), timezone });
   const now = new Date();
   const businessDay = option(args, 'day') ?? latestCompleteBusinessDay(now, timezone);
+  sources.set(service,{db:repository,archive:new RawTelemetryArchive(process.env.PUBG_TELEMETRY_ARCHIVE_DIR??'/var/lib/amadeus/pubg-telemetry-archive')});
   const composed = await composeDailyReview({ store: repository, team: sessionTeam, businessDay, timezone, stats: dailyStatsSource(() => service, timezone), now });
   if (!composed) throw new Error(`no squad matches on business day ${businessDay}`);
   console.log(`DAY=${businessDay} SESSION=${composed.session.key} MATCHES=${composed.session.matches.length}`);

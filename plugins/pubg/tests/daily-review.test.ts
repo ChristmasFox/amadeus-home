@@ -328,3 +328,23 @@ test('automatic reviews reject the release test group even with an explicit targ
   writeFileSync(targetFile, [...TEST_GROUP_IDS][0]!);
   await assert.rejects(loadReviewSubscription({ targetFile, expectedName: 'test', accountId: 'secondary', squadId: 'fixture' }), /review group target/);
 });
+
+test('09:30 sends only squad data once even when model generation fails', async t => {
+  const { input, gateway, store } = setup();
+  store.matches.push({ ...store.matches[0], matchId: 'duo', gameMode: 'duo' },
+    { ...store.matches[0], matchId: 'casual', isCompetitive: false });
+  const boundary = '__amadeusDeliveryBoundaryV2_20260930';
+  const host = globalThis as Record<string, unknown>;
+  const previous = host[boundary];
+  t.after(() => { host[boundary] = previous; });
+  host[boundary] = { dailyCoach: async () => { throw Error('offline'); } };
+  const original = input.stats;
+  input.stats = async (window, selected) => {
+    assert.deepEqual(selected, ['m1','m2','m3']);
+    return { ...await original(window), mobile: { text: '👑 **我方 vs 冠军队**', profiles: [] } };
+  };
+  await runDailyReview(input);
+  await runDailyReview(input);
+  assert.equal(gateway.sent.length, 1);
+  assert.match(String(gateway.sent[0].message), /^👑 .*冠军队/u);
+});

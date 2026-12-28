@@ -1,3 +1,4 @@
+import { coachBoundary, type scoreboard } from './scoreboard.js';
 import { renderDailyReview, type PubgStatsPresentation, type SessionReviewPresentation } from '@rine-kit/presentation';
 import {
   buildSessionReview,
@@ -53,13 +54,14 @@ export type DailyTeam = SessionTeam & { tenantId: string; playerNames: ReadonlyM
 
 /** The pubg_query_stats answer for the business day, as the tool builds it for a 昨日战绩 question. */
 export interface DailyStats {
+  mobile?: ReturnType<typeof scoreboard>;
   presentation: PubgStatsPresentation;
   /** The plain block the share page keeps. */
   displayText: string;
   dataUpdatedAt: string | null;
 }
 
-export type DailyStatsSource = (window: { businessDay: string; startMs: number; endMs: number }) => Promise<DailyStats>;
+export type DailyStatsSource = (window: { businessDay: string; startMs: number; endMs: number }, selected?:string[]) => Promise<DailyStats>;
 
 export interface DailyReviewInput {
   store: DailyReviewStore;
@@ -123,16 +125,18 @@ export async function composeDailyReview(input: {
   now: Date;
 }): Promise<ComposedDailyReview | null> {
   const window = businessDayWindow(input.businessDay, input.timezone, input.businessDayStart);
-  const matches = input.store.listMatches({ fromMs: window.startMs - SESSION_BASELINE_MS, order: 'asc' });
+  const matches = input.store.listMatches({ fromMs: window.startMs - SESSION_BASELINE_MS, order: 'asc' }).filter(m=>m.isCompetitive && (m.gameMode==='squad'||m.gameMode==='squad-fpp'));
   const session = dailySquadSession(matches, input.team, window);
   if (!session) return null;
   const baseline = sessionBaseline(matches, input.team, session);
   const facts = await featuresFor(input.store, [...session.matches, ...baseline].map((item) => item.match.matchId));
   const review = buildSessionReview({ session, baseline, team: input.team, facts, playerNames: input.team.playerNames, timezone: input.timezone, now: input.now });
-  const stats = await input.stats(window);
+  const stats = await input.stats(window,session.matches.map(item=>item.match.matchId));
+  const mobile=stats.mobile;
+  const coach=mobile && await coachBoundary()?.dailyCoach?.({...mobile,summary:review.summary}).catch(()=>undefined);
   return {
     session, review, stats,
-    render: (link) => renderDailyReview({ review: { ...review, link }, stats: stats.presentation, link, timezone: input.timezone, now: input.now }),
+    render: (link) => mobile ? [mobile.text,coach,link].filter(Boolean).join('\n\n') : renderDailyReview({ review: { ...review, link }, stats: stats.presentation, link, timezone: input.timezone, now: input.now }),
   };
 }
 

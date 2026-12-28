@@ -2,7 +2,7 @@ import { commentaryAddressRule, playerNumber, type GroupNames } from './group-ad
 import type { PubgStatsPresentation } from '@rine-kit/presentation';
 
 export const teamRoastStyle = '沿用当前人设，像熟人互损那样写一段锐评吐槽。挑这张卡上最有槽点的表现或反差，点名损两句。群里刚聊的梗能接就接，没有就直接拿表现开涮。'
-  + '嘴可以毒一点，笑点落在游戏表现上。别端水夸人、念数据或套用上次的段子，不编造比赛经过、对话或动机。'
+  + '嘴可以毒一点，笑点落在游戏表现上。别端水夸人、念数据或套用上次的段子，不编造比赛经过、对话或动机。不加锐评标签、标题或签名。'
   + commentaryAddressRule;
 
 export const teamReplyGuide = '战绩卡和链接由服务端附上。' + teamRoastStyle
@@ -23,10 +23,19 @@ export function completeTeamReport(result: Record<string, unknown>): TeamReport 
     if (typeof row?.label !== 'string' || !row.label.trim() ||
         !(Number.isFinite(row.values?.kd) || Number.isFinite(row.values?.damage))) return;
     if (!/^[a-z0-9_-]{1,32}$/iu.test(row.label) || !/[a-z]/iu.test(row.label) || /\d{8}/u.test(row.label)) continue;
-    const block = blocks.find(part => part.split('\n', 1)[0].endsWith('**' + row.label + '**'));
+    const block = blocks.find(part => {
+      const header=part.split('\n',1)[0];
+      return header.includes('**'+row.label+'**') || header.includes('**'+row.label+'（');
+    });
     if (!block) continue;
     const titles = new Set(Array.from(block.matchAll(/（(?:全队)?([^（）\n]+)）/gu), match => match[1]));
     // A zero-padded player number is a nickname only when exactly one displayed handle owns it.
+    if (result.displayText.startsWith('🏆 **')) {
+      titles.clear();
+      const header=block.split('\n',1)[0];
+      for (const [icon,name] of Object.entries({'🎯':'破点王','💉':'医疗兵','💣':'爆破专家','🔭':'神枪手','🤝':'金牌辅助'}))
+        if (header.includes(icon)) titles.add(name);
+    }
     const short = playerNumber(row.label);
     for (const name of [row.label.toLowerCase(), short]) {
       if (name) players.set(name, players.has(name) ? null : titles);

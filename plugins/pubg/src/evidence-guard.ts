@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
-import { BARE_RECORD_TTL_MS, droppedReplyFacts, forceTeamScope as sharedForceTeamScope, SAFE_REPLY } from '@rine-kit/pubg-reply';
+import { BARE_RECORD_TTL_MS, droppedReplyFacts as legacyMissing, forceTeamScope as sharedForceTeamScope, SAFE_REPLY } from '@rine-kit/pubg-reply';
 import { assessPubgEvidence, currentTurn, messageText, semanticReview, type Review, type Request, type Claim } from './semantic-review.js';
 import { commentaryAddressRule, groupNames, type ReadGroupRoster } from './group-addressing.js';
 import { completeTeamReport, teamParagraph, teamReplyGuide } from './team-commentary.js';
@@ -8,7 +8,22 @@ import { discardObtainedReply, isDegenerateReply, isFinalReply, obtainedReply } 
 import { isWhatsAppGroup, remember, turnKeys } from './turn-keys.js';
 import { dropConflictingRecentMatches, enforceRecentMatches } from './recent-matches.js';
 
-export { assessPubgEvidence, droppedReplyFacts };
+export { assessPubgEvidence };
+
+// The shared validator requires cumulative damage and team totals. A mobile
+// receipt instead binds every displayed line to the canonical tool output.
+export function droppedReplyFacts(messages:unknown, text:string) {
+  const last=currentTurn(messages).entries.filter(m=>m.role==='toolResult').at(-1);
+  if (last?.toolName==='pubg_query_stats') {
+    try {
+      const result=JSON.parse(messageText(last.content));
+      if (result.cardVersion===2 && completeTeamReport(result)) {
+        return result.displayText.split('\n').filter((line:string)=>line && !text.includes(line)) as string[];
+      }
+    } catch { /* Preserve the existing malformed-receipt handling. */ }
+  }
+  return legacyMissing(messages,text);
+}
 
 function withDecision<T, R>(decision: T | Promise<T>, apply: (value: T) => R | Promise<R>): R | Promise<R> {
   return decision instanceof Promise ? decision.then(apply) : apply(decision);
@@ -287,7 +302,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi, review: Review
     if (turn.damagePeriod) {
       return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。仅有完整非空误伤明细时在卡片前写一段锐评吐槽。${commentaryAddressRule}` };
     }
-    return { appendSystemContext: `仅本轮全队查询，若只调用一次 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，别复述 displayText。${teamReplyGuide}其他情况按 replyGuide 回答。` };
+    return { appendSystemContext: `仅本轮全队查询，带 analysis 的战术分析按结果证据自由回答。若只调用一次普通战绩 pubg_query_stats（未传 analysis）（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，别复述 displayText。${teamReplyGuide}其他情况按 replyGuide 回答。` };
   });
   api.on('before_tool_call', (event, context) => {
     if (event.toolName === 'pubg_query_team_damage') {
@@ -403,7 +418,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi, review: Review
             players:Array.from(ready.players, ([id,titles]) => [id,titles ? [...titles] : null]),
           }), approved => {
             const paragraph = teamParagraph(intro, ready, approved, names);
-            const text = paragraph ? paragraph + '\n\n' + card.text : card.text;
+            const text = paragraph ? (card.text.startsWith('🏆 **') ? card.text+'\n\n'+paragraph : paragraph + '\n\n' + card.text) : card.text;
             remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
           });
         } else if (key && projected !== undefined && empty && !binding) {
