@@ -102,6 +102,7 @@ _ibm_index = GROUP_IMAGE_TOOL_ALLOWLIST.index("steam_link_account")
 GROUP_IMAGE_TOOL_ALLOWLIST[_ibm_index:_ibm_index] = [
     "amadeus_ibm5100_snapshot", "amadeus_ibm5100_catalog", "amadeus_ibm5100_history",
 ]
+WHATSAPP_GROUP_TOOLS = [*GROUP_IMAGE_TOOL_ALLOWLIST, "amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown"]
 # What the per-sender owner rule used to hold; only recognised so prepare can remove it.
 GROUP_OWNER_TOOL_ALLOWLIST = list(LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST)
 LEGACY_GROUP_IMAGE_TOOL_ALLOWLIST = [*NON_OWNER_TOOL_ALLOWLIST, "image_generate"]
@@ -527,7 +528,7 @@ def ensure_heartbeat_disabled(config: dict) -> None:
 def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = None) -> None:
     """Only the admitted groups get the scoped capability set; preserve their admission rules.
 
-    Every sender in a group sees and may run the same tools (group.tools.allow); there is no per-sender tool list.
+    WhatsApp supplies owner keys. Power tools stay outside the non-owner sender bridge.
 
     The pinned OpenClaw sender allowlist remains read-only web for non-owner
     direct messages. A version-pinned core patch grants only the capabilities
@@ -549,7 +550,8 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
                 if not isinstance(account["groups"], dict):
                     raise SystemExit("account groups must be an object")
                 scopes.append(account["groups"])
-    wanted_tools = {"allow": GROUP_IMAGE_TOOL_ALLOWLIST}
+    allowed = WHATSAPP_GROUP_TOOLS if owner_keys else GROUP_IMAGE_TOOL_ALLOWLIST
+    wanted_tools = {"allow": allowed}
     wanted_owner = {key: {"allow": list(GROUP_OWNER_TOOL_ALLOWLIST)} for key in owner_keys or []}
     legacy_owner = {key: {"allow": ["*"]} for key in owner_keys or []}
     legacy_owner_no_achievements = {key: {"allow": list(LEGACY_GROUP_OWNER_NO_ACHIEVEMENTS_TOOL_ALLOWLIST)} for key in owner_keys or []}
@@ -561,7 +563,8 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
             if not isinstance(group, dict):
                 raise SystemExit("group config must be an object")
             old_tools = group.get("tools")
-            legacy_tools = ({"allow": LEGACY_GROUP_PRE_IBM5100},
+            legacy_tools = ({"allow": GROUP_IMAGE_TOOL_ALLOWLIST},
+                            {"allow": LEGACY_GROUP_PRE_IBM5100},
                             {"allow": LEGACY_GROUP_PRE_UPDATES},
                             {"allow": LEGACY_GROUP_PRE_AGGREGATE},
                             {"allow": LEGACY_GROUP_PRE_WEAPON_MASTERY},
@@ -583,7 +586,7 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
             old_senders = group.get("toolsBySender")
             if old_senders is not None and old_senders not in (wanted_owner, legacy_owner, legacy_owner_no_achievements, legacy_owner_no_friends, legacy_owner_no_owned, legacy_owner_no_batch):
                 raise SystemExit("unexpected group sender policy; refuse to replace unrelated restrictions")
-            group["tools"] = {"allow": list(GROUP_IMAGE_TOOL_ALLOWLIST)}
+            group["tools"] = {"allow": list(allowed)}
             # One tool set for every sender: the recognised per-sender owner rule is removed, not rewritten.
             group.pop("toolsBySender", None)
 

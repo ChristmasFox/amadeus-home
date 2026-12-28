@@ -40,6 +40,14 @@ class GroupImagePolicyTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 prepare.ensure_group_image_policies({"groups": {"fixture": {"tools": policy}}})
 
+    def test_power_migration_keeps_non_owner_bridge_read_only_for_pc(self):
+        previous = list(prepare.GROUP_IMAGE_TOOL_ALLOWLIST)
+        group = {"tools": {"allow": previous}}
+        prepare.ensure_group_image_policies({"groups": {"*": group}}, prepare.owner_tool_policy_keys("+15555550123"))
+        power = ["amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown"]
+        self.assertEqual(group["tools"]["allow"], previous + power)
+        self.assertTrue(set(power).isdisjoint(previous))
+
     def test_whatsapp_group_owner_and_nonowner_scope(self):
         keys = prepare.owner_tool_policy_keys("+15555550123")
         channel = {
@@ -54,7 +62,7 @@ class GroupImagePolicyTest(unittest.TestCase):
         self.assertEqual(channel["dmPolicy"], "open")
         self.assertEqual(channel["allowFrom"], ["*"])
         for group in [*channel["groups"].values(), *channel["accounts"]["secondary"]["groups"].values()]:
-            self.assertEqual(group["tools"], {"allow": list(prepare.GROUP_IMAGE_TOOL_ALLOWLIST)})
+            self.assertEqual(group["tools"], {"allow": list(prepare.WHATSAPP_GROUP_TOOLS)})
             self.assertIn("steam_friends_status", group["tools"]["allow"])
             self.assertNotIn("toolsBySender", group, "the group tool set is the same for every sender")
             allow = group["tools"]["allow"]
@@ -69,7 +77,8 @@ class GroupImagePolicyTest(unittest.TestCase):
             self.assertIn("amadeus_ibm5100_snapshot", allow)
             self.assertIn("amadeus_ibm5100_catalog", allow)
             self.assertIn("amadeus_ibm5100_history", allow)
-            self.assertEqual(len(allow), 56)
+            self.assertEqual(allow[-2:], ["amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown"])
+            self.assertEqual(len(allow), 58)
             self.assertEqual(len(allow), len(set(allow)), "no duplicates")
             self.assertTrue(set(prepare.GROUP_BASE_TOOL_ALLOWLIST) <= set(allow))
             self.assertTrue(set(prepare.GROUP_EXTRA_TOOL_ALLOWLIST) <= set(allow))
@@ -90,7 +99,7 @@ class GroupImagePolicyTest(unittest.TestCase):
                                         "toolsBySender": {key: dict(legacy) for key in keys}}}}
             prepare.ensure_group_image_policies(channel, keys)
             self.assertNotIn("toolsBySender", channel["groups"]["*"])
-            self.assertEqual(channel["groups"]["*"]["tools"], {"allow": list(prepare.GROUP_IMAGE_TOOL_ALLOWLIST)})
+            self.assertEqual(channel["groups"]["*"]["tools"], {"allow": list(prepare.WHATSAPP_GROUP_TOOLS)})
         # Direct chats and the global owner rule are not touched by the group policy: they keep the wildcard.
         config = {"tools": {}, "channels": {"whatsapp": {}, "telegram": {}}}
         owner_rules = {key: {"allow": ["*"]} for key in keys}
@@ -128,7 +137,8 @@ class GroupImagePolicyTest(unittest.TestCase):
         template = json.loads((Path(__file__).resolve().parents[1] / "integrations/openclaw/openclaw.json.example").read_text())
         self.assertEqual(template["agents"]["defaults"]["heartbeat"]["every"], "0m")
         for channel in ("whatsapp", "telegram"):
-            self.assertEqual(template["channels"][channel]["groups"]["*"]["tools"]["allow"], list(prepare.GROUP_IMAGE_TOOL_ALLOWLIST))
+            expected = prepare.WHATSAPP_GROUP_TOOLS if channel == "whatsapp" else prepare.GROUP_IMAGE_TOOL_ALLOWLIST
+            self.assertEqual(template["channels"][channel]["groups"]["*"]["tools"]["allow"], expected)
             self.assertNotIn("toolsBySender", template["channels"][channel]["groups"]["*"])
 
     def test_formerly_owner_only_tools_stay_in_the_one_group_tool_set(self):
