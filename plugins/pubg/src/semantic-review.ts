@@ -3,7 +3,7 @@ import { FACT_TOOLS, type EvidenceVerdict } from '@rine-kit/pubg-reply';
 export type Scope = 'team' | 'self' | 'named' | 'none';
 export type Request = { scope: Scope; count?: number; damagePeriod?: 'today' | 'yesterday' | 'day_before_yesterday' };
 export type Claim = 'none' | 'team' | 'individual' | 'weapon' | 'unknown';
-export type Commentary = { draft: string; players: [string, string[] | null][]; damage: boolean };
+export type Commentary = { draft: string; card?: string; players: [string, string[] | null][]; damage: boolean };
 export type Review = {
   commentary(input: Commentary): boolean | Promise<boolean>;
   request(body: string, session: string, messageId?: string): Request | Promise<Request>;

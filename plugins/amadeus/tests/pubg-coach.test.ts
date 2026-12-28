@@ -27,3 +27,25 @@ test('daily coaching audits uncertain drafts and drops rejection or unavailable 
   assert.equal(outputs.length, 1);
   assert.equal(await dailyCoach({}), undefined);
 });
+
+test('mobile reaction audit receives its own card and requires an explicit supported result', async t => {
+  const previous = process.env.OPENCLAW_9ROUTER_API_KEY;
+  process.env.OPENCLAW_9ROUTER_API_KEY = 'fixture';
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENCLAW_9ROUTER_API_KEY;
+    else process.env.OPENCLAW_9ROUTER_API_KEY = previous;
+  });
+  const card = 'Player_a 🎯 破点王';
+  const results = [{approved:true, reason:'称号对应'}, {approved:false, reason:'称号不匹配'}, {}];
+  const inputs: string[] = [];
+  t.mock.method(globalThis,'fetch', async (_url: string, init: RequestInit) => {
+    inputs.push(JSON.parse(JSON.parse(String(init.body)).messages[1].content).card);
+    return Response.json({choices:[{message:{content:JSON.stringify(results.shift())}}]});
+  });
+  const boundary = registerDeliveryBoundary({ on() {}, config: {}, logger: { info() {}, warn() {} } } as never);
+  const audit = (draft:string) => boundary.reviewPubgCommentary({card,draft,damage:false,players:[['Player_a',['破点王']]]});
+  assert.equal(await audit('Player_a 居然是破点王……'), true);
+  assert.equal(await audit('Player_b 是破点王'), false);
+  assert.equal(await audit('Player_a 是破点王'), false);
+  assert.deepEqual(inputs,[card,card,card]);
+});

@@ -115,7 +115,8 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
       }
       lines.push('- ' + r.revives + ' 救援 · ' + r.head + ' 爆头 · 最远击杀 ' + r.longest.toFixed(1) + 'm');
     });
-    if (legend.length) lines.push('', legend.join('　'));
+    if (legend.length) lines.push('', legend.slice(0, 3).join('　'));
+    if (legend.length > 3) lines.push(legend.slice(3).join('　'));
     const paired = games.flatMap((m) => reports.get(m.matchId) ?? []);
     const us = side(),
       champion = side();

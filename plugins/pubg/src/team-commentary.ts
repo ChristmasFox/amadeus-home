@@ -6,7 +6,7 @@ export const teamRoastStyle = '沿用当前人设，像熟人互损那样写一�
   + commentaryAddressRule;
 
 export const teamReplyGuide = '战绩卡和链接由服务端附上。' + teamRoastStyle
-  + '称号要对得上这张卡，统计数字和名次留给卡片。只输出一个 text part，末行单独写「全队战绩」。';
+  + '称号和表现要对得上这张卡，点评限一段，统计数字和名次留给卡片。只输出一个 text part，末行单独写「全队战绩」。';
 
 type TeamReport = { players: Map<string, ReadonlySet<string> | null> };
 
@@ -51,7 +51,7 @@ export function teamParagraph(draft: string, report: TeamReport, approved: boole
   const text = draft.trim();
   if (!approved || !text || text.length > 240 || !/\p{L}/u.test(text)) return '';
   const checked = text.normalize('NFKC');
-  if (unsafeText.test(checked) || /(.)\1{5}/u.test(checked)) return '';
+  if (unsafeText.test(checked) || /(.)\1{5}/u.test(text)) return '';
   const rest = (names?.forVerification(checked) ?? checked).replace(/[a-z0-9_-]+/giu,
     token => report.players.get(token.toLowerCase()) ? '' : token);
   if (/\p{N}/u.test(rest)) return '';

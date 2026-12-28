@@ -415,6 +415,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi, review: Review
           const names = policy.teamTarget && groupNames(readRoster, policy.teamTarget.conversationId, ready.players.keys());
           return withDecision(review.commentary({
             draft:names?.forVerification(intro) ?? intro, damage:false,
+            ...(card.text.startsWith('🏆 **') ? {card:card.text} : {}),
             players:Array.from(ready.players, ([id,titles]) => [id,titles ? [...titles] : null]),
           }), approved => {
             const paragraph = teamParagraph(intro, ready, approved, names);
