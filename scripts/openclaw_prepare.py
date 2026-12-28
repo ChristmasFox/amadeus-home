@@ -37,7 +37,6 @@ GROUP_PUBG_TOOL_ALLOWLIST = [
     "pubg_get_match",
     "pubg_get_review_facts",
     "pubg_get_period_review",
-    "pubg_aggregate_telemetry",
     "pubg_query_team_damage",
     "pubg_prefetch_telemetry",
     "pubg_telemetry_sync_report",
@@ -91,7 +90,11 @@ LEGACY_GROUP_PRE_ANIMATION = [*LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST, *LUCKIN_T
 LEGACY_GROUP_PRE_STICKER = [*LEGACY_GROUP_PRE_ANIMATION, "amadeus_animation"]
 LEGACY_GROUP_PRE_STATUS_PHOTO = [*LEGACY_GROUP_PRE_STICKER, "amadeus_sticker"]
 LEGACY_GROUP_PRE_DELEGATE = [*LEGACY_GROUP_PRE_STATUS_PHOTO, "amadeus_status_photo"]
-GROUP_IMAGE_TOOL_ALLOWLIST = [*LEGACY_GROUP_PRE_DELEGATE, "amadeus_delegate"]
+# Freeze the previous shape before extending the current policy. Older migrations
+# must still match installations where the telemetry tool never existed.
+LEGACY_GROUP_PRE_AGGREGATE = [*LEGACY_GROUP_PRE_DELEGATE, "amadeus_delegate"]
+GROUP_IMAGE_TOOL_ALLOWLIST = list(LEGACY_GROUP_PRE_AGGREGATE)
+GROUP_IMAGE_TOOL_ALLOWLIST.insert(GROUP_IMAGE_TOOL_ALLOWLIST.index("pubg_query_team_damage"), "pubg_aggregate_telemetry")
 # What the per-sender owner rule used to hold; only recognised so prepare can remove it.
 GROUP_OWNER_TOOL_ALLOWLIST = list(LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST)
 LEGACY_GROUP_IMAGE_TOOL_ALLOWLIST = [*NON_OWNER_TOOL_ALLOWLIST, "image_generate"]
@@ -117,7 +120,7 @@ def _without(names: list[str], *removed: str) -> list[str]:
 
 
 LEGACY_GROUP_NO_BATCH_TOOL_ALLOWLIST = _without(GROUP_BASE_TOOL_ALLOWLIST, *_STEAM_BATCH)
-LEGACY_GROUP_PRE_WEAPON_MASTERY = _without(GROUP_IMAGE_TOOL_ALLOWLIST, "amadeus_pubg_weapon_mastery")
+LEGACY_GROUP_PRE_WEAPON_MASTERY = _without(LEGACY_GROUP_PRE_AGGREGATE, "amadeus_pubg_weapon_mastery")
 LEGACY_GROUP_OWNER_NO_BATCH_TOOL_ALLOWLIST = _without(GROUP_OWNER_TOOL_ALLOWLIST, *_STEAM_BATCH)
 LEGACY_GROUP_NO_OWNED_TOOL_ALLOWLIST = _without(GROUP_BASE_TOOL_ALLOWLIST, "steam_get_owned_games", *_STEAM_BATCH)
 LEGACY_GROUP_OWNER_NO_OWNED_TOOL_ALLOWLIST = _without(GROUP_OWNER_TOOL_ALLOWLIST, "steam_get_owned_games", *_STEAM_BATCH)
@@ -551,7 +554,8 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
             if not isinstance(group, dict):
                 raise SystemExit("group config must be an object")
             old_tools = group.get("tools")
-            legacy_tools = ({"allow": LEGACY_GROUP_PRE_WEAPON_MASTERY},
+            legacy_tools = ({"allow": LEGACY_GROUP_PRE_AGGREGATE},
+                            {"allow": LEGACY_GROUP_PRE_WEAPON_MASTERY},
                             {"allow": LEGACY_GROUP_PRE_DELEGATE},
                             {"allow": LEGACY_GROUP_PRE_STATUS_PHOTO},
                             {"allow": LEGACY_GROUP_PRE_STICKER},

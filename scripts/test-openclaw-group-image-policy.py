@@ -18,6 +18,21 @@ from openclaw_test_runtime import patch_pinned_runtime_tree
 
 
 class GroupImagePolicyTest(unittest.TestCase):
+    def test_previous_group_telemetry_policy_migrates_only_exact_known_lists(self):
+        current = prepare.GROUP_IMAGE_TOOL_ALLOWLIST
+        previous = [name for name in current if name != "pubg_aggregate_telemetry"]
+        self.assertEqual(len(previous), 51)
+        for scope in ("groups", "accounts"):
+            group = {"tools": {"allow": previous}, "requireMention": True}
+            groups = {"fixture": group}
+            channel = {"groups": groups} if scope == "groups" else {"accounts": {"secondary": {"groups": groups}}}
+            prepare.ensure_group_image_policies(channel)
+            prepare.ensure_group_image_policies(channel)
+            self.assertEqual(group, {"tools": {"allow": current}, "requireMention": True})
+        for policy in ({"allow": previous + ["exec"]}, {"allow": previous[1:]}, {"allow": previous, "deny": ["web_fetch"]}):
+            with self.assertRaises(SystemExit):
+                prepare.ensure_group_image_policies({"groups": {"fixture": {"tools": policy}}})
+
     def test_whatsapp_group_owner_and_nonowner_scope(self):
         keys = prepare.owner_tool_policy_keys("+15555550123")
         channel = {
