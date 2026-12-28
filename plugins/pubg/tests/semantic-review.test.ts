@@ -42,3 +42,20 @@ test('a team receipt cannot validate a player answer', () => {
   assert.equal(verify(messages,'individual'),'wrong_scope');
   assert.equal(verify(messages,'team','self'),'wrong_scope');
 });
+
+test('ranked aggregate evidence must match this turn, query plan, coverage and team scope', () => {
+  const name = 'pubg_aggregate_telemetry';
+  const plan = { event: 'down', related: 'hit', side: 'both', groupBy: [], where: [], relatedWhere: [],
+    member: 'teammate', opponent: 'sameTeam', withinSeconds: 10, direction: 'after', sameKnock: false };
+  const request = { role: 'assistant', content: [{ type: 'toolCall', id: 'q', name,
+    arguments: { team: true, selector: { type: 'relative_period', value: 'yesterday' }, ...plan } }] };
+  const result = (patch = {}) => ({ role: 'toolResult', toolName: name, toolCallId: 'q',
+    content: message({ status: 'ok', plan, selected: 2, verified: 2, rows: [], ...patch }) });
+  const turn = [user, request, result()];
+  assert.equal(verify(turn, 'team'), 'verified');
+  assert.equal(verify(turn, 'individual'), 'wrong_scope');
+  assert.equal(verify([...turn, user], 'team'), 'missing_data');
+  assert.equal(verify([user, request, result({status:'partial',verified:1})], 'team'), 'verified');
+  for (const patch of [{verified:0}, {verified:1}, {status:'error'}, {plan:{...plan,withinSeconds:5}}, {rows:null}])
+    assert.equal(verify([user, request, result(patch)], 'team'), 'missing_data');
+});
