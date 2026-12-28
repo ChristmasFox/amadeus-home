@@ -83,7 +83,7 @@ for channel in ("whatsapp", "telegram"):
         "pubg_compare_stats", "pubg_get_match", "pubg_get_review_facts",
         "pubg_get_period_review", "pubg_aggregate_telemetry", "pubg_check_updates", "pubg_query_team_damage",
         "pubg_prefetch_telemetry", "pubg_telemetry_sync_report", "amadeus_pubg_weapon_mastery",
-        "amadeus_macos_host_status", "amadeus_macos_host_processes",
+        "amadeus_macos_host_status", "amadeus_macos_host_processes", "amadeus_ibm5100_snapshot", "amadeus_ibm5100_catalog", "amadeus_ibm5100_history",
         "steam_link_account", "steam_unlink", "steam_set_broadcast",
         "steam_get_profile", "steam_get_playtime", "steam_get_recent_games",
         "steam_get_achievements", "steam_get_owned_games", "steam_get_account_info", "steam_game_info", "steam_get_game_stats", "steam_library_overlap", "steam_friends_status", "steam_group_settings",

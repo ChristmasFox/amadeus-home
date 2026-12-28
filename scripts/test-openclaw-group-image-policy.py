@@ -20,9 +20,13 @@ from openclaw_test_runtime import patch_pinned_runtime_tree
 class GroupImagePolicyTest(unittest.TestCase):
     def test_previous_group_telemetry_policy_migrates_only_exact_known_lists(self):
         current = prepare.GROUP_IMAGE_TOOL_ALLOWLIST
-        previous = [name for name in current if name not in ("pubg_aggregate_telemetry", "pubg_check_updates")]
+        pre_ibm = [name for name in current if not name.startswith("amadeus_ibm5100_")]
+        group = {"tools": {"allow": pre_ibm}}
+        prepare.ensure_group_image_policies({"groups": {"fixture": group}})
+        self.assertEqual(group["tools"]["allow"], current)
+        previous = [name for name in pre_ibm if name not in ("pubg_aggregate_telemetry", "pubg_check_updates")]
         self.assertEqual(len(previous), 51)
-        prior = {"tools": {"allow": [name for name in current if name != "pubg_check_updates"]}}
+        prior = {"tools": {"allow": [name for name in pre_ibm if name != "pubg_check_updates"]}}
         prepare.ensure_group_image_policies({"groups": {"fixture": prior}})
         self.assertEqual(prior["tools"]["allow"], current)
         for scope in ("groups", "accounts"):
@@ -62,7 +66,10 @@ class GroupImagePolicyTest(unittest.TestCase):
             self.assertIn("amadeus_pubg_weapon_mastery", allow)
             self.assertIn("pubg_aggregate_telemetry", allow)
             self.assertIn("pubg_check_updates", allow)
-            self.assertEqual(len(allow), 53)
+            self.assertIn("amadeus_ibm5100_snapshot", allow)
+            self.assertIn("amadeus_ibm5100_catalog", allow)
+            self.assertIn("amadeus_ibm5100_history", allow)
+            self.assertEqual(len(allow), 56)
             self.assertEqual(len(allow), len(set(allow)), "no duplicates")
             self.assertTrue(set(prepare.GROUP_BASE_TOOL_ALLOWLIST) <= set(allow))
             self.assertTrue(set(prepare.GROUP_EXTRA_TOOL_ALLOWLIST) <= set(allow))
@@ -210,7 +217,7 @@ class GroupImagePolicyTest(unittest.TestCase):
         source = Path(__file__).with_name("patch-openclaw-group-image-policy.mjs").read_text()
         exported = re.search(r"GROUP_READONLY_CAPABILITY_TOOLS = \[(.*?)\];", source, re.S).group(1)
         inline = re.search(r"const groupCapabilityTools = \[(.*?)\];", source, re.S).group(1)
-        names = lambda text: set(re.findall(r"'([a-z_]+)'", text))
+        names = lambda text: set(re.findall(r"'([a-z0-9_]+)'", text))
         wanted = set(prepare.GROUP_IMAGE_TOOL_ALLOWLIST) - set(prepare.NON_OWNER_TOOL_ALLOWLIST)
         self.assertEqual(names(exported), wanted)
         self.assertEqual(names(inline), wanted)

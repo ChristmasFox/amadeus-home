@@ -97,6 +97,11 @@ GROUP_IMAGE_TOOL_ALLOWLIST = list(LEGACY_GROUP_PRE_AGGREGATE)
 GROUP_IMAGE_TOOL_ALLOWLIST.insert(GROUP_IMAGE_TOOL_ALLOWLIST.index("pubg_query_team_damage"), "pubg_aggregate_telemetry")
 LEGACY_GROUP_PRE_UPDATES = list(GROUP_IMAGE_TOOL_ALLOWLIST)
 GROUP_IMAGE_TOOL_ALLOWLIST.insert(GROUP_IMAGE_TOOL_ALLOWLIST.index("pubg_query_team_damage"), "pubg_check_updates")
+LEGACY_GROUP_PRE_IBM5100 = list(GROUP_IMAGE_TOOL_ALLOWLIST)
+_ibm_index = GROUP_IMAGE_TOOL_ALLOWLIST.index("steam_link_account")
+GROUP_IMAGE_TOOL_ALLOWLIST[_ibm_index:_ibm_index] = [
+    "amadeus_ibm5100_snapshot", "amadeus_ibm5100_catalog", "amadeus_ibm5100_history",
+]
 # What the per-sender owner rule used to hold; only recognised so prepare can remove it.
 GROUP_OWNER_TOOL_ALLOWLIST = list(LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST)
 LEGACY_GROUP_IMAGE_TOOL_ALLOWLIST = [*NON_OWNER_TOOL_ALLOWLIST, "image_generate"]
@@ -556,7 +561,8 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
             if not isinstance(group, dict):
                 raise SystemExit("group config must be an object")
             old_tools = group.get("tools")
-            legacy_tools = ({"allow": LEGACY_GROUP_PRE_UPDATES},
+            legacy_tools = ({"allow": LEGACY_GROUP_PRE_IBM5100},
+                            {"allow": LEGACY_GROUP_PRE_UPDATES},
                             {"allow": LEGACY_GROUP_PRE_AGGREGATE},
                             {"allow": LEGACY_GROUP_PRE_WEAPON_MASTERY},
                             {"allow": LEGACY_GROUP_PRE_DELEGATE},

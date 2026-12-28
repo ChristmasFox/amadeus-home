@@ -8,6 +8,7 @@ import { registerHomeLab } from './capabilities/homelab/register.js';
 import { registerIdentity } from './capabilities/identity/register.js';
 import { registerKook } from './capabilities/kook/register.js';
 import { registerMarket } from './capabilities/market/register.js';
+import { registerIbm5100 } from './capabilities/ibm5100/register.js';
 import { registerMacosHost } from './capabilities/macos-host/register.js';
 import { registerMedia } from './capabilities/media/register.js';
 import { registerNas } from './capabilities/nas/register.js';
@@ -32,7 +33,7 @@ import { registerMemoryOwnerOnly } from './memory-owner-only.js';
 import { registerPrivateMemoryGuard } from './private-memory.js';
 import { registerPerformanceObservability } from './performance-observability.js';
 
-const entry = definePluginEntry({
+export default definePluginEntry({
   id: 'amadeus',
   name: 'Amadeus capabilities',
   description: 'Native OpenClaw capabilities for Amadeus services and owner notifications.',
@@ -63,6 +64,7 @@ const entry = definePluginEntry({
     registerKook(api);
     registerMarket(api);
     registerMacosHost(api);
+    registerIbm5100(api, group => labGroupEnabled(api, group, config));
     registerNotification(api);
     registerVps(api);
     registerSteamTools(api);
@@ -74,5 +76,3 @@ const entry = definePluginEntry({
     api.logger.info('amadeus native capability plugin registered');
   },
 });
-
-export default entry;

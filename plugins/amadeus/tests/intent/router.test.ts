@@ -439,3 +439,15 @@ test('Jev V2 tool_domain attaches directTools and prompt hints when confident', 
   const lowConf = resolveTurnRoute(DM_FACTS, classified({ toolDomain: 'steam', toolDomainP: 0.70 }));
   assert.deepEqual(lowConf, { kind: 'chat' });
 });
+
+test('PC telemetry follows the model domain in both chats, with no guess on ambiguity or failure', () => {
+  for (const facts of [GROUP_FACTS, DM_FACTS]) {
+    const route = resolveTurnRoute(facts, classified({ toolDomain: 'homelab_ops' }));
+    assert.equal(route.kind, 'chat');
+    for (const tool of ['amadeus_ibm5100_snapshot', 'amadeus_ibm5100_catalog', 'amadeus_ibm5100_history']) {
+      assert.ok(route.directTools?.includes(tool));
+    }
+    assert.deepEqual(resolveTurnRoute(facts, classified({ toolDomain: 'homelab_ops', toolDomainP: 0.5 })), { kind: 'chat' });
+    assert.deepEqual(resolveTurnRoute(facts, { kind: 'unavailable', reason: 'timeout', ms: 4000 }), { kind: 'chat' });
+  }
+});
