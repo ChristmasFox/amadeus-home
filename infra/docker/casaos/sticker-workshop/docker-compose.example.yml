@@ -13,6 +13,9 @@ services:
       OWNER_WHATSAPP_TARGET_FILE: "/run/secrets/owner_whatsapp_target"
       AMADEUS_STICKER_TOKEN_FILE: "/run/secrets/amadeus_sticker_token"
       OPENCLAW_STICKER_PUBLISH_URL: "http://openclaw:18789/amadeus/internal/sticker-publish"
+      CF_ACCESS_TEAM_NAME: "${CF_ACCESS_TEAM_NAME:-}"
+      CF_ACCESS_AUD: "${CF_ACCESS_AUD:-}"
+      CF_ACCESS_ADMIN_EMAILS: "${CF_ACCESS_ADMIN_EMAILS:-}"
     volumes:
       - /DATA/AppData/openclaw/data:/data
       - /DATA/AppData/openclaw/secrets/owner-whatsapp-target:/run/secrets/owner_whatsapp_target:ro

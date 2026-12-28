@@ -5,6 +5,15 @@ import { createServer, request as httpRequest } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WorkshopAlbum, discoverAlbums, readMainGroup, readOwnerDigits } from './album.mjs';
+import { createCfAccessVerifier } from './cf-access.mjs';
+import {
+  createMemberToken,
+  deleteMemberToken,
+  findMemberTokenById,
+  findMemberTokenBySecret,
+  listMemberTokens,
+  updateMemberToken,
+} from './tokens.mjs';
 import { renderWorkshopHtml } from './ui.mjs';
 
 const COOKIE_NAME = 'amadeus_sw_session';
@@ -178,8 +187,8 @@ export async function convertUpload(raw, options = {}) {
   });
 }
 
-function signSession(role, exp, secret) {
-  const payload = `${role}.${exp}`;
+function signSession(subject, exp, secret) {
+  const payload = `${subject}.${exp}`;
   const sig = createHmac('sha256', secret).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
@@ -188,14 +197,21 @@ function verifySession(cookieValue, secret, now = Date.now()) {
   if (!cookieValue) return null;
   const parts = cookieValue.split('.');
   if (parts.length !== 3) return null;
-  const [role, expRaw, sig] = parts;
-  if (role !== 'admin' && role !== 'member') return null;
+  const [subject, expRaw, sig] = parts;
   const exp = Number(expRaw);
   if (!Number.isFinite(exp) || exp <= now) return null;
-  const expected = createHmac('sha256', secret).update(`${role}.${exp}`).digest('base64url');
+  const expected = createHmac('sha256', secret).update(`${subject}.${exp}`).digest('base64url');
   if (!safeEqual(sig, expected)) return null;
-  return role;
+  if (subject === 'admin') return { role: 'admin', tokenId: null };
+  if (subject === 'member') return { role: 'member', tokenId: null };
+  const m = /^member:([0-9a-f]{8})$/u.exec(subject);
+  if (m) return { role: 'member', tokenId: m[1] };
+  return null;
 }
+
+const ADMIN_PERMISSIONS = {
+  upload: true, edit: true, delete: true, manageTokens: true, switchAlbums: true, ownerPreview: true,
+};
 
 function parseCookies(header) {
   const out = {};
@@ -275,7 +291,13 @@ export function createStandaloneWorkshopServer(config) {
   const dataDir = dirname(lifeFile);
   const adminTokenFile = join(dataDir, 'sticker-workshop-admin.token');
   const memberTokenFile = join(dataDir, 'sticker-workshop-member.token');
+  const memberTokensJsonFile = join(dataDir, 'sticker-workshop-tokens.json');
   const bridgeTokenFile = join(dataDir, 'sticker-workshop-bridge.token');
+  const cfAccess = config.cfAccess || createCfAccessVerifier({
+    teamName: config.cfAccessTeamName || '',
+    aud: config.cfAccessAud || '',
+    adminEmails: config.cfAccessAdminEmails || [],
+  });
   const openclawPublishUrl = config.openclawPublishUrl || 'http://openclaw:18789/amadeus/internal/sticker-publish';
   const convert = config.convert || convertUpload;
   const now = config.now || (() => Date.now());
@@ -333,13 +355,56 @@ export function createStandaloneWorkshopServer(config) {
     return albums.find((a) => a.key === requestedKey);
   }
 
+  function buildCookie(subject, adminToken, req) {
+    const exp = now() + SESSION_TTL_MS;
+    const value = encodeURIComponent(signSession(subject, exp, adminToken));
+    return [
+      `${COOKIE_NAME}=${value}`,
+      'HttpOnly',
+      'SameSite=Lax',
+      'Path=/',
+      `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+      ...(isHttps(req) ? ['Secure'] : []),
+    ].join('; ');
+  }
+
   function authenticate(req) {
     const adminToken = ensureTokenFile(adminTokenFile, 24);
-    const memberToken = readOptionalTokenFile(memberTokenFile);
+    const legacyMemberToken = readOptionalTokenFile(memberTokenFile);
     const cookies = parseCookies(req.headers.cookie);
-    const role = verifySession(cookies[COOKIE_NAME], adminToken, now());
-    if (role === 'member' && !memberToken) return { role: null, adminToken, memberToken };
-    return { role, adminToken, memberToken };
+    const sess = verifySession(cookies[COOKIE_NAME], adminToken, now());
+    if (!sess) return { role: null, permissions: null, adminToken, legacyMemberToken };
+    if (sess.role === 'admin') {
+      return { role: 'admin', permissions: ADMIN_PERMISSIONS, adminToken, legacyMemberToken };
+    }
+    if (sess.tokenId) {
+      const record = findMemberTokenById(memberTokensJsonFile, sess.tokenId);
+      if (!record) return { role: null, permissions: null, adminToken, legacyMemberToken };
+      return {
+        role: 'member',
+        tokenId: record.id,
+        tokenLabel: record.label,
+        permissions: {
+          upload: record.permissions.upload,
+          edit: record.permissions.edit,
+          delete: record.permissions.delete,
+          manageTokens: false,
+          switchAlbums: false,
+          ownerPreview: false,
+        },
+        adminToken,
+        legacyMemberToken,
+      };
+    }
+    if (!legacyMemberToken) return { role: null, permissions: null, adminToken, legacyMemberToken };
+    return {
+      role: 'member',
+      tokenId: null,
+      tokenLabel: '群友口令',
+      permissions: { upload: false, edit: false, delete: false, manageTokens: false, switchAlbums: false, ownerPreview: false },
+      adminToken,
+      legacyMemberToken,
+    };
   }
 
   return createServer(async (req, res) => {
@@ -365,10 +430,38 @@ export function createStandaloneWorkshopServer(config) {
       return;
     }
 
-    const { role, adminToken, memberToken } = authenticate(req);
+    if (method === 'GET' && sub === '/auth/google') {
+      if (!cfAccess.enabled) {
+        sendJson(res, 404, { error: 'google_login_disabled' });
+        return;
+      }
+      const cookies = parseCookies(req.headers.cookie);
+      const jwt = typeof req.headers['cf-access-jwt-assertion'] === 'string'
+        ? req.headers['cf-access-jwt-assertion']
+        : cookies.CF_Authorization;
+      const verified = await cfAccess.verifyJwt(jwt).catch(() => null);
+      if (!verified) {
+        sendJson(res, 403, { error: 'cf_access_unauthorized' });
+        return;
+      }
+      const adminToken = ensureTokenFile(adminTokenFile, 24);
+      applySecurityHeaders(res);
+      res.statusCode = 302;
+      res.setHeader('Set-Cookie', buildCookie('admin', adminToken, req));
+      res.setHeader('Location', '/');
+      res.end();
+      return;
+    }
+
+    const { role, permissions, adminToken, legacyMemberToken } = authenticate(req);
 
     if (method === 'GET' && sub === '/api/auth/me') {
-      sendJson(res, 200, { authenticated: role !== null, role, memberEnabled: Boolean(memberToken) });
+      sendJson(res, 200, {
+        authenticated: role !== null,
+        role,
+        permissions,
+        googleLoginEnabled: cfAccess.enabled,
+      });
       return;
     }
 
@@ -390,27 +483,29 @@ export function createStandaloneWorkshopServer(config) {
       try { body = await readJsonBody(req); }
       catch { sendJson(res, 400, { error: 'invalid_json' }); return; }
       const token = typeof body.token === 'string' ? body.token.trim() : '';
-      let matched = null;
-      if (token && safeEqual(token, adminToken)) matched = 'admin';
-      else if (token && memberToken && !safeEqual(memberToken, adminToken) && safeEqual(token, memberToken)) matched = 'member';
-      if (!matched) {
+      let subject = null;
+      let matchedRole = null;
+      if (token && safeEqual(token, adminToken)) {
+        subject = 'admin';
+        matchedRole = 'admin';
+      } else if (token) {
+        const record = findMemberTokenBySecret(memberTokensJsonFile, token);
+        if (record) {
+          subject = 'member:' + record.id;
+          matchedRole = 'member';
+        } else if (legacyMemberToken && !safeEqual(legacyMemberToken, adminToken) && safeEqual(token, legacyMemberToken)) {
+          subject = 'member';
+          matchedRole = 'member';
+        }
+      }
+      if (!subject) {
         recentFails.push(now());
         loginFailures.set(ip, recentFails);
         sendJson(res, 401, { error: 'invalid_token' });
         return;
       }
       loginFailures.delete(ip);
-      const exp = now() + SESSION_TTL_MS;
-      const value = encodeURIComponent(signSession(matched, exp, adminToken));
-      const cookie = [
-        `${COOKIE_NAME}=${value}`,
-        'HttpOnly',
-        'SameSite=Lax',
-        'Path=/',
-        `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
-        ...(isHttps(req) ? ['Secure'] : []),
-      ].join('; ');
-      sendJson(res, 200, { ok: true, role: matched }, { 'Set-Cookie': cookie });
+      sendJson(res, 200, { ok: true, role: matchedRole }, { 'Set-Cookie': buildCookie(subject, adminToken, req) });
       return;
     }
 
@@ -459,8 +554,57 @@ export function createStandaloneWorkshopServer(config) {
       return;
     }
 
+    if (method === 'GET' && sub === '/api/tokens') {
+      if (!permissions?.manageTokens) { sendJson(res, 403, { error: 'admin_required' }); return; }
+      sendJson(res, 200, { tokens: listMemberTokens(memberTokensJsonFile) });
+      return;
+    }
+
+    if (method === 'POST' && sub === '/api/tokens') {
+      if (!permissions?.manageTokens) { sendJson(res, 403, { error: 'admin_required' }); return; }
+      let body;
+      try { body = await readJsonBody(req); }
+      catch { sendJson(res, 400, { error: 'invalid_json' }); return; }
+      try {
+        const created = createMemberToken(memberTokensJsonFile, {
+          label: body.label,
+          permissions: body.permissions,
+        }, now());
+        sendJson(res, 201, { token: created });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'invalid_token_request' });
+      }
+      return;
+    }
+
+    const tokMatch = /^\/api\/tokens\/([0-9a-f]{8})$/u.exec(sub);
+    if (method === 'PATCH' && tokMatch) {
+      if (!permissions?.manageTokens) { sendJson(res, 403, { error: 'admin_required' }); return; }
+      let body;
+      try { body = await readJsonBody(req); }
+      catch { sendJson(res, 400, { error: 'invalid_json' }); return; }
+      try {
+        const updated = updateMemberToken(memberTokensJsonFile, tokMatch[1], {
+          ...(typeof body.label === 'string' ? { label: body.label } : {}),
+          ...(body.permissions && typeof body.permissions === 'object' ? { permissions: body.permissions } : {}),
+        });
+        if (!updated) { sendJson(res, 404, { error: 'token_not_found' }); return; }
+        sendJson(res, 200, { token: updated });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'invalid_token_request' });
+      }
+      return;
+    }
+
+    if (method === 'DELETE' && tokMatch) {
+      if (!permissions?.manageTokens) { sendJson(res, 403, { error: 'admin_required' }); return; }
+      const deleted = deleteMemberToken(memberTokensJsonFile, tokMatch[1]);
+      sendJson(res, 200, { deleted });
+      return;
+    }
+
     if (method === 'POST' && sub === '/api/stickers') {
-      if (role !== 'admin') { sendJson(res, 403, { error: 'admin_required' }); return; }
+      if (!permissions?.upload) { sendJson(res, 403, { error: 'permission_denied' }); return; }
       let body;
       try { body = await readJsonBody(req); }
       catch (err) {
@@ -495,7 +639,7 @@ export function createStandaloneWorkshopServer(config) {
 
     const patchMatch = /^\/api\/stickers\/([0-9a-f]{8})$/u.exec(sub);
     if (method === 'PATCH' && patchMatch) {
-      if (role !== 'admin') { sendJson(res, 403, { error: 'admin_required' }); return; }
+      if (!permissions?.edit) { sendJson(res, 403, { error: 'permission_denied' }); return; }
       let body;
       try { body = await readJsonBody(req); }
       catch { sendJson(res, 400, { error: 'invalid_json' }); return; }
@@ -515,7 +659,7 @@ export function createStandaloneWorkshopServer(config) {
     }
 
     if (method === 'DELETE' && patchMatch) {
-      if (role !== 'admin') { sendJson(res, 403, { error: 'admin_required' }); return; }
+      if (!permissions?.delete) { sendJson(res, 403, { error: 'permission_denied' }); return; }
       const summary = resolveAlbum(role, parsed.searchParams.get('album') ?? undefined);
       if (!summary) { sendJson(res, 404, { error: 'album_not_found' }); return; }
       const deleted = new WorkshopAlbum(summary.file).remove([patchMatch[1]]);
@@ -524,7 +668,7 @@ export function createStandaloneWorkshopServer(config) {
     }
 
     if (method === 'POST' && sub === '/api/stickers/batch-delete') {
-      if (role !== 'admin') { sendJson(res, 403, { error: 'admin_required' }); return; }
+      if (!permissions?.delete) { sendJson(res, 403, { error: 'permission_denied' }); return; }
       let body;
       try { body = await readJsonBody(req); }
       catch { sendJson(res, 400, { error: 'invalid_json' }); return; }
@@ -639,6 +783,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ownerTargetFile: process.env.OWNER_WHATSAPP_TARGET_FILE || '/run/secrets/owner_whatsapp_target',
     stickerTokenFile: process.env.AMADEUS_STICKER_TOKEN_FILE || '/run/secrets/amadeus_sticker_token',
     openclawPublishUrl: process.env.OPENCLAW_STICKER_PUBLISH_URL || 'http://openclaw:18789/amadeus/internal/sticker-publish',
+    cfAccessTeamName: process.env.CF_ACCESS_TEAM_NAME || '',
+    cfAccessAud: process.env.CF_ACCESS_AUD || '',
+    cfAccessAdminEmails: (process.env.CF_ACCESS_ADMIN_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean),
   });
   server.listen(port, host, () => {
     console.log(`STICKER_WORKSHOP_READY host=${host} port=${port}`);

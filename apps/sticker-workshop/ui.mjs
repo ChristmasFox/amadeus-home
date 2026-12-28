@@ -328,6 +328,50 @@ export function renderWorkshopHtml() {
   }
   .toast.ok { border-color: var(--green); }
   .toast.err { border-color: var(--danger); color: #fecaca; }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 12px;
+    margin: 14px 0;
+  }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  .google-btn {
+    display: block;
+    width: 100%;
+    text-align: center;
+    text-decoration: none;
+    background: #fff;
+    color: #111827;
+    font-weight: 600;
+    border-radius: 8px;
+    padding: 10px 14px;
+    border: 1px solid #d1d5db;
+  }
+  .google-btn:hover { background: #f3f4f6; }
+  .token-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+  .token-row {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .token-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .token-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: #93c5fd;
+    word-break: break-all;
+    background: var(--surface);
+    padding: 4px 8px;
+    border-radius: 6px;
+  }
+  .perm-checks { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; }
+  .perm-checks label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
   .empty { text-align: center; color: var(--muted); padding: 48px 16px; }
 </style>
 </head>
@@ -337,10 +381,12 @@ export function renderWorkshopHtml() {
 <section id="loginView" class="login-wrap hidden">
   <div class="login-card">
     <h1>未来道具研究所 · 贴纸工坊</h1>
-    <p>请输入管理口令或群友访问口令。登录态仅保存在当前浏览器的安全 Cookie 中。</p>
+    <p>管理员可使用 Google 账号一键登录，群友请输入群内分享的访问口令。</p>
+    <a id="googleLoginBtn" href="auth/google" class="google-btn hidden">使用 Google 账号登录（管理员）</a>
+    <div id="loginDivider" class="divider hidden">或使用口令登录</div>
     <form id="loginForm">
       <input id="tokenInput" type="password" autocomplete="current-password" placeholder="输入访问口令" required>
-      <button type="submit" class="primary">进入工坊</button>
+      <button type="submit" class="primary">口令进入</button>
     </form>
   </div>
 </section>
@@ -355,6 +401,7 @@ export function renderWorkshopHtml() {
       <select id="albumSelect" class="hidden" title="切换贴纸库"></select>
       <button id="uploadOpenBtn" class="primary hidden">+ 上传贴纸</button>
       <button id="batchDelBtn" class="danger hidden">删除所选</button>
+      <button id="tokensOpenBtn" class="hidden">口令管理</button>
       <button id="refreshBtn">刷新</button>
       <button id="logoutBtn">退出</button>
     </div>
@@ -470,6 +517,27 @@ export function renderWorkshopHtml() {
   </div>
 </div>
 
+<div id="tokensModal" class="modal-backdrop hidden">
+  <div class="modal" style="max-width:520px">
+    <h2>群友访问口令管理</h2>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 12px">群友口令仅可访问主群贴纸库，默认支持浏览、合集与打包发主群；可按需勾选额外权限，修改后立即生效。</p>
+    <div class="field">
+      <label>口令备注（如：群友通用、画师专用）</label>
+      <input id="newTokenLabel" type="text" maxlength="32" placeholder="输入备注名">
+    </div>
+    <div class="perm-checks" style="margin-bottom:12px">
+      <label><input id="newPermUpload" type="checkbox"> 上传贴纸</label>
+      <label><input id="newPermEdit" type="checkbox"> 修改描述/分类</label>
+      <label><input id="newPermDelete" type="checkbox"> 删除贴纸</label>
+    </div>
+    <button id="createTokenBtn" class="primary" style="width:100%">生成新口令</button>
+    <div id="tokenList" class="token-list"></div>
+    <div class="modal-actions">
+      <button id="tokensCloseBtn">关闭</button>
+    </div>
+  </div>
+</div>
+
 <div id="confirmModal" class="modal-backdrop hidden">
   <div class="modal">
     <h2 id="confirmTitle">确认发布</h2>
@@ -494,6 +562,7 @@ export function renderWorkshopHtml() {
 
   const state = {
     role: null,
+    permissions: { upload: false, edit: false, delete: false, manageTokens: false, switchAlbums: false, ownerPreview: false },
     albums: [],
     currentAlbum: '',
     stickers: [],
@@ -538,18 +607,22 @@ export function renderWorkshopHtml() {
   async function init() {
     try {
       const me = await api('api/auth/me');
+      const hasGoogle = Boolean(me.googleLoginEnabled);
+      $('googleLoginBtn').classList.toggle('hidden', !hasGoogle);
+      $('loginDivider').classList.toggle('hidden', !hasGoogle);
       if (!me.authenticated) {
         $('loginView').classList.remove('hidden');
         $('appView').classList.add('hidden');
         return;
       }
       state.role = me.role;
+      state.permissions = me.permissions || state.permissions;
       $('loginView').classList.add('hidden');
       $('appView').classList.remove('hidden');
       $('roleBadge').textContent = state.role === 'admin' ? '管理员' : '群友';
-      const isAdmin = state.role === 'admin';
-      $('uploadOpenBtn').classList.toggle('hidden', !isAdmin);
-      $('previewBtn').classList.toggle('hidden', !isAdmin);
+      $('uploadOpenBtn').classList.toggle('hidden', !state.permissions.upload);
+      $('previewBtn').classList.toggle('hidden', !state.permissions.ownerPreview);
+      $('tokensOpenBtn').classList.toggle('hidden', !state.permissions.manageTokens);
       await loadAlbums();
       await loadStickers();
     } catch (e) {
@@ -715,11 +788,11 @@ export function renderWorkshopHtml() {
       info.textContent = (SOURCE_LABELS[s.source] || s.source) + ' · 用' + s.uses + '次';
       meta.appendChild(info);
 
-      if (state.role === 'admin') {
+      if (state.permissions.edit || state.permissions.delete) {
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'edit-btn';
-        editBtn.textContent = '编辑';
+        editBtn.textContent = state.permissions.edit ? '编辑' : '删除';
         editBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           openEditModal(s);
@@ -737,7 +810,7 @@ export function renderWorkshopHtml() {
   function renderTray() {
     const count = state.selectedIds.length;
     $('tray').classList.toggle('hidden', count === 0);
-    $('batchDelBtn').classList.toggle('hidden', state.role !== 'admin' || count === 0);
+    $('batchDelBtn').classList.toggle('hidden', !state.permissions.delete || count === 0);
     if (!count) return;
     $('trayCount').textContent = '已选 ' + count + ' / 30';
     $('publishBtn').textContent = count === 1 ? '发单张到主群' : '一键发送主群 (' + count + '张)';
@@ -785,8 +858,86 @@ export function renderWorkshopHtml() {
     $('editPreviewImg').src = imgUrl(s.id);
     $('editMetaText').textContent = 'ID: ' + s.id + ' · ' + (s.animated ? '动图' : '静图') + ' · ' + Math.round(s.sizeBytes / 1024) + ' KB · 使用 ' + s.uses + ' 次';
     $('editDescInput').value = s.description;
+    $('editDescInput').disabled = !state.permissions.edit;
     $('editSourceSelect').value = s.source;
+    $('editSourceSelect').disabled = !state.permissions.edit;
+    $('editSaveBtn').classList.toggle('hidden', !state.permissions.edit);
+    $('editDeleteBtn').classList.toggle('hidden', !state.permissions.delete);
     $('editModal').classList.remove('hidden');
+  }
+
+  async function loadTokens() {
+    const data = await api('api/tokens');
+    const list = $('tokenList');
+    list.innerHTML = '';
+    const tokens = data.tokens || [];
+    if (!tokens.length) {
+      const p = document.createElement('p');
+      p.style.cssText = 'color:var(--muted);font-size:13px;text-align:center;margin:12px 0';
+      p.textContent = '暂未生成群友口令';
+      list.appendChild(p);
+      return;
+    }
+    for (const t of tokens) {
+      const row = document.createElement('div');
+      row.className = 'token-row';
+      const top = document.createElement('div');
+      top.className = 'token-row-top';
+      const title = document.createElement('strong');
+      title.textContent = t.label;
+      top.appendChild(title);
+      const ops = document.createElement('div');
+      ops.style.cssText = 'display:flex;gap:6px';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.textContent = '复制口令';
+      copyBtn.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(t.token); toast('已复制口令'); }
+        catch { toast('请手动复制：' + t.token); }
+      });
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'danger';
+      delBtn.textContent = '撤销';
+      delBtn.addEventListener('click', async () => {
+        if (!confirm('确认撤销口令「' + t.label + '」？已登录该口令的设备会立即失效。')) return;
+        await api('api/tokens/' + t.id, { method: 'DELETE' });
+        toast('已撤销口令');
+        await loadTokens();
+      });
+      ops.appendChild(copyBtn);
+      ops.appendChild(delBtn);
+      top.appendChild(ops);
+      row.appendChild(top);
+
+      const code = document.createElement('div');
+      code.className = 'token-code';
+      code.textContent = t.token;
+      row.appendChild(code);
+
+      const perms = document.createElement('div');
+      perms.className = 'perm-checks';
+      for (const [key, label] of [['upload', '上传贴纸'], ['edit', '修改描述/分类'], ['delete', '删除贴纸']]) {
+        const lbl = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = Boolean(t.permissions && t.permissions[key]);
+        cb.addEventListener('change', async () => {
+          try {
+            await api('api/tokens/' + t.id, { method: 'PATCH', body: { permissions: { [key]: cb.checked } } });
+            toast('已更新权限');
+          } catch (e) {
+            cb.checked = !cb.checked;
+            toast('更新失败：' + e.message, 'err');
+          }
+        });
+        lbl.appendChild(cb);
+        lbl.appendChild(document.createTextNode(label));
+        perms.appendChild(lbl);
+      }
+      row.appendChild(perms);
+      list.appendChild(row);
+    }
   }
 
   function openConfirmPublish(target) {
@@ -1005,6 +1156,37 @@ export function renderWorkshopHtml() {
     toast('已删除 ' + (res.deleted || []).length + ' 张贴纸');
     await loadAlbums();
     await loadStickers();
+  });
+
+  $('tokensOpenBtn').addEventListener('click', async () => {
+    $('tokensModal').classList.remove('hidden');
+    await loadTokens();
+  });
+  $('tokensCloseBtn').addEventListener('click', () => $('tokensModal').classList.add('hidden'));
+  $('createTokenBtn').addEventListener('click', async () => {
+    const label = $('newTokenLabel').value.trim();
+    if (!label) { toast('请填写口令备注名', 'err'); return; }
+    try {
+      await api('api/tokens', {
+        method: 'POST',
+        body: {
+          label,
+          permissions: {
+            upload: $('newPermUpload').checked,
+            edit: $('newPermEdit').checked,
+            delete: $('newPermDelete').checked,
+          },
+        },
+      });
+      $('newTokenLabel').value = '';
+      $('newPermUpload').checked = false;
+      $('newPermEdit').checked = false;
+      $('newPermDelete').checked = false;
+      toast('已生成新口令');
+      await loadTokens();
+    } catch (e) {
+      toast('生成失败：' + e.message, 'err');
+    }
   });
 
   init();
