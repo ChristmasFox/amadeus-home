@@ -1,4 +1,4 @@
-type Person = {
+export type Person = {
   accountId: string;
   teamId: number;
   name: string;
@@ -6,7 +6,7 @@ type Person = {
   isDBNO?: boolean;
   location?: { x: number; y: number };
 };
-type Event = {
+export type Event = {
   _T: string;
   _D: string;
   characters?: { character: Person }[];
@@ -14,6 +14,7 @@ type Event = {
   attacker?: Person;
   victim?: Person;
   killer?: Person;
+  reviver?: Person;
   character?: Person;
   attackId?: number;
   dBNOId?: number;
@@ -34,7 +35,7 @@ for (const [kind, names] of Object.entries({
   rocket: 'PanzerFaust100M PanzerFaust100M_Projectile',
 }))
   for (const name of names.split(' ')) weapons.set(name.toLowerCase(), kind);
-function weapon(id = '') {
+export function weapon(id = '') {
   return weapons.get(id.replace(/^(Item_Weapon_|Weap)|_C$/gu, '').toLowerCase()) ?? 'other';
 }
 export function side() {
@@ -85,7 +86,7 @@ export type Analysis = {
   minDistance?: number;
   maxDistance?: number;
 };
-function distance(a: Person, b: Person) {
+export function distance(a: Person, b: Person) {
   if (a.location && b.location) return Math.hypot(a.location.x - b.location.x, a.location.y - b.location.y) / 100;
 }
 export function battle(events: Event[], tracked: string[], filter: Analysis = {}) {
@@ -187,7 +188,7 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
         }
       }
     }
-    if (!a || a.teamId === v.teamId) continue;
+    if (!a?.accountId || !v.accountId || a.teamId == null || v.teamId == null || a.teamId === v.teamId) continue;
     const d = distance(a, v),
       kind = weapon(e.damageCauserName);
     if (!selects(kind, d)) continue;

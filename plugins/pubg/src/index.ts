@@ -1,3 +1,6 @@
+import { labPresentation } from './lab-presentation.js';
+import { aggregate, aggregateDescription, planFields, validPlan } from './aggregate.js';
+import { Check } from 'typebox/value';
 import { sources, mobileReport, battleGuide } from './scoreboard.js';
 import { tacticalReview, tacticsReplyGuide, tacticsTotals } from './tactics.js';
 import { readFileSync } from 'node:fs';
@@ -145,6 +148,10 @@ const Selector = Type.Object({
   offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000 })),
   resultSetId: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: 'Required when type=result_set.' })),
 }, { additionalProperties: false });
+
+const AggregateParameters = Type.Object({
+  team: Type.Boolean(), selector: Selector, ...planFields,
+}, {additionalProperties:false});
 
 const SearchSelector = Type.Object({
   type: stringEnum(SEARCH_SELECTOR_TYPES, {
@@ -1490,6 +1497,44 @@ const entry = defineToolPlugin({
         true,
         (service, input, sessionId, signal) => service.getPeriodReview({ ...(input as PeriodReviewParameters), sessionId, ...(signal ? { signal } : {}) } as GetPeriodReviewInput),
       ),
+    }),
+    tool({
+      name: 'pubg_aggregate_telemetry',
+      description: aggregateDescription,
+      parameters: AggregateParameters,
+      factory: ({ config, toolContext }) => ({
+        name: 'pubg_aggregate_telemetry', label: 'PUBG telemetry aggregation',
+        description: aggregateDescription, parameters: AggregateParameters, catalogMode: 'direct-only' as const,
+        async execute(_call: string, raw: unknown, signal?: AbortSignal) {
+          const reply = (result: object) => textResult(labPresentation.pubg_aggregate_telemetry.render(result), result);
+          const fail = (reason:string) => reply({status:'error',reason});
+          if (!Check(AggregateParameters,raw)) return fail('invalid_schema');
+          const {team,selector,...plan}=raw as Static<typeof AggregateParameters>;
+          if (!team || !validPlan(plan)) return fail('invalid_plan_or_team');
+          const query=validateSelector('pubg_aggregate_telemetry',selector,ALL_SELECTOR_TYPES);
+          if ('error' in query) return fail('invalid_selector');
+          try {
+            const service=serviceFor(config);
+            const sessionId=contextSessionId({},toolContext);
+            const subject=await prepareIdentitySubject(service,config,{team},toolContext,sessionId,signal);
+            if ('status' in subject) return fail('invalid_subject');
+            const timezone=configString(config,'timezone','PUBG_TIMEZONE')??'Asia/Shanghai';
+            const start=configString(config,'businessDayStart','PUBG_BUSINESS_DAY_START')??'06:00';
+            const result=await service.queryStats({...subject,sessionId,signal,metrics:['matches'],operation:'report',
+              selector:selectorInput(normalizeDateOnlyStatsSelector(query.selector,timezone,start))} as StatsToolInput);
+            const source=sources.get(service), ids=result.evidenceRefs?.matchIds;
+            if(result.status!=='ok'||!source||!ids?.length||ids.length>100||ids.length!==new Set(ids).size)
+              return fail(result.error?.code??'no_complete_selection_or_over_100');
+            const matches=ids.flatMap(id=>source.db.getMatch(id)??[]);
+            if(matches.length!==ids.length || matches.some(m=>!m.players.some(p=>service.team.players.some(t=>t.id===p.accountId))))
+              return fail('unverified_matches');
+            return reply(await aggregate(matches,source.archive,plan,signal));
+          } catch {
+            signal?.throwIfAborted();
+            return fail('telemetry_query_unavailable');
+          }
+        },
+      }),
     }),
     tool({
       name: 'pubg_query_team_damage',

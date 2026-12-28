@@ -13,6 +13,7 @@ const EXPECTED_TOOLS = [
   'pubg_get_match',
   'pubg_get_review_facts',
   'pubg_get_period_review',
+  'pubg_aggregate_telemetry',
   'pubg_query_team_damage',
   'pubg_prefetch_telemetry',
   'pubg_telemetry_sync_report',

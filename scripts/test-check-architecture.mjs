@@ -27,6 +27,14 @@ try {
   // Also link any hoisted @rine-kit if present
   try { symlinkSync(join(root, 'node_modules', '@rine-kit'), join(fixture, 'node_modules', '@rine-kit'), 'dir'); } catch {}
 
+  const registry = join(fixture, 'plugins/pubg/src/lab-presentation.ts');
+  const savedRegistry = readFileSync(registry, 'utf8');
+  writeFileSync(registry, savedRegistry.replace("'intermediate'", "'user-facing'"));
+  assert.ok(checkArchitecture(fixture).some(error => error.includes('Lab evidence tool requires intermediate classification')));
+  writeFileSync(registry, '');
+  assert.ok(checkArchitecture(fixture).some(error => error.includes('no presentation registry entry: pubg_aggregate_telemetry')));
+  writeFileSync(registry, savedRegistry);
+
   const associationFile = 'plugins/amadeus/src/owner-association.ts';
   const associationPath = join(fixture, associationFile);
   const associationSource = readFileSync(associationPath, 'utf8');

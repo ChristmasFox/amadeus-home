@@ -318,7 +318,14 @@ export function checkArchitecture(root = REPO_ROOT) {
 
   const pubgSource = text(root, 'plugins/pubg/src/index.ts');
   const pubgToolNames = [...pubgSource.matchAll(/name:\s*['"](pubg_[a-z0-9_]+)['"]/gu)].map((match) => match[1]);
-  const registrySource = readFileSync(resolveKit(root, 'presentation', 'dist/src/pubg-registry.js'), 'utf8');
+  const sharedRegistry = readFileSync(resolveKit(root, 'presentation', 'dist/src/pubg-registry.js'), 'utf8');
+  const labRegistry = text(root, 'plugins/pubg/src/lab-presentation.ts');
+  for (const [,name,entry] of labRegistry.matchAll(/^\s+(pubg_[a-z0-9_]+):\s*\{([^}]*)\}/gmu)) {
+    if (!/classification:\s*['"]intermediate['"]/u.test(entry) || !/render:/u.test(entry))
+      errors.push(`Lab evidence tool requires intermediate classification and renderer: ${name}`);
+    if (sharedRegistry.includes(name + ':')) errors.push(`Duplicate PUBG registry entry: ${name}`);
+  }
+  const registrySource = sharedRegistry + '\n' + labRegistry;
   const registryToolNames = [...registrySource.matchAll(/^\s+(pubg_[a-z0-9_]+):\s*\{/gmu)].map((match) => match[1]);
   for (const name of pubgToolNames) if (!registryToolNames.includes(name)) errors.push(`PUBG tool has no presentation registry entry: ${name}`);
   for (const name of registryToolNames) if (!pubgToolNames.includes(name)) errors.push(`PUBG presentation registry has no native tool: ${name}`);

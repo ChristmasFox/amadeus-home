@@ -16,12 +16,13 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'pubg_search_matches',
       'pubg_get_match',
       'pubg_get_period_review',
+      'pubg_aggregate_telemetry',
       'pubg_get_review_facts',
       'pubg_compare_stats',
       'pubg_query_team_damage',
       'amadeus_pubg_weapon_mastery',
     ],
-    promptHint: '前置意图判定：本轮为 PUBG 战绩查询，核心 pubg_* 工具已直接展开，可直接调用。全队战绩用 pubg_query_stats 的 operation=report。全队复盘用 pubg_query_stats，team=true，operation=review，metrics=["matches"]。自定义战术问题用 operation=analysis，无筛选项填 phase=0、weapon=ALL、minDistance=0、maxDistance=3000，按用户日期选择相对周期，分模式看群友打法和冠军差距。默认手机短评，整条不超过350字，点名每人一句，只留一个最值得改的配合。明确要明细才展开。追问重新按原范围取证，具体场景再查对局。单局冠军当前段位用 opponents 和 ranks=true。没有证据就指出缺什么，能验证的部分照答，别猜沟通、视野、动机或作弊。',
+    promptHint: '前置意图判定：本轮为 PUBG 战绩查询，核心 pubg_* 工具已直接展开，可直接调用。全队战绩用 pubg_query_stats 的 operation=report。全队复盘用 pubg_query_stats，team=true，operation=review，metrics=["matches"]。自定义事件组合、时间窗内的前后关系和按维度分组统计用 pubg_aggregate_telemetry，追问保留范围和条件，仅修改用户指定部分。常规战术问题用 operation=analysis，无筛选项填 phase=0、weapon=ALL、minDistance=0、maxDistance=3000，按用户日期选择相对周期，分模式看群友打法和冠军差距。默认手机短评，整条不超过350字，点名每人一句，只留一个最值得改的配合。明确要明细才展开。追问重新按原范围取证，具体场景再查对局。单局冠军当前段位用 opponents 和 ranks=true。没有证据就指出缺什么，能验证的部分照答，别猜沟通、视野、动机或作弊。',
   },
   steam: {
     directTools: [

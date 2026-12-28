@@ -8,7 +8,7 @@ const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const random=()=>randomBytes(32).toString('hex');
 const TOOLS=[
   'pubg_resolve_players','pubg_search_matches','pubg_query_stats','pubg_compare_stats',
-  'pubg_get_match','pubg_get_review_facts','pubg_get_period_review','pubg_query_team_damage',
+  'pubg_get_match','pubg_get_review_facts','pubg_get_period_review','pubg_aggregate_telemetry','pubg_query_team_damage',
   'pubg_prefetch_telemetry','pubg_telemetry_sync_report'
 ];
 export function parseArgs(argv){
