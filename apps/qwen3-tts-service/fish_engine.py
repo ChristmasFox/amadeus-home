@@ -47,9 +47,13 @@ class FishMlxEngine:
         Model.model_quant_predicate = classmethod(_quantize_everything_with_scales)
         self._model = load_model(model_id)
         self._references: dict[str, tuple[object, str]] = {}
+        loaded_by_path: dict[Path, tuple[object, str]] = {}
         for voice_id, (voice_profile, reference_text) in profile_texts.items():
-            reference = load_audio(str(voice_profile / "reference.wav"), sample_rate=self._model.sample_rate)
-            self._references[voice_id] = (reference[0] if isinstance(reference, tuple) else reference, reference_text)
+            resolved = voice_profile.resolve()
+            if resolved not in loaded_by_path:
+                reference = load_audio(str(voice_profile / "reference.wav"), sample_rate=self._model.sample_rate)
+                loaded_by_path[resolved] = (reference[0] if isinstance(reference, tuple) else reference, reference_text)
+            self._references[voice_id] = loaded_by_path[resolved]
         self._cache_reference_prompt()
         self._lock = threading.Lock()
         if on_warmup is not None:

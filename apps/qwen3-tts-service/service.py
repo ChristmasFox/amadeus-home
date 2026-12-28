@@ -27,7 +27,9 @@ FISH_MODEL_ID = "fish-audio-s2-pro"
 MODEL_ALIASES = frozenset((MODEL_ID, FISH_MODEL_ID, "amadeus-tts"))
 VOICE_ID = "kurisu-v1"
 OKABE_VOICE_ID = "Okabe-v1"
-SUPPORTED_VOICE_IDS = frozenset((VOICE_ID, OKABE_VOICE_ID))
+MAYURI_VOICE_ID = "Mayuri-v1"
+MAYURI_V2_VOICE_ID = "Mayuri-v2"
+SUPPORTED_VOICE_IDS = frozenset((VOICE_ID, OKABE_VOICE_ID, MAYURI_VOICE_ID, MAYURI_V2_VOICE_ID))
 UPSTREAM_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
 MAX_TEXT = 1200
 MAX_BODY = 8192
@@ -433,7 +435,7 @@ class SpeechServer(ThreadingHTTPServer):
             profiles = {VOICE_ID: profile}
             for voice_id, voice_profile in (voice_profiles or {}).items():
                 if voice_id in SUPPORTED_VOICE_IDS and voice_id != VOICE_ID:
-                    if _voice_profile_ready(voice_profile, require_private=(voice_id == OKABE_VOICE_ID)):
+                    if _voice_profile_ready(voice_profile, require_private=True):
                         profiles[voice_id] = voice_profile
             self.voice_profiles = profiles
             # The selected Qwen engine performs real synthesis before readiness.
@@ -634,6 +636,14 @@ def main() -> None:
     okabe_profile = profile.parent / OKABE_VOICE_ID
     if _voice_profile_ready(okabe_profile, require_private=True):
         voice_profiles[OKABE_VOICE_ID] = okabe_profile
+    mayuri_profile = profile.parent / MAYURI_VOICE_ID
+    if _voice_profile_ready(mayuri_profile, require_private=True):
+        voice_profiles[MAYURI_VOICE_ID] = mayuri_profile
+    mayuri_v2_profile = profile.parent / MAYURI_V2_VOICE_ID
+    if _voice_profile_ready(mayuri_v2_profile, require_private=True):
+        voice_profiles[MAYURI_V2_VOICE_ID] = mayuri_v2_profile
+    elif MAYURI_VOICE_ID in voice_profiles:
+        voice_profiles[MAYURI_V2_VOICE_ID] = voice_profiles[MAYURI_VOICE_ID]
     server = SpeechServer((os.environ.get("AMADEUS_TTS_BIND", "127.0.0.1"), int(os.environ.get("AMADEUS_TTS_PORT", "18794"))), token)
     threading.Thread(target=server.load, args=(profile, os.environ.get("AMADEUS_TTS_MODEL_PATH", UPSTREAM_MODEL), voice_profiles), daemon=True).start()
     try:

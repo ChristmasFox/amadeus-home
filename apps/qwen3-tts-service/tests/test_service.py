@@ -65,10 +65,11 @@ class SpeechTest(unittest.TestCase):
         self.assertEqual(json.loads(self.request("GET", "/v1/voices")[2])["data"][0]["id"], "kurisu-v1")
 
     def test_known_but_unloaded_voice_is_unavailable(self):
-        request = {"model": service.MODEL_ID, "voice": service.OKABE_VOICE_ID, "input": "こんにちは"}
-        code, _, payload = self.request("POST", "/v1/audio/speech", request)
-        self.assertEqual(code, 503)
-        self.assertEqual(json.loads(payload)["error"]["type"], "voice_profile_unavailable")
+        for voice_id in (service.OKABE_VOICE_ID, service.MAYURI_VOICE_ID, service.MAYURI_V2_VOICE_ID):
+            request = {"model": service.MODEL_ID, "voice": voice_id, "input": "こんにちは"}
+            code, _, payload = self.request("POST", "/v1/audio/speech", request)
+            self.assertEqual(code, 503)
+            self.assertEqual(json.loads(payload)["error"]["type"], "voice_profile_unavailable")
 
     def test_validation(self):
         base = {"model": service.MODEL_ID, "voice": service.VOICE_ID, "input": "你好世界"}
