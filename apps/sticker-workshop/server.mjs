@@ -417,6 +417,13 @@ export function createStandaloneWorkshopServer(config) {
       return;
     }
 
+    if (method === 'GET' && sub === '/favicon.ico') {
+      applySecurityHeaders(res);
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
     if (method === 'GET' && (sub === '/' || sub === '/index.html')) {
       applySecurityHeaders(res);
       res.setHeader(

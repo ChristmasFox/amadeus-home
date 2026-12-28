@@ -55,7 +55,11 @@ test('standalone sticker-workshop handles healthz, auth, admin CRUD, member isol
 
   try {
     assert.equal((await fetch(base + '/healthz')).status, 200);
-    assert.equal((await fetch(base + '/')).status, 200);
+    assert.equal((await fetch(base + '/favicon.ico')).status, 204);
+    const html = await (await fetch(base + '/')).text();
+    const scriptMatch = /<script>([\s\S]+)<\/script>/u.exec(html);
+    assert.ok(scriptMatch, 'inline script missing');
+    new Function(scriptMatch[1]);
     assert.equal((await fetch(base + '/api/albums')).status, 401);
 
     const login = await fetch(base + '/api/auth/login', {
