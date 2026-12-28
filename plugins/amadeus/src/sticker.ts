@@ -1,4 +1,5 @@
 import { registerMainPack } from './sticker-publication.js';
+import { registerStickerWorkshop } from './sticker-workshop.js';
 import { stickerLimit, STICKER_CAPACITY, STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { sanitizeEntry } from './memory-store.js';
@@ -379,6 +380,7 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
   registerAnimatedSticker(api);
   registerStickerPackPreview(api);
   registerMainPack(api);
+  registerStickerWorkshop(api);
   api.registerTool(ctx => {
     const session = ctx.sessionKey;
     if (!session || !stickerArtist(session, enabled)) return null;
