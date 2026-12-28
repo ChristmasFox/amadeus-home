@@ -1,5 +1,6 @@
 import type { NormalizedMatch, SqlitePubgRepository, ToolEnvelope, PubgDomainService } from '@rine-kit/pubg-domain';
 import type { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
+import { investigateDay } from './daily-investigation.js';
 import { currentRanks } from './opponent-ranks.js';
 import { battle, add, side, type Battle, type Analysis } from './battle.js';
 import { groupNames, type ReadGroupRoster } from './group-addressing.js';
@@ -16,6 +17,7 @@ export function coachBoundary() {
   return (globalThis as Record<string, unknown>).__amadeusDeliveryBoundaryV2_20260930 as
     | {
         pubgGroupNames?: ReadGroupRoster;
+        planDaily?: (input: object) => Promise<unknown>;
         dailyCoach?: (facts: unknown) => Promise<string | undefined>;
       }
     | undefined;
@@ -148,6 +150,7 @@ export async function mobileReport(
   group?: string,
   signal?: AbortSignal,
   analysis?: Analysis,
+  investigate = false,
 ) {
   const source = sources.get(service),
     ids = result.evidenceRefs?.matchIds;
@@ -213,5 +216,10 @@ export async function mobileReport(
       ranks,
     });
   }
-  return { text: '', profiles: [], analysis: { filter: analysis, segments, verified: reports.size, total: matches.length } };
+  const summary = { filter: analysis, segments, verified: reports.size, total: matches.length };
+  const planner = investigate && coachBoundary()?.planDaily;
+  if (!planner || reports.size !== matches.length) return { text: '', profiles: [], analysis: summary };
+  const extra = await investigateDay(matches, source.archive, { ...summary, guide: battleGuide }, planner, signal);
+  signal?.throwIfAborted();
+  return { text: '', profiles: [], analysis: { ...summary, extra } };
 }

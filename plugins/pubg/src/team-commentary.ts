@@ -8,7 +8,7 @@ export const teamRoastStyle = '沿用当前人设，像熟人互损那样写一�
 export const teamReplyGuide = '战绩卡和链接由服务端附上。' + teamRoastStyle
   + '称号和表现要对得上这张卡，点评限一段，统计数字和名次留给卡片。只输出一个 text part，末行单独写「全队战绩」。';
 
-type TeamReport = { players: Map<string, ReadonlySet<string> | null> };
+type TeamReport = { players: Map<string, boolean> };
 
 // Both the tool and the delivery guard must agree on which reports can carry a standalone reaction.
 export function completeTeamReport(result: Record<string, unknown>): TeamReport | undefined {
@@ -28,17 +28,9 @@ export function completeTeamReport(result: Record<string, unknown>): TeamReport 
       return header.includes('**'+row.label+'**') || header.includes('**'+row.label+'（');
     });
     if (!block) continue;
-    const titles = new Set(Array.from(block.matchAll(/（(?:全队)?([^（）\n]+)）/gu), match => match[1]));
-    // A zero-padded player number is a nickname only when exactly one displayed handle owns it.
-    if (result.displayText.startsWith('🏆 **')) {
-      titles.clear();
-      const header=block.split('\n',1)[0];
-      for (const [icon,name] of Object.entries({'🎯':'破点王','💉':'医疗兵','💣':'爆破专家','🔭':'神枪手','🤝':'金牌辅助'}))
-        if (header.includes(icon)) titles.add(name);
-    }
     const short = playerNumber(row.label);
     for (const name of [row.label.toLowerCase(), short]) {
-      if (name) players.set(name, players.has(name) ? null : titles);
+      if (name) players.set(name, !players.has(name));
     }
   }
   if (!stats.rows.some(row => result.displayText && String(result.displayText).includes(row.label))) return;
@@ -47,9 +39,9 @@ export function completeTeamReport(result: Record<string, unknown>): TeamReport 
 
 const unsafeText = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@]|\[\[|(?:https?|media|file|data|ftp|javascript):|(?:[a-z0-9-]+\.)+[a-z]{2,}\b/iu;
 // Never compose a substitute. A rejected reaction leaves the verified card intact.
-export function teamParagraph(draft: string, report: TeamReport, approved: boolean, names?: GroupNames): string {
+export function teamParagraph(draft: string, report: TeamReport, names?: GroupNames): string {
   const text = draft.trim();
-  if (!approved || !text || text.length > 240 || !/\p{L}/u.test(text)) return '';
+  if (!text || text.length > 240 || !/\p{L}/u.test(text)) return '';
   const checked = text.normalize('NFKC');
   if (unsafeText.test(checked) || /(.)\1{5}/u.test(text)) return '';
   const rest = (names?.forVerification(checked) ?? checked).replace(/[a-z0-9_-]+/giu,

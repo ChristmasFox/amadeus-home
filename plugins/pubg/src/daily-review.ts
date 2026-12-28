@@ -55,6 +55,7 @@ export type DailyTeam = SessionTeam & { tenantId: string; playerNames: ReadonlyM
 /** The pubg_query_stats answer for the business day, as the tool builds it for a 昨日战绩 question. */
 export interface DailyStats {
   mobile?: ReturnType<typeof scoreboard>;
+  investigate?: (facts: object) => Promise<unknown[]>;
   presentation: PubgStatsPresentation;
   /** The plain block the share page keeps. */
   displayText: string;
@@ -132,8 +133,10 @@ export async function composeDailyReview(input: {
   const facts = await featuresFor(input.store, [...session.matches, ...baseline].map((item) => item.match.matchId));
   const review = buildSessionReview({ session, baseline, team: input.team, facts, playerNames: input.team.playerNames, timezone: input.timezone, now: input.now });
   const stats = await input.stats(window,session.matches.map(item=>item.match.matchId));
-  const mobile=stats.mobile;
-  const coach=mobile && await coachBoundary()?.dailyCoach?.({...mobile,summary:review.summary}).catch(()=>undefined);
+  const mobile = stats.mobile;
+  const base = mobile && { ...mobile, summary: review.summary };
+  const extra = base && await stats.investigate?.(base).catch(() => []);
+  const coach = base && await coachBoundary()?.dailyCoach?.({ ...base, extra: extra ?? [] }).catch(() => undefined);
   return {
     session, review, stats,
     render: (link) => mobile ? [mobile.text,coach,link].filter(Boolean).join('\n\n') : renderDailyReview({ review: { ...review, link }, stats: stats.presentation, link, timezone: input.timezone, now: input.now }),

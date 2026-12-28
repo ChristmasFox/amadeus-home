@@ -108,3 +108,145 @@ test('invalid predicates and executable input are rejected', () => {
   ])
     assert.equal(validPlan({ ...plan, ...change }), false);
 });
+
+const replay = (events: object[]) =>
+  ({
+    read: async () =>
+      Buffer.from(
+        JSON.stringify([
+          event('LogMatchStart', 0, { characters: [a, b, x, y, z].map((character) => ({ character })) }),
+          ...events,
+          event('LogMatchEnd', 180000, { gameResultOnFinished: { results: [{ accountId: 'x', rank: 1 }] } }),
+        ]),
+      ),
+  }) as Parameters<typeof aggregate>[1];
+
+test('engagements use all combat before filtering; first anchor sets timing, group and member', async () => {
+  const raw = replay([
+    hit(1, a, x),
+    hit(2000, a, x),
+    hit(2500, b, x),
+    event('LogPlayerMakeGroggy', 6200, { attacker: x, victim: a, dBNOId: 12 }),
+    hit(30000, x, b),
+    hit(60000, a, y),
+    hit(90001, a, x),
+    hit(93000, a, z),
+  ]);
+  const query = { ...plan, event: 'hit', related: 'down', member: 'same' } as const;
+  const calc = async (change: Partial<typeof plan>) =>
+    (await aggregate([match], raw, { ...query, ...change })).rows!;
+  const [events] = await calc({});
+  assert.deepEqual([events.count, events.matched], [6, 1]);
+  const [fights] = await calc({ unit: 'encounter' });
+  assert.deepEqual([fights.count, fights.matched], [3, 0]);
+  assert.equal(
+    (await calc({ unit: 'encounter', groupBy: ['player'] })).reduce((s, r) => s + r.count, 0),
+    4,
+  );
+  const [targets] = await calc({ unit: 'target' });
+  assert.equal(targets.count, 3);
+  const separate = await aggregate([match, { ...match, matchId: 'm2' }], raw, { ...query, unit: 'target' });
+  assert.equal(separate.rows![0].count, 6);
+});
+
+test('one knock can follow multiple hits; repeat knocks after rescue stay distinct', async () => {
+  const down = (t: number, id: number) => event('LogPlayerMakeGroggy', t, { attacker: x, victim: a, dBNOId: id });
+  const raw = replay([
+    hit(100, a, x),
+    hit(200, a, x),
+    down(500, 1),
+    down(501, 1),
+    event('LogPlayerRevive', 10000, { reviver: b, victim: a, dBNOId: 1 }),
+    down(13000, 2),
+  ]);
+  const events = await aggregate([match], raw, { ...plan, event: 'hit', related: 'down', member: 'same' });
+  assert.deepEqual([events.rows![0].matched, events.rows![0].distinctRelated], [2, 1]);
+  const byKnock = await aggregate([match], raw, {
+    ...plan,
+    unit: 'knock',
+    related: 'rescued',
+    member: 'same',
+    opponent: 'any',
+    sameKnock: true,
+    withinSeconds: 20,
+  });
+  assert.deepEqual([byKnock.rows![0].count, byKnock.rows![0].matched, byKnock.collapsed], [2, 1, 1]);
+  assert.equal(validPlan({ ...plan, event: 'hit', unit: 'knock' }), false);
+  assert.equal(validPlan({ ...plan, event: 'revive', unit: 'target', opponent: 'any' }), false);
+});
+
+test('daily investigations keep exact scope, reject bad or repeated plans and discard incomplete results', async () => {
+  const { investigateDay } = await import('../src/daily-investigation.js');
+  const q = { ...plan, unit: 'knock' };
+  const ask = async () => [
+    q,
+    { ...q },
+    { ...q, selector: { type: 'last_n_matches' } },
+    { ...q, withinSeconds: 2 },
+    { ...q, withinSeconds: 1 },
+  ];
+  let reads = 0;
+  const result = await investigateDay(
+    [match],
+    {
+      read(id) {
+        reads++;
+        return archive.read(id);
+      },
+    },
+    {},
+    ask,
+  );
+  assert.equal(reads, 1);
+  assert.deepEqual(
+    result.map((r) => r.plan?.withinSeconds),
+    [5, 2],
+  );
+  assert.deepEqual(await investigateDay([match, { ...match, matchId: 'missing' }], archive, {}, ask), []);
+  assert.deepEqual(
+    await investigateDay([match], archive, {}, async () => {
+      throw Error('offline');
+    }),
+    [],
+  );
+  assert.deepEqual(await investigateDay([{ ...match, gameMode: 'duo' }], archive, {}, ask), []);
+});
+
+test('paired review counts joint outcomes only on identical filtered anchors across games', async () => {
+  const { investigateDay } = await import('../src/daily-investigation.js');
+  const raw = replay([
+    hit(1000, x, a),
+    hit(1200, x, a),
+    hit(1500, b, x),
+    event('LogPlayerMakeGroggy', 2000, { attacker: x, victim: a, dBNOId: 1 }),
+    hit(41000, x, a),
+    hit(42000, b, x),
+    hit(81000, x, a),
+    event('LogPlayerMakeGroggy', 82000, { attacker: x, victim: a, dBNOId: 2 }),
+    hit(121000, x, a),
+    hit(161000, x, a),
+  ]);
+  const first = { ...plan, event: 'hurt', unit: 'encounter' };
+  const second = { ...first, related: 'down', member: 'same' };
+  const results = await investigateDay([match, { ...match, matchId: 'm2' }], raw, {}, async () => [
+    first,
+    second,
+    { ...second, groupBy: ['size'] },
+    { ...second, where: [{ field: 'range', op: 'eq', value: '<50' }] },
+  ]);
+  assert.equal(results.length, 4);
+  assert.deepEqual(results[0].paired, [
+    {
+      queryB: 2,
+      rows: [
+        {
+          group: { mode: 'squad', side: 'ours' },
+          withA: { matched: 2, count: 4 },
+          withoutA: { matched: 2, count: 6 },
+        },
+      ],
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(results), /private-|m2/);
+  assert.deepEqual(await investigateDay([match], raw, {}, async () => [first, second], AbortSignal.abort()), []);
+});

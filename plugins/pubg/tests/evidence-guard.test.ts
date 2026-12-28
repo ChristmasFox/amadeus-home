@@ -523,13 +523,13 @@ test('short team drafts keep a free-form reaction above the complete current car
   const { finalize, send } = deliveryHooks();
   const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
   const reaction = '你居然还记得看助攻，我差点就感动了。🙃';
-  for (const [i, intro] of ['', reaction, '全队赢了！', '十杀！', '９９杀', 'KD 3.14', '@小王', 'https://bad.example',
+  for (const [i, intro] of ['', reaction, '架枪呢？', '十杀？想得美！', '９９杀', 'KD 3.14', '@小王', 'https://bad.example',
     '哼，自己看！\n再来', '哼'.repeat(100)].entries()) {
     const runId = 'short-card-' + i;
     nativeReport(runId, '昨天战绩', { senderJid: memberId }, {}, memberId);
     const text = wire(intro ? intro + '\n全队战绩' : '全队战绩');
     assert.equal(finalize({ runId, messages: reportMessages, lastAssistantMessage: text }, ctx), undefined);
-    assert.equal(send(runId, { text }), intro === reaction ? intro + '\n\n' + report : report);
+    assert.equal(send(runId, { text }), i >= 1 && i <= 3 ? intro + '\n\n' + report : report);
     assert.equal(send(runId, { text }), undefined);
   }
   const voice = wire(reaction + '\n全队战绩').replace('"kind":"text"', '"kind":"voice"');
@@ -998,7 +998,7 @@ test('the same report takes different group reactions verbatim without a prescri
     '我看你是想听人夸你。好吧，昨天这场均确实漂亮。',
     '004 是伤害第一，布丁也该归他？等会，刚才说好要给 007 这个救援王留一份的。',
   ];
-  for (const [i, intro] of [...valid, '', '007 是伤害第一。', '九十九杀，真离谱。', '你们赢了99局。', '去看 https://untrusted.example/', '开头。\n另起一段。', '@小王 好厉害。', '咦'.repeat(150)].entries()) {
+  for (const [i, intro] of [...valid, '', '0077 是谁？', '99杀，真离谱。', '你们赢了99局。', '去看 https://untrusted.example/', '开头。\n另起一段。', '@小王 好厉害。', '咦'.repeat(150)].entries()) {
     const runId = 'paragraph-' + i;
     const turn = nativeReport(runId, body, { senderJid: memberId }, {}, memberId);
     assert.match(turn.hint.appendSystemContext, /人设.*一段锐评吐槽/u);
@@ -1057,7 +1057,7 @@ test('reviewed group names are applied to the model paragraph only, never the ve
   const messages = [user(body), statsCall('stats'), msg];
   for (const [i, intro, expected] of [
     [1, '004 这个助攻王，得给 SG_LabmemNo007 留一口吧。', '阿蓝 这个助攻王，得给 小雨 留一口吧。'],
-    [2, '小雨是伤害第一，布丁给他。', ''],
+    [2, '小雨敢说自己伤害第一？', '小雨敢说自己伤害第一？'],
     [3, '你刚才还笑他呢，结果救援王是小雨。', '你刚才还笑他呢，结果救援王是小雨。'],
     [4, '007 这救援王当得，队友一倒就得去上班。说好开黑，怎么就你在值夜班？', '小雨 这救援王当得，队友一倒就得去上班。说好开黑，怎么就你在值夜班？'],
   ] as const) {
@@ -1116,7 +1116,7 @@ test('group damage commentary keeps the exact card, account IDs and reaction, an
     } else if (i === 0) {
       assert.equal(send!(evt, { channelId: 'whatsapp', conversationId: 'other@g.us' }).cancel, true);
       const output = send!(evt, { channelId: 'whatsapp' });
-      assert.equal(output.payload.text, wire('小雨，刚才还好意思笑 阿蓝！\n\n' + card + '\n\n小雨 你看呢？[react:🙃]'));
+      assert.equal(output.payload.text, wire('小雨，刚才还好意思笑 004！\n\n' + card + '\n\n007 你看呢？[react:🙃]'));
       assert.equal(send!(evt, { channelId: 'whatsapp' }).cancel, true);
     } else {
       assert.equal(send!(evt, { channelId: 'whatsapp' }), undefined);

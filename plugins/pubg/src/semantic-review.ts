@@ -5,18 +5,15 @@ import { FACT_TOOLS, type EvidenceVerdict } from '@rine-kit/pubg-reply';
 export type Scope = 'team' | 'self' | 'named' | 'none';
 export type Request = { scope: Scope; count?: number; damagePeriod?: 'today' | 'yesterday' | 'day_before_yesterday' };
 export type Claim = 'none' | 'team' | 'individual' | 'weapon' | 'unknown';
-export type Commentary = { draft: string; card?: string; players: [string, string[] | null][]; damage: boolean };
 export type Review = {
-  commentary(input: Commentary): boolean | { excerpt: string } | Promise<boolean | { excerpt: string }>;
   request(body: string, session: string, messageId?: string): Request | Promise<Request>;
   claim(input: { request: string; draft: string; previous: string; scope?: Scope; runId?: string; raw: string; messages: unknown[] }): Claim | Promise<Claim>;
 };
-type Boundary = { reviewPubgCommentary?: Review['commentary']; reviewPubgRequest?: Review['request']; reviewPubgClaim?: Review['claim'] };
+type Boundary = { reviewPubgRequest?: Review['request']; reviewPubgClaim?: Review['claim'] };
 function boundary() {
   return (globalThis as Record<string, unknown>).__amadeusDeliveryBoundaryV2_20260930 as Boundary | undefined;
 }
 export const semanticReview: Review = {
-  commentary: input => boundary()?.reviewPubgCommentary?.(input) ?? false,
   request: (...args) => boundary()?.reviewPubgRequest?.(...args) ?? { scope: 'none' },
   claim: input => boundary()?.reviewPubgClaim?.(input) ?? 'unknown',
 };

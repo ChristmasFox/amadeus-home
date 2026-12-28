@@ -23,7 +23,6 @@ label(['昨日队内误伤','@111111 帮忙查一下 昨天的队内误伤详情
 label(['前天队内误伤记录'], { scope:'none', damagePeriod:'day_before_yesterday' });
 const conversation = new Set(['你好','我的工作日报','我的日报','我的战报做成海报了吗','阅读今天的销售战报','小王的工作日报','中午吃什么','生成吃鸡小队图片']);
 const review: Review = {
-  commentary: ({draft}) => !['全队赢了！','十杀！','007 是伤害第一。','九十九杀，真离谱。','sg_labmemno007是伤害第一，布丁给他。'].includes(draft),
   request: body => requests.get(body) ?? { scope:'none' },
   claim: ({ request, draft, scope }) => {
     if (conversation.has(request) || ['这次没有查到数据，我不能确认。','无法确认。','**'].includes(draft)) return 'none';

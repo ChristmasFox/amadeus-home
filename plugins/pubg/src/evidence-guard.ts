@@ -218,9 +218,8 @@ function singleToolResult(messages: unknown, name: string, requestHash?: string)
 
 // Unlike the short stats draft, a damage reply already contains the whole card. Only touch prose outside it.
 function addressDamageCommentary(
-  review: Review,
   messages: unknown, raw: string, projected: string, policy: Policy, readRoster: ReadGroupRoster,
-): string | undefined | Promise<string | undefined> {
+): string | undefined {
   if (!policy.damageHash || !policy.teamTarget) return;
   const result = singleToolResult(messages, 'pubg_query_team_damage', policy.damageHash);
   if (!result) return;
@@ -237,12 +236,10 @@ function addressDamageCommentary(
     const handles = presentation.directions.flatMap((row: { actor: string; victim: string }) => [row.actor, row.victim]);
     const names = groupNames(readRoster, policy.teamTarget.conversationId, handles);
     if (!names) return;
-    return withDecision(review.commentary({draft:parts.join(' '), players:handles.map((h:string) => [h, []]), damage:true}), approved => {
-      const addressed = parts.map((text: string) => names.forChat(text, approved === true)).join(displayText);
-      if (addressed === part.text) return;
-      part.text = addressed;
-      return JSON.stringify(wire);
-    });
+    const addressed = parts.map((text: string) => names.forChat(text)).join(displayText);
+    if (addressed === part.text) return;
+    part.text = addressed;
+    return JSON.stringify(wire);
   } catch { return; }
 }
 
@@ -406,74 +403,62 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi, review: Review
       const readRoster = boundary?.pubgGroupNames;
       const damage = key && readRoster && projected && policy?.damagePeriod && policy.boundMessageId &&
         teamContext(policy, context) && !blockLink && !dropped.length &&
-        addressDamageCommentary(review, event.messages, raw, projected, policy, readRoster);
-      return withDecision(damage, damage => {
-        if (key && damage) {
-          remember(finalReplies, key, { at: Date.now(), text: damage, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
-        } else if (key && ready) {
-          const intro = projected.trim().slice(0, -'全队战绩'.length).trim();
-          const names = policy.teamTarget && groupNames(readRoster, policy.teamTarget.conversationId, ready.players.keys());
-          const checkedDraft = names?.forVerification(intro) ?? intro;
-          return withDecision(review.commentary({
-            draft: checkedDraft, damage:false,
-            ...(card.text.startsWith('🏆 **') ? {card:card.text} : {}),
-            players:Array.from(ready.players, ([id,titles]) => [id,titles ? [...titles] : null]),
-          }), approved => {
-            const excerpt = typeof approved === 'object' && approved?.excerpt;
-            const paragraph = excerpt && checkedDraft.includes(excerpt)
-              ? teamParagraph(excerpt, ready, true, names)
-              : teamParagraph(intro, ready, approved === true, names);
-            const text = paragraph ? (card.text.startsWith('🏆 **') ? card.text+'\n\n'+paragraph : paragraph + '\n\n' + card.text) : card.text;
-            remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
-          });
-        } else if (key && projected !== undefined && empty && !binding) {
-          const text = fallback && canReplace && fallback === displayText ? displayText : undefined;
-          remember(finalReplies, key, { at: Date.now(), markupHash: reportHash(raw), text, delivered: false });
-        } else if (key && verdict === 'verified') {
-          remember(finalReplies, key, { at: Date.now(), text: canReplace && dropped.length ? displayText : undefined, delivered: false });
-        } else if (key) {
-          finalReplies.delete(key);
-        }
-        if (verdict === 'missing_data' || verdict === 'wrong_scope') {
-          if (key) discardObtainedReply(key);
-          const entry = { at: Date.now(), delivered: false, runs: turn.runs, binding, unavailable, draftHash: reportHash(raw) };
-          for (const k of guardKeys) remember(pending, k, entry);
-          if (binding || unavailable) return;
-        } else if (!turn.conflict) {
-          for (const k of guardKeys) pending.delete(k);
-        }
-        if (runId && dropped.length && !shapeRevised.has(runId)) {
-          if (canReplace && context.trigger === 'user' && sessionKey && isWhatsAppGroup(sessionKey) && card?.complete && displayText &&
-              singleToolResult(event.messages, 'pubg_query_stats') && !droppedReplyFacts(event.messages, displayText).length) return;
-          shapeRevised.add(runId);
-          if (shapeRevised.size > 200) shapeRevised.delete(shapeRevised.values().next().value!);
-          api.logger.warn(`pubg reply dropped ${dropped.length} fact(s) from the result block; asking for one rewrite`);
-          return {
-            action: 'revise' as const,
-            reason: 'pubg_reply_incomplete',
-            retry: {
-              instruction: `The draft dropped facts from the PUBG result block: ${dropped.slice(0, 8).join('；')}. Rewrite the whole reply following the result's replyGuide, keeping every card/direction line of displayText with its numbers and titles. Do not call any tool again.`,
-              idempotencyKey: `pubg-shape:${runId}`,
-              maxAttempts: 1,
-            },
-          };
-        }
-        if (verdict !== 'missing_data' && verdict !== 'wrong_scope') return;
-        api.logger.warn(`pubg evidence guard will block unsupported outbound claim: ${verdict}`);
-        // Ask the pinned harness for one fresh model pass. This gives the Agent a
-        // chance to call the native PUBG tool after a stale-context answer. The
-        // outbound hook below remains the final fail-closed boundary if the retry
-        // still has no verified result.
+        addressDamageCommentary(event.messages, raw, projected, policy, readRoster);
+      if (key && damage) {
+        remember(finalReplies, key, { at: Date.now(), text: damage, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
+      } else if (key && ready) {
+        const intro = projected.trim().slice(0, -'全队战绩'.length).trim();
+        const names = policy.teamTarget && groupNames(readRoster, policy.teamTarget.conversationId, ready.players.keys());
+        const paragraph = teamParagraph(intro, ready, names);
+        const text = paragraph ? (card.text.startsWith('🏆 **') ? card.text+'\n\n'+paragraph : paragraph + '\n\n' + card.text) : card.text;
+        remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
+      } else if (key && projected !== undefined && empty && !binding) {
+        const text = fallback && canReplace && fallback === displayText ? displayText : undefined;
+        remember(finalReplies, key, { at: Date.now(), markupHash: reportHash(raw), text, delivered: false });
+      } else if (key && verdict === 'verified') {
+        remember(finalReplies, key, { at: Date.now(), text: canReplace && dropped.length ? displayText : undefined, delivered: false });
+      } else if (key) {
+        finalReplies.delete(key);
+      }
+      if (verdict === 'missing_data' || verdict === 'wrong_scope') {
+        if (key) discardObtainedReply(key);
+        const entry = { at: Date.now(), delivered: false, runs: turn.runs, binding, unavailable, draftHash: reportHash(raw) };
+        for (const k of guardKeys) remember(pending, k, entry);
+        if (binding || unavailable) return;
+      } else if (!turn.conflict) {
+        for (const k of guardKeys) pending.delete(k);
+      }
+      if (runId && dropped.length && !shapeRevised.has(runId)) {
+        if (canReplace && context.trigger === 'user' && sessionKey && isWhatsAppGroup(sessionKey) && card?.complete && displayText &&
+            singleToolResult(event.messages, 'pubg_query_stats') && !droppedReplyFacts(event.messages, displayText).length) return;
+        shapeRevised.add(runId);
+        if (shapeRevised.size > 200) shapeRevised.delete(shapeRevised.values().next().value!);
+        api.logger.warn(`pubg reply dropped ${dropped.length} fact(s) from the result block; asking for one rewrite`);
         return {
           action: 'revise' as const,
-          reason: `pubg_${verdict}`,
+          reason: 'pubg_reply_incomplete',
           retry: {
-            instruction: 'The previous draft contains PUBG facts without a successful native PUBG tool result for the current user request. Call the relevant native PUBG tool now, using the current sender/mention identity and a fresh selector, then answer only from that result. Do not use web_fetch or an earlier answer as a substitute.',
-            idempotencyKey: runId ? `pubg-evidence:${runId}` : undefined,
+            instruction: `The draft dropped facts from the PUBG result block: ${dropped.slice(0, 8).join('；')}. Rewrite the whole reply following the result's replyGuide, keeping every card/direction line of displayText with its numbers and titles. Do not call any tool again.`,
+            idempotencyKey: `pubg-shape:${runId}`,
             maxAttempts: 1,
           },
         };
-      });
+      }
+      if (verdict !== 'missing_data' && verdict !== 'wrong_scope') return;
+      api.logger.warn(`pubg evidence guard will block unsupported outbound claim: ${verdict}`);
+      // Ask the pinned harness for one fresh model pass. This gives the Agent a
+      // chance to call the native PUBG tool after a stale-context answer. The
+      // outbound hook below remains the final fail-closed boundary if the retry
+      // still has no verified result.
+      return {
+        action: 'revise' as const,
+        reason: `pubg_${verdict}`,
+        retry: {
+          instruction: 'The previous draft contains PUBG facts without a successful native PUBG tool result for the current user request. Call the relevant native PUBG tool now, using the current sender/mention identity and a fresh selector, then answer only from that result. Do not use web_fetch or an earlier answer as a substitute.',
+          idempotencyKey: runId ? `pubg-evidence:${runId}` : undefined,
+          maxAttempts: 1,
+        },
+      };
     });
   });
   api.on('reply_payload_sending', (event, context) => {
