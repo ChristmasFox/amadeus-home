@@ -13,7 +13,7 @@ import {
   findMemberTokenBySecret,
   listMemberTokens,
   updateMemberToken,
-} from './tokens.mjs';
+} from './member-access.mjs';
 import { renderWorkshopHtml } from './ui.mjs';
 
 const COOKIE_NAME = 'amadeus_sw_session';
