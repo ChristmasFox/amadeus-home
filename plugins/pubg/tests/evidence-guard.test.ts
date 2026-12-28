@@ -1135,3 +1135,19 @@ test('period weapon breakdown and lifetime mastery cannot substitute for each ot
   assert.equal(verify(career, 'weapon'), 'verified');
   assert.equal(verify(career, 'individual'), 'missing_data');
 });
+
+test('mobile card keeps scoped names, average damage, comparison and one trailing reaction through delivery', t => {
+  textProjection(t, groupId => [{ scopeId: groupId, account: 'PlayerA', addressAs: '小甲' }]);
+  const { finalize, send } = deliveryHooks();
+  const ctx = { ...groupCtx, channel: 'whatsapp', senderId: memberId };
+  const runId = 'mobile-card';
+  nativeReport(runId, '昨天战绩', { senderJid: memberId }, {}, memberId);
+  const card = '🏆 **昨日战绩｜竞技四排**\n\n🥇 **PlayerA（小甲）** 🎯\n- **KD 1.56｜场均伤害 215.0**\n\n👑 **我方 vs 冠军队**';
+  const result = { ...statsResult, content: JSON.stringify({ ...JSON.parse(statsResult.content), cardVersion: 2, displayText: card }) };
+  const reaction = '你居然还记得看助攻，我差点就感动了。🙃';
+  const text = wire(reaction + '\n全队战绩');
+  const messages = [...reportMessages.slice(0, 2), result];
+  assert.equal(finalize({ runId, messages, lastAssistantMessage: text }, ctx), undefined);
+  assert.equal(send(runId, { text }), card + '\n\n' + reaction);
+  assert.equal(send(runId, { text }), undefined);
+});
