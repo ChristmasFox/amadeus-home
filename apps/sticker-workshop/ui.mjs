@@ -604,12 +604,34 @@ export function renderWorkshopHtml() {
     return 'api/stickers/' + encodeURIComponent(id) + '/image?album=' + encodeURIComponent(state.currentAlbum);
   }
 
+  function extractUrlToken() {
+    const hash = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+    const hashParams = new URLSearchParams(hash);
+    const searchParams = new URLSearchParams(location.search);
+    const token = (hashParams.get('token') || searchParams.get('token') || '').trim();
+    if (token) {
+      history.replaceState(null, '', location.pathname);
+    }
+    return token;
+  }
+
   async function init() {
     try {
+      const urlToken = extractUrlToken();
       const me = await api('api/auth/me');
       const hasGoogle = Boolean(me.googleLoginEnabled);
       $('googleLoginBtn').classList.toggle('hidden', !hasGoogle);
       $('loginDivider').classList.toggle('hidden', !hasGoogle);
+      if (!me.authenticated && urlToken) {
+        $('tokenInput').value = urlToken;
+        try {
+          await api('api/auth/login', { method: 'POST', body: { token: urlToken } });
+          $('tokenInput').value = '';
+          return await init();
+        } catch (e) {
+          toast(e.message === 'too_many_attempts' ? '尝试次数过多，请稍后再试' : '链接中的口令无效或已撤销', 'err');
+        }
+      }
       if (!me.authenticated) {
         $('loginView').classList.remove('hidden');
         $('appView').classList.add('hidden');
@@ -888,6 +910,15 @@ export function renderWorkshopHtml() {
       top.appendChild(title);
       const ops = document.createElement('div');
       ops.style.cssText = 'display:flex;gap:6px';
+      const copyLinkBtn = document.createElement('button');
+      copyLinkBtn.type = 'button';
+      copyLinkBtn.className = 'primary';
+      copyLinkBtn.textContent = '复制邀请链接';
+      copyLinkBtn.addEventListener('click', async () => {
+        const link = location.origin + location.pathname + '#token=' + encodeURIComponent(t.token);
+        try { await navigator.clipboard.writeText(link); toast('已复制邀请链接（打开自动填入登录）'); }
+        catch { toast('请手动复制：' + link); }
+      });
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.textContent = '复制口令';
@@ -905,6 +936,7 @@ export function renderWorkshopHtml() {
         toast('已撤销口令');
         await loadTokens();
       });
+      ops.appendChild(copyLinkBtn);
       ops.appendChild(copyBtn);
       ops.appendChild(delBtn);
       top.appendChild(ops);
