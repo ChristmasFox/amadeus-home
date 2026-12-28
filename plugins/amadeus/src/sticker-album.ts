@@ -3,14 +3,62 @@ import { validateAnimatedSticker } from './animated-sticker.js';
 import { lettering, type StickerOptions } from './sticker-design.js';
 import { stickerLimit } from './mayuri-art.js';
 import { sanitizeEntry } from './memory-store.js';
-import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 type Draft = { source: Buffer; options: StickerOptions; stockDay?: string; embedded?: boolean };
-type StickerInfo = { description: string; source: 'member' | 'main' | 'okabe' | 'mayuri' | 'spontaneous' };
+export type StickerSource = 'member' | 'main' | 'okabe' | 'mayuri' | 'spontaneous';
+type StickerInfo = { description: string; source: StickerSource };
 type Entry = StickerInfo & { id: string; uses: number; lastUsed: number };
+export type DetailedEntry = Entry & { added: number; animated: boolean; sizeBytes: number; hasDraft: boolean };
+export type StickerCollection = { id: string; name: string; stickerIds: string[]; updatedAt: number; lastPublishedAt: number };
+export type AlbumSummary = { key: string; label: string; isMain: boolean; count: number; file: string };
+const validSources: readonly StickerSource[] = ['member', 'main', 'okabe', 'mayuri', 'spontaneous'];
+
+export function albumSuffix(group: string): string {
+  return createHash('sha256').update(group).digest('hex').slice(0, 16);
+}
+
+function isAnimatedHeader(header: Uint8Array | Buffer): boolean {
+  const buf = Buffer.isBuffer(header) ? header : Buffer.from(header);
+  return buf.length >= 9 && buf.toString('ascii', 0, 4) === 'VP8X' && !!(buf[8]! & 2);
+}
+
+export function discoverStickerAlbums(
+  lifeFile: string,
+  knownScopes: readonly { scope: string; label: string; isMain?: boolean }[],
+): AlbumSummary[] {
+  const dir = dirname(lifeFile);
+  const prefix = basename(lifeFile) + '.stickers-';
+  const suffixMap = new Map<string, { label: string; isMain: boolean; file: string }>();
+  for (const item of knownScopes) {
+    if (!item.scope.trim()) continue;
+    const suffix = albumSuffix(item.scope);
+    if (!suffixMap.has(suffix)) {
+      suffixMap.set(suffix, { label: item.label, isMain: item.isMain === true, file: lifeFile + '.stickers-' + suffix + '.sqlite' });
+    }
+  }
+  const files = existsSync(dir) ? readdirSync(dir) : [];
+  for (const name of files) {
+    if (!name.startsWith(prefix) || !name.endsWith('.sqlite')) continue;
+    const suffix = name.slice(prefix.length, -'.sqlite'.length);
+    if (!/^[0-9a-f]{16}$/u.test(suffix)) continue;
+    if (!suffixMap.has(suffix)) {
+      suffixMap.set(suffix, { label: '会话 ' + suffix.slice(0, 6), isMain: false, file: join(dir, name) });
+    }
+  }
+  const results: AlbumSummary[] = [];
+  for (const [key, info] of suffixMap) {
+    const album = StickerAlbum.fromFile(info.file);
+    const count = album.count();
+    if (!info.isMain && count === 0 && !existsSync(info.file)) continue;
+    results.push({ key, label: info.label, isMain: info.isMain, count, file: info.file });
+  }
+  results.sort((a, b) => Number(b.isMain) - Number(a.isMain) || b.count - a.count || a.key.localeCompare(b.key));
+  return results;
+}
 export type FreshRequest = {
   action: 'fresh'; count?: number; animated?: boolean; period?: 'today' | 'recent' | 'any';
   ids?: readonly string[]; packName?: string; aside?: string; emoji?: string;
@@ -67,8 +115,13 @@ export class StickerAlbum {
   private readonly path: string;
   constructor(lifeFile: string, group: string) {
     if (!lifeFile || !group.trim()) throw Error('missing_album_scope');
-    const suffix = createHash('sha256').update(group).digest('hex').slice(0, 16);
-    this.path = lifeFile + '.stickers-' + suffix + '.sqlite';
+    this.path = lifeFile + '.stickers-' + albumSuffix(group) + '.sqlite';
+  }
+
+  static fromFile(filePath: string): StickerAlbum {
+    const album = Object.create(StickerAlbum.prototype) as StickerAlbum;
+    (album as unknown as { path: string }).path = filePath;
+    return album;
   }
 
   private write<T>(fn: (db: DatabaseSync) => T): T {
@@ -250,6 +303,163 @@ export class StickerAlbum {
 
   list(limit = capacity): Entry[] {
     return (this.query((db) => this.entries(db)) ?? []).slice(0, Math.max(0, limit)).map((row) => ({ ...row }));
+  }
+
+  count(): number {
+    return this.query((db) => Number(db.prepare('SELECT count(*) AS n FROM stickers').get()?.n ?? 0)) ?? 0;
+  }
+
+  listDetailed(): DetailedEntry[] {
+    return this.query((db) => {
+      const hasDraftsTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='drafts'").get();
+      const sql = hasDraftsTable
+        ? `SELECT s.id, s.description, s.source, s.added, s.uses, s.lastUsed,
+             length(s.bytes) AS sizeBytes, substr(s.bytes, 13, 9) AS header,
+             (d.id IS NOT NULL) AS hasDraft
+           FROM stickers s LEFT JOIN drafts d ON d.id = s.id
+           ORDER BY s.added DESC, s.rowid DESC`
+        : `SELECT id, description, source, added, uses, lastUsed,
+             length(bytes) AS sizeBytes, substr(bytes, 13, 9) AS header,
+             0 AS hasDraft
+           FROM stickers
+           ORDER BY added DESC, rowid DESC`;
+      return (db.prepare(sql).all() as Record<string, unknown>[]).map((row) => ({
+        id: String(row.id),
+        description: String(row.description),
+        source: String(row.source) as StickerSource,
+        added: Number(row.added),
+        uses: Number(row.uses ?? 0),
+        lastUsed: Number(row.lastUsed ?? 0),
+        sizeBytes: Number(row.sizeBytes ?? 0),
+        animated: isAnimatedHeader(row.header as Uint8Array),
+        hasDraft: Boolean(row.hasDraft),
+      }));
+    }) ?? [];
+  }
+
+  update(id: string, patch: { description?: string; source?: StickerSource }): DetailedEntry | undefined {
+    if (!/^[0-9a-f]{8}$/u.test(id)) throw Error('invalid_sticker_id');
+    let nextDescription: string | undefined;
+    if (patch.description !== undefined) {
+      const safe = sanitizeEntry(patch.description, 'public');
+      if (!('text' in safe)) throw Error('invalid_sticker_description');
+      nextDescription = [...safe.text.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 100).join('');
+      if (!nextDescription) throw Error('invalid_sticker_description');
+    }
+    if (patch.source !== undefined && !validSources.includes(patch.source)) {
+      throw Error('invalid_sticker_info');
+    }
+    if (nextDescription === undefined && patch.source === undefined) throw Error('empty_update');
+    return this.write((db) => {
+      const existing = db.prepare('SELECT id, description, source FROM stickers WHERE id=?').get(id) as
+        { id: string; description: string; source: StickerSource } | undefined;
+      if (!existing) return undefined;
+      db.prepare('UPDATE stickers SET description=?, source=? WHERE id=?').run(
+        nextDescription ?? existing.description,
+        patch.source ?? existing.source,
+        id,
+      );
+      const hasDraftsTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='drafts'").get();
+      const row = db.prepare(hasDraftsTable
+        ? `SELECT s.id, s.description, s.source, s.added, s.uses, s.lastUsed,
+             length(s.bytes) AS sizeBytes, substr(s.bytes, 13, 9) AS header,
+             (d.id IS NOT NULL) AS hasDraft
+           FROM stickers s LEFT JOIN drafts d ON d.id = s.id WHERE s.id=?`
+        : `SELECT id, description, source, added, uses, lastUsed,
+             length(bytes) AS sizeBytes, substr(bytes, 13, 9) AS header,
+             0 AS hasDraft
+           FROM stickers WHERE id=?`).get(id) as Record<string, unknown>;
+      return {
+        id: String(row.id),
+        description: String(row.description),
+        source: String(row.source) as StickerSource,
+        added: Number(row.added),
+        uses: Number(row.uses ?? 0),
+        lastUsed: Number(row.lastUsed ?? 0),
+        sizeBytes: Number(row.sizeBytes ?? 0),
+        animated: isAnimatedHeader(row.header as Uint8Array),
+        hasDraft: Boolean(row.hasDraft),
+      };
+    });
+  }
+
+  remove(ids: readonly string[]): string[] {
+    const unique = [...new Set(ids)].filter((id) => /^[0-9a-f]{8}$/u.test(id));
+    if (!unique.length) return [];
+    return this.write((db) => {
+      const del = db.prepare('DELETE FROM stickers WHERE id=?');
+      const deleted: string[] = [];
+      for (const id of unique) {
+        if (del.run(id).changes) deleted.push(id);
+      }
+      if (deleted.length && db.prepare("SELECT 1 FROM sqlite_master WHERE name='collections'").get()) {
+        const removed = new Set(deleted);
+        const rows = db.prepare('SELECT id, stickerIds FROM collections').all() as { id: string; stickerIds: string }[];
+        const updateCol = db.prepare('UPDATE collections SET stickerIds=? WHERE id=?');
+        for (const row of rows) {
+          const items = (JSON.parse(row.stickerIds) as string[]).filter((item) => !removed.has(item));
+          updateCol.run(JSON.stringify(items), row.id);
+        }
+      }
+      return deleted;
+    });
+  }
+
+  listCollections(): StickerCollection[] {
+    return this.query((db) => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='collections'").get()) return [];
+      const existing = new Set(
+        (db.prepare('SELECT id FROM stickers').all() as { id: string }[]).map((row) => row.id),
+      );
+      return (db.prepare('SELECT id, name, stickerIds, updatedAt, lastPublishedAt FROM collections ORDER BY updatedAt DESC')
+        .all() as Record<string, unknown>[]).map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          stickerIds: (JSON.parse(String(row.stickerIds)) as string[]).filter((sid) => existing.has(sid)),
+          updatedAt: Number(row.updatedAt ?? 0),
+          lastPublishedAt: Number(row.lastPublishedAt ?? 0),
+        }));
+    }) ?? [];
+  }
+
+  saveCollection(input: { id?: string; name: string; stickerIds: readonly string[] }, now = Date.now()): StickerCollection {
+    const safe = sanitizeEntry(input.name, 'public');
+    if (!('text' in safe)) throw Error('invalid_collection_name');
+    const name = [...safe.text.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 32).join('');
+    if ([...name].length < 2) throw Error('invalid_collection_name');
+    const uniqueIds = [...new Set(input.stickerIds)].filter((sid) => /^[0-9a-f]{8}$/u.test(sid));
+    if (!uniqueIds.length || uniqueIds.length > 30) throw Error('invalid_collection_stickers');
+    const id = input.id && /^[0-9a-f]{12}$/u.test(input.id) ? input.id : randomBytes(6).toString('hex');
+    return this.write((db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS collections(
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, stickerIds TEXT NOT NULL,
+        updatedAt INTEGER NOT NULL, lastPublishedAt INTEGER DEFAULT 0
+      )`);
+      const validIds = uniqueIds.filter((sid) => !!db.prepare('SELECT 1 FROM stickers WHERE id=?').get(sid));
+      if (!validIds.length) throw Error('invalid_collection_stickers');
+      const prev = db.prepare('SELECT lastPublishedAt FROM collections WHERE id=?').get(id) as { lastPublishedAt: number } | undefined;
+      const lastPublishedAt = Number(prev?.lastPublishedAt ?? 0);
+      db.prepare(`INSERT INTO collections(id, name, stickerIds, updatedAt, lastPublishedAt) VALUES(?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name, stickerIds=excluded.stickerIds, updatedAt=excluded.updatedAt`)
+        .run(id, name, JSON.stringify(validIds), now, lastPublishedAt);
+      return { id, name, stickerIds: validIds, updatedAt: now, lastPublishedAt };
+    });
+  }
+
+  markCollectionPublished(id: string, now = Date.now()): void {
+    if (!/^[0-9a-f]{12}$/u.test(id)) return;
+    this.write((db) => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='collections'").get()) return;
+      db.prepare('UPDATE collections SET lastPublishedAt=? WHERE id=?').run(now, id);
+    });
+  }
+
+  deleteCollection(id: string): boolean {
+    if (!/^[0-9a-f]{12}$/u.test(id)) return false;
+    return this.write((db) => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='collections'").get()) return false;
+      return !!db.prepare('DELETE FROM collections WHERE id=?').run(id).changes;
+    });
   }
 
   available(now = Date.now()): Entry[] {
