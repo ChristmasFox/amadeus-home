@@ -302,7 +302,7 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi, review: Review
     if (turn.damagePeriod) {
       return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。仅有完整非空误伤明细时在卡片前写一段锐评吐槽。${commentaryAddressRule}` };
     }
-    return { appendSystemContext: `仅本轮全队查询，带 analysis 的战术分析按结果证据自由回答。若只调用一次普通战绩 pubg_query_stats（未传 analysis）（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，别复述 displayText。${teamReplyGuide}其他情况按 replyGuide 回答。` };
+    return { appendSystemContext: `仅本轮全队查询，operation 为 review 或 analysis 时按证据自由回答。若只调用一次普通战绩 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，别复述 displayText。${teamReplyGuide}其他情况按 replyGuide 回答。` };
   });
   api.on('before_tool_call', (event, context) => {
     if (event.toolName === 'pubg_query_team_damage') {

@@ -277,3 +277,33 @@ test('provider-required neutral damage filters reach the real service, errors re
   assert.equal(half.model.error.code, 'team_damage_direction_incomplete');
   assert.match(half.model.replyGuide, /同时给出两位/u);
 });
+
+test('strict adapters filling optional analysis fields cannot silently filter a scoreboard', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ranked-card-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const databasePath = join(dir, 'test.sqlite');
+  const teamConfigFile = join(dir, 'team.json');
+  const players = [{ id: 'a', name: 'alpha' }, { id: 'b', name: 'beta' }];
+  await writeFile(teamConfigFile, JSON.stringify({ id: 'test', label: 'Squad', platform: 'steam', players }));
+  const store = new SqlitePubgRepository(databasePath);
+  t.after(() => store.close());
+  const game = { createdAt: '2026-01-02T10:30:00Z', gameMode: 'squad', players: players.map(p =>
+    ({ accountId: p.id, playerName: p.name, kills: 1, deaths: 1, rank: 3, damage: 240 })) };
+  store.upsertMatches([{ ...game, matchId: 'ranked', isCompetitive: true }, { ...game, matchId: 'casual', isCompetitive: false }]);
+  const tool = createRegisteredTools({ databasePath, teamConfigFile, telemetryArchiveDir: join(dir, 'empty') }, { sessionKey: 'local' }).get('pubg_query_stats')!;
+  const args = {
+    team: true, groupBy: 'player', refresh: false, metrics: ['matches','damage','kd'],
+    selector: { type: 'time_range', from: '2026-01-01T22:00:00Z', to: '2026-01-02T22:00:00Z' },
+    analysis: { view: 'compute', phase: 1, weapon: 'AR', minDistance: 0, maxDistance: 3000, ranks: false },
+  };
+  const answer = await tool.execute('score', { ...args, operation: 'report' });
+  const block = answer.content[0];
+  assert.ok(block.type === 'text');
+  const wire = JSON.parse(block.text);
+  assert.equal(wire.cardVersion, 2);
+  assert.match(wire.displayText, /🎮 1 局/u);
+  assert.match(wire.displayText, /遥测覆盖 0\/1/u);
+  assert.equal(wire.analysis, undefined);
+  const unavailable = await tool.execute('review', { ...args, operation: 'review' });
+  assert.equal((unavailable.details as { status: string }).status, 'error');
+});

@@ -248,8 +248,8 @@ export const ToolOutputSchema = Type.Object({
 const QueryStatsParameters = Type.Object({
   analysis:Type.Optional(Type.Object({
     view:stringEnum(['events','positions','encounters','opponents','compute']),
-    phase:Type.Optional(Type.Integer({minimum:1,maximum:9})),
-    weapon:Type.Optional(stringEnum(['AR','SR','DMR','rocket','other'])),
+    phase:Type.Optional(Type.Integer({minimum:0,maximum:9,description:'0 = all phases'})),
+    weapon:Type.Optional(stringEnum(['ALL','AR','SR','DMR','rocket','other'])),
     minDistance:Type.Optional(Type.Number({minimum:0,maximum:3000})),
     maxDistance:Type.Optional(Type.Number({minimum:0,maximum:3000})),
     ranks:Type.Optional(Type.Boolean({description:'Current champion tiers, single selected Steam match only.'})),
@@ -261,7 +261,7 @@ const QueryStatsParameters = Type.Object({
   })),
   selector: Type.Optional(Selector),
   metrics: Type.Array(Metrics, { minItems: 1, maxItems: 16 }),
-  operation: Type.Optional(stringEnum(['report', 'detail', 'rank', 'strongest', 'weakest', 'trend', 'list'])),
+  operation: Type.Optional(stringEnum(['report', 'detail', 'rank', 'strongest', 'weakest', 'trend', 'list', 'review', 'analysis'])),
   groupBy: Type.Optional(GroupBySchema),
   orderBy: Type.Optional(OrderBy),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
@@ -1228,11 +1228,16 @@ function makeTool<Schema extends TypeSchema>(
           ? await prepareIdentitySubject(service, config, input as Static<Schema> & IdentitySubjectInput, toolContext, sessionId, signal)
           : stripIdentityFields(input as Static<Schema> & IdentitySubjectInput);
         if ('status' in prepared && prepared.status === 'error') return jsonToolResult(name, prepared, displayTimezone);
-        if (name==='pubg_query_stats' && record(input)?.analysis &&
-            (record(input)?.team!==true || (record(input)?.operation??'report')!=='report')) {
-          return jsonToolResult(name,argumentError(name,'invalid_selector','analysis requires team=true, operation=report'),displayTimezone);
+        const stats = name === 'pubg_query_stats' ? input as QueryStatsParameters : undefined;
+        const operation = stats?.operation ?? 'report';
+        const tactical = operation === 'review' || operation === 'analysis';
+        if (tactical && stats?.team !== true) {
+          return jsonToolResult(name, argumentError(name, 'invalid_selector', 'review and analysis require team=true'), displayTimezone);
         }
-        const result = await execute(service, prepared as Static<Schema>, sessionId, signal);
+        // Strict tool adapters can populate all optional fields. Only the
+        // explicit operation selects a tactical view or activates filters.
+        const domainInput = tactical ? { ...prepared, operation: 'report', groupBy: 'player' } : prepared;
+        const result = await execute(service, domainInput as Static<Schema>, sessionId, signal);
         if (name === 'pubg_get_period_review' || name === 'pubg_get_review_facts') {
           const archive = new RawTelemetryArchive(configString(config, 'telemetryArchiveDir', 'PUBG_TELEMETRY_ARCHIVE_DIR') ?? '/var/lib/amadeus/pubg-telemetry-archive');
           const data = record(result.data);
@@ -1242,12 +1247,20 @@ function makeTool<Schema extends TypeSchema>(
           if (data && tactics) data.tactics = tactics;
         }
         let mobile;
-        if (name==='pubg_query_stats' && record(input)?.team===true && (record(input)?.operation??'report')==='report') {
+        if (stats?.team === true && (operation === 'report' || tactical)) {
           const selector=record(record(input)?.selector);
           const title=selector?.value==='today'?'今日战绩':selector?.value==='yesterday'?'昨日战绩':
             selector?.value==='last_week'?'上周战绩':selector?.type==='time_range'?String(selector.from).slice(0,10)+' 起战绩':'所选战绩';
           const group=toolContext.sessionKey?.match(/whatsapp:(?:[^:]+:)?group:([^:]+)/u)?.[1];
-          const analysis=(input as QueryStatsParameters).analysis;
+          const options = stats.analysis;
+          const analysis = !tactical ? undefined : operation === 'review' ? { view: 'compute' as const } : {
+            view: options?.view ?? 'compute',
+            phase: options?.phase || undefined,
+            weapon: options?.weapon === 'ALL' ? undefined : options?.weapon,
+            minDistance: options?.minDistance || undefined,
+            maxDistance: options?.maxDistance === 3000 ? undefined : options?.maxDistance || undefined,
+            ranks: options?.view === 'opponents' && options.ranks,
+          };
           if (analysis?.minDistance!==undefined && analysis.maxDistance!==undefined && analysis.minDistance>=analysis.maxDistance)
             return jsonToolResult(name,argumentError(name,'invalid_selector','minDistance must be below maxDistance'),displayTimezone);
           mobile=await mobileReport(service,result,title,group,signal,analysis);
@@ -1313,7 +1326,7 @@ function normalizeDateOnlyStatsSelector(
 
 const QUERY_STATS_DESCRIPTION = [
   'PUBG stats with validated presentation/displayText.',
-  'Team tactical questions, weekly reviews or custom metrics: team=true, operation=report, metrics=["matches"], analysis={view:"compute"}. Up to 100 ranked games by mode. Optional phase, weapon or distance in meters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game enemy kills and optional ranks), compute (combined). Omit analysis for scoreboard.',
+  'Scoreboard: operation=report (ignores analysis). Team tactical coaching and weekly review: team=true, operation=review, metrics=["matches"] (unfiltered, up to 100 ranked games by mode). Custom queries only: operation=analysis, team=true. Use phase=0 weapon=ALL minDistance=0 maxDistance=3000 for unrestricted filters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game enemy kills and optional ranks), compute (combined). Omit analysis for scoreboard.',
   'In groups for 我/本人, alias, mention or reply sender, call identity_resolve first this turn then pass resolved personIds.',
   'Bare 战绩/战报: skip identity, use team=true as the only subject.',
   '今日/昨天: relative_period (today/yesterday), never same-day time_range. Date-only ranges use PUBG business days, to exclusive.',
