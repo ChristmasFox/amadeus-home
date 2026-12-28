@@ -36,7 +36,30 @@ function individualAnchor(plan: Plan) {
   const players = new Set(plan.where.filter(c => c.field === 'player' && c.op === 'eq').map(c => c.value));
   return plan.side === 'ours' && players.size === 1 && !players.has('OTHER');
 }
-type Call = { plan?: Plan; name: string; id: string; team: boolean; wrapped: boolean };
+// Tactical views use a team selector for the matches and return per-player
+// rows separately. Team totals alone cannot substantiate an individual claim.
+function hasPlayerBreakdown(data: { status: string; analysis?: { total: number; verified: number; segments: {
+  selected: number; verified: number; players: unknown[];
+}[] } }) {
+  const a = data.analysis;
+  if (!a || !Number.isInteger(a.total) || a.total > 100 || !Number.isInteger(a.verified) || a.verified < 1 ||
+      !(data.status === 'ok' ? a.verified === a.total : data.status === 'partial' && a.verified < a.total) ||
+      !Array.isArray(a.segments)) return false;
+  let verified = 0, selected = 0;
+  for (const segment of a.segments) {
+    if (!Number.isInteger(segment.selected) || segment.selected < 1 || !Number.isInteger(segment.verified) ||
+        segment.verified < 0 || segment.verified > segment.selected || !Array.isArray(segment.players)) return false;
+    selected += segment.selected;
+    verified += segment.verified;
+    if (segment.verified && !segment.players.length) return false;
+    for (const row of segment.players) {
+      if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' || !row[0].trim() ||
+          !Number.isInteger(row[1]?.games) || row[1].games < 1 || row[1].games > segment.verified) return false;
+    }
+  }
+  return verified === a.verified && selected === a.total;
+}
+type Call = { tactical?: boolean; plan?: Plan; name: string; id: string; team: boolean; wrapped: boolean };
 
 // Correlate both native and directory calls. Never interpret arbitrary user or assistant JSON as a receipt.
 export function assessPubgEvidence(messages: unknown, claim: Claim, scope?: Scope): EvidenceVerdict {
@@ -59,6 +82,7 @@ export function assessPubgEvidence(messages: unknown, claim: Claim, scope?: Scop
         seen.add(part.id);
         const args = wrapped ? part.arguments.args : part.arguments;
         const call: Call = { name, wrapped, id: part.id, team: args?.team === true };
+        if (name === 'pubg_query_stats') call.tactical = args?.operation === 'analysis' || args?.operation === 'review';
         if (name === aggregate && call.team) {
           const { team, selector, ...plan } = args;
           if (selector && validPlan(plan)) call.plan = plan;
@@ -90,7 +114,8 @@ export function assessPubgEvidence(messages: unknown, claim: Claim, scope?: Scop
       if (data?.error || !(call.name === weapon ? data?.status === 'ok' && Array.isArray(data.data?.weapons)
         : ['ok', 'partial', 'no_matches'].includes(data?.status))) continue;
       const individual = scope === 'named' || scope === 'self' || claim === 'individual';
-      const scoped = call.plan && scope !== 'self' && individualAnchor(call.plan);
+      const scoped = scope !== 'self' && ((call.plan && individualAnchor(call.plan)) ||
+        (call.tactical && hasPlayerBreakdown(data)));
       verdict = individual && call.team && !scoped ? 'wrong_scope' : 'verified';
     } catch { /* invalid receipt */ }
   }

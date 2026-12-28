@@ -78,3 +78,19 @@ test('only an exact friendly anchor can support a named aggregate, never a self 
     {where:[{...player,op:'ne'}]}, {where:[{...player,value:'OTHER'}]}, {where:[], groupBy:['player']}])
     assert.equal(verify(turn(change), 'individual'), 'wrong_scope');
 });
+
+test('tactical team selectors support named claims only with verified per-player breakdowns', () => {
+  const toolName = 'pubg_query_stats';
+  const segment = { selected:3, verified:3, players:[['One',{games:2,knocks:3}],['Two',{games:1,knocks:0}]] };
+  const turn = (operation:string, patch = {}) => [user,
+    {role:'assistant', content:[{type:'toolCall', name:toolName, id:'t', arguments:{operation,team:true}}]},
+    {role:'toolResult', toolName, toolCallId:'t', content:message({status:'ok',
+      analysis:{total:3,verified:3,segments:[{...segment,...patch}]}})}];
+  for (const operation of ['analysis','review']) {
+    assert.equal(verify(turn(operation),'individual','named'),'verified');
+    assert.equal(verify(turn(operation),'individual','self'),'wrong_scope');
+    for (const patch of [{players:[]},{players:[['A',{games:4}]]},{verified:0},{selected:4},{players:undefined}])
+      assert.equal(verify(turn(operation,patch),'individual'),'wrong_scope');
+  }
+  assert.equal(verify(turn('report'),'individual'),'wrong_scope');
+});
