@@ -77,3 +77,13 @@ test('a tool card needs the same session and run even when groups reuse a run ID
   after({ ...tool, error: 'timeout' }, b);
   assert.equal(send({ payload }, a)?.payload.text, '甲组战报');
 });
+
+test('an evidence-only lookup clears any earlier scoreboard fallback', () => {
+  const hooks = harness();
+  const ctx = { runId:'lookup', sessionKey:'lookup' };
+  for (const evidenceOnly of [false, true]) {
+    hooks.after_tool_call!({ ...ctx, toolName:'pubg_query_stats',
+      result:{ details:{ status:'ok', displayText:'card', evidenceOnly } } }, ctx);
+  }
+  assert.equal(hooks.reply_payload_sending!({ ...ctx, payload:{ text:'**' } }, ctx).reason, 'empty_reply');
+});

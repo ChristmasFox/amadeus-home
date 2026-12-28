@@ -14,9 +14,11 @@ export { assessPubgEvidence };
 // receipt instead binds every displayed line to the canonical tool output.
 export function droppedReplyFacts(messages:unknown, text:string) {
   const last=currentTurn(messages).entries.filter(m=>m.role==='toolResult').at(-1);
+  if (last?.toolName === 'pubg_aggregate_telemetry') return [];
   if (last?.toolName==='pubg_query_stats') {
     try {
       const result=JSON.parse(messageText(last.content));
+      if (result.presentation?.operation && result.presentation.operation !== 'report') return [];
       if (result.cardVersion===2 && completeTeamReport(result)) {
         return result.displayText.split('\n').filter((line:string)=>line && !text.includes(line)) as string[];
       }
@@ -129,7 +131,7 @@ function assessReport(messages: unknown, claim: Claim, policy: Policy | undefine
   const { request, entries } = currentTurn(messages);
   const bound = policy?.reportHash === reportHash(request) ? policy : undefined;
   if (bound?.selfTarget && unboundSelf(entries, bound.selfTarget)) return 'unbound_self';
-  return assessPubgEvidence(messages, claim, bound?.named ? 'named' : bound?.team ? 'team' : undefined);
+  return assessPubgEvidence(messages, claim, bound?.selfTarget ? 'self' : bound?.named ? 'named' : bound?.team ? 'team' : undefined);
 }
 
 type GroupTurn = Policy & { sessionKey: string; messageId: string; senderId: string; runId?: string; invalid?: boolean };
@@ -183,11 +185,12 @@ function currentStatsCard(messages: unknown): { text: string; complete: boolean;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index] as { role?: string; toolName?: string; content?: unknown } | undefined;
     if (!message || typeof message !== 'object') continue;
-    if (message.role === 'user') return undefined;
+    if (message.role === 'user' || (message.role === 'toolResult' && message.toolName === 'pubg_aggregate_telemetry')) return undefined;
     if (message.role !== 'toolResult' || message.toolName !== 'pubg_query_stats') continue;
     const content = messageText(message.content);
     try {
       const result = JSON.parse(content);
+      if (result.presentation?.operation && result.presentation.operation !== 'report') return;
       if (!['ok', 'partial', 'no_matches'].includes(result.status) || typeof result.displayText !== 'string' || !result.displayText.trim()) return;
       const complete = result.status === 'ok' && result.presentation?.status === 'ok';
       return { text: result.displayText, complete, report: completeTeamReport(result) };
@@ -297,9 +300,9 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi, review: Review
     if (!turn.damagePeriod && typeof deliveryBoundary()?.projectTextDraft !== 'function') return;
     turn.boundMessageId = messageId;
     if (turn.damagePeriod) {
-      return { appendSystemContext: `本轮用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。仅有完整非空误伤明细时在卡片前写一段锐评吐槽。${commentaryAddressRule}` };
+      return { appendSystemContext: `本轮仅统计竞技，用 pubg_query_team_damage 查全部队员、全部方向和类型。selector 用 relative_period 的 ${turn.damagePeriod}，不指定人或动作。若筛选字段必填，actorPlayer、victimPlayer、source、meleeKind 都填 ALL。调用一次后按返回的 replyGuide 回答，缺失数据不算零。仅有完整非空误伤明细时在卡片前写一段锐评吐槽。${commentaryAddressRule}` };
     }
-    return { appendSystemContext: `仅本轮全队查询，operation 为 review 或 analysis 时按证据自由回答。若只调用一次普通战绩 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，别复述 displayText。${teamReplyGuide}其他情况按 replyGuide 回答。` };
+    return { appendSystemContext: `仅本轮全队查询，查证前提或单项数据用 operation=detail 和所需指标。detail、review、analysis 及遥测聚合按证据直接回答，不补榜。若只调用一次普通战绩 pubg_query_stats（team=true，operation=report，groupBy=player）且取得完整非空的 ok 战报，别复述 displayText。${teamReplyGuide}其他情况按 replyGuide 回答。` };
   });
   api.on('before_tool_call', (event, context) => {
     if (event.toolName === 'pubg_query_team_damage') {

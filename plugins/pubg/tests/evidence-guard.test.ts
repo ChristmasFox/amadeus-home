@@ -1151,3 +1151,21 @@ test('mobile card keeps scoped names, average damage, comparison and one trailin
   assert.equal(send(runId, { text }), card + '\n\n' + reaction);
   assert.equal(send(runId, { text }), undefined);
 });
+
+test('a focused fact check keeps its answer at finalization and delivery even after a report', () => {
+  const hooks = new Map<string, (event: any, context: any) => any>();
+  registerPubgEvidenceGuard({ on: (n: string, h: any) => hooks.set(n, h), logger: { warn() {} } } as unknown as OpenClawPluginApi);
+  const name = 'pubg_query_stats';
+  const rows = [{ label:'A', values:{kd:2,damage:500} }];
+  const messages: unknown[] = [user('这个前提成立吗？')];
+  for (const operation of ['report','detail']) {
+    const request = call(name,{team:true,operation});
+    request.content[0]!.id = operation;
+    messages.push(request, { role:'toolResult', toolCallId:operation, toolName:name,
+      content:JSON.stringify({status:'ok', displayText:'full stats', presentation:{type:'pubg_stats',status:'ok',operation,groupBy:'team',rows}}) });
+  }
+  const ctx = { runId:'detail-check', sessionKey:'whatsapp:group:sample', trigger:'user' };
+  const text = '前提不成立，没有这样的对局。';
+  assert.equal(hooks.get('before_agent_finalize')!({...ctx,messages,lastAssistantMessage:text},ctx), undefined);
+  assert.equal(hooks.get('reply_payload_sending')!({...ctx,payload:{text}},ctx), undefined);
+});

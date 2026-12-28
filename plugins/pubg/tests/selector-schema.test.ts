@@ -236,7 +236,14 @@ test('provider-required neutral damage filters reach the real service, errors re
     matchId: 'sample', createdAt: '2026-01-02T10:30:00Z', isCompetitive: true,
     players: [{ accountId: 'a', playerName: 'alpha' }, { accountId: 'b', playerName: 'beta' }],
   };
-  store.upsertMatches([match]);
+  store.upsertMatches([match, { ...match, matchId: 'casual', isCompetitive: false }]);
+  await store.set({
+    matchId: 'casual', createdAt: match.createdAt,
+    parserVersion: DEFAULT_TELEMETRY_PARSER_VERSION, featureVersion: DEFAULT_REVIEW_FEATURE_VERSION,
+    facts: { match: { ordinal: 2 }, teamDamage: [
+      { id: 'excluded', actorPlayerId: 'a', victimPlayerId: 'b', source: 'MELEE', meleeKind: 'KICK', damage: 90, hitCount: 9 },
+    ] } as never,
+  });
   await store.set({
     matchId: match.matchId, createdAt: match.createdAt,
     parserVersion: DEFAULT_TELEMETRY_PARSER_VERSION, featureVersion: DEFAULT_REVIEW_FEATURE_VERSION,
@@ -304,6 +311,14 @@ test('strict adapters filling optional analysis fields cannot silently filter a 
   assert.match(wire.displayText, /🎮 1 局/u);
   assert.match(wire.displayText, /遥测覆盖 0\/1/u);
   assert.equal(wire.analysis, undefined);
+  const detail = await tool.execute('focused', { ...args, operation: 'detail', groupBy: 'team' });
+  const focus = JSON.parse(detail.content[0].text);
+  assert.equal(focus.facts.rows[0].values.matches, 1);
+  assert.deepEqual(Object.keys(focus.facts.rows[0].values).sort(), [...args.metrics].sort());
+  assert.equal(focus.displayText, undefined);
+  assert.equal(focus.presentation, undefined);
+  assert.equal(focus.replyLink, undefined);
+  assert.equal((detail.details as {evidenceOnly?:boolean}).evidenceOnly, true);
   const unavailable = await tool.execute('review', { ...args, operation: 'review' });
   assert.equal((unavailable.details as { status: string }).status, 'error');
 });

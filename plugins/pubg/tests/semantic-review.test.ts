@@ -59,3 +59,22 @@ test('ranked aggregate evidence must match this turn, query plan, coverage and t
   for (const patch of [{verified:0}, {verified:1}, {status:'error'}, {plan:{...plan,withinSeconds:5}}, {rows:null}])
     assert.equal(verify([user, request, result(patch)], 'team'), 'missing_data');
 });
+
+test('only an exact friendly anchor can support a named aggregate, never a self binding', () => {
+  const name = 'pubg_aggregate_telemetry';
+  const player = { field:'player', op:'eq', value:'Alpha' };
+  const plan = { event:'down', related:'hit', side:'ours', groupBy:[], where:[player], relatedWhere:[],
+    member:'teammate', opponent:'sameTeam', withinSeconds:10, direction:'after', sameKnock:false };
+  function turn(query = {}, returned = query) {
+    const args = { team:true, selector:{ type:'relative_period', value:'today' }, ...plan, ...query };
+    return [user, { role:'assistant', content:[{ type:'toolCall', id:'a', name, arguments:args }] },
+      { role:'toolResult', toolName:name, toolCallId:'a',
+        content:message({ status:'ok', plan:{...plan,...returned}, selected:2, verified:2, rows:[] }) }];
+  }
+  assert.equal(verify(turn(), 'individual', 'named'), 'verified');
+  assert.equal(verify(turn(), 'individual', 'self'), 'wrong_scope');
+  assert.equal(verify(turn({}, {where:[]}), 'individual'), 'missing_data');
+  for (const change of [{side:'both'}, {side:'champion'}, {where:[], relatedWhere:[player]},
+    {where:[{...player,op:'ne'}]}, {where:[{...player,value:'OTHER'}]}, {where:[], groupBy:['player']}])
+    assert.equal(verify(turn(change), 'individual'), 'wrong_scope');
+});

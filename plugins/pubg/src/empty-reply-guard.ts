@@ -16,6 +16,7 @@ function pubgDisplayText(result: unknown): string | null {
   const candidates: unknown[] = [result];
   if (result && typeof result === 'object') {
     const record = result as { details?: unknown; content?: unknown };
+    if ((record.details as { evidenceOnly?: boolean } | undefined)?.evidenceOnly) return null;
     candidates.push(record.details);
     if (Array.isArray(record.content)) {
       for (const block of record.content) {

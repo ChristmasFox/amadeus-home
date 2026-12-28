@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { validPlan } from './aggregate.js';
+import { validPlan, type Plan } from './aggregate.js';
 import { FACT_TOOLS, type EvidenceVerdict } from '@rine-kit/pubg-reply';
 
 export type Scope = 'team' | 'self' | 'named' | 'none';
@@ -31,7 +31,12 @@ export function currentTurn(messages: unknown) {
 }
 const weapon = 'amadeus_pubg_weapon_mastery';
 const aggregate = 'pubg_aggregate_telemetry';
-type Call = { plan?: unknown; name: string; id: string; team: boolean; wrapped: boolean };
+// Only the anchor filters define the denominator. Related events can belong to teammates.
+function individualAnchor(plan: Plan) {
+  const players = new Set(plan.where.filter(c => c.field === 'player' && c.op === 'eq').map(c => c.value));
+  return plan.side === 'ours' && players.size === 1 && !players.has('OTHER');
+}
+type Call = { plan?: Plan; name: string; id: string; team: boolean; wrapped: boolean };
 
 // Correlate both native and directory calls. Never interpret arbitrary user or assistant JSON as a receipt.
 export function assessPubgEvidence(messages: unknown, claim: Claim, scope?: Scope): EvidenceVerdict {
@@ -84,7 +89,9 @@ export function assessPubgEvidence(messages: unknown, claim: Claim, scope?: Scop
             data.status === 'partial' && data.verified < data.selected))) continue;
       if (data?.error || !(call.name === weapon ? data?.status === 'ok' && Array.isArray(data.data?.weapons)
         : ['ok', 'partial', 'no_matches'].includes(data?.status))) continue;
-      verdict = (scope === 'named' || scope === 'self' || claim === 'individual') && call.team ? 'wrong_scope' : 'verified';
+      const individual = scope === 'named' || scope === 'self' || claim === 'individual';
+      const scoped = call.plan && scope !== 'self' && individualAnchor(call.plan);
+      verdict = individual && call.team && !scoped ? 'wrong_scope' : 'verified';
     } catch { /* invalid receipt */ }
   }
   return verdict;

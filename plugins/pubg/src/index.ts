@@ -10,7 +10,7 @@ import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Static, Type, type TSchema as TypeSchema } from 'typebox';
 import { openClawConversationAdapter } from './adapters/openclaw.js';
 import { commentaryAddressRule } from './group-addressing.js';
-import { completeTeamReport, teamReplyGuide, teamRoastStyle } from './team-commentary.js';
+import { comparisonGuide, completeTeamReport, teamReplyGuide, teamRoastStyle } from './team-commentary.js';
 import { isWhatsAppGroup } from './turn-keys.js';
 import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
 import { LabPubgApiClient } from './player-checks.js';
@@ -212,6 +212,7 @@ const DataSourceRangeSchema = Type.Object({
 }, { additionalProperties: false });
 export const ToolOutputSchema = Type.Object({
   status: ToolOutputStatus,
+  evidenceOnly: Type.Optional(Type.Boolean()),
   data: Type.Unknown(),
   coverage: Type.Object({
     status: Type.String(),
@@ -336,7 +337,7 @@ const PeriodReviewParameters = Type.Object({
   categories: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: MAX_CATEGORIES })),
 }, { additionalProperties: false });
 
-const TEAM_DAMAGE_DESCRIPTION = 'Query 队内误伤 directly. For all directions omit actorPlayer, victimPlayer, source and meleeKind (or use ALL for each). Otherwise provide actor/victim together. Only filter meleeKind for MELEE.';
+const TEAM_DAMAGE_DESCRIPTION = 'Query 竞技队内误伤 directly. Ranked only, never combine with casual matches. For all directions omit actorPlayer, victimPlayer, source and meleeKind (or use ALL for each). Otherwise provide actor/victim together. Only filter meleeKind for MELEE.';
 const TeamDamageParameters = Type.Object({
   sessionId: SessionId,
   selector: SearchSelector,
@@ -799,12 +800,12 @@ function runtimeError(error: unknown): ToolEnvelope {
 }
 
 function teamDamageGuide(groupReport: boolean, completeWithHits: boolean): string {
-  const card = '把 displayText 原样发出，不要压缩掉分层或改动其中数字';
+  const card = '仅统计竞技，次数和伤害为选定时段累计值，不推断动机。把 displayText 原样发出，不要压缩掉分层或改动其中数字';
   const link = '若有 🔗 分享链接，原样保留在最后一行。';
   const unknown = '数据不完整时说明总量未知，未知不是 0。';
   if (!groupReport) {
     return card + '；可在卡片上方或下方附 1～2 句简短的 Kurisu 风格吐槽或点评（严禁编造未出现的次数、伤害或原因）。'
-      + commentaryAddressRule + unknown + link;
+      + comparisonGuide + commentaryAddressRule + unknown + link;
   }
   return card + '。' + (completeWithHits ? teamRoastStyle + '把这段放在卡片前。' : '只发卡片。' + unknown) + link;
 }
@@ -822,6 +823,20 @@ type DamageDirectionLine = {
 
 function record(value: unknown): UnknownRecord | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as UnknownRecord : undefined;
+}
+
+// Derived rates in the shared presentation can count player appearances
+// against distinct matches. A lookup needs only the requested metrics and base.
+function focusedStats(details: UnknownRecord, metrics: readonly string[]) {
+  const view = record(details.presentation);
+  if (view?.type !== 'pubg_stats' || !Array.isArray(view.rows)) return details.displayText;
+  const fields = new Set(['matches', ...metrics]);
+  const rows = view.rows.map(item => {
+    const row = record(item);
+    const values = Object.entries(record(row?.values) ?? {}).filter(([key]) => fields.has(key));
+    return { label: row?.label, values: Object.fromEntries(values) };
+  });
+  return { groupBy: view.groupBy, rows, range: view.dataSourceRange, asOf: details.asOf };
 }
 
 function finite(value: unknown): number | undefined {
@@ -1275,13 +1290,24 @@ function makeTool<Schema extends TypeSchema>(
             const facts=mobile && 'analysis' in mobile?mobile.analysis:undefined;
             const status=!facts?.verified?'error':facts.verified===facts.total?'ok':'partial';
             const payload={status,analysis:facts,replyGuide:status==='error'?'没有可验证的竞技遥测，超过100局请缩小范围。':(operation === 'review' ? deepReviewGuide : tacticsReplyGuide + '普通单项追问直接回答，按用户要求展开。') +
-              battleGuide + '筛选只看匹配事件，不能推断全局首次或所有交火。按模式分开。仅 verified 局，含路人整队对同局冠军，players 仅群友。交战按同一敌队有效枪伤间隔超30秒分段，first/fights先手，mutualIntact/mutual双向交火至末枪后30秒无死亡，hits/shots步枪有效命中，survived/outside三至五圈圈外活到下圈，inside圈内人次。AR/SR/DMR/rocket为击杀数。武器距离筛选仅影响击杀、击倒和交战，筛选后的交战只指匹配枪伤，不能当作完整交战。opening 是队内率先击倒对手的局数，down 是队内率先被击倒的局数，不要简称首倒。converted/knocks 是本人击倒后最终记本人击杀的比例，kill 是结算归属，均不能推断谁亲手补枪。revived被救，otherCredit他人收分，未结算不能当未转杀。close/far是50米内/100米外击倒。isolated/sampled为倒地前12秒内有队友位置样本时最近采样队友超100米，不代表能否架枪。enemies仅单局枪伤对手，kills全局。段位仅本季查询时，缺失不可猜。不能回答就直说缺哪类证据，给可核实的相邻结论。'};
+              battleGuide + comparisonGuide + '筛选只看匹配事件，不能推断全局首次或所有交火。按模式分开。仅 verified 局，含路人整队对同局冠军，players 仅群友。交战按同一敌队有效枪伤间隔超30秒分段，first/fights先手，mutualIntact/mutual双向交火至末枪后30秒无死亡，hits/shots步枪有效命中，survived/outside三至五圈圈外活到下圈，inside圈内人次。AR/SR/DMR/rocket为击杀数。武器距离筛选仅影响击杀、击倒和交战，筛选后的交战只指匹配枪伤，不能当作完整交战。opening 是队内率先击倒对手的局数，down 是队内率先被击倒的局数，不要简称首倒。converted/knocks 是本人击倒后最终记本人击杀的比例，kill 是结算归属，均不能推断谁亲手补枪。revived被救，otherCredit他人收分，未结算不能当未转杀。close/far是50米内/100米外击倒。isolated/sampled为倒地前12秒内有队友位置样本时最近采样队友超100米，不代表能否架枪。enemies仅单局枪伤对手，kills全局。段位仅本季查询时，缺失不可猜。不能回答就直说缺哪类证据，给可核实的相邻结论。'};
             if (status!=='ok'||(analysis.ranks && !facts?.segments.some(s=>s.ranks?.ranks.length))) {
               console.warn('pubg analysis coverage',analysis.view,status,analysis.ranks?'rank':'telemetry');
             }
             const base=jsonToolResult(name,result,displayTimezone);
-            return textResult(JSON.stringify(payload),{...base.details as object,status,data:{analysis:facts},replyGuide:payload.replyGuide});
+            return textResult(JSON.stringify(payload),{...base.details as object,evidenceOnly:true,status,data:{analysis:facts},replyGuide:payload.replyGuide});
           }
+        }
+        // Evidence for a focused answer must never be registered as a deliverable card.
+        if (stats && (operation === 'detail' || tactical) && !result.error) {
+          const base = jsonToolResult(name, result, displayTimezone);
+          const details = base.details as UnknownRecord;
+          if (details.status === 'error') return base;
+          const evidence = {
+            status: details.status, facts: focusedStats(details, stats.metrics), coverage: details.coverage,
+            replyGuide: '仅依据所查竞技数据回答原问题，先核实前提，缺证据就说明。无需附榜或链接。' + comparisonGuide,
+          };
+          return textResult(JSON.stringify(evidence), { ...details, evidenceOnly: true, replyGuide: evidence.replyGuide });
         }
         return jsonToolResult(name, result, displayTimezone, queryShareFor(name, config), groupReport,mobile?.text);
       } catch (error) {
@@ -1333,7 +1359,7 @@ function normalizeDateOnlyStatsSelector(
 
 const QUERY_STATS_DESCRIPTION = [
   'PUBG stats with validated presentation/displayText.',
-  'Scoreboard: operation=report (ignores analysis). Team tactical coaching and weekly review: team=true, operation=review, metrics=["matches"] (unfiltered, up to 100 ranked games by mode). Custom queries only: operation=analysis, team=true. Use phase=0 weapon=ALL minDistance=0 maxDistance=3000 for unrestricted filters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game enemy kills and optional ranks), compute (combined). Omit analysis for scoreboard.',
+  'Use operation=report only for a scoreboard. For focused questions or checking a premise use operation=detail and answer directly. Team tactical coaching and weekly review: team=true, operation=review, metrics=["matches"] (unfiltered, up to 100 ranked games by mode). Custom queries only: operation=analysis, team=true. Use phase=0 weapon=ALL minDistance=0 maxDistance=3000 for unrestricted filters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game enemy kills and optional ranks), compute (combined). Omit analysis for scoreboard.',
   'In groups for 我/本人, alias, mention or reply sender, call identity_resolve first this turn then pass resolved personIds.',
   'Bare 战绩/战报: skip identity, use team=true as the only subject.',
   '今日/昨天: relative_period (today/yesterday), never same-day time_range. Date-only ranges use PUBG business days, to exclusive.',
