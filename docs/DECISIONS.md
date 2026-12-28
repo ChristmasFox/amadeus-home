@@ -1,6 +1,6 @@
 # Decisions
 
-更新时间：2026-12-14（Asia/Shanghai）
+更新时间：2026-12-28（Asia/Shanghai）
 
 ## 2026-12-14 冻结 Gate 产品线
 
@@ -67,3 +67,9 @@ cron 仍使用 `America/New_York` 触发检查，但 Longbridge trading-day/sess
 M204 host telemetry 由 launchd-managed MacHostAgent 提供固定 bearer-authenticated read-only
 routes；OpenClaw 只注册 status/process 两个 owner/private tools，不提供 arbitrary exec 或 broad sudo。
 `powermetrics` 权限不足只把 power telemetry 标为 degraded，不影响其他 host facts。
+
+## 2026-12-28 WhatsApp 贴纸包 `stickerPackId` 不可原地更新
+
+经 WhatsApp 真实预览包验证（提交 `fba4e70a`，同一 `stickerPackId`、不同 `messageId` 依次发送 2 张图的 `v1` 与 3 张图的 `v2`）：客户端把聊天内 `stickerPackMessage.stickerPackId` 视为已安装包的不可变主键。用户安装 `v1` 后，再收到同 `stickerPackId` 的 `v2` 时，客户端仍判定为已安装，仅显示「删除」，无法原地覆盖，也无法添加 `v2`。
+
+因此，所有新生成或更新后的合集贴纸包必须分配全新的 `stickerPackId`，禁止复用已发过包的 `stickerPackId`。用户侧更新合集的固定路径为添加新版大包后自行删除旧包。
