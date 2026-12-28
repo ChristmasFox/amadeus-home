@@ -145,6 +145,30 @@ function testAgentEndEvent(source) {
 
 const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-whatsapp-session-'));
 try {
+  const monitor = path.join(temporaryRoot, 'monitor-test.js');
+  fs.writeFileSync(monitor, `// codex-amadeus-identity-metadata-v1
+function prepareWhatsAppInboundContext(params, sender, getPrimaryIdentityId) {
+  return {
+\t\t\tid: params.msg.platform.senderJid ?? getPrimaryIdentityId(sender) ?? void 0,
+  };
+}
+`);
+  function patchIdentity() {
+    const result = spawnSync(process.execPath, ['scripts/patch-openclaw-channel-identity.mjs',
+      '--whatsapp-root', temporaryRoot], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return fs.readFileSync(monitor, 'utf8');
+  }
+  const upgraded = patchIdentity();
+  assert.equal(patchIdentity(), upgraded);
+  const prepare = new Function(upgraded + '\nreturn prepareWhatsAppInboundContext;')();
+  const senderId = (senderJid, e164) => prepare({ msg: { platform: { senderJid } } }, { e164 }, s => s.e164).id;
+  assert.equal(senderId('', '+15550001111'), '+15550001111', 'Baileys normalizes missing DM participant to empty');
+  assert.equal(senderId(undefined, '+15550001111'), '+15550001111');
+  assert.equal(senderId('', undefined), undefined);
+  assert.equal(senderId('123@lid', '+15550001111'), '123@lid');
+  assert.equal(senderId('15550002222@s.whatsapp.net', '+15550001111'), '15550002222@s.whatsapp.net');
+
   const stagedPackageRoot = path.join(temporaryRoot, 'openclaw');
   const coreRoot = path.join(stagedPackageRoot, 'dist');
   fs.mkdirSync(coreRoot, { recursive: true });

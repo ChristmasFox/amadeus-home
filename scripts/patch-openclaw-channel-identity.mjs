@@ -188,7 +188,15 @@ function patchTelegramUsernameSupport(source) {
   return result;
 }
 
+// Baileys normalizes an absent DM participant to ''. Keep every nonempty native JID.
+const whatsappSender = '\t\t\tid: params.msg.platform.senderJid || getPrimaryIdentityId(sender) || void 0,\n';
+
 function patchWhatsAppMonitor(source) {
+  if (source.includes(PATCH_MARKER)) {
+    return replaceOnce(source,
+      '\t\t\tid: params.msg.platform.senderJid ?? getPrimaryIdentityId(sender) ?? void 0,\n',
+      whatsappSender, 'WhatsApp sender identity upgrade');
+  }
   let result = source;
   result = replaceOnce(
     result,
@@ -211,7 +219,7 @@ function patchWhatsAppMonitor(source) {
   result = replaceOnce(
     result,
     '\t\t\tid: getPrimaryIdentityId(sender) ?? void 0,\n',
-    '\t\t\tid: params.msg.platform.senderJid ?? getPrimaryIdentityId(sender) ?? void 0,\n',
+    whatsappSender,
     'WhatsApp stable sender identity',
   );
   return result;
@@ -248,7 +256,7 @@ async function main() {
   if (options['whatsapp-root']) {
     const monitorPath = await findFile(options['whatsapp-root'], /^monitor-.*\.js$/u, 'function prepareWhatsAppInboundContext');
     if (!monitorPath) throw new Error(`WhatsApp monitor not found below ${options['whatsapp-root']}`);
-    if (await patchFile(monitorPath, patchWhatsAppMonitor)) {
+    if (await patchFile(monitorPath, patchWhatsAppMonitor, whatsappSender)) {
       patched += 1;
       console.log(`PATCHED=whatsapp:${monitorPath}`);
     } else {
