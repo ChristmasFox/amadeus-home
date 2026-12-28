@@ -1849,6 +1849,16 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal((await relay(socket)).packDelivered, true);
     assert.deepEqual(uploads, ['sticker-pack', 'thumbnail-sticker-pack']);
     assert.equal(sends, 1);
+    const sharedPackId = 'B'.repeat(32);
+    const sharedPack = { ...pack, stickerPackId: sharedPackId, trayIconFileName: sharedPackId + '.png' };
+    await assert.rejects(amadeusRelayStickerPack(socket, jid, { ...pack, stickerPackId: 'invalid' }, id, baileys), /invalid_sticker_pack/);
+    assert.equal((await amadeusRelayStickerPack({ ...socket, async relayMessage(to, message, options) {
+      assert.equal(to, jid);
+      assert.equal(options.messageId, id);
+      assert.equal(message.stickerPackMessage.stickerPackId, sharedPackId);
+      ev.emit('messages.update', [{ key: { id, fromMe: true }, update: { status: 3 } }]);
+      return options.messageId;
+    } }, jid, sharedPack, id, baileys)).packDelivered, true);
     await assert.rejects(relay({ ...socket, waUploadToServer: async () => ({}) }), /upload_failed/);
     await assert.rejects(relay({ ...socket, relayMessage: async () => 'different' }), /missing_pack_receipt/);
     const reply = remoteJid => ({ key: { remoteJid, id: 'request', fromMe: false, participant: '123@lid' }, message: { conversation: '做两张' } });

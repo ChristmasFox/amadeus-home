@@ -124,9 +124,11 @@ export function packDelivery(owner: () => Promise<string | undefined>, listener:
   prepare = preparePack) {
   const receipts = new Map<string, Promise<PackReceipt>>();
   return async (params: Record<string, unknown>) => {
-    const { name, idempotencyKey, stickers } = params;
-    if (Object.keys(params).length !== 3 || typeof name !== 'string' || !name.trim() || name.length > 64 || /\p{C}/u.test(name) ||
+    const { name, idempotencyKey, stickers, stickerPackId } = params;
+    const expectedKeys = stickerPackId === undefined ? 3 : 4;
+    if (Object.keys(params).length !== expectedKeys || typeof name !== 'string' || !name.trim() || name.length > 64 || /\p{C}/u.test(name) ||
         typeof idempotencyKey !== 'string' || !/^[a-zA-Z0-9_-]{12,96}$/u.test(idempotencyKey) ||
+        (stickerPackId !== undefined && (typeof stickerPackId !== 'string' || !/^[0-9A-F]{32}$/u.test(stickerPackId))) ||
         !Array.isArray(stickers) || stickers.length < 2 || stickers.length > stickerLimit(false) || new Set(stickers).size !== stickers.length ||
         !stickers.every(b => typeof b === 'string' && b.length > 0 && b.length <= 666668 && Buffer.from(b, 'base64').toString('base64') === b)) {
       throw Error('invalid_request');
@@ -134,10 +136,11 @@ export function packDelivery(owner: () => Promise<string | undefined>, listener:
     const target = await owner();
     if (!target || !/^[1-9]\d{6,14}$/u.test(target)) throw Error('owner_unavailable');
     const id = createHash('sha256').update('sticker-pack:' + target + ':' + idempotencyKey).digest('hex').slice(0, 32).toUpperCase();
+    const packId = typeof stickerPackId === 'string' ? stickerPackId : id;
     const existing = receipts.get(id);
     if (existing) return existing;
     const send = async () => {
-      const pack = await prepare(name.trim(), id, stickers);
+      const pack = await prepare(name.trim(), packId, stickers);
       const sender = listener();
       if (!sender?.sendOwnerStickerPack) throw Error('owner_unavailable');
       const jid = target + '@s.whatsapp.net';

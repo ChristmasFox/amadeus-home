@@ -61,3 +61,25 @@ test('pack preview refuses invalid images, owner changes and unconfirmed sends w
   await assert.rejects(send(params), /missing_receipt/);
   assert.equal(calls, 1);
 });
+
+test('pack preview accepts an explicit stickerPackId independent from messageId', async () => {
+  const seen: { packId: string; messageId: string }[] = [];
+  const send = packDelivery(async () => account, () => ({
+    async assertSendReady() {},
+    async sendOwnerStickerPack(_to, pack, messageId) {
+      seen.push({ packId: pack.stickerPackId, messageId });
+      return { providerAccepted: true, messageId, delivered: true };
+    },
+  }), prepare);
+  for (const bad of ['', 'short', 'g'.repeat(32), 'a'.repeat(32), 123]) {
+    await assert.rejects(send({ ...params, stickerPackId: bad }), /invalid_request/);
+  }
+  const sharedPackId = 'F'.repeat(32);
+  const first = await send({ ...params, idempotencyKey: 'pack-fixture-02', stickerPackId: sharedPackId });
+  const second = await send({ ...params, idempotencyKey: 'pack-fixture-03', stickerPackId: sharedPackId });
+  assert.notEqual(first.messageId, second.messageId);
+  assert.deepEqual(seen, [
+    { packId: sharedPackId, messageId: first.messageId },
+    { packId: sharedPackId, messageId: second.messageId },
+  ]);
+});
