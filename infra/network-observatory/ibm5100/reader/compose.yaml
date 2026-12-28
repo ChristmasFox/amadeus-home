@@ -1,0 +1,30 @@
+name: ibm5100-reader
+services:
+  reader:
+    image: python:3.13-alpine
+    command: ["python3", "-I", "-B", "/app/reader/reader.py"]
+    restart: unless-stopped
+    user: "10003:10003"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 16
+    volumes:
+      - ./reader.py:/app/reader/reader.py:ro
+      - ../games.json:/app/games.json:ro
+    networks:
+      ano_internal: {}
+      amadeus_network:
+        aliases: [ibm5100-reader]
+    healthcheck:
+      test: ["CMD", "python3", "-I", "-B", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/snapshot', timeout=6).read()"]
+      interval: 1m
+      timeout: 8s
+      start_period: 10s
+networks:
+  ano_internal:
+    external: true
+  amadeus_network:
+    external: true
