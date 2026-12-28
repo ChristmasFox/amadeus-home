@@ -410,16 +410,27 @@ def deploy_pending(root: Path, pending: dict[str, Any], *, verified_ci_sha: str 
     return {"image": values["OPENCLAW_IMAGE"], "checkpoint": values["CHECKPOINT"], "log": str(log_path)}
 
 
-def ensure_release_manifest(root: Path, pending: dict[str, Any]) -> None:
+def ensure_release_manifest(root: Path, pending: dict[str, Any], *, recovering: bool = False) -> None:
     deployment = pending.get("deployment") or {}
     checkpoint = str(deployment.get("checkpoint", ""))
     if not checkpoint:
         raise AutomationError("deployed Lab release has no protected checkpoint reference")
-    tree = checkout_for_sha(root, str(pending["releaseSha"]))
+    # During catch-up the managed checkout belongs to the newer verified worker.
+    # Never change its HEAD underneath the running release.
+    tree = root if recovering else checkout_for_sha(root, str(pending["releaseSha"]))
     env = deployment_environment(str(pending["releaseSha"]))
     runtime_path = STATE_ROOT / f"runtime-{str(pending['releaseSha'])[:12]}.json"
     snapshot = command(["python3", "scripts/lab-runtime-snapshot.py", "--service", "openclaw"], cwd=tree,
                        env=env, timeout=120)
+    if recovering:
+        services = json.loads(snapshot).get("services")
+        if not isinstance(services, list) or len(services) != 1 or not isinstance(services[0], dict):
+            raise AutomationError("cannot confirm live candidate identity")
+        live = services[0]
+        if (live.get("service") != "openclaw" or live.get("gitSha") != pending["releaseSha"]
+                or live.get("version") != pending["version"] or live.get("state") != "running"
+                or live.get("health") != "healthy"):
+            raise AutomationError("live candidate does not match pending manifest")
     runtime_path.write_text(snapshot + "\n", encoding="utf-8")
     os.chmod(runtime_path, 0o600)
     kind = str(pending.get("kind") or "formal")
@@ -587,6 +598,19 @@ def release_once(root: Path) -> None:
             print("LAB_AUTO_RELEASE=initialized")
             return
         pending = state.get("pending")
+        # A verified deployment may lack only its manifest. Once main advances,
+        # the old runner cannot restart. Finish that receipt before diffing main.
+        if (expected_kind == "candidate" and pending and pending.get("kind") == "candidate"
+                and pending.get("deployed") is True and pending.get("releaseSha") != main_sha):
+            previous = str(pending["releaseSha"])
+            if (not re.fullmatch("[0-9a-f]{40}", previous) or pending.get("sourceSha") != previous
+                    or pending.get("ciStatus") != "success" or not is_ancestor(source_root, previous, main_sha)):
+                raise AutomationError("unverified pending candidate")
+            ensure_release_manifest(source_root, pending, recovering=True)
+            state.update(lastProcessedMainSha=previous, lastCandidateSha=previous, pending=None)
+            save_state(state)
+            pending = None
+            print("LAB_AUTO_RELEASE=manifest_recovered sha=" + previous[:12])
         if should_supersede_candidate(pending, main_sha):
             old_sha = str(pending.get("sourceSha") or "")
             state["pending"] = None

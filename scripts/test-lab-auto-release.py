@@ -548,3 +548,44 @@ assert auto.should_supersede_candidate({"kind": "candidate", "deployed": False, 
 assert auto.should_supersede_candidate({"kind": "candidate", "deployed": True, "sourceSha": "aaa"}, "bbb") is False
 assert auto.should_supersede_candidate({"kind": "formal", "deployed": False, "sourceSha": "aaa"}, "bbb") is False
 print("Lab candidate supersede fixtures passed")
+
+# Main advanced after a successful candidate deployment but before the manifest.
+# A healthy matching ancestor can be finalized without re-deploying or rewinding
+# the worker. Anything else must leave the pending record intact.
+with (
+    tempfile.TemporaryDirectory(prefix="lab-catch-up-") as temporary,
+    patch.object(auto, "STATE_ROOT", Path(temporary)),
+    patch.object(auto, "RELEASE_STATE_ROOT", Path(temporary)),
+    patch.dict(auto.os.environ, LAB_AUTO_RELEASE_MANAGED="1", LAB_EXPECTED_SHA="b"*40,
+               GITHUB_REPOSITORY_ID="1500125696", GITHUB_JOB="lab"),
+    patch.object(auto, "sync_main_tree_dependencies"),
+    patch.object(auto, "git", return_value="b"*40),
+    patch.object(auto, "is_ancestor", return_value=True) as ancestor,
+    patch.object(auto, "release_version_from_commit", return_value=None),
+    patch.object(auto, "checkout_for_sha") as checkout,
+    patch.object(auto, "lab_source_changes", return_value=[]) as changes,
+    patch.object(auto, "command") as command,
+    patch.object(auto, "deploy_pending") as deploy,
+    redirect_stdout(io.StringIO()) as output,
+):
+    old = "a" * 40
+    pending = dict(kind="candidate", sourceSha=old, releaseSha=old, deployed=True,
+                   ciStatus="success", version="1.0.0", deployment={"checkpoint": "fixture"})
+    auto.save_state(dict(schema=auto.STATE_SCHEMA, lastProcessedMainSha="parent", pending=pending))
+    live = dict(service="openclaw", state="running", health="healthy", gitSha=old, version="1.0.0")
+    for ancestor.return_value, override in [(False, {}), (True, {"gitSha": "c"*40}), (True, {"health": "starting"})]:
+        command.return_value = json.dumps({"services": [{**live, **override}]})
+        try:
+            auto.release_once(ROOT)
+        except auto.AutomationError:
+            pass
+        else:
+            raise AssertionError("invalid recovery succeeded")
+        assert auto.load_state()["pending"] == pending and not changes.called
+    command.side_effect = [json.dumps({"services": [live]}), "ok"]
+    auto.release_once(ROOT)
+    assert not deploy.called and not checkout.called
+    changes.assert_called_once_with(ROOT, old, "b"*40)
+    assert "manifest_recovered" in output.getvalue()
+    assert auto.load_state()["lastCandidateSha"] == old and not auto.load_state()["pending"]
+    assert auto.load_state()["lastProcessedMainSha"] == "b"*40
