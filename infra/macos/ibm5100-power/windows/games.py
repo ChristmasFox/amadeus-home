@@ -133,6 +133,29 @@ def catalog(root):
     return list(games.values())
 
 
+def steam_process(pid, root):
+    from ctypes import wintypes
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return False
+    try:
+        path = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(path))
+        return bool(kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, path, ctypes.byref(size))
+                    and Path(path.value).resolve() == (root / 'steam.exe').resolve())
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+
+
+def steam_status():
+    pid = registry(r'\ActiveProcess', 'pid')
+    if not pid or not steam_process(pid, steam_root()):
+        return 'steam_starting'
+    return 'ready' if registry(r'\ActiveProcess', 'ActiveUser') else 'steam_login'
+
+
 def desktop():
     from ctypes import wintypes
     kernel = ctypes.windll.kernel32
@@ -169,6 +192,9 @@ def launch(app, expires):
     status = desktop()
     if status != 'ready':
         return status
+    steam = steam_status()
+    if steam != 'ready':
+        return steam
     if time.time() >= expires:
         return 'unavailable'
     subprocess.Popen([str(root / 'steam.exe'), '-applaunch', app], cwd=root, creationflags=0x08000000,
@@ -216,6 +242,8 @@ def request(db, app):
 
 
 def main(args):
+    if args == ['steam']:
+        return dict(status=steam_status())
     if args == ['list']:
         return dict(status='ok', games=catalog(steam_root()))
     with closing(sqlite3.connect(DB, timeout=1)) as db:

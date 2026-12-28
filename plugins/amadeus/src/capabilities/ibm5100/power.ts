@@ -8,7 +8,7 @@ import { Value } from 'typebox/value';
 import { configFor, ownerRouting } from '../../config.js';
 import { isOwnerDirectSession, ownerLookups } from '../../dm-digest.js';
 import { record, structured, type Infer } from '../../intent/structured.js';
-import { installedGames, launchParameters, submit } from './service.js';
+import { installedGames, launchParameters, submit, waitForSteam } from './service.js';
 import { readPrivateToken } from '../habitat/protocol.js';
 
 const isolation = Symbol.for('amadeus.whatsapp.single-text');
@@ -47,7 +47,7 @@ const launchQuestion = [
 ].join('\n');
 const actions = {
   wake: '立即唤醒。wake_sent 只代表发出唤醒包，稍后在本会话报告探测结果。',
-  launch: '启动一款已安装的 Steam 游戏。先查 amadeus_ibm5100_games，游戏不明确时澄清。launch_requested 仅表示已提交，不能证明进入游戏。',
+  launch: '启动一款已安装的 Steam 游戏。先查 amadeus_ibm5100_games，游戏不明确时澄清。自动等待 Steam 最多 150 秒。steam_starting 表示客户端未就绪，steam_login 表示尚未登录，均未启动。launch_requested 仅表示已提交，不能证明进入游戏。',
   shutdown: '立即请求正常关机，可能中断工作。shutdown_requested 只代表请求已提交，无法证明已关机。',
 };
 async function followWake(api: OpenClawPluginApi, turn: Turn, id: string, permitted: () => boolean) {
@@ -117,7 +117,7 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
     setTimeout(() => {
       seen.delete(messageKey);
       if (turns.get(session) === turn) turns.delete(session);
-    }, 121_000).unref();
+    }, 271_000).unref();
   });
 
   api.on('before_prompt_build', (_event, ctx) => {
@@ -173,8 +173,9 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
       const turn = ctx.sessionKey && turns.get(ctx.sessionKey);
       const meta = ctx as { amadeusHabitatMessageId?: string; amadeusHabitatRunId?: string };
       if (!turn || !meta.amadeusHabitatRunId) return null;
+      let waitingForSteam = false;
       const valid = () => turns.get(turn.session) === turn && ctx.sessionKey === turn.session &&
-        meta.amadeusHabitatMessageId === turn.messageId && fresh(turn.at) && permitted(turn) && authorized(ctx) &&
+        meta.amadeusHabitatMessageId === turn.messageId && (waitingForSteam || fresh(turn.at)) && permitted(turn) && authorized(ctx) &&
         ctx.senderIsOwner === true && (ctx.requesterSenderId === turn.sender || phone(ctx.requesterSenderId) === turn.owner);
       if (!valid()) return null;
       return {
@@ -202,6 +203,10 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
               const decision = await infer(launchQuestion, { message: turn.body, games });
               if (!record(decision) || Object.keys(decision).length !== 2 ||
                   decision.action !== action || decision.appId !== appId) return result('not_authorized');
+              if (!valid() || turn.run !== meta.amadeusHabitatRunId) return result('forbidden');
+              waitingForSteam = true;
+              const steam = await waitForSteam(key, valid, signal);
+              if (steam !== 'ready') return result(steam);
             } else {
               const decision = await infer(question, { message: turn.body });
               if (!record(decision) || Object.keys(decision).length !== 1 || decision.action !== action) return result('not_authorized');

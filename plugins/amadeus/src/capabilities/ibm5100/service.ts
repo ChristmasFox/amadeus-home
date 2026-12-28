@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { record } from '../../intent/structured.js';
@@ -34,10 +35,30 @@ export async function installedGames(key: string, signal?: AbortSignal) {
   return data;
 }
 
+export async function waitForSteam(key: string, current: () => boolean, signal?: AbortSignal,
+  pause: (ms: number) => Promise<void> = ms => delay(ms, undefined, { signal })) {
+  const deadline = Date.now() + 150_000;
+  let last = 'unavailable';
+  while (Date.now() < deadline) {
+    if (!current() || signal?.aborted) return 'forbidden';
+    const timeout = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    const data = await post('/v1/steam', randomBytes(32).toString('hex'), key,
+      signal ? AbortSignal.any([signal, timeout]) : timeout).catch(() => undefined);
+    if (!current() || signal?.aborted) return 'forbidden';
+    if (Date.now() >= deadline) break;
+    if (!record(data)) return 'unavailable';
+    if (data.status === 'ready') return 'ready';
+    if (data.status !== 'steam_login' && data.status !== 'steam_starting') return 'unavailable';
+    last = data.status;
+    await pause(Math.min(5000, deadline - Date.now()));
+  }
+  return last;
+}
+
 const statuses = {
   wake: ['wake_sent', 'already_online'],
   shutdown: ['shutdown_requested'],
-  launch: ['launch_requested', 'locked', 'no_desktop', 'not_installed', 'running', 'update_required', 'updating'],
+  launch: ['launch_requested', 'steam_starting', 'steam_login', 'locked', 'no_desktop', 'not_installed', 'running', 'update_required', 'updating'],
 };
 
 export async function submit(request: { action: 'wake' | 'shutdown' } | { action: 'launch'; appId: number },

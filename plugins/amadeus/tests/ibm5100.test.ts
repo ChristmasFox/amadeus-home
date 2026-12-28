@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { TEST_GROUP_IDS } from '@agent/identity';
+import { waitForSteam } from '../src/capabilities/ibm5100/service.js';
 import { registerIbm5100 } from '../src/capabilities/ibm5100/register.js';
 import { labGroupEnabled } from '../src/delivery-boundary.js';
 
@@ -180,7 +181,7 @@ function mockGames(t: TestContext, inventory: unknown = { status: 'ok', games })
     const stamp = headers.get('X-Timestamp');
     assert.equal(headers.get('X-Signature'), createHmac('sha256', key).update([stamp, id, pathname].join('\n')).digest('hex'));
     paths.push(pathname);
-    return Response.json(pathname === '/v1/games' ? inventory : { status: 'launch_requested' });
+    return Response.json(pathname === '/v1/games' ? inventory : { status: pathname === '/v1/steam' ? 'ready' : 'launch_requested' });
   });
   return paths;
 }
@@ -215,7 +216,7 @@ test('only a matching independent decision can launch an installed game, once ac
     assert.deepEqual((await first).details, { status: 'launch_requested' });
     assert.deepEqual((await launch.execute('repeat', { appId: 123 })).details, { status: 'forbidden' });
   }
-  assert.deepEqual(paths, Array(3).fill(['/v1/games', '/v1/launch/123']).flat());
+  assert.deepEqual(paths, Array(3).fill(['/v1/games', '/v1/steam', '/v1/launch/123']).flat());
 });
 
 test('launch rejects nonowner, forwards, absent apps, ambiguity, conflicting decisions and model failure', async t => {
@@ -241,4 +242,24 @@ test('malformed game inventories cannot leak extra fields or authorize a launch'
   assert.deepEqual((await tools.get('amadeus_ibm5100_games')!(ctx)!.execute('id', {})).details, { status: 'unavailable' });
   assert.deepEqual((await tools.get('amadeus_ibm5100_launch')!(ctx)!.execute('id', { appId: 123 })).details, { status: 'unavailable' });
   assert.deepEqual(paths, ['/v1/games', '/v1/games']);
+});
+
+test('Steam readiness polls without launching, stops on cancellation or after 150 seconds', async t => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  const pause = async (ms: number) => { now += ms; };
+  const pending = ['steam_starting', 'steam_login', 'ready'];
+  const paths: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    paths.push(new URL(url).pathname);
+    return Response.json({ status: pending.shift() ?? 'steam_login' });
+  });
+  assert.equal(await waitForSteam(key, () => true, undefined, pause), 'ready');
+  assert.equal(now, 10_000);
+  assert.equal(await waitForSteam(key, () => now < 15_000, undefined, pause), 'forbidden');
+  assert.equal(now, 15_000);
+  assert.equal(await waitForSteam(key, () => true, undefined, pause), 'steam_login');
+  assert.equal(now, 165_000);
+  assert.equal(paths.length, 34);
+  assert.ok(paths.every(path => path === '/v1/steam'));
 });

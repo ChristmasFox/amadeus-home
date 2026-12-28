@@ -54,11 +54,23 @@ class GamesTest(unittest.TestCase):
                          'update_required')
         self.assertEqual(games.state({}, True), 'running')
 
+    @patch.object(games, 'steam_process')
+    @patch.object(games, 'steam_root', return_value=Path('/fake'))
+    @patch.object(games, 'registry')
+    def test_steam_status(self, registry, root, process):
+        registry.side_effect = [0, 42, 42, 0, 42, 100]
+        process.side_effect = [False, True, True]
+        self.assertEqual(games.steam_status(), 'steam_starting')
+        self.assertEqual(games.steam_status(), 'steam_starting')
+        self.assertEqual(games.steam_status(), 'steam_login')
+        self.assertEqual(games.steam_status(), 'ready')
+
+    @patch.object(games, 'steam_status', return_value='ready')
     @patch.object(games, 'steam_root', return_value=Path('/fake'))
     @patch.object(games, 'catalog')
     @patch.object(games, 'desktop', return_value='ready')
     @patch.object(games.subprocess, 'Popen')
-    def test_launch(self, start, desktop, catalog, root):
+    def test_launch(self, start, desktop, catalog, root, steam):
         expires = time.time() + 5
         self.assertEqual(games.launch(None, expires), 'ready')
         for invalid in ('0', '42.exe', '42 & other', '42\n', '１２'):
@@ -73,8 +85,11 @@ class GamesTest(unittest.TestCase):
         for blocked in ('locked', 'no_desktop'):
             desktop.return_value = blocked
             self.assertEqual(games.launch('42', expires), blocked)
-        start.assert_not_called()
         desktop.return_value = 'ready'
+        steam.return_value = 'steam_login'
+        self.assertEqual(games.launch('42', expires), 'steam_login')
+        start.assert_not_called()
+        steam.return_value = 'ready'
         self.assertEqual(games.launch('42', expires), 'launch_requested')
         self.assertEqual(start.call_args.args[0], [str(Path('/fake/steam.exe')), '-applaunch', '42'])
         self.assertEqual(start.call_args.kwargs['creationflags'], 0x08000000)

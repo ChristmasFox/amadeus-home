@@ -80,6 +80,13 @@ class SignedRoutes(unittest.TestCase):
         self.assertEqual(self.run.call_count, 2)
         self.shutdown.assert_not_called()
 
+    def test_steam_probe_does_not_launch_or_leak_user(self):
+        self.run.return_value.returncode = 0
+        self.run.return_value.stdout = b'{"status":"steam_login","user":"private"}'
+        self.assertEqual(self.post('/v1/steam'), {'status': 'steam_login'})
+        self.assertEqual(self.run.call_args.args[0], power.SSH + [power.GAMES + ' steam'])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM requests').fetchone(), (0,))
+
     def test_timeout_does_not_retry(self):
         self.run.side_effect = subprocess.TimeoutExpired('test', 1)
         self.assertEqual(self.post('/v1/games')['status'], 'unavailable')
