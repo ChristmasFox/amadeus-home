@@ -1,0 +1,27 @@
+services:
+  sticker-workshop:
+    image: ${STICKER_WORKSHOP_IMAGE:-local/sticker-workshop:latest}
+    container_name: sticker-workshop
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STICKER_WORKSHOP_PORT:-18797}:18797"
+    environment:
+      STICKER_WORKSHOP_HOST: "0.0.0.0"
+      STICKER_WORKSHOP_PORT: "18797"
+      AMADEUS_LAB_LIFE_STATE_FILE: "/data/lab-life-state.json"
+      AMADEUS_LAB_CHATTER_GROUP_TARGET_FILE: "/data/pubg-review-group-target"
+      OWNER_WHATSAPP_TARGET_FILE: "/run/secrets/owner_whatsapp_target"
+      AMADEUS_STICKER_TOKEN_FILE: "/run/secrets/amadeus_sticker_token"
+      OPENCLAW_STICKER_PUBLISH_URL: "http://openclaw:18789/amadeus/internal/sticker-publish"
+    volumes:
+      - /DATA/AppData/openclaw/data:/data
+      - /DATA/AppData/openclaw/secrets/owner-whatsapp-target:/run/secrets/owner_whatsapp_target:ro
+      - /DATA/AppData/openclaw/secrets/amadeus-sticker-token:/run/secrets/amadeus_sticker_token:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - 9router_default
+
+networks:
+  9router_default:
+    external: true

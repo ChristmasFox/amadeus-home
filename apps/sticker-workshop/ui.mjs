@@ -1,4 +1,4 @@
-export function renderWorkshopHtml(): string {
+export function renderWorkshopHtml() {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
