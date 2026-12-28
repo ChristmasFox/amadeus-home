@@ -77,7 +77,6 @@ services:
       - machostagent_token
       - tts_token
       - vps_metrics_token
-      - qwen_image_token
       - amadeus_image_token
       - tls_server_cert
     networks: [ano_internal, ano_ingress]
@@ -237,7 +236,5 @@ secrets:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/tts-token
   vps_metrics_token:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/vps-metrics-token
-  qwen_image_token:
-    file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/qwen-image-token
   amadeus_image_token:
     file: ${ANO_SECRETS_DIR:?set ANO_SECRETS_DIR outside Git}/amadeus-image-token
