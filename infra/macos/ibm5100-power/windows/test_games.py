@@ -107,3 +107,72 @@ class GamesTest(unittest.TestCase):
         games.worker(db)
         games.worker(db)
         launch.assert_called_once()
+
+    @patch.object(games, 'steam_root', return_value=Path('/test'))
+    @patch.object(games, 'installations')
+    @patch.object(games, 'registry', return_value=1)
+    @patch.object(games, 'desktop', return_value='ready')
+    @patch.object(games, 'desktop_windows', return_value=[10])
+    @patch.object(games, 'window_pid', return_value=100)
+    @patch.object(games, 'process_image')
+    @patch.object(games, 'post_close', return_value=True)
+    def test_only_close_a_unique_running_game(self, post, image, pid, windows, desktop, running, installs, root):
+        expires = time.time() + 8
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve() / 'Example'
+            folder.mkdir()
+            game = ({'appId': 42}, folder)
+            installs.return_value = [game]
+            image.return_value = folder / 'bin' / 'Example.exe'
+            self.assertEqual(games.perform('close:12', expires), 'not_installed')
+            self.assertEqual(games.perform('close:42', 0), 'unavailable')
+            desktop.return_value = 'locked'
+            self.assertEqual(games.perform('close:42', expires), 'locked')
+            desktop.return_value = 'ready'
+            running.return_value = 0
+            self.assertEqual(games.perform('close:42', expires), 'not_running')
+            running.return_value = 1
+            installs.return_value = [game, ({'appId': 7}, folder)]
+            self.assertEqual(games.perform('close:42', expires), 'ambiguous')
+            installs.return_value = [game]
+            windows.return_value = [10, 11]
+            self.assertEqual(games.perform('close:42', expires), 'ambiguous')
+            windows.return_value = [10]
+            image.return_value = folder.parent / 'Example-other' / 'Example.exe'
+            self.assertEqual(games.perform('close:42', expires), 'no_window')
+            image.return_value = folder / 'bin' / 'Example.exe'
+            pid.side_effect = [100, 200]
+            self.assertEqual(games.perform('close:42', expires), 'no_window')
+            pid.side_effect = None
+            post.assert_not_called()
+            self.assertEqual(games.perform('close:42', expires), 'close_requested')
+            post.assert_called_once_with(10)
+
+    @patch.object(games, 'booster')
+    @patch.object(games, 'catalog', return_value=[{'appId': 42, 'name': 'Example'}])
+    @patch.object(games, 'steam_root', return_value=Path('/fake'))
+    @patch.object(games, 'desktop', return_value='ready')
+    def test_booster_uses_only_catalog_names(self, desktop, root, catalog, adapter):
+        expires = time.time() + 8
+        for job in ['close:-42', 'boost:42:custom', 'run:42', 'launch:42', 'boost:game.exe']:
+            self.assertEqual(games.perform(job, expires), 'unavailable')
+        self.assertEqual(games.perform('boost:43', expires), 'not_installed')
+        self.assertEqual(games.perform('boost:42', 0), 'unavailable')
+        desktop.return_value = 'locked'
+        self.assertEqual(games.perform('boost:42', expires), 'locked')
+        adapter.assert_not_called()
+        desktop.return_value = 'ready'
+        for action in ['boost_status', 'boost']:
+            adapter.return_value.run.return_value = 'accelerated'
+            self.assertEqual(games.perform(action + ':42', expires), 'accelerated')
+            adapter.return_value.run.assert_called_with(action, 42, 'Example', expires, root.return_value)
+
+    @patch.object(games, 'DB', ':memory:')
+    @patch.object(games, 'request', return_value='busy')
+    def test_cli_dispatch(self, request):
+        for args in [['close'], ['boost', '0'], ['boost', '4294967296'], ['close', '42', 'extra'], ['kill', '42']]:
+            self.assertEqual(games.main(args), {'status': 'unavailable'})
+        request.assert_not_called()
+        for action in ['launch', 'close', 'boost', 'boost_status']:
+            self.assertEqual(games.main([action, '42']), {'status': 'busy'})
+            self.assertEqual(request.call_args.args[1], '42' if action == 'launch' else action + ':42')

@@ -1,5 +1,6 @@
 """Steam inventory over SSH and a short-lived interactive desktop worker."""
 import ctypes
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -73,14 +74,15 @@ def game(path):
         return
     if not directory or directory in ('.', '..') or re.search(r'[:/\\]', directory):
         return
-    if not (path.parent / 'common' / directory).is_dir():
+    location = path.parent / 'common' / directory
+    if not location.is_dir():
         return
     running = registry('\\Apps\\' + app, 'Running') == 1
     item = dict(appId=int(app), name=name, state=state(data, running))
     for key, field in [('buildid', 'buildId'), ('bytesdownloaded', 'downloaded'), ('bytestodownload', 'total')]:
         if (value := number(data, key)) is not None:
             item[field] = value
-    return item
+    return item, location
 
 
 def game_ids(root):
@@ -115,38 +117,44 @@ def game_ids(root):
     return ids
 
 
-def catalog(root):
+def installations(root):
     allowed = game_ids(root)
     libraries = {root}
     for key, path in fields(root / 'steamapps' / 'libraryfolders.vdf'):
         if key == 'path' and Path(path).is_absolute() and not path.startswith(('\\\\', '//')):
             libraries.add(Path(path))
-    games = {}
     for library in sorted(libraries):
         for path in sorted((library / 'steamapps').glob('appmanifest_*.acf')):
             try:
                 item = game(path)
             except (OSError, ValueError):
                 continue
-            if item and item['appId'] in allowed:
-                games[item['appId']] = item
-    return list(games.values())
+            if item and item[0]['appId'] in allowed:
+                yield item
 
 
-def steam_process(pid, root):
+def catalog(root):
+    return list({row['appId']: row for row, _ in installations(root)}.values())
+
+
+def process_image(pid):
     from ctypes import wintypes
     kernel = ctypes.windll.kernel32
     kernel.OpenProcess.restype = wintypes.HANDLE
     handle = kernel.OpenProcess(0x1000, False, pid)
     if not handle:
-        return False
+        return None
     try:
         path = ctypes.create_unicode_buffer(32768)
         size = wintypes.DWORD(len(path))
-        return bool(kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, path, ctypes.byref(size))
-                    and Path(path.value).resolve() == (root / 'steam.exe').resolve())
+        if kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, path, ctypes.byref(size)):
+            return Path(path.value).resolve()
     finally:
         kernel.CloseHandle(wintypes.HANDLE(handle))
+
+
+def steam_process(pid, root):
+    return process_image(pid) == (root / 'steam.exe').resolve()
 
 
 def steam_status():
@@ -202,6 +210,101 @@ def launch(app, expires):
     return 'launch_requested'
 
 
+def window_pid(hwnd):
+    from ctypes import wintypes
+    user = ctypes.windll.user32
+    handle = wintypes.HWND(hwnd)
+    user.GetWindow.restype = wintypes.HWND
+    if user.IsWindowVisible(handle) and not user.GetWindow(handle, 4):  # GW_OWNER
+        pid = wintypes.DWORD()
+        if user.GetWindowThreadProcessId(handle, ctypes.byref(pid)):
+            return pid.value
+
+
+def desktop_windows():
+    from ctypes import wintypes
+    windows = []
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    @callback
+    def collect(hwnd, _):
+        windows.append(hwnd)
+        return True
+
+    if not ctypes.windll.user32.EnumWindows(collect, 0):
+        raise ctypes.WinError()
+    return windows
+
+
+def post_close(hwnd):
+    from ctypes import wintypes
+    return ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), 0x0010, 0, 0)  # WM_CLOSE
+
+
+def close_game(app, expires):
+    installed = list(installations(steam_root()))
+    folders = {folder for row, folder in installed if str(row['appId']) == app}
+    if not folders:
+        return 'not_installed'
+    if len(folders) != 1:
+        return 'ambiguous'
+    folder, = folders
+    location = folder.resolve(strict=True)
+    if (location.parent != folder.parent.resolve(strict=True) or folder.is_symlink()
+            or getattr(folder, 'is_junction', lambda: False)()
+            or any(other.resolve() == location and str(row['appId']) != app for row, other in installed)):
+        return 'ambiguous'
+    if registry('\\Apps\\' + app, 'Running') != 1:
+        return 'not_running'
+    matches = []
+    for hwnd in desktop_windows():
+        pid = window_pid(hwnd)
+        image = process_image(pid) if pid else None
+        if image and image.is_relative_to(location):
+            matches.append((hwnd, pid, image))
+    if not matches:
+        return 'no_window'
+    if len(matches) != 1:
+        return 'ambiguous'
+    hwnd, pid, image = matches[0]
+    if registry('\\Apps\\' + app, 'Running') != 1:
+        return 'not_running'
+    if process_image(pid) != image or window_pid(hwnd) != pid:
+        return 'no_window'
+    if desktop() != 'ready' or time.time() >= expires:
+        return 'unavailable'
+    return 'close_requested' if post_close(hwnd) else 'no_window'
+
+
+def booster():
+    spec = importlib.util.spec_from_file_location('booster', Path(__file__).with_name('booster.py'))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def perform(job, expires):
+    # Old rows contain a decimal app ID for launch or NULL for a desktop probe.
+    if job is None or APP_ID.fullmatch(job):
+        return launch(job, expires)
+    action, _, app = job.partition(':')
+    if action not in ('boost', 'boost_status', 'close') or not APP_ID.fullmatch(app):
+        return 'unavailable'
+    status = desktop()
+    if status != 'ready':
+        return status
+    if time.time() >= expires:
+        return 'unavailable'
+    if action == 'close':
+        return close_game(app, expires)
+    root = steam_root()
+    game = next((g for g in catalog(root) if str(g['appId']) == app), None)
+    if not game:
+        return 'not_installed'
+    return booster().run(action, int(app), game['name'], expires, root)
+
+
 def worker(db):
     with db:
         row = db.execute("UPDATE job SET status='claimed' WHERE status='pending' AND expires>? "
@@ -209,7 +312,7 @@ def worker(db):
     if row:
         request, app, expires = row
         try:
-            status = launch(app, expires)
+            status = perform(app, expires)
         except Exception:
             status = 'unavailable'
         with db:
@@ -223,13 +326,14 @@ def request(db, app):
         db.execute('DELETE FROM job WHERE expires <= ?', (time.time(),))
         if db.execute('SELECT 1 FROM job').fetchone():
             return 'busy'
-        db.execute("INSERT INTO job VALUES (?, ?, ?, 'pending')", (request_id, app, time.time() + 5))
+        db.execute("INSERT INTO job VALUES (?, ?, ?, 'pending')", (request_id, app, time.time() + 8))
     try:
-        deadline = time.monotonic() + 6
+        deadline = time.monotonic() + 9
         task = Path(os.environ['SystemRoot']) / 'System32' / 'schtasks.exe'
         subprocess.run([str(task), '/run', '/tn', TASK], creationflags=0x08000000,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        check=True, timeout=3)
+        row = None
         while time.monotonic() < deadline:
             row = db.execute('SELECT status FROM job WHERE id=?', (request_id,)).fetchone()
             if row and row[0] not in ('pending', 'claimed'):
@@ -242,6 +346,10 @@ def request(db, app):
 
 
 def main(args):
+    if args == ['check']:
+        if not callable(booster().run):
+            return dict(status='unsupported')
+        return dict(status='ok', count=len(catalog(steam_root())))
     if args == ['steam']:
         return dict(status=steam_status())
     if args == ['list']:
@@ -252,8 +360,12 @@ def main(args):
             return
         if args == ['probe']:
             return dict(status=request(db, None))
-        if len(args) == 2 and args[0] == 'launch' and APP_ID.fullmatch(args[1]):
-            return dict(status=request(db, args[1]))
+        if len(args) == 2 and APP_ID.fullmatch(args[1]) and int(args[1]) <= 4294967295:
+            action, app = args
+            if action == 'launch':
+                return dict(status=request(db, app))
+            if action in ('boost', 'boost_status', 'close'):
+                return dict(status=request(db, f'{action}:{app}'))
     return dict(status='unavailable')
 
 

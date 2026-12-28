@@ -34,7 +34,7 @@ test('Amadeus manifest exposes the native Identity contract', async () => {
     'amadeus_vps_subscription_overview',
     'amadeus_vps_subscription_detail',
   ]) assert.equal(tools.has(name), true, `missing VPS manifest tool: ${name}`);
-  for (const name of ['amadeus_market_overview', 'amadeus_market_quote', 'amadeus_market_intraday', 'amadeus_market_session', 'amadeus_market_movers', 'amadeus_market_constituents', 'amadeus_macos_host_status', 'amadeus_macos_host_processes', 'amadeus_ibm5100_snapshot', 'amadeus_ibm5100_catalog', 'amadeus_ibm5100_history', 'amadeus_ibm5100_wake', 'amadeus_ibm5100_shutdown', 'amadeus_ibm5100_games', 'amadeus_ibm5100_launch']) assert.equal(tools.has(name), true, `missing market/host manifest tool: ${name}`);
+  for (const name of ['amadeus_market_overview', 'amadeus_market_quote', 'amadeus_market_intraday', 'amadeus_market_session', 'amadeus_market_movers', 'amadeus_market_constituents', 'amadeus_macos_host_status', 'amadeus_macos_host_processes', 'amadeus_ibm5100_snapshot', 'amadeus_ibm5100_catalog', 'amadeus_ibm5100_history', 'amadeus_ibm5100_wake', 'amadeus_ibm5100_shutdown', 'amadeus_ibm5100_games', 'amadeus_ibm5100_launch', 'amadeus_ibm5100_prepare', 'amadeus_ibm5100_close', 'amadeus_ibm5100_boost_status', 'amadeus_ibm5100_boost']) assert.equal(tools.has(name), true, `missing market/host manifest tool: ${name}`);
   assert.equal(tools.has('amadeus_image_upscale'), true, 'missing image upscale manifest tool');
   assert.equal(tools.has('amadeus_web_image'), true, 'missing web image manifest tool');
   assert.equal(manifest.skills?.includes('skills/web-image'), true);

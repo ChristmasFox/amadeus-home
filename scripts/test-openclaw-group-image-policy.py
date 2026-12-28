@@ -45,18 +45,22 @@ class GroupImagePolicyTest(unittest.TestCase):
         group = {"tools": {"allow": previous}}
         prepare.ensure_group_image_policies({"groups": {"*": group}}, prepare.owner_tool_policy_keys("+15555550123"))
         power = ["amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown"]
-        self.assertEqual(group["tools"]["allow"], previous + power + ["amadeus_ibm5100_games", "amadeus_ibm5100_launch"])
+        self.assertEqual(group["tools"]["allow"], previous + power + prepare.WHATSAPP_GROUP_TOOLS[-6:])
         self.assertTrue(set(power).isdisjoint(previous))
 
     def test_upgrade_existing_whatsapp_power_policy(self):
         old = [*prepare.GROUP_IMAGE_TOOL_ALLOWLIST, "amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown"]
+        for prior in (old, old + ["amadeus_ibm5100_games", "amadeus_ibm5100_launch"]):
+            self.check_migration(prior)
+
+    def check_migration(self, old):
         group = {"tools": {"allow": old}}
         channel = {"groups": {"*": group}}
         with self.assertRaises(SystemExit):
             prepare.ensure_group_image_policies(channel)
         for _ in range(2):
             prepare.ensure_group_image_policies(channel, prepare.owner_tool_policy_keys("+15555550123"))
-            self.assertEqual(group["tools"]["allow"], old + ["amadeus_ibm5100_games", "amadeus_ibm5100_launch"])
+            self.assertEqual(group["tools"]["allow"], prepare.WHATSAPP_GROUP_TOOLS)
 
     def test_whatsapp_group_owner_and_nonowner_scope(self):
         keys = prepare.owner_tool_policy_keys("+15555550123")
@@ -87,8 +91,9 @@ class GroupImagePolicyTest(unittest.TestCase):
             self.assertIn("amadeus_ibm5100_snapshot", allow)
             self.assertIn("amadeus_ibm5100_catalog", allow)
             self.assertIn("amadeus_ibm5100_history", allow)
-            self.assertEqual(allow[-4:], ["amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown", "amadeus_ibm5100_games", "amadeus_ibm5100_launch"])
-            self.assertEqual(len(allow), 60)
+            self.assertEqual(allow[-4:], ["amadeus_ibm5100_prepare", "amadeus_ibm5100_close", "amadeus_ibm5100_boost_status", "amadeus_ibm5100_boost"])
+            self.assertEqual(allow[-8:-4], ["amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown", "amadeus_ibm5100_games", "amadeus_ibm5100_launch"])
+            self.assertEqual(len(allow), 64)
             self.assertEqual(len(allow), len(set(allow)), "no duplicates")
             self.assertTrue(set(prepare.GROUP_BASE_TOOL_ALLOWLIST) <= set(allow))
             self.assertTrue(set(prepare.GROUP_EXTRA_TOOL_ALLOWLIST) <= set(allow))

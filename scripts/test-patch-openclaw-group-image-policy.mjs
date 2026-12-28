@@ -61,6 +61,7 @@ const telegram = { ...base, conversation: { ...base.conversation, messageProvide
   policySessionKey: 'agent:main:telegram:group:fixture-group' } };
 assert.deepEqual(extendSenderPolicyForGroupImage(telegram).allow, amended.allow);
 const gamePolicy = { ...base.policy, groupPolicy: { allow: [
+  'amadeus_ibm5100_prepare', 'amadeus_ibm5100_close', 'amadeus_ibm5100_boost', 'amadeus_ibm5100_boost_status',
   'amadeus_ibm5100_games', 'amadeus_ibm5100_launch', 'amadeus_ibm5100_wake', 'amadeus_ibm5100_shutdown',
 ] } };
 assert.deepEqual(extendSenderPolicyForGroupImage({ ...base, policy: gamePolicy }).allow,

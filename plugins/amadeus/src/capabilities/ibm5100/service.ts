@@ -31,7 +31,10 @@ async function post(path: string, id: string, key: string, signal?: AbortSignal)
 
 export async function installedGames(key: string, signal?: AbortSignal) {
   const data = await post('/v1/games', randomBytes(32).toString('hex'), key, signal);
-  if (!Value.Check(inventory, data) || new Set(data.games.map(game => game.appId)).size !== data.games.length) return;
+  if (record(data) && data.status === 'unavailable' && Object.keys(data).length === 1) return;
+  if (!Value.Check(inventory, data) || new Set(data.games.map(game => game.appId)).size !== data.games.length) {
+    throw new Error('invalid game inventory');
+  }
   return data;
 }
 
@@ -55,15 +58,23 @@ export async function waitForSteam(key: string, current: () => boolean, signal?:
   return last;
 }
 
+const acceleration = ['client_starting', 'accelerated', 'not_accelerated', 'boost_requested', 'other_game', 'needs_attention', 'unsupported'];
+const desktop = ['locked', 'no_desktop', 'not_installed'];
 const statuses = {
   wake: ['wake_sent', 'already_online'],
   shutdown: ['shutdown_requested'],
-  launch: ['launch_requested', 'steam_starting', 'steam_login', 'locked', 'no_desktop', 'not_installed', 'running', 'update_required', 'updating'],
+  launch: ['launch_requested', 'steam_starting', 'steam_login', ...desktop, 'running', 'update_required', 'updating'],
+  close: [...desktop, 'close_requested', 'not_running', 'ambiguous', 'no_window'],
+  boost: [...desktop, ...acceleration],
+  boost_status: [...desktop, ...acceleration],
 };
 
-export async function submit(request: { action: 'wake' | 'shutdown' } | { action: 'launch'; appId: number },
+export type GameAction = 'launch' | 'close' | 'boost' | 'boost_status';
+export type Command = { action: 'wake' | 'shutdown' } | { action: GameAction; appId: number };
+
+export async function submit(request: Command,
   id: string, key: string, signal?: AbortSignal) {
-  const path = request.action === 'launch' ? '/v1/launch/' + request.appId : '/v1/' + request.action;
+  const path = '/v1/' + request.action + ('appId' in request ? '/' + request.appId : '');
   const data = await post(path, id, key, signal);
   return record(data) && typeof data.status === 'string' && [...statuses[request.action], 'duplicate', 'busy'].includes(data.status)
     ? data.status : 'unavailable';

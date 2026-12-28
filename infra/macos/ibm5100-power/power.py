@@ -30,10 +30,16 @@ exit $LASTEXITCODE
 LOCK = threading.Lock()
 READ_SLOT = threading.BoundedSemaphore(2)
 GAMES = r'py -3.12 -I "%LOCALAPPDATA%\Amadeus\Games\games.py"'
-LAUNCH = re.compile(r"/v1/launch/([1-9][0-9]{0,9})")
+GAME_PATH = re.compile(r"/v1/(launch|close|boost|boost_status)/([1-9][0-9]{0,9})")
 STEAM_WAIT = {"steam_starting", "steam_login"}
-LAUNCH_RESULTS = STEAM_WAIT | {"launch_requested", "locked", "no_desktop", "not_installed", "running",
-                  "busy", "unavailable", "update_required", "updating"}
+DESKTOP_RESULTS = {"locked", "no_desktop", "not_installed", "busy", "unavailable"}
+BOOST_RESULTS = {"accelerated", "not_accelerated", "other_game", "needs_attention", "unsupported"}
+GAME_RESULTS = {
+    "launch": STEAM_WAIT | {"launch_requested", "running", "update_required", "updating"},
+    "close": {"close_requested", "not_running", "ambiguous", "no_window"},
+    "boost": BOOST_RESULTS | {"boost_requested", "client_starting"},
+    "boost_status": BOOST_RESULTS | {"boost_requested", "client_starting"},
+}
 
 
 def private_value(name, pattern):
@@ -74,10 +80,13 @@ def shutdown():
     return "shutdown_requested" if result.returncode == 0 else "unavailable"
 
 
-def game_request(app_id=None, *, steam=False):
-    if app_id is not None and (type(app_id) is not int or not 1 <= app_id < 2**32):
-        raise ValueError("invalid Steam app ID")
-    command = GAMES + (" steam" if steam else " list" if app_id is None else f" launch {app_id}")
+def game_request(action, app_id=None):
+    if action in GAME_RESULTS and type(app_id) is int and 1 <= app_id < 2**32:
+        command = f"{GAMES} {action} {app_id}"
+    elif action in ("steam", "list") and app_id is None:
+        command = f"{GAMES} {action}"
+    else:
+        raise ValueError("invalid game operation")
     result = subprocess.run(SSH + [command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=12 if app_id else 7)
     if result.returncode or len(result.stdout) > 1_000_000:
@@ -85,12 +94,12 @@ def game_request(app_id=None, *, steam=False):
     data = json.loads(result.stdout)
     if not isinstance(data, dict):
         raise ValueError("invalid game response")
-    if steam:
+    if action == "steam":
         status = data.get("status")
         return status if isinstance(status, str) and status in STEAM_WAIT | {"ready"} else "unavailable"
     if app_id is not None:
         status = data.get("status")
-        return status if isinstance(status, str) and status in LAUNCH_RESULTS else "unavailable"
+        return status if isinstance(status, str) and status in DESKTOP_RESULTS | GAME_RESULTS[action] else "unavailable"
     games = data.get("games")
     if data.get("status") != "ok" or not isinstance(games, list):
         raise ValueError("invalid game list")
@@ -100,9 +109,22 @@ def game_request(app_id=None, *, steam=False):
     return {"status": "ok", "games": [{k: game[k] for k in fields if k in game} for game in games]}
 
 
+def compatible(path, previous, result):
+    if previous == "/v1/wake" and result in ("wake_sent", "already_online"):
+        return path.startswith(("/v1/boost/", "/v1/launch/"))
+    if path.startswith("/v1/boost/") and path == previous:
+        return result == "client_starting"
+    if path.startswith("/v1/launch/") and previous == path.replace("/launch/", "/boost/"):
+        return result in ("accelerated", "boost_requested", "client_starting")
+    return False
+
+
 def dispatch(path, request_id, timestamp):
-    launch = LAUNCH.fullmatch(path)
-    if not launch and path not in ("/v1/wake", "/v1/shutdown"):
+    game = GAME_PATH.fullmatch(path)
+    if game:
+        if game[1] == "boost_status" or int(game[2]) >= 2**32:
+            return "unavailable"
+    elif path not in ("/v1/wake", "/v1/shutdown"):
         return "unavailable"
     with closing(sqlite3.connect(ROOT / "audit.sqlite3", timeout=1)) as db:
         with db:
@@ -115,15 +137,15 @@ def dispatch(path, request_id, timestamp):
                                (request_id, now, path))
             if not added.rowcount:
                 return "duplicate"
-            recent = db.execute("SELECT 1 FROM requests WHERE id != ? AND created >= ? AND result != 'busy'",
-                                (request_id, now - 30)).fetchone()
-            if recent or LOCK.locked():
+            recent = db.execute("SELECT path, result FROM requests WHERE id != ? AND created >= ? AND result != 'busy'",
+                                (request_id, now - 30))
+            if LOCK.locked() or any(not compatible(path, prior, result) for prior, result in recent):
                 db.execute("UPDATE requests SET result='busy' WHERE id=?", (request_id,))
                 return "busy"
         with LOCK:
             try:
-                if launch:
-                    status = game_request(int(launch[1]))
+                if game:
+                    status = game_request(game[1], int(game[2]))
                 elif path == "/v1/wake":
                     status = wake(MAC)
                 else:
@@ -142,9 +164,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        launch = LAUNCH.fullmatch(self.path)
+        game = GAME_PATH.fullmatch(self.path)
         if ((self.path not in ("/v1/wake", "/v1/shutdown", "/v1/games", "/v1/steam")
-             and (not launch or int(launch[1]) >= 2**32)) or self.headers.get("Transfer-Encoding")
+             and (not game or int(game[2]) >= 2**32)) or self.headers.get("Transfer-Encoding")
                 or self.headers.get_all("Content-Length", ["0"]) != ["0"]):
             return self.reply(400, "unavailable")
         fields = ("X-Timestamp", "X-Request-Id", "X-Signature")
@@ -157,11 +179,14 @@ class Handler(BaseHTTPRequestHandler):
         message = f"{stamp}\n{rid}\n{self.path}".encode("ascii")
         if not hmac.compare_digest(hmac.digest(KEY, message, "sha256").hex(), signature):
             return self.reply(403, "unavailable")
-        if self.path in ("/v1/games", "/v1/steam"):
+        if self.path in ("/v1/games", "/v1/steam") or (game and game[1] == "boost_status"):
             if not READ_SLOT.acquire(blocking=False):
                 return self.reply(200, "busy")
             try:
-                data = game_request(steam=self.path == "/v1/steam")
+                if game:
+                    data = game_request(game[1], int(game[2]))
+                else:
+                    data = game_request("steam" if self.path == "/v1/steam" else "list")
             except (OSError, ValueError, subprocess.SubprocessError):
                 data = "unavailable"
             finally:

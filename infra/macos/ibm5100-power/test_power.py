@@ -87,6 +87,45 @@ class SignedRoutes(unittest.TestCase):
         self.assertEqual(self.run.call_args.args[0], power.SSH + [power.GAMES + ' steam'])
         self.assertEqual(self.db.execute('SELECT count(*) FROM requests').fetchone(), (0,))
 
+    def test_preparation_steps_are_distinct_and_scoped_to_one_game(self):
+        self.wake.return_value = 'already_online'
+        self.assertEqual(self.post('/v1/wake')['status'], 'already_online')
+        self.run.return_value.returncode = 0
+        self.run.return_value.stdout = b'{"status":"not_accelerated"}'
+        self.assertEqual(self.post('/v1/boost_status/7', 'b')['status'], 'not_accelerated')
+        self.assertEqual(self.run.call_args.args[0][-1], power.GAMES + ' boost_status 7')
+        self.run.return_value.stdout = b'{"status":"boost_requested"}'
+        self.assertEqual(self.post('/v1/boost/7', 'c')['status'], 'boost_requested')
+        self.assertEqual(self.post('/v1/boost/7', 'c')['status'], 'duplicate')
+        self.assertEqual(self.post('/v1/boost/7', 'd')['status'], 'busy')
+        self.assertEqual(self.post('/v1/launch/8', 'e')['status'], 'busy')
+        self.run.return_value.stdout = b'{"status":"launch_requested"}'
+        self.assertEqual(self.post('/v1/launch/7', 'f')['status'], 'launch_requested')
+        self.assertEqual(self.run.call_count, 3)
+
+    def test_only_unsubmitted_boost_can_continue(self):
+        self.run.return_value.returncode = 0
+        self.run.return_value.stdout = b'{"status":"client_starting"}'
+        self.assertEqual(self.post('/v1/boost/7')['status'], 'client_starting')
+        self.assertEqual(self.post('/v1/boost/8', 'b')['status'], 'busy')
+        self.run.return_value.stdout = b'{"status":"accelerated"}'
+        self.assertEqual(self.post('/v1/boost/7', 'c')['status'], 'accelerated')
+        self.assertEqual(self.post('/v1/boost/7', 'd')['status'], 'busy')
+        self.run.return_value.stdout = b'{"status":"launch_requested"}'
+        self.assertEqual(self.post('/v1/launch/7', 'e')['status'], 'launch_requested')
+
+    def test_close_is_explicit_and_uses_no_process_or_shell_input(self):
+        self.post('/v1/close/42', signed='/v1/launch/42', code=403)
+        for action in ['boost', 'close', 'boost_status']:
+            self.post('/v1/' + action + '/42%20/x', code=400)
+        self.run.assert_not_called()
+        self.run.return_value.returncode = 0
+        self.run.return_value.stdout = b'{"status":"close_requested"}'
+        self.assertEqual(self.post('/v1/close/42')['status'], 'close_requested')
+        self.assertEqual(self.run.call_args.args[0], power.SSH + [power.GAMES + ' close 42'])
+        self.shutdown.assert_not_called()
+        self.assertEqual(self.post('/v1/boost_status/42')['status'], 'unavailable')
+
     def test_timeout_does_not_retry(self):
         self.run.side_effect = subprocess.TimeoutExpired('test', 1)
         self.assertEqual(self.post('/v1/games')['status'], 'unavailable')
