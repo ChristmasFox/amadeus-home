@@ -4,8 +4,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { createDeliveryEnvelope, createVoiceDelivery } from '../src/delivery-envelope.js';
 import { applyReplyLink, trustedReplyLink, turnReplyLink } from '../src/reply-links.js';
 import { registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
-import { deliveryRuns } from '../src/delivery-runs.js';
-import { registerDeliveryBoundary, DELIVERY_BOUNDARY_GLOBAL, type WhatsAppDeliveryPort } from '../src/delivery-boundary.js';
+import { DELIVERY_BOUNDARY_GLOBAL, type WhatsAppDeliveryPort } from '../src/delivery-boundary.js';
 
 const ORIGINS = ['https://pubg.example.test'];
 const LINK = 'https://pubg.example.test/s/3Xpoo-lXol4pf4Mgy4dpWA';
@@ -51,29 +50,6 @@ test('a retold answer gains the link as its last line, once; invented share link
   assert.equal((applyReplyLink(voice, LINK).parts[1] as { text: string }).text, `昨天 12 局\n\n🔗 ${LINK}`);
 });
 
-test('a refusal blocks only its run’s share link in either finalize order, and an approved retry can restore it', async () => {
-  const boundary = registerDeliveryBoundary({ on() {}, config: {}, logger: { info() {}, warn() {} } } as unknown as OpenClawPluginApi);
-  const prepare = async (runId: string, answer: string) => {
-    const wire = JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: answer }] });
-    return (await deliveryRuns.prepare(runId, wire)).parts;
-  };
-  for (const runId of ['block-first', 'link-first', 'approved-retry', 'other-run']) {
-    deliveryRuns.start({ ...context, runId, deliveryId: runId + ':delivery' });
-    if (runId === 'block-first') boundary.setReplyLinkBlocked(runId, true);
-    deliveryRuns.setReplyLink(runId, LINK);
-    if (runId === 'link-first' || runId === 'approved-retry') boundary.setReplyLinkBlocked(runId, true);
-  }
-  const refusal = [{ kind: 'text', text: '无法核实。' }];
-  assert.deepEqual(await prepare('block-first', '无法核实。'), refusal);
-  assert.deepEqual(await prepare('link-first', `无法核实。\n🔗 ${LINK}`), refusal);
-  const approved = [{ kind: 'text', text: `已核实。\n\n🔗 ${LINK}` }];
-  assert.deepEqual(await prepare('other-run', '已核实。'), approved);
-  boundary.setReplyLinkBlocked('approved-retry', false);
-  const pending = prepare('approved-retry', '已核实。');
-  boundary.setReplyLinkBlocked('approved-retry', true);
-  assert.deepEqual(await pending, approved);
-});
-
 test('reproduced 昨日战绩: the WhatsApp delivery ends a paraphrased answer with the tool link', async () => {
   const hooks = new Map<string, Array<(...args: any[]) => any>>();
   const api = {
@@ -97,12 +73,17 @@ test('reproduced 昨日战绩: the WhatsApp delivery ends a paraphrased answer w
     plan.replyOptions.onAgentRunStart(runId);
     for (const hook of hooks.get('before_prompt_build') ?? []) hook({}, { runId, sessionKey, channel: 'whatsapp', inputProvenance: { kind: 'external_user' } });
     const wire = JSON.stringify({ version: 2, silent: false, parts: [{ kind: 'text', text: answer }] });
-    for (const hook of hooks.get('before_agent_finalize') ?? []) hook({ runId, sessionKey, lastAssistantMessage: wire, messages: [...messages, { role: 'assistant', content: [{ type: 'text', text: wire }] }] }, { sessionKey, trigger: 'user' });
+    for (const hook of hooks.get('before_agent_finalize') ?? []) await hook({ runId, sessionKey, lastAssistantMessage: wire, messages: [...messages, { role: 'assistant', content: [{ type: 'text', text: wire }] }] }, { sessionKey, trigger: 'user' });
     await plan.delivery.deliver({ text: wire }, { kind: 'final' });
   };
   await turn('links-yesterday', [user('昨日战绩'), shared()], '昨天全队一共 12 局，吃鸡 1 场！');
   await turn('links-friendly-fire', [user('谁误伤了我'), tool('pubg_query_team_damage', { status: 'ok', displayText: '误伤 2 次' })], `你被误伤 2 次\n🔗 ${FAKE}`);
-  assert.deepEqual(sent, [`昨天全队一共 12 局，吃鸡 1 场！\n\n🔗 ${LINK}`, '你被误伤 2 次']);
+  const full = '🏆 昨日战绩\n🥇 PlayerA · 击倒转杀率 40%（8/20）\n\n你还真是身兼两职。';
+  const focused = '昨天没有夺冠。遥测没有语音记录。';
+  await turn('full-scoreboard', [user('昨日战绩'), shared()], full);
+  await turn('focused-answer', [user('赢的那局谁在指挥？'), tool('pubg_query_stats',
+    {status:'ok', facts:{rows:[{values:{wins:0}}]}})], focused);
+  assert.deepEqual(sent, [`昨天全队一共 12 局，吃鸡 1 场！\n\n🔗 ${LINK}`, '你被误伤 2 次', `${full}\n\n🔗 ${LINK}`, focused]);
 });
 
 test('reply link origins are read as https origins only', async () => {

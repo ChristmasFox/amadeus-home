@@ -10,13 +10,9 @@ import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Static, Type, type TSchema as TypeSchema } from 'typebox';
 import { openClawConversationAdapter } from './adapters/openclaw.js';
 import { commentaryAddressRule } from './group-addressing.js';
-import { comparisonGuide, completeTeamReport, teamReplyGuide, teamRoastStyle } from './team-commentary.js';
-import { isWhatsAppGroup } from './turn-keys.js';
+import { comparisonGuide, teamRoastStyle } from './team-commentary.js';
 import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
 import { LabPubgApiClient } from './player-checks.js';
-import { registerPubgEvidenceGuard, takeTeamReportCall } from './evidence-guard.js';
-import { registerPubgRepeatGuard } from './repeat-guard.js';
-import { registerEmptyReplyGuard } from './empty-reply-guard.js';
 import { IGNORED_RECENT_MATCHES, recentMatchesIgnored, statsSelector } from './recent-matches.js';
 import { registerDailyReviewService } from './daily-review-service.js';
 import { dailyStatsSource } from './daily-review-stats.js';
@@ -212,7 +208,6 @@ const DataSourceRangeSchema = Type.Object({
 }, { additionalProperties: false });
 export const ToolOutputSchema = Type.Object({
   status: ToolOutputStatus,
-  evidenceOnly: Type.Optional(Type.Boolean()),
   data: Type.Unknown(),
   coverage: Type.Object({
     status: Type.String(),
@@ -836,7 +831,7 @@ function focusedStats(details: UnknownRecord, metrics: readonly string[]) {
     const values = Object.entries(record(row?.values) ?? {}).filter(([key]) => fields.has(key));
     return { label: row?.label, values: Object.fromEntries(values) };
   });
-  return { groupBy: view.groupBy, rows, range: view.dataSourceRange, asOf: details.asOf };
+  return { groupBy: view.groupBy, rows, range: details.dataSourceRange, asOf: details.asOf };
 }
 
 function finite(value: unknown): number | undefined {
@@ -1066,9 +1061,9 @@ export function jsonToolResult(
     return textResult(JSON.stringify({ status: 'error', error, displayText: error.reason }),
       { ...shared, status: 'error', error, displayText: error.reason });
   }
-  if (mobile && name==='pubg_query_stats' && completeTeamReport(shared)) {
+  if (mobile && name === 'pubg_query_stats' && shared.status === 'ok' && record(shared.coverage)?.complete === true) {
     shared.displayText=mobile;
-    shared.replyGuide='完整保留 displayText 手机列表与排版，末尾按当前人设点名调侃一句，别加点评标签。链接由系统附加。';
+    shared.replyGuide = '用户要战绩榜时，先原样输出完整 displayText，保留首行标题、单行汇总、各玩家列表和冠军队对比，再另起一段点评。链接由系统附加。单项追问按问题直接作答。' + teamRoastStyle;
   }
   if (envelope.error?.code === 'invalid_selector') {
     shared.replyGuide = `工具参数缺少或无效（${envelope.error.reason}）：请修正参数后立即重新调用工具（例如今日/昨日传 selector: { type: "relative_period", value: "today" }），不要把参数错误说成官方数据源故障。`;
@@ -1147,9 +1142,7 @@ export function jsonToolResult(
     if (SLIM_PUBG_DISPLAY_TOOLS.has(name) && typeof shared.displayText === 'string' && shared.displayText.trim()) {
       const presentation = record(shared.presentation);
       let replyGuide = typeof shared.replyGuide === 'string' ? shared.replyGuide : undefined;
-      if (groupReport && name === 'pubg_query_stats' && completeTeamReport(shared)) {
-        replyGuide = teamReplyGuide;
-      } else if (
+      if (
         name === 'pubg_query_stats' && presentation?.type === 'pubg_stats' &&
         (shared.status === 'ok' || shared.status === 'partial') &&
         STATS_EXAMPLE_SUFFIX && replyGuide?.endsWith(STATS_EXAMPLE_SUFFIX) &&
@@ -1237,11 +1230,10 @@ function makeTool<Schema extends TypeSchema>(
     ...(DIRECT_ONLY_TOOL_NAMES.has(name) ? { catalogMode: 'direct-only' as const } : {}),
     parameters,
     outputSchema: ToolOutputSchema,
-    async execute(toolCallId, rawParams, signal) {
+    async execute(_toolCallId, rawParams, signal) {
       try {
-        const groupReport = name === 'pubg_query_team_damage'
-          ? isWhatsAppGroup(toolContext.sessionKey ?? '')
-          : name === 'pubg_query_stats' && takeTeamReportCall(toolCallId, toolContext);
+        const groupReport = name === 'pubg_query_team_damage' &&
+          /(?:^|:)whatsapp:(?:[^:]+:)?group:/u.test(toolContext.sessionKey ?? '');
         const input = rawParams as Static<Schema>;
         const displayTimezone = configString(config, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai';
         const service = serviceFor(config);
@@ -1295,19 +1287,18 @@ function makeTool<Schema extends TypeSchema>(
               console.warn('pubg analysis coverage',analysis.view,status,analysis.ranks?'rank':'telemetry');
             }
             const base=jsonToolResult(name,result,displayTimezone);
-            return textResult(JSON.stringify(payload),{...base.details as object,evidenceOnly:true,status,data:{analysis:facts},replyGuide:payload.replyGuide});
+            return textResult(JSON.stringify(payload),{...base.details as object,status,data:{analysis:facts},replyGuide:payload.replyGuide});
           }
         }
-        // Evidence for a focused answer must never be registered as a deliverable card.
         if (stats && (operation === 'detail' || tactical) && !result.error) {
           const base = jsonToolResult(name, result, displayTimezone);
           const details = base.details as UnknownRecord;
           if (details.status === 'error') return base;
           const evidence = {
             status: details.status, facts: focusedStats(details, stats.metrics), coverage: details.coverage,
-            replyGuide: '仅依据所查竞技数据回答原问题，先核实前提，缺证据就说明。无需附榜或链接。' + comparisonGuide,
+            replyGuide: '仅依据所查竞技数据回答原问题，先核实前提，缺证据就说明。以 coverage.complete 和 queryCovered 判断覆盖情况，不能单凭 coverageStart 或首局时间推断漏场。无需附榜或链接。' + comparisonGuide,
           };
-          return textResult(JSON.stringify(evidence), { ...details, evidenceOnly: true, replyGuide: evidence.replyGuide });
+          return textResult(JSON.stringify(evidence), { ...details, replyGuide: evidence.replyGuide });
         }
         return jsonToolResult(name, result, displayTimezone, queryShareFor(name, config), groupReport,mobile?.text);
       } catch (error) {
@@ -1640,9 +1631,6 @@ const entry = defineToolPlugin({
 const registerTools = entry.register;
 entry.register = (api) => {
   registerTools(api);
-  registerPubgEvidenceGuard(api);
-  registerPubgRepeatGuard(api);
-  registerEmptyReplyGuard(api);
   registerDailyReviewService(api, (config, group) => dailyStatsSource(
     () => serviceFor(config as PluginConfig),
     configString(config as PluginConfig, 'timezone', 'PUBG_TIMEZONE') ?? 'Asia/Shanghai',

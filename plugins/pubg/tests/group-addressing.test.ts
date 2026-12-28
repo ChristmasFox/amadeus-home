@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { groupNames, type ReadGroupRoster } from '../src/group-addressing.js';
-import { completeTeamReport, teamParagraph } from '../src/team-commentary.js';
-import { jsonToolResult } from '../src/index.js';
-import { FIXTURES } from './shared-glue-fixtures.js';
 
 const group = '123-456@g.us';
 const account = 'SG_LabmemNo004';
@@ -16,24 +13,13 @@ const members: ReadGroupRoster = id => [
   player('absent', '小光'), player(account, '别群昵称', 'another@g.us'),
 ].filter(r => r.scopeId === id);
 
-function card() {
-  const { tool, envelope } = FIXTURES.stats_ok;
-  const block = jsonToolResult(tool, structuredClone(envelope) as never).content[0]!;
-  assert.equal(block.type, 'text');
-  return completeTeamReport(JSON.parse(block.text))!;
-}
-
-test('only the current group and displayed players contribute forms of address, in prose only', () => {
-  const report = card();
-  const names = groupNames(members, group, report.players.keys())!;
-  assert.equal(names.forChat('**004 是助攻王**，布丁给 SG_LabmemNo007 还是 kim_kkl？', true), '**阿蓝 是助攻王**，布丁给 小雨 还是 Kite？');
-  assert.equal(names.forChat('别把 0045、SG_LabmemNo004x 和 absent 认错。'), '别把 0045、SG_LabmemNo004x 和 absent 认错。');
-  assert.equal(names.forChat('给 SG_LABMEMNO004！'), '给 阿蓝！');
-  assert.equal(teamParagraph('004 是伤害第一，007 是救援王。', report, names), '阿蓝 是伤害第一，小雨 是救援王。');
-  assert.equal(teamParagraph('小雨是救援王，布丁分给阿蓝。', report, names), '小雨是救援王，布丁分给阿蓝。');
-  const elsewhere = groupNames(members, 'another@g.us', report.players.keys());
-  assert.equal(teamParagraph('004 的助攻很抢眼。', report, elsewhere), '别群昵称 的助攻很抢眼。');
-  assert.equal(teamParagraph('004 的助攻很抢眼。', report), '004 的助攻很抢眼。');
+test('scoreboard names use exact accounts from the current group', () => {
+  const names = groupNames(members, group, [account, other])!;
+  assert.equal(names.forChat(account.toUpperCase()), '阿蓝');
+  assert.equal(names.forChat(other), '小雨');
+  assert.equal(names.forChat('004'), '004');
+  assert.equal(names.forChat('kim_kkl'), 'kim_kkl');
+  assert.equal(groupNames(members, 'another@g.us', [account])?.forChat(account), '别群昵称');
 });
 
 test('addressing fails closed on ambiguity, wrong groups and unsafe addresses', () => {
@@ -48,6 +34,6 @@ test('addressing fails closed on ambiguity, wrong groups and unsafe addresses', 
   assert.equal(groupNames(() => [player(account, '小雨'), player(other, '小雨')], group, visible), undefined);
   assert.equal(groupNames(() => [player(account, '小雨'), player(account, '小蓝')], group, visible), undefined);
   const overlap = groupNames(members, group, [...visible, 'other004'])!;
-  assert.equal(overlap.forChat('004 和 SG_LabmemNo004'), '004 和 阿蓝');
+  assert.equal(overlap.forChat('004 和 SG_LabmemNo004'), '004 和 SG_LabmemNo004');
   assert.equal(overlap.forChat('007 次、007.5 伤害、助攻 007、007 伤害，全是统计。'), '007 次、007.5 伤害、助攻 007、007 伤害，全是统计。');
 });

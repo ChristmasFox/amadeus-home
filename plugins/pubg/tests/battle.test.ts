@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { battle } from '../src/battle.js';
 import { scoreboard } from '../src/scoreboard.js';
-import { droppedReplyFacts } from '../src/evidence-guard.js';
 import { currentRanks } from '../src/opponent-ranks.js';
 import type { NormalizedMatch } from '@rine-kit/pubg-domain';
 
@@ -51,7 +50,7 @@ test('friendly fire, duplicate hit and revive do not inflate opening, accuracy o
   assert.deepEqual(r.champion, r.us);
   assert.equal(battle([], ['a']), undefined);
 });
-test('mobile rows sort tied KD by average, keep missing data unknown and guard the exact card', () => {
+test('mobile rows sort tied KD by average, keep missing data unknown', () => {
   const games = [
     {
       matchId: 'one',
@@ -75,25 +74,6 @@ test('mobile rows sort tied KD by average, keep missing data unknown and guard t
   assert.match(text, /🥇 \*\*Player_b/);
   assert.match(text, /50.0%/);
   assert.match(scoreboard(games, new Map(), '昨日战绩').text, /遥测覆盖 0\/1/);
-  const receipt = {
-    cardVersion: 2,
-    status: 'ok',
-    coverage: { complete: true, status: 'OK' },
-    displayText: text,
-    presentation: {
-      type: 'pubg_stats',
-      status: 'ok',
-      operation: 'report',
-      groupBy: 'player',
-      rows: [{ label: 'Player_a', values: { kd: 1 } }],
-    },
-  };
-  const messages = [
-    { role: 'user' },
-    { role: 'toolResult', toolName: 'pubg_query_stats', content: JSON.stringify(receipt) },
-  ];
-  assert.deepEqual(droppedReplyFacts(messages, text), []);
-  assert.ok(droppedReplyFacts(messages, text.slice(0, 80)).length);
 });
 test('unavailable season API never implies unranked', async () => {
   const result = await currentRanks(undefined, ['account.a'], 'squad');

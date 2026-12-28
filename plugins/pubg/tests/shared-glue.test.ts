@@ -4,7 +4,6 @@ import test from 'node:test';
 import { Value } from 'typebox/value';
 import { PUBG_SKILL_RULES } from '@rine-kit/pubg-reply';
 import { jsonToolResult, ToolOutputSchema } from '../src/index.js';
-import { assessPubgEvidence } from '../src/semantic-review.js';
 import { FIXTURES } from './shared-glue-fixtures.js';
 
 /*
@@ -158,7 +157,7 @@ test('only complete group damage with confirmed hits invites a roast, without ch
   assert.doesNotMatch(empty.replyGuide, /吐槽|点评/u);
 });
 
-test('complete team damage rows retain every direction damage required by reply-check', async () => {
+test('complete team damage rows retain the totals for every direction', async () => {
   const result = jsonToolResult('pubg_query_team_damage', {
     asOf: '2026-11-25T03:00:00.000Z',
     metricVersion: 'pubg-metrics-v1',
@@ -203,13 +202,22 @@ test('complete team damage rows retain every direction damage required by reply-
   ]);
   assert.match(output.displayText, /📊 \*\*总计：\*\*/u);
   assert.match(output.displayText, /🎯 \*\*误伤明细\*\*/u);
-  const { missingReplyFacts } = await import('@rine-kit/presentation');
-  assert.deepEqual(missingReplyFacts(output.presentation as never, output.displayText), []);
 });
 
-test('the skill file Lab loads is the same text the shared package carries (no drift)', () => {
+test('Lab keeps shared data and identity rules with local card and focused lookup instructions', () => {
   const skill = readFileSync(new URL('../skills/pubg/SKILL.md', import.meta.url), 'utf8');
-  assert.equal(skill.split('---').slice(2).join('---').replace(/^\n+/u, ''), PUBG_SKILL_RULES);
+  const body = skill.split('---').slice(2).join('---').replace(/^\n+/u, '');
+  const expected = PUBG_SKILL_RULES
+    .replace(/such a request;[^\n]+/, 'such a request.')
+    .replace(/  A repeated or teasing re-ask[^\n]+\n[^\n]+/,
+      '  Choose the reply format from the current request. Use `operation=detail`\n' +
+      '  for focused lookups and premise checks. Answer directly from the facts.\n' +
+      '  Scoreboards use `operation=report`. Keep the mobile layout for a full report.')
+    .replace('- Every native PUBG result also contains a validated', '- Card results contain a validated')
+    .replace('- Every PUBG result for a user-facing answer carries', '- Each card carries')
+    .replace('- Every native PUBG result carries a validated presentation and canonical', '- Card results carry a validated presentation and canonical')
+    .replace(/  Collapsing the block[^\n]+\n[^\n]+\n/, '');
+  assert.equal(body, expected);
 });
 
 test('large search preserves ordered match IDs and search handle as complete JSON', () => {
@@ -261,12 +269,5 @@ test('oversized per-match weapon lines preserve a partial coverage receipt and b
   assert.equal(model.verifiedMatches, 50);
   assert.equal(model.weaponCoverageComplete, false);
   assert.deepEqual(model.weaponTotals, [row]);
-  const turn = [
-    { role: 'user', content: 'period review' },
-    { role: 'assistant', content: [{ type: 'toolCall', id: 'review', name: tool, arguments: {} }] },
-    { role: 'toolResult', toolName: tool, toolCallId: 'review', isError: false, content: result.content },
-  ];
-  assert.equal(assessPubgEvidence(turn, 'individual', 'self'), 'verified');
-  assert.equal(assessPubgEvidence(turn, 'unknown', 'self'), 'missing_data');
   assert.equal(model.error, undefined);
 });

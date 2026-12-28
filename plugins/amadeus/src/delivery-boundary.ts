@@ -4,8 +4,7 @@ import { latestArtwork, latestStickerPackContinuation, nativeArtReceipt, resolve
 import { cappedStickerOrder } from './art-failure.js';
 import { foregroundArt } from './sticker-stock.js';
 import { structured, record } from './intent/structured.js';
-import { currentDraftReview } from './intent/draft.js';
-import { damageQuestion, decide, requestQuestion } from './intent/review.js';
+import { decide } from './intent/review.js';
 import { StickerDuel } from './sticker-duel.js';
 import { StickerChoice } from './sticker-choice.js';
 import { deliverSticker, type StickerRequest, type StickerDeliveryOptions } from './sticker.js';
@@ -29,14 +28,13 @@ import { fallbackMessage, createImageGenerationMessageEnricher, type ImageGenera
 import { ImageGenerationLifecycleCoordinator } from './image-generation-lifecycle.js';
 import { settleTelegramDelivery } from './telegram-runtime.js';
 import { deliveryRuns, type ArtPlan } from './delivery-runs.js';
-import { decodeAgentReply } from './delivery-decoder.js';
 import { createTextDelivery, validateDeliveryEnvelope, type AttachmentPart, type DeliveryEnvelope } from './delivery-envelope.js';
 import { deliverySettlementState, settleDelivery, type DeliveryReceipt } from './delivery-settlement.js';
 import { createDeliverySpeech } from './delivery-speech.js';
 import { speakerVoiceForSessionKey } from './speech-profile.js';
 import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
 import { taskIntro, type TaskIntro } from './task-intro.js';
-import { extractReactTag, reactAfterDelivery, stripReactFromEnvelope } from './whatsapp-react.js';
+import { extractReactTag, reactAfterDelivery } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 import { deliverDelegation, deliverDirectMayuriArt, duplicateArtwork, observeArtwork } from './art-delegate.js';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
@@ -449,20 +447,6 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       } });
       return complete === 'yes';
     },
-    async reviewPubgRequest(body: string, session: string, messageId?: string) {
-      const bound = intentCoordinator.turnIntentFor(session);
-      const intent = bound && messageId && bound.messageId === messageId && bound.mode === 'active' ? bound.intent : undefined;
-      if (intent?.kind === 'classified' && intent.toolDomain && intent.toolDomain.probability >= 0.85 &&
-          intent.toolDomain.value !== 'pubg') return { scope: 'none' };
-      const { scope, damage } = await review({ message: body.slice(0, 1200) }, { scope: requestQuestion, damage: damageQuestion });
-      if (damage === 'today' || damage === 'yesterday' || damage === 'day_before_yesterday') return { scope: 'none', damagePeriod: damage };
-      if (!scope || scope === 'none') return { scope: 'none' };
-      const result = await structured(api.config, WORKSHOP_MODEL, 4000)(
-        '仅当明确指定最后若干局比赛时输出 {"count":正整数}。时间范围、序号、矛盾的选择或数量不明确时输出空对象。',
-        { message: body.slice(0, 1200) });
-      const n = record(result) ? result.count : undefined;
-      return { scope, ...(typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 100 ? { count: n } : {}) };
-    },
     async planDaily(input: object) {
       const result = await structured(api.config, WORKSHOP_MODEL, 30000)(
         '你是竞技四排分析师，阅读 facts 战报后，挑选值得验证的假设，设计2至4个互补的遥测查询，至少一个能检验另一种解释。' +
@@ -508,10 +492,6 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       ).filter(line => line && !/\{\{|\}\}|[@\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|(?:https?|media|file|data|ftp|javascript):|\[\[|\d{7}/iu.test(line.normalize('NFKC')));
       const text = lines.join('\n\n');
       return text && text.length <= 1050 ? text : undefined;
-    },
-    async reviewPubgClaim(input: { runId?: string; raw: string; messages: unknown[] }) {
-      const result = await currentDraftReview(api, input.runId, input.raw, input.messages, options.intentFetch);
-      return result.claim ?? 'unknown';
     },
     stickerDuel,
     intentMode(): IntentMode {
@@ -621,18 +601,6 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       if (route.continuation) brief.continuation = route.continuation;
       turn.owner = runId;
       return true;
-    },
-    setReplyLinkBlocked(runId: string, blocked: boolean): void {
-      deliveryRuns.setReplyLinkBlocked(runId, blocked);
-    },
-    projectTextDraft(raw: string, runId = 'draft'): string | undefined {
-      const origin = deliveryRuns.originFor(runId) ?? 'external_user';
-      if (origin !== 'external_user') return;
-      const draft = decodeAgentReply({ runId, sessionKey: 'draft', channel: 'whatsapp', origin }, raw);
-      if (draft.status !== 'structured') return;
-      const { envelope } = stripReactFromEnvelope(draft.envelope);
-      if (envelope.silent || !envelope.parts.every(part => part.kind === 'text')) return;
-      return envelope.parts.map(part => part.text).join('\n\n');
     },
     async animationNotice(runId: string, sessionKey: string, kind: ImageGenerationMessageKind, subject: string, animationStatus?: AnimationStatus, queue?: Promise<void>, intro: TaskIntro & { deliverAs?: 'self' | 'mayuri' } = {},
       subscribe?: (update: (stage: AnimationStage) => void) => void): Promise<string> {

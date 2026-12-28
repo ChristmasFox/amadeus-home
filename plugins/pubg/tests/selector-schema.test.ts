@@ -318,7 +318,20 @@ test('strict adapters filling optional analysis fields cannot silently filter a 
   assert.equal(focus.displayText, undefined);
   assert.equal(focus.presentation, undefined);
   assert.equal(focus.replyLink, undefined);
-  assert.equal((detail.details as {evidenceOnly?:boolean}).evidenceOnly, true);
   const unavailable = await tool.execute('review', { ...args, operation: 'review' });
   assert.equal((unavailable.details as { status: string }).status, 'error');
+});
+
+test('PUBG provides tools and a daily service without intercepting chat turns or tool calls', () => {
+  const hooks: string[] = [];
+  const services: string[] = [];
+  entry.register({
+    config: {}, pluginConfig: {}, logger: { info() {}, warn() {} },
+    on: (name: string) => hooks.push(name),
+    registerTool() {},
+    registerService: (service: {id: string}) => services.push(service.id),
+  } as never);
+  assert.deepEqual(hooks, []);
+  assert.deepEqual(services, ['pubg-daily-review']);
+  assert.equal(createRegisteredTools({}, {}).size, 12);
 });

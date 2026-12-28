@@ -38,7 +38,7 @@ A bare record request that names no one and has no “我”, such as “今日�
 “昨日战绩”“今天战绩” or “@Kurisu 昨天战绩”, is a whole-team request: call the
 PUBG tool directly with `team=true` and the period selector. Do not call
 `identity_resolve` first for it. Never carry a player from earlier chat into
-such a request; the plugin also forces `team=true` on a bare record turn.
+such a request.
 
 A bare **战报** (“昨日战报”“昨天战报”“今日战报”, also “日报”) is the same thing: the
 team's record card, not one person's. It also uses `team=true` and only
@@ -73,8 +73,9 @@ Tool rules:
   the numeric/event facts. The native tool reads the persistent SQLite cache
   and applies its default refresh policy, so do not answer directly from
   conversation context.
-  A repeated or teasing re-ask (“第四遍了”) still calls the tool and still gets the full
-  card block; earlier shorter replies in this session are not a format to copy.
+  Choose the reply format from the current request. Use `operation=detail`
+  for focused lookups and premise checks. Answer directly from the facts.
+  Scoreboards use `operation=report`. Keep the mobile layout for a full report.
 - Resolve a person before a person-specific PUBG query. For “我”, call
   `identity_resolve` with `reference=self`; for a nickname or mention, resolve
   the group-scoped/global alias or trusted mention first. Pass the returned
@@ -161,17 +162,15 @@ Tool rules:
 - Preserve the returned `status`, `coverage`, `asOf`, `metricVersion`,
   `queryResolved`, and `evidenceRefs` while explaining results. `partial`,
   `no_matches`, and `error` are meaningful outcomes, not successful data.
-- Every native PUBG result also contains a validated `presentation` contract
+- Card results contain a validated `presentation` contract
   and canonical `displayText`. Use `displayText` as the factual response block
   and preserve the raw envelope/evidence alongside it; do not reconstruct a
   second user-facing summary from raw JSON.
-- Every PUBG result for a user-facing answer carries `replyGuide`: the reply shape
+- Each card carries `replyGuide`: the reply shape
   for that kind of answer (战绩 cards, 队内误伤账本, match lists, comparisons,
   reviews) and how to report no_matches, partial or failed results. Follow it:
   keep the whole `displayText` block with its numbers, titles and bold markers,
   swap account names for the roster's 称呼, and add Kurisu's voice around it.
-  Collapsing the block into short bullets is a wrong answer even when every
-  remaining number is correct; a repeated question still gets the full block.
 - When `displayText` ends with a `🔗 https://…/s/…` line, that is the no-login
   share page for exactly the matches in this answer. Keep that line verbatim as
   the last line of the reply; never edit, shorten, re-host or invent such a link,
@@ -183,7 +182,7 @@ Tool rules:
   `dataSourceRange`/`fromLocal` with the presentation formatter: same-local-day
   times use `HH:mm`, cross-day values use `YYYY-MM-DD HH:mm`, and unknown values
   stay unknown. Never print raw UTC clock components as if they were local time.
-- Every native PUBG result carries a validated presentation and canonical
+- Card results carry a validated presentation and canonical
   `displayText`. For final factual replies, use `displayText` instead of
   reconstructing facts from raw fields; preserve evidence and any returned
   local source range as 数据来源时间范围, and render `dataUpdatedAt` as 数据更新时间

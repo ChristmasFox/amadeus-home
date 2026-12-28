@@ -1,5 +1,5 @@
 import { rejectSpeechDraft } from './speech-plan.js';
-import { currentDraftReview } from './intent/draft.js';
+import { reviewSpeechDependency } from './intent/draft.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { onceLogger } from './dm-digest.js';
 import { chatKind } from './remember.js';
@@ -128,7 +128,7 @@ export function registerTruncatedOutputGuard(api: OpenClawPluginApi): void {
     const session = event.sessionKey ?? context.sessionKey;
     const raw = event.lastAssistantMessage;
     if (run && raw && session?.includes(':whatsapp:') && context.trigger === 'user' && event.messages?.length) {
-      return currentDraftReview(api, run, raw, event.messages).then(result => {
+      return reviewSpeechDependency(api, run, raw, event.messages).then(result => {
         if (result.speech === 'invalid') rejectSpeechDraft(run, raw);
         return finalize();
       });

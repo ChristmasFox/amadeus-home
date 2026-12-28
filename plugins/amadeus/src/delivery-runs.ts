@@ -24,7 +24,7 @@ export type ArtPlan = {
 
 /** Per-run accumulator is part of settlement, never an automatic media sender. */
 export class DeliveryRuns {
-  private runs = new Map<string, { context: DeliveryContext; artPlan?: ArtPlan; brief?: ArtBrief; delegation?: Delegation; directArt?: Delegation; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined; replyLinkBlocked?: boolean }>();
+  private runs = new Map<string, { context: DeliveryContext; artPlan?: ArtPlan; brief?: ArtBrief; delegation?: Delegation; directArt?: Delegation; envelope?: DeliveryEnvelope; raw?: unknown; decodeStatus?: 'structured' | 'silent' | 'malformed'; agentFailed?: boolean; backgroundAnimation?: boolean; statusPhoto?: AttachmentPart; choice?: StickerChoice; sticker?: StickerRequest; animation?: 'queued' | 'failed'; animationFailure?: string; animationImages?: readonly string[]; prepared?: DeliveryEnvelope; preparedCaptionSource?: 'native_completion' | 'none'; preparing?: Promise<DeliveryEnvelope>; jobs: Promise<readonly AttachmentPart[]>[]; mediaCompletion?: MediaCompletion | undefined; replyLink?: string | undefined }>();
   private sessions = new Map<string, string>();
   private mediaCompletions = new Map<string, MediaCompletion>();
   private mediaCompletionClaimants = new Map<string, string>();
@@ -168,10 +168,6 @@ export class DeliveryRuns {
   setReplyLink(runId: string, link: string | undefined): void {
     const run = this.runs.get(runId);
     if (run && !run.prepared && !run.preparing) run.replyLink = link;
-  }
-  setReplyLinkBlocked(runId: string, blocked: boolean): void {
-    const run = this.runs.get(runId);
-    if (run && !run.prepared && !run.preparing) run.replyLinkBlocked = blocked;
   }
   /** Records that a detached image-generation task's completion image has been settled. */
   markMediaCompletionSettled(taskId: string): void {
@@ -390,7 +386,7 @@ export class DeliveryRuns {
       // Internal silence and malformed output never turn into raw protocol delivery.
       const withAssets = !unique.length || (envelope.silent && !envelope.fallbackReason) ? envelope
         : createDeliveryEnvelope({ ...envelope, silent: false, parts: [...envelope.parts, ...unique], source: 'tool_result' });
-      const prepared = applyReplyLink(withAssets, run.replyLinkBlocked ? undefined : run.replyLink);
+      const prepared = applyReplyLink(withAssets, run.replyLink);
       run.prepared = prepared;
       return prepared;
     })();
