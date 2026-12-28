@@ -1268,7 +1268,7 @@ function makeTool<Schema extends TypeSchema>(
             const facts=mobile && 'analysis' in mobile?mobile.analysis:undefined;
             const status=!facts?.verified?'error':facts.verified===facts.total?'ok':'partial';
             const payload={status,analysis:facts,replyGuide:status==='error'?'没有可验证的竞技遥测，超过100局请缩小范围。':tacticsReplyGuide+
-              '群聊默认只发一条，控制在350字内。不要长篇报告、章节横线、全量报表或自拟训练目标。用户要明细才展开。每个模式交代样本，重点模式只挑一两项冠军差距，每名群友一句打法和下把分工。按模式分开。仅 verified 局，含路人整队对同局冠军，players 仅群友。交战按同一敌队有效枪伤间隔超30秒分段，first/fights先手，mutualIntact/mutual双向交火至末枪后30秒无死亡，hits/shots步枪有效命中，survived/outside三至五圈圈外活到下圈，inside圈内人次。AR/SR/DMR/rocket为击杀数。武器距离筛选仅影响击杀、击倒和交战，筛选后的交战只指匹配枪伤，不能当作完整交战。opening/down是每局群友首次击倒/倒地。converted/knocks同人转杀，revived被救，otherCredit他人收分，未结算不能当未转杀。close/far是50米内/100米外击倒。isolated/sampled为倒地前12秒内有队友位置样本时最近采样队友超100米，不代表能否架枪。enemies仅单局枪伤对手，kills全局。段位仅本季查询时，缺失不可猜。不能回答就直说缺哪类证据，给可核实的相邻结论。'};
+              '群聊默认只发一条，控制在350字内。正文用纯文本，不用星号加粗。不要长篇报告、章节横线、全量报表或自拟训练目标。用户要明细才展开。每个模式交代样本，重点模式只挑一两项冠军差距，每名群友一句打法和下把分工。按模式分开。仅 verified 局，含路人整队对同局冠军，players 仅群友。交战按同一敌队有效枪伤间隔超30秒分段，first/fights先手，mutualIntact/mutual双向交火至末枪后30秒无死亡，hits/shots步枪有效命中，survived/outside三至五圈圈外活到下圈，inside圈内人次。AR/SR/DMR/rocket为击杀数。武器距离筛选仅影响击杀、击倒和交战，筛选后的交战只指匹配枪伤，不能当作完整交战。opening/down是每局群友首次击倒/倒地。converted/knocks同人转杀，revived被救，otherCredit他人收分，未结算不能当未转杀。close/far是50米内/100米外击倒。isolated/sampled为倒地前12秒内有队友位置样本时最近采样队友超100米，不代表能否架枪。enemies仅单局枪伤对手，kills全局。段位仅本季查询时，缺失不可猜。不能回答就直说缺哪类证据，给可核实的相邻结论。'};
             if (status!=='ok'||(analysis.ranks && !facts?.segments.some(s=>s.ranks?.ranks.length))) {
               console.warn('pubg analysis coverage',analysis.view,status,analysis.ranks?'rank':'telemetry');
             }

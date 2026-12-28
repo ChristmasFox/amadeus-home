@@ -238,7 +238,7 @@ function addressDamageCommentary(
     const names = groupNames(readRoster, policy.teamTarget.conversationId, handles);
     if (!names) return;
     return withDecision(review.commentary({draft:parts.join(' '), players:handles.map((h:string) => [h, []]), damage:true}), approved => {
-      const addressed = parts.map((text: string) => names.forChat(text, approved)).join(displayText);
+      const addressed = parts.map((text: string) => names.forChat(text, approved === true)).join(displayText);
       if (addressed === part.text) return;
       part.text = addressed;
       return JSON.stringify(wire);
@@ -413,12 +413,16 @@ export function registerPubgEvidenceGuard(api: OpenClawPluginApi, review: Review
         } else if (key && ready) {
           const intro = projected.trim().slice(0, -'全队战绩'.length).trim();
           const names = policy.teamTarget && groupNames(readRoster, policy.teamTarget.conversationId, ready.players.keys());
+          const checkedDraft = names?.forVerification(intro) ?? intro;
           return withDecision(review.commentary({
-            draft:names?.forVerification(intro) ?? intro, damage:false,
+            draft: checkedDraft, damage:false,
             ...(card.text.startsWith('🏆 **') ? {card:card.text} : {}),
             players:Array.from(ready.players, ([id,titles]) => [id,titles ? [...titles] : null]),
           }), approved => {
-            const paragraph = teamParagraph(intro, ready, approved, names);
+            const excerpt = typeof approved === 'object' && approved?.excerpt;
+            const paragraph = excerpt && checkedDraft.includes(excerpt)
+              ? teamParagraph(excerpt, ready, true, names)
+              : teamParagraph(intro, ready, approved === true, names);
             const text = paragraph ? (card.text.startsWith('🏆 **') ? card.text+'\n\n'+paragraph : paragraph + '\n\n' + card.text) : card.text;
             remember(finalReplies, key, { at: Date.now(), text, markupHash: reportHash(raw), short: policy, delivered: !!finalReplies.get(key)?.delivered });
           });

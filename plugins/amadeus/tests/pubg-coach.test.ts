@@ -36,7 +36,9 @@ test('mobile reaction audit receives its own card and requires an explicit suppo
     else process.env.OPENCLAW_9ROUTER_API_KEY = previous;
   });
   const card = 'Player_a 🎯 破点王';
-  const results = [{approved:true, reason:'称号对应'}, {approved:false, reason:'称号不匹配'}, {}];
+  const results = [{approved:true, reason:'称号对应'}, {approved:false, reason:'称号不匹配'}, {},
+    { approved: false, reason: '仅第一句可用', excerpt: 'Player_a 是破点王。' },
+    { approved: false, reason: '改写无效', excerpt: '凭空补写的句子。' }];
   const inputs: string[] = [];
   t.mock.method(globalThis,'fetch', async (_url: string, init: RequestInit) => {
     inputs.push(JSON.parse(JSON.parse(String(init.body)).messages[1].content).card);
@@ -47,5 +49,7 @@ test('mobile reaction audit receives its own card and requires an explicit suppo
   assert.equal(await audit('Player_a 居然是破点王……'), true);
   assert.equal(await audit('Player_b 是破点王'), false);
   assert.equal(await audit('Player_a 是破点王'), false);
-  assert.deepEqual(inputs,[card,card,card]);
+  assert.deepEqual(await audit('Player_a 是破点王。Player_b 也是。'), { excerpt: 'Player_a 是破点王。' });
+  assert.equal(await audit('只有原文可用。'), false);
+  assert.deepEqual(inputs, Array(5).fill(card));
 });

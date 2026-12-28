@@ -5,7 +5,7 @@ export type Request = { scope: Scope; count?: number; damagePeriod?: 'today' | '
 export type Claim = 'none' | 'team' | 'individual' | 'weapon' | 'unknown';
 export type Commentary = { draft: string; card?: string; players: [string, string[] | null][]; damage: boolean };
 export type Review = {
-  commentary(input: Commentary): boolean | Promise<boolean>;
+  commentary(input: Commentary): boolean | { excerpt: string } | Promise<boolean | { excerpt: string }>;
   request(body: string, session: string, messageId?: string): Request | Promise<Request>;
   claim(input: { request: string; draft: string; previous: string; scope?: Scope; runId?: string; raw: string; messages: unknown[] }): Claim | Promise<Claim>;
 };
