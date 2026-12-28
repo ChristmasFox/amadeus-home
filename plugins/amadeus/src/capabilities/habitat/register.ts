@@ -85,7 +85,7 @@ export function householdIntent(value: unknown): DeviceDecision {
 }
 
 const deviceQuestion = [
-  '判断主人本轮是否明确要求查询或立即控制家中的设备。忽略引述、示例、否定、条件、转发和未来计划。无关返回 {"kind":"none"}，含糊返回 {"kind":"clarify"}。previous 仅用于明确承接。',
+  '判断主人本轮是否明确要求查询或立即控制家中的设备。忽略引述、示例、否定、条件、转发和未来计划。无关返回 {"kind":"none"}，含糊返回 {"kind":"clarify"}。previous 仅用于明确承接。IBM-5100 游戏电脑由独立工具处理，单独涉及该设备时返回 {"kind":"none"}。',
   '卧室美的冷锋或客厅空调单独交专用分类器，kind 分别为 bedroom_ac 或 living_room_ac。多台空调或跨设备的混合空调控制一律 clarify。',
   '客厅灯 living_room_light，墙壁开关右键 wall_switch_right，床头灯 bedside_lamp，苹果盒子 apple_tv，小爱音箱 Pro 或 S12 为 speaker_pro。',
   '查询输出 {"kind":"status","devices":["设备ID"]}。控制输出 {"kind":"command","commands":[{"device":"设备ID","action":"操作","value":数值或布尔值}]}。按顺序最多四项，电源和无参数操作省略 value。可用操作如下。',
