@@ -13,7 +13,7 @@ M204 的用户级 LaunchAgent 只监听本机回环 TCP 18816。它按需执行�
 1. 以配置了 SSH 别名 `IBM-5100` 的用户安装。核对别名、专用私钥、已登记的主机指纹和 Windows 账户的本机关机权限。私钥留在 M204。
 2. 在 M204 建立 `~/Library/Application Support/Amadeus/ibm5100-power`，权限设为 700。更新前备份原有脚本和 plist。将 `power.py` 放入该目录。
 3. 在目录内准备权限为 600 的 `mac` 和 `key` 文件。前者写入已核对的 IBM-5100 有线网卡 MAC，使用连续 12 位十六进制字符。后者使用独立生成的 32 字节随机值，编码为 64 位小写十六进制字符串。两端按字符串的 ASCII 字节签名。
-4. 在 OrbStack 的 OpenClaw 私有凭据目录安全保存同一密钥副本。只给运行账户读取权限，通过受管 Compose 将该文件手动只读挂载到 `/run/secrets/ibm5100_power_key`。容器必须能通过 `host.docker.internal:18816` 访问宿主回环。不要公开监听端口，也不要让请求经过代理。
+4. 在 OrbStack 的 `/DATA/AppData/openclaw/secrets/ibm5100-power-key` 安全保存同一密钥副本。属主为容器运行账户，权限 600。Lab 部署会将该文件只读挂载到 `/run/secrets/ibm5100_power_key`。容器必须能通过 `host.docker.internal:18816` 访问宿主回环。不要公开监听端口，也不要让请求经过代理。
 5. 将示例 plist 的 `__HOME__` 替换为当前用户主目录绝对路径，安装到 `~/Library/LaunchAgents/com.amadeus.ibm5100-power.plist`。用 `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.amadeus.ibm5100-power.plist"` 加载。用 `launchctl print "gui/$(id -u)/com.amadeus.ibm5100-power"` 查看状态。
 6. 回滚时用 `launchctl bootout "gui/$(id -u)/com.amadeus.ibm5100-power"` 停用，撤回挂载或恢复上版文件并重新加载。保留去重数据库。
 

@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from scripts.openclaw_telemetry_mount import STICKER_VOLUME, ensure_sticker_mount
+from scripts.openclaw_telemetry_mount import POWER_VOLUME, STICKER_VOLUME, ensure_sticker_mount
 from scripts.openclaw_telemetry_mount import ARCHIVE_TARGET, ARCHIVE_VOLUME, ensure_archive_env, ensure_archive_mount, ensure_env_proxy, install
 
 
@@ -25,6 +25,7 @@ COMPOSE = """services:
 class OpenClawTelemetryMountTests(unittest.TestCase):
     def test_sticker_mount_matches_full_deploy_and_is_idempotent(self):
         template = Path("infra/docker/casaos/openclaw/docker-compose.example.yml").read_text()
+        self.assertIn("- " + POWER_VOLUME, template)
         self.assertIn("- " + STICKER_VOLUME, template)
         scoped = ensure_archive_mount(COMPOSE, "local/openclaw:next")
         updated = ensure_sticker_mount(scoped)
@@ -86,6 +87,7 @@ class OpenClawTelemetryMountTests(unittest.TestCase):
                 install(compose, env, "local/openclaw:git-abc123", str(archive))
             updated = compose.read_text(encoding="utf-8")
             self.assertEqual(updated.count(ARCHIVE_TARGET), 1)
+            self.assertEqual(updated.count(POWER_VOLUME), 1)
             self.assertEqual(updated.count(STICKER_VOLUME), 1)
             self.assertIn("local/9router:unchanged", updated)
             self.assertIn("OPENCLAW_HTTP_PROXY=http://proxy.invalid:7897\n", env.read_text(encoding="utf-8"))

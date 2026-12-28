@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+POWER_VOLUME = "/DATA/AppData/openclaw/secrets/ibm5100-power-key:/run/secrets/ibm5100_power_key:ro"
 STICKER_TARGET = "/run/secrets/amadeus_sticker_token"
 STICKER_VOLUME = "/DATA/AppData/openclaw/secrets/amadeus-sticker-token:" + STICKER_TARGET + ":ro"
 ARCHIVE_TARGET = "/var/lib/amadeus/pubg-telemetry-archive"
@@ -92,17 +93,21 @@ def ensure_archive_mount(compose: str, image: str) -> str:
 
 
 def ensure_sticker_mount(compose: str) -> str:
+    return ensure_secret_mount(compose, STICKER_VOLUME, "sticker")
+
+
+def ensure_secret_mount(compose: str, volume: str, name: str) -> str:
     """Apply after ensure_archive_mount has established the volumes block."""
     lines = compose.splitlines(keepends=True)
     start, end = _service_bounds(lines)
     mounts = [line.strip() for line in lines[start:end]
-              if STICKER_TARGET in line and not line.lstrip().startswith("#")]
+              if volume.split(":")[1] in line and not line.lstrip().startswith("#")]
     if mounts:
-        if mounts != ["- " + STICKER_VOLUME]:
-            raise ValueError("openclaw_sticker_mount_conflict")
+        if mounts != ["- " + volume]:
+            raise ValueError(f"openclaw_{name}_mount_conflict")
         return compose
     archive = next(i for i in range(start, end) if lines[i].strip() == "- " + ARCHIVE_VOLUME)
-    lines.insert(archive, lines[archive].replace(ARCHIVE_VOLUME, STICKER_VOLUME))
+    lines.insert(archive, lines[archive].replace(ARCHIVE_VOLUME, volume))
     return "".join(lines)
 
 
@@ -179,6 +184,7 @@ def install(compose_path: Path, env_path: Path, image: str, archive_dir: str) ->
     compose_text = compose_path.read_text(encoding="utf-8")
     env_text = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
     updated_compose = ensure_sticker_mount(ensure_archive_mount(compose_text, image))
+    updated_compose = ensure_secret_mount(updated_compose, POWER_VOLUME, "ibm5100_power")
     updated_compose = ensure_env_proxy(updated_compose)
     updated_env = ensure_archive_env(env_text, archive_dir)
 
