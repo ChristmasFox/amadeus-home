@@ -2,6 +2,13 @@ import { analyzeMatchStory, normalizeWeaponName, type MatchStory } from '@rine-k
 import type { ToolEnvelope } from '@rine-kit/pubg-domain';
 import type { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
 
+export const tacticsReplyGuide = [
+  '默认像赛后教练和队友说话，先回答最值得调整的一件事。用简短自然的 PUBG 术语概括反复出现的交战结果，解释战术代价，再给下一把能直接执行的分工或口令。证据不足就直说。',
+  '只取最有区分度的数据或一个代表性场景。不要按局列流水账、罗列时间点或照读字段。只有用户要求定位，或某个具体失误有明确证据且值得回看，才附对应局号和时间。用户明确要求的明细照给。',
+  '把观察和建议分开。没有录像不能断言同一枪线、站位、视野、沟通或决策失误。极短连倒没有反应窗口，不能据此怪队友不补枪。倒地前回伤不能证明倒地后是否接枪。冠军数据仅支持节奏对比，不能据此还原赢法。',
+  '只分析返回的行，说明缺失或截断。跟踪人数不足时不得称全队。最终排名前五不等于当时仅剩五队。精确间隔用 finalPair.seconds，不要用取整时间相减。',
+].join('');
+
 type Facts = { players: { playerId: string; playerName: string }[]; squad: { placement: number } };
 type Review = {
   matchId: string;
@@ -16,6 +23,7 @@ type Event = {
   _D: string;
   victim?: Participant & { location?: { x: number; y: number } };
   attacker?: Participant;
+  damage?: number;
   killer?: Participant;
   finishDamageInfo?: { damageTypeCategory?: string; damageCauserName?: string };
   characters?: { character: Participant }[];
@@ -23,7 +31,7 @@ type Event = {
 };
 
 // Compare the two knock locations, not the distance between the players at one instant.
-function finalPair(events: Event[]) {
+function finalPair(events: Event[], telemetry: Event[], tracked: ReadonlySet<string>) {
   const [a, b] = events.slice(-2);
   if (!a || !b || a.victim?.accountId === b.victim?.accountId) return null;
   const elapsed = Date.parse(b._D) - Date.parse(a._D);
@@ -33,10 +41,18 @@ function finalPair(events: Event[]) {
   const distance = p && q ? Math.hypot(p.x - q.x, p.y - q.y) : NaN;
   const opponents = a.attacker && b.attacker && a.attacker.teamId !== a.victim?.teamId &&
     b.attacker.teamId !== b.victim?.teamId && Number.isInteger(a.attacker.teamId) && Number.isInteger(b.attacker.teamId);
+  const sameTeam = opponents ? a.attacker!.teamId === b.attacker!.teamId : null;
+  const from = Date.parse(a._D);
+  const to = Date.parse(b._D);
+  const teammateHit = sameTeam && tracked.size > 1 && elapsed > 0 ? telemetry.some(e =>
+    e._T === 'LogPlayerTakeDamage' && (e.damage ?? 0) > 0 && e.victim?.teamId === a.attacker?.teamId &&
+    e.attacker && tracked.has(e.attacker.accountId) && e.attacker.accountId !== a.victim?.accountId &&
+    Date.parse(e._D) > from && Date.parse(e._D) < to) : null;
   return {
+    teammateHit,
     seconds: elapsed / 1000,
     meters: Number.isFinite(distance) ? Math.round(distance / 10) / 10 : null,
-    sameTeam: opponents ? a.attacker!.teamId === b.attacker!.teamId : null,
+    sameTeam,
     samePlayer: opponents && a.attacker?.accountId && b.attacker?.accountId
       ? a.attacker.accountId === b.attacker.accountId : null,
   };
@@ -51,7 +67,8 @@ export function tacticsRow(events: Event[], facts: Facts) {
   const names = new Map(facts.players.map(p => [p.playerId, p.playerName]));
   const squad = roster?.filter(p => names.has(p.accountId));
   if (!squad?.length || new Set(squad.map(p => p.teamId)).size !== 1) return null;
-  const ours = analyzeMatchStory(events, new Set(squad.map(p => p.accountId)));
+  const tracked = new Set(squad.map(p => p.accountId));
+  const ours = analyzeMatchStory(events, tracked);
   // A revive from a random teammate and a second life both matter, even outside the tracked roster.
   const start = Date.parse(events.find(e => e._T === 'LogMatchStart')!._D);
   if (!Number.isFinite(start)) return null;
@@ -106,7 +123,7 @@ export function tacticsRow(events: Event[], facts: Facts) {
   return {
     rank: facts.squad.placement, size: squad.length, roster: roster?.filter(p => p.teamId === squad[0].teamId).length, late: rotations(ours),
     downs: downs.map(d => [names.get(d.member), d.seconds, d.meters, d.teams, d.damage, d.outcome, d.weapon]),
-    finalPair: finalPair(knocks.filter((_, i) => downs[i].outcome === 'died')),
+    finalPair: finalPair(knocks.filter((_, i) => downs[i].outcome === 'died'), events, tracked),
     deaths,
     champion,
   };
@@ -131,7 +148,7 @@ export async function tacticalReview(envelope: ToolEnvelope, archive: Pick<RawTe
   }
   return {
     total: data.reviews.length, rows,
-    guide: '按查询顺序，null 为缺失。size 跟踪人数，roster 开局全队人数。downs=[成员,倒地秒,距离米,此前20秒伤害我方的队数,我方同期对击倒方伤害,结果,击倒来源]，零伤害不能推断没开枪。deaths=[成员,死亡秒,终结来源]，含返场后再次死亡，区分击倒和补杀。finalPair 是最后两次倒地后淘汰（不同成员）的间隔秒、两处水平距离米、是否同一敌队和同一击倒者，不代表同时站位。late=[第3圈起晚进次数,可统计圈数]。champion 为结算第一队，firstFightSec 首战秒，final180Kills 结束前180秒击杀。不得推断作弊、段位或动机。没有独立标注及完整参赛分母，疑似作弊队胜率不可算。',
+    guide: '按查询顺序，null 为缺失。size 跟踪人数，roster 开局全队人数。downs=[成员,倒地秒,距离米,此前20秒伤害我方的队数,我方同期对击倒方伤害,结果,击倒来源]，零伤害不能推断没开枪。deaths=[成员,死亡秒,终结来源]，含返场后再次死亡，区分击倒和补杀。finalPair 是最后两次倒地后淘汰（不同成员）的间隔秒、两处水平距离米、是否同一敌队和同一击倒者，不代表同时站位。teammateHit 指两次倒地之间其他跟踪队友有无对同一击倒队造成伤害，不等于架枪与否。late=[第3圈起晚进次数,可统计圈数]。champion 为结算第一队，firstFightSec 首战秒，final180Kills 结束前180秒击杀。不得推断作弊、段位或动机。没有独立标注及完整参赛分母，疑似作弊队胜率不可算。',
   };
 }
 
@@ -147,6 +164,7 @@ export function tacticsTotals(rows: ReturnType<typeof tacticsRow>[]) {
     unknownReturn: fatal.filter(d => d[4] === null).length,
     topFiveFatalDowns: topFive.length, topFiveZeroReturn: topFive.filter(d => d[4] === 0).length,
     finalPairsWithin10s: pairs.length, within10sSamePlayer: pairs.filter(pair => pair.samePlayer).length,
+    sameTeamPairsWithin10s: pairs.filter(pair => pair.sameTeam).length,
     championMatches: available.filter(row => row.champion).length,
   };
 }

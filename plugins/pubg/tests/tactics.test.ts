@@ -62,6 +62,8 @@ test('period keeps gaps in order and does not read failed or out-of-range review
   const out = jsonToolResult('pubg_get_period_review', { ...input, data: { reviews, tactics } } as never);
   const wire = JSON.parse(out.content[0].text);
   assert.equal(wire.status, 'partial');
+  assert.match(wire.replyGuide, /赛后教练/);
+  assert.match(wire.replyGuide, /不要按局列流水账/);
   assert.equal(wire.tactics.total, 33);
   assert.equal(wire.tactics.totals.fatalDowns, wire.tactics.rows.length - 2);
   assert.equal(wire.tactics.totals.finalPairsWithin10s, 0);
@@ -79,6 +81,15 @@ test('last two fatal knocks use actual attacker, subsecond times and horizontal 
     { _T: 'LogPlayerKillV2', victim: mate },
   ].map((e, i) => ({ ...e, _D: new Date(1250 * i).toISOString() }));
   const row = tacticsRow(sample, { ...facts, players: [...facts.players, { playerId: 'c', playerName: 'C' }] });
-  assert.deepEqual(row?.finalPair, { seconds: 1.25, meters: 5, sameTeam: true, samePlayer: true });
+  assert.deepEqual(row?.finalPair, { teammateHit: false, seconds: 1.25, meters: 5, sameTeam: true, samePlayer: true });
+  const players = [...facts.players, { playerId: 'c', playerName: 'C' }];
+  const hit = { _T: 'LogPlayerTakeDamage', _D: new Date(2000).toISOString(), attacker: mate, victim: attacker, damage: 10 };
+  for (const [event, expected] of [
+    [hit, true], [{ ...hit, damage: 0 }, false], [{ ...hit, attacker: victim }, false],
+    [{ ...hit, victim: { ...attacker, teamId: 3 } }, false], [{ ...hit, _D: sample[2]._D }, false],
+  ] as const) {
+    const raw = [...sample.slice(0, 2), event, ...sample.slice(2)];
+    assert.equal(tacticsRow(raw, { ...facts, players })?.finalPair?.teammateHit, expected);
+  }
   assert.equal(tacticsRow(events, facts)?.finalPair, null);
 });

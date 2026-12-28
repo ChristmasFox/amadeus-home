@@ -1,4 +1,4 @@
-import { tacticalReview, tacticsTotals } from './tactics.js';
+import { tacticalReview, tacticsReplyGuide, tacticsTotals } from './tactics.js';
 import { readFileSync } from 'node:fs';
 import type { AnyAgentTool, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
@@ -1078,7 +1078,7 @@ export function jsonToolResult(
           const effective = complete ? status : rows.some(Boolean) ? 'partial' : 'error';
           const wire = JSON.stringify({ ...payload, status: effective,
             displayText: undefined, verifiedMatches: rows.filter(Boolean).length, tactics: { ...tactics, rows, totals: tacticsTotals(rows) },
-            replyGuide: '只分析返回的行，注明缺失及截断，使用局号和时间举证。' });
+            replyGuide: tacticsReplyGuide });
           if (wire.length <= 18000) return textResult(wire, { ...detail, status: effective });
           rows.pop();
         }
