@@ -22,6 +22,7 @@ export function coachBoundary() {
 }
 const pct = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—');
 const modeName: Record<string, string> = { squad: '四排', duo: '双排', 'squad-fpp': '四排 FPP', 'duo-fpp': '双排 FPP' };
+export const battleGuide = 'startedN 是开局 N 人的局数。按敌队枪伤间隔超过30秒分段，mutual 为双向交火，窗口至末枪后30秒。downFirst/knockFirst 为窗口内双方首个击倒是本队先倒/先放倒对手的交火数，downLoss/knockLoss 为各自窗口内本队有人死亡的交火数。rescued 为 downFirst 中同次倒地90秒内扶起，rescuedLoss 为其中窗口内有死亡，只有 afterRescueLoss 才指扶起之后窗口内仍有死亡。可重叠，可能有第三方。outsideN 为第 N 圈刷新时在白圈外的人次，survivedN 为其中活到下一圈的人次，未必在移动。outsideFightDeaths 只统计三至五圈刷新时在白圈外、未活到下圈且死亡发生在双向交火至末枪后30秒内的人次，outsideGunDeaths 统计刷新时在白圈外、未活到下圈且击杀归因为枪伤的人次，两项可重叠。无法确定死亡时是否在圈外、是否正在移动。冠军是按结果筛选的参照，不能据此断言因果。';
 export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Battle>, title: string, group = '') {
   const modes = [...new Set(matches.map((m) => m.gameMode))];
   const cards = modes.map((mode) => {
@@ -135,9 +136,9 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
       metric('交火无减员率', (s) => pct(s.mutualIntact, s.mutual));
       metric('圈外转移存活率', (s) => pct(s.survived, s.outside));
     }
-    return { text: lines.join('\n'), profiles: rows.map((r) => ({ name: r.name, ...r.detail })) };
+    return { text: lines.join('\n'), mode, verified: paired.length, us, champion, profiles: rows.map((r) => ({ name: r.name, ...r.detail })) };
   });
-  return { text: cards.map((c) => c.text).join('\n\n'), profiles: cards.flatMap((c) => c.profiles) };
+  return { text: cards.map((c) => c.text).join('\n\n'), guide: battleGuide, segments: cards.map(({text, ...facts}) => facts) };
 }
 
 export async function mobileReport(

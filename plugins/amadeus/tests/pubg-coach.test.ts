@@ -26,6 +26,14 @@ test('daily coaching audits uncertain drafts and drops rejection or unavailable 
   assert.equal(await dailyCoach({}), undefined);
   assert.equal(outputs.length, 1);
   assert.equal(await dailyCoach({}), undefined);
+  verdict = 'unknown';
+  const disputed = { text: '都死在圈外。' };
+  const review = { approved: false, checks: ['死亡地点未知'] };
+  outputs.push(disputed, review, draft, { approved: true, checks: ['仅建议'] });
+  assert.equal(await dailyCoach({}), text);
+  outputs.push(disputed, review, disputed, review, draft);
+  assert.equal(await dailyCoach({}), undefined);
+  assert.equal(outputs.length, 1);
 });
 
 test('mobile reaction audit receives its own card and requires an explicit supported result', async t => {

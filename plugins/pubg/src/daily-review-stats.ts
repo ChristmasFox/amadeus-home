@@ -31,6 +31,6 @@ export function dailyStatsSource(service: () => PubgDomainService, timezone: str
     const mobile = selected?.length && selected.every(id=>envelope.evidenceRefs?.matchIds?.includes(id))
       ? await mobileReport(service(),{...envelope,evidenceRefs:{...envelope.evidenceRefs,matchIds:selected}},window.businessDay+' 复盘',group)
       : undefined;
-    return { mobile, presentation: built.presentation as PubgStatsPresentation, displayText: built.displayText, dataUpdatedAt: envelope.asOf ?? null };
+    return { mobile: mobile && 'guide' in mobile ? mobile : undefined, presentation: built.presentation as PubgStatsPresentation, displayText: built.displayText, dataUpdatedAt: envelope.asOf ?? null };
   };
 }

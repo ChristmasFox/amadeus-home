@@ -100,3 +100,32 @@ test('unavailable season API never implies unranked', async () => {
   assert.equal(result.missing, 1);
   assert.deepEqual(result.ranks, []);
 });
+
+test('same knock rescue, earlier vs later loss and overlapping opponents share one outside death', () => {
+  const third = { accountId: 'third', teamId: 3 };
+  const phase = (n: number) => ({ phase: n, common: { isGame: n }, playersInWhiteCircle: ['a'] });
+  function replay(rescueAt: number, id: number) {
+    return battle([
+      event('LogMatchStart', 0, { characters: [a, b, v, third].map(character => ({ character })) }),
+      ...[a, b].map(p => event('LogPlayerPosition', 1, { character: { ...p, health: 100 } })),
+      event('LogPhaseChange', 2, phase(4)),
+      ...[third, v].flatMap(enemy => [
+        event('LogPlayerTakeDamage', 3, { ...shot, victim: enemy }),
+        event('LogPlayerTakeDamage', 3, { ...shot, attacker: enemy, victim: a }),
+      ]),
+      event('LogPlayerMakeGroggy', 4, { attacker: v, victim: a, dBNOId: 8 }),
+      event('LogPlayerRevive', rescueAt, { victim: a, dBNOId: id }),
+      event('LogPlayerKillV2', 10, { killer: third, victim: b, killerDamageInfo: { damageTypeCategory: 'Damage_Gun' } }),
+      event('LogPhaseChange', 120, phase(5)),
+      event('LogMatchEnd', 150, { gameResultOnFinished: { results: [{ accountId: 'v', rank: 1 }] } }),
+    ].sort((x,y) => x._D.localeCompare(y._D)) as Parameters<typeof battle>[0], ['a'])!;
+  }
+  const { us, champion } = replay(8, 8);
+  assert.deepEqual([us.started2, champion.started1, us.mutual, us.downFirst, champion.knockFirst], [1,1,2,1,1]);
+  assert.deepEqual([us.downLoss, us.rescued, us.rescuedLoss, us.afterRescueLoss], [1,1,1,1]);
+  assert.deepEqual([us.inside, us.outside4, us.survived4, us.outsideFightDeaths, us.outsideGunDeaths], [1,1,0,1,1]);
+  const late = replay(12, 8).us;
+  assert.deepEqual([late.rescuedLoss, late.afterRescueLoss], [1,0]);
+  assert.equal(replay(9, 7).us.rescued, 0);
+  assert.equal(replay(95, 8).us.rescued, 0);
+});

@@ -20,7 +20,7 @@ type Event = {
   damage: number;
   damageTypeCategory?: string;
   damageCauserName?: string;
-  killerDamageInfo?: { damageCauserName?: string };
+  killerDamageInfo?: { damageCauserName?: string; damageTypeCategory?: string };
   weapon?: { itemId: string };
   phase: number;
   common?: { isGame: number };
@@ -48,6 +48,12 @@ export function side() {
     hits: 0,
     fights: 0,
     first: 0,
+    started1: 0, started2: 0, started3: 0, started4: 0,
+    downFirst: 0, downLoss: 0, rescued: 0, rescuedLoss: 0, afterRescueLoss: 0,
+    knockFirst: 0, knockLoss: 0,
+    outside3: 0, outside4: 0, outside5: 0,
+    survived3: 0, survived4: 0, survived5: 0,
+    outsideFightDeaths: 0, outsideGunDeaths: 0,
     mutual: 0,
     mutualIntact: 0,
     intact: 0,
@@ -100,12 +106,20 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
     [squad, us],
     [winners, champion],
   ];
+  for (const [ids, s] of groups) {
+    const size = roster.filter(p => ids.includes(p.accountId)).length;
+    if (size === ids.length && (size === 1 || size === 2 || size === 3 || size === 4)) s[`started${size}`]++;
+  }
+  const knocks: { t: number; attacker: Person; victim: Person; id?: number }[] = [];
+  const rescues = new Map<string, number>();
+  const gunDeaths = new Set<string>();
+  const windows = new Map([[us, [] as [number, number][]], [champion, [] as [number, number][]]]);
   const positions = new Map<string, { t: number; person: Person }>();
   const circles = new Map<number, { t: number; white: Set<string>; alive: string[] }>();
   const deaths = new Map<string, number[]>();
   const pending = new Map<string, { id: number; attacker: string }>();
   const attacks = new Set<string>();
-  const fights = new Map<string, { team: typeof us; ids: string[]; hits: [number, boolean][] }>();
+  const fights = new Map<string, { enemyTeam: number; team: typeof us; ids: string[]; hits: [number, boolean][] }>();
   const opponents = new Map<number, { kills: number; damageToUs: number; damageFromUs: number; champion: boolean }>();
   const since = Date.parse(start._D);
   let phase = 0,
@@ -147,6 +161,9 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
     if (!v) continue;
     const target = v.accountId;
     if (e._T === 'LogPlayerRevive' || e._T === 'LogPlayerKillV2') {
+      if (e._T === 'LogPlayerRevive' && e.dBNOId != null) rescues.set(target + '/' + e.dBNOId, t);
+      if (e._T === 'LogPlayerKillV2' && e.killerDamageInfo?.damageTypeCategory === 'Damage_Gun')
+        gunDeaths.add(target + '/' + t);
       const prior = pending.get(target);
       if (prior) {
         const p = players.get(prior.attacker)!;
@@ -175,6 +192,7 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
       kind = weapon(e.damageCauserName);
     if (!selects(kind, d)) continue;
     if (e._T === 'LogPlayerMakeGroggy') {
+      knocks.push({ t, attacker: a, victim: v, id: e.dBNOId });
       const p = players.get(a.accountId),
         victim = players.get(target);
       if (p) {
@@ -221,12 +239,12 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
         opponents.set(enemy.teamId, row);
       }
       const id = String(s === us) + '/' + enemy.teamId;
-      const fight = fights.get(id) ?? { team: s, ids, hits: [] as [number, boolean][] };
+      const fight = fights.get(id) ?? { enemyTeam: enemy.teamId, team: s, ids, hits: [] as [number, boolean][] };
       fight.hits.push([t, dealt]);
       fights.set(id, fight);
     }
   }
-  for (const { team: s, ids, hits } of fights.values()) {
+  for (const { enemyTeam, team: s, ids, hits } of fights.values()) {
     for (let i = 0; i < hits.length;) {
       const first = hits[i][0],
         dealt = hits[i][1];
@@ -234,8 +252,30 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
       while (++i < hits.length && hits[i][0] - hits[i - 1][0] <= 30) if (hits[i][1] !== dealt) mutual = true;
       s.fights++;
       if (dealt) s.first++;
-      if (mutual) s.mutual++;
-      if (!ids.some((id) => deaths.get(id)?.some((t) => t >= first && t <= hits[i - 1][0] + 30))) {
+      const end = hits[i - 1][0] + 30;
+      const losses = ids.flatMap(id => deaths.get(id) ?? []).filter(t => t >= first && t <= end);
+      if (mutual) {
+        s.mutual++;
+        windows.get(s)!.push([first, end]);
+        const opening = knocks.find(k => k.t >= first && k.t <= end && (
+          (ids.includes(k.victim.accountId) && k.attacker.teamId === enemyTeam) ||
+          (ids.includes(k.attacker.accountId) && k.victim.teamId === enemyTeam)
+        ));
+        if (opening && ids.includes(opening.victim.accountId)) {
+          s.downFirst++;
+          if (losses.length) s.downLoss++;
+          const rescue = rescues.get(opening.victim.accountId + '/' + opening.id);
+          if (rescue !== undefined && rescue >= opening.t && rescue <= opening.t + 90) {
+            s.rescued++;
+            if (losses.length) s.rescuedLoss++;
+            if (losses.some(t => t > rescue)) s.afterRescueLoss++;
+          }
+        } else if (opening) {
+          s.knockFirst++;
+          if (losses.length) s.knockLoss++;
+        }
+      }
+      if (!losses.length) {
         s.intact++;
         if (mutual) s.mutualIntact++;
       }
@@ -243,7 +283,7 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
   }
   for (const [n, circle] of circles) {
     const next = circles.get(n + 1);
-    if (!next || n < 3 || n > 5 || (filter.phase !== undefined && filter.phase !== n)) continue;
+    if (!next || (n !== 3 && n !== 4 && n !== 5) || (filter.phase !== undefined && filter.phase !== n)) continue;
     for (const [ids, s] of groups)
       for (const id of ids) {
         const dead = deaths.get(id) ?? [];
@@ -251,7 +291,16 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
         if (circle.white.has(id)) s.inside++;
         else {
           s.outside++;
-          if (!dead.some((t) => t > circle.t && t <= next.t)) s.survived++;
+          s[`outside${n}`]++;
+          const death = dead.find(t => t > circle.t && t <= next.t);
+          if (death === undefined) {
+            s.survived++;
+            s[`survived${n}`]++;
+          } else {
+            // Multiple opponents can share a death window. Count each person-phase only once.
+            if (windows.get(s)!.some(([from, to]) => from <= death && death <= to)) s.outsideFightDeaths++;
+            if (gunDeaths.has(id + '/' + death)) s.outsideGunDeaths++;
+          }
         }
       }
   }

@@ -341,7 +341,7 @@ test('09:30 sends only squad data once even when model generation fails', async 
   const original = input.stats;
   input.stats = async (window, selected) => {
     assert.deepEqual(selected, ['m1','m2','m3']);
-    return { ...await original(window), mobile: { text: '👑 **我方 vs 冠军队**', profiles: [] } };
+    return { ...await original(window), mobile: { text: '👑 **我方 vs 冠军队**', guide: '', segments: [] } };
   };
   await runDailyReview(input);
   await runDailyReview(input);
