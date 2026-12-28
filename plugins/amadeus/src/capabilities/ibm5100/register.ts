@@ -4,6 +4,8 @@ import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { ownerRouting } from '../../config.js';
 import { isOwnerDirectSession, ownerLookups } from '../../dm-digest.js';
+import type { Infer } from '../../intent/structured.js';
+import { registerPower } from './power.js';
 
 const empty = Type.Object({}, { additionalProperties: false });
 const history = Type.Object({
@@ -38,7 +40,8 @@ const descriptions = {
   history: '只读查询 IBM-5100 游戏电脑历史。Unix 秒，各桶给出样本数、最小、最大和均值或游戏样本分布。区分暂停值和实时值，探针时延不等于游戏延迟。',
 };
 
-export function registerIbm5100(api: OpenClawPluginApi, groupEnabled: (id: string) => boolean) {
+export function registerIbm5100(api: OpenClawPluginApi, groupEnabled: (id: string) => boolean,
+  power?: { infer: Infer; readKey: () => Promise<string | undefined> }) {
   const owner = ownerLookups(api, {});
   function authorized(ctx: OpenClawPluginToolContext) {
     const account = ownerRouting(api).ownerWhatsappAccountId;
@@ -57,6 +60,7 @@ export function registerIbm5100(api: OpenClawPluginApi, groupEnabled: (id: strin
       /^(?:whatsapp:)?\+?([1-9]\d{6,14})(?:@s\.whatsapp\.net)?$/u.exec(id ?? '')?.[1] === digits);
   }
 
+  registerPower(api, authorized, groupEnabled, power?.infer, power?.readKey);
   for (const path of ['snapshot', 'catalog', 'history'] as const) {
     const name = 'amadeus_ibm5100_' + path;
     const parameters = path === 'history' ? history : empty;

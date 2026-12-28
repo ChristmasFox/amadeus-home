@@ -444,7 +444,7 @@ test('PC telemetry follows the model domain in both chats, with no guess on ambi
   for (const facts of [GROUP_FACTS, DM_FACTS]) {
     const route = resolveTurnRoute(facts, classified({ toolDomain: 'homelab_ops' }));
     assert.equal(route.kind, 'chat');
-    for (const tool of ['amadeus_ibm5100_snapshot', 'amadeus_ibm5100_catalog', 'amadeus_ibm5100_history']) {
+    for (const tool of ['amadeus_ibm5100_snapshot', 'amadeus_ibm5100_catalog', 'amadeus_ibm5100_history', 'amadeus_ibm5100_wake', 'amadeus_ibm5100_shutdown']) {
       assert.ok(route.directTools?.includes(tool));
     }
     assert.deepEqual(resolveTurnRoute(facts, classified({ toolDomain: 'homelab_ops', toolDomainP: 0.5 })), { kind: 'chat' });

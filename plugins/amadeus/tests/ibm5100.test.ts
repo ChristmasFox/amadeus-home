@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +21,10 @@ const group = (id: string) => ({
 const main = group('123456@g.us');
 type Factory = (context: unknown) => { execute(id: string, raw: unknown): Promise<{ details: unknown }> } | null;
 
-function fixture(t: TestContext) {
+const key = 'a'.repeat(64);
+type Hook = (event: object, context: object) => void;
+function fixture(t: TestContext, infer = async (_: string, _state: object): Promise<unknown> => undefined) {
+  const hooks: Record<string, Hook> = {};
   const dir = mkdtempSync(join(tmpdir(), 'ibm5100-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ownerTargetFile = join(dir, 'owner');
@@ -30,16 +34,36 @@ function fixture(t: TestContext) {
   const tools = new Map<string, Factory>();
   const api = {
     pluginConfig: { ownerTargetFile, labChatterGroupTargetFile, ownerWhatsappAccountId: 'secondary' },
+    on(name: string, hook: Hook) { hooks[name] = hook; },
     registerTool(factory: Factory, { name }: { name: string }) { tools.set(name, factory); },
   } as unknown as OpenClawPluginApi;
-  registerIbm5100(api, id => labGroupEnabled(api, id));
-  assert.equal(tools.size, 3);
-  return { tools, ownerTargetFile, labChatterGroupTargetFile };
+  registerIbm5100(api, id => labGroupEnabled(api, id), { infer, readKey: async () => key });
+  assert.equal(tools.size, 5);
+  function turn(route: typeof dm | typeof main, body: string, flags = {}, prompt = {}) {
+    const messageId = randomUUID();
+    const runId = randomUUID();
+    const isGroup = 'nativeChannelId' in route;
+    const senderId = isGroup ? '123456789@lid' : dm.requesterSenderId;
+    const { sessionKey } = route;
+    const transport = { senderE164: dm.requesterSenderId, fromMe: false, forwarded: false, plainText: true, batched: false,
+      ...(isGroup && { groupJid: route.nativeChannelId, senderJid: senderId }), ...flags };
+    const context = { sessionKey, senderId, accountId: account.agentAccountId, messageId };
+    hooks.before_dispatch!({ ...context, timestamp: Date.now(), isGroup, channel: 'whatsapp',
+      amadeusHabitatNative: { body, unchanged: true, transport } }, { ...context, channelId: 'whatsapp' });
+    hooks.before_prompt_build!({}, { ...context, runId, agentId: 'main', channel: 'whatsapp', trigger: 'user',
+      amadeusMessageId: messageId, amadeusSenderIsOwner: true, ...prompt });
+    return { ...route, senderIsOwner: true, requesterSenderId: senderId, amadeusHabitatMessageId: messageId, amadeusHabitatRunId: runId };
+  }
+  return { tools, ownerTargetFile, labChatterGroupTargetFile, turn };
 }
 
 test('only the configured owner DM, main group and test group can discover and run PC tools', async t => {
   const { tools, labChatterGroupTargetFile, ownerTargetFile } = fixture(t);
-  for (const make of tools.values()) {
+  for (const [name, make] of tools) {
+    if (name === 'amadeus_ibm5100_wake' || name === 'amadeus_ibm5100_shutdown') {
+      for (const route of [main, group([...TEST_GROUP_IDS][0]!), dm]) assert.equal(make(route), null);
+      continue;
+    }
     for (const route of [main, group([...TEST_GROUP_IDS][0]!), dm]) assert.ok(make(route));
     for (const route of [
       { ...dm, senderIsOwner: false }, { ...dm, requesterSenderId: '+12025550124' },
@@ -91,4 +115,51 @@ test('PC unreachable, missing samples and monitoring failure stay distinct', asy
   for (const status of ['unreachable', 'no_data', 'unavailable', 'unavailable']) {
     assert.deepEqual((await snapshot.execute('id', {})).details, { status });
   }
+});
+
+test('power uses one signed operation per native owner message and rechecks the original body', async t => {
+  const body = '帮我把打游戏的 Windows 主机关了';
+  const { tools, turn } = fixture(t, async (_, state) => {
+    assert.deepEqual(state, { message: body });
+    return { action: 'shutdown' };
+  });
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, 'http://host.docker.internal:18816/v1/shutdown');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.redirect, 'error');
+    const headers = new Headers(init.headers);
+    const id = headers.get('X-Request-Id')!;
+    const timestamp = headers.get('X-Timestamp')!;
+    assert.equal(headers.get('X-Signature'), createHmac('sha256', key).update([timestamp, id, '/v1/shutdown'].join('\n')).digest('hex'));
+    calls.push(id);
+    return Response.json({ status: 'shutdown_requested' });
+  });
+  for (const route of [main, group([...TEST_GROUP_IDS][0]!), dm]) {
+    const ctx = turn(route, body);
+    const tool = tools.get('amadeus_ibm5100_shutdown')!(ctx)!;
+    assert.deepEqual((await tool.execute('first', {})).details, { status: 'shutdown_requested' });
+    assert.deepEqual((await tool.execute('second', {})).details, { status: 'forbidden' });
+  }
+  assert.equal(new Set(calls).size, 3);
+  assert.equal(calls.length, 3);
+});
+
+test('forwards, other senders, indirect runs, ambiguous and mismatched decisions never reach the power service', async t => {
+  const decisions: unknown[] = [undefined, {}, { action: 'shutdown' }, { action: 'wake', other: true }];
+  const { tools, turn } = fixture(t, async () => decisions.shift());
+  const wake = tools.get('amadeus_ibm5100_wake')!;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ status: 'unavailable' }));
+  for (const fields of [{ senderE164: '+12025550124' }, { forwarded: true }, { batched: true }, { fromMe: true }]) {
+    assert.equal(wake(turn(main, '把 5100 打开', fields)), null);
+  }
+  assert.equal(wake(turn(main, '把 5100 打开', {}, { trigger: 'cron' })), null);
+  const ctx = turn(main, '电脑开一下');
+  assert.equal(wake({ ...ctx, requesterSenderId: '+12025550124' }), null);
+  assert.equal(wake({ ...ctx, senderIsOwner: false }), null);
+  assert.deepEqual((await wake(ctx)!.execute('id', { host: 'other' })).details, { status: 'forbidden' });
+  for (const message of ['开游戏电脑', '它能不能开？', '游戏机正常关机', '帮我唤醒那台游戏电脑']) {
+    assert.deepEqual((await wake(turn(main, message))!.execute('id', {})).details, { status: 'not_authorized' });
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
