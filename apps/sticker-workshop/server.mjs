@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WorkshopAlbum, discoverAlbums, readMainGroup, readOwnerDigits } from './album.mjs';
 import { createCfAccessVerifier } from './cf-access.mjs';
+import { createLlmStickerSearcher } from './llm-search.mjs';
 import {
   createMemberToken,
   deleteMemberToken,
@@ -25,6 +26,8 @@ const LOGIN_WINDOW_MS = 15 * 60_000;
 const LOGIN_MAX_FAILS = 10;
 const MEMBER_PUBLISH_WINDOW_MS = 10 * 60_000;
 const MEMBER_PUBLISH_MAX = 3;
+const SEARCH_WINDOW_MS = 5 * 60_000;
+const SEARCH_MAX_PER_WINDOW = 25;
 
 const CONVERT_SCRIPT = String.raw`
 import io, sys
@@ -298,6 +301,11 @@ export function createStandaloneWorkshopServer(config) {
     aud: config.cfAccessAud || '',
     adminEmails: config.cfAccessAdminEmails || [],
   });
+  const llmSearcher = config.llmSearcher || createLlmStickerSearcher({
+    baseUrl: config.llmBaseUrl || '',
+    model: config.llmModel || '',
+    apiKey: config.llmApiKey || '',
+  });
   const openclawPublishUrl = config.openclawPublishUrl || 'http://openclaw:18789/amadeus/internal/sticker-publish';
   const convert = config.convert || convertUpload;
   const now = config.now || (() => Date.now());
@@ -323,6 +331,7 @@ export function createStandaloneWorkshopServer(config) {
 
   const loginFailures = new Map();
   const memberPublishes = new Map();
+  const searchWindows = new Map();
 
   function pruneWindow(map, key, windowMs) {
     const cutoff = now() - windowMs;
@@ -468,6 +477,7 @@ export function createStandaloneWorkshopServer(config) {
         role,
         permissions,
         googleLoginEnabled: cfAccess.enabled,
+        llmSearchEnabled: llmSearcher.enabled,
       });
       return;
     }
@@ -543,6 +553,33 @@ export function createStandaloneWorkshopServer(config) {
         collections: album.listCollections(),
         role,
       });
+      return;
+    }
+
+    if (method === 'POST' && sub === '/api/search') {
+      if (!llmSearcher.enabled) { sendJson(res, 503, { error: 'llm_search_unavailable' }); return; }
+      const ip = clientIp(req);
+      const recent = pruneWindow(searchWindows, ip, SEARCH_WINDOW_MS);
+      if (recent.length >= SEARCH_MAX_PER_WINDOW) {
+        sendJson(res, 429, { error: 'search_rate_limited' });
+        return;
+      }
+      let body;
+      try { body = await readJsonBody(req); }
+      catch { sendJson(res, 400, { error: 'invalid_json' }); return; }
+      const query = typeof body.query === 'string' ? body.query.trim() : '';
+      if (!query || [...query].length > 120) { sendJson(res, 400, { error: 'invalid_query' }); return; }
+      const summary = resolveAlbum(role, typeof body.album === 'string' ? body.album : undefined);
+      if (!summary) { sendJson(res, 404, { error: 'album_not_found' }); return; }
+      recent.push(now());
+      searchWindows.set(ip, recent);
+      try {
+        const stickers = new WorkshopAlbum(summary.file).listDetailed();
+        const result = await llmSearcher.search(query, stickers);
+        sendJson(res, 200, { query, ids: result.ids, summary: result.summary });
+      } catch {
+        sendJson(res, 503, { error: 'llm_search_unavailable' });
+      }
       return;
     }
 
@@ -793,6 +830,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     cfAccessTeamName: process.env.CF_ACCESS_TEAM_NAME || '',
     cfAccessAud: process.env.CF_ACCESS_AUD || '',
     cfAccessAdminEmails: (process.env.CF_ACCESS_ADMIN_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    llmBaseUrl: process.env.LLM_SEARCH_BASE_URL || 'http://9router:20128/v1',
+    llmModel: process.env.LLM_SEARCH_MODEL || 'amadeus-workshop-combo',
+    llmApiKey: process.env.LLM_SEARCH_API_KEY || '',
   });
   server.listen(port, host, () => {
     console.log(`STICKER_WORKSHOP_READY host=${host} port=${port}`);

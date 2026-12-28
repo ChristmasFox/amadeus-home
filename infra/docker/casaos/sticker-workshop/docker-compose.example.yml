@@ -16,6 +16,9 @@ services:
       CF_ACCESS_TEAM_NAME: "${CF_ACCESS_TEAM_NAME:-}"
       CF_ACCESS_AUD: "${CF_ACCESS_AUD:-}"
       CF_ACCESS_ADMIN_EMAILS: "${CF_ACCESS_ADMIN_EMAILS:-}"
+      LLM_SEARCH_BASE_URL: "${LLM_SEARCH_BASE_URL:-http://9router:20128/v1}"
+      LLM_SEARCH_MODEL: "${LLM_SEARCH_MODEL:-amadeus-workshop-combo}"
+      LLM_SEARCH_API_KEY: "${LLM_SEARCH_API_KEY:-}"
     volumes:
       - /DATA/AppData/openclaw/data:/data
       - /DATA/AppData/openclaw/secrets/owner-whatsapp-target:/run/secrets/owner_whatsapp_target:ro

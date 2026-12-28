@@ -7,6 +7,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY apps/sticker-workshop/album.mjs ./album.mjs
 COPY apps/sticker-workshop/cf-access.mjs ./cf-access.mjs
+COPY apps/sticker-workshop/llm-search.mjs ./llm-search.mjs
 COPY apps/sticker-workshop/member-access.mjs ./member-access.mjs
 COPY apps/sticker-workshop/ui.mjs ./ui.mjs
 COPY apps/sticker-workshop/server.mjs ./server.mjs

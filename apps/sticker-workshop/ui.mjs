@@ -115,7 +115,8 @@ export function renderWorkshopHtml() {
     align-items: center;
     margin-bottom: 14px;
   }
-  .toolbar input[type="search"] { flex: 1 1 200px; min-width: 160px; }
+  .search-form { display: flex; flex: 1 1 280px; gap: 6px; min-width: 220px; }
+  .search-form input[type="search"] { flex: 1 1 auto; min-width: 140px; }
   .stats { color: var(--muted); font-size: 13px; margin-left: auto; }
 
   /* Collections */
@@ -409,7 +410,11 @@ export function renderWorkshopHtml() {
 
   <main>
     <div class="toolbar">
-      <input id="searchInput" type="search" placeholder="按描述或 ID 筛选...">
+      <form id="searchForm" class="search-form">
+        <input id="searchInput" type="search" maxlength="120" placeholder="自然语言 AI 搜贴纸，如：咒术回战、无语吐槽、晚安（回车）">
+        <button id="searchBtn" type="submit" class="primary">AI 搜索</button>
+        <button id="clearSearchBtn" type="button" class="hidden">清除</button>
+      </form>
       <select id="sourceFilter">
         <option value="all">全部来源</option>
         <option value="member">成员收藏</option>
@@ -431,6 +436,7 @@ export function renderWorkshopHtml() {
       <span id="statsText" class="stats"></span>
     </div>
 
+    <div id="searchBanner" class="collections-bar hidden"></div>
     <div id="collectionsBar" class="collections-bar hidden"></div>
     <div id="grid" class="grid"></div>
     <div id="emptyState" class="empty hidden">当前筛选条件下没有贴纸</div>
@@ -563,6 +569,8 @@ export function renderWorkshopHtml() {
   const state = {
     role: null,
     permissions: { upload: false, edit: false, delete: false, manageTokens: false, switchAlbums: false, ownerPreview: false },
+    llmSearchEnabled: false,
+    searchResult: null,
     albums: [],
     currentAlbum: '',
     stickers: [],
@@ -639,6 +647,9 @@ export function renderWorkshopHtml() {
       }
       state.role = me.role;
       state.permissions = me.permissions || state.permissions;
+      state.llmSearchEnabled = Boolean(me.llmSearchEnabled);
+      $('searchBtn').disabled = !state.llmSearchEnabled;
+      if (!state.llmSearchEnabled) $('searchInput').placeholder = 'AI 搜索未配置';
       $('loginView').classList.add('hidden');
       $('appView').classList.remove('hidden');
       $('roleBadge').textContent = state.role === 'admin' ? '管理员' : '群友';
@@ -683,23 +694,96 @@ export function renderWorkshopHtml() {
   }
 
   function filteredStickers() {
-    const q = $('searchInput').value.trim().toLowerCase();
     const src = $('sourceFilter').value;
     const fmt = $('formatFilter').value;
     const sort = $('sortFilter').value;
+    const rankMap = state.searchResult
+      ? new Map(state.searchResult.ids.map((id, idx) => [id, idx]))
+      : null;
     const list = state.stickers.filter((s) => {
+      if (rankMap && !rankMap.has(s.id)) return false;
       if (src !== 'all' && s.source !== src) return false;
       if (fmt === 'animated' && !s.animated) return false;
       if (fmt === 'static' && s.animated) return false;
-      if (q && !s.description.toLowerCase().includes(q) && !s.id.includes(q)) return false;
       return true;
     });
-    list.sort((a, b) => {
-      if (sort === 'uses') return (b.uses - a.uses) || (b.added - a.added);
-      if (sort === 'lastUsed') return (b.lastUsed - a.lastUsed) || (b.added - a.added);
-      return b.added - a.added;
-    });
+    if (rankMap) {
+      list.sort((a, b) => rankMap.get(a.id) - rankMap.get(b.id));
+    } else {
+      list.sort((a, b) => {
+        if (sort === 'uses') return (b.uses - a.uses) || (b.added - a.added);
+        if (sort === 'lastUsed') return (b.lastUsed - a.lastUsed) || (b.added - a.added);
+        return b.added - a.added;
+      });
+    }
     return list;
+  }
+
+  function renderSearchBanner() {
+    const bar = $('searchBanner');
+    const clearBtn = $('clearSearchBtn');
+    if (!state.searchResult) {
+      bar.classList.add('hidden');
+      clearBtn.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    clearBtn.classList.remove('hidden');
+    bar.classList.remove('hidden');
+    bar.innerHTML = '';
+    const hits = filteredStickers();
+    const info = document.createElement('span');
+    info.style.fontSize = '13px';
+    info.textContent = 'AI 搜索「' + state.searchResult.query + '」命中 ' + hits.length + ' 张' +
+      (state.searchResult.summary ? ' · ' + state.searchResult.summary : '');
+    bar.appendChild(info);
+    if (hits.length > 0) {
+      const selAll = document.createElement('button');
+      selAll.type = 'button';
+      selAll.className = 'primary';
+      selAll.style.marginLeft = 'auto';
+      const takeCount = Math.min(hits.length, 30);
+      selAll.textContent = '全选命中结果 (' + takeCount + '张)';
+      selAll.addEventListener('click', () => {
+        state.selectedIds = hits.slice(0, 30).map((s) => s.id);
+        state.activeCollectionId = null;
+        if (!$('packNameInput').value.trim()) {
+          $('packNameInput').value = state.searchResult.query.slice(0, 20);
+        }
+        renderGrid();
+        renderTray();
+        toast('已选中前 ' + takeCount + ' 张命中贴纸');
+      });
+      bar.appendChild(selAll);
+    }
+  }
+
+  async function runLlmSearch() {
+    const query = $('searchInput').value.trim();
+    if (!query) {
+      state.searchResult = null;
+      renderSearchBanner();
+      renderGrid();
+      return;
+    }
+    const btn = $('searchBtn');
+    btn.disabled = true;
+    btn.textContent = '搜索中...';
+    try {
+      const res = await api('api/search', {
+        method: 'POST',
+        body: { album: state.currentAlbum, query },
+      });
+      state.searchResult = { query: res.query, ids: res.ids || [], summary: res.summary || '' };
+      renderSearchBanner();
+      renderGrid();
+      if (!state.searchResult.ids.length) toast('AI 没有找到匹配的贴纸', 'err');
+    } catch (e) {
+      toast(e.message === 'search_rate_limited' ? '搜索过于频繁，请稍后再试' : 'AI 语义搜索暂时不可用，请稍后重试', 'err');
+    } finally {
+      btn.disabled = !state.llmSearchEnabled;
+      btn.textContent = 'AI 搜索';
+    }
   }
 
   function renderCollections() {
@@ -1022,18 +1106,42 @@ export function renderWorkshopHtml() {
     state.currentAlbum = $('albumSelect').value;
     state.selectedIds = [];
     state.activeCollectionId = null;
+    state.searchResult = null;
+    $('searchInput').value = '';
+    renderSearchBanner();
     await loadStickers();
   });
 
   $('refreshBtn').addEventListener('click', async () => {
     await loadAlbums();
     await loadStickers();
+    renderSearchBanner();
     toast('已刷新');
   });
 
-  for (const id of ['searchInput', 'sourceFilter', 'formatFilter', 'sortFilter']) {
-    $(id).addEventListener('input', renderGrid);
-    $(id).addEventListener('change', renderGrid);
+  $('searchForm').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    void runLlmSearch();
+  });
+  $('searchInput').addEventListener('input', () => {
+    if (!$('searchInput').value.trim() && state.searchResult) {
+      state.searchResult = null;
+      renderSearchBanner();
+      renderGrid();
+    }
+  });
+  $('clearSearchBtn').addEventListener('click', () => {
+    $('searchInput').value = '';
+    state.searchResult = null;
+    renderSearchBanner();
+    renderGrid();
+  });
+
+  for (const id of ['sourceFilter', 'formatFilter', 'sortFilter']) {
+    $(id).addEventListener('change', () => {
+      renderSearchBanner();
+      renderGrid();
+    });
   }
 
   $('captionModeSelect').addEventListener('change', () => {

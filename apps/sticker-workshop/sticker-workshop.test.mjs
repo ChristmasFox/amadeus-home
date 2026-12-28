@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { WorkshopAlbum, albumSuffix } from './album.mjs';
 import { createCfAccessVerifier } from './cf-access.mjs';
+import { createLlmStickerSearcher } from './llm-search.mjs';
 import { createStandaloneWorkshopServer, ensureTokenFile } from './server.mjs';
 
 function makeWebp(tag) {
@@ -213,6 +214,74 @@ test('Google Cloudflare Access SSO and granular member token permissions with li
     // Admin revokes token -> member immediately gets 401
     assert.equal((await fetch(`${base}/api/tokens/${created.id}`, { method: 'DELETE', headers: adminHdr })).status, 200);
     assert.equal((await fetch(base + '/api/albums', { headers: { Cookie: mCookie } })).status, 401);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('LLM semantic search ranks real IDs, filters hallucinations, and fails closed without substring fallback', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'standalone-ws-search-'));
+  const lifeFile = join(dir, 'lab-life-state.json');
+  const mainGroup = '120363000000000001@g.us';
+  const mainGroupFile = join(dir, 'pubg-review-group-target');
+  writeFileSync(mainGroupFile, mainGroup + '\n');
+  const mainAlbum = new WorkshopAlbum(lifeFile + '.stickers-' + albumSuffix(mainGroup) + '.sqlite');
+  const id1 = mainAlbum.save(makeWebp(21), { description: '红莉栖捂额头叹气', source: 'main' }, 1000);
+  const id2 = mainAlbum.save(makeWebp(22), { description: '真由理开心转圈', source: 'mayuri' }, 2000);
+  const adminToken = ensureTokenFile(join(dir, 'sticker-workshop-admin.token'), 24);
+
+  let mode = 'ok';
+  const llmSearcher = createLlmStickerSearcher({
+    apiKey: 'fixture-key',
+    model: 'amadeus-workshop-combo',
+    fetchImpl: async () => {
+      if (mode === 'fault') return new Response('upstream error', { status: 500 });
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ ids: [id2, 'deadbeef', id1, id2], summary: '情绪贴纸' }) } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  const server = createStandaloneWorkshopServer({
+    lifeFile,
+    mainGroupFile,
+    ownerTargetFile: join(dir, 'missing-owner'),
+    llmSearcher,
+    publishViaBridge: async () => ({ delivered: true, count: 1 }),
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  const mainKey = albumSuffix(mainGroup);
+
+  try {
+    const login = await fetch(base + '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workshop-Request': '1' },
+      body: JSON.stringify({ token: adminToken }),
+    });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const hdr = { Cookie: cookie, 'X-Workshop-Request': '1', 'Content-Type': 'application/json' };
+
+    const okRes = await fetch(base + '/api/search', {
+      method: 'POST',
+      headers: hdr,
+      body: JSON.stringify({ album: mainKey, query: '表达情绪的表情包' }),
+    });
+    assert.equal(okRes.status, 200);
+    const okData = await okRes.json();
+    assert.deepEqual(okData.ids, [id2, id1]);
+    assert.equal(okData.summary, '情绪贴纸');
+
+    mode = 'fault';
+    const faultRes = await fetch(base + '/api/search', {
+      method: 'POST',
+      headers: hdr,
+      body: JSON.stringify({ album: mainKey, query: '红莉栖' }),
+    });
+    assert.equal(faultRes.status, 503);
+    assert.equal((await faultRes.json()).error, 'llm_search_unavailable');
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
