@@ -10,6 +10,7 @@ import { groupHistory } from './group-history.js';
 import { groupCue } from './group-recall.js';
 import { structured, type Infer } from './intent/structured.js';
 import { turnMeaning } from './intent/coordinator.js';
+import type { CalibratedChoice, MEMORY_KINDS } from './intent/schema.js';
 import { WORKSHOP_MODEL } from './thinking-level.js';
 import { gameQuery, gameHint, gameSlots } from './group-game.js';
 import { registerGroupTurns } from './group-game-turn.js';
@@ -169,8 +170,10 @@ export async function readGroupProvenance(workspaceDir: string, relativePath: st
   return (await loadProvenance())?.readMemoryArtifactProvenance?.({ workspaceDir, relativePath });
 }
 
+type MemorySignal = Pick<CalibratedChoice<typeof MEMORY_KINDS[number]>, 'value' | 'probability' | 'confidence'>;
+
 export interface RememberDependencies {
-  memoryIntent?: (session: string, id: string, body: string) => string | undefined;
+  memoryIntent?: (session: string, id: string, body: string) => MemorySignal | undefined;
   infer?: Infer;
   readGroupProvenance?: typeof readGroupProvenance;
   registry?: TurnTrustRegistry;
@@ -283,11 +286,13 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     const rule = { appendSystemContext: kind === 'group' ? GROUP_REMEMBER_RULE : REMEMBER_RULE };
     if (!turn || origin !== 'external_user') return rule;
     const infer = dependencies.infer ?? structured(api.config, WORKSHOP_MODEL);
-    const memory = turnMeaning(sessionKey, turn.messageId)?.memory;
-    const decision = dependencies.memoryIntent ? dependencies.memoryIntent(sessionKey, turn.messageId, turn.body) :
-      memory && memory.probability >= 0.8 && memory.confidence >= 0.75 ? memory.value : undefined;
-    if (decision === 'recall' || decision === 'none' || decision === 'observe') {
-      const explicit = decision === 'recall';
+    const memory = dependencies.memoryIntent ? dependencies.memoryIntent(sessionKey, turn.messageId, turn.body)
+      : turnMeaning(sessionKey, turn.messageId)?.memory;
+    if (!memory || memory.value === 'decline') return rule;
+    const confident = memory.probability >= 0.8 && memory.confidence >= 0.75;
+    // Only the association model decides relevance. Uncertain intent cannot unlock raw history.
+    if (memory.value !== 'schedule') {
+      const explicit = memory.value === 'recall' && confident;
       const historyCue = async () => {
         if (!explicit) return;
         try {
@@ -316,7 +321,7 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
           ? { ...rule, prependContext: history } : rule;
       }).catch(() => rule);
     }
-    if (decision !== 'schedule') return rule;
+    if (!confident) return rule;
     const path = groupMemoryRelativePath(sessionKey);
     return Promise.resolve().then(async () => {
       const value = await infer('仅当询问本群固定开黑时间时输出 {"day":"today"或"tomorrow"或星期数字（0为周日）,"evening":布尔值,"game":可选标准游戏名如 PUBG、CS2、Dota2}。不是明确问时间或是否有该约定则返回空对象。', { message: turn.body });

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { AnyAgentTool } from 'openclaw/plugin-sdk/core';
 import { contentHash, type NoteOrigin, type ProvenanceMarker } from '../src/memory-store.js';
-import { groupMemoryRelativePath, registerRemember, TurnTrustRegistry } from '../src/remember.js';
+import { groupMemoryRelativePath, registerRemember, type RememberDependencies, TurnTrustRegistry } from '../src/remember.js';
 
 const group = 'agent:main:whatsapp:group:123456789@g.us:thread:whatsapp-account-secondary';
 const original = '我们群每周五晚上八点打吃鸡';
@@ -27,7 +27,12 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
   const clock = { now: friday - 86400000 };
   const source = new Map<string, NoteOrigin>();
   const reads: string[] = [];
-  const lookup: { wait?: () => Promise<void>; history?: () => Promise<unknown> } = {};
+  const lookup: {
+    wait?: () => Promise<void>;
+    history?: () => Promise<unknown>;
+    intent?: RememberDependencies['memoryIntent'];
+    infer?: RememberDependencies['infer'];
+  } = {};
   const { MARK_FUNCTION } = await import(new URL('../../../scripts/patch-openclaw-memory-provenance.mjs', import.meta.url).href);
   const mark: ProvenanceMarker = new Function('openStore', 'sha256', 'randomUUID', `
     const resolveAddress = ({ relativePath }) => ({ workspaceKey: 'test', relativePath, storeKey: relativePath });
@@ -72,8 +77,17 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
       on(name: string, handler: never) { hooks[name] = handler; },
       registerTool(factory: (context: object) => AnyAgentTool) { tool = factory({ ...base, workspaceDir }); },
     } as never, {
-      memoryIntent: (_,__,body) => body === '月光宝盒呢' ? 'recall' : schedules.has(body) ? 'schedule' : 'none',
-      infer: async (_,state) => 'notes' in state ? {safe:true,index:0,kind:'shared',relation:'continuation'} : 'facts' in state ? {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)} : 'message' in state ? schedules.get(String(state.message)) : lookup.history?.() ?? {safe:true,index:0},
+      memoryIntent: (session,id,body) => lookup.intent ? lookup.intent(session,id,body) : ({
+        value: body === '月光宝盒呢' ? 'recall' : schedules.has(body) ? 'schedule' : 'none',
+        probability: 1, confidence: 1,
+      }),
+      infer: async (prompt,state) => {
+        if (lookup.infer) return lookup.infer(prompt,state);
+        if ('notes' in state) return {safe:true,index:0,kind:'shared',relation:'continuation'};
+        if ('facts' in state) return {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)};
+        if ('message' in state) return schedules.get(String(state.message));
+        return lookup.history?.() ?? {safe:true,index:0};
+      },
       registry: new TurnTrustRegistry(), now: () => new Date(clock.now), markProvenance: async () => recorder.mark,
       readGroupProvenance: async (_dir: string, path: string) => {
         reads.push(path);
@@ -541,6 +555,9 @@ test('same-group recall changes only the current input and respects the account,
   assert.deepEqual(await render(), baseline);
   db.exec(`UPDATE transcript_events SET event_json='{"reason":"daily"}' WHERE seq=2`);
   assert.deepEqual(await render(), hit);
+  lookup.intent = () => ({value:'recall',probability:0.66,confidence:0.57});
+  assert.deepEqual(await render(), baseline);
+  delete lookup.intent;
   await save(original);
   let started = false;
   let release!: () => void;
@@ -570,4 +587,58 @@ test('a plain main-group remark can evoke a verified joke once, without an expli
   assert.equal(await ask('今天让猫来当主席'), undefined);
   clock.now += 31 * 60_000;
   assert.match(await ask('换个猫主席吧'), /猫咪议会/);
+});
+
+test('uncertain Jev permits verified association only, while refusal and model failures stay silent', async t => {
+  const {save,turn,lookup,file} = await fixture(t,group,'secondary',true);
+  const fact = '群友把每月的读书会称为月下茶会';
+  assert.equal((await save(fact)).status,'added');
+  const before = await readFile(file,'utf8');
+  const ask = async (body:string) => {
+    const request = turn(body);
+    await request.stage();
+    return (await request.render())?.prependContext;
+  };
+  let calls = 0;
+  lookup.infer = async (_,state) => {
+    calls++;
+    assert.ok('notes' in state && 'recall' in state && state.recall === false);
+    return {safe:true,index:0,kind:'shared',relation:'answer'};
+  };
+  lookup.intent = () => ({value:'recall',probability:0.66,confidence:0.57});
+  assert.ok((await ask('月下茶会是什么？'))?.includes(fact));
+  assert.ok((await ask('每个月一起看书的活动叫啥来着？'))?.includes(fact));
+  lookup.intent = () => ({value:'decline',probability:0.5,confidence:0.4});
+  assert.equal(await ask('别记这事了'),undefined);
+  lookup.intent = () => undefined;
+  assert.equal(await ask('读书会叫什么？'),undefined);
+  lookup.intent = () => ({value:'schedule',probability:0.6,confidence:0.5});
+  assert.equal(await ask('几点集合？'),undefined);
+  assert.equal(calls,2);
+  lookup.intent = () => ({value:'recall',probability:0.66,confidence:0.57});
+  lookup.infer = async () => ({});
+  assert.equal(await ask('那次呢？'),undefined);
+  lookup.infer = async () => { throw Error('unavailable'); };
+  assert.equal(await ask('茶会？'),undefined);
+  assert.equal(await readFile(file,'utf8'),before);
+});
+
+test('ordinary mutations send only changed facts, including both sides of replacements', async t => {
+  const {save,lookup,file} = await fixture(t);
+  assert.equal((await save(original)).status,'added');
+  const first = '小云喜欢散文', next = '小云喜欢小说';
+  const calls: unknown[] = [];
+  lookup.infer = async (_,state) => {
+    const facts = (state as {facts:string[]}).facts;
+    calls.push(facts);
+    return {slots:facts.map(()=>null)};
+  };
+  assert.equal((await save(first)).status,'added');
+  assert.equal((await save(next,'replace',first)).status,'replaced');
+  assert.equal((await save(next,'forget')).status,'forgotten');
+  assert.deepEqual(calls,[[first],[first,next],[next]]);
+  const before = await readFile(file,'utf8');
+  lookup.infer = async () => undefined;
+  assert.equal((await save(first)).reason,'invalid_request');
+  assert.equal(await readFile(file,'utf8'),before);
 });

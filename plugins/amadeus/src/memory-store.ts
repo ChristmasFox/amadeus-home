@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, type
 import { chown, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import { FsSafeError, root } from 'openclaw/plugin-sdk/infra-runtime';
-import { gameSlots } from './group-game.js';
+import { mutationSlots } from './group-game.js';
 import type { Infer } from './intent/structured.js';
 
 import { dayValidator, shanghaiDay, validDay } from './memory-calendar.js';
@@ -559,9 +559,16 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
       if (group && existing && request.verifyGroup && !await request.verifyGroup(sha256(before))) {
         return refuse('group_provenance_failed');
       }
-      const notes = group ? datedFacts(section.lines, 'public').map(row => row.text) : [];
-      const slots = group && request.classifyGroup
-        ? await gameSlots([...new Set([...notes, cleaned?.text, previous?.text].filter((s): s is string => !!s))], request.classifyGroup)
+      const slots = group && request.classifyGroup && cleaned
+        ? await mutationSlots(previous ? [previous.text, cleaned.text] : [cleaned.text],
+            full => {
+              const notes = datedFacts(section.lines, 'public').map(row => row.text);
+              if (full || !request.markProvenance) return notes;
+              // The existing dedup/forget comparison folds punctuation. Let the model distinguish
+              // an agreement from a question even when their storage comparison keys collide.
+              const key = normalizeForCompare(cleaned.text);
+              return notes.filter(note => normalizeForCompare(note) === key);
+            }, request.classifyGroup)
         : new Map<string, {weekday:string;time:string;game:string}>();
       if (!slots) return refuse('invalid_request');
       if (slots.size && !request.markProvenance) return refuse('group_provenance_failed');
