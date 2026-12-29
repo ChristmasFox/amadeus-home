@@ -1,24 +1,84 @@
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { searchFacts } from './group-fact-vectors.js';
 import { groupIndexState } from './group-index.js';
 
 type Hit = { source: string; path: string; startLine: number; endLine: number; vectorScore?: number };
 type Scope = { dir: string; path: string; key: string; hash: string };
 type Search = (message: string, signal: AbortSignal) => Promise<Hit[]>;
 
-// Only rank references. Never copy search snippets into the prompt.
-export function vectorOrder(rows: { line: number; text: string }[], path: string, hits: Hit[], explicit: boolean) {
-  const picked = new Set<number>();
+type Row = { line: number; text: string };
+export const PAGE_LIMIT = 14000;
+export const noteCost = (index: number, text: string) => JSON.stringify({ index, text }).length + 1;
+
+export function fitsPage(rows: Row[]) {
+  let size = 2;
+  for (const [index, row] of rows.entries()) {
+    size += noteCost(index, row.text);
+    if (size > PAGE_LIMIT) return false;
+  }
+  return true;
+}
+
+// Overlapping views preserve both ends of a long query without parsing its meaning.
+export function queryViews(message: string, recent: { text: string }[], large: boolean) {
+  const views = [message];
+  if (recent.length) views.push(JSON.stringify({ recent: recent.slice(-2).map(turn => turn.text), message }));
+  if (large) {
+    const points = Array.from(message);
+    if (points.length >= 24) {
+      const width = Math.ceil(points.length * 0.6);
+      views.push(points.slice(0,width).join(''), points.slice(-width).join(''));
+    }
+  }
+  return [...new Set(views)];
+}
+
+// A sorted source can contain gaps from screening. Seek to each range instead of scanning every fact.
+function* rankedRows(rows: Row[], path: string, hits: Hit[]) {
   const ranges = hits.filter(h => h.source === 'memory' && h.path === path &&
     Number.isFinite(h.vectorScore) && h.vectorScore! > 0 && Number.isSafeInteger(h.startLine) &&
     Number.isSafeInteger(h.endLine) && h.startLine > 0 && h.endLine >= h.startLine)
-    .sort((a,b) => b.vectorScore! - a.vectorScore!);
-  for (const hit of ranges.slice(0, 6)) {
-    for (const row of rows) if (row.line >= hit.startLine && row.line <= hit.endLine) picked.add(row.line);
+    .sort((a,b) => b.vectorScore! - a.vectorScore! || a.startLine - b.startLine);
+  const seen = new Set<number>();
+  for (const hit of ranges) {
+    let low = 0, high = rows.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (rows[mid]!.line < hit.startLine) low = mid + 1;
+      else high = mid;
+    }
+    for (let i = low; i < rows.length && rows[i]!.line <= hit.endLine; i++) {
+      if (!seen.has(i)) {
+        seen.add(i);
+        yield rows[i]!;
+      }
+    }
   }
-  const first = rows.filter(row => picked.has(row.line));
-  if (!first.length) return rows;
-  return explicit ? first.concat(rows.filter(row => !picked.has(row.line))) : first;
+}
+
+// Interleave independent rankings. Only verified source rows consume the model's page budget.
+export function vectorOrder(rows: Row[], path: string, hits: Hit[], explicit: boolean, other: Hit[][] = []) {
+  const streams = [hits, ...other].map(list => rankedRows(rows,path,list));
+  const chosen = new Set<Row>();
+  let size = 2;
+  while (streams.length) {
+    for (const stream of [...streams]) {
+      let next = stream.next();
+      while (!next.done && chosen.has(next.value)) next = stream.next();
+      if (next.done) {
+        streams.splice(streams.indexOf(stream),1);
+        continue;
+      }
+      const cost = noteCost(chosen.size, next.value.text);
+      if (!explicit && size + cost > PAGE_LIMIT) return [...chosen];
+      size += cost;
+      chosen.add(next.value);
+    }
+  }
+  if (!chosen.size) return rows;
+  if (explicit) return [...chosen,...rows.filter(row => !chosen.has(row))];
+  return [...chosen];
 }
 
 export async function boundedSearch(search: Search, message: string, budget = 800) {
@@ -60,7 +120,9 @@ export async function groupVectors(api: OpenClawPluginApi, scope: Scope, message
     const status = manager.status();
     if (signal.aborted || status?.backend !== 'builtin' || status.workspaceDir !== scope.dir ||
         status.dbPath !== file || status.sources?.length !== 1 || status.sources[0] !== 'memory') return [];
-    const hits = await manager.search(query, {
+    const facts = await searchFacts(api,scope,query,signal).catch(() => undefined);
+    if (signal.aborted) return [];
+    const hits = facts?.length ? facts : await manager.search(query, {
       signal, sessionKey: scope.key, sources: ['memory'], maxResults: 64, minScore: 0,
     });
     return !signal.aborted && current() && Array.isArray(hits) ? hits : [];

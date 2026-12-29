@@ -10,8 +10,8 @@ import { groupChoice, type Selection } from './group-choice.js';
 import { record, structured, type Infer } from './intent/structured.js';
 import { readWhatsAppAccountIdentitySync } from './lab-personas.js';
 import { mainLabGroup } from './lab-events.js';
-import { groupVectors, vectorOrder } from './group-vectors.js';
-import { contentHash, readGroupFacts, readGroupRows } from './memory-store.js';
+import { fitsPage, groupVectors, noteCost, PAGE_LIMIT, queryViews, vectorOrder } from './group-vectors.js';
+import { contentHash, readManagedNote, readGroupRows } from './memory-store.js';
 import { groupMemoryRelativePath, readGroupProvenance } from './remember.js';
 import { WORKSHOP_MODEL } from './thinking-level.js';
 
@@ -35,9 +35,9 @@ const replyRule = [
   '个人笔记必须属于已核实的 speaker。不要把别人说的话归给他。归属或指代不清、正在更正、拒绝记录、要求保密或遗忘时返回 {}。',
   'recent 按发言顺序排列。先确定当前话题和指代对象，再看笔记。sameSender 表示与当前发言来自同一账号，speaker 为核准称呼，空值代表未知。换人后重新判断第一人称。不要用笔记猜测含糊的指代。同名、多个可能对象、话题切换后无法确定时返回 {}。',
   '近期 role 为 assistant 的内容只是你之前的回复，只能用来定位讨论对象，不是事实、身份或成员发言的证据。',
-  '先检查 message 中所有独立的问题。canExpand 为真表示只看到了部分笔记。若明确涉及多个问题或比较多个事件而候选只覆盖部分，必须仅输出 {"expand":true} 请求核对全部笔记，不能只交一部分。明确追问的对象缺少关键笔记也可这样做。无关闲聊和指代不清返回 {}，不可扩搜。',
+  '先检查 message 中所有独立的问题。canExpand 为真表示只看到了部分笔记。若明确涉及多个问题或比较多个事件而候选只覆盖部分，必须仅输出 {"expand":true} 请求扩大检索范围，不能只交一部分。明确追问的对象缺少关键笔记也可这样做。无关闲聊和指代不清返回 {}，不可扩搜。扩大检索后仍缺少必要证据就返回 {}，不要说笔记中一定没有。',
   '优先单条。只有直接作答确实需要多个互补事实时才联合选择两至三条，每条必须独立安全且必要，关系均为 answer。可以跨事件比较，保留各自人物和时间，不合并同名者，不填补因果或先后关系。冲突未解决、缺关键证据或只能靠猜测串联时返回 {}。',
-  '单条输出 {"index":编号,"kind":"shared"或"personal","relation":"answer"或"continuation","safe":true}。联合输出 {"items":[单条对象,单条对象]}，每项均含四个字段。默认 {}。仅当 recall 为真、问题明确、安全且需要回查原始发言而本页没有答案时可输出 {"history":true}。指代不明时禁止回查。',
+  '单条输出 {"index":编号,"kind":"shared"或"personal","relation":"answer"或"continuation","safe":true}。联合输出 {"items":[单条对象,单条对象]}，每项均含四个字段。默认 {}。仅当 canExpand 不为真、recall 为真、问题明确、安全且需要回查原始发言而本页没有答案时可输出 {"history":true}。指代不明时禁止回查。',
 ].join('\n');
 const postRule = '为主群的一次日常冒泡选灵感。只可选择 shared。优先选择适合当下场景的共同经历；没有正在发生的事件时，也可以挑一个能自然延伸成新日常的老梗。跳过近期已用或相似的话题，避免点名、评价或暗示任何成员的个人情况。有明确场景时不能只凭同类事物牵强关联。仅输出 {"index":编号,"kind":"shared","safe":true} 或 {}。';
 
@@ -47,8 +47,8 @@ function notePages(pool: string[]) {
   let page: {index: number; text: string}[] = [];
   let size = 2;
   for (const text of pool) {
-    const cost = JSON.stringify({index: page.length, text}).length + 1;
-    if (page.length && size + cost > 14000) {
+    const cost = noteCost(page.length, text);
+    if (page.length && size + cost > PAGE_LIMIT) {
       pages.push(page);
       page = [];
       size = 2;
@@ -114,29 +114,33 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
         if (!latest || latest.fileHash !== revision || mainLabGroup(config.labChatterGroupTargetFile) !== group ||
             configuredSessionWorkspaces(api, key)[0] !== dir) return false;
         const live = participants();
-        const verified = readGroupFacts(dir, path, key, latest, now);
+        // The screened rows belong to this exact immutable revision. Recheck the bytes and provenance.
+        const note = readManagedNote(dir, path);
+        if (!note || latest.originClass !== 'agent' || latest.sessionKey !== key || contentHash(note.content) !== revision) return false;
         return live.name === name && JSON.stringify(live.recent) === JSON.stringify(recent) &&
-          verified.length > 0 && facts.every(fact => verified.includes(fact));
+          facts.every(fact => rows.some(row => row.text === fact));
       } catch { return false; }
     };
     let candidates = rows;
+    let expanded = rows;
     if (input.mode === 'reply' && message) {
       const started = Date.now();
       const lookup = (query: string) => search(api, { dir, path, key, hash: revision }, query).catch(() => []);
-      const [hits, contextual] = await Promise.all([
-        lookup(message),
-        recent.length ? lookup(JSON.stringify({ recent: recent.slice(-2).map(turn => turn.text), message })) : [],
-      ]);
-      const direct = vectorOrder(rows, path, hits, false);
-      const related = vectorOrder(rows, path, contextual, false);
-      const chosen = new Set([...(direct === rows ? [] : direct), ...(related === rows ? [] : related)]);
-      if (chosen.size) candidates = input.explicit ? [...chosen,...rows.filter(row => !chosen.has(row))] : [...chosen];
+      const large = !fitsPage(rows);
+      const views = queryViews(message, recent, large);
+      const streams = await Promise.all(views.map(lookup));
+      const [hits, ...other] = streams.map(list => list.slice(0,64));
+      candidates = vectorOrder(rows, path, hits ?? [], input.explicit && !large, other);
+      // Fine-grained search retains deeper references for one more model pass, without embedding again.
+      if (large && streams.some(list => list.length > 64)) {
+        expanded = vectorOrder(rows, path, streams[0]!, false, streams.slice(1));
+      }
       if (!await current()) return;
-      api.logger?.info?.('amadeus group vectors mode=' + (candidates === rows ? 'full' : input.explicit ? 'ranked' : 'shortlist') +
+      api.logger?.info?.('amadeus group vectors mode=' + (candidates === rows ? 'full' : candidates.length === rows.length ? 'ranked' : 'shortlist') +
         ' candidates=' + candidates.length + ' elapsedMs=' + (Date.now() - started));
     }
     let notes = candidates.map(row => row.text);
-    let canExpand = input.mode === 'reply' && candidates.length < rows.length;
+    let canExpand = input.mode === 'reply' && candidates.length < expanded.length;
     const context = input.mode === 'post'
       ? { clock: input.clock, scene: input.scene, recent: input.recent.filter(safeGroupEvidence).slice(-10) }
       : { message, recall: input.explicit, speaker: name ?? null, recent };
@@ -158,7 +162,7 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
             expand = true;
             continue;
           }
-          if (input.mode === 'reply' && input.explicit && record(choice) &&
+          if (input.mode === 'reply' && input.explicit && !canExpand && record(choice) &&
               Object.keys(choice).length === 1 && choice.history === true) {
             historyVotes++;
             continue;
@@ -171,7 +175,7 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
       if (expand) {
         if (!await current()) return;
         canExpand = false;
-        notes = rows.map(row => row.text);
+        notes = expanded.map(row => row.text);
         pool = notes;
         continue;
       }

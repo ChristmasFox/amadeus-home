@@ -298,3 +298,25 @@ test('an incomplete shortlist expands once by model request, never on ambiguous 
   assert.equal(await run(async()=>{calls++;return {};}),undefined);
   assert.equal(calls,3);
 });
+
+test('large explicit recall joins distant facts on the first page and can deepen once without another search',async t=>{
+  const {api,config,reply,origin}=await fixture(t,Array.from({length:110},(_,i)=>'第'+i+'次聚会'+'研讨'.repeat(68)));
+  const path=groupMemoryRelativePath(sessionKey);
+  let calls=0;
+  const run=(infer:Parameters<typeof groupAssociation>[5])=>groupAssociation(api,config,{...reply,explicit:true},now,[],infer,
+    async()=>origin,async()=>{
+      calls++;
+      return Array.from({length:130},(_,i)=>({path,source:'memory',startLine:130-i,endLine:130-i,vectorScore:1-i/200}));
+    });
+  const sizes:number[]=[];
+  const result=await run(async(_,state)=>{
+    const {notes,canExpand}=state as {notes:{text:string}[];canExpand?:boolean};
+    sizes.push(notes.length);
+    assert.ok(JSON.stringify(notes).length<=14000);
+    return canExpand ? {expand:true} : joint(0,notes.length-1);
+  });
+  assert.ok(result && await result.current());
+  assert.equal(sizes.length,2);
+  assert.ok(sizes[0]!<sizes[1]!);
+  assert.equal(calls,1);
+});

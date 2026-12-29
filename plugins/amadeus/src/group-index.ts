@@ -4,7 +4,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { AmadeusConfig } from './config.js';
 import { configuredSessionWorkspaces } from './dm-digest.js';
 import { mainLabGroup } from './lab-events.js';
-import { contentHash, groupMemoryHeader, managedSection, readManagedNote } from './memory-store.js';
+import { contentHash, groupMemoryHeader, managedSection, type NoteOrigin, readManagedNote } from './memory-store.js';
 import { groupMemoryRelativePath, readGroupProvenance } from './remember.js';
 
 type Manager = {
@@ -41,7 +41,8 @@ export function groupIndexState(file: string, path: string, hash: string) {
 }
 
 export async function reconcileGroupIndex(api: OpenClawPluginApi, config: AmadeusConfig, active: () => boolean,
-  open = acquire, provenance = readGroupProvenance) {
+  open = acquire, provenance = readGroupProvenance,
+  onCurrent?: (scope: {dir:string;path:string;key:string;hash:string;origin:NoteOrigin}, trusted: () => Promise<boolean>) => Promise<void>) {
   const group = mainLabGroup(config.labChatterGroupTargetFile);
   if (!group || !active()) return 'inactive';
   const key = `agent:main:whatsapp:group:${group}:thread:whatsapp-account-${config.ownerWhatsappAccountId}`;
@@ -57,13 +58,18 @@ export async function reconcileGroupIndex(api: OpenClawPluginApi, config: Amadeu
   if (!section || section === 'invalid' || note.content.slice(0, header.length) !== header) return 'unverified';
   const current = () => active() && mainLabGroup(config.labChatterGroupTargetFile) === group &&
     configuredSessionWorkspaces(api, key)[0] === workspaceDir && readManagedNote(workspaceDir, path)?.content === note.content;
-  const trusted = async () => {
+  const verified = async () => {
     const origin = await provenance(workspaceDir, path);
-    return origin?.originClass === 'agent' && origin.sessionKey === key && origin.fileHash === hash && current();
+    return origin?.originClass === 'agent' && origin.sessionKey === key && origin.fileHash === hash && current() ? origin : undefined;
   };
-  if (!await trusted()) return 'unverified';
+  const trusted = async () => Boolean(await verified());
+  const origin = await verified();
+  if (!origin) return 'unverified';
   const state = groupIndexState(file, path, hash);
-  if (state === 'current') return state;
+  if (state === 'current') {
+    await onCurrent?.({ dir:workspaceDir,path,key,hash,origin },trusted);
+    return state;
+  }
   const manager = await open(api);
   if (!manager) return 'unavailable';
   try {
