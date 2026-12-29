@@ -71,6 +71,14 @@ def sticker(event, orders, ts, counts):
 
 
 def plugin(message, orders, ts, counts):
+    event = re.fullmatch(r"memory stage=(daily|index|facts|digest|write|lookup|recall|post) result=(ok|empty|retry|pending|error)", message)
+    if event:
+        stage, result = event.groups()
+        job = f'job="LabMemory-{stage}"'
+        counts[f'lab_memory_events{{{job},result="{result}"}}'] += 1
+        if stage in ("daily", "index", "facts"):
+            counts[f'lab_memory_ready{{{job}}}'] = int(result == "ok")
+        return
     if message.startswith("sticker "):
         sticker(parse(message[8:]), orders, ts, counts)
         return
@@ -113,7 +121,7 @@ def aggregate(start, end, orders, logs, local, ready):
     current = minute(end - 1)
     current["ready"] = int(ready)
     current["heartbeat"] = 1
-    return "".join(f"studio_{name} {value} {finish * 1000 - 1}\n"
+    return "".join(f"{name if name.startswith('lab_memory_') else 'studio_' + name} {value} {finish * 1000 - 1}\n"
                    for finish, counts in sorted(buckets.items()) for name, value in sorted(counts.items()))
 
 

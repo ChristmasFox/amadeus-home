@@ -1,3 +1,4 @@
+import { memoryHealth } from './memory-health.js';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -31,6 +32,7 @@ type Job = Session & {
   now: number; infer: Infer; current(): boolean; range?: Interval;
   sources(cutoff: number, closedOnly?:boolean): Source[] | { sources:Source[]; later:Source[] } | undefined;
   origin(): Promise<NoteOrigin | undefined>;
+  written?(ok:boolean):void;
   marker(): Promise<ProvenanceMarker | undefined>;
 };
 
@@ -107,7 +109,7 @@ export async function consolidateDaily(job: Job) {
     let status = 'empty';
     if (decisions.length) {
       const markProvenance = await job.marker();
-      if (!markProvenance) return 'unverified';
+      if (!markProvenance) { job.written?.(false); return 'unverified'; }
       await save('pending',evidence);
       const result = await rememberFact({
         sessionKey,sessionId,workspaceDir,relativePath:path,initialHeader:header,
@@ -118,6 +120,7 @@ export async function consolidateDaily(job: Job) {
           return latest?.originClass === 'agent' && latest.sessionKey === sessionKey && latest.fileHash === hash;
         },
       });
+      job.written?.(result.ok);
       if (!result.ok) return result.reason;
       status = result.status;
     }
@@ -146,10 +149,10 @@ export function dailyGroupMemory(api:OpenClawPluginApi, config:AmadeusConfig) {
   const sweep = async (id:number) => {
     const now = Date.now();
     const group = mainLabGroup(config.labChatterGroupTargetFile);
-    if (!group) return;
+    if (!group) return false;
     const sessionKey = `agent:main:whatsapp:group:${group}:thread:whatsapp-account-${account}`;
     const [workspaceDir] = configuredSessionWorkspaces(api,sessionKey);
-    if (!workspaceDir) return;
+    if (!workspaceDir) return false;
     const file = join(api.runtime.agent.resolveAgentDir(api.config,'main'),'openclaw-agent.sqlite');
     function read<T>(lookup:(db:DatabaseSync)=>T) {
       const db = new DatabaseSync(file,{readOnly:true});
@@ -167,6 +170,7 @@ export function dailyGroupMemory(api:OpenClawPluginApi, config:AmadeusConfig) {
     const pending = ranges.filter(r=>!legacy || businessDay(r.at)>legacy);
     const result = await recoverWindows(pending,range=>consolidateDaily({
       ...session,range,now,current,infer:structured(api.config,undefined,60_000,2400),
+      written:ok=>memoryHealth(api,'write',ok ? 'ok' : 'error'),
       marker:loadProvenanceMarker,origin:()=>readGroupProvenance(workspaceDir,groupMemoryRelativePath(sessionKey)),
       sources:(cutoff,closedOnly)=>read(db=>{
         const live = dailyWindows(db,session,Date.now())?.find(item=>item.end===range.end);
@@ -176,15 +180,20 @@ export function dailyGroupMemory(api:OpenClawPluginApi, config:AmadeusConfig) {
     }));
     if (current()) {
       const line = 'amadeus daily group memory status='+result.status+' completed='+result.completed;
-      if (result.status==='done' || result.status==='no_reset') api.logger.info(line);
+      const ok = result.status==='done' || (result.status==='no_reset' && !pending.length);
+      if (ok) api.logger.info(line);
       else api.logger.warn(line);
+      return ok;
     }
   };
   const tick = () => {
     if (!timer || running || Date.now()<next) return;
     running = true;
     next = Date.now()+60_000;
-    void sweep(generation).catch(()=>api.logger.warn('amadeus daily group memory failed'))
+    const id = generation;
+    void sweep(id).catch(()=>false).then(ok=>{
+      if (id===generation) memoryHealth(api,'daily',ok ? 'ok' : 'error');
+    })
       .finally(()=>{ running=false; });
   };
   api.registerService({

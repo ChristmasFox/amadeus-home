@@ -1,3 +1,4 @@
+import { memoryHealth } from './memory-health.js';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
@@ -484,6 +485,9 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
     [workspaceDir] = configuredSessionWorkspaces(api, sessionKey, { contextDir: workspaceDir });
     if (!workspaceDir) return;
     const key = `${workspaceDir}\u0000${sessionKey}`;
+    const report = (ok:boolean) => {
+      if (kind === 'group') memoryHealth(api,'digest',ok ? 'ok' : 'error');
+    };
     const active = inFlight.get(key);
     const due = nextRefresh.get(key);
     const warm = mode !== 'reset' && due && now() < due[mode];
@@ -508,6 +512,7 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
         if (saved && !saved.legacy && due.completed === fingerprint({ stamp, transcript }, shanghaiDay(now()), contentHash(saved.text))) return;
       }
     } catch {
+      report(false);
       if (active) active.next = undefined;
       return;
     }
@@ -528,6 +533,7 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
           scopeStillCurrent: () => kind !== 'direct' || isOwnerDirectSession(sessionKey, owner.getSync()) === isOwnerDm,
         }, current.stamp);
         const outcome = result === 'failed' ? 'failed' : 'updated';
+        report(outcome === 'updated');
         const finished = now();
         for (const [id, until] of nextRefresh) {
           if (until.stale <= finished) nextRefresh.delete(id);
@@ -543,6 +549,7 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
         if (outcome === 'updated' && pending?.transcript === current.transcript && pending.stamp === current.stamp) break;
       }
     } catch {
+      report(false);
       api.logger.warn('amadeus session digest failed');
     } finally {
       inFlight.delete(key);

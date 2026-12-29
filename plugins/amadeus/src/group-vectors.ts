@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { memoryHealth } from './memory-health.js';
 import { searchFacts } from './group-fact-vectors.js';
 import { groupIndexState } from './group-index.js';
 
@@ -111,7 +112,9 @@ export async function prepareGroupVectors(api: OpenClawPluginApi, active: () => 
 }
 
 export async function groupVectors(api: OpenClawPluginApi, scope: Scope, message: string): Promise<Hit[]> {
-  return boundedSearch(async (query, signal) => {
+  let valid = false;
+  let degraded = false;
+  const result = await boundedSearch(async (query, signal) => {
     const manager = ready.get(api);
     if (!manager) return [];
     const file = join(api.runtime.agent.resolveAgentDir(api.config, 'main'), 'openclaw-agent.sqlite');
@@ -120,11 +123,14 @@ export async function groupVectors(api: OpenClawPluginApi, scope: Scope, message
     const status = manager.status();
     if (signal.aborted || status?.backend !== 'builtin' || status.workspaceDir !== scope.dir ||
         status.dbPath !== file || status.sources?.length !== 1 || status.sources[0] !== 'memory') return [];
-    const facts = await searchFacts(api,scope,query,signal).catch(() => undefined);
+    const facts = await searchFacts(api,scope,query,signal).catch(() => { degraded = true; return undefined; });
     if (signal.aborted) return [];
     const hits = facts?.length ? facts : await manager.search(query, {
       signal, sessionKey: scope.key, sources: ['memory'], maxResults: 64, minScore: 0,
     });
-    return !signal.aborted && current() && Array.isArray(hits) ? hits : [];
+    valid = !signal.aborted && current() && Array.isArray(hits);
+    return valid ? hits : [];
   }, message);
+  memoryHealth(api,'lookup',valid && !degraded ? 'ok' : 'error');
+  return result;
 }

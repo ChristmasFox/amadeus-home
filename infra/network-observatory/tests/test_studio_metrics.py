@@ -15,6 +15,18 @@ def log(message, minute=0):
     return f"1970-01-01T00:{minute:02}:00.000000002Z local [plugins] amadeus " + message
 
 
+class MemoryMetrics(unittest.TestCase):
+    def test_only_protocol_events_and_latest_worker_state(self):
+        events = ["index result=error", "index result=ok", "recall result=empty",
+                  "write result=error", "digest result=ok private", "other result=ok"]
+        data = studio.aggregate(0, 60, {}, [log("memory stage=" + item) for item in events], [], True)
+        self.assertIn('lab_memory_ready{job="LabMemory-index"} 1 ', data)
+        self.assertIn('lab_memory_events{job="LabMemory-index",result="error"} 1 ', data)
+        self.assertIn('lab_memory_events{job="LabMemory-recall",result="empty"} 1 ', data)
+        self.assertIn('lab_memory_events{job="LabMemory-write",result="error"} 1 ', data)
+        self.assertEqual(data.count("lab_memory_"), 5)
+
+
 def sticker(stage, minute=0, order="f"*16, **fields):
     return log("sticker " + json.dumps(dict(stage=stage, order=order, **fields)), minute)
 

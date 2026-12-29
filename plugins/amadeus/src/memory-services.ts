@@ -1,3 +1,4 @@
+import { memoryHealth } from './memory-health.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { AmadeusConfig } from './config.js';
 import { prepareFacts } from './group-fact-vectors.js';
@@ -16,15 +17,16 @@ export function registerMemoryServices(api: OpenClawPluginApi, config: AmadeusCo
   registerGroupIndex(api, config, async (host, settings, active) => {
     let ready = false;
     const state = await reconcileGroupIndex(host, settings, active, undefined, undefined, async (scope,trusted) => {
-      ready = await prepareGroupVectors(host,active);
+      ready = await prepareGroupVectors(host,active).catch(() => false);
       if (!ready) return;
       const {dir,path,key,origin} = scope;
       const rows = readGroupRows(dir,path,key,origin,Date.now())
         .filter(row => safeGroupEvidence(row.text));
-      await prepareFacts(host,scope,fitsPage(rows) ? [] : rows,trusted)
-        .catch(() => host.logger.warn('amadeus group fact vectors unavailable'));
-    });
-    if (active() && state === 'synced') ready = await prepareGroupVectors(host,active);
+      const facts = await prepareFacts(host,scope,fitsPage(rows) ? [] : rows,trusted).catch(() => undefined);
+      if (active()) memoryHealth(host,'facts',facts === undefined ? 'error' : facts ? 'ok' : 'pending');
+    }).catch(() => 'unavailable' as const);
+    if (active() && state === 'synced') ready = await prepareGroupVectors(host,active).catch(() => false);
+    if (active()) memoryHealth(host,'index',ready && (state === 'current' || state === 'synced') ? 'ok' : 'error');
     return !ready && (state === 'current' || state === 'synced') ? 'unavailable' : state;
   });
 }

@@ -1,0 +1,186 @@
+{
+  "uid": "lab-memory",
+  "title": "Lab · 主群记忆与召回",
+  "schemaVersion": 39,
+  "refresh": "1m",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "各环节告警条件 · 0 正常，正数异常",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "datasource": {
+        "uid": "ano-vm",
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "(1 - (last_over_time(lab_memory_ready{job=\"LabMemory-daily\"}[23m]) or label_set(vector(0),\"job\",\"LabMemory-daily\"))) or (1 - (last_over_time(lab_memory_ready{job=\"LabMemory-index\"}[6m]) or label_set(vector(0),\"job\",\"LabMemory-index\"))) or (1 - (max_over_time(lab_memory_ready{job=\"LabMemory-facts\"}[10m]) or label_set(vector(0),\"job\",\"LabMemory-facts\"))) or (max by(job) (max_over_time(lab_memory_events{job=\"LabMemory-digest\",result=\"error\"}[10m])) or label_set(vector(0),\"job\",\"LabMemory-digest\")) or (max by(job) (max_over_time(lab_memory_events{job=\"LabMemory-write\",result=\"error\"}[10m])) or label_set(vector(0),\"job\",\"LabMemory-write\")) or (max by(job) (max_over_time(lab_memory_events{job=\"LabMemory-lookup\",result=\"error\"}[10m])) or label_set(vector(0),\"job\",\"LabMemory-lookup\")) or (max by(job) (max_over_time(lab_memory_events{job=\"LabMemory-recall\",result=\"error\"}[10m])) or label_set(vector(0),\"job\",\"LabMemory-recall\")) or (max by(job) (max_over_time(lab_memory_events{job=\"LabMemory-post\",result=\"error\"}[10m])) or label_set(vector(0),\"job\",\"LabMemory-post\"))",
+          "refId": "A",
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "后台任务最近一次上报距今秒数",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "datasource": {
+        "uid": "ano-vm",
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "time() - tlast_over_time(lab_memory_ready[1d])",
+          "refId": "A",
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "各环节近十分钟失败次数",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "h": 9,
+        "w": 12
+      },
+      "datasource": {
+        "uid": "ano-vm",
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum_over_time(lab_memory_events{result=\"error\"}[10m])",
+          "refId": "A",
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "自然联想与冒泡 · 近十分钟次数",
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "h": 9,
+        "w": 12
+      },
+      "datasource": {
+        "uid": "ano-vm",
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum_over_time(lab_memory_events{job=~\"LabMemory-(recall|post|lookup)\"}[10m])",
+          "refId": "A",
+          "legendFormat": "{{job}} · {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "摘要与长期写入 · 近一小时次数",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "h": 9,
+        "w": 12
+      },
+      "datasource": {
+        "uid": "ano-vm",
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum_over_time(lab_memory_events{job=~\"LabMemory-(digest|write|daily)\"}[1h])",
+          "refId": "A",
+          "legendFormat": "{{job}} · {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "向量与索引 · 近十分钟次数",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "h": 9,
+        "w": 12
+      },
+      "datasource": {
+        "uid": "ano-vm",
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum_over_time(lab_memory_events{job=~\"LabMemory-(index|facts)\"}[10m])",
+          "refId": "A",
+          "legendFormat": "{{job}} · {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

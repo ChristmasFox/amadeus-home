@@ -54,6 +54,23 @@ with tempfile.TemporaryDirectory(prefix="ano-availability-test-") as root:
                 raise AssertionError(data)
             return data["data"]["result"]
 
+        def failures(at):
+            rows = query("lab-memory-pipeline", at)
+            assert len(rows) == 8, rows
+            return {r["metric"]["job"] for r in rows if float(r["value"][1]) > .5}
+
+        workers = {"LabMemory-index", "LabMemory-daily", "LabMemory-facts"}
+        assert failures(now) == workers
+        write([f'lab_memory_ready{{job="{job}"}} 1 {now*1000}' for job in workers] +
+              [f'lab_memory_events{{job="LabMemory-recall",result="empty"}} 1 {now*1000}'])
+        assert not failures(now+1)
+        calls = {"LabMemory-"+name for name in ("write","digest","recall","lookup","post")}
+        write([f'lab_memory_events{{job="{job}",result="error"}} 1 {(now+2)*1000}' for job in calls])
+        assert failures(now+3) == calls
+        assert failures(now+660) == workers - {"LabMemory-daily"}
+        assert failures(now+1500) == workers
+        print("PASS memory stages, abstention, recovery and missing heartbeats")
+
         stamp = now * 1000
         rows = [f'up{{job="{job}"}} 1 {stamp}' for job in jobs]
         rows += [f'probe_success{{job="integrations/blackbox/{name}"}} 1 {stamp}' for name in probes if name != "openclaw_health"]
@@ -97,6 +114,9 @@ def main():
     expected = {"observatory-data-missing", "m204-snapshot-stale", "openwrt-probe-unavailable", "openwrt-outbox-stuck", "owner-outbox-stuck", "m204-service-down", "vps-service-down"}
     if set(rules) != expected:
         raise AssertionError(f"unexpected rule IDs: {set(rules) ^ expected}")
+    memory = subprocess.check_output(["ruby", "-e", ruby, str(RULES.with_name("lab-memory.yaml"))], text=True)
+    rule, = json.loads(memory)["groups"][0]["rules"]
+    rules[rule["uid"]] = rule["data"][0]["model"]["expr"]
     result = subprocess.run(["orb", "-m", "nyannyan", "-u", "root", "python3", "-c", REMOTE_TEST], input=json.dumps(rules), text=True)
     return result.returncode
 

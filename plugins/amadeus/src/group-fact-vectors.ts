@@ -74,7 +74,7 @@ function matches(entry: Entry, scope: Scope, config: unknown) {
 export async function prepareFacts(api: OpenClawPluginApi, scope: Scope, rows: Row[], trusted: () => Promise<boolean>) {
   if (!rows.length) {
     indexes.delete(api);
-    return;
+    return true;
   }
   const config = api.runtime.config.current();
   const search = config.memory?.search;
@@ -92,7 +92,7 @@ export async function prepareFacts(api: OpenClawPluginApi, scope: Scope, rows: R
     entry = { key:scope.key, dir:scope.dir, path:scope.path, config, provider, index:new FactVectors() };
     indexes.set(api,entry);
   }
-  await entry.index.prepare(rows,scope.hash,entry.provider,trusted);
+  return entry.index.prepare(rows,scope.hash,entry.provider,trusted);
 }
 
 export async function searchFacts(api: OpenClawPluginApi, scope: Scope, query: string, signal: AbortSignal) {

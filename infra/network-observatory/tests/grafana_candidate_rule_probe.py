@@ -11,9 +11,9 @@ habitat_dashboard = alerting.parent / 'habitat-dashboards/habitat-overview.json'
 habitat_provider = alerting.parent / 'dashboards/habitat.yaml'
 ruby = 'require "yaml"; require "json"; puts JSON.generate(YAML.load_file(ARGV[0]))'
 configs = [json.loads(subprocess.run(['ruby', '-e', ruby, str(alerting / name)], check=True, capture_output=True, text=True).stdout)
-           for name in ('availability.yaml', 'vps-reality.yaml', 'blackbox-alerts.yaml', 'habitat.yaml', 'rules.yaml')]
+           for name in ('availability.yaml', 'vps-reality.yaml', 'blackbox-alerts.yaml', 'habitat.yaml', 'lab-memory.yaml', 'rules.yaml')]
 failover = {'vps-reality-switch-error', 'vps-reality-notice-pending'}
-selected = failover | {'vps-daily-usage-warn', 'm204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-stale', 'owner-outbox-stuck',
+selected = failover | {'lab-memory-pipeline','vps-daily-usage-warn', 'm204-service-down', 'openwrt-probe-unavailable', 'm204-snapshot-stale', 'owner-outbox-stuck',
             'vps-reality-probe-failed', 'vps-reality-probe-stale', 'vps-subscription-probe-failed', 'ano-blackbox-probe-failed', 'habitat-unavailable'}
 rules = [r for config in configs for g in config['groups'] for r in g['rules'] if r['uid'] in selected]
 assert len(rules) == len(selected)
@@ -118,6 +118,9 @@ def write(ssh,probe,stale,backlog):
                   for name in ('reality','subscription'))).encode()
     body+=(f'm204_vps_reality_switch_error{{job="vps-reality"}} {probe}\n'
            f'm204_vps_reality_notice_pending{{job="vps-reality"}} {2 * probe}\n').encode()
+    body+=(f'lab_memory_ready{{job="LabMemory-index"}} 1\n'
+           f'lab_memory_ready{{job="LabMemory-facts"}} 1\n'
+           f'lab_memory_ready{{job="LabMemory-daily"}} {ssh}\n').encode()
     # Both probes and both service signals can fail together, with one incident.
     body+=(''.join(f'habitat_probe_success{{job="integrations/blackbox/habitat_{name}"}} {ssh}\n'
                   for name in ('ready','ha_ingress')) + f'up{{job="habitat"}} {ssh}\n' +
@@ -126,7 +129,7 @@ def write(ssh,probe,stale,backlog):
     opener.open(url(vmport)+'/internal/force_flush',timeout=5).read()
 def received(status):
     return {a.get('labels',{}).get('alertname') for event in Receiver.events for a in event.get('alerts',[]) if a.get('status')==status}
-expected={'VpsDailyUsageWarn','M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck','VPSRealityProbeFailed','VPSRealityProbeStale','VPSSubscriptionProbeFailed','VPSRealitySwitchError','VPSRealityNoticePending','BlackboxProbeFailed','HabitatUnavailable'}
+expected={'ScheduledJobFailed','VpsDailyUsageWarn','M204ServiceDown','OpenWrtProbeUnavailable','M204SnapshotStale','OwnerOutboxStuck','VPSRealityProbeFailed','VPSRealityProbeStale','VPSSubscriptionProbeFailed','VPSRealitySwitchError','VPSRealityNoticePending','BlackboxProbeFailed','HabitatUnavailable'}
 def await_events(status,deadline):
     while time.monotonic()<deadline:
         actual=received(status)
@@ -159,7 +162,8 @@ try:
     await_events('firing',time.monotonic()+120)
     firing=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
     assert len(firing)==len(expected) and sum(event['severity']=='error' for event in firing)==6
-    assert sum(event['severity']=='warning' for event in firing)==6
+    assert sum(event['severity']=='warning' for event in firing)==7
+    assert sum('LabMemory-daily' in event['headline'] for event in firing)==1
     assert sum('VPS 流量达到预警线' in event['headline'] for event in firing)==1
     assert len([f for f in os.listdir(root+'/reminders') if f.endswith('.json')])==len(expected)-1
     for title in ('VPS Reality 主备切换持续异常','VPS Reality 通知积压'):
@@ -173,6 +177,7 @@ try:
         assert sum(title in event['headline'] for event in all_events)==1, title
     assert sum("Habitat 家居控制链路异常" in event["headline"] for event in all_events)==1
     assert sum("Habitat 家居控制链路已恢复" in event["headline"] for event in all_events)==1
+    assert sum('LabMemory-daily' in event['headline'] and event['severity']=='success' for event in all_events)==1
     bridge.reminders.due(bridge.dispatch_event, time.time()+15000)
     assert all(json.load(open(root+'/reminders/'+f))['status']=='resolved'
                for f in os.listdir(root+'/reminders') if f.endswith('.json'))
