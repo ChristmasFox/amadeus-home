@@ -216,3 +216,16 @@ test('history resolves internal aliases at read time without accepting an alias 
   assert.match(JSON.stringify(invalid.details), /unavailable/);
   assert.equal(calls.length, 4);
 });
+
+test('ordinary main group messages expose only collector reads without a native mention', async t => {
+  const { turn, tool, state, calls } = fixture(t);
+  for (const selfMention of [undefined, false]) {
+    const ctx = turn('Labmem的设备状态', { transport: { selfMention } });
+    for (const name of ['claim', 'revoke']) assert.equal(tool(name, ctx), null);
+    for (const name of ['query', 'devices', 'history']) assert.ok(tool(name, ctx));
+    state.decision = { targets: 'all' };
+    await tool('query', ctx)!.execute('read', {});
+    assert.equal(tool('query', turn('大家的电脑呢', { transport: { selfMention, forwarded: true } })), null);
+  }
+  assert.equal(calls.length, 4);
+});
