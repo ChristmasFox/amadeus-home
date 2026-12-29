@@ -66,3 +66,19 @@ test('overlapping search views preserve Unicode and do not rewrite the model que
   assert.equal(views[2],'🌙'.repeat(14)+'🎨'.repeat(3));
   assert.equal(views[3],'🌙'.repeat(3)+'🎨'.repeat(14));
 });
+
+test('service and turn share only the active, verified workspace, account and revision', async()=>{
+  const worker = await import('../src/group-vectors.js?worker' as string);
+  const turn = await import('../src/group-vectors.js?turn' as string);
+  const api = {runtime:{agent:{resolveAgentDir:()=>'/agent'}}};
+  const scope = {dir:'/workspace',key:'main',path:'note',hash:'revision'};
+  const manager = {status:()=>({backend:'builtin',workspaceDir:scope.dir,dbPath:'/agent/openclaw-agent.sqlite',sources:['memory']})};
+  let active = true;
+  assert.equal(await worker.prepareGroupVectors(api,()=>active,scope,async()=>manager),true);
+  assert.equal(turn.preparedGroupSearch({...scope})?.manager,manager);
+  for (const field of Object.keys(scope)) assert.equal(turn.preparedGroupSearch({...scope,[field]:'other'}),undefined);
+  active = false;
+  assert.equal(turn.preparedGroupSearch(scope),undefined);
+  assert.equal(await worker.prepareGroupVectors(api,()=>true,{...scope,dir:'/foreign'},async()=>manager),false);
+  assert.equal(turn.preparedGroupSearch(scope),undefined);
+});

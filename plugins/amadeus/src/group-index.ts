@@ -81,7 +81,9 @@ export async function reconcileGroupIndex(api: OpenClawPluginApi, config: Amadeu
   } finally { await manager.close?.(); }
   if (!await trusted()) return 'changed';
   const after = groupIndexState(file, path, hash);
-  return after === 'current' ? 'synced' : after;
+  if (after !== 'current') return after;
+  await onCurrent?.({ dir:workspaceDir,path,key,hash,origin },trusted);
+  return 'synced';
 }
 
 export function registerGroupIndex(api: OpenClawPluginApi, config: AmadeusConfig, check = reconcileGroupIndex) {

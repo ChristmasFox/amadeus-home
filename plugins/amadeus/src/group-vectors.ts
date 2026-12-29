@@ -98,37 +98,67 @@ type GatewayManager = {
   status(): { backend: string; workspaceDir?: string; dbPath?: string; sources?: string[] };
   search(query: string, options: { signal: AbortSignal; sessionKey: string; sources: string[]; maxResults: number; minScore: number }): Promise<Hit[]>;
 };
-const ready = new WeakMap<OpenClawPluginApi, GatewayManager>();
+// Gateway services and turn hooks can load separate copies of the plugin and receive distinct API wrappers.
+// Only the main group's current verified revision may reuse its gateway-owned manager and fact search.
+const slot = Symbol.for('amadeus.group.vectors.v1');
+type Prepared = {
+  scope: Scope; active: () => boolean; manager: GatewayManager;
+  facts(query:string,signal:AbortSignal): ReturnType<typeof searchFacts>;
+};
+const shared = globalThis as typeof globalThis & { [slot]?: Prepared };
 
-// The gateway owns this shared manager. Acquire it on the index worker, outside the reply deadline.
-export async function prepareGroupVectors(api: OpenClawPluginApi, active: () => boolean) {
+async function acquireSearch(api: OpenClawPluginApi) {
   const specifier = 'openclaw/plugin-sdk/memory-host-search';
   const host = await import(specifier);
   const { manager } = await host.getActiveMemorySearchManager({ cfg: api.runtime.config.current(), agentId: 'main' });
+  return manager as GatewayManager | null;
+}
+
+function compatible(manager:GatewayManager, file:string, scope:Scope) {
+  const status = manager.status();
+  return status?.backend === 'builtin' && status.workspaceDir === scope.dir && status.dbPath === file &&
+    status.sources?.length === 1 && status.sources[0] === 'memory';
+}
+
+export async function prepareGroupVectors(api: OpenClawPluginApi, active: () => boolean, scope: Scope,
+  acquire = acquireSearch) {
+  const manager = await acquire(api);
+  const file = join(api.runtime.agent.resolveAgentDir(api.config, 'main'), 'openclaw-agent.sqlite');
   if (!active()) return false;
-  if (manager) ready.set(api, manager);
-  else ready.delete(api);
-  return Boolean(manager);
+  if (!manager || !compatible(manager,file,scope)) {
+    delete shared[slot];
+    return false;
+  }
+  const {dir,path,key,hash} = scope;
+  shared[slot] = { scope:{dir,path,key,hash}, active, manager,
+    facts:(query,signal) => searchFacts(api,scope,query,signal) };
+  return true;
+}
+
+export function preparedGroupSearch(scope:Scope) {
+  const handle = shared[slot];
+  const saved = handle?.scope;
+  if (handle && saved && handle.active() && saved.dir === scope.dir && saved.path === scope.path &&
+      saved.key === scope.key && saved.hash === scope.hash) return handle;
 }
 
 export async function groupVectors(api: OpenClawPluginApi, scope: Scope, message: string): Promise<Hit[]> {
   let valid = false;
   let degraded = false;
   const result = await boundedSearch(async (query, signal) => {
-    const manager = ready.get(api);
-    if (!manager) return [];
+    const prepared = preparedGroupSearch(scope);
     const file = join(api.runtime.agent.resolveAgentDir(api.config, 'main'), 'openclaw-agent.sqlite');
     const current = () => groupIndexState(file, scope.path, scope.hash) === 'current';
     if (!current()) return [];
-    const status = manager.status();
-    if (signal.aborted || status?.backend !== 'builtin' || status.workspaceDir !== scope.dir ||
-        status.dbPath !== file || status.sources?.length !== 1 || status.sources[0] !== 'memory') return [];
-    const facts = await searchFacts(api,scope,query,signal).catch(() => { degraded = true; return undefined; });
+    // A cold turn can reacquire the SDK manager inside the existing search deadline.
+    const manager = prepared?.manager ?? await acquireSearch(api);
+    if (!manager || signal.aborted || !compatible(manager,file,scope)) return [];
+    const facts = await prepared?.facts(query,signal).catch(() => { degraded = true; return undefined; });
     if (signal.aborted) return [];
     const hits = facts?.length ? facts : await manager.search(query, {
       signal, sessionKey: scope.key, sources: ['memory'], maxResults: 64, minScore: 0,
     });
-    valid = !signal.aborted && current() && Array.isArray(hits);
+    valid = !signal.aborted && (!prepared || prepared.active()) && current() && Array.isArray(hits);
     return valid ? hits : [];
   }, message);
   memoryHealth(api,'lookup',valid && !degraded ? 'ok' : 'error');

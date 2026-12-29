@@ -17,7 +17,7 @@ export function registerMemoryServices(api: OpenClawPluginApi, config: AmadeusCo
   registerGroupIndex(api, config, async (host, settings, active) => {
     let ready = false;
     const state = await reconcileGroupIndex(host, settings, active, undefined, undefined, async (scope,trusted) => {
-      ready = await prepareGroupVectors(host,active).catch(() => false);
+      ready = await prepareGroupVectors(host,active,scope).catch(() => false);
       if (!ready) return;
       const {dir,path,key,origin} = scope;
       const rows = readGroupRows(dir,path,key,origin,Date.now())
@@ -25,7 +25,6 @@ export function registerMemoryServices(api: OpenClawPluginApi, config: AmadeusCo
       const facts = await prepareFacts(host,scope,fitsPage(rows) ? [] : rows,trusted).catch(() => undefined);
       if (active()) memoryHealth(host,'facts',facts === undefined ? 'error' : facts ? 'ok' : 'pending');
     }).catch(() => 'unavailable' as const);
-    if (active() && state === 'synced') ready = await prepareGroupVectors(host,active).catch(() => false);
     if (active()) memoryHealth(host,'index',ready && (state === 'current' || state === 'synced') ? 'ok' : 'error');
     return !ready && (state === 'current' || state === 'synced') ? 'unavailable' : state;
   });
