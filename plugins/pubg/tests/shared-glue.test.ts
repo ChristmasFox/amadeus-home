@@ -227,7 +227,10 @@ test('Lab keeps shared data and identity rules with local card and focused looku
     .replace(/  A repeated or teasing re-ask[^\n]+\n[^\n]+/,
       '  Choose the reply format from the current request. Use `operation=detail`\n' +
       '  for focused lookups and premise checks. Answer directly from the facts.\n' +
-      '  Scoreboards use `operation=report`. Keep the mobile layout for a full report.')
+      '  Team player cards use `team=true` and `groupBy=player`. Use `report` for a full record,\n' +
+      '  `strongest` for MVP, `weakest` for the weakest performance, or `rank` with the requested\n' +
+      '  metric and direction for a leaderboard. Preserve the mobile card, its ranking and ties.\n' +
+      '  Base the verdict on the displayed metric. Do not substitute KD or hardware data.')
     .replace('- Every native PUBG result also contains a validated', '- Card results contain a validated')
     .replace('- Every PUBG result for a user-facing answer carries', '- Each card carries')
     .replace('- Every native PUBG result carries a validated presentation and canonical', '- Card results carry a validated presentation and canonical')

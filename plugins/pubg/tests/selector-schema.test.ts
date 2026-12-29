@@ -296,7 +296,7 @@ test('strict adapters filling optional analysis fields cannot silently filter a 
   const store = new SqlitePubgRepository(databasePath);
   t.after(() => store.close());
   const game = { createdAt: '2026-01-02T10:30:00Z', gameMode: 'squad', players: players.map(p =>
-    ({ accountId: p.id, playerName: p.name, kills: 1, deaths: 1, rank: 3, damage: 240 })) };
+    ({ accountId: p.id, playerName: p.name, kills: p.id === 'a' ? 2 : 1, deaths: 1, rank: 3, damage: p.id === 'a' ? 400 : 180, assists: 1, revives: 0, headshotKills: 0, dbnos: 2, longestKill: 74, survivalTime: 500 })) };
   store.upsertMatches([{ ...game, matchId: 'ranked', isCompetitive: true }, { ...game, matchId: 'casual', isCompetitive: false }]);
   const tool = createRegisteredTools({ databasePath, teamConfigFile, telemetryArchiveDir: join(dir, 'empty') }, { sessionKey: 'local' }).get('pubg_query_stats')!;
   const args = {
@@ -312,6 +312,26 @@ test('strict adapters filling optional analysis fields cannot silently filter a 
   assert.match(wire.displayText, /🎮 1 局/u);
   assert.match(wire.displayText, /遥测覆盖 0\/1/u);
   assert.equal(wire.analysis, undefined);
+  for (const operation of ['strongest','weakest','rank']) {
+    const ranked = await tool.execute(operation, { ...args, operation, limit: 1,
+      metrics: ['performance_score','matches','kills','avg_damage'],
+      orderBy: {metric: 'kills',direction: 'asc'} });
+    const result = JSON.parse(ranked.content[0].text);
+    assert.equal(result.cardVersion, 2);
+    assert.match(result.displayText, /🎮 1 局/u);
+    assert.match(result.displayText, /遥测覆盖 0\/1/u);
+    assert.doesNotMatch(result.displayText, operation === 'strongest' ? /beta/ : /alpha/);
+    if (operation === 'strongest') assert.match(result.displayText, /🥇 \*\*alpha · 综合表现分 100/u);
+    if (operation === 'weakest') assert.match(result.displayText, /🥇 \*\*beta · 菜鸡指数 85/u);
+    if (operation === 'rank') assert.match(result.displayText, /按击杀从低到高[\s\S]*🥇 \*\*beta · 击杀 1/u);
+  }
+  const ties = await tool.execute('ties', { ...args, operation: 'rank', orderBy: {metric:'assists',direction:'desc'} });
+  const tied = JSON.parse(ties.content[0].text);
+  assert.equal(tied.cardVersion, 2);
+  assert.equal(tied.displayText.match(/🥇/gu)?.length, 2);
+  assert.doesNotMatch(tied.displayText, /🥈/u);
+  const other = await tool.execute('maps', { ...args, operation: 'rank', groupBy: 'map' });
+  assert.equal(JSON.parse(other.content[0].text).cardVersion, undefined);
   const detail = await tool.execute('focused', { ...args, operation: 'detail', groupBy: 'team' });
   const focus = JSON.parse(detail.content[0].text);
   assert.equal(focus.facts.rows[0].values.matches, 1);
