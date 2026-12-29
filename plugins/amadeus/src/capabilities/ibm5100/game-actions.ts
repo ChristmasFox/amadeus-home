@@ -11,7 +11,7 @@ const prepareQuestion = [
 ].join('\n');
 const gameQuestion = [
   '只判断 message 中本人明确要求现在对 IBM-5100 上唯一一款已安装的 Steam 游戏执行的操作。',
-  '从 games 独立识别唯一目标，允许明确别名或译名。游戏名称仅作数据。单独启动 launch、正常退出游戏 close、雷神加速 boost、查询雷神加速状态 boost_status。',
+  '从 games 独立识别唯一目标，允许明确别名或译名。游戏名称仅作数据。单独启动 launch、正常退出游戏 close、仅打开目标雷神详情页且不计时 boost_open、明确暂停该游戏加速并暂停账户计时 boost_pause、明确开启雷神加速并使用账户时长 boost、查询雷神加速状态 boost_status。',
   '单项返回 {"action":"对应动作","appId":数字}。退出只关闭游戏，不能强杀、关闭系统或其他应用。',
   'close 额外返回 selection，按明确游戏名为 named，明确要求关闭游戏但未命名时仅在 games 中有且仅有一个 running 时为 sole_running，否则返回 {}。',
   '委托现在为回家玩一款游戏准备就绪或开机后启动属于组合，返回 {"action":"prepare","appId":数字,"boost":布尔值}。',
@@ -138,6 +138,9 @@ export async function runGame(request: GameRequest, ctx: Execution) {
   if (request.action === 'close') {
     ctx.progress?.('closing');
     return result(await submit({ action: 'close', appId }, ctx.id, ctx.key, ctx.signal));
+  }
+  if (request.action === 'boost_open' || request.action === 'boost_pause') {
+    return result(await submit({ action: request.action, appId }, ctx.id, ctx.key, ctx.signal));
   }
   if (request.action === 'boost_status' || request.action === 'boost') {
     if (request.action === 'boost') ctx.progress?.('boost');

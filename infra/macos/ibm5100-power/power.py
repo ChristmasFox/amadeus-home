@@ -11,6 +11,7 @@ import socket
 import sqlite3
 import stat
 import subprocess
+import sys
 import threading
 import time
 from contextlib import closing
@@ -30,13 +31,15 @@ exit $LASTEXITCODE
 LOCK = threading.Lock()
 READ_SLOT = threading.BoundedSemaphore(2)
 GAMES = r'py -3.12 -I "%LOCALAPPDATA%\Amadeus\Games\games.py"'
-GAME_PATH = re.compile(r"/v1/(launch|close|boost|boost_status)/([1-9][0-9]{0,9})")
+GAME_PATH = re.compile(r"/v1/(launch|close|boost|boost_open|boost_pause|boost_status)/([1-9][0-9]{0,9})")
 STEAM_WAIT = {"steam_starting", "steam_login"}
 DESKTOP_RESULTS = {"locked", "no_desktop", "not_installed", "busy", "unavailable"}
-BOOST_RESULTS = {"accelerated", "not_accelerated", "other_game", "needs_attention", "unsupported"}
+BOOST_RESULTS = {"obstructed", "unconfirmed", "game_running", "accelerated", "not_accelerated", "other_game", "needs_attention", "unsupported"}
 GAME_RESULTS = {
     "launch": STEAM_WAIT | {"launch_requested", "running", "update_required", "updating"},
     "close": {"close_requested", "not_running", "ambiguous", "no_window"},
+    "boost_open": BOOST_RESULTS | {"ready"},
+    "boost_pause": BOOST_RESULTS | {"paused", "target_not_confirmed"},
     "boost": BOOST_RESULTS | {"boost_requested", "client_starting"},
     "boost_status": BOOST_RESULTS | {"boost_requested", "client_starting"},
 }
@@ -80,8 +83,50 @@ def shutdown():
     return "shutdown_requested" if result.returncode == 0 else "unavailable"
 
 
+def booster_step(app_id, operation):
+    args = [sys.executable, "-I", "-B", str(ROOT / "windows" / "leigod.py"), str(app_id), operation]
+    if operation == "start":
+        args.append("--allow-time")
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=78)
+    if result.returncode not in (0, 1) or len(result.stdout) > 512:
+        return "unconfirmed"
+    data = json.loads(result.stdout)
+    status = data.get("status") if isinstance(data, dict) else None
+    if not isinstance(status, str):
+        return "unconfirmed"
+    if data.get("focus_unchanged") is False and status not in ("accelerated", "paused"):
+        return "needs_attention"
+    return status
+
+
+def booster_request(action, app_id):
+    if action == "boost_status":
+        status = booster_step(app_id, "status")
+        return "not_accelerated" if status == "client_not_running" else status
+    if action == "boost_pause":
+        return booster_step(app_id, "pause")
+    deadline = time.monotonic() + 48
+    status = booster_step(app_id, "open")
+    if status == "client_not_running":
+        if time.monotonic() >= deadline:
+            return "unconfirmed"
+        status = booster_step(app_id, "launch")
+        if status not in ("client_running", "client_starting"):
+            return status
+        status = booster_step(app_id, "open")
+    if action == "boost" and status == "ready":
+        if time.monotonic() >= deadline:
+            return "unconfirmed"
+        return booster_step(app_id, "start")
+    return status
+
+
 def game_request(action, app_id=None):
     if action in GAME_RESULTS and type(app_id) is int and 1 <= app_id < 2**32:
+        if action in ("boost_status", "boost", "boost_open", "boost_pause"):
+            status = booster_request(action, app_id)
+            return status if status in DESKTOP_RESULTS | GAME_RESULTS[action] else "needs_attention"
         command = f"{GAMES} {action} {app_id}"
     elif action in ("steam", "list") and app_id is None:
         command = f"{GAMES} {action}"
@@ -110,6 +155,11 @@ def game_request(action, app_id=None):
 
 
 def compatible(path, previous, result):
+    if path.startswith("/v1/boost_pause/"):
+        return previous == "/v1/wake" or previous in (path.replace("/boost_pause/", "/boost/"),
+                                                       path.replace("/boost_pause/", "/boost_open/"))
+    if path.startswith("/v1/boost/") and previous == path.replace("/boost/", "/boost_open/"):
+        return result in ("ready", "accelerated")
     if previous == "/v1/wake" and result in ("wake_sent", "already_online"):
         return path.startswith(("/v1/boost/", "/v1/launch/"))
     if path.startswith("/v1/boost/") and path == previous:

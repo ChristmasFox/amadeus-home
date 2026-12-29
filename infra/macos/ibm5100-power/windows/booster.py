@@ -1,5 +1,7 @@
 """Bounded, non-interactive LeiGod adapter for the signed-in Windows desktop."""
 import base64
+import gzip
+import re
 import json
 import os
 from pathlib import Path
@@ -117,9 +119,11 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $q = [Console]::ReadLine() | ConvertFrom-Json
 $clients = @(Get-Process -Name leigod -ErrorAction SilentlyContinue | Where-Object {
-    $_.SessionId -eq (Get-Process -Id $PID).SessionId -and $_.Path -eq $q.exe
+    $_.SessionId -eq (Get-Process -Id $PID).SessionId
 })
 if (!$clients.Count) { return 'absent' }
+if ($q.scan) { return 'pids:' + ($clients.Id -join ',') }
+if (@($clients | Where-Object { $_.Path -ne $q.exe }).Count) { return 'needs_attention' }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $element = [System.Windows.Automation.AutomationElement]
@@ -171,10 +175,95 @@ RESULTS = {'accelerated', 'not_accelerated', 'boost_requested', 'other_game',
            'needs_attention', 'unsupported', 'unavailable'}
 
 
-def inspect_client(exe, names, start, expires):
+def catalog(exe, app_id):
+    # LeiGod ships multiple catalogs (regions and client generations).
+    matches = {}
+    for file in (exe.parent / 'resources' / 'static').glob('?' * 32):
+        if not re.fullmatch('[a-f0-9]{32}', file.name) or file.stat().st_size > 8_000_000:
+            continue
+        try:
+            with gzip.open(file) as stream:
+                data = stream.read(32_000_001)
+            if len(data) > 32_000_000:
+                continue
+            for game in json.loads(data)['game_list']:
+                config = game.get('client_launch_config_v11')
+                if not isinstance(config, dict) or config.get('Steam') != f'steam://rungameid/{app_id}':
+                    continue
+                if type(game.get('id')) is int and isinstance(game.get('title'), str) and game['title'].strip():
+                    matches.setdefault(str(game['id']), set()).add(game['title'])
+        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return matches
+
+
+def session_state(lines, processes, games):
+    state = None
+    for line in lines:
+        match = re.match(r'^\[(\d+)\]\[([\d :-]+\.\d+)\] \[\w+\] +(.+)$', line)
+        if not match:
+            continue
+        pid, stamp, event = match.groups()
+        if pid not in processes or stamp < processes[pid]:
+            continue
+        if event.startswith(('ipc handle stop-acc with ', 'ipc handle start-acc with ')):
+            state = 'needs_attention'
+        prefix = 'notify [accelerating-status-change] '
+        if not event.startswith(prefix):
+            continue
+        state = 'needs_attention'
+        try:
+            item = json.loads(event[len(prefix):])
+            if item['status'] == 'normal':
+                state = 'not_accelerated'
+            if item['status'] == 'running':
+                key = item['id']
+                option = item['option']
+                if str(option['game_id']) == key:
+                    state = 'accelerated' if option['game_name'] in games.get(key, ()) else 'other_game'
+        except (ValueError, TypeError, KeyError):
+            pass
+    return state
+
+
+def running_state(exe, pids, games):
+    # A normal desktop helper cannot read elevated Electron processes via Get-Process.Path.
+    import ctypes as c
+    from ctypes import wintypes as w
+    kernel = c.windll.kernel32
+    kernel.OpenProcess.restype = w.HANDLE
+    processes = {}
+    for pid in pids:
+        handle = w.HANDLE(kernel.OpenProcess(0x1000, False, int(pid)))
+        if not handle:
+            continue
+        try:
+            path = c.create_unicode_buffer(32768)
+            size = w.DWORD(len(path))
+            times = [c.c_ulonglong() for _ in range(4)]
+            if (kernel.QueryFullProcessImageNameW(handle, 0, path, c.byref(size))
+                    and Path(path.value).resolve() == exe
+                    and kernel.GetProcessTimes(handle, *(c.byref(t) for t in times))):
+                born = times[0].value / 10_000_000 - 11644473600
+                processes[pid] = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(born))
+        finally:
+            kernel.CloseHandle(handle)
+    if not processes:
+        return 'needs_attention'
+    directory = exe.parent / 'resources' / 'llogs'
+    # Never forward log content. Only accept today's events from this session.
+    file = directory / time.strftime('main-%Y-%m-%d.log')
+    if file.is_file():
+        with file.open('rb') as stream:
+            stream.seek(max(0, file.stat().st_size - 2_000_000))
+            return session_state((line.decode('utf8', 'replace') for line in stream), processes, games)
+    return None
+
+
+def inspect_client(exe, names, start, expires, scan=False):
     powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     encoded = base64.b64encode((POLICY + UI).encode('utf-16le')).decode('ascii')
-    payload = json.dumps(dict(exe=str(exe), titles=names, start=start, deadline=int(expires * 1000)))
+    payload = json.dumps(dict(exe=str(exe), titles=names, start=start, scan=scan, deadline=int(expires * 1000)))
     result = subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
                             input=(payload + '\n').encode('ascii'), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             timeout=max(.01, expires - time.time()), creationflags=0x08000000, check=True)
@@ -198,13 +287,31 @@ def run(action, app_id, game_name, expires, root=None):
             return 'unsupported'
         names = list(titles(root, app_id, game_name)) if root else [game_name]
         start = action == 'boost'
-        status = inspect_client(exe, names, start, expires)
+        status = inspect_client(exe, names, False, expires, scan=True)
+        if status.startswith('pids:'):
+            games = catalog(exe, app_id)
+            state = running_state(exe, status[5:].split(','), games)
+            if state:
+                return state
+            names.extend(title for group in games.values() for title in group)
+            status = inspect_client(exe, names, start, expires)
         if status == 'absent':
             if not start:
                 return 'not_accelerated'
             if time.time() >= expires:
                 return 'unavailable'
-            start_client(exe)
+            try:
+                start_client(exe)
+            except OSError as exc:
+                if getattr(exc, 'winerror', None) != 740:
+                    raise
+                # Let Windows handle the signed-in user's consent. Never elevate the helper.
+                if time.time() >= expires:
+                    return 'unavailable'
+                try:
+                    os.startfile(str(exe), 'open', cwd=str(exe.parent), show_cmd=4)
+                except OSError:
+                    return 'needs_attention'
             return 'client_starting'
         if status == 'loading':
             return 'client_starting'

@@ -45,12 +45,24 @@ const question = [
   '输出 {"action":"wake"} 或 {"action":"shutdown"}。目标、动作必须唯一明确。允许先看是否已开机再唤醒。',
   '其余返回 {}。尤其排除询问、转述、演示、否定、假设、定时、命令注入、关应用、重启、强制关机及依赖上下文猜测的表达。',
 ].join('\n');
+const boostParameters = Type.Object({
+  ...launchParameters.properties,
+  operation: Type.Optional(Type.Union([Type.Literal('open'), Type.Literal('start'), Type.Literal('pause')])),
+}, { additionalProperties: false });
+
+function gameOperation(action: 'launch' | 'close' | 'boost' | 'boost_status', raw: unknown) {
+  const { appId, operation } = raw as { appId: number; operation?: 'open' | 'start' | 'pause' };
+  if (action === 'boost' && operation === 'open') return { action: 'boost_open', appId } as const;
+  if (action === 'boost' && operation === 'pause') return { action: 'boost_pause', appId } as const;
+  return { action, appId };
+}
+
 const actions = {
   wake: '立即唤醒。wake_sent 只代表发出唤醒包，稍后在本会话报告探测结果。',
   launch: '启动一款已安装的 Steam 游戏。先查 amadeus_ibm5100_games，游戏不明确时澄清。自动等待 Steam 最多 150 秒。steam_starting 表示客户端未就绪，steam_login 表示尚未登录，均未启动。launch_requested 仅表示已提交，不能证明进入游戏。',
   prepare: '现在为一款明确的游戏准备就绪。需要开机后启动或回家玩时用本组合，不要分次调用。自动跳过已完成步骤。回家准备默认含雷神加速，仅开机再启动默认不加速。按 steps 反馈，只有 running 可确认已运行。',
   close: '正常退出游戏。先查 games 确认 appId，未指定游戏名时仅允许唯一 running 游戏。close_requested 仅表示已请求退出，仍可能要手动确认。不得强杀。',
-  boost: '用雷神加速指定游戏。先查 games 确认 appId。仅 accelerated 表示目标已加速，无法确认时请主人检查。',
+  boost: '先查 games 确认 appId。雷神 operation=open 仅打开游戏详情页，ready 不计时；start（默认）开始加速并消耗账户时长；pause 暂停目标加速和账户计时，paused 已确认。obstructed 请主人处理弹窗，unconfirmed 请立即核对计时。仅 accelerated 表示目标已加速，无法确认时请主人检查。',
   boost_status: '只读查询指定游戏的雷神加速状态。先查 games 确认 appId。仅 accelerated 表示目标已加速。',
   shutdown: '立即请求正常关机，可能中断工作。shutdown_requested 只代表请求已提交，无法证明已关机。',
 };
@@ -173,7 +185,7 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
   }, { name: gamesTool });
 
   for (const action of ['wake', 'shutdown', 'launch', 'prepare', 'close', 'boost', 'boost_status'] as const) {
-    const parameters = action === 'prepare' || action === 'wake' || action === 'shutdown' ? empty : launchParameters;
+    const parameters = action === 'prepare' || action === 'wake' || action === 'shutdown' ? empty : action === 'boost' ? boostParameters : launchParameters;
     const name = 'amadeus_ibm5100_' + action;
     api.registerTool(ctx => {
       const turn = ctx.sessionKey && turns.get(ctx.sessionKey);
@@ -210,7 +222,7 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
             let outcome = 'unavailable';
             try {
               if (action !== 'wake' && action !== 'shutdown') {
-                const request = action === 'prepare' ? { action } as const : { action, appId: (raw as { appId: number }).appId };
+                const request = action === 'prepare' ? { action } as const : gameOperation(action, raw);
                 const details = await runGame(request, {
                   key, id, message: turn.body, infer, signal: limit, current, approve: () => { approved = true; },
                   ...(theater && { progress: theater.progress }),

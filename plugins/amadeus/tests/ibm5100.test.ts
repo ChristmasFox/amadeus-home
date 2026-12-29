@@ -464,3 +464,28 @@ test('standalone commands edit one originating receipt, reads stay silent', asyn
     }
   }
 });
+
+test('LeiGod operations isolate opening, timing, ambiguity and model failure', async t => {
+  const decisions = ['boost_open', 'boost_pause', 'boost_open', 'ambiguous', 'error'];
+  const { tools, turn } = fixture(t, async () => {
+    const action = decisions.shift();
+    if (action === 'error') throw new Error('offline');
+    return action === 'ambiguous' ? {} : { action, appId: 123 };
+  });
+  const data = { status: 'ok', games };
+  const paths = scriptService(t, [data, 'ready', data, 'paused', data, data, data]);
+  const boost = tools.get('amadeus_ibm5100_boost')!;
+  for (const [message, operation, status] of [
+    ['把 Orbit 的雷神页面调出来，先别计时', 'open', 'ready'],
+    ['Orbit 先停一下雷神计时', 'pause', 'paused'],
+    ['只看 Orbit 加速页', 'start', 'not_authorized'],
+    ['Orbit 要不要加速', 'start', 'not_authorized'],
+    ['给 Orbit 提速', 'start', 'unavailable'],
+  ] as const) {
+    const ctx = turn(dm, message);
+    assert.equal(boost({ ...ctx, senderIsOwner: false }), null);
+    assert.deepEqual((await boost(ctx)!.execute('id', { appId: 123, operation })).details, { status });
+  }
+  assert.deepEqual(paths, ['/v1/games', '/v1/boost_open/123', '/v1/games', '/v1/boost_pause/123',
+    '/v1/games', '/v1/games', '/v1/games']);
+});

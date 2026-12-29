@@ -18,7 +18,7 @@ M204 的用户级 LaunchAgent 只监听本机回环 TCP 18816。它按需执行�
 
 主人可以直接委托 Kurisu 为回家玩一款游戏做好准备。模型先判定游戏目标和本次授权，再用本机清单复核。回家准备默认包含雷神加速，若只要求开机后启动或明确跳过加速，就不调用雷神。准备工具复用独立操作，整个流程最多 210 秒。已在线、目标已加速、游戏已运行时分别跳过对应操作。目标不明、未安装、需更新、桌面锁定或加速无法确认时停止，保留已完成的步骤。
 
-雷神工具通过 Windows UI Automation 检查安装目录和游戏卡片。游戏名来自 Steam 清单和本地化数据。客户端必须能提供可访问的目标卡片和按钮，首次登录、选区、恢复计时或付费需本人处理。不会切换其他游戏正在使用的线路。建议先查目标加速状态。仅当目标加速得到确认后，含加速的组合才会继续启动游戏。
+雷神工具按 Steam AppID 匹配本地雷神目录。boost_status 只读会话日志。boost 的 open 操作按需冷启动并打开详情，start 操作还会消耗已有时长，pause 操作仅在当前游戏匹配时暂停账户计时。含加速的准备流程仅在日志确认目标后继续。被遮挡、登录失效或状态不明时请本人核实，不自动重试计费点击，不向其他窗口发送按键。详见 [雷神脚本](windows/leigod/README.md)。
 
 关闭工具只向经 Steam 运行状态、安装目录、进程映像和唯一桌面窗口共同确认的游戏发送一次 WM_CLOSE。无法确认时保持原状。游戏可能询问是否保存或退出。请求已发送不能证明游戏已退出。关闭游戏不会停止加速、暂停计时或关机。
 
@@ -29,7 +29,7 @@ M204 的用户级 LaunchAgent 只监听本机回环 TCP 18816。它按需执行�
 ## 部署
 
 1. 以配置了 SSH 别名 `IBM-5100` 的用户安装。核对别名、专用私钥、已登记的主机指纹和 Windows 账户的本机关机权限。私钥留在 M204。
-2. 在 M204 建立 `~/Library/Application Support/Amadeus/ibm5100-power`，权限设为 700。更新前备份原有脚本和 plist。将 `power.py` 放入该目录。
+2. 在 M204 建立 `~/Library/Application Support/Amadeus/ibm5100-power`，权限设为 700。更新前备份原有脚本和 plist。将 `power.py` 放入该目录，同时按相对路径放入 windows 下的 leigod.py、games.py、booster.py 和 leigod 子目录。
 3. 在目录内准备权限为 600 的 `mac` 和 `key` 文件。前者写入已核对的 IBM-5100 有线网卡 MAC，使用连续 12 位十六进制字符。后者使用独立生成的 32 字节随机值，编码为 64 位小写十六进制字符串。两端按字符串的 ASCII 字节签名。
 4. 在 OrbStack 的 `/DATA/AppData/openclaw/secrets/ibm5100-power-key` 安全保存同一密钥副本。属主为容器运行账户，权限 600。Lab 部署会将该文件只读挂载到 `/run/secrets/ibm5100_power_key`。容器必须能通过 `host.docker.internal:18816` 访问宿主回环。不要公开监听端口，也不要让请求经过代理。
 5. 将示例 plist 的 `__HOME__` 替换为当前用户主目录绝对路径，安装到 `~/Library/LaunchAgents/com.amadeus.ibm5100-power.plist`。用 `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.amadeus.ibm5100-power.plist"` 加载。用 `launchctl print "gui/$(id -u)/com.amadeus.ibm5100-power"` 查看状态。
@@ -37,8 +37,8 @@ M204 的用户级 LaunchAgent 只监听本机回环 TCP 18816。它按需执行�
 
 ## 请求与审计
 
-仅支持空正文 POST 到 `/v1/wake`、`/v1/shutdown`、`/v1/games`、`/v1/steam`、`/v1/launch/<appId>`、`/v1/close/<appId>`、`/v1/boost_status/<appId>` 和 `/v1/boost/<appId>`。查询不写入操作记录，也不占用操作冷却时间。头字段 `X-Timestamp` 为 Unix 秒，`X-Request-Id` 为消息唯一的 64 位小写十六进制摘要。用换行依次连接时间、请求 ID 和路径，末尾不加换行。`X-Signature` 为 HMAC-SHA256 小写十六进制值。时差最多 30 秒。
+仅支持空正文 POST 到 `/v1/wake`、`/v1/shutdown`、`/v1/games`、`/v1/steam`、`/v1/launch/<appId>`、`/v1/close/<appId>`、`/v1/boost_status/<appId>`、`/v1/boost_open/<appId>`、`/v1/boost_pause/<appId>` 和 `/v1/boost/<appId>`。查询不写入操作记录，也不占用操作冷却时间。头字段 `X-Timestamp` 为 Unix 秒，`X-Request-Id` 为消息唯一的 64 位小写十六进制摘要。用换行依次连接时间、请求 ID 和路径，末尾不加换行。`X-Signature` 为 HMAC-SHA256 小写十六进制值。时差最多 30 秒。
 
-服务在操作前将请求 ID、时间、路径和状态记入同目录的 `audit.sqlite3`，后续请求清理超过 90 天的记录。进程中断留下的待定请求也会去重。写操作串行执行。同一请求 ID 去重，30 秒内仅允许从唤醒继续加速或启动，以及为同一游戏等待雷神客户端就绪后继续加速或启动。不要自动重试结果不明的命令。
+服务在操作前将请求 ID、时间、路径和状态记入同目录的 `audit.sqlite3`，后续请求清理超过 90 天的记录。进程中断留下的待定请求也会去重。写操作串行执行。同一请求 ID 去重，30 秒内允许同一游戏从打开详情继续加速、从加速转入暂停，也允许从唤醒继续加速或启动，以及为同一游戏等待雷神客户端就绪后继续加速或启动。不要自动重试结果不明的命令。
 
 SSH 已确认目标在线时跳过唤醒。唤醒包发出只说明本机已经发送。关机在同一 SSH 连接内核对主机名，再请求正常关机，不强制关闭程序。应用可能阻止关机。以监控数据另行判断可达性，网络中断无法证明已经关机。

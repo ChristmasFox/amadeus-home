@@ -19,7 +19,7 @@ const outcomes = new Map<string, Stage>([
   ['already_online', 'online'], ['online_confirmed', 'awake'], ['wake_sent', 'wakeUnknown'],
   ['shutdown_requested', 'shutdownUnknown'], ['unreachable', 'offline'], ['close_requested', 'closeSent'],
   ['not_running', 'absent'], ['no_window', 'window'], ['ambiguous', 'window'], ['no_desktop', 'desktop'],
-  ['accelerated', 'accelerated'], ['unsupported', 'attention'],
+  ['accelerated', 'accelerated'], ['unsupported', 'attention'], ['obstructed', 'attention'], ['unconfirmed', 'attention'],
   ['locked', 'locked'], ['steam_login', 'login'], ['steam_starting', 'late'], ['not_installed', 'missing'],
   ['running', 'running'], ['launch_requested', 'unconfirmed'], ['needs_attention', 'attention'],
   ['boost_unconfirmed', 'attention'], ['other_game', 'other'], ['update_required', 'required'], ['updating', 'updating'],

@@ -21,7 +21,7 @@ const inventory = Type.Object({
 async function post(path: string, id: string, key: string, signal?: AbortSignal): Promise<unknown> {
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = createHmac('sha256', key).update([timestamp, id, path].join('\n')).digest('hex');
-  const timeout = AbortSignal.timeout(15_000);
+  const timeout = AbortSignal.timeout(path.startsWith('/v1/boost/') || path.startsWith('/v1/boost_') ? 90_000 : 15_000);
   const response = await fetch('http://host.docker.internal:18816' + path, {
     method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: { 'Content-Length': '0', 'X-Timestamp': timestamp, 'X-Request-Id': id, 'X-Signature': signature },
@@ -58,7 +58,7 @@ export async function waitForSteam(key: string, current: () => boolean, signal?:
   return last;
 }
 
-const acceleration = ['client_starting', 'accelerated', 'not_accelerated', 'boost_requested', 'other_game', 'needs_attention', 'unsupported'];
+const acceleration = ['obstructed', 'unconfirmed', 'game_running', 'client_starting', 'accelerated', 'not_accelerated', 'boost_requested', 'other_game', 'needs_attention', 'unsupported'];
 const desktop = ['locked', 'no_desktop', 'not_installed'];
 const statuses = {
   wake: ['wake_sent', 'already_online'],
@@ -66,10 +66,12 @@ const statuses = {
   launch: ['launch_requested', 'steam_starting', 'steam_login', ...desktop, 'running', 'update_required', 'updating'],
   close: [...desktop, 'close_requested', 'not_running', 'ambiguous', 'no_window'],
   boost: [...desktop, ...acceleration],
+  boost_open: [...desktop, ...acceleration, 'ready'],
+  boost_pause: [...desktop, ...acceleration, 'paused', 'target_not_confirmed'],
   boost_status: [...desktop, ...acceleration],
 };
 
-export type GameAction = 'launch' | 'close' | 'boost' | 'boost_status';
+export type GameAction = 'launch' | 'close' | 'boost' | 'boost_status' | 'boost_open' | 'boost_pause';
 export type Command = { action: 'wake' | 'shutdown' } | { action: GameAction; appId: number };
 
 export async function submit(request: Command,
