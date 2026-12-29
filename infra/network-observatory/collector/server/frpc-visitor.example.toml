@@ -1,0 +1,8 @@
+[[visitors]]
+name = "amadeus-collector-visitor"
+type = "stcp"
+serverName = "amadeus-collector"
+secretKey = "{{ .Envs.COLLECTOR_TUNNEL_KEY }}"
+bindAddr = "127.0.0.1"
+bindPort = 19283
+transport.useEncryption = true

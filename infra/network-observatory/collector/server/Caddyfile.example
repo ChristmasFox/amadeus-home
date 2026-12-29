@@ -1,0 +1,18 @@
+{$COLLECTOR_HOST} {
+	@device {
+		method POST
+		path /v1/pair /v1/status /v1/confirm /v1/push /v1/reset
+	}
+	handle @device {
+		request_body {
+			max_size 4096
+		}
+		reverse_proxy 127.0.0.1:19283 {
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 5s
+			}
+		}
+	}
+	respond 404
+}

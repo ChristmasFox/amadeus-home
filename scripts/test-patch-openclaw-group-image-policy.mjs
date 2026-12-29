@@ -62,10 +62,11 @@ const telegram = { ...base, conversation: { ...base.conversation, messageProvide
 assert.deepEqual(extendSenderPolicyForGroupImage(telegram).allow, amended.allow);
 const gamePolicy = { ...base.policy, groupPolicy: { allow: [
   'amadeus_ibm5100_prepare', 'amadeus_ibm5100_close', 'amadeus_ibm5100_boost', 'amadeus_ibm5100_boost_status',
+  'amadeus_collector_claim', 'amadeus_collector_query', 'amadeus_collector_revoke',
   'amadeus_ibm5100_games', 'amadeus_ibm5100_launch', 'amadeus_ibm5100_wake', 'amadeus_ibm5100_shutdown',
 ] } };
 assert.deepEqual(extendSenderPolicyForGroupImage({ ...base, policy: gamePolicy }).allow,
-  [...base.policy.senderPolicy.allow, 'amadeus_ibm5100_games']);
+  [...base.policy.senderPolicy.allow, 'amadeus_collector_claim', 'amadeus_collector_query', 'amadeus_collector_revoke', 'amadeus_ibm5100_games']);
 assert.deepEqual(extendSenderPolicyForGroupImage({ ...telegram, policy: gamePolicy }).allow,
   base.policy.senderPolicy.allow);
 

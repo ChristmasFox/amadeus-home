@@ -94,6 +94,14 @@ function testWhatsAppTransport() {
   assert.equal(mention('group').groupJid, groupJid);
   assert.equal(mention('group').selfMention, true);
   assert.equal(mention('group').senderJid, '999000000000002@lid');
+  const body = '@1000001 绑定 K7M9-X3P2';
+  const native = { admission: { conversation: { kind: 'group', id: groupJid } },
+    amadeusSelfMention: true, senderJid: '999000000000002@lid' };
+  const message = { extendedTextMessage: { text: body, contextInfo: { mentionedJid: ['1000001@s.whatsapp.net'] } } };
+  const linked = transport(message, body, {}, undefined, undefined, undefined, undefined, native);
+  assert.equal(linked.plainText, true);
+  assert.equal(linked.selfMention, true);
+  assert.equal(linked.senderJid, native.senderJid);
   assert.equal(mention('direct').senderJid, undefined);
   assert.equal(mention('group', { isBatched: true }).selfMention, undefined);
   assert.equal(mention('direct').groupJid, undefined);

@@ -8,6 +8,7 @@ import { registerHomeLab } from './capabilities/homelab/register.js';
 import { registerIdentity } from './capabilities/identity/register.js';
 import { registerKook } from './capabilities/kook/register.js';
 import { registerMarket } from './capabilities/market/register.js';
+import { registerCollector } from './capabilities/collector/register.js';
 import { registerIbm5100 } from './capabilities/ibm5100/register.js';
 import { registerMacosHost } from './capabilities/macos-host/register.js';
 import { registerMedia } from './capabilities/media/register.js';
@@ -60,6 +61,7 @@ export default definePluginEntry({
     registerKook(api);
     registerMarket(api);
     registerMacosHost(api);
+    registerCollector(api, group => labGroupEnabled(api, group, config));
     registerIbm5100(api, group => labGroupEnabled(api, group, config));
     registerNotification(api);
     registerVps(api);

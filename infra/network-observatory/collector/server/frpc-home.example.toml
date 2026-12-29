@@ -1,0 +1,7 @@
+[[proxies]]
+name = "amadeus-collector"
+type = "stcp"
+secretKey = "{{ .Envs.COLLECTOR_TUNNEL_KEY }}"
+localIP = "127.0.0.1"
+localPort = 19283
+transport.useEncryption = true

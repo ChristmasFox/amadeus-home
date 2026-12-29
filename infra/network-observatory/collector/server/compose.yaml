@@ -1,0 +1,33 @@
+name: amadeus-collector
+services:
+  collector:
+    image: python:3.13-alpine
+    command: ["python3", "-I", "-B", "/app/server/collector.py"]
+    restart: unless-stopped
+    user: "${COLLECTOR_UID:-1000}:${COLLECTOR_GID:-1000}"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 40
+    environment:
+      AMADEUS_COLLECTOR_DB: /data/collector.sqlite3
+      COLLECTOR_CATALOG: /app/games.json
+      COLLECTOR_PUBLIC_HOST: "0.0.0.0"
+      COLLECTOR_PRIVATE_HOST: "0.0.0.0"
+    volumes:
+      - ./collector.py:/app/server/collector.py:ro
+      - ../../ibm5100/games.json:/app/games.json:ro
+      - ${COLLECTOR_DATA_DIR:?set private database directory}:/data
+      - ${COLLECTOR_TOKEN_FILE:?set private token file}:/run/secrets/amadeus_collector_token:ro
+    ports:
+      - "127.0.0.1:19283:19283"
+    networks: [amadeus_network]
+    healthcheck:
+      test: ["CMD","python3","-I","-B","-c","import socket; [socket.create_connection(('localhost',p),2).close() for p in (19283,19284)]"]
+      interval: 1m
+      timeout: 6s
+networks:
+  amadeus_network:
+    external: true

@@ -1,0 +1,15 @@
+This directory uses unmodified binaries from LibreHardwareMonitor v0.9.6.
+MPL 2.0, LibreHardwareMonitor and contributors, including Michael Möller.
+Source code and package references:
+https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6
+See LHM-LICENSE.txt and THIRD-PARTY-NOTICES.txt, including PawnIO.Modules.
+https://github.com/namazso/PawnIO.Modules
+
+BlackSharp.Core, DiskInfoToolkit and RAMSPDToolkit-NDD (MPL 2.0, Florian K.)
+https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0
+https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea
+https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce
+
+HidSharp 2.6.4, Copyright 2010-2025 James Bellinger, see HidSharp-LICENSE.txt.
+System.Buffers, System.Memory, System.Numerics.Vectors, System.Runtime.CompilerServices.Unsafe,
+Copyright Microsoft Corporation, see dotnet-LICENSE.txt.
