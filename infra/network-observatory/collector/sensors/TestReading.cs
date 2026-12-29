@@ -19,6 +19,16 @@ internal static class TestReading
         amd.Gpu(12288, 105);
         Check(amd, "50.500 20.500 105.000\n");
 
+        var desktop = new Reading();
+        var packed = amd.Pack(int.MaxValue - 500);
+        desktop.Merge(packed, int.MinValue + 6000);
+        Check(desktop, "0.000 0.000 0.000\n");
+        desktop.Gpu(12288, 52);
+        desktop.Merge(packed, int.MinValue + 100);
+        Check(desktop, "50.500 20.500 52.000\n");
+        desktop.Merge(0, 0);
+        Check(desktop, "50.500 20.500 52.000\n");
+
         var intel = new Reading();
         intel.Temperature("CPU Package", 54);
         intel.CpuPower("CPU Package", 45);

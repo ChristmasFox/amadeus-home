@@ -16,7 +16,10 @@ def parse(lines, prefix=""):
         number = float(value)
         if not math.isfinite(number) or number < 0:
             raise ValueError("invalid metric")
-        result[name.removeprefix(prefix)] = number
+        key = name.removeprefix(prefix)
+        if prefix and key == "thermal_cpu_temperature_celsius":
+            key = "cpu_temperature_celsius"
+        result[key] = number
     return result
 
 
@@ -32,8 +35,10 @@ def compare(new, old):
             raise ValueError(f"missing counter: {key}")
         if key.endswith("_percent") and new.get(key, 0) > 100:
             raise ValueError(f"invalid percentage: {key}")
-    for key in sorted(new.keys() & old.keys()):
-        print(f"{key} rust={new[key]:.2f} legacy={old[key]:.2f}")
+    for key in sorted(new.keys() | {"cpu_temperature_celsius", "cpu_power_watts", "gpu_power_watts"}):
+        current = f"{new[key]:.2f}" if key in new else "missing"
+        legacy = f"{old[key]:.2f}" if key in old else "missing"
+        print(f"{key} rust={current} legacy={legacy}")
 
 
 def main():

@@ -78,7 +78,8 @@ def build(stage, cache, output):
             (package / name).write_bytes(archive.read(name))
         (package / "AmadeusSensors.exe.config").write_bytes(archive.read("LibreHardwareMonitor.exe.config"))
     subprocess.run([*compiler, "/target:winexe", "/platform:x64", "/out:AmadeusSensors.exe",
-                    "/r:LibreHardwareMonitorLib.dll", HERE / "Reading.cs", HERE / "AmadeusSensors.cs"],
+                    "/r:LibreHardwareMonitorLib.dll", "/r:" + str(refs / "System.ServiceProcess.dll"),
+                    HERE / "CpuFeed.cs", HERE / "Reading.cs", HERE / "AmadeusSensors.cs"],
                    cwd=package, check=True)
     shutil.copytree(package, output, dirs_exist_ok=True)
 

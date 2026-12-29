@@ -20,7 +20,7 @@ internal static class AmadeusSensors
             return Version.TryParse(key?.GetValue("DisplayVersion") as string, out _);
     }
 
-    private static Reading Sample(Computer computer)
+    internal static Reading Sample(Computer computer)
     {
         var reading = new Reading();
         foreach (IHardware hardware in computer.Hardware)
@@ -55,8 +55,26 @@ internal static class AmadeusSensors
         return reading;
     }
 
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--service")
+        {
+            System.ServiceProcess.ServiceBase.Run(new CpuFeed());
+            return 0;
+        }
+        if (args.Length == 1 && args[0] == "--check-feed")
+        {
+            if (!HasDriver()) return 3;
+            try
+            {
+                using (var stop = new ManualResetEvent(false))
+                using (var timer = new Timer(_ => stop.Set(), null, 30000, Timeout.Infinite))
+                    CpuFeed.Publish(stop);
+                return 0;
+            }
+            catch (Exception) { return 4; }
+        }
+        if (args.Length != 0) return 2;
         IntPtr output = GetStdHandle(-11);
         if (GetFileType(output) != 3) return 2;
         try
@@ -69,7 +87,9 @@ internal static class AmadeusSensors
                 catch (Exception) { /* GPU-only mode when PawnIO access fails. */ }
                 while (true)
                 {
-                    byte[] record = Encoding.ASCII.GetBytes(Sample(computer).ToString());
+                    var reading = Sample(computer);
+                    CpuFeed.Read(reading);
+                    byte[] record = Encoding.ASCII.GetBytes(reading.ToString());
                     if (!WriteFile(output, record, record.Length, out int sent, IntPtr.Zero) || sent != record.Length)
                         return 0;
                     Thread.Sleep(2000);

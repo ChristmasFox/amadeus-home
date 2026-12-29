@@ -41,6 +41,17 @@ internal sealed class Reading
         }
     }
 
+    // A single aligned x64 word keeps temperature, power and sample time together.
+    internal long Pack(int tick) => ((long)tick << 32) |
+        ((long)Math.Round(temperature * 100) << 16) | (long)Math.Round(cpuPower * 10);
+
+    internal void Merge(long word, int tick)
+    {
+        if (unchecked((uint)(tick - (int)(word >> 32))) > 6000) return;
+        if (temperature == 0) Temperature("CPU Package", ((word >> 16) & 65535) / 100f);
+        if (cpuPower == 0) CpuPower("Package", (word & 65535) / 10f);
+    }
+
     public override string ToString() => string.Format(CultureInfo.InvariantCulture,
         "{0:F3} {1:F3} {2:F3}\n", temperature, cpuPower, gpuPower);
 }
