@@ -35,6 +35,25 @@ class ReaderTest(unittest.TestCase):
             self.assertEqual(response.status, status)
             return body
 
+    def test_device_history_is_partitioned(self):
+        key = "abcd12345678"
+        path = f"/devices/{key}/history?metrics=present_fps&start=70&end=100&buckets=1"
+        def group(alias, fps):
+            row = series("present_fps", {72: fps}, job="group_pc", instance="PC-"+alias)
+            row["metric"]["__name__"] = "gamepc_present_fps"
+            return row
+        result = self.get(path, [group(key, 91), group("abcd12345679", 34), series("present_fps", {72: 144})])
+        self.assertEqual(result["buckets"][0]["metrics"]["present_fps"]["avg"], 91)
+        self.get(path.replace(key, "bad"), status=404)
+        self.get(path.replace("present_fps", ".*"), status=400)
+        with patch("reader.http.client.HTTPConnection") as http:
+            http.return_value.getresponse.return_value.status = 200
+            http.return_value.getresponse.return_value.readline.return_value = b""
+            list(reader.read_rows("export", 70, 100, ["present_fps"], key))
+            from urllib.parse import unquote
+            self.assertIn('job="group_pc",instance="PC-'+key+'",__name__=~"gamepc_(present_fps)"',
+                          unquote(http.return_value.request.call_args.args[1]))
+
     def test_snapshot_requires_fresh_same_scrape(self):
         old = series("reachable", {89: 1})
         self.assertEqual(self.get("/snapshot", [old]), {"status": "no_data"})

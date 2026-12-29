@@ -531,3 +531,25 @@ export function identityDisplayName(config: AmadeusConfig, personId: string): st
     return undefined;
   }
 }
+
+/** Only current group bindings and reviewed names; never expose account identifiers to inference. */
+export function computerMembers(config: AmadeusConfig, group: string, account: string, owner?: string) {
+  const store = identityStore(config);
+  const rows = store.db.prepare(`
+    SELECT DISTINCT person_id FROM channel_identities
+    WHERE channel='whatsapp' AND account_id=? AND conversation_id=? ORDER BY person_id
+  `).all(account, group);
+  const names = new Map(store.listAddressing('group', group).map(r => [r.personId, r]));
+  return rows.flatMap(row => {
+    const id = String(row.person_id);
+    const profile = store.getPerson(id);
+    if (!profile) return [];
+    const record = names.get(id);
+    const label = record?.addressAs ?? profile.displayName;
+    const aliases = [...new Set([label, profile.displayName, ...record?.aliases ?? []])];
+    const isOwner = !!owner && profile.channelIdentities.some(binding =>
+      binding.channel === 'whatsapp' && binding.accountId === account &&
+      normalizeWhatsAppE164(binding.platformUserId) === '+' + owner);
+    return [{ id, label, aliases, isOwner }];
+  });
+}

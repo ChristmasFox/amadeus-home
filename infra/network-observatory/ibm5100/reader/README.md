@@ -9,3 +9,5 @@
 - `GET /history?metrics=reachable,game_id&start=...&end=...&buckets=1` 按 Unix 秒取左闭右开区间，最多 24 小时、8 个指标、24 桶。每桶按实际样本数统计，空缺不补零。游戏分布按样本计数，探测周期约 2 秒。存储异常或超过读取上限时返回 HTTP 503。
 
 在 reader 目录运行 `python3 -B -m unittest -v` 测试。
+
+主群通过内部设备目录取得已绑定设备的随机代号。只读路径 `/devices/<alias>/history` 沿用相同的时间、指标和输出限制，按独立的 group_pc 序列和实例精确读取。代号不来自聊天参数。

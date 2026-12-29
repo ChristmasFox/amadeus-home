@@ -8,7 +8,7 @@ import type { Infer } from '../../intent/structured.js';
 import { registerPower } from './power.js';
 
 const empty = Type.Object({}, { additionalProperties: false });
-const history = Type.Object({
+export const history = Type.Object({
   metrics: Type.Array(Type.String({ pattern: '^[a-z0-9_]{1,64}$' }), {
     minItems: 1, maxItems: 8, uniqueItems: true, description: '从 catalog 选原始指标名，不带标签。',
   }),
@@ -20,7 +20,7 @@ const history = Type.Object({
   buckets: Type.Optional(Type.Integer({ minimum: 1, maximum: 24, description: '等长时间段数，默认 1。' })),
 }, { additionalProperties: false });
 
-function historyQuery({ metrics, minutes = 60, end, buckets = 1 }: Static<typeof history>) {
+export function historyQuery({ metrics, minutes = 60, end, buckets = 1 }: Static<typeof history>) {
   const now = Math.floor(Date.now() / 1000);
   const until = end ? Date.parse(end) / 1000 : now;
   const start = until - minutes * 60;

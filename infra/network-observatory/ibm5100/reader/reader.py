@@ -18,10 +18,19 @@ LABELS = {"source": {"hardware", "sensors", "network"}, "target": {"gateway", "i
 RETENTION = 90 * 86400
 
 
-def read_rows(endpoint, start, end, names=()):
+def source(alias):
+    if alias is None:
+        return "ibm5100", "IBM-5100", "ibm5100_"
+    if not re.fullmatch("[0-9a-f]{12}", alias):
+        raise ValueError("invalid device")
+    return "group_pc", "PC-" + alias, "gamepc_"
+
+
+def read_rows(endpoint, start, end, names=(), alias=None):
+    job, instance, prefix = source(alias)
     pattern = "(" + "|".join(names) + ")" if names else "[a-z0-9_]+"
     query = urlencode({
-        "match[]": '{job="ibm5100",instance="IBM-5100",__name__=~"ibm5100_' + pattern + '"}',
+        "match[]": '{job="' + job + '",instance="' + instance + '",__name__=~"' + prefix + pattern + '"}',
         "start": start, "end": end, "max_rows_per_line": 1000, "timeout": "5s",
     })
     conn = http.client.HTTPConnection("victoriametrics", 8428, timeout=5)
@@ -50,13 +59,14 @@ def catalog(now):
     return {"status": "ok", "metrics": names}
 
 
-def samples(start, end, names=()):
-    for row in read_rows("export", start, end, names):
+def samples(start, end, names=(), alias=None):
+    job, instance, prefix = source(alias)
+    for row in read_rows("export", start, end, names, alias):
         labels = row["metric"]
-        if labels.get("job") != "ibm5100" or labels.get("instance") != "IBM-5100":
+        if labels.get("job") != job or labels.get("instance") != instance:
             continue
         raw = labels["__name__"]
-        name = raw.removeprefix("ibm5100_")
+        name = raw.removeprefix(prefix)
         if raw == name or not METRIC.fullmatch(name) or (names and name not in names):
             continue
         extra = labels.keys() - {"__name__", "job", "instance"}
@@ -91,10 +101,10 @@ def snapshot(now):
     return result
 
 
-def history(names, start, end, count):
+def history(names, start, end, count, alias=None):
     edges = [start + i * (end - start) / count for i in range(count + 1)]
     buckets = [{"start": a, "end": b, "metrics": {}} for a, b in zip(edges, edges[1:])]
-    for stamp, key, value in samples(start, end, names):
+    for stamp, key, value in samples(start, end, names, alias):
         index = (stamp - start * 1000) * count // ((end - start) * 1000)
         metrics = buckets[index]["metrics"]
         if key in ("game_id", "paused_game_id"):
@@ -143,12 +153,12 @@ class Reader(http.server.BaseHTTPRequestHandler):
                 result = snapshot(now)
             elif self.path == "/catalog":
                 result = catalog(now)
-            elif self.path.startswith("/history?") and len(self.path) <= 1024:
+            elif len(self.path) <= 1024 and (route := re.fullmatch(r"/(?:devices/([0-9a-f]{12})/)?history[?](.+)", self.path)):
                 try:
-                    params = history_params(self.path.partition("?")[2], now)
+                    params = history_params(route[2], now)
                 except ValueError:
                     return self.reply(400, {"status": "invalid_request"})
-                result = history(*params)
+                result = history(*params, alias=route[1])
             else:
                 return self.reply(404, {"status": "not_found"})
             self.reply(200, result)

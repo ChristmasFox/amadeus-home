@@ -91,7 +91,7 @@ for channel in ("whatsapp", "telegram"):
         "identity_resolve", "identity_add_alias", "amadeus_remember", "view_image",
         "amadeus_image_upscale", "amadeus_web_image", "memory_search", "memory_get",
         "luckin_auth_status", "luckin_search_shops", "luckin_search_products", "luckin_product_detail", "luckin_switch_product", "luckin_draft_order", "luckin_confirm_order", "luckin_order_status", "luckin_cancel_order", "amadeus_animation", "amadeus_sticker", "amadeus_status_photo", "amadeus_delegate",
-        *(["amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown", "amadeus_ibm5100_games", "amadeus_ibm5100_launch", "amadeus_ibm5100_prepare", "amadeus_ibm5100_close", "amadeus_ibm5100_boost_status", "amadeus_ibm5100_boost", "amadeus_collector_claim", "amadeus_collector_query", "amadeus_collector_revoke"] if channel == "whatsapp" else []),
+        *(["amadeus_ibm5100_wake", "amadeus_ibm5100_shutdown", "amadeus_ibm5100_games", "amadeus_ibm5100_launch", "amadeus_ibm5100_prepare", "amadeus_ibm5100_close", "amadeus_ibm5100_boost_status", "amadeus_ibm5100_boost", "amadeus_collector_claim", "amadeus_collector_query", "amadeus_collector_revoke", "amadeus_collector_devices", "amadeus_collector_history"] if channel == "whatsapp" else []),
     ]}
     assert "toolsBySender" not in group
 assert c["agents"]["defaults"]["heartbeat"] == {"every": "0m"}

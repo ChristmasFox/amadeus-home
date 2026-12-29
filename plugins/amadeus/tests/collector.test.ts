@@ -43,6 +43,10 @@ function fixture(t: TestContext) {
   registerCollector(api, id => state.enabled && (id === group || TEST_GROUP_IDS.has(id)),
     async (_, message) => { messages.push(message); return state.decision; }, async () => state.token);
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith('http://ibm5100-reader:8080/')) {
+      calls.push(url);
+      return Response.json({ status: 'ok', metrics: { present_fps: 135 } });
+    }
     assert.equal(init.redirect, 'error');
     assert.equal(init.method, 'POST');
     assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer ' + token);
@@ -68,7 +72,7 @@ function fixture(t: TestContext) {
       agentAccountId: 'secondary', amadeusHabitatMessageId: messageId, amadeusHabitatRunId: runId };
   }
   const tool = (action: string, ctx: object) => tools.get('amadeus_collector_' + action)!(ctx);
-  return { state, turn, tool, calls, messages, hooks };
+  return { state, turn, tool, calls, messages, hooks, directory, api };
 }
 
 test('claim uses the single code in this native request and the sender’s verified identity once', async t => {
@@ -132,7 +136,7 @@ test('rejects quotes, non-native mentions, wrong routes, old messages, forwards 
 test('query labels stale samples, fails closed on bad responses and revoke cannot target another member', async t => {
   const { state, turn, tool, calls } = fixture(t);
   const query = async () => (await tool('query', turn('我的电脑帧率怎么样'))!.execute('query', {})).details;
-  state.decision = { action: 'query' };
+  state.decision = { targets: [1] };
   const sample = { state: 'bound', metrics: { present_fps: 144, game_id: 1 }, gameTitle: 'PUBG', ageSeconds: 45 };
   state.response = () => Response.json({ ...sample, private: 'redacted' });
   assert.deepEqual(await query(), { ...sample, stale: true });
@@ -152,4 +156,60 @@ test('query labels stale samples, fails closed on bad responses and revoke canno
   state.token = '';
   assert.deepEqual(await query(), { status: 'unavailable' });
   assert.equal(calls.length, 5);
+});
+
+test('member reads select only roster entries and never reveal a pending challenge', async t => {
+  const { state, turn, tool, calls, messages } = fixture(t);
+  const query = (body: string) => tool('query', turn(body))!.execute('read', {});
+  state.decision = { targets: [2] };
+  const pending = await query('Bob 电脑在跑什么？');
+  assert.deepEqual(pending.details, { devices: [], unbound: ['Bob'] });
+  assert.deepEqual(calls, [['http://collector:19284/internal/query', { personId: 'bob' }]]);
+  assert.doesNotMatch(JSON.stringify(messages), /@lid|12025550124|personId/);
+  state.response = () => Response.json({ state: 'bound', ageSeconds: 3, metrics: { present_fps: 99 } });
+  const one = await query('看看 Bob 的帧数');
+  assert.deepEqual(one.details, { devices: [{ member: 'Bob', device: 'collector',
+    data: { state: 'bound', metrics: { present_fps: 99 }, ageSeconds: 3, stale: false } }], unbound: [] });
+  for (const decision of [undefined, {}, { targets: [] }, { targets: [0] }, { targets: [1, 3] },
+    { targets: [2, 2] }, { targets: 'all', personId: 'outsider' }]) {
+    state.decision = decision;
+    const { status } = (await query('那台呢')).details as { status: string };
+    assert.ok(['not_authorized', 'clarify_target'].includes(status));
+  }
+  assert.equal(calls.length, 2);
+});
+
+test('collective reads include the owner IBM and peer collectors, with no control authority', async t => {
+  const { state, turn, tool, calls, directory, api } = fixture(t);
+  const target = join(directory, 'owner');
+  writeFileSync(target, '+12025550124');
+  Object.assign(api.pluginConfig!, { ownerTargetFile: target });
+  state.decision = { targets: 'all' };
+  state.response = () => Response.json({ state: 'bound', metrics: { present_fps: 105 }, ageSeconds: 0 });
+  const ctx = turn('Labmem 的游戏电脑状态');
+  const report = await tool('query', ctx)!.execute('read', {});
+  assert.match(JSON.stringify(report.details), /IBM-5100/);
+  assert.match(JSON.stringify(report.details), /Alice/);
+  assert.match(JSON.stringify(report.details), /Bob/);
+  assert.equal(calls.length, 3);
+  assert.deepEqual((await tool('revoke', ctx)!.execute('write', {})).details, { status: 'forbidden' });
+  assert.deepEqual((await tool('query', ctx)!.execute('again', {})).details, { status: 'forbidden' });
+});
+
+test('history resolves internal aliases at read time without accepting an alias from the caller', async t => {
+  const { state, turn, tool, calls } = fixture(t);
+  state.decision = { targets: [2] };
+  state.response = () => Response.json({ state: 'bound', historyAlias: '0123456789ab', metrics: ['present_fps'] });
+  const ctx = turn('看看 Bob 最近一小时的帧率');
+  const catalog = await tool('devices', ctx)!.execute('list', {});
+  assert.doesNotMatch(JSON.stringify(catalog.details), /0123456789ab/);
+  const history = tool('history', ctx)!;
+  const args = { metrics: ['present_fps'], minutes: 60 };
+  assert.deepEqual((await history.execute('fake', { ...args, alias: 'other' })).details, { status: 'forbidden' });
+  await history.execute('read', args);
+  assert.match(String(calls.at(-1)), /devices\/0123456789ab\/history\?metrics=present_fps/);
+  state.response = () => Response.json({ state: 'bound', historyAlias: '../private' });
+  const invalid = await tool('history', turn('他昨天呢'))!.execute('read', args);
+  assert.match(JSON.stringify(invalid.details), /unavailable/);
+  assert.equal(calls.length, 4);
 });
