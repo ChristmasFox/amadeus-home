@@ -446,3 +446,43 @@ test('unapproved or stale group lines never become workshop material', async () 
   await note('电话亭在跳舞', async () => ({ approved: [true] }));
   assert.deepEqual(jokes.recent(group, [], 2), ['电话亭在跳舞']);
 });
+
+test('only Kurisu receives group inspiration and sent hashes survive restart', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'lab-inspiration-'));
+  t.after(() => rm(dir, { recursive:true, force:true }));
+  const stateStore = new LabChatterStateStore(join(dir,'state.json'));
+  let now = Date.parse('2026-12-07T04:00:00Z');
+  const prompts: string[] = [], sent: string[] = [], excluded: string[][] = [];
+  const make = (agent = 'main', current = true) => new LabChatterController({
+    stateStore, now: () => now, random: () => 0,
+    policy: {minGapMs:3600000,maxGapMs:3600000},
+    readMainGroupId: async () => '123456789@g.us',
+    enabledSpeakers: () => LAB_SPEAKERS.filter(s => s.agentId === agent),
+    companionE164s: async () => ({}), groupMembers: () => [], groupMemberNames: () => [],
+    background: async (_, __, exclude) => {
+      excluded.push(exclude);
+      if (exclude.length) throw new Error('selector failed');
+      return {hint:'猫咪议会',hash:'fixture-hash',current:async()=>current};
+    },
+    complete: async prompt => {
+      prompts.push(prompt);
+      return photo(['今天的橘猫议长迟到了。','阳台上的薄荷发芽了。','去买面包啦！'][sent.length]!);
+    },
+    ...photos((_,__,message) => sent.push(message)),
+  });
+  const first = make();
+  assert.equal((await first.tick()).reason,'initial_slot_scheduled');
+  assert.equal(excluded.length,0);
+  now += 3600000;
+  assert.equal((await make('main',false).tick()).reason,'memory_changed');
+  assert.equal(sent.length,0);
+  assert.equal((await first.tick()).action,'sent');
+  assert.match(prompts.at(-1)!,/猫咪议会/);
+  now += 3600000;
+  assert.equal((await make().tick()).action,'sent');
+  assert.deepEqual(excluded.at(-1),['fixture-hash']);
+  assert.doesNotMatch(prompts.at(-1)!,/猫咪议会/);
+  now += 3600000;
+  assert.equal((await make('mayuri').tick()).action,'sent');
+  assert.equal(excluded.length,3);
+});

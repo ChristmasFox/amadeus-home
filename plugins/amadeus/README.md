@@ -198,6 +198,15 @@ the snippet cutoff, the guard can return the verified line with its line
 number. It skips linked files, obsolete snippets and duplicate matches
 for the same group fact across overlapping chunks.
 
+Kurisu can draw on one verified group note during a trusted main-group
+text turn. The selector reads the current file directly, so it can use new
+notes before the search index catches up. Personal preferences require a
+reviewed speaker. Casual replies suppress recently selected notes for 30
+minutes. Explicit recall can reuse them. Group posts may draw only on
+shared experiences or jokes and skip notes from the last ten posts.
+Selection never schedules a post or authorizes an action. A changed note
+or destination cancels a pending memory-based post.
+
 After a successful main-group WhatsApp turn, Kurisu checks for a daily
 reset in the active transcript. The day starts at 04:00 Shanghai time.
 An idle reset alone cannot trigger consolidation. A manual reset cuts off

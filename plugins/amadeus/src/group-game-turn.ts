@@ -14,7 +14,7 @@ type Agent = {
 };
 type Turn = {
   workspaceDir: string; sessionKey: string; messageId: string; accountId: string; senderId: string;
-  at: number; body: string;
+  at: number; body: string; selfMention: boolean;
   state: 'pending' | 'reading' | 'closed';
 };
 
@@ -65,7 +65,7 @@ export function registerGroupTurns(api: OpenClawPluginApi, now: () => number) {
     if (native.body.length > 120 || !native.body.trim()) return;
     const [workspaceDir] = configuredSessionWorkspaces(api, sessionKey);
     if (!workspaceDir) return;
-    const turn: Turn = { workspaceDir, sessionKey, messageId, senderId, accountId, at: event.timestamp, body: native.body, state: 'pending' };
+    const turn: Turn = { workspaceDir, sessionKey, messageId, senderId, accountId, at: event.timestamp, body: native.body, selfMention: transport.selfMention === true, state: 'pending' };
     turns.add(turn);
     setTimeout(() => turns.delete(turn), lifetime + 1000).unref();
   });
@@ -88,6 +88,6 @@ export function registerGroupTurns(api: OpenClawPluginApi, now: () => number) {
           origin.originSessionId !== undefined || (origin.sourceChannel !== undefined && origin.sourceChannel !== 'whatsapp'))) ||
         configuredSessionWorkspaces(api, ctx.sessionKey)[0] !== turn.workspaceDir) return;
     turn.state = 'reading';
-    return { body: turn.body, sessionId: ctx.sessionId, accountId: turn.accountId, messageId: turn.messageId, sentAt: turn.at, workspaceDir: turn.workspaceDir, current: () => turn.state === 'reading' && fresh(turn.at) };
+    return { body: turn.body, selfMention: turn.selfMention, senderId: turn.senderId, sessionId: ctx.sessionId, accountId: turn.accountId, messageId: turn.messageId, sentAt: turn.at, workspaceDir: turn.workspaceDir, current: () => turn.state === 'reading' && fresh(turn.at) };
   };
 }

@@ -17,11 +17,13 @@ const friday = Date.parse('2026-12-10T16:01:00Z');
 const senderId = '+15550100001';
 let sequence = 0;
 
-async function fixture(t: TestContext, sessionKey = group, accountId = 'secondary') {
+async function fixture(t: TestContext, sessionKey = group, accountId = 'secondary', association = false) {
   const base = { sessionKey, accountId, senderId };
   const workspaceDir = await mkdtemp(join(tmpdir(), 'group-game-'));
   t.after(() => rm(workspaceDir, { recursive: true, force: true }));
   const file = join(workspaceDir, groupMemoryRelativePath(sessionKey));
+  const labChatterGroupTargetFile = join(workspaceDir, 'main-group');
+  if (association) await writeFile(labChatterGroupTargetFile, '123456789@g.us');
   const clock = { now: friday - 86400000 };
   const source = new Map<string, NoteOrigin>();
   const reads: string[] = [];
@@ -63,6 +65,7 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
     const hooks: Record<string, (...args: any[]) => any> = {};
     let tool!: AnyAgentTool;
     registerRemember({
+      pluginConfig: { labChatterGroupTargetFile, identityDatabasePath: join(workspaceDir, 'identity.sqlite') },
       runtime: { state: { resolveStateDir: () => workspaceDir } },
       config: { agents: { defaults: { workspace: workspaceDir } } },
       logger: { info() {}, warn() {} },
@@ -70,7 +73,7 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
       registerTool(factory: (context: object) => AnyAgentTool) { tool = factory({ ...base, workspaceDir }); },
     } as never, {
       memoryIntent: (_,__,body) => body === '月光宝盒呢' ? 'recall' : schedules.has(body) ? 'schedule' : 'none',
-      infer: async (_,state) => 'facts' in state ? {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)} : 'message' in state ? schedules.get(String(state.message)) : {safe:true,index:0},
+      infer: async (_,state) => 'notes' in state ? {safe:true,index:0,kind:'shared'} : 'facts' in state ? {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)} : 'message' in state ? schedules.get(String(state.message)) : {safe:true,index:0},
       registry: new TurnTrustRegistry(), now: () => new Date(clock.now), markProvenance: async () => recorder.mark,
       readGroupProvenance: async (_dir: string, path: string) => {
         reads.push(path);
@@ -541,4 +544,19 @@ test('same-group recall changes only the current input and respects the account,
   await save(original);
   assert.equal((await save(original, 'forget')).status, 'forgotten');
   assert.deepEqual(await render(), baseline);
+});
+
+test('a plain main-group remark can evoke a verified joke once, without an explicit recall request', async t => {
+  const { turn, save, clock } = await fixture(t, group, 'secondary', true);
+  const fact = '本群把读书会称为猫咪议会';
+  assert.equal((await save(fact)).status, 'added');
+  const ask = async (body: string) => {
+    const request = turn(body);
+    await request.stage();
+    return (await request.render())?.prependContext;
+  };
+  assert.match(await ask('今晚又让橘猫来主持吧'), /猫咪议会/);
+  assert.equal(await ask('今天让猫来当主席'), undefined);
+  clock.now += 31 * 60_000;
+  assert.match(await ask('换个猫主席吧'), /猫咪议会/);
 });

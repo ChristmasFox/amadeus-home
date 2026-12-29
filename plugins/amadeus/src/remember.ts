@@ -5,6 +5,7 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { digestSources } from './dm-digest.js';
+import { groupAssociation } from './group-association.js';
 import { groupHistory } from './group-history.js';
 import { groupCue } from './group-recall.js';
 import { structured, type Infer } from './intent/structured.js';
@@ -267,6 +268,7 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
       return events?.apply(params.event, params.text) ? { ok: true, status: 'event_saved' } : refuse('invalid_request');
     },
   );
+  const recentBackground = new Map<string, number>();
   const takeTurn = registerGroupTurns(api, () => dependencies.now?.().getTime() ?? Date.now());
   const source = dependencies.readGroupProvenance ?? readGroupProvenance;
   api.on('before_prompt_build', (event, context) => {
@@ -284,16 +286,31 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     const memory = turnMeaning(sessionKey, turn.messageId)?.memory;
     const decision = dependencies.memoryIntent ? dependencies.memoryIntent(sessionKey, turn.messageId, turn.body) :
       memory && memory.probability >= 0.8 && memory.confidence >= 0.75 ? memory.value : undefined;
-    if (decision === 'recall') {
-      try {
-        const cutoff = Math.max(...digestSources(turn.workspaceDir, false, sessionKey).map(s => s.revisedAtMs));
-        const history = groupHistory(api.runtime.state.resolveStateDir(), sessionKey, turn.sessionId, turn.accountId, turn.sentAt, cutoff);
-        return groupCue(turn.body, event.messages ?? [], history, turn.sentAt, infer).then(cue =>
-          cue && turn.current() && registry.check(sessionKey) === 'ok' ? { ...rule, prependContext: cue } : rule).catch(() => rule);
-      } catch {
-        api.logger.warn('amadeus group history unavailable');
-        return rule;
-      }
+    if (decision === 'recall' || decision === 'none' || decision === 'observe') {
+      const explicit = decision === 'recall';
+      const historyCue = async () => {
+        if (!explicit) return;
+        try {
+          const cutoff = Math.max(...digestSources(turn.workspaceDir, false, sessionKey).map(s => s.revisedAtMs));
+          const history = groupHistory(api.runtime.state.resolveStateDir(), sessionKey, turn.sessionId, turn.accountId, turn.sentAt, cutoff);
+          return await groupCue(turn.body, event.messages ?? [], history, turn.sentAt, infer);
+        } catch { api.logger.warn('amadeus group history unavailable'); }
+      };
+      for (const [hash, until] of recentBackground) if (turn.sentAt >= until) recentBackground.delete(hash);
+      const background = groupAssociation(api, configFor(api), {
+        mode: 'reply', sessionKey, workspaceDir: turn.workspaceDir, senderId: turn.senderId,
+        message: turn.body, selfMention: turn.selfMention, recent: event.messages ?? [], explicit,
+      }, turn.sentAt, explicit ? [] : [...recentBackground.keys()], dependencies.infer, source);
+      return Promise.all([background, historyCue()]).then(async ([selected, history]) => {
+        const live = selected && await selected.current();
+        if (!turn.current() || registry.check(sessionKey) !== 'ok') return rule;
+        if (selected && live) {
+          recentBackground.set(selected.hash, turn.sentAt + 30 * 60_000);
+          api.logger.info('amadeus group background attached');
+          return { ...rule, prependContext: selected.hint };
+        }
+        return history ? { ...rule, prependContext: history } : rule;
+      }).catch(() => rule);
     }
     if (decision !== 'schedule') return rule;
     const path = groupMemoryRelativePath(sessionKey);

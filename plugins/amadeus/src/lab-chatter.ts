@@ -1,6 +1,7 @@
 import { christmasDay, christmasDecor, christmasScene } from './lab-christmas.js';
 import { artReviewer, StickerJokes } from './sticker-jokes.js';
 import { allowsLabAutomation } from '@agent/identity';
+import { groupAssociation, type Association, type Post } from './group-association.js';
 import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
 import {
   draftPhotoPost, generatePostImage, POST_IMAGE_STYLE, POST_VOICE, postProfile, postSoulReader, postView,
@@ -254,7 +255,7 @@ export interface LabChatterStateData {
   sentDateKey: string;
   sentCountToday: number;
   lastSpeakerId?: string;
-  recent?: Array<{ text: string; christmasStage?: number }>;
+  recent?: Array<{ text: string; christmasStage?: number; memoryHash?: string }>;
 }
 
 function emptyChatterState(): LabChatterStateData {
@@ -315,6 +316,7 @@ export interface LabChatterDeps {
   shareStock?: (group: string, day: string, current: () => boolean) => Promise<void>;
   stockPlanner?: (group: string, day: string, names: string[]) => Completer;
   stickerAlbum?: (group: string) => StickerAlbum;
+  background?: (post: Post, now: number, exclude: string[]) => Promise<Association | undefined>;
   recentStatuses?: () => PostedStatusRecord[];
   complete: Completer;
   generateImage: ImageGenerator;
@@ -490,6 +492,13 @@ export class LabChatterController {
     const scene = festive ? christmasScene(clock.hour, this.sentCountToday, Number.isSafeInteger(previous) ? previous : undefined) : undefined;
     if (scene) prompt += '\n' + scene.prompt;
     const recent = [...this.recent.map(x => x.text), ...recentStatuses.map(s => s.caption)];
+    const background = speaker.agentId === 'main' && !scene
+      ? await this.deps.background?.({
+          mode: 'post', group: groupId, account: speaker.accountId, clock: clock.label,
+          recent, ...(context ? { scene: context } : {}),
+        }, nowMs, this.recent.flatMap(item => item.memoryHash ? [item.memoryHash] : [])).catch(() => undefined)
+      : undefined;
+    if (background) prompt += '\n' + background.hint;
     const draft = await draftPhotoPost(prompt, recent, this.deps.complete, raw => {
       const parsed = parseChatterPhotoJson(raw);
       const caption = typeof parsed?.text === 'string' ? sanitizeChatterOutput(parsed.text) : undefined;
@@ -501,7 +510,8 @@ export class LabChatterController {
         events.apply(event.change, event.text, this.now());
       }
     };
-    if (!festive) recordEvent();
+    if (background && !await background.current()) return { action: 'skipped', reason: 'memory_changed' };
+    if (!festive && !background) recordEvent();
     const image = draft && await generatePostImage(this.deps.generateImage,
       { author, perspective: photoPerspective, imagePrompt: festive ? christmasDecor + draft.imagePrompt : draft.imagePrompt },
       line => this.deps.log?.(`lab chatter ${line} speaker=${speaker.id}`));
@@ -531,11 +541,13 @@ export class LabChatterController {
     if (groupId !== await this.deps.readMainGroupId() || !allowsLabAutomation(groupId)) {
       return { action: 'skipped', reason: 'main_group_unavailable' };
     }
+    if (background && !await background.current()) return { action: 'skipped', reason: 'memory_changed' };
     await sender.sendGroupImage(groupId, image, message, text);
-    if (festive) recordEvent();
+    if (festive && !background) recordEvent();
     if (wokeCompanion) this.deps.markCompanionChain?.(groupId, 1);
     this.recent = [...this.recent, {
       ...(scene && { christmasStage: scene.stage }),
+      ...(background && { memoryHash: background.hash }),
       text: text.replace(/@[^\s，。！？、]+/gu, '@群友'),
     }].slice(-10);
     this.sentCountToday += 1;
@@ -576,6 +588,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
       const result = await publishStickers(mainPublication(api, group, day, current));
       if (result) api.logger.info('amadeus daily sticker pack and caption accepted device_ack=' + result.delivered);
     },
+    background: (post, now, exclude) => groupAssociation(api, config, post, now, exclude),
     stateStore: new LabChatterStateStore(config.labChatterStateFile),
     readMainGroupId: async () => main,
     policy: labChatterPolicyFromConfig(config),
