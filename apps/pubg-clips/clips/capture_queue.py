@@ -558,21 +558,22 @@ class Sender:
 
 
 def _sample(drop):
-    # Query the server's creation timestamp on an exclusive, delete-on-close
-    # handle. This bypasses the receiver's polling and the bulk upload queue.
+    # macOS SMB rejects fstat on delete-on-close handles. Close the new
+    # file before querying its server creation time by name.
     path = drop / (".clock-" + uuid.uuid4().hex)
     start = time.monotonic()
     wall = time.time()
-    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY)
+    with path.open("xb"):
+        pass
     try:
-        stat = os.fstat(fd)
+        stat = path.stat()
         created = getattr(stat, "st_birthtime", stat.st_ctime)
         elapsed = time.monotonic() - start
         if abs(time.time() - wall - elapsed) > .01:
             raise ValueError("clock_step")
         return elapsed, (created - wall - elapsed / 2) * 1000
     finally:
-        os.close(fd)
+        path.unlink(missing_ok=True)
 
 
 def _best(samples):

@@ -10,6 +10,17 @@ from clips import capture_queue as queue, director, ingest_wire, notify, vision
 
 
 class Calibration(unittest.TestCase):
+    def test_smb_probe_queries_closed_file_and_cleans_up_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            drop = Path(tmp)
+            with patch("os.fstat", side_effect=OSError(50, "unsupported")):
+                queue._sample(drop)
+            self.assertEqual(list(drop.iterdir()), [])
+            with patch.object(Path, "stat", side_effect=OSError(59, "network")):
+                with self.assertRaises(OSError):
+                    queue._sample(drop)
+            self.assertEqual(list(drop.iterdir()), [])
+
     def test_fastest_consistent_samples_only(self):
         burst = [(.004, 62), (.012, 65), (.008, 66), (1., 1024)]
         self.assertEqual(queue._best(burst), (62, 51))
