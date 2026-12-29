@@ -1,7 +1,7 @@
 import { posix, resolve } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configuredSessionWorkspaces, isOwnerDirectSession, ownerLookups, type OwnerDependencies } from './dm-digest.js';
-import { canReadMemoryFile, FILE_FOR_SCOPE, isFactLine, managedSection, readManagedNote, readMemoryHeader, readSearchSource, SECTION_END, SECTION_START } from './memory-store.js';
+import { canReadMemoryFile, FILE_BUDGET, FILE_FOR_SCOPE, groupMemoryHeader, isFactLine, managedSection, readManagedNote, readMemoryHeader, readSearchSource, SECTION_END, SECTION_START } from './memory-store.js';
 import { chatKind, groupMemoryRelativePath } from './remember.js';
 
 /**
@@ -324,6 +324,11 @@ export function registerPrivateMemoryGuard(api: OpenClawPluginApi, dependencies:
         if (referenceHidden(path, pathIsPrivate, sessionKey, digits)) continue;
         try {
           const note = readManagedNote(dir, path);
+          // Legacy headerless group notes were bounded. Only attributed notes may grow beyond that.
+          if (note && path === groupMemoryRelativePath(sessionKey)) {
+            const header = groupMemoryHeader(sessionKey);
+            if (note.content.length > FILE_BUDGET.public && note.content.slice(0, header.length) !== header) continue;
+          }
           const section = note && managedSection(note.content);
           if (note && section && section !== 'invalid') notes.push(note);
         } catch {

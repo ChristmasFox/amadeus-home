@@ -14,7 +14,7 @@ import { link, mkdtemp, mkdir, readFile, writeFile, rename, rm, symlink } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { groupMemoryRelativePath } from '../src/remember.js';
-import { rememberFact, SECTION_END, SECTION_START } from '../src/memory-store.js';
+import { groupMemoryHeader, rememberFact, SECTION_END, SECTION_START } from '../src/memory-store.js';
 
 const OWNER = '15550100123';
 const DM = 'agent:main:whatsapp:secondary:direct:+15550100123';
@@ -174,6 +174,12 @@ test('the live keyword reader only supplies current managed notes from the activ
   await rm(join(workspaceDir, group));
   await writeFile(join(workspaceDir, group), [SECTION_START, '长'.repeat(6001), SECTION_END].join('\n'));
   assert.deepEqual(await visible(GROUP), []);
+  const content = [SECTION_START, ...Array.from({length:400}, (_,i)=>`- (2026-12-12) 读书会第${i}次合影`), SECTION_END].join('\n');
+  await writeFile(join(workspaceDir, group), groupMemoryHeader('other') + content);
+  assert.deepEqual(await visible(GROUP), []);
+  await writeFile(join(workspaceDir, group), groupMemoryHeader(GROUP) + content);
+  assert.deepEqual(await visible(GROUP), [group]);
+  assert.deepEqual(await visible(OTHER_DM), []);
 });
 
 type Hit = { source: string; path?: string; score?: number; sessionKey?: string; snippet?: string; startLine?: number; endLine?: number };

@@ -18,7 +18,7 @@ const personal = '小夏爱读推理小说';
 const pick = { index: 0, safe: true, kind: 'shared' };
 const now = Date.parse('2026-12-29T12:00:00+08:00');
 const post = { mode:'post' as const, group, account, clock:'午后', recent:['翻书'] };
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, extra: string[] = []) {
   const workspaceDir = await mkdtemp(join(tmpdir(),'assoc-'));
   t.after(() => rm(workspaceDir,{recursive:true,force:true}));
   const target = join(workspaceDir,'group');
@@ -37,7 +37,7 @@ async function fixture(t: TestContext) {
   const config = configFor(api);
   const relativePath = groupMemoryRelativePath(sessionKey);
   let origin: NoteOrigin | undefined;
-  for (const text of [shared,personal]) {
+  for (const text of [shared,personal,...extra]) {
     const result = await rememberFact({workspaceDir,relativePath,sessionKey,scope:'public',action:'add',text,
       now:new Date(now),initialHeader:groupMemoryHeader(sessionKey),
       markProvenance:async params => {
@@ -113,4 +113,18 @@ test('recent notes remain eligible for direct questions but cannot prompt repeti
     assert.equal(await ask(question,async()=>result),undefined);
   }
   assert.equal(await ask(post,direct),undefined);
+});
+
+test('natural association compares page winners and fails closed on incomplete results', async t => {
+  const {ask,reply} = await fixture(t,Array.from({length:48},(_,i)=>'本群读书会第'+i+'期'));
+  const sizes: number[] = [];
+  const selected = await ask(reply,async (_,s)=>{
+    const page = (s as {notes:unknown[]}).notes;
+    sizes.push(page.length);
+    return {...pick,relation:'answer',index:sizes.length === 3 ? 0 : page.length - 1};
+  });
+  assert.deepEqual(sizes,[48,2,2]);
+  assert.ok(selected?.hint.includes('第45期'));
+  let calls = 0;
+  assert.equal(await ask(reply,async()=>++calls === 1 ? {...pick,relation:'answer'} : undefined),undefined);
 });

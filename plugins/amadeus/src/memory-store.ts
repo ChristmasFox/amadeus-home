@@ -21,7 +21,7 @@ export const SECTION_START = '<!-- amadeus-remember:start -->';
 export const SECTION_END = '<!-- amadeus-remember:end -->';
 export const MAX_ENTRY_CHARS = 300;
 export const SECTION_BUDGET: Record<MemoryScope, number> = { private: 3000, public: 1200 };
-/** Whole-file ceiling, below agents.defaults.bootstrapMaxChars (20000) so the file is never truncated at injection. */
+/** Bootstrap file ceilings only. Session notes are never injected wholesale. */
 export const FILE_BUDGET: Record<MemoryScope, number> = { private: 16000, public: 6000 };
 const AUTOMATIC_BUDGET = 4000;
 const COMPACT_PREFIX = '- (较早，已压缩) ';
@@ -144,15 +144,16 @@ function containsFact(bullets: string[], text: string, weeklyKey?: Lookup): bool
   const slot = weeklyKey?.(text);
   const key = normalizeForCompare(text);
   if (!key) return false;
-  return bullets.some((line) => {
-    const bullet = line.replace(/\r?\n$/u, '');
-    if (!isFactLine(bullet)) return false;
-    const entries = bullet.startsWith(COMPACT_PREFIX) ? bullet.slice(COMPACT_PREFIX.length).split(COMPACT_SEPARATOR) : [bulletText(bullet)];
-    return entries.some((entry) => {
-      const prior = weeklyKey?.(entry);
-      return slot || prior ? slot === prior : normalizeForCompare(entry) === key;
-    });
-  });
+  return bullets.some(line => factEntries(line).some((entry) => {
+    const prior = weeklyKey?.(entry);
+    return slot || prior ? slot === prior : normalizeForCompare(entry) === key;
+  }));
+}
+
+function factEntries(line: string) {
+  const bullet = line.replace(/\r?\n$/u, '');
+  if (!isFactLine(bullet)) return [];
+  return bullet.startsWith(COMPACT_PREFIX) ? bullet.slice(COMPACT_PREFIX.length).split(COMPACT_SEPARATOR) : [bulletText(bullet)];
 }
 
 interface Section {
@@ -385,7 +386,8 @@ function readPrefix(fd: number, bytes: number): string {
 }
 
 export function readManagedNote(workspaceDir: string, path: string) {
-  const limit = path === FILE_FOR_SCOPE.private ? FILE_BUDGET.private : FILE_BUDGET.public;
+  const limit = path.startsWith('memory/sessions/') ? Infinity :
+    path === FILE_FOR_SCOPE.private ? FILE_BUDGET.private : FILE_BUDGET.public;
   return withWorkspaceFile(workspaceDir, path, (fd, { size, mtimeMs }) => {
     if (size > limit * 3) throw new Error('oversized managed note');
     const content = readPrefix(fd, size);
@@ -527,8 +529,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
   const relativePath = request.relativePath ?? FILE_FOR_SCOPE[request.scope];
   const group = request.scope === 'public' && relativePath.startsWith('memory/sessions/');
   const daily = request.action !== 'observe' && request.dailyGroup;
-  if (daily && (!group || request.action !== 'add' || !request.verifyGroup || !request.markProvenance ||
-      daily.additional.length > 2)) return Promise.resolve(refuse('automatic_refused'));
+  if (daily && (!group || request.action !== 'add' || !request.verifyGroup || !request.markProvenance)) return Promise.resolve(refuse('automatic_refused'));
   const automatic = request.action === 'observe' ? request : undefined;
   if (automatic && (request.scope !== 'private' ||
       relativePath !== FILE_FOR_SCOPE.private || request.initialHeader !== undefined ||
@@ -615,11 +616,17 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
       }
       if (daily) {
         const day = shanghaiDay(request.now?.getTime() ?? Date.now());
+        const seen = new Set(bullets.flatMap(factEntries).map(normalizeForCompare));
+        const additions: string[] = [];
         for (const item of daily.additional) {
           const extra = sanitizeEntry(item, 'public');
           if ('reason' in extra) return refuse(extra.reason);
-          if (!containsFact(bullets, extra.text)) bullets = [...bullets, `- (${day}) ${extra.text}${section.newline}`];
+          const key = normalizeForCompare(extra.text);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          additions.push(`- (${day}) ${extra.text}${section.newline}`);
         }
+        if (additions.length) bullets = bullets.concat(additions);
         if (bullets === section.lines) {
           return { ok: true, status: 'duplicate', file: relativePath, scope: 'public', provenance: 'unchanged' };
         }
@@ -627,7 +634,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
       const compacted = recentStart(bootstrapLines(bullets, request.scope), request.scope) > 0;
       if (request.action === 'replace' || request.action === 'forget') section.revisedAtMs = Math.max(section.revisedAtMs + 1, request.now?.getTime() ?? Date.now());
       const after = assemble(section, bullets);
-      if (after.length > FILE_BUDGET[request.scope] && (request.action !== 'forget' || after.length >= before.length)) return refuse('file_too_large');
+      if (!group && after.length > FILE_BUDGET[request.scope] && (request.action !== 'forget' || after.length >= before.length)) return refuse('file_too_large');
       if (after === (existing?.content ?? '')) return refuse('not_found');
 
       let rollback: (() => Promise<void>) | undefined;

@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { dailySources, consolidateDaily, selectDailyFacts } from '../src/daily-group-memory.js';
 import { sessionDigestFile } from '../src/dm-digest.js';
-import { contentHash, rememberFact, type NoteOrigin, type ProvenanceMarker } from '../src/memory-store.js';
+import { gameSlots } from '../src/group-game.js';
+import { contentHash, readGroupFacts, projectMemoryPrompt, rememberFact, type NoteOrigin, type ProvenanceMarker } from '../src/memory-store.js';
 import { groupMemoryRelativePath } from '../src/remember.js';
 
 const now = Date.parse('2026-12-29T09:10:00+08:00');
@@ -56,6 +57,9 @@ test('daily reset selects prior Shanghai day, reviewed senders and current group
   assert.deepEqual(read(), [sources[0]]);
   assert.equal(read(0, 'wrong'), undefined);
   assert.deepEqual(read(at), []);
+  db.exec('UPDATE transcript_event_identities SET seq=seq+1000; UPDATE transcript_events SET seq=seq+1000; UPDATE session_transcript_active_events SET event_seq=event_seq+1000;');
+  for (let i = 1; i <= 610; i++) add(i, at, '读书会'.repeat(16));
+  assert.equal(read()?.length, 611);
   db.exec('UPDATE session_transcript_active_events SET context_eligible=0');
   assert.deepEqual(read(), []);
 });
@@ -135,4 +139,47 @@ test('concurrent forget wins and invalidates the candidate snapshot', async t =>
   assert.equal(await consolidateDaily(job), 'concurrent_edit');
   assert.doesNotMatch(await readFile(file,'utf8'), /小雨/);
   assert.equal(await consolidateDaily({...job, origin: async()=>undefined}), 'unverified');
+});
+
+test('large daily imports remain readable and editable without increasing the prompt', async t => {
+  const { job, file, marker, relativePath } = await fixture(t);
+  const rows = Array.from({ length: 212 }, (_, i) => ({ speaker:'小雨', text:'读书笔记'.repeat(32) + i }));
+  job.sources = () => rows;
+  job.infer = async (_, input) => {
+    const {sources,existing} = input as {sources:unknown[]; existing?:unknown[]};
+    assert.ok(sources.length <= 96 && (existing?.length ?? 0) <= 48);
+    return {keep:sources.map((_, i) => i)};
+  };
+  assert.equal(await consolidateDaily(job), 'added');
+  const read = async () => readGroupFacts(job.workspaceDir, relativePath, sessionKey, (await job.origin())!, job.now, true);
+  const all = await read();
+  assert.equal(all.length, rows.length);
+  const body = await readFile(file,'utf8');
+  assert.ok(body.length > 18000);
+  assert.ok(projectMemoryPrompt(body,'public').length < 1600);
+  job.now += 86400000;
+  assert.equal(await consolidateDaily(job), 'duplicate');
+  assert.equal((await rememberFact({...session,workspaceDir:job.workspaceDir,relativePath,scope:'public',
+    action:'forget',text:all[0]!,markProvenance:marker,now:new Date(job.now)})).ok,true);
+  assert.deepEqual(await read(),all.slice(1));
+  const slots = await gameSlots(all,async (_,state) => {
+    const facts = (state as {facts:string[]}).facts;
+    assert.ok(facts.length <= 32);
+    return {slots:facts.map(f => f === all.at(-1) ? {day:3,time:'19:00',game:'PUBG'} : null)};
+  });
+  assert.equal(slots?.get(all.at(-1)!)?.time,'19:00');
+});
+
+test('later corrections veto earlier candidates and a failed page cannot commit partial results', async t => {
+  const {job,file} = await fixture(t);
+  const rows = Array.from({length:97},(_,i)=>({speaker:'小雨',text:'读书会记录'+i}));
+  job.sources = () => rows;
+  job.infer = async (_,s) => 'later' in s ? undefined : {keep:[0,1]};
+  assert.equal(await consolidateDaily(job),'model_failed');
+  await assert.rejects(readFile(file),{code:'ENOENT'});
+  job.infer = async (_,s) => 'later' in s ? {keep:[1]} :
+    {keep:(s as {sources:unknown[]}).sources.length > 1 ? [0,1] : []};
+  assert.equal(await consolidateDaily(job),'added');
+  const body = await readFile(file,'utf8');
+  assert.ok(!body.includes(rows[0]!.text) && body.includes(rows[1]!.text));
 });
