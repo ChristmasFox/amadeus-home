@@ -39,7 +39,7 @@ const validToken = (value?: string): value is string => !!value && /^[\x21-\x7e]
 const descriptions = {
   claim: '发起当前发送者自己的采集器绑定。只用本人这条消息中的设备码。claimed 仍待本人确认，在当前主群直接展示六位公开核对号并提醒本人在电脑上比对确认。无需私聊，号码本身无法授权。',
   devices: '发现主群指定成员或全体的游戏电脑、采集器最近上报版本和可用指标目录。没有 collectorVersion 就说未上报。只读，按当前消息自动选人，目标不清先询问。',
-  query: '读取主群游戏电脑当前数据和采集器版本。collectorVersion 是最近上报版本，versionAgeSeconds 为距今秒数，缺失就说未上报，不能推断升级失败。按原消息自动选择本人、指定成员、多人或全体，含主人 IBM。集体状态直接调用一次，逐机列出并比较同类新鲜指标。缺测或过期不表示关机或零，标注时间。游戏和帧率仅代表采集到的前台游戏，缺少时说明未识别，不能由负载推断游戏。',
+  query: '读取主群游戏电脑当前数据和采集器版本。collectorVersion 是最近上报版本，versionAgeSeconds 为距今秒数，缺失就说未上报，不能推断升级失败。按原消息自动选择本人、指定成员、多人或全体，含主人 IBM。集体状态直接调用一次，逐机列出并比较同类新鲜指标。缺测或过期不表示关机或零，标注时间。游戏可能仅在后台运行。查询帧率、温度缺测、采集器异常或更新结果时，依据 fpsReason、cpuReason、updateReason 及采样时间回答，缺失时不要推断原因。session_ 指本次连续游戏的采样统计，时长按秒，1% Low 为各次读数均值。collector_ 资源仅含采集器主进程。',
   history: '对主群本人、指定成员、多人或所有电脑读取历史，按原消息选人。先用 devices 获取指标名。对比相同时间段的实测值，缺测不补零。',
   revoke: '仅在发送者明确要求立即解除自己的采集器绑定时调用。不会关闭电脑。',
 };
@@ -78,6 +78,13 @@ async function person(api: OpenClawPluginApi, turn: Turn) {
 
 const status = (status: string) => textResult(status, { status });
 const result = (data: object) => textResult(JSON.stringify(data), data);
+const diagnostics = (data: Record<string, unknown>) => Object.fromEntries(
+  ['fpsReason', 'cpuReason', 'updateReason'].flatMap(key => {
+    const value = data[key];
+    return typeof value === 'string' && /^[\p{Script=Han}A-Za-z0-9 ，。·（）%]{1,90}$/u.test(value) ? [[key, value]] : [];
+  }),
+);
+
 function versionInfo(data: Record<string, unknown>) {
   const { collectorVersion, versionAgeSeconds } = data;
   return typeof collectorVersion === 'string' && /^(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}$/u.test(collectorVersion) &&
@@ -102,7 +109,7 @@ function reply(action: Action, data: unknown) {
     return status('unavailable');
   const knownGame = typeof metrics.game_id === 'number' && metrics.game_id > 0 &&
     typeof gameTitle === 'string' && gameTitle.length <= 128 && !/[\u0000-\u001f]/u.test(gameTitle);
-  return result({ state, metrics, ageSeconds, ...versionInfo(data), stale: ageSeconds > 30, ...(knownGame ? { gameTitle } : {}) });
+  return result({ state, metrics, ageSeconds, ...diagnostics(data), ...versionInfo(data), stale: ageSeconds > 30, ...(knownGame ? { gameTitle } : {}) });
 }
 
 type Read = 'query' | 'devices' | 'history';

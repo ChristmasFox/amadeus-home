@@ -140,8 +140,8 @@ test('query labels stale samples, fails closed on bad responses and revoke canno
   const { state, turn, tool, calls } = fixture(t);
   const query = async () => (await tool('query', turn('我的电脑帧率怎么样'))!.execute('query', {})).details;
   state.decision = { targets: [1] };
-  const sample = { state: 'bound', metrics: { present_fps: 144, game_id: 1 }, gameTitle: 'PUBG', ageSeconds: 45 };
-  state.response = () => Response.json({ ...sample, private: 'redacted' });
+  const sample = { state: 'bound', metrics: { present_fps: 144, game_id: 1 }, gameTitle: 'PUBG', ageSeconds: 45, fpsReason: '帧率采集正常', cpuReason: '未检测到 PawnIO' };
+  state.response = () => Response.json({ ...sample, updateReason: 'private/path', private: 'redacted' });
   assert.deepEqual(await query(), { ...sample, stale: true });
   assert.deepEqual(calls.at(-1), ['http://collector:19284/internal/query', { personId: 'alice' }]);
   state.response = () => Response.json({ state: 'bound' });
