@@ -7,10 +7,11 @@ import { groupAddressing } from './identity.js';
 import { readPersonaFile } from './image-caption.js';
 import { groupMemoryRelativePath, readGroupProvenance } from './remember.js';
 import { readGroupFacts } from './memory-store.js';
-import { publicArtwork } from './sticker-jokes.js';
+import { approvedArt, artReviewer, publicArtwork } from './sticker-jokes.js';
 import type { Completer } from './dm-digest.js';
 
 type PublicContext = {
+  review?: ReturnType<typeof artReviewer>;
   life: LabLifeStateStore;
   day: string;
   names: string[];
@@ -54,8 +55,11 @@ export async function mayuriArtContext(api: OpenClawPluginApi, group: string, co
     const statuses = life.recentStatuses(now).filter(s => s.agentId === 'mayuri').map(s => s.caption).filter(safe).slice(-4);
     const daily = life.getDaily('mayuri', day, now);
     const today = daily ? [daily.mood, daily.currentActivity, daily.scheduleHint].filter(safe) : [];
-    const scene = event().split('\n').filter(safe).join('\n');
-    return { ...base, inspiration: JSON.stringify({ today, statuses, scene, memories }) };
+    const scene = event().split('\n').filter(safe);
+    const allowed = await approvedArt([...today, ...statuses, ...scene, ...memories], context?.review ?? artReviewer(api.config));
+    const keep = (s: string) => allowed.has(s);
+    return { ...base, inspiration: JSON.stringify({ today: today.filter(keep), statuses: statuses.filter(keep),
+      scene: scene.filter(keep).join('\n'), memories: memories.filter(keep) }) };
   } catch {
     api.logger.warn('amadeus optional Mayuri art context unavailable');
     return { ...base, inspiration: '{}' };
@@ -63,9 +67,9 @@ export async function mayuriArtContext(api: OpenClawPluginApi, group: string, co
 }
 
 export function mayuriStockPlanner(api: OpenClawPluginApi, life: LabLifeStateStore, group: string,
-  day: string, names: string[], event: () => string, provenance = readGroupProvenance): Completer {
+  day: string, names: string[], event: () => string, provenance = readGroupProvenance, review = artReviewer(api.config)): Completer {
   return async (message, signal) => {
-    const { persona, hasSoul, inspiration } = await mayuriArtContext(api, group, { life, day, names, event, provenance });
+    const { persona, hasSoul, inspiration } = await mayuriArtContext(api, group, { life, day, names, event, provenance, review });
     if (!hasSoul) throw Error('mayuri_persona_unavailable');
     signal.throwIfAborted();
     const result = await api.runtime.subagent.complete({

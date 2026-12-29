@@ -2,7 +2,8 @@ import { christmasDay } from './lab-christmas.js';
 import type { StickerAlbum } from './sticker-album.js';
 import { captionDesign, fontGuide, stickerStyles, type StickerOptions } from './sticker-design.js';
 import { artQuality, STICKER_COMPOSITION, type ArtQuality } from './mayuri-art.js';
-import { publicArtwork, publicCaption } from './sticker-jokes.js';
+import type { Infer } from './intent/structured.js';
+import { approvedArt, publicArtwork, publicCaption } from './sticker-jokes.js';
 import { renderSticker } from './sticker-render.js';
 import type { Completer } from './dm-digest.js';
 
@@ -18,6 +19,7 @@ export type StockGenerator = (prompt: string, animated: boolean, plan: {
 
 type Workshop = {
   album: StickerAlbum;
+  review: Infer;
   complete: Completer;
   generate: StockGenerator;
   render?: typeof renderSticker;
@@ -54,7 +56,14 @@ export async function stockWorkshop(w: Workshop) {
   if (!Array.isArray(items)) return;
   const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
   const seen = new Set<string>();
-  const safe = (value: string) => publicArtwork(value, w.names) && !w.jokes.some(line => value.includes(line));
+  const eligible = (value: string) => publicArtwork(value, w.names) && !w.jokes.some(line => value.includes(line));
+  const candidates = items.slice(0, formats.length).flatMap(item => [
+    typeof item?.text === 'string' ? item.text.trim().replace(/[\r\n\t]+/gu, ' ') : '',
+    typeof item?.caption === 'string' ? item.caption.trim() : '',
+    item?.description,
+  ]).filter((s): s is string => typeof s === 'string' && eligible(s));
+  const approved = await approvedArt(candidates, w.review);
+  const safe = (value: string) => approved.has(value);
   for (const [index, animated] of formats.entries()) {
     const item = items[index];
     if (typeof item?.text !== 'string' || (item.caption != null && typeof item.caption !== 'string')) continue;

@@ -111,6 +111,7 @@ test('publishStickers supports captionMode none and custom without invoking comp
   const captions: string[] = [];
   const makeJob = (key: string) => ({
     group, key, album, names: [],
+    review: async (_: string, data: object) => ({ approved: (data as {rows: string[]}).rows.map(() => true) }),
     current: () => true,
     compose: async () => { composeCalls++; return '{}'; },
     prepare: async (name: string, id: string) => ({

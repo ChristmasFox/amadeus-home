@@ -66,7 +66,7 @@ function isTimeoutError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   if ('code' in error && error.code === 'timeout') return true;
   if ('name' in error && error.name === 'TimeoutError') return true;
-  return 'message' in error && typeof error.message === 'string' && /timed?\s*out|timeout/iu.test(error.message);
+  return 'code' in error && (error.code === 'ETIMEDOUT' || error.code === 'UND_ERR_CONNECT_TIMEOUT');
 }
 
 function safeErrorMetadata(error: unknown): Readonly<{ error_class?: string; error_code?: string }> {

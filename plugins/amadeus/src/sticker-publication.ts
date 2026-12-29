@@ -7,7 +7,7 @@ import { configFor, ownerRouting } from './config.js';
 import { groupAddressing } from './identity.js';
 import { mainLabGroup } from './lab-events.js';
 import { StickerAlbum } from './sticker-album.js';
-import { publicArtwork } from './sticker-jokes.js';
+import { approvedArt, artReviewer, publicArtwork } from './sticker-jokes.js';
 import { preparePack, type StickerPack } from './sticker-pack.js';
 import { mayuriArtContext } from './sticker-persona.js';
 import { validateStaticSticker } from './animated-sticker.js';
@@ -23,6 +23,7 @@ type Card = { description: string; bytes: Buffer };
 type Publication = {
   group: string; key: string; album: StickerAlbum; names: string[];
   current: () => boolean;
+  review: ReturnType<typeof artReviewer>;
   compose: (prompt: string) => Promise<string>;
   sender: () => Publisher | undefined;
   prepare?: typeof preparePack;
@@ -68,6 +69,10 @@ export async function publishStickers(
   const cards = selection ?? album.dailyCards(key);
   if (!selection && cards.length !== 6) return;
   if (cards.length < 2 || cards.length > 30) throw Error('invalid_stickers');
+  const descriptions = cards.map(card => card.description);
+  if (!descriptions.every(d => typeof d === 'string' && publicArtwork(d, names))) throw Error('invalid_description');
+  const approved = await approvedArt(descriptions, job.review);
+  if (!descriptions.every(d => approved.has(d))) throw Error('invalid_description');
   const sender = job.sender();
   if (!sender?.publishMainStickerPack || !sender.sendStickerCaption) throw Error('publisher_unavailable');
   await sender.assertSendReady(group);
@@ -101,6 +106,8 @@ export async function publishStickers(
   const maxCaptionLen = captionMode === 'custom' ? 160 : 80;
   if (name.trim().length < 2 || [...name.trim()].length > 20) throw Error('invalid_publication_text');
   if (captionMode !== 'none' && (!caption.trim() || [...caption.trim()].length > maxCaptionLen)) throw Error('invalid_publication_text');
+  const allowed = await approvedArt(texts, job.review);
+  if (!texts.every(s => allowed.has(s))) throw Error('invalid_publication_text');
   const id = messageId(group, key, 'pack');
   const lineId = messageId(group, key, 'caption');
   const pack = await (job.prepare ?? preparePack)(name.trim(), id, cards.map(c => c.bytes.toString('base64')));
@@ -128,6 +135,7 @@ export async function publishStickers(
 export function mainPublication(api: OpenClawPluginApi, group: string, key: string, current: () => boolean): Publication {
   const config = configFor(api);
   return {
+    review: artReviewer(api.config),
     group, key, album: new StickerAlbum(config.labLifeStateFile, group),
     names: groupAddressing(config, group).map(row => row.addressAs).filter(Boolean),
     current: () => current() && group === mainLabGroup(config.labChatterGroupTargetFile),

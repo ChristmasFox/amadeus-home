@@ -104,18 +104,14 @@ export function parseWeaponMasterySummaries(raw: unknown): readonly WeaponMaster
   return entries;
 }
 
-function normalizeToken(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/gu, '');
-}
-
 export function selectWeaponMastery(
   weapons: readonly WeaponMasteryEntry[],
   weaponQuery?: string,
   top?: number,
 ): WeaponMasterySelection {
-  const query = typeof weaponQuery === 'string' ? normalizeToken(weaponQuery) : '';
+  const query = typeof weaponQuery === 'string' ? weaponQuery.trim().toLowerCase() : '';
   if (query) {
-    const hits = weapons.filter((entry) => normalizeToken(entry.weaponId).includes(query));
+    const hits = weapons.filter((entry) => entry.weaponId.toLowerCase() === query);
     if (hits.length > 0) {
       return { matched: true, weapons: top ? hits.slice(0, top) : hits };
     }
@@ -126,7 +122,7 @@ export function selectWeaponMastery(
   const pool = active.length > 0 ? active : weapons;
   return {
     matched: false,
-    weapons: top ? pool.slice(0, top) : pool,
+    weapons: !query && top ? pool.slice(0, top) : pool,
   };
 }
 
@@ -166,7 +162,7 @@ export async function fetchWeaponMastery(params: Readonly<{
 }
 
 export const WEAPON_MASTERY_DESCRIPTION =
-  'Fetch a player’s official lifetime PUBG weapon mastery stats (kills, groggies/knocks, damage, headshots, longest kill, level/tier) split by official (normal) and competitive (ranked) plus combined totals. Pass weapon (optional English/ID substring) or omit it to inspect all weapons and match any nickname semantically.';
+  'Fetch a player’s official lifetime PUBG weapon mastery stats (kills, groggies/knocks, damage, headshots, longest kill, level/tier) split by official (normal) and competitive (ranked) plus combined totals. Pass weapon (optional full weaponId) or omit it to inspect all weapons and match any nickname semantically.';
 
 export const WeaponMasteryParameters = Type.Object({
   personId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
@@ -179,7 +175,7 @@ export const WeaponMasteryParameters = Type.Object({
   weapon: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 64,
-    description: 'Optional case-insensitive substring of the official weaponId (e.g. PanzerFaust, M416, Mortar). If omitted or unmatched, all non-zero weapons are returned so you can match any nickname semantically.',
+    description: 'Optional case-insensitive full official weaponId copied from the catalog. If omitted or unmatched, all non-zero weapons are returned so you can match any nickname semantically.',
   })),
   top: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 }, { additionalProperties: false });

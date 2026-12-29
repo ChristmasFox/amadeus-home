@@ -70,7 +70,7 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
       registerTool(factory: (context: object) => AnyAgentTool) { tool = factory({ ...base, workspaceDir }); },
     } as never, {
       memoryIntent: (_,__,body) => body === '月光宝盒呢' ? 'recall' : schedules.has(body) ? 'schedule' : 'none',
-      infer: async (_,state) => 'facts' in state ? {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)} : 'message' in state ? schedules.get(String(state.message)) : {index:0},
+      infer: async (_,state) => 'facts' in state ? {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)} : 'message' in state ? schedules.get(String(state.message)) : {safe:true,index:0},
       registry: new TurnTrustRegistry(), now: () => new Date(clock.now), markProvenance: async () => recorder.mark,
       readGroupProvenance: async (_dir: string, path: string) => {
         reads.push(path);

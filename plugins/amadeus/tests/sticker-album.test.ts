@@ -216,6 +216,7 @@ test('autonomous batches use independent sources, skip repeated or private ideas
   const layouts: string[] = [];
   const lines: string[] = [];
   const run = () => stockWorkshop({
+    review,
     album, now: () => hour, day: '2026-12-24', ready: () => true, random: () => 0.99,
     names: ['小明'], jokes: ['我先走了'], log: msg => lines.push(msg),
     complete: async prompt => {
@@ -252,6 +253,7 @@ test('stock passes Mayuri’s own scene to both generators unchanged', async t =
     { text: '实验助手抱头大笑', caption: '忍不住啦' },
   ];
   await stockWorkshop({
+    review,
     album: open(), now: () => hour, day: '2026-12-25', ready: () => true, random: () => 0,
     names: [], jokes: [], log: () => {},
     complete: async () => JSON.stringify({ items }),
@@ -264,13 +266,14 @@ test('both stock formats accept optional captions without weakening chat or priv
   const { stockWorkshop } = await import('../src/sticker-stock.js');
   const { publicJoke, publicCaption } = await import('../src/sticker-jokes.js');
   assert.equal(publicJoke('啊', []), false);
-  for (const unsafe of ['小明', '电话', '啊'.repeat(33), '发给@他']) assert.equal(publicCaption(unsafe, ['小明']), false);
+  for (const unsafe of ['小明', '电话123456789', '啊'.repeat(33), '发给@他']) assert.equal(publicCaption(unsafe, ['小明']), false);
   const { open } = fixture(t);
   for (const caption of [undefined, null, '', '啊', '？！', '...', '今天的实验一定也会非常顺利吧']) {
     const album = open(String(caption) || 'blank');
     const motionCaption = caption ? '！' : caption;
     const rendered: unknown[] = [];
     await stockWorkshop({
+      review,
       album, now: () => hour, day: '2026-12-25', ready: () => true, random: () => 0,
       names: [], jokes: [], log: () => {},
       complete: async () => JSON.stringify({ items: [{ text: '茶杯轻轻晃动', caption: motionCaption }, { text: '手捧咖啡', caption }] }),
@@ -292,7 +295,7 @@ test('stock accepts long scenes, shared captions and expressive lettering while 
   const { publicArtwork } = await import('../src/sticker-jokes.js');
   assert.deepEqual(captionDesign({ font: 'brush', layout: 'left', tilt: 26, color: 'invalid', shadow: true }),
     { font: 'brush', layout: 'left', tilt: 25, shadow: true });
-  for (const unsafe of ['电话', 'https://example.org', '123456789', '小明', '＠某人', 'a\u0000b'])
+  for (const unsafe of ['电话123456789', 'https://example.org', '123456789', '小明', '小 明', '小\u200b明', '＠某人', 'a\u0000b'])
     assert.equal(publicArtwork(unsafe, ['小明']), false);
   const { open } = fixture(t);
   const album = open();
@@ -306,6 +309,7 @@ test('stock accepts long scenes, shared captions and expressive lettering while 
     { text: '雨中撑伞', caption: '嘟嘟噜♪', design: { mode: 'image' } },
   ];
   await stockWorkshop({
+    review,
     album, now: () => hour, day: '2026-12-25', ready: () => true, random: () => 0.99,
     names: ['小明'], jokes: [], log: () => {},
     complete: async () => JSON.stringify({ items }),
@@ -329,6 +333,7 @@ test('Christmas stock plans festive batches 45 minutes apart with 24 slots and t
   const day = '2026-12-25';
   let prompt = '';
   await stockWorkshop({
+    review,
     album: open(), now: () => hour, day, ready: () => true, random: () => 0,
     names: [], jokes: [], log: () => {},
     complete: async p => { prompt = p; return '{"items":[]}'; },
@@ -358,6 +363,7 @@ test('Mayuri publishes six new local-day stock cards once, then the LLM caption 
   const events: string[] = [];
   const group = 'fixture@g.us';
   const job = {
+    review,
     album, group, key, names: ['小明'], current: () => true,
     compose: async (prompt: string) => {
       assert.match(prompt, /新图6/);
@@ -387,6 +393,8 @@ test('Mayuri publishes six new local-day stock cards once, then the LLM caption 
   add(7);
   assert.equal(album.dailyCards('2026-12-23').length, 0);
   assert.equal(open('unrelated').dailyCards(key).length, 0);
+  await assert.rejects(publishStickers({ ...job, review: async () => undefined }), /invalid_description/);
+  assert.equal(album.shareStatus(key), undefined);
   await assert.rejects(publishStickers({ ...job, compose: async () => '{"name":"小明","caption":"你好"}' }), /invalid_publication/);
   assert.equal(album.shareStatus(key), undefined);
   await Promise.all([publishStickers(job), publishStickers({ ...job, album: open() })]);
@@ -409,6 +417,7 @@ test('manual pack keeps the approved title and checks it before claiming deliver
   const key = 'manual-fixed';
   const sent: string[] = [];
   const job = {
+    review,
     album, group: 'fixture@g.us', key, names: ['小明'], current: () => true,
     compose: async () => JSON.stringify({ name: '另一个标题', caption: '来收藏吧！' }),
     prepare: async (name: string, id: string) => ({
@@ -472,4 +481,19 @@ test('single main sticker checks readiness, preserves bytes and never retries an
   await assert.rejects(publishSingleSticker(failed, bytes, validate), /missing_sticker_receipt/);
   assert.equal(await publishSingleSticker({ ...failed, album: open() }, bytes, validate), undefined);
   assert.equal(calls, 2);
+});
+
+async function review(_: string, data: object) {
+  return { approved: (data as {rows:string[]}).rows.map(() => true) };
+}
+
+test('art review rejects ambiguous, missing or conflicting evidence and cannot invent a line', async () => {
+  const { approvedArt } = await import('../src/sticker-jokes.js');
+  const rows = ['电话亭在跳舞', '这段只留在这里'];
+  for (const result of [undefined, {}, {approved:[true]}, {approved:[1,0]}, {approved:[true,true], text:'extra'}])
+    assert.equal((await approvedArt(rows, async () => result)).size, 0);
+  assert.equal((await approvedArt(rows, async () => { throw Error(); })).size, 0);
+  const decide = async () => ({approved:[true,false]});
+  assert.deepEqual([...await approvedArt(rows, decide)], [rows[0]]);
+  assert.equal((await approvedArt(['相同','相同'], decide)).size, 0);
 });

@@ -24,23 +24,23 @@ function setup(t: TestContext) {
   return { dir, pluginConfig, events: new LabEvents(pluginConfig.labLifeStateFile, group) };
 }
 
-test('parallel events expire separately and archived outcomes remain available without reopening', t => {
+test('parallel events expire separately and archived outcomes remain available without reopening', async t => {
   const { events, pluginConfig } = setup(t);
   assert.ok(events.apply(start, '冈部改造泡面机', 0));
-  const token = JSON.parse(events.render('', 0)).token;
+  const token = JSON.parse(events.render(0)).token;
   assert.ok(events.apply({ ...start, title: '布熊' }, '真由理在缝', 0));
   assert.ok(events.apply({ action: 'advance', token, durationHours: 3 }, '换了电池', hour / 2));
   assert.equal(events.apply({ action: 'end', token }, '过期写入', hour), false);
-  const snapshot = events.render('', hour).split('\n').map(line => JSON.parse(line));
+  const snapshot = events.render(hour).split('\n').map(line => JSON.parse(line));
   assert.equal(snapshot.length, 2);
   assert.equal(snapshot[1].state, 'expired');
   assert.ok(events.apply({ action: 'end', token: snapshot[0].token }, '修好了', 2 * hour));
   const reopened = new LabEvents(pluginConfig.labLifeStateFile, group);
-  assert.equal(reopened.render('', 55 * hour), '');
-  assert.match(reopened.render('上次泡面机呢', 55 * hour), /修好了/u);
+  assert.equal(reopened.render(55 * hour), '');
+  assert.match(await reopened.recall('上次泡面机呢', async () => ({ indices: [0] }), 55 * hour), /修好了/u);
   assert.equal(reopened.apply({ action: 'advance', token: snapshot[0].token }, '复活', 55 * hour), false);
   assert.equal(reopened.apply(start, '密码：1234'), false);
-  assert.equal(new LabEvents(pluginConfig.labLifeStateFile, 'other').render('泡面机'), '');
+  assert.equal(new LabEvents(pluginConfig.labLifeStateFile, 'other').render(), '');
 });
 
 test('only main can read and update events, even if test is configured as main', async t => {
@@ -97,18 +97,22 @@ test('accepted photo draft progresses silently even when no image can be sent', 
   await controller.tick();
   now += hour;
   assert.equal((await controller.tick()).reason, 'image_unavailable');
-  assert.match(events.render('', now), /泡面机/u);
+  assert.match(events.render(now), /泡面机/u);
 });
 
-test('an exact archived title outranks newer events with the same participant', t => {
+test('only model-selected archive rows surface regardless of wording or recency', async t => {
   const { events } = setup(t);
   for (const [i, title] of ['泡面机', '天线', '微波炉'].entries()) {
     const now = i * hour;
     assert.ok(events.apply({ ...start, title }, '真由理帮忙组装', now));
-    const token = JSON.parse(events.render('', now).split('\n')[0]!).token;
+    const token = JSON.parse(events.render(now).split('\n')[0]!).token;
     assert.ok(events.apply({ action: 'end', token }, '真由理试用成功', now + 1));
   }
-  const result = events.render('真由理，泡面机怎么样了', 75 * hour);
+  for (const invalid of [{}, {indices: [3]}, {indices:[1,1]}, {indices:['1']}, undefined]) {
+    assert.equal(await events.recall('泡面机', async () => invalid, 75 * hour), '');
+  }
+  assert.equal(await events.recall('泡面机', async () => { throw Error(); }, 75 * hour), '');
+  const result = await events.recall('上次那个煮面的装置呢', async () => ({indices:[2]}), 75 * hour);
   assert.equal(JSON.parse(result.split('\n')[0]!).title, '泡面机');
 });
 

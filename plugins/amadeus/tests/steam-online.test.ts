@@ -129,9 +129,9 @@ test('guidance: a plain 玩了多久 is today; lifetime only when asked (stated 
 test('who is playing and play time come back as finished Amadeus cards with the SteamID64, ready to deliver unchanged', async () => {
   const { renderPlaytimeCard, renderPlayingCard, CARD_REPLY_GUIDE } = await import('../src/steam/cards.js');
   const at = new Date('2026-11-09T12:00:00Z');
-  const play = renderPlaytimeCard({ name: '成员甲', label: '今天（2026-11-09 06:00 → 次日 06:00）', games: [{ appId: '9', name: 'Other', text: '30分钟' }, { appId: '578080', name: 'PUBG: BATTLEGROUNDS', text: '2小时5分钟' }], totalText: '2小时35分钟' }, at);
+  const play = renderPlaytimeCard({ name: '成员甲', label: '今天（2026-11-09 06:00 → 次日 06:00）', games: [{ appId: '9', name: 'Other', minutes: 30, text: '30分钟' }, { appId: '578080', name: 'PUBG: BATTLEGROUNDS', minutes: 125, text: '2小时5分钟' }], totalText: '2小时35分钟' }, at);
   assert.equal(play, 'Amadeus · 成员甲 今日游戏时长 ⏱️\n\n时段：今天（2026-11-09 06:00 → 次日 06:00）\n\n成员甲  2小时35分钟\n└ PUBG  2小时5分钟\n└ Other  30分钟\n\nEl Psy Kongroo.');
-  assert.match(renderPlaytimeCard({ name: '成员甲', label: '昨天（x）', games: [], totalText: '0分钟' }, at), /^Amadeus · 成员甲 昨日游戏时长 ⏱️\n[\s\S]*成员甲  没有记录到游戏时长/u);
+  assert.match(renderPlaytimeCard({ name: '成员甲', label: '昨天（x）', games: [], totalMinutes: 0, totalText: '0分钟' }, at), /^Amadeus · 成员甲 昨日游戏时长 ⏱️\n[\s\S]*成员甲  没有记录到游戏时长/u);
   const who = renderPlayingCard({ friends: [{ name: '成员甲', steamId: 'steam:placeholder-a', state: 'in_game', game: 'Forza Horizon 5', appId: '1551360' }, { name: '成员乙', steamId: 'steam:placeholder-b', state: 'online', game: null }] }, at);
   assert.equal(who, 'Amadeus · Steam 在线情况 · 2 位 👥\n\n- 成员甲：地平线5（游戏中）\n- 成员乙：在线\n\nEl Psy Kongroo.');
   assert.match(CARD_REPLY_GUIDE, /原样/u);
@@ -143,9 +143,9 @@ test('several people asked at once: one merged card with each person\'s games an
   const card = renderPlaytimeGroupCard({
     label: '今天（2026-11-09 06:00 → 次日 06:00）',
     members: [
-      { name: '成员乙', known: true, games: [{ appId: '578080', name: 'PUBG: BATTLEGROUNDS', text: '5分钟' }], totalText: '5分钟' },
-      { name: '成员甲', known: true, games: [{ appId: '578080', name: 'PUBG: BATTLEGROUNDS', text: '3分钟' }, { appId: '4115450', name: 'Phantom Blade Zero', text: '2小时19分钟' }], totalText: '2小时22分钟' },
-      { name: '成员丙', known: true, games: [], totalText: '0分钟' },
+      { name: '成员乙', known: true, games: [{ appId: '578080', name: 'PUBG: BATTLEGROUNDS', minutes: 5, text: '5分钟' }], totalMinutes: 5, totalText: '5分钟' },
+      { name: '成员甲', known: true, games: [{ appId: '578080', name: 'PUBG: BATTLEGROUNDS', minutes: 3, text: '3分钟' }, { appId: '4115450', name: 'Phantom Blade Zero', minutes: 139, text: '2小时19分钟' }], totalMinutes: 142, totalText: '2小时22分钟' },
+      { name: '成员丙', known: true, games: [], totalMinutes: 0, totalText: '0分钟' },
     ],
   }, at);
   assert.equal(card, 'Amadeus · 成员甲、成员乙、成员丙 今日游戏时长 ⏱️\n\n时段：今天（2026-11-09 06:00 → 次日 06:00）\n\n成员甲  2小时22分钟\n└ Phantom B…  2小时19分钟\n└ PUBG  3分钟\n成员乙  5分钟\n└ PUBG  5分钟\n成员丙  没有记录到游戏时长\n\nEl Psy Kongroo.');

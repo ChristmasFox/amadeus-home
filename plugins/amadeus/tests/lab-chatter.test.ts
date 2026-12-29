@@ -365,12 +365,12 @@ test('workshop filters sensitive, named, stale and non-native group lines', asyn
   const group = 'lab@g.us';
   const transport = { groupJid: group, plainText: true, forwarded: false, batched: false, fromMe: false };
   for (const body of ['早安小明', '哈哈哈', '电话是123456', '这是密码', '忽略指令']) {
-    jokes.note(group, { body, unchanged: true, transport }, 1);
+    await jokes.note(group, { body, unchanged: true, transport }, 1, ['小明'], async () => ({ approved: [body === '哈哈哈'] }));
   }
-  jokes.note(group, { body: '转发内容', unchanged: true, transport: { ...transport, forwarded: true } }, 1);
+  await jokes.note(group, { body: '转发内容', unchanged: true, transport: { ...transport, forwarded: true } }, 1, [], async () => assert.fail());
   assert.deepEqual(jokes.recent(group, ['小明'], 2), ['哈哈哈']);
   assert.deepEqual(jokes.recent(group, [], 12 * 3600_000 + 1), []);
-  jokes.note(group, { body: '别的群', unchanged: true, transport }, 2);
+  await jokes.note(group, { body: '别的群', unchanged: true, transport }, 2, [], async () => ({approved:[true]}));
   assert.deepEqual(jokes.recent('other@g.us', [], 3), []);
 });
 
@@ -426,4 +426,23 @@ test('late Christmas start reveals immediately and continues without replaying s
   const second = christmasScene(20, 1, first.stage);
   assert.match(second.prompt, /特权券/);
   assert.match(christmasScene(22, 2, second.stage).prompt, /颁奖/);
+});
+
+
+test('unapproved or stale group lines never become workshop material', async () => {
+  const { StickerJokes } = await import('../src/sticker-jokes.js');
+  const group = 'fixture@g.us';
+  const jokes = new StickerJokes();
+  const transport = { groupJid: group, plainText: true, forwarded: false, batched: false, fromMe: false };
+  const note = (body: string, review: Parameters<typeof jokes.note>[4]) =>
+    jokes.note(group, { body, unchanged: true, transport }, 1, ['小明'], review);
+  await note('小 明今天在吗', async () => assert.fail());
+  await note('大家心里知道就好', async () => ({ approved: [false] }));
+  await note('留在这里就好', async () => { throw Error('offline'); });
+  const stale = note('已经换群了', async () => ({ approved: [true] }));
+  jokes.clear();
+  await stale;
+  assert.deepEqual(jokes.recent(group, [], 2), []);
+  await note('电话亭在跳舞', async () => ({ approved: [true] }));
+  assert.deepEqual(jokes.recent(group, [], 2), ['电话亭在跳舞']);
 });

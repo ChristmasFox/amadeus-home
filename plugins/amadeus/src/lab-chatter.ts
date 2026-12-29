@@ -1,5 +1,5 @@
 import { christmasDay, christmasDecor, christmasScene } from './lab-christmas.js';
-import { StickerJokes } from './sticker-jokes.js';
+import { artReviewer, StickerJokes } from './sticker-jokes.js';
 import { allowsLabAutomation } from '@agent/identity';
 import { LabEvents, eventRule, mainLabGroup } from './lab-events.js';
 import {
@@ -311,6 +311,7 @@ export interface LabChatterDeps {
   groupMemberNames: (groupId: string) => string[];
   events?: (group: string) => Pick<LabEvents, 'render' | 'apply'>;
   stockSource?: StockGenerator;
+  reviewArt?: ReturnType<typeof artReviewer>;
   shareStock?: (group: string, day: string, current: () => boolean) => Promise<void>;
   stockPlanner?: (group: string, day: string, names: string[]) => Completer;
   stickerAlbum?: (group: string) => StickerAlbum;
@@ -402,6 +403,7 @@ export class LabChatterController {
       const names = this.deps.groupMemberNames(group);
       await stockWorkshop({
         album: stickerAlbum(group), day: clock.dateKey, ready, now: this.now, random: this.random,
+        review: this.deps.reviewArt ?? (async () => undefined),
         names, jokes: this.jokes.recent(group, names, this.now()),
         complete: this.deps.stockPlanner?.(group, clock.dateKey, names) ?? this.deps.complete,
         generate: stockSource, log: msg => this.deps.log?.(msg),
@@ -463,7 +465,7 @@ export class LabChatterController {
     }
     const author = { ...speaker, soul };
     const events = this.deps.events?.(groupId);
-    const context = events?.render('', nowMs);
+    const context = events?.render(nowMs);
     const memberNames = this.deps.groupMemberNames(groupId);
     const peers = await this.deps.peers?.(groupId, speaker.accountId) ?? [];
     const otherSpeakers = enabled.filter((item) => item.id !== speaker.id);
@@ -593,8 +595,9 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     groupMemberNames: (groupId) => {
       try { return groupAddressing(config, groupId).map((r) => r.addressAs).filter(Boolean); } catch { return []; }
     },
+    reviewArt: artReviewer(api.config),
     stockPlanner: (group, day, names) => mayuriStockPlanner(api, lifeStore, group, day, names,
-      () => new LabEvents(config.labLifeStateFile, group).render('', Date.now())),
+      () => new LabEvents(config.labLifeStateFile, group).render()),
     stockSource: (prompt, motion, { quality, keepBackground, embedded }) => stickerSource(api,
       { action: motion ? 'animate' : 'create', prompt, quality, keepBackground }, randomUUID(), undefined, embedded),
     stickerAlbum: group => new StickerAlbum(config.labLifeStateFile, group),
@@ -611,7 +614,9 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
   };
 
   function refreshMain() {
-    main = mainLabGroup(config.labChatterGroupTargetFile);
+    const next = mainLabGroup(config.labChatterGroupTargetFile);
+    if (next !== main) controller?.jokes.clear();
+    main = next;
   }
 
   api.on('before_dispatch', (event, hookContext) => {
@@ -622,7 +627,10 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
           hookContext.accountId === 'secondary' && !event.replyToId && !event.replyToBody &&
           hookContext.sessionKey?.startsWith('agent:main:whatsapp:group:' + main)) {
         const native = (event as { amadeusHabitatNative?: Parameters<StickerJokes['note']>[1] }).amadeusHabitatNative;
-        controller?.jokes.note(main, native, Date.now());
+        if (controller && deps.reviewArt) {
+          void controller.jokes.note(main, native, Date.now(), deps.groupMemberNames(main), deps.reviewArt)
+            .catch(() => api.logger.warn('amadeus sticker inspiration review unavailable'));
+        }
       }
     }
   });
@@ -662,6 +670,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     },
     stop() {
       stopped = true;
+      controller?.jokes.clear();
       controller = undefined;
       if (timer) clearTimeout(timer);
       timer = undefined;

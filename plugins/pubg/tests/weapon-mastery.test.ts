@@ -64,9 +64,12 @@ test('parseWeaponMasterySummaries aggregates official + competitive and sorts by
   assert.equal(panzer.legacyStatsTotal, undefined);
 });
 
-test('selectWeaponMastery matches weaponId substring or returns non-zero catalog for semantic LLM matching', () => {
+test('selectWeaponMastery matches full weaponId or returns non-zero catalog for semantic LLM matching', () => {
   const weapons = parseWeaponMasterySummaries(SAMPLE_PAYLOAD);
-  const exact = selectWeaponMastery(weapons, 'panzerfaust');
+  const exact = selectWeaponMastery(weapons, 'item_weapon_panzerfaust100m_c');
+  const partial = selectWeaponMastery(weapons, 'panzerfaust', 1);
+  assert.equal(partial.matched, false);
+  assert.equal(partial.weapons.length, 2);
   assert.equal(exact.matched, true);
   assert.deepEqual(exact.weapons.map(w => w.weaponId), ['Item_Weapon_PanzerFaust100M_C']);
 

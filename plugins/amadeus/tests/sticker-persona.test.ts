@@ -38,7 +38,8 @@ test('Mayuri plans from her complete persona and verified public context without
   } } as unknown as OpenClawPluginApi;
   for (const key of [sessionKey, 'unrelated']) {
     const plan = mayuriStockPlanner(api, life, group, day, ['小明'], () => '微波炉\n电话',
-      async (_, path) => path === groupMemoryRelativePath(sessionKey) ? { sessionKey: key, fileHash, originClass: 'agent' } : undefined);
+      async (_, path) => path === groupMemoryRelativePath(sessionKey) ? { sessionKey: key, fileHash, originClass: 'agent' } : undefined,
+      async (_, state) => ({ approved: (state as {rows:string[]}).rows.map(s => s !== '电话') }));
     const input = await plan('画贴纸', AbortSignal.timeout(5000));
     assert.equal(input.includes('焦糖布丁实验'), key === sessionKey);
   }
@@ -101,6 +102,7 @@ test('Mayuri reads the verified WhatsApp account thread first and never crosses 
   }
   const recall = async () => JSON.parse((await mayuriArtContext(api, group, {
     life, day: '2026-12-25', names: [], event: () => '',
+    review: async () => ({ approved: [true] }),
     provenance: async (_workspace, path) => records.get(path),
   })).inspiration).memories;
   assert.deepEqual(await recall(), ['新记忆']);

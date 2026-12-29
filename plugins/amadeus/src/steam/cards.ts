@@ -26,14 +26,8 @@ export interface PlaytimeCard {
   partialSince?: string;
 }
 
-function durationMinutes(text: string): number {
-  const hours = Number(text.match(/(\d+)\s*小时/u)?.[1] ?? 0);
-  const minutes = Number(text.match(/(\d+)\s*分钟/u)?.[1] ?? 0);
-  return hours * 60 + minutes;
-}
-
 function orderedGames<T extends { text: string; minutes?: number }>(games: T[]): T[] {
-  return [...games].sort((left, right) => (right.minutes ?? durationMinutes(right.text)) - (left.minutes ?? durationMinutes(left.text)));
+  return [...games].sort((left, right) => (right.minutes ?? -1) - (left.minutes ?? -1));
 }
 
 function playtimeLayout(headline: string, details: string[], body: string[]): string {
@@ -93,7 +87,7 @@ export interface PlaytimeGroupCard {
 /** One card for several people: each person's games and total, delivered once. */
 export function renderPlaytimeGroupCard(card: PlaytimeGroupCard, _now: Date = new Date()): string {
   const ordered = [...card.members].sort((left, right) => {
-    const total = (member: typeof left): number => member.known ? member.totalMinutes ?? durationMinutes(member.totalText ?? '0分钟') : -1;
+    const total = (member: typeof left): number => member.known ? member.totalMinutes ?? -1 : -1;
     return total(right) - total(left);
   });
   const details = [

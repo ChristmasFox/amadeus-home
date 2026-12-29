@@ -1,3 +1,6 @@
+import { structured } from './intent/structured.js';
+import { turnMeaning } from './intent/coordinator.js';
+import { WORKSHOP_MODEL } from './thinking-level.js';
 import { sessionEvents, eventRule } from './lab-events.js';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -164,11 +167,15 @@ export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: Amade
     });
     const events = sessionEvents(config, context.sessionKey);
     if (events) {
-      const records = events.render(event.prompt);
-      return {
+      const build = (records: string) => ({
         appendSystemContext: [snippet, eventRule, '本群聊天有实质进展才可用 amadeus_remember，scope=public，text 填事件摘要，event 填 {"action":"start","title":"短标题"} 或 {"action":"advance","token":"原样复制"}，结束用 end。不要填顶层 action。只追问就自然回答。'].filter(Boolean).join('\n'),
         ...(records ? { prependContext: '研究所日常记录（仅供参考）：\n' + records } : {}),
-      };
+      });
+      const id = (context as { amadeusMessageId?: string }).amadeusMessageId;
+      const memory = context.sessionKey && id ? turnMeaning(context.sessionKey, id)?.memory : undefined;
+      if (memory?.value === 'recall' && memory.probability >= 0.8 && memory.confidence >= 0.75)
+        return events.recall(event.prompt, structured(api.config, WORKSHOP_MODEL)).then(build);
+      return build(events.render());
     }
     return snippet ? { appendSystemContext: snippet } : undefined;
   });

@@ -8,7 +8,7 @@ import { turns, type Turn } from './association-turns.js';
 import { checkedEntries, interpret, referenceFor } from './association-updates.js';
 import { ownerRouting } from './config.js';
 import { configuredSessionWorkspaces, isOwnerDirectSession, onceLogger, ownerLookups, type OwnerDependencies } from './dm-digest.js';
-import { privateFactReader, rememberFact, sanitizeEntry, type ProvenanceMarker } from './memory-store.js';
+import { contentHash, privateFactReader, rememberFact, sanitizeEntry, type ProvenanceMarker } from './memory-store.js';
 import { loadProvenanceMarker, readPrivateProvenance } from './remember.js';
 
 const lifetime = 5 * 60_000;
@@ -179,7 +179,7 @@ export function registerOwnerAssociation(api: OpenClawPluginApi, dependencies: D
           prior.state.kind === 'closed' && prior.state.sessionId === sessionId ? prior.state.reference : undefined;
         const result = await interpret(infer, body, turn.sentAt, rows, hash,
           intent === 'observe' && mode === 'auto' && turn.sentAt > revisedAtMs);
-        if (result) return { cue: result.cue, candidate: result.plan, hash: result.hash };
+        if (result) return { cue: result.cue, sources: result.sources, candidate: result.plan, hash: result.hash };
       };
       const initial = await read();
       if (!initial || !current(turn,ctx)) return close(turn);
@@ -187,7 +187,7 @@ export function registerOwnerAssociation(api: OpenClawPluginApi, dependencies: D
       let prepared = await prepare(initial);
       const waits = pending.flatMap(t => {
         if (t.state.kind !== 'saving') return [];
-        const changesCue = t.state.plan.supersedes.some(row => prepared?.cue?.includes(row.text));
+        const changesCue = t.state.plan.supersedes.some(row => prepared?.sources?.has(contentHash(row.text)));
         if (prior === t || !prepared?.cue || prepared.candidate || changesCue) return [t.state.task];
         return [];
       });
