@@ -217,15 +217,41 @@ test('history resolves internal aliases at read time without accepting an alias 
   assert.equal(calls.length, 4);
 });
 
-test('ordinary main group messages expose only collector reads without a native mention', async t => {
+test('ordinary group text supports reads and a confirmed claim while revoke requires native mention', async t => {
   const { turn, tool, state, calls } = fixture(t);
   for (const selfMention of [undefined, false]) {
     const ctx = turn('Labmem的设备状态', { transport: { selfMention } });
-    for (const name of ['claim', 'revoke']) assert.equal(tool(name, ctx), null);
+    assert.equal(tool('revoke', ctx), null);
     for (const name of ['query', 'devices', 'history']) assert.ok(tool(name, ctx));
     state.decision = { targets: 'all' };
     await tool('query', ctx)!.execute('read', {});
     assert.equal(tool('query', turn('大家的电脑呢', { transport: { selfMention, forwarded: true } })), null);
   }
   assert.equal(calls.length, 4);
+});
+
+test('collector version is last reported metadata, including after sample expiry', async t => {
+  const { state, tool, turn } = fixture(t);
+  state.decision = { targets: [1] };
+  const version = { collectorVersion: '1.2.30', versionAgeSeconds: 777 };
+  const read = async (action: string) => (await tool(action, turn('我的采集器更新了吗'))!.execute('v', {})).details;
+  state.response = () => Response.json({ state: 'bound', ...version });
+  assert.deepEqual(await read('query'), { state: 'bound', sample: 'missing', ...version });
+  state.response = () => Response.json({ state: 'bound', metrics: [], historyAlias: null, ...version });
+  assert.deepEqual(await read('devices'), { state: 'bound', metrics: [], hasHistory: false, ...version });
+  state.response = () => Response.json({ state: 'bound', ...version, collectorVersion: 'untrusted' });
+  assert.deepEqual(await read('query'), { state: 'bound', sample: 'missing' });
+});
+
+test('explicit first-person pairing in ordinary text still requires evidence and PC confirmation', async t => {
+  const { state, tool, turn, calls } = fixture(t);
+  const opts = { transport: { selfMention: undefined } };
+  const before = '@Kurisu绑定我的电脑';
+  state.decision = { action: 'claim', before, ...request, after: '' };
+  const res = await tool('claim', turn(before + request.code, opts))!.execute('claim', request);
+  assert.deepEqual(res.details, { state: 'claimed', challenge: '012345' });
+  state.decision = {};
+  const ambiguous = await tool('claim', turn(request.code, opts))!.execute('claim', request);
+  assert.deepEqual(ambiguous.details, { status: 'not_authorized' });
+  assert.equal(calls.length, 1);
 });

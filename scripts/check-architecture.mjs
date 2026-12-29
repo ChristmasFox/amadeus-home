@@ -248,7 +248,7 @@ export function checkArchitecture(root = REPO_ROOT) {
       content.includes("ctx.trigger !== 'user'") && content.includes('ctx.senderId !== turn.sender') &&
       content.includes('mentioned: t.selfMention === true') &&
       content.includes("const reading = action === 'devices' || action === 'query' || action === 'history';") &&
-      content.includes('(!reading && !turn.mentioned)') && content.includes('turn.run === meta.amadeusHabitatRunId') &&
+      content.includes("(action === 'revoke' && !turn.mentioned)") && content.includes('Value.Check(evidence, decision)') && content.includes('turn.run === meta.amadeusHabitatRunId') &&
       !/\breturn\s+[^;\s]/u.test(content.split("api.on('before_prompt_build',")[1]?.split('\n  });')[0] ?? 'return unknown');
     const timingOnly = path === join(root, 'plugins/amadeus/src/performance-observability.ts') && !systemContext;
     // Owner DM cues may prepend ordinary context only after verifying the inbound turn and rechecking it after preparation.
