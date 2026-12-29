@@ -20,7 +20,7 @@ func TestCompleteScrape(t *testing.T) {
 		}
 		return data
 	}
-	hardware := metricSet("cpu_busy_percent cpu_busiest_percent memory_total_bytes memory_available_bytes memory_used_bytes gpu_temperature_celsius gpu_fan_rpm gpu_memory_used_bytes gpu_memory_total_bytes gpu_busy_percent collector_build collector_uptime_seconds collector_cpu_percent collector_working_set_bytes")
+	hardware := metricSet("cpu_busy_percent cpu_busiest_percent memory_total_bytes memory_available_bytes memory_used_bytes gpu_temperature_celsius gpu_fan_rpm gpu_memory_used_bytes gpu_memory_total_bytes gpu_busy_percent gpu_power_watts collector_build collector_uptime_seconds collector_cpu_percent collector_working_set_bytes")
 	hardware["collector_build"] = buildNumber
 	c.publish("hardware", now, hardware)
 	c.publish("network", now, metricSet("network_receive_bps network_send_bps network_discards_total network_errors_total"))
@@ -53,7 +53,7 @@ func TestCompleteScrape(t *testing.T) {
 	summary["present_state"] = 2
 	summary["present_cpu_percent"] = 0.01
 	summary["present_working_set_bytes"] = 123456
-	thermal, ok := parseThermal([]byte("2 58.25 0.01 12000000\n"))
+	thermal, ok := parseThermal([]byte("2 58.25 0.01 12000000 45.2\n"))
 	if !ok {
 		t.Fatal(thermal)
 	}

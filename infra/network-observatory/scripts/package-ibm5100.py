@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build a private, single-EXE Windows installer, keeping binaries outside Git."""
 import argparse
+import json
+import runpy
 import hashlib
 import ipaddress
 import os
@@ -40,7 +42,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def component_bundle(stage, args):
+def component_bundle(stage, args, rust):
     source = stage / "thermal"
     source.mkdir()
     for item in ("microsoft.net.compilers.toolset.zip", "microsoft.netframework.referenceassemblies.net48.zip"):
@@ -58,6 +60,7 @@ def component_bundle(stage, args):
                     *flags, "/r:LibreHardwareMonitorLib.dll", SRC / "thermal/CpuSensors.cs"], cwd=source, check=True)
     for name in (PM, DRIVER):
         shutil.copyfile(args.tools / name, source / name)
+    shutil.copyfile(rust, source / "amadeus-collector.exe")
     bundle = stage / "components.stub"
     with zipfile.ZipFile(bundle, "w") as z:
         for f in sorted(source.iterdir()):
@@ -95,6 +98,8 @@ def main():
             parser.error(f"Unexpected SHA-256 for {name}")
     env = dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0", GOWORK="off")
     licenses = {"Go.txt": Path(subprocess.check_output(["go", "env", "GOROOT"], cwd=SRC, text=True).strip()) / "LICENSE"}
+    if not licenses["Go.txt"].is_file() and licenses["Go.txt"].parent.name == "libexec":
+        licenses["Go.txt"] = licenses["Go.txt"].parent.parent / "LICENSE"
     for name, module in (("x-sys", "golang.org/x/sys"), ("go-winio", "github.com/Microsoft/go-winio")):
         root = subprocess.check_output(["go", "list", "-m", "-f", "{{.Dir}}", module], cwd=SRC, text=True).strip()
         licenses[name + ".txt"] = Path(root) / "LICENSE"
@@ -105,14 +110,28 @@ def main():
         stage = Path(td)
         for f in [*SRC.glob("*.go"), SRC / "go.mod", SRC / "go.sum", SRC / "games.json"]:
             shutil.copyfile(f, stage / f.name)
-        bundle = component_bundle(stage, args)
+        collector = ROOT / "collector"
+        target = "x86_64-pc-windows-gnu"
+        rust_env = os.environ.copy()
+        rust_env.pop("AMADEUS_COLLECTOR_HOST", None)
+        subprocess.run(["cargo", "build", "--locked", "--release", "--target", target,
+                        "--target-dir", str(stage / "target")], cwd=collector, env=rust_env, check=True)
+        rust = stage / "target" / target / "release" / "amadeus-collector.exe"
+        metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"],
+                                                       cwd=collector))
+        notices = stage / "rust-notices"
+        runpy.run_path(str(collector / "installer/build.py"))["licenses"](metadata, notices)
+        for notice in notices.rglob("*"):
+            if notice.is_file():
+                licenses["Rust/" + notice.relative_to(notices).as_posix()] = notice
+        bundle = component_bundle(stage, args, rust)
         exe = stage / "IBM-5100-Setup.exe"
         flags = (f"-s -w -H=windowsgui -X main.observer={args.observer} -X main.reference={args.reference}"
-                 f" -X main.componentsSHA={digest(bundle)}")
+                 f" -X main.componentsSHA={digest(bundle)} -X main.rustSHA={digest(rust)}")
         subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath",
                         "-ldflags", flags, "-o", str(exe), "."], env=env, cwd=stage, check=True)
         image = exe.read_bytes()
-        if not image.startswith(b"MZ") or bundle.read_bytes() not in image or digest(bundle).encode() not in image:
+        if digest(rust).encode() not in image or not image.startswith(b"MZ") or bundle.read_bytes() not in image or digest(bundle).encode() not in image:
             raise ValueError("Missing embedded bundle")
         readme = (SRC / "install.txt").read_text(encoding="utf-8")
         readme = readme.replace("{observer}", str(args.observer)).replace("{reference}", str(args.reference))

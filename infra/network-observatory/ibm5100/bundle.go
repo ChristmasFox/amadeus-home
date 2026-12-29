@@ -14,6 +14,7 @@ import (
 	"strings"
 )
 
+const rustExe = "amadeus-collector.exe"
 const pmExe = "PresentMon-2.6.1-x64.exe"
 const pmSHA = "809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a"
 const componentDir = "Components-v3"
@@ -27,6 +28,19 @@ var componentData []byte
 var componentsSHA string
 
 func componentFiles(blob []byte, sum string) ([]*zip.File, error) {
+	files, err := readBundle(blob, sum)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		if f.Name == rustExe {
+			return files, nil
+		}
+	}
+	return nil, errors.New("缺少 Rust 采集器")
+}
+
+func readBundle(blob []byte, sum string) ([]*zip.File, error) {
 	if fmt.Sprintf("%x", sha256.Sum256(blob)) != sum {
 		return nil, errors.New("组件包校验失败")
 	}
@@ -39,7 +53,7 @@ func componentFiles(blob []byte, sum string) ([]*zip.File, error) {
 	for _, f := range z.File {
 		name := strings.ToLower(f.Name)
 		if !filepath.IsLocal(f.Name) || strings.ContainsAny(name, "\\/:") || !f.Mode().IsRegular() ||
-			!(strings.HasSuffix(name, ".dll") || f.Name == pmExe || f.Name == driverExe || f.Name == cpuExe || f.Name == cpuExe+".config") ||
+			!(strings.HasSuffix(name, ".dll") || f.Name == rustExe || f.Name == pmExe || f.Name == driverExe || f.Name == cpuExe || f.Name == cpuExe+".config") ||
 			seen[name] || f.UncompressedSize64 > 10<<20 {
 			return nil, errors.New("组件文件异常")
 		}

@@ -64,7 +64,7 @@ func TestRejectTamperedComponents(t *testing.T) {
 	for _, name := range []string{"../escape.dll", "..\\escape.dll", "file.dll:bad", "unknown.exe", "LibreHardwareMonitorLib.dll"} {
 		var b bytes.Buffer
 		z := zip.NewWriter(&b)
-		for _, item := range []string{pmExe, driverExe, cpuExe, cpuExe + ".config", "LibreHardwareMonitorLib.dll", name} {
+		for _, item := range []string{rustExe, pmExe, driverExe, cpuExe, cpuExe + ".config", "LibreHardwareMonitorLib.dll", name} {
 			if _, err := z.Create(item); err != nil {
 				t.Fatal(err)
 			}

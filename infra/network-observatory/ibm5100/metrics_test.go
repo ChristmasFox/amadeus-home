@@ -10,18 +10,6 @@ import (
 	"time"
 )
 
-func TestGPU(t *testing.T) {
-	m := engines(values{
-		"pid_10_luid_0x00000000_0x0000001a_phys_0_eng_0_engtype_3D":   31,
-		"pid_12_luid_0x00000000_0x0000001a_phys_0_eng_0_engtype_3D":   54,
-		"pid_11_luid_0x00000000_0x0000001a_phys_0_eng_1_engtype_Copy": 41,
-		"pid_88_luid_0x00000000_0x0000001b_phys_0_eng_1_engtype_3D":   106,
-		"bad": 456,
-	})
-	if len(m) != 2 || m[26] != 85 || m[27] != 100 {
-		t.Fatal(m)
-	}
-}
 func TestNetworkWindow(t *testing.T) {
 	var w pingWindow
 	var v values

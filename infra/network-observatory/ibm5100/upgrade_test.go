@@ -22,7 +22,7 @@ func TestOnlyRetireExactLegacySet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	was, err := componentFiles(prev, fmt.Sprintf("%x", sha256.Sum256(prev)))
+	was, err := readBundle(prev, fmt.Sprintf("%x", sha256.Sum256(prev)))
 	if err != nil {
 		t.Fatal(err)
 	}

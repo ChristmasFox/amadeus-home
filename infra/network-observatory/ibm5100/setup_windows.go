@@ -169,6 +169,8 @@ func setup() error {
 		if err = install(manager, src, target); err != nil {
 			return err
 		}
+	case "update-quiet":
+		return update(manager, src, target)
 	case "update":
 		if err = update(manager, src, target); err != nil {
 			return err

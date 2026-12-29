@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+COLLECTOR_VOLUME = "/DATA/AppData/openclaw/secrets/amadeus-collector-token:/run/secrets/amadeus_collector_token:ro"
 POWER_VOLUME = "/DATA/AppData/openclaw/secrets/ibm5100-power-key:/run/secrets/ibm5100_power_key:ro"
 STICKER_TARGET = "/run/secrets/amadeus_sticker_token"
 STICKER_VOLUME = "/DATA/AppData/openclaw/secrets/amadeus-sticker-token:" + STICKER_TARGET + ":ro"
@@ -185,6 +186,7 @@ def install(compose_path: Path, env_path: Path, image: str, archive_dir: str) ->
     env_text = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
     updated_compose = ensure_sticker_mount(ensure_archive_mount(compose_text, image))
     updated_compose = ensure_secret_mount(updated_compose, POWER_VOLUME, "ibm5100_power")
+    updated_compose = ensure_secret_mount(updated_compose, COLLECTOR_VOLUME, "collector")
     updated_compose = ensure_env_proxy(updated_compose)
     updated_env = ensure_archive_env(env_text, archive_dir)
 

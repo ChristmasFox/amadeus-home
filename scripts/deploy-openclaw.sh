@@ -1049,6 +1049,8 @@ def direct_services(match):
         names.insert(names.index("9router") + 1, "searxng")
     if "searxng" in names and "ibm5100-reader" not in names:
         names.insert(names.index("searxng") + 1, "ibm5100-reader")
+    if "collector" not in names:
+        names.append("collector")
     return "${OPENCLAW_NO_PROXY:-" + ",".join(names) + "}"
 updated = re.sub(r"\$\{OPENCLAW_NO_PROXY:-([^}\n]*)\}", direct_services, text)
 if updated != text:

@@ -401,7 +401,7 @@ with tempfile.TemporaryDirectory(prefix="lab-retired-service-") as temporary:
             exec(migration, {})
             assert path.read_bytes() == first
     assert json.loads(config.read_text())["plugins"]["entries"]["amadeus"]["config"] == {"identityDatabasePath": "kept"}
-    assert compose.read_text().count("${OPENCLAW_NO_PROXY:-9router,searxng,ibm5100-reader,media}") == 2
+    assert compose.read_text().count("${OPENCLAW_NO_PROXY:-9router,searxng,ibm5100-reader,media,collector}") == 2
 
 verify = deploy.split("deploy_stage verify\n", 1)[1].split("build_images_and_preflight()", 1)[0]
 workflow = (ROOT / ".github/workflows/lab-source.yml").read_text()

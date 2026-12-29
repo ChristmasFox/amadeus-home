@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const buildNumber = 302
+const buildNumber = 400
 
 // Check what the installed service actually exports. An open TCP port, an
 // existing registry value or a running SCM entry alone does not prove a sensor.

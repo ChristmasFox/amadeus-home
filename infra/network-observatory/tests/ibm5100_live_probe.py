@@ -8,7 +8,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-BUILD = 302
+BUILD = 400
 CATALOG = json.loads((Path(__file__).resolve().parents[1] / "ibm5100/games.json").read_text())
 GAME_IDS = {0, *map(int, CATALOG)}
 

@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from scripts.openclaw_telemetry_mount import POWER_VOLUME, STICKER_VOLUME, ensure_sticker_mount
+from scripts.openclaw_telemetry_mount import COLLECTOR_VOLUME, POWER_VOLUME, STICKER_VOLUME, ensure_sticker_mount
 from scripts.openclaw_telemetry_mount import ARCHIVE_TARGET, ARCHIVE_VOLUME, ensure_archive_env, ensure_archive_mount, ensure_env_proxy, install
 
 
@@ -25,6 +25,8 @@ COMPOSE = """services:
 class OpenClawTelemetryMountTests(unittest.TestCase):
     def test_sticker_mount_matches_full_deploy_and_is_idempotent(self):
         template = Path("infra/docker/casaos/openclaw/docker-compose.example.yml").read_text()
+        self.assertIn("- " + COLLECTOR_VOLUME, template)
+        self.assertEqual(template.count("ibm5100-reader,collector,"), 2)
         self.assertIn("- " + POWER_VOLUME, template)
         self.assertIn("- " + STICKER_VOLUME, template)
         scoped = ensure_archive_mount(COMPOSE, "local/openclaw:next")
@@ -87,6 +89,7 @@ class OpenClawTelemetryMountTests(unittest.TestCase):
                 install(compose, env, "local/openclaw:git-abc123", str(archive))
             updated = compose.read_text(encoding="utf-8")
             self.assertEqual(updated.count(ARCHIVE_TARGET), 1)
+            self.assertEqual(updated.count(COLLECTOR_VOLUME), 1)
             self.assertEqual(updated.count(POWER_VOLUME), 1)
             self.assertEqual(updated.count(STICKER_VOLUME), 1)
             self.assertIn("local/9router:unchanged", updated)
@@ -113,6 +116,17 @@ class OpenClawTelemetryMountTests(unittest.TestCase):
             self.assertEqual(compose.read_text(encoding="utf-8"), before)
             self.assertFalse(env.exists())
             self.assertFalse(archive.exists())
+
+    def test_candidate_collector_bypasses_proxy_without_overwriting_services(self):
+        import re
+        script = (Path(__file__).resolve().parents[1] / "deploy-openclaw.sh").read_text()
+        code = script[script.index("def direct_services(match):"):script.index("if updated != text:", script.index("def direct_services(match):"))]
+        original = "${OPENCLAW_NO_PROXY:-localhost,custom,9router,searxng,ibm5100-reader}"
+        expected = original[:-1] + ",collector}"
+        for initial in [original, expected]:
+            scope = {"re": re, "text": initial}
+            exec(code, scope)
+            self.assertEqual(scope["updated"], expected)
 
     def test_candidate_installs_and_checks_the_persistent_mount_with_rollback_config(self):
         deploy_script = Path(__file__).resolve().parents[1] / "deploy-openclaw.sh"

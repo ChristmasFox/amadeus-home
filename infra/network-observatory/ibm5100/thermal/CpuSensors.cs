@@ -48,8 +48,9 @@ internal sealed class CpuSensors : ServiceBase
         }
     }
 
-    private static float? Temperature(Computer computer)
+    private static float? Temperature(Computer computer, out float watts)
     {
+        watts = 0;
         var fields = new[] { "CPU Package", "Core (Tctl/Tdie)", "Core (Tdie)", "CPU Die (average)", "Core (Tctl)" };
         int rank = fields.Length;
         float? best = null;
@@ -59,6 +60,9 @@ internal sealed class CpuSensors : ServiceBase
             cpu.Update();
             foreach (var item in cpu.Sensors)
             {
+                if (item.SensorType == SensorType.Power && (item.Name == "Package" || item.Name == "CPU Package")
+                    && item.Value is float power && power > 0 && power <= 1000)
+                    watts = power;
                 if (item.SensorType != SensorType.Temperature) continue;
                 int i = Array.IndexOf(fields, item.Name);
                 float? v = item.Value;
@@ -73,14 +77,14 @@ internal sealed class CpuSensors : ServiceBase
     }
 
     // No input or commands. Never give a pipe server a usable SYSTEM token.
-    private static void Publish(int state, float? value, double cpu, long bytes)
+    private static void Publish(int state, float? value, double cpu, long bytes, float watts)
     {
         using (var pipe = new NamedPipeClientStream(".", "AmadeusGameMetrics.Thermal.v3",
             PipeDirection.Out, PipeOptions.None, TokenImpersonationLevel.Anonymous))
         {
             pipe.Connect(600);
-            var record = string.Format(CultureInfo.InvariantCulture, "{0} {1:F3} {2:F6} {3}\n",
-                state, value ?? 0f, cpu, bytes);
+            var record = string.Format(CultureInfo.InvariantCulture, "{0} {1:F3} {2:F6} {3} {4:F3}\n",
+                state, value ?? 0f, cpu, bytes, watts);
             byte[] data = Encoding.ASCII.GetBytes(record);
             pipe.Write(data, 0, data.Length);
         }
@@ -101,6 +105,7 @@ internal sealed class CpuSensors : ServiceBase
                 while (!stop.WaitOne(0))
                 {
                     float? value = null;
+                    float watts = 0;
                     try
                     {
                         if (computer != null || clock.Elapsed >= retryAt)
@@ -113,7 +118,7 @@ internal sealed class CpuSensors : ServiceBase
                                     computer = new Computer { IsCpuEnabled = true };
                                     computer.Open();
                                 }
-                                value = Temperature(computer);
+                                value = Temperature(computer, out watts);
                                 state = value.HasValue ? 2 : 3;
                             }
                         }
@@ -136,7 +141,7 @@ internal sealed class CpuSensors : ServiceBase
                             ? (used - ticks) * 100 / (seconds - last) / Environment.ProcessorCount : 0;
                         ticks = used;
                         last = seconds;
-                        Publish(state, value, Math.Max(0, Math.Min(100, percent)), process.WorkingSet64);
+                        Publish(state, value, Math.Max(0, Math.Min(100, percent)), process.WorkingSet64, watts);
                     }
                     catch (Exception) { } // Main service starting or restarting.
                     stop.WaitOne(2000);

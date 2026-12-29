@@ -21,19 +21,27 @@ start='# BEGIN amadeus-file-share\n'
 end='# END amadeus-file-share\n'
 if (start in s) != (end in s) or s.count(start)>1 or s.count(end)>1:
     raise SystemExit('file_share_marker_mismatch')
-if start in s:
-    i=s.index(start); j=s.index(end,i)+len(end)
-    old_suffix='    handle {\n        respond 404\n    }\n}\n'
-    prefixes=('file.nyannyan.top {\n', 'share.nyannyan.top {\n')
-    old_prefix=next((prefix for prefix in prefixes if s[:i].endswith(prefix)), None)
-    if old_prefix and s[j:].startswith(old_suffix):
-        s=s[:i-len(old_prefix)]+s[j+len(old_suffix):]
-    else:
-        s=s[:i]+s[j:]
-if 'share.nyannyan.top {' in s:
-    raise SystemExit('file_domain_already_configured')
+domain='share.nyannyan.top {\n'
+legacy='file.nyannyan.top {\n'
+fallback='    handle {\n        respond 404\n    }\n}\n'
+collector='    import /etc/caddy/amadeus-collector.caddy\n'
 snippet=Path('/tmp/share.caddy').read_text().rstrip()
-s += '\nshare.nyannyan.top {\n' + start + snippet + '\n' + end + '    handle {\n        respond 404\n    }\n}\n'
+managed=start+snippet+'\n'+end
+if start in s:
+    i=s.index(start)
+    j=s.index(end)+len(end)
+    if i >= j:
+        raise SystemExit('file_share_marker_mismatch')
+    if (s[:i]==domain or s[:i].endswith('\n'+domain)) and s.count(domain)==1 and s[j:].startswith((fallback, collector+fallback)):
+        s=s[:i]+managed+s[j:]
+    elif (s[:i]==legacy or s[:i].endswith('\n'+legacy)) and s[j:].startswith(fallback) and domain not in s:
+        s=s[:i-len(legacy)]+domain+managed+s[j:]
+    else:
+        raise SystemExit('file_domain_already_configured')
+elif domain in s:
+    raise SystemExit('file_domain_already_configured')
+else:
+    s+='\n'+domain+managed+fallback
 Path(sys.argv[1]).write_text(s)
 PYCODE
 caddy validate --config "$candidate" --adapter caddyfile

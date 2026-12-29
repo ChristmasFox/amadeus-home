@@ -34,8 +34,9 @@ func (s service) Execute(_ []string, requests <-chan svc.ChangeRequest, changes 
 	c := &cache{}
 	finishedFrames := make(chan struct{})
 	go collectFrames(ctx, c, finishedFrames)
-	defer func() { cancel(); <-finishedFrames }()
-	go hardware(ctx, c)
+	finishedHardware := make(chan struct{})
+	defer func() { cancel(); <-finishedFrames; <-finishedHardware }()
+	go func() { defer close(finishedHardware); hardware(ctx, c) }()
 	go network(ctx, c, s.ref)
 	go temperatures(ctx, c)
 	server := &http.Server{Handler: handler(c, s.host), ReadTimeout: 3 * time.Second, WriteTimeout: 4 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 4096}
@@ -81,8 +82,17 @@ func main() {
 		return
 	}
 	pc, _ := os.Hostname()
+	quiet := len(os.Args) == 3 && os.Args[1] == "--apply" && os.Args[2] == "update-quiet"
+	stop := len(os.Args) == 2 && os.Args[1] == "--stop-desktop"
 	if !strings.EqualFold(pc, "IBM-5100") {
+		if quiet || stop {
+			os.Exit(2)
+		}
 		dialog("仅限在 IBM-5100 上运行。未作任何更改。", windows.MB_ICONERROR)
+		return
+	}
+	if stop {
+		stopDesktop()
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "desktop" {
@@ -90,6 +100,10 @@ func main() {
 		return
 	}
 	if err := setup(); err != nil {
+		if quiet {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		dialog("操作未完成。\n"+err.Error(), windows.MB_ICONERROR)
 		os.Exit(1)
 	}

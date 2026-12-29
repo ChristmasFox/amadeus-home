@@ -84,6 +84,8 @@ fn rows(h: PDH_HCOUNTER, mut consume: impl FnMut(&str, f64)) {
         return;
     }
     // PDH returns aligned records followed by the UTF-16 names in one allocation.
+    // A newly created GPU context can grow the wildcard array between calls.
+    size = (size + 16384).min(16 * 1024 * 1024);
     let mut buf = vec![0u64; (size as usize).div_ceil(8)];
     let base = buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
     if unsafe { PdhGetFormattedCounterArrayW(h, flags, &mut size, &mut count, base) } != 0 {
@@ -194,6 +196,7 @@ pub struct Sampler {
     query: Option<Query>,
     cpu: Option<Times>,
     link: Option<(Link, Instant)>,
+    warmed: bool,
 }
 impl Sampler {
     pub fn new() -> Self {
@@ -201,9 +204,10 @@ impl Sampler {
             query: Query::open(),
             cpu: None,
             link: None,
+            warmed: false,
         }
     }
-    pub fn read(&mut self) -> Metrics {
+    pub fn hardware(&mut self) -> Metrics {
         let mut out = Metrics::new();
         let now = times();
         if let (Some(t), Some(previous)) = (now, self.cpu)
@@ -226,6 +230,25 @@ impl Sampler {
                 (memory.ullTotalPhys - memory.ullAvailPhys) as f64,
             );
         }
+        if let Some(query) = &self.query {
+            query.sample(&mut out);
+            if self.warmed && !out.contains_key("gpu_busy_percent") && !query.engines.is_null() {
+                // Re-sample live counters once. Never carry previous frame values forward.
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                let mut retry = Metrics::new();
+                query.sample(&mut retry);
+                if retry.contains_key("gpu_busy_percent") {
+                    out.retain(|key, _| !key.starts_with("gpu_"));
+                    out.extend(retry.into_iter().filter(|(key, _)| key.starts_with("gpu_")));
+                }
+            }
+            self.warmed = true;
+        }
+        out
+    }
+
+    pub fn read(&mut self) -> Metrics {
+        let mut out = self.hardware();
         let next = network(&mut out).map(|link| (link, Instant::now()));
         if let (Some((link, t)), Some((prev, before))) = (&next, &self.link)
             && let Some((rx, tx)) = link.rates(prev, t.duration_since(*before).as_secs_f64())
@@ -234,9 +257,6 @@ impl Sampler {
             out.insert("network_send_bps", tx);
         }
         self.link = next;
-        if let Some(query) = &self.query {
-            query.sample(&mut out)
-        }
         out
     }
 }

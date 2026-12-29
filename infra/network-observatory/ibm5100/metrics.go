@@ -71,45 +71,6 @@ func handler(c *cache, allow netip.Addr) http.Handler {
 	})
 }
 
-// Group process counters by physical engine. Summing independent engines
-// would overstate GPU saturation. A LUID is meaningful only for this boot.
-func adapter(instance string) (uint64, bool) {
-	_, rest, ok := strings.Cut(strings.ToLower(instance), "luid_0x")
-	if !ok {
-		return 0, false
-	}
-	hi, rest, ok := strings.Cut(rest, "_0x")
-	if !ok {
-		return 0, false
-	}
-	lo, _, _ := strings.Cut(rest, "_")
-	h, e := strconv.ParseUint(hi, 16, 32)
-	l, f := strconv.ParseUint(lo, 16, 32)
-	return h<<32 | l, e == nil && f == nil
-}
-func engines(points values) map[uint64]float64 {
-	grouped := map[uint64]map[string]float64{}
-	for key, n := range points {
-		id, ok := adapter(key)
-		_, rest, present := strings.Cut(strings.ToLower(key), "_phys_")
-		group, _, valid := strings.Cut(rest, "_engtype_")
-		if !ok || !present || !valid || !strings.Contains(group, "_eng_") || n < 0 || math.IsNaN(n) {
-			continue
-		}
-		if grouped[id] == nil {
-			grouped[id] = map[string]float64{}
-		}
-		grouped[id][group] += n
-	}
-	maxByGPU := map[uint64]float64{}
-	for id, items := range grouped {
-		for _, n := range items {
-			maxByGPU[id] = min(100, max(maxByGPU[id], n))
-		}
-	}
-	return maxByGPU
-}
-
 type reading struct {
 	value float64
 	ok    bool

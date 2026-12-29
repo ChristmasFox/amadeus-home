@@ -77,7 +77,7 @@ func parseDesktop(raw []byte) (desktopSample, bool) {
 
 func parseThermal(raw []byte) (values, bool) {
 	fields := strings.Fields(string(raw))
-	if len(fields) != 4 {
+	if len(fields) != 4 && len(fields) != 5 {
 		return nil, false
 	}
 	state, a := strconv.Atoi(fields[0])
@@ -89,6 +89,15 @@ func parseThermal(raw []byte) (values, bool) {
 		return nil, false
 	}
 	v := values{"thermal_state": float64(state), "thermal_cpu_percent": cpu, "thermal_working_set_bytes": float64(bytes)}
+	if len(fields) == 5 {
+		watts, err := strconv.ParseFloat(fields[4], 64)
+		if err != nil || !inRange(watts, 1000) {
+			return nil, false
+		}
+		if watts > 0 {
+			v["cpu_power_watts"] = watts
+		}
+	}
 	if state == 2 {
 		v["thermal_cpu_temperature_celsius"] = t
 	}

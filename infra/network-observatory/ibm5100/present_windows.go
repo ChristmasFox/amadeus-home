@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +37,45 @@ func pmCommand(ctx context.Context, file string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+func startWorker(cmd *exec.Cmd) (io.ReadCloser, windows.Handle, windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		windows.CloseHandle(job)
+		return nil, 0, 0, err
+	}
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		windows.CloseHandle(job)
+		return nil, 0, 0, err
+	}
+	if err = cmd.Start(); err != nil {
+		pipe.Close()
+		windows.CloseHandle(job)
+		return nil, 0, 0, err
+	}
+	// This handle refers only to our child, never the game.
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	if err == nil {
+		err = windows.AssignProcessToJobObject(job, handle)
+	}
+	if err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		pipe.Close()
+		if handle != 0 {
+			windows.CloseHandle(handle)
+		}
+		windows.CloseHandle(job)
+		return nil, 0, 0, err
+	}
+	return pipe, job, handle, nil
+}
+
 func openCapture(pid uint32) (*capture, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -50,39 +90,8 @@ func openCapture(pid uint32) (*capture, error) {
 		"--v1_metrics", "--output_stdout", "--no_console_stats",
 		"--no_track_input", "--no_track_gpu", "--no_track_display",
 		"--stop_existing_session", "--terminate_on_proc_exit")
-	job, err := windows.CreateJobObject(nil, nil)
+	pipe, job, handle, err := startWorker(cmd)
 	if err != nil {
-		return nil, err
-	}
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
-		windows.CloseHandle(job)
-		return nil, err
-	}
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		windows.CloseHandle(job)
-		return nil, err
-	}
-	if err = cmd.Start(); err != nil {
-		pipe.Close()
-		windows.CloseHandle(job)
-		return nil, err
-	}
-	// This handle refers only to our PresentMon child, never the game.
-	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
-	if err == nil {
-		err = windows.AssignProcessToJobObject(job, handle)
-	}
-	if err != nil {
-		cmd.Process.Kill()
-		cmd.Wait()
-		pipe.Close()
-		if handle != 0 {
-			windows.CloseHandle(handle)
-		}
-		windows.CloseHandle(job)
 		return nil, err
 	}
 	c := &capture{pid: pid, cmd: cmd, job: job, proc: handle, done: make(chan struct{})}

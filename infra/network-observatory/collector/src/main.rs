@@ -26,6 +26,8 @@ fn main() -> std::io::Result<()> {
     match args.as_slice() {
         [] => probe(),
         #[cfg(windows)]
+        [mode] if mode == "--ibm-stream" => stream_hardware(),
+        #[cfg(windows)]
         [mode] if mode == "--preview" => app::preview(),
         #[cfg(windows)]
         [mode]
@@ -87,4 +89,34 @@ fn probe() -> std::io::Result<()> {
 fn probe() -> std::io::Result<()> {
     eprintln!("Requires Windows x64");
     std::process::exit(1)
+}
+
+#[cfg(windows)]
+fn stream_hardware() -> std::io::Result<()> {
+    use std::{io::Write, thread, time::Duration};
+    let mut sampler = windows::Sampler::new();
+    let mut out = std::io::stdout().lock();
+    let mut misses = 0;
+    sampler.hardware();
+    loop {
+        thread::sleep(Duration::from_secs(1));
+        let metrics = sampler.hardware();
+        if !metrics.contains_key("cpu_busy_percent") || !metrics.contains_key("memory_total_bytes")
+        {
+            return Err(std::io::Error::other("missing hardware counters"));
+        }
+        serde_json::to_writer(&mut out, &metrics)?;
+        writeln!(out)?;
+        out.flush()?;
+        if metrics.contains_key("gpu_busy_percent") {
+            misses = 0
+        } else {
+            misses += 1
+        }
+        if misses >= 30 {
+            sampler = windows::Sampler::new();
+            sampler.hardware();
+            misses = 0;
+        }
+    }
 }

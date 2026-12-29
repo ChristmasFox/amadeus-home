@@ -98,7 +98,7 @@ func interactive(src, target string) error {
 		action = "update"
 		if same {
 			state := selfCheck().report(hasPawnIO())
-			switch dialog("一体包 v3.2 已安装。\n\n"+state+"\n\n是　恢复登录助手自启，并在缺少 PawnIO 时提供单独的安装确认。\n否　进入卸载确认。\n取消　保留当前状态。", windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON3) {
+			switch dialog("一体包 v4.0 已安装。\n\n"+state+"\n\n是　恢复登录助手自启，并在缺少 PawnIO 时提供单独的安装确认。\n否　进入卸载确认。\n取消　保留当前状态。", windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON3) {
 			case 6:
 				action = "repair"
 			case 7:
@@ -119,7 +119,7 @@ func interactive(src, target string) error {
 			change = "更新 IBM-5100 监控？将短暂停止采集，保留原防火墙规则、服务账号和自动启动设置。"
 		}
 		prompt := change + "\n\n主服务以 LocalService 运行，每秒探测网关与公网参照 " + reference + "。登录助手以当前普通用户身份读取 AMD 指标、识别前台游戏。官方 PresentMon 通过 Windows 事件跟踪采集帧时间，不写逐帧日志。\n\nCPU 温度服务以 LocalSystem 开机启动，只使用本机管道。PawnIO 内核驱动另行确认。"
-		prompt += "\n\nv3.2 仅向 M204 报告名单内游戏的固定编号，未知应用统一为 0。不会上传进程名、标题或路径。编号随本地指标保存，切出后显示最近一次帧率和采样时间。"
+		prompt += "\n\nv4.0 仅向 M204 报告名单内游戏的固定编号，未知应用统一为 0。不会上传进程名、标题或路径。编号随本地指标保存，切出后显示最近一次帧率和采样时间。"
 		if dialog(prompt, windows.MB_YESNO|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON2) != 6 {
 			return nil
 		}
