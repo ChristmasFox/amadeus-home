@@ -35,6 +35,12 @@ class ReaderTest(unittest.TestCase):
             self.assertEqual(response.status, status)
             return body
 
+    def test_steam_games_are_categorical(self):
+        with patch("reader.steam_game", return_value="Test game") as lookup:
+            self.assertEqual(reader.game(1_000_000_123), "Test game")
+            self.assertEqual(reader.game(1_000_000_123.5), "未识别")
+            lookup.assert_called_once_with(123)
+
     def test_device_history_is_partitioned(self):
         key = "abcd12345678"
         path = f"/devices/{key}/history?metrics=present_fps&start=70&end=100&buckets=1"

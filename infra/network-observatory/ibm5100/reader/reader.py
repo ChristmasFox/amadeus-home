@@ -7,6 +7,9 @@ import json
 import math
 import re
 import socket
+import sqlite3
+from contextlib import closing
+from functools import lru_cache
 import time
 from collections import Counter
 from pathlib import Path
@@ -80,7 +83,24 @@ def samples(start, end, names=(), alias=None):
                 yield stamp, key, value
 
 
+STEAM = Path(__file__).resolve().parent.parent / "steam" / "steam.sqlite"
+
+
+@lru_cache(maxsize=512)
+def steam_game(app):
+    try:
+        with closing(sqlite3.connect(STEAM.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+            row = db.execute("SELECT title FROM games WHERE id=?", (app,)).fetchone()
+            if row:
+                return row[0]
+    except sqlite3.Error:
+        pass
+    return f"Steam AppID {app}"
+
+
 def game(value):
+    if 1_000_000_000 < value < 1_010_000_000 and int(value) == value:
+        return steam_game(int(value) - 1_000_000_000)
     return GAMES.get(str(int(value)), {}).get("title", "未识别")
 
 

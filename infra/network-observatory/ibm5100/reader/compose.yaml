@@ -13,6 +13,7 @@ services:
     pids_limit: 16
     volumes:
       - ./reader.py:/app/reader/reader.py:ro
+      - ../steam:/app/steam:ro
       - ../games.json:/app/games.json:ro
     networks:
       ano_internal: {}
