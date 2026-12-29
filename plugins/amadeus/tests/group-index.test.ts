@@ -53,13 +53,14 @@ async function fixture(t: TestContext) {
     },
     close:async()=>{closes++;},
   };
+  const snapshots:number[] = [];
   const check = (open:Parameters<typeof reconcileGroupIndex>[3]=async()=>manager) =>
-    reconcileGroupIndex(api,config,()=>true,open,async()=>origin);
-  return { manager,status,check,edit,db,file,path,origin,target,counts:()=>[syncs,closes] };
+    reconcileGroupIndex(api,config,()=>true,open,async()=>origin,async(_scope,_trusted,chunks)=>{ snapshots.push(chunks); });
+  return { snapshots,manager,status,check,edit,db,file,path,origin,target,counts:()=>[syncs,closes] };
 }
 
 test('startup, amendment and forgetting reconcile; matching files need no provider',async t=>{
-  const {check,edit,counts,db,file,path,origin,manager} = await fixture(t);
+  const {snapshots,check,edit,counts,db,file,path,origin,manager} = await fixture(t);
   assert.equal(await check(),'synced');
   assert.equal(await check(async()=>assert.fail('already current')),'current');
   await edit('- (2026-12-29) 小夏爱听书');
@@ -70,6 +71,7 @@ test('startup, amendment and forgetting reconcile; matching files need no provid
   db.exec('DELETE FROM memory_index_chunks_vec_rowids');
   assert.equal(groupIndexState(file,path,origin.fileHash),'incomplete');
   assert.equal(await check(async()=>({...manager,sync:async()=>{}})),'incomplete');
+  assert.deepEqual(snapshots,[1,1,1,1]);
   assert.equal(await check(),'synced');
 });
 

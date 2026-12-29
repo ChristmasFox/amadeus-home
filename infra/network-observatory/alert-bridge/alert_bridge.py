@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import hmac
+import http.client
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -22,6 +23,7 @@ import threading
 import time
 from typing import NamedTuple
 import urllib.error
+import urllib.parse
 import urllib.request
 
 NOTIFICATION_BRAND = "Amadeus · "
@@ -282,11 +284,82 @@ def display_target(raw: object, fallback: str) -> str:
     return fallback
 
 
+# These keys are Grafana job identifiers, never chat content.
+MEMORY_JOBS = {
+    "LabMemory-daily": ("每日记忆整理", "主群的每日整理未通过检查。近期对话可能还没进入长期记忆。",
+                        "后台会在后续巡检中补查遗漏的日期。", "最近一次巡检已通过，当前没有待补的重置窗口。"),
+    "LabMemory-index": ("记忆同步", "暂时无法确认主群的长期记忆和向量索引一致。自然联想和主动冒泡可能漏掉最近的事。",
+                        "后台会自动复查，发现索引落后时会尝试同步。", "最近一次巡检已确认长期记忆与向量索引一致。"),
+    "LabMemory-facts": ("逐条记忆检索", "后台未能按时确认逐条检索已就绪。相近的回忆可能更难区分。",
+                        "后台会继续检查检索状态。", "后台已通过检索准备检查。"),
+    "LabMemory-digest": ("群聊摘要", "生成或保存群聊摘要时出错。下次接话时可能缺少前文。", "", ""),
+    "LabMemory-write": ("长期记忆写入", "整理出的新记忆未能确认写入，稍后回忆时可能找不到。",
+                        "后续巡检会重新核对未完成的记录。", ""),
+    "LabMemory-lookup": ("向量检索", "检索相关记忆时出错或超时。红莉栖可能要从更多笔记里查找答案。", "", ""),
+    "LabMemory-recall": ("自然联想", "红莉栖在回复时没能完成记忆筛选，可能接不上之前聊过的话题。", "", ""),
+    "LabMemory-post": ("主动冒泡", "红莉栖没能为主动发言选出可用的记忆，可能不会提起相关往事。", "", ""),
+}
+
+
+def memory_snapshot(now: float) -> str:
+    # Match the latest completed index check to counts from the same collector minute.
+    query = urllib.parse.urlencode([("match[]", "lab_memory_snapshot"),
+                                    ("match[]", 'lab_memory_ready{job="LabMemory-index"}'),
+                                    ("start", int(now)-180), ("end", int(now))])
+    url = "http://victoriametrics:8428/api/v1/export?" + query
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=1) as response:
+        lines = response.read(16384).splitlines()
+    latest = {}
+    for line in lines:
+        row = json.loads(line)
+        metric = row["metric"]
+        kind = "ready" if metric["__name__"] == "lab_memory_ready" else metric["kind"]
+        for stamp, value in zip(row["timestamps"], row["values"], strict=True):
+            if (type(stamp) is not int or not (now-180)*1000 <= stamp <= now*1000 or
+                    type(value) is not int or not 0 <= value < 10**15):
+                return ""
+            if kind not in latest or stamp > latest[kind][0]:
+                latest[kind] = (stamp, value)
+    if set(latest) != {"ready", "facts", "chunks"} or len({v[0] for v in latest.values()}) != 1:
+        return ""
+    facts, chunks = latest["facts"][1], latest["chunks"][1]
+    if latest["ready"][1] != 1 or not facts or not chunks:
+        return ""
+    return f"长期记忆 {facts} 条\n向量分块 {chunks}/{chunks}，覆盖率 100%"
+
+
+def memory_notification(job: str, resolved: bool, alert: dict) -> tuple[str, str]:
+    name, impact, follow_up, confirmation = MEMORY_JOBS[job]
+    if not resolved:
+        return (f"{NOTIFICATION_BRAND}世界线偏移 · 🟠 红莉栖的{name}异常",
+                "\n\n".join(filter(None, (impact, follow_up))))
+    annotations = alert.get("annotations")
+    if isinstance(annotations, dict) and annotations.get("grafana_state_reason"):
+        confirmation = ""
+        body = "Grafana 已解除这条告警，实际状态仍需下一次检查确认。"
+    else:
+        body = confirmation or "最近 10 分钟没有再记录到失败。实际效果还需下一次调用确认。"
+        if job == "LabMemory-index":
+            try:
+                snapshot = memory_snapshot(time.time())
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
+                snapshot = ""
+            if snapshot:
+                body += "\n\n" + snapshot
+    suffix = "已恢复" if confirmation else "告警解除"
+    return f"{NOTIFICATION_BRAND}世界线收束 · 🟢 红莉栖的{name}{suffix}", body
+
+
 def notification_copy(alertname: str, labels: dict, alert: dict, status: str, severity: str) -> tuple[str, str]:
     resolved = status == "resolved"
     if alertname.startswith("E2E") or labels.get("service") == "E2E_TEST_ONLY":
         subject = "告警已解除" if resolved else "告警已触发"
         return f"{NOTIFICATION_BRAND}演练 · 🧪 {subject}", ""
+
+    job = labels.get("job")
+    if (alertname == "ScheduledJobFailed" and labels.get("subsystem") == "lab-memory"
+            and isinstance(job, str) and job in MEMORY_JOBS):
+        return memory_notification(job, resolved, alert)
 
     copy = ALERT_COPY.get(alertname)
     if copy is None:

@@ -16,13 +16,16 @@ export function registerMemoryServices(api: OpenClawPluginApi, config: AmadeusCo
   registerPrivateMemoryGuard(api);
   registerGroupIndex(api, config, async (host, settings, active) => {
     let ready = false;
-    const state = await reconcileGroupIndex(host, settings, active, undefined, undefined, async (scope,trusted) => {
+    const state = await reconcileGroupIndex(host, settings, active, undefined, undefined, async (scope,trusted,chunks) => {
       ready = await prepareGroupVectors(host,active,scope).catch(() => false);
       if (!ready) return;
       const {dir,path,key,origin} = scope;
-      const rows = readGroupRows(dir,path,key,origin,Date.now())
-        .filter(row => safeGroupEvidence(row.text));
+      const records = readGroupRows(dir,path,key,origin,Date.now());
+      const rows = records.filter(row => safeGroupEvidence(row.text));
       const facts = await prepareFacts(host,scope,fitsPage(rows) ? [] : rows,trusted).catch(() => undefined);
+      if (records.length && await trusted()) {
+        host.logger.info('amadeus memory snapshot facts=' + records.length + ' chunks=' + chunks);
+      }
       if (active()) memoryHealth(host,'facts',facts === undefined ? 'error' : facts ? 'ok' : 'pending');
     }).catch(() => 'unavailable' as const);
     if (active()) memoryHealth(host,'index',ready && (state === 'current' || state === 'synced') ? 'ok' : 'error');

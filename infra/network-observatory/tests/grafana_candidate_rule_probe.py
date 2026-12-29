@@ -163,7 +163,7 @@ try:
     firing=[json.load(open(root+'/outbox/'+name)) for name in os.listdir(root+'/outbox') if name.endswith('.pending.json')]
     assert len(firing)==len(expected) and sum(event['severity']=='error' for event in firing)==6
     assert sum(event['severity']=='warning' for event in firing)==7
-    assert sum('LabMemory-daily' in event['headline'] for event in firing)==1
+    assert sum('红莉栖的每日记忆整理异常' in event['headline'] for event in firing)==1
     assert sum('VPS 流量达到预警线' in event['headline'] for event in firing)==1
     assert len([f for f in os.listdir(root+'/reminders') if f.endswith('.json')])==len(expected)-1
     for title in ('VPS Reality 主备切换持续异常','VPS Reality 通知积压'):
@@ -177,7 +177,7 @@ try:
         assert sum(title in event['headline'] for event in all_events)==1, title
     assert sum("Habitat 家居控制链路异常" in event["headline"] for event in all_events)==1
     assert sum("Habitat 家居控制链路已恢复" in event["headline"] for event in all_events)==1
-    assert sum('LabMemory-daily' in event['headline'] and event['severity']=='success' for event in all_events)==1
+    assert sum('红莉栖的每日记忆整理已恢复' in event['headline'] and event['severity']=='success' for event in all_events)==1
     bridge.reminders.due(bridge.dispatch_event, time.time()+15000)
     assert all(json.load(open(root+'/reminders/'+f))['status']=='resolved'
                for f in os.listdir(root+'/reminders') if f.endswith('.json'))

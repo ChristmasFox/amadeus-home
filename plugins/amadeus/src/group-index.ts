@@ -25,6 +25,11 @@ async function acquire(api: OpenClawPluginApi): Promise<Manager | null> {
 
 // Read only the derived state. OpenClaw owns chunking, embeddings, locking and publication.
 export function groupIndexState(file: string, path: string, hash: string) {
+  const result = inspectGroupIndex(file,path,hash);
+  return typeof result === 'number' ? 'current' : result;
+}
+
+function inspectGroupIndex(file: string, path: string, hash: string) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('BEGIN');
@@ -36,13 +41,13 @@ export function groupIndexState(file: string, path: string, hash: string) {
     const counts = db.prepare(`SELECT count(*) AS chunks, count(v.id) AS vectors
       FROM memory_index_chunks c LEFT JOIN memory_index_chunks_vec_rowids v ON v.id=c.id
       WHERE c.source='memory' AND c.path=?`).get(path);
-    return counts?.chunks && counts.chunks === counts.vectors ? 'current' : 'incomplete';
+    return typeof counts?.chunks === 'number' && counts.chunks > 0 && counts.chunks === counts.vectors ? counts.chunks : 'incomplete';
   } finally { db.close(); }
 }
 
 export async function reconcileGroupIndex(api: OpenClawPluginApi, config: AmadeusConfig, active: () => boolean,
   open = acquire, provenance = readGroupProvenance,
-  onCurrent?: (scope: {dir:string;path:string;key:string;hash:string;origin:NoteOrigin}, trusted: () => Promise<boolean>) => Promise<void>) {
+  onCurrent?: (scope: {dir:string;path:string;key:string;hash:string;origin:NoteOrigin}, trusted: () => Promise<boolean>, chunks:number) => Promise<void>) {
   const group = mainLabGroup(config.labChatterGroupTargetFile);
   if (!group || !active()) return 'inactive';
   const key = `agent:main:whatsapp:group:${group}:thread:whatsapp-account-${config.ownerWhatsappAccountId}`;
@@ -65,10 +70,10 @@ export async function reconcileGroupIndex(api: OpenClawPluginApi, config: Amadeu
   const trusted = async () => Boolean(await verified());
   const origin = await verified();
   if (!origin) return 'unverified';
-  const state = groupIndexState(file, path, hash);
-  if (state === 'current') {
-    await onCurrent?.({ dir:workspaceDir,path,key,hash,origin },trusted);
-    return state;
+  const state = inspectGroupIndex(file, path, hash);
+  if (typeof state === 'number') {
+    await onCurrent?.({ dir:workspaceDir,path,key,hash,origin },trusted,state);
+    return 'current';
   }
   const manager = await open(api);
   if (!manager) return 'unavailable';
@@ -80,9 +85,9 @@ export async function reconcileGroupIndex(api: OpenClawPluginApi, config: Amadeu
     await manager.sync({ reason: 'amadeus-group-memory', force: false });
   } finally { await manager.close?.(); }
   if (!await trusted()) return 'changed';
-  const after = groupIndexState(file, path, hash);
-  if (after !== 'current') return after;
-  await onCurrent?.({ dir:workspaceDir,path,key,hash,origin },trusted);
+  const after = inspectGroupIndex(file, path, hash);
+  if (typeof after !== 'number') return after;
+  await onCurrent?.({ dir:workspaceDir,path,key,hash,origin },trusted,after);
   return 'synced';
 }
 

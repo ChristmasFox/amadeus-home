@@ -38,6 +38,17 @@ class ReminderTests(unittest.TestCase):
     def dispatch(self, event):
         return bridge.deliver_to_dir(event, str(self.outbox))
 
+    def test_memory_impact_survives_reminder(self):
+        labels = dict(alertname="ScheduledJobFailed", subsystem="lab-memory", job="LabMemory-index", severity="warning")
+        alert = dict(SAMPLE_WEBHOOK_PAYLOAD["alerts"][0], labels=labels)
+        self.event = bridge.build_outbox_events({"status":"firing", "alerts":[alert]})[0]
+        self.observe("ScheduledJobFailed")
+        self.mark_sent(self.incident)
+        self.store.due(self.dispatch, 100 + bridge.DEFAULT_REPEAT_SECONDS)
+        reminder = json.loads(next(self.outbox.glob("*.pending.json")).read_text())
+        self.assertIn("红莉栖的记忆同步异常（持续故障提醒）", reminder["headline"])
+        self.assertIn("自然联想和主动冒泡", reminder["summary"])
+
     def test_repeats_after_interval_and_waits_for_previous_delivery(self):
         self.observe()
         interval = bridge.DEFAULT_REPEAT_SECONDS

@@ -16,6 +16,14 @@ def log(message, minute=0):
 
 
 class MemoryMetrics(unittest.TestCase):
+    def test_snapshot_only_accepts_complete_numeric_pairs(self):
+        rows = [log("memory snapshot facts=7 chunks=2"), log("memory snapshot facts=13 chunks=3"),
+                log("memory snapshot facts=14 chunks=5 private"), log("memory snapshot facts=15 chunks=0")]
+        data = studio.aggregate(0, 60, {}, rows, [], True)
+        self.assertIn('lab_memory_snapshot{kind="facts"} 13 ', data)
+        self.assertIn('lab_memory_snapshot{kind="chunks"} 3 ', data)
+        self.assertEqual(data.count('lab_memory_snapshot'), 2)
+
     def test_only_protocol_events_and_latest_worker_state(self):
         events = ["index result=error", "index result=ok", "recall result=empty",
                   "write result=error", "digest result=ok private", "other result=ok"]

@@ -71,6 +71,11 @@ def sticker(event, orders, ts, counts):
 
 
 def plugin(message, orders, ts, counts):
+    snapshot = re.fullmatch(r"memory snapshot facts=([1-9][0-9]{0,14}) chunks=([1-9][0-9]{0,14})", message)
+    if snapshot:
+        counts['lab_memory_snapshot{kind="facts"}'] = int(snapshot[1])
+        counts['lab_memory_snapshot{kind="chunks"}'] = int(snapshot[2])
+        return
     event = re.fullmatch(r"memory stage=(daily|index|facts|digest|write|lookup|recall|post) result=(ok|empty|retry|pending|error)", message)
     if event:
         stage, result = event.groups()
