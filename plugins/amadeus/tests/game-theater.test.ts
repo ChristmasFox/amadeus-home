@@ -104,3 +104,30 @@ test('switching stages resets the scene clock and terminal evidence selects the 
     assert.ok(frames.every(frame => !frame.includes('游戏已运行')));
   }
 });
+
+test('clock stays anchored after events, retries only an edit and continues beyond three minutes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  const frames: string[] = [];
+  let sends = 0, edits = 0;
+  const theater = gameTheater(() => true, async receipt => {
+    sends++;
+    receipt.play(async text => {
+      if (++edits === 1) throw Error('temporary');
+      frames.push(text);
+    });
+  });
+  const tick = async (ms: number) => { t.mock.timers.tick(ms); await setImmediate(); };
+  theater.progress('wake');
+  await tick(7000);
+  theater.progress('awake');
+  await setImmediate();
+  await tick(1000);
+  assert.match(frames.at(-1)!, /已上线 00:08/);
+  await tick(12000);
+  assert.match(frames.at(-1)!, /已上线 00:20/);
+  for (let i = 0; i < 9; i++) await tick(20000);
+  assert.match(frames.at(-1)!, /03:20/);
+  await theater.finish('running');
+  assert.equal(sends, 1);
+  assert.equal(edits, frames.length + 1);
+});

@@ -809,6 +809,16 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     afterWhatsAppCaption: deliveryRuns.afterWhatsAppCaption.bind(deliveryRuns),
     createWhatsAppPlan(port: WhatsAppDeliveryPort) {
       let visible = false;
+      let taskReceipt = false;
+      // Provider acceptance belongs to this inbound message, never the next turn.
+      const progressText: WhatsAppDeliveryPort['sendText'] = async (text, progress, receipt) => {
+        const sent = await port.sendText(text, progress, receipt);
+        if (sent.messageId && receipt && progress) {
+          visible = true;
+          taskReceipt = true;
+        }
+        return sent;
+      };
       let deferred = false;
       const artPlan: ArtPlan = {};
       let finalized = false;
@@ -847,7 +857,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       let runId = `whatsapp:${port.accountId}:${port.conversationId}:${port.messageId}`;
       deliveryRuns.start({ runId, sessionKey: port.sessionKey, channel: 'whatsapp', origin: port.inboundVoice ? 'inbound_voice' : 'external_user' }, { bindSession: false });
       const prepare = async (payload: unknown, info: { kind: string }) => {
-        if (info.kind !== 'final' || duplicateArtwork(runId) || deliveryRuns.delegationFor(runId,port.sessionKey) || deliveryRuns.directArtFor(runId, port.sessionKey) || deliveryRuns.stickerFor(runId, port.sessionKey)) return null;
+        if (taskReceipt || info.kind !== 'final' || duplicateArtwork(runId) || deliveryRuns.delegationFor(runId,port.sessionKey) || deliveryRuns.directArtFor(runId, port.sessionKey) || deliveryRuns.stickerFor(runId, port.sessionKey)) return null;
         if (isResetStatusNotice(payload)) {
           ackResetByReaction();
           return null;
@@ -998,7 +1008,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel: envelope.channel, caption_source: captionSource })}`);
         }
       };
-      completionPorts.set(port.sessionKey, { messageId: port.messageId, progressText: port.sendText, openMayuri: port.openMayuri, beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
+      completionPorts.set(port.sessionKey, { messageId: port.messageId, progressText, openMayuri: port.openMayuri, beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
       if (completionPorts.size > 1024) completionPorts.delete(completionPorts.keys().next().value!);
       return {
         async resumeWhatsAppDelivery(envelope: DeliveryEnvelope, video?: string, delegatedVideo = false) {
@@ -1022,6 +1032,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           preparePayload: prepare,
           deliver: async (payload: unknown, info: { kind: string; amadeusIntent?: string }) => {
             if (info.kind !== 'final') return { visibleReplySent: false };
+            if (taskReceipt) return { visibleReplySent: true };
             if (isResetStatusNotice(payload)) {
               ackResetByReaction();
               return { visibleReplySent: true };
@@ -1076,7 +1087,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           if (deferred) return true;
           finalized = true;
           delete artPlan.runId;
-          if (duplicateArtwork(runId)) return true;
+          if (taskReceipt || duplicateArtwork(runId)) return true;
           const delegation = deliveryRuns.delegationFor(runId,port.sessionKey);
           const directArt = deliveryRuns.directArtFor(runId, port.sessionKey);
           const sticker = deliveryRuns.stickerFor(runId, port.sessionKey);
