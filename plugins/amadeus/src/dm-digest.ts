@@ -7,7 +7,8 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { resolveAgentWorkspaceDir } from 'openclaw/plugin-sdk/memory-core-host-engine-foundation';
 import { pendingRevision } from './association-turns.js';
 
-import { ownerRouting } from './config.js';
+import { dailyGroupMemory } from './daily-group-memory.js';
+import { ownerRouting, type AmadeusConfig } from './config.js';
 import { assistantHistoryParts } from './delivery-decoder.js';
 import { shanghaiDay, validDay } from './memory-calendar.js';
 import { contentHash, managedSection, readManagedNote, serializedFileWrite } from './memory-store.js';
@@ -460,6 +461,7 @@ export function ownerLookups(api: OpenClawPluginApi, dependencies: OwnerDependen
 }
 
 export interface DigestDependencies extends OwnerDependencies {
+  config?: AmadeusConfig;
   complete?: Completer;
   now?: () => number;
 }
@@ -549,8 +551,11 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
 
   api.on('before_reset', (event, context) => { void refresh(context.sessionKey, context.workspaceDir, event.messages, 'reset'); });
   api.on('before_compaction', (event, context) => { void refresh(context.sessionKey, context.workspaceDir, event.messages, 'compact'); });
+  const daily = dependencies.config && dailyGroupMemory(api, dependencies.config);
   api.on('agent_end', (event, context) => {
-    if (event.success) void refresh(context.sessionKey, context.workspaceDir, event.messages, 'stale');
+    if (!event.success) return;
+    void refresh(context.sessionKey, context.workspaceDir, event.messages, 'stale');
+    daily?.(context);
   });
   const logOnce = onceLogger(api);
   api.on('before_prompt_build', (_event, context) => {

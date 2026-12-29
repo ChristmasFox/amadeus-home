@@ -68,6 +68,7 @@ export type RememberRequest = {
   scope: MemoryScope;
   relativePath?: string;
   initialHeader?: string;
+  dailyGroup?: { snapshot: string; additional: string[]; current(): boolean };
   classifyGroup?: Infer;
   verifyGroup?: (hash:string) => Promise<boolean>;
   markProvenance?: ProvenanceMarker | undefined;
@@ -244,12 +245,16 @@ export function groupMemoryHeader(sessionKey: string) {
   return `# 群聊独立记忆\n\nSession Key: ${sessionKey}\n\n`;
 }
 
-export function readGroupFacts(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number) {
-  if (source.originClass !== 'agent' || source.sessionKey !== sessionKey) return [];
+export function readGroupFacts(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number, strict = false) {
+  function unavailable(): string[] {
+    if (strict) throw new Error('unverified group memory');
+    return [];
+  }
+  if (source.originClass !== 'agent' || source.sessionKey !== sessionKey) return unavailable();
   const content = readManagedNote(workspaceDir, path)?.content;
-  if (!content || sha256(content) !== source.fileHash || !content.startsWith(groupMemoryHeader(sessionKey))) return [];
+  if (!content || sha256(content) !== source.fileHash || !content.startsWith(groupMemoryHeader(sessionKey))) return unavailable();
   const section = splitSection(content);
-  if (!section || section === 'invalid') return [];
+  if (!section || section === 'invalid') return unavailable();
   const today = shanghaiDay(sentAt);
   return datedFacts(section.lines, 'public').filter(row => !row.automatic && row.day <= today).map(row => row.text);
 }
@@ -521,6 +526,9 @@ function applyObservations(section: Section, request: Observation): string[] | R
 export function rememberFact(request: RememberRequest): Promise<RememberResult> {
   const relativePath = request.relativePath ?? FILE_FOR_SCOPE[request.scope];
   const group = request.scope === 'public' && relativePath.startsWith('memory/sessions/');
+  const daily = request.action !== 'observe' && request.dailyGroup;
+  if (daily && (!group || request.action !== 'add' || !request.verifyGroup || !request.markProvenance ||
+      daily.additional.length > 2)) return Promise.resolve(refuse('automatic_refused'));
   const automatic = request.action === 'observe' ? request : undefined;
   if (automatic && (request.scope !== 'private' ||
       relativePath !== FILE_FOR_SCOPE.private || request.initialHeader !== undefined ||
@@ -543,6 +551,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const existing = await readCurrent();
       const before = existing?.content ?? request.initialHeader ?? '';
+      if (daily && (sha256(before) !== daily.snapshot || !daily.current())) return refuse('concurrent_edit');
       if (automatic && before.length > FILE_BUDGET.private) return refuse('file_too_large');
       const section = splitSection(before) ?? newSection(before);
       if (section === 'invalid') return refuse('invalid_managed_section');
@@ -597,11 +606,22 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         if (!day) return refuse('invalid_request');
         if (request.scope === 'private') bullets = withoutAutomaticMatch(bullets, cleaned.text);
         const targetExists = containsFact(bullets, cleaned.text, weeklyKey);
-        if (unchanged || (!previous && targetExists)) {
+        if (unchanged || (!previous && targetExists && !daily)) {
           return { ok: true, status: 'duplicate', file: relativePath, scope: request.scope, provenance: 'unchanged' };
         }
         if (!targetExists) {
           bullets = [...bullets, `- (${day}) ${cleaned.text}${section.newline}`];
+        }
+      }
+      if (daily) {
+        const day = shanghaiDay(request.now?.getTime() ?? Date.now());
+        for (const item of daily.additional) {
+          const extra = sanitizeEntry(item, 'public');
+          if ('reason' in extra) return refuse(extra.reason);
+          if (!containsFact(bullets, extra.text)) bullets = [...bullets, `- (${day}) ${extra.text}${section.newline}`];
+        }
+        if (bullets === section.lines) {
+          return { ok: true, status: 'duplicate', file: relativePath, scope: 'public', provenance: 'unchanged' };
         }
       }
       const compacted = recentStart(bootstrapLines(bullets, request.scope), request.scope) > 0;
@@ -636,7 +656,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
         const current = await readCurrent();
         if (current?.content !== existing?.content) continue;
         if (request.relativePath) await mkdir(dirname(file), { recursive: true, mode: 0o755 });
-        committed = await atomicWriteFile(file, after, existing?.mode ?? 0o644, existing, automatic && (() => automatic.stillCurrent()));
+        committed = await atomicWriteFile(file, after, existing?.mode ?? 0o644, existing, daily ? daily.current : automatic && (() => automatic.stillCurrent()));
         if (!committed) return refuse('automatic_refused');
       } finally {
         if (!committed) await rollback?.();

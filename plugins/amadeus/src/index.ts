@@ -53,7 +53,7 @@ export default definePluginEntry({
     registerRemember(api);
     registerOwnerAssociation(api);
     registerTruncatedOutputGuard(api);
-    registerDmDigest(api);
+    registerDmDigest(api, { config });
     registerMemoryOwnerOnly(api);
     registerPrivateMemoryGuard(api);
     registerIdentity(api);

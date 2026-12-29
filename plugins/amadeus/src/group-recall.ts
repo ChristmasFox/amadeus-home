@@ -5,6 +5,10 @@ import { shanghaiDay } from './memory-calendar.js';
 // require explicit model approval, even for rows passing this check.
 const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>@{}\x60]|密码|口令|密钥|验证码|身份证|手机号|住址|token|passwd|password|secret|api[-_ ]?key|https?:|www\.|\d{5}|[a-z0-9_-]{24}/iu;
 
+export function safeGroupEvidence(value: string) {
+  return !unsafe.test(value);
+}
+
 function recentText(message: unknown): string {
   const m = message as { role?: string; content?: unknown };
   if (m?.role !== 'user') return '';

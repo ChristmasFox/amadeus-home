@@ -198,6 +198,19 @@ the snippet cutoff, the guard can return the verified line with its line
 number. It skips linked files, obsolete snippets and duplicate matches
 for the same group fact across overlapping chunks.
 
+After a successful main-group WhatsApp turn, Kurisu checks for a daily
+reset in the active transcript. The day starts at 04:00 Shanghai time.
+An idle reset alone cannot trigger consolidation. A manual reset cuts off
+older evidence. The model reads the available group digest and existing
+group notes for context and selects up to three prior-day statements by
+index. Only eligible messages from reviewed senders in this group qualify.
+The scan covers up to 600 recent inputs and 18,000 characters. The plugin
+checks the sources again and appends the selected messages with their
+reviewed speaker names in one write. Corrections and deletions stay manual.
+A per-session checkpoint in `.amadeus-private` prevents repeated work across
+restarts. Failures leave the day eligible for retry on a later turn after
+30 minutes. Logs report the outcome without names or message text.
+
 The plugin updates digests in the background through the configured chat
 model. The owner's direct chats use `.amadeus-private/dm-digest.md`. Other
 chats use per-session files in `.amadeus-private/sessions/`. Both locations

@@ -102,6 +102,25 @@ export function groupAddressing(config: AmadeusConfig, groupId: string): Address
   return identityStore(config).listAddressing('group', groupId);
 }
 
+/** Use only reviewed, unambiguous names bound to this exact WhatsApp group. */
+export function reviewedGroupSenders(config: AmadeusConfig, groupId: string) {
+  const store = identityStore(config);
+  const records = store.listAddressing('group', groupId);
+  const names = new Map<string, string>();
+  const rows = store.db.prepare(`
+    SELECT platform_user_id, min(person_id) AS person FROM channel_identities
+    WHERE channel='whatsapp' AND conversation_id=?
+    GROUP BY platform_user_id HAVING count(DISTINCT person_id)=1
+  `).all(groupId);
+  for (const row of rows) {
+    const member = records.find(r => r.personId === row.person);
+    if (member && records.filter(r => r.addressAs === member.addressAs).length === 1) {
+      names.set(String(row.platform_user_id), member.addressAs);
+    }
+  }
+  return names;
+}
+
 /** Only borrow an open store. Opening or refreshing it can write presets. */
 export function prepareGroupAddressing(config: AmadeusConfig, groupId: string) {
   const store = stores.get(storeKey(config));
