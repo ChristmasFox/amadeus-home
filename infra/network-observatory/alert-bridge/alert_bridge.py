@@ -296,7 +296,7 @@ MEMORY_JOBS = {
     "LabMemory-write": ("长期记忆写入", "整理出的新记忆未能确认写入，稍后回忆时可能找不到。",
                         "后续巡检会重新核对未完成的记录。", ""),
     "LabMemory-lookup": ("向量检索", "检索相关记忆时出错或超时。红莉栖可能要从更多笔记里查找答案。", "", ""),
-    "LabMemory-recall": ("自然联想", "红莉栖在回复时没能完成记忆筛选，可能接不上之前聊过的话题。", "", ""),
+    "LabMemory-recall": ("自然联想", "近 10 分钟内，记忆筛选连续失败或失败率偏高。红莉栖可能接不上之前聊过的话题。", "", ""),
     "LabMemory-post": ("主动冒泡", "红莉栖没能为主动发言选出可用的记忆，可能不会提起相关往事。", "", ""),
 }
 
@@ -339,6 +339,8 @@ def memory_notification(job: str, resolved: bool, alert: dict) -> tuple[str, str
         body = "Grafana 已解除这条告警，实际状态仍需下一次检查确认。"
     else:
         body = confirmation or "最近 10 分钟没有再记录到失败。实际效果还需下一次调用确认。"
+        if job == "LabMemory-recall":
+            body = "近 10 分钟内的失败情况已低于告警阈值。实际效果还需下一次调用确认。"
         if job == "LabMemory-index":
             try:
                 snapshot = memory_snapshot(time.time())

@@ -184,6 +184,7 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
         continue;
       }
       if (historyVotes === pages.length && input.mode === 'reply' && pool === notes) {
+        memoryHealth(api,stage,'empty');
         input.reviewHistory?.(current);
         return;
       }

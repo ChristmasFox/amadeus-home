@@ -66,7 +66,16 @@ with tempfile.TemporaryDirectory(prefix="ano-availability-test-") as root:
         assert not failures(now+1)
         calls = {"LabMemory-"+name for name in ("write","digest","recall","lookup","post")}
         write([f'lab_memory_events{{job="{job}",result="error"}} 1 {(now+2)*1000}' for job in calls])
-        assert failures(now+3) == calls
+        recall = {"LabMemory-recall"}
+        assert failures(now+3) == calls - recall
+        for i,(attempts,errors,peak,alarm) in enumerate([
+                (1,1,1,False), (2,2,2,False), (3,3,3,True), (4,3,2,False),
+                (5,2,2,False), (10,3,1,True), (11,3,1,False), (20,3,3,True), (0,0,0,False)]):
+            at = now+4+i
+            write([f'lab_memory_recall_{name}{{job="LabMemory-recall"}} {value} {at*1000}'
+                   for name,value in zip(("attempts","failures","streak"),(attempts,errors,peak))])
+            actual = failures(at)
+            assert actual == (calls if alarm else calls-recall), (i,actual)
         assert failures(now+660) == workers - {"LabMemory-daily"}
         assert failures(now+1500) == workers
         print("PASS memory stages, abstention, recovery and missing heartbeats")

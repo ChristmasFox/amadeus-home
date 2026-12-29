@@ -16,6 +16,18 @@ def log(message, minute=0):
 
 
 class MemoryMetrics(unittest.TestCase):
+    def test_recall_window_preserves_same_second_order_across_polls(self):
+        history = []
+        def poll(m, results, expected):
+            rows = [log("memory stage=recall result=" + result, m) for result in results]
+            data = studio.aggregate(m*60, (m+1)*60, {}, rows, [], True, history)
+            for name, value in zip(("attempts","failures","streak"), expected):
+                self.assertIn(f'lab_memory_recall_{name}{{job="LabMemory-recall"}} {value} ', data)
+        poll(0, ["error", "retry", "error"], (2,2,2))
+        poll(1, ["error", "empty", "error", "ok"], (6,4,3))
+        poll(10, [], (4,2,1))
+        poll(11, [], (0,0,0))
+
     def test_snapshot_only_accepts_complete_numeric_pairs(self):
         rows = [log("memory snapshot facts=7 chunks=2"), log("memory snapshot facts=13 chunks=3"),
                 log("memory snapshot facts=14 chunks=5 private"), log("memory snapshot facts=15 chunks=0")]
@@ -32,7 +44,7 @@ class MemoryMetrics(unittest.TestCase):
         self.assertIn('lab_memory_events{job="LabMemory-index",result="error"} 1 ', data)
         self.assertIn('lab_memory_events{job="LabMemory-recall",result="empty"} 1 ', data)
         self.assertIn('lab_memory_events{job="LabMemory-write",result="error"} 1 ', data)
-        self.assertEqual(data.count("lab_memory_"), 5)
+        self.assertEqual(data.count("lab_memory_"), 8)
 
 
 def sticker(stage, minute=0, order="f"*16, **fields):
@@ -108,7 +120,7 @@ class StudioTests(unittest.TestCase):
                 studio.collect(True)
             self.assertFalse(cursor.exists())
             studio.collect(True)
-            self.assertEqual(json.loads(cursor.read_text()), {"end": 86460, "orders": {}})
+            self.assertEqual(json.loads(cursor.read_text()), {"end": 86460, "orders": {}, "recall": []})
             studio.collect(True)
             self.assertEqual(run.call_count, 4)
             self.assertEqual(run.call_args_list[1].kwargs["input"], run.call_args_list[3].kwargs["input"])

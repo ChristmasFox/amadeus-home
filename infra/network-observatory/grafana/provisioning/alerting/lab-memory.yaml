@@ -27,7 +27,7 @@ groups:
                 (max by(job) (max_over_time(lab_memory_events{job="LabMemory-digest",result="error"}[10m])) or label_set(vector(0),"job","LabMemory-digest")) or
                 (max by(job) (max_over_time(lab_memory_events{job="LabMemory-write",result="error"}[10m])) or label_set(vector(0),"job","LabMemory-write")) or
                 (max by(job) (max_over_time(lab_memory_events{job="LabMemory-lookup",result="error"}[10m])) or label_set(vector(0),"job","LabMemory-lookup")) or
-                (max by(job) (max_over_time(lab_memory_events{job="LabMemory-recall",result="error"}[10m])) or label_set(vector(0),"job","LabMemory-recall")) or
+                ((last_over_time(lab_memory_recall_streak{job="LabMemory-recall"}[6m]) >= 3) or ((last_over_time(lab_memory_recall_failures{job="LabMemory-recall"}[6m]) >= 3) and (last_over_time(lab_memory_recall_attempts{job="LabMemory-recall"}[6m]) >= 5) and (last_over_time(lab_memory_recall_failures{job="LabMemory-recall"}[6m]) * 10 >= last_over_time(lab_memory_recall_attempts{job="LabMemory-recall"}[6m]) * 3)) or label_set(vector(0),"job","LabMemory-recall")) or
                 (max by(job) (max_over_time(lab_memory_events{job="LabMemory-post",result="error"}[10m])) or label_set(vector(0),"job","LabMemory-post"))
               instant: true
               intervalMs: 1000

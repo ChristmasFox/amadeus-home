@@ -37,6 +37,8 @@ class MemoryCopy(unittest.TestCase):
                 self.assertTrue(item["summary"].endswith("El Psy Kongroo"))
             self.assertIn("已恢复" if confirmed else "告警解除", last["headline"])
             self.assertIn("告警解除", event(job, "resolved", grafana_state_reason="Paused")["headline"])
+        self.assertIn("失败率偏高", event("LabMemory-recall")["summary"])
+        self.assertIn("低于告警阈值", event("LabMemory-recall", "resolved")["summary"])
         snapshot.assert_called_once()
         self.assertIn("执行失败", event("LabMemory-index", subsystem="elsewhere")["headline"])
         self.assertIn("执行失败", event("other")["headline"])

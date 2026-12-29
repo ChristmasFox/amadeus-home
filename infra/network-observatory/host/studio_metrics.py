@@ -81,6 +81,8 @@ def plugin(message, orders, ts, counts):
         stage, result = event.groups()
         job = f'job="LabMemory-{stage}"'
         counts[f'lab_memory_events{{{job},result="{result}"}}'] += 1
+        if stage == "recall" and result in ("error", "ok", "empty"):
+            return result == "error"
         if stage in ("daily", "index", "facts"):
             counts[f'lab_memory_ready{{{job}}}'] = int(result == "ok")
         return
@@ -97,8 +99,10 @@ def plugin(message, orders, ts, counts):
         counts['orders{kind="gif",result="failed"}'] += 1
 
 
-def aggregate(start, end, orders, logs, local, ready):
+def aggregate(start, end, orders, logs, local, ready, recall=None):
     buckets = {}
+    if recall is None:
+        recall = []
 
     def minute(ts):
         return buckets.setdefault(int(ts) // 60 * 60 + 60, Counter())
@@ -112,7 +116,9 @@ def aggregate(start, end, orders, logs, local, ready):
         except ValueError:
             continue
         if start <= ts < end:
-            plugin(match[2], orders, ts, minute(ts))
+            failed = plugin(match[2], orders, ts, minute(ts))
+            if failed is not None:
+                recall.append([ts, failed])
     for line in local:
         event = parse(line)
         ts, kind, result, ms = (event.get(k) for k in ("ts", "kind", "result", "ms"))
@@ -124,6 +130,15 @@ def aggregate(start, end, orders, logs, local, ready):
         counts[f'local{{kind="{kind}",result="{result}"}}'] += 1
         counts[f'local_seconds{{kind="{kind}"}}'] += ms / 1000
     current = minute(end - 1)
+    # Keep ordered terminal outcomes across collector runs. A retry is not a second turn.
+    recall[:] = sorted((item for item in recall if end - 600 <= item[0] < end), key=lambda item: item[0])
+    streak = peak = errors = 0
+    for _, failed in recall:
+        errors += int(failed)
+        streak = streak + 1 if failed else 0
+        peak = max(peak, streak)
+    for name, value in (("attempts", len(recall)), ("failures", errors), ("streak", peak)):
+        current[f'lab_memory_recall_{name}{{job="LabMemory-recall"}}'] = value
     current["ready"] = int(ready)
     current["heartbeat"] = 1
     return "".join(f"{name if name.startswith('lab_memory_') else 'studio_' + name} {value} {finish * 1000 - 1}\n"
@@ -171,14 +186,15 @@ def collect(apply):
     log = subprocess.run([*ORB, "docker", "logs", "--timestamps", "--since", str(start),
                           "--until", str(end), "openclaw"], check=True, timeout=25,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    recall = state.get("recall", [])
     payload = aggregate(start, end, orders, log.stdout.decode(errors="replace").splitlines(),
-                        local_events(), healthy())
+                        local_events(), healthy(), recall)
     if not apply:
         print(payload, end="")
         return
     subprocess.run([*ORB, "python3", "-c", IMPORT], input=payload.encode(), check=True, timeout=20)
     pending = {key: value for key, value in orders.items() if value[2] >= end - 86400}
-    atomic(cursor, json.dumps({"end": end, "orders": pending}).encode())
+    atomic(cursor, json.dumps({"end": end, "orders": pending, "recall": recall}).encode())
 
 
 def install():
