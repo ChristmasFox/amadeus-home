@@ -162,7 +162,12 @@ const functionNode=(name,source=corePatched)=>acornParse(source).body.find(node=
         observedInputs.push(input);
         return { kind: 'classified', text: input.text, ...(editing ? { requestRelation: { value: 'revise' } } : {}), duel: {value:duelAction, probability:1, confidence:1} };
       },
-      sharedArtwork: async (group, requester, message) => {
+      sharedArtwork: async (group, requester, message, turn) => {
+        assert.equal(turn.relation, 'revise');
+        if (turn.quote) {
+          assert.equal(turn.quote, 'selected');
+          return;
+        }
         sharedLookups.push({ group, requester, message });
         return { kind: 'image', type: 'image/png', path: 'group-reference.png' };
       },

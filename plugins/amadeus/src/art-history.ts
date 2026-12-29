@@ -1,3 +1,4 @@
+import { archiveWork } from './group-art-memory.js';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { stickerLimit, type ArtBrief, type ArtMedium, type StickerContinuation } from './mayuri-art.js';
@@ -52,7 +53,7 @@ function isValidEntry(value: unknown): value is Entry {
   return true;
 }
 
-function ensureLoaded(now: number): void {
+export function ensureLoaded(now: number): void {
   const file = persistencePath();
   if (!file || memory.loadedFrom === file) return;
   memory.loadedFrom = file;
@@ -62,6 +63,7 @@ function ensureLoaded(now: number): void {
     if (!Array.isArray(parsed)) return;
     const restored = parsed.filter(isValidEntry).filter((item) => item.expires > now).slice(-256);
     if (restored.length) {
+      for (const work of restored) archiveWork(work, undefined, true);
       const seen = new Set(memory.entries.map((item) => `${item.scope}\u0000${item.outputId}\u0000${item.idea}`));
       const merged = [...restored.filter((item) => !seen.has(`${item.scope}\u0000${item.outputId}\u0000${item.idea}`)), ...memory.entries];
       memory.entries = merged.slice(-256);
@@ -124,6 +126,10 @@ export function rememberArtBatch(brief: ArtBrief | undefined, outputId: string |
       ...(editable === undefined ? {} : { editable }) });
     if (memory.entries.length > 256) memory.entries.shift();
   }
+  if (works.length) archiveWork({ ...memory.entries.at(-1)!,
+    idea: works.map(w => w.idea).join('\n').slice(0, 16000),
+    caption: works.map(w => w.caption).filter(Boolean).join('\n').slice(0, 1200),
+  }, brief);
   savePersisted(now);
 }
 
@@ -195,7 +201,7 @@ export function trackNativeArt(brief: ArtBrief, medium: 'image' | 'animation', i
   const extra = Array.isArray(params.extraPrompts) ? params.extraPrompts.filter(v => typeof v === 'string').slice(0, 3) : [];
   const key = medium + ':' + id;
   if (memory.pending.has(key)) return;
-  memory.pending.set(key, { brief, prompts: [params.prompt, ...extra].map(excerpt), receipts: new Set(), expires: now + ttl });
+  memory.pending.set(key, { brief, prompts: [params.prompt, ...extra].map(text => text.slice(0, 16000)), receipts: new Set(), expires: now + ttl });
   if (memory.pending.size > 128) memory.pending.delete(memory.pending.keys().next().value!);
 }
 
@@ -206,8 +212,8 @@ export function nativeArtReceipt(group: string, medium: 'image' | 'animation', i
   if (!pending || pending.brief.group !== group || pending.receipts.has(messageId) || pending.receipts.size >= 4) return;
   const index = pending.receipts.size;
   pending.receipts.add(messageId);
-  rememberArt(pending.brief, messageId, medium, pending.prompts[index] ?? pending.prompts[0]!);
-  if (medium === 'image' && image && pending.prompts.length === 1) bindArtwork(pending.brief, messageId, image, deliveredBy);
+  rememberArt(pending.brief, messageId, medium, pending.prompts[index] ?? pending.prompts[0]!, image?.caption ?? '');
+  if (medium === 'image' && image) bindArtwork(pending.brief, messageId, image, deliveredBy);
 }
 
 export function bindArtwork(brief: ArtBrief, outputId: string, image: NonNullable<Entry['image']>, deliveredBy = brief.sender) {
@@ -220,6 +226,7 @@ export function bindArtwork(brief: ArtBrief, outputId: string, image: NonNullabl
   entry.deliveredBy = deliveredBy;
   entry.image = { kind: 'attachment', assetId, mimeType, disposition: 'inline', fileName: 'reference', sha256,
     ...(byteSize ? { byteSize } : {}) };
+  archiveWork(entry, brief);
   savePersisted(Date.now());
 }
 

@@ -643,6 +643,13 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     }
     return;
   }
+  const selected = deliveryRuns.artBrief(runId, port.sessionKey)?.selection?.mode;
+  if ((selected === 'edit' || selected === 'inspire') &&
+      (input.action === 'edit' || input.action === 'create' || input.action === 'animate')) {
+    input = { ...input, referenceMode: selected, ...(input.extras ? {
+      extras: input.extras.map(extra => extra.prompt ? { ...extra, referenceMode: selected } : extra),
+    } : {}) };
+  }
   const delegate = !direct && actor !== 'mayuri';
   const batch = !!input.extras?.length;
   const submitted = 1 + (input.extras?.length ?? 0);

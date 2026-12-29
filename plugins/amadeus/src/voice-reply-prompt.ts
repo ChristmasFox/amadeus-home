@@ -1,4 +1,5 @@
 import { speechPlanPrompt } from './speech-plan.js';
+import { artContext, continuityHint } from './group-art-memory.js';
 import { recentArt, historyHint } from './art-history.js';
 import { duplicateArtwork } from './art-delegate.js';
 import { submissionFailures, CREATOR_OPTIONS, ART_REFERENCE_GUIDANCE, MAYURI_CREATIVE_DIRECTION, STICKER_LETTERING, STICKER_LIMITS } from './mayuri-art.js';
@@ -126,7 +127,8 @@ export function registerVoiceReplyPrompt(api: OpenClawPluginApi, boundaryOptions
       if ((origin === 'external_user' || origin === 'inbound_voice') && context.runId && context.sessionKey) {
         try {
           const brief = deliveryRuns.artBrief(context.runId, context.sessionKey);
-          const previous = recentArt(brief);
+          if (brief && (brief.selection || brief.author)) mentionHints.push(continuityHint + JSON.stringify(artContext(brief)));
+          const previous = brief?.selection ? undefined : recentArt(brief);
           if (previous) mentionHints.push(historyHint + JSON.stringify(previous));
           const orders = brief?.orders?.recent();
           if (orders?.length) {

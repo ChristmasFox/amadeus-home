@@ -65,7 +65,9 @@ export async function generateGif(api: OpenClawPluginApi, input: Gif, turn: Turn
   const configuredLogicalModel = (typeof configured === 'string' ? configured : configured?.primary)?.trim();
   if (!configuredLogicalModel) throw Error('animation_image_model_unconfigured');
   const available = turn.references ?? animationReferencePaths(turn.session, turn.runId);
-  const mode = animationReferenceMode(input, available.length > 0);
+  const selection = deliveryRuns.artBrief(turn.runId, turn.session)?.selection;
+  const mode = selection?.mode === 'edit' || selection?.mode === 'inspire'
+    ? selection.mode : animationReferenceMode(input, available.length > 0);
   const paths = mode === 'none' ? [] : available;
   if (mode !== 'none' && !paths.length) throw Error('animation_reference_missing');
   if (paths.length) progress?.('preparing');

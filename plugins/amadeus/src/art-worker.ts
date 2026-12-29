@@ -1,3 +1,4 @@
+import { artContext, continuityHint } from './group-art-memory.js';
 import { recentArt, historyHint } from './art-history.js';
 import { randomUUID } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -46,6 +47,7 @@ export class SubmissionFailure extends Error {
   }
 }
 type Ticket = StickerQuantity & {
+  selection?: ArtBrief['selection'];
   transparent?: boolean;
   duel: boolean; medium: ArtMedium; references: number; animatedReference: boolean;
   textOnlyNew?: boolean;
@@ -133,6 +135,7 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
     if (message) return { work: { action, question: message }, aside: '' };
     return;
   }
+  if (ticket.selection?.mode === 'clarify') return;
   if (quality !== undefined && !artQuality(quality)) return;
   const line = taskIntro({ receiptText: aside });
   if (ticket.medium === 'sticker') {
@@ -150,7 +153,8 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
       : input }, aside: line };
   }
   if ((action !== 'image' && action !== 'animation') || action !== ticket.medium || !validArtPrompt(prompt)) return;
-  const referenceMode = rest.referenceMode === undefined ? (ticket.references ? 'inspire' : 'none')
+  const selectedMode = ticket.selection?.mode;
+  const referenceMode = selectedMode === 'edit' || selectedMode === 'inspire' ? selectedMode : rest.referenceMode === undefined ? (ticket.references ? 'inspire' : 'none')
     : referenceModes.find(mode => mode === rest.referenceMode);
   if (!referenceMode || (!ticket.references && referenceMode !== 'none')) return;
   const plan = { prompt, quality: artQuality(quality) ?? 'auto', referenceMode,
@@ -236,9 +240,10 @@ export async function askMayuri(
   const requested = medium === 'sticker' && !brief.duel ? quantity?.requestedCount : undefined;
   const stickerKind = medium === 'sticker' && !brief.duel ? quantity?.stickerKind : undefined;
   const ticket: Ticket = {
+    selection: brief.selection,
     ...(brief.continuation?.transparent ? { transparent: true } : {}),
     duel: !!brief.duel, medium, references: refs.length, animatedReference: refs.some(ref => isAnimatedSticker(ref.buffer)),
-    textOnlyNew: refs.length === 0 && !brief.duel,
+    textOnlyNew: refs.length === 0 && !brief.duel && !brief.selection,
     ...(requested ? { requestedCount: requested } : {}), ...(stickerKind ? { stickerKind } : {}), submit,
   };
   tickets.set(key, ticket);
@@ -249,7 +254,7 @@ export async function askMayuri(
   };
   const expire = () => fail(!signal.aborted);
   stop.addEventListener('abort', expire, { once: true });
-  const previous = brief.continuation?.previous ?? recentArt(brief);
+  const previous = brief.continuation?.previous ?? (brief.selection ? undefined : recentArt(brief));
   const job = {
     sessionKey: key,
     idempotencyKey: key,
@@ -267,6 +272,7 @@ export async function askMayuri(
         ? '你是椎名真由理。这是群友直接交给你的创作任务。用 amadeus_workshop 提交一次。参数被明确退回时可以在本单内修正，提交成功就结束。交付、接单反应和小剧场都由系统负责。'
         : '你是椎名真由理。这是同伴私下交给你的创作任务。用 amadeus_workshop 提交一次。参数被明确退回时可以在本单内修正，提交成功就结束。交付、接单反应和小剧场都由系统负责。',
       persona,
+      !brief.duel && continuityHint,
       brief.continuation
         ? 'previous 是本次续作已绑定的上一套贴纸。保持同一主题和角色，按 request 更换要求的部分；handoff 仅是回执。为每张设计新动作或场景，按已指定的动静与张数提交。'
         : previous ? historyHint : undefined,
@@ -296,6 +302,7 @@ export async function askMayuri(
       from: brief.sender === 'mayuri' ? '群友' : brief.sender === 'main' ? '红莉栖' : '冈伦',
       medium,
       request: brief.request,
+      ...artContext(brief),
       ...(brief.recentContext?.length ? { recentContext: brief.recentContext } : {}),
       previous,
       handoff,
