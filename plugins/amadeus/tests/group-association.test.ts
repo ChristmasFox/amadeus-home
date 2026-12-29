@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { IdentityStore } from '@agent/identity';
@@ -51,7 +51,7 @@ async function fixture(t: TestContext, extra: string[] = []) {
   const ask = (input: Parameters<typeof groupAssociation>[2], infer: Parameters<typeof groupAssociation>[5],
       exclude: string[] = [], source = async () => origin) =>
     groupAssociation(api, config, input, now, exclude, infer, source);
-  return {ask,reply,target,file:join(workspaceDir,relativePath),origin};
+  return {api,config,ask,reply,target,file:join(workspaceDir,relativePath),origin};
 }
 test('only verified speaker preferences enter replies, shared memories can inspire posts', async t => {
   const {ask,reply} = await fixture(t);
@@ -144,4 +144,29 @@ test('large notes still compare page winners and fail closed on incomplete resul
   assert.ok(selected?.hint.includes('第65期'));
   let calls = 0;
   assert.equal(await ask(reply,async()=>++calls === 1 ? {...pick,relation:'answer'} : undefined),undefined);
+});
+
+test('vector references use screened live rows, preserve full explicit recall and respect abstention',async t=>{
+  const {api,config,reply,file,origin} = await fixture(t);
+  const lines = (await readFile(file,'utf8')).split('\n');
+  const line = lines.findIndex(row=>row.endsWith(personal))+1;
+  const path = groupMemoryRelativePath(sessionKey);
+  const hit = {source:'memory',path,startLine:line,endLine:line,vectorScore:0.7,snippet:'伪造的笔记'};
+  const seen: unknown[] = [];
+  const search = async()=>[hit,hit,{...hit,path:'MEMORY.md',startLine:1},{...hit,startLine:1,vectorScore:0}];
+  const run = (explicit:boolean,lookup:Parameters<typeof groupAssociation>[7]=search) =>
+    groupAssociation(api,config,{...reply,explicit},now,[],async (_,state)=>{
+      seen.push((state as {notes:unknown[]}).notes);
+      return {};
+    },async()=>origin,lookup);
+  assert.equal(await run(false),undefined);
+  await run(true);
+  await run(false,async()=>{throw Error('offline');});
+  assert.deepEqual(seen,[
+    [{index:0,text:personal}],
+    [{index:0,text:personal},{index:1,text:shared}],
+    [{index:0,text:shared},{index:1,text:personal}],
+  ]);
+  await run(false,async()=>{origin!.fileHash='new';return [hit];});
+  assert.equal(seen.length,3);
 });

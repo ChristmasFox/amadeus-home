@@ -6,7 +6,8 @@ import { reviewedGroupSenders } from './identity.js';
 import { record, structured, type Infer } from './intent/structured.js';
 import { readWhatsAppAccountIdentitySync } from './lab-personas.js';
 import { mainLabGroup } from './lab-events.js';
-import { contentHash, readGroupFacts } from './memory-store.js';
+import { groupVectors, vectorOrder } from './group-vectors.js';
+import { contentHash, readGroupFacts, readGroupRows } from './memory-store.js';
 import { groupMemoryRelativePath, readGroupProvenance } from './remember.js';
 import { WORKSHOP_MODEL } from './thinking-level.js';
 
@@ -65,7 +66,7 @@ export function associationMessage(raw: string, identity?: { lid?: string; e164?
 
 export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusConfig, input: Reply | Post,
   now: number, exclude: readonly string[], infer: Infer = structured(api.config, WORKSHOP_MODEL, input.mode === 'post' ? 10000 : 4500, 600),
-  source = readGroupProvenance): Promise<Association | undefined> {
+  source = readGroupProvenance, search = groupVectors): Promise<Association | undefined> {
   try {
     const group = mainLabGroup(config.labChatterGroupTargetFile);
     if (!group) return;
@@ -81,9 +82,23 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
     const path = groupMemoryRelativePath(key);
     const origin = await source(dir, path);
     if (!origin) return;
-    const notes = readGroupFacts(dir, path, key, origin, now)
-      .filter(line => safeGroupEvidence(line) && (input.mode === 'reply' || !exclude.includes(contentHash(line))));
-    if (!notes.length) return;
+    const revision = origin.fileHash;
+    const rows = readGroupRows(dir, path, key, origin, now)
+      .filter(row => safeGroupEvidence(row.text) && (input.mode === 'reply' || !exclude.includes(contentHash(row.text))));
+    if (!rows.length) return;
+    let candidates = rows;
+    if (input.mode === 'reply' && message) {
+      const started = Date.now();
+      const hits = await search(api, { dir, path, key, hash: revision }, message).catch(() => []);
+      candidates = vectorOrder(rows, path, hits, input.explicit);
+      const fresh = await source(dir, path);
+      if (!fresh || fresh.fileHash !== revision || !readGroupFacts(dir, path, key, fresh, now).length ||
+          mainLabGroup(config.labChatterGroupTargetFile) !== group ||
+          configuredSessionWorkspaces(api, key)[0] !== dir) return;
+      api.logger?.info?.('amadeus group vectors mode=' + (candidates === rows ? 'full' : input.explicit ? 'ranked' : 'shortlist') +
+        ' candidates=' + candidates.length + ' elapsedMs=' + (Date.now() - started));
+    }
+    const notes = candidates.map(row => row.text);
     const speaker = () => input.mode === 'reply' ? reviewedGroupSenders(config, group).get(input.senderId) : undefined;
     const name = speaker();
     const context = input.mode === 'post'
@@ -127,7 +142,7 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
     const current = async () => {
       try {
         const latest = await source(dir, path);
-        return latest?.fileHash === origin.fileHash && mainLabGroup(config.labChatterGroupTargetFile) === group &&
+        return latest?.fileHash === revision && mainLabGroup(config.labChatterGroupTargetFile) === group &&
           configuredSessionWorkspaces(api, key)[0] === dir && speaker() === name &&
           readGroupFacts(dir, path, key, latest, now).some(row => contentHash(row) === hash);
       } catch { return false; }

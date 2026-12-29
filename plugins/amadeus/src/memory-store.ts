@@ -246,7 +246,14 @@ export function groupMemoryHeader(sessionKey: string) {
   return `# 群聊独立记忆\n\nSession Key: ${sessionKey}\n\n`;
 }
 
-export function readGroupFacts(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number, strict = false) {
+export function readGroupRows(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number) {
+  const lines: number[] = [];
+  return readGroupFacts(workspaceDir, path, sessionKey, source, sentAt, false, lines)
+    .map((text, i) => ({ line: lines[i]!, text }));
+}
+
+export function readGroupFacts(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number,
+  strict = false, lines?: number[]) {
   function unavailable(): string[] {
     if (strict) throw new Error('unverified group memory');
     return [];
@@ -257,7 +264,13 @@ export function readGroupFacts(workspaceDir: string, path: string, sessionKey: s
   const section = splitSection(content);
   if (!section || section === 'invalid') return unavailable();
   const today = shanghaiDay(sentAt);
-  return datedFacts(section.lines, 'public').filter(row => !row.automatic && row.day <= today).map(row => row.text);
+  const firstLine = section.before.split('\n').length + 1 + Number(Boolean(section.revisedAtMs));
+  const positions: number[] = [];
+  return datedFacts(section.lines, 'public', positions).flatMap((row, i) => {
+    if (row.automatic || row.day > today) return [];
+    lines?.push(firstLine + positions[i]!);
+    return [row.text];
+  });
 }
 
 function readSnapshot(workspaceDir: string, source?: NoteOrigin | null, last?: Snapshot): Snapshot | undefined {
