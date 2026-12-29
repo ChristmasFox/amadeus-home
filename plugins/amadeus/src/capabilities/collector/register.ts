@@ -37,7 +37,7 @@ const secret = '/run/secrets/amadeus_collector_token';
 const validToken = (value?: string): value is string => !!value && /^[\x21-\x7e]{32,256}$/u.test(value);
 
 const descriptions = {
-  claim: '发起当前发送者自己的采集器绑定。只用本人这条消息中的设备码。claimed 仍待本人确认，向本次申请人明确回复六位 challenge，提醒只在自己的申请和电脑号码一致时确认。',
+  claim: '发起当前发送者自己的采集器绑定。只用本人这条消息中的设备码。claimed 仍待本人确认，在当前主群直接展示六位公开核对号并提醒本人在电脑上比对确认。无需私聊，号码本身无法授权。',
   devices: '发现主群指定成员或全体的游戏电脑和可用指标目录。只读，按当前消息自动选人，目标不清先询问。',
   query: '读取主群游戏电脑当前数据。按原消息自动选择本人、指定成员、多人或全体，含主人 IBM。集体状态直接调用一次，逐机列出并比较同类新鲜指标。缺测或过期不表示关机或零，标注时间。',
   history: '对主群本人、指定成员、多人或所有电脑读取历史，按原消息选人。先用 devices 获取指标名。对比相同时间段的实测值，缺测不补零。',
@@ -83,7 +83,11 @@ function reply(action: Action, data: unknown) {
   const { state, challenge, metrics, ageSeconds, gameTitle } = data;
   if (action !== 'claim' && state === 'unbound') return result({ state });
   if (action === 'claim' && state === 'claimed' && typeof challenge === 'string' && /^\d{6}$/u.test(challenge))
-    return result({ state, challenge });
+    return textResult(
+      '申请已受理，等待电脑确认。请直接在当前主群用文字向申请人展示公开核对号【' + challenge +
+      '】（保留全部六位）。此号只用于比对，不能登录或授权，无需转私聊。仅当是本人发起且电脑显示相同号码时才点确认，不一致请拒绝。',
+      { state, challenge },
+    );
   if (action !== 'query' || state !== 'bound') return status('unavailable');
   if (metrics === undefined && ageSeconds === undefined) return result({ state, sample: 'missing' });
   if (!record(metrics) || typeof ageSeconds !== 'number' || !Number.isSafeInteger(ageSeconds) || ageSeconds < 0 ||
@@ -154,7 +158,9 @@ async function readGroup(api: OpenClawPluginApi, turn: Turn, infer: Infer, actio
   const decision = await infer(scopeQuestion, { message: turn.body, members: directory });
   if (!current()) return status('forbidden');
   if (!Value.Check(scope, decision))
-    return record(decision) && decision.clarify === true ? status('clarify_target') : status('not_authorized');
+    return decision == null ? status('unavailable') : textResult(
+      '本轮未明确要查的电脑，未执行查询。按上下文回应或在本群澄清，不要推断权限不足或绑定失败。', { status: 'clarify_target' },
+    );
   const all = decision.targets === 'all';
   const targets = decision.targets === 'all' ? members : decision.targets.map(n => members[n - 1]);
   if (!targets.length || targets.some(m => !m)) return status('clarify_target');

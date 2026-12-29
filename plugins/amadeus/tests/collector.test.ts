@@ -8,7 +8,7 @@ import { IdentityStore, TEST_GROUP_IDS } from '@agent/identity';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { registerCollector } from '../src/capabilities/collector/register.js';
 
-type Factory = (ctx: object) => { execute(id: string, raw: object): Promise<{ details: unknown }> } | null;
+type Factory = (ctx: object) => { execute(id: string, raw: object): Promise<{ details: unknown; content: { text: string }[] }> } | null;
 const group = '123456@g.us';
 const sender = '123456789@lid';
 const token = 'b'.repeat(64);
@@ -83,7 +83,10 @@ test('claim uses the single code in this native request and the sender’s verif
     const ctx = turn(body);
     const claim = tool('claim', ctx)!;
     assert.deepEqual((await claim.execute('target', { ...request, personId: 'bob' })).details, { status: 'forbidden' });
-    assert.deepEqual((await claim.execute('claim', request)).details, { state: 'claimed', challenge: '012345' });
+    const result = await claim.execute('claim', request);
+    assert.deepEqual(result.details, { state: 'claimed', challenge: '012345' });
+    assert.match(result.content[0]!.text, /当前主群.*公开核对号【012345】.*无需转私聊.*电脑/);
+    assert.doesNotMatch(result.content[0]!.text, /private|K7M9/);
     assert.deepEqual(messages.at(-1), { message: body });
     assert.deepEqual(calls.at(-1), ['http://collector:19284/internal/claim', { personId: 'alice', ...request }]);
     assert.deepEqual((await claim.execute('replay', request)).details, { status: 'forbidden' });
@@ -174,7 +177,7 @@ test('member reads select only roster entries and never reveal a pending challen
     { targets: [2, 2] }, { targets: 'all', personId: 'outsider' }]) {
     state.decision = decision;
     const { status } = (await query('那台呢')).details as { status: string };
-    assert.ok(['not_authorized', 'clarify_target'].includes(status));
+    assert.equal(status, decision === undefined ? 'unavailable' : 'clarify_target');
   }
   assert.equal(calls.length, 2);
 });
