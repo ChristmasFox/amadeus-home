@@ -4,7 +4,7 @@ const cache = new Map<string, Rank>();
 let budget = 0,
   reset = 0;
 
-// IDs originate only in match-end results, never in tool arguments.
+// IDs originate only in verified match rosters, never in tool arguments.
 export async function currentRanks(api: Api | undefined, ids: string[], mode: string, signal?: AbortSignal) {
   const ranks: Rank[] = [];
   if (api && ['squad', 'squad-fpp', 'duo', 'duo-fpp'].includes(mode)) {

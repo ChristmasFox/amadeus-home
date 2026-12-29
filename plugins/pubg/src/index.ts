@@ -256,7 +256,7 @@ const QueryStatsParameters = Type.Object({
     weapon:Type.Optional(stringEnum(['ALL','AR','SR','DMR','rocket','other'])),
     minDistance:Type.Optional(Type.Number({minimum:0,maximum:3000})),
     maxDistance:Type.Optional(Type.Number({minimum:0,maximum:3000})),
-    ranks:Type.Optional(Type.Boolean({description:'Current champion tiers, single selected Steam match only.'})),
+    rankTeamRef:Type.Optional(Type.String({maxLength:128,description:'For single Steam opponents view, first omit or pass empty string to list teams. Then copy one teamRef from this match to fetch current tiers.'})),
   },{additionalProperties:false})),
   ...SubjectProperties,
   recentMatches: Type.Optional(Type.Integer({
@@ -1307,18 +1307,19 @@ function makeTool<Schema extends TypeSchema>(
             weapon: options?.weapon === 'ALL' ? undefined : options?.weapon,
             minDistance: options?.minDistance || undefined,
             maxDistance: options?.maxDistance === 3000 ? undefined : options?.maxDistance || undefined,
-            ranks: options?.view === 'opponents' && options.ranks,
+            rankTeamRef: options?.view === 'opponents' ? options.rankTeamRef || undefined : undefined,
           };
           if (analysis?.minDistance!==undefined && analysis.maxDistance!==undefined && analysis.minDistance>=analysis.maxDistance)
             return jsonToolResult(name,argumentError(name,'invalid_selector','minDistance must be below maxDistance'),displayTimezone);
           mobile=await mobileReport(service,result,title,group,signal,analysis,operation === 'review');
           if (analysis && result.status==='ok') {
             const facts=mobile && 'analysis' in mobile?mobile.analysis:undefined;
-            const status=!facts?.verified?'error':facts.verified===facts.total?'ok':'partial';
+            const incompleteRanks = analysis.rankTeamRef && !facts?.segments.some(s => s.ranks && !s.ranks.missing && s.ranks.ranks.length);
+            const status=!facts?.verified?'error':facts.verified===facts.total && !incompleteRanks?'ok':'partial';
             const payload={status,analysis:facts,replyGuide:status==='error'?'没有可验证的竞技遥测，超过100局请缩小范围。':(operation === 'review' ? deepReviewGuide : tacticsReplyGuide + '普通单项追问直接回答，按用户要求展开。') +
-              battleGuide + comparisonGuide + '筛选只看匹配事件，不能推断全局首次或所有交火。按模式分开。仅 verified 局，含路人整队对同局冠军，players 仅群友。交战按同一敌队有效枪伤间隔超30秒分段，first/fights先手，mutualIntact/mutual双向交火至末枪后30秒无死亡，hits/shots步枪有效命中，survived/outside三至五圈圈外活到下圈，inside圈内人次。AR/SR/DMR/rocket为击杀数。武器距离筛选仅影响击杀、击倒和交战，筛选后的交战只指匹配枪伤，不能当作完整交战。opening 是队内率先击倒对手的局数，down 是队内率先被击倒的局数，不要简称首倒。converted/knocks 是本人击倒后最终记本人击杀的比例，kill 是结算归属，均不能推断谁亲手补枪。revived被救，otherCredit他人收分，未结算不能当未转杀。close/far是50米内/100米外击倒。isolated/sampled为倒地前12秒内有队友位置样本时最近采样队友超100米，不代表能否架枪。enemies仅单局枪伤对手，kills全局。段位仅本季查询时，缺失不可猜。不能回答就直说缺哪类证据，给可核实的相邻结论。'};
-            if (status!=='ok'||(analysis.ranks && !facts?.segments.some(s=>s.ranks?.ranks.length))) {
-              console.warn('pubg analysis coverage',analysis.view,status,analysis.ranks?'rank':'telemetry');
+              battleGuide + comparisonGuide + '筛选只看匹配事件，不能推断全局首次或所有交火。按模式分开。仅 verified 局，含路人整队对同局冠军，players 仅群友。交战按同一敌队有效枪伤间隔超30秒分段，first/fights先手，mutualIntact/mutual双向交火至末枪后30秒无死亡，hits/shots步枪有效命中，survived/outside三至五圈圈外活到下圈，inside圈内人次。AR/SR/DMR/rocket为击杀数。武器距离筛选仅影响击杀、击倒和交战，筛选后的交战只指匹配枪伤，不能当作完整交战。opening 是队内率先击倒对手的局数，down 是队内率先被击倒的局数，不要简称首倒。converted/knocks 是本人击倒后最终记本人击杀的比例，kill 是结算归属，均不能推断谁亲手补枪。revived被救，otherCredit他人收分，未结算不能当未转杀。close/far是50米内/100米外击倒。isolated/sampled为倒地前12秒内有队友位置样本时最近采样队友超100米，不代表能否架枪。teams按结算名次列出，own为我方。enemies按首次有效枪伤顺序列出，列表序号与名次不同。按上下文用同局teamRef填入rankTeamRef重查指定队段位，指代不明先澄清。enemies仅单局枪伤对手，kills全局。段位仅本季查询时，缺失不可猜。不能回答就直说缺哪类证据，给可核实的相邻结论。'};
+            if (status!=='ok') {
+              console.warn('pubg analysis coverage',analysis.view,status,analysis.rankTeamRef?'rank':'telemetry');
             }
             const base=jsonToolResult(name,result,displayTimezone);
             return withSnapshot(textResult(JSON.stringify(payload),{...base.details as object,status,data:{analysis:facts},replyGuide:payload.replyGuide}), info);
@@ -1386,7 +1387,7 @@ function normalizeDateOnlyStatsSelector(
 
 const QUERY_STATS_DESCRIPTION = [
   'PUBG stats with validated presentation/displayText.',
-  'Use operation=report only for a scoreboard. For focused questions or checking a premise use operation=detail and answer directly. Team tactical coaching and weekly review: team=true, operation=review, metrics=["matches"] (unfiltered, up to 100 ranked games by mode). Custom queries only: operation=analysis, team=true. Use phase=0 weapon=ALL minDistance=0 maxDistance=3000 for unrestricted filters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game enemy kills and optional ranks), compute (combined). Omit analysis for scoreboard.',
+  'Use operation=report only for a scoreboard. For focused questions or checking a premise use operation=detail and answer directly. Team tactical coaching and weekly review: team=true, operation=review, metrics=["matches"] (unfiltered, up to 100 ranked games by mode). Custom queries only: operation=analysis, team=true. Use phase=0 weapon=ALL minDistance=0 maxDistance=3000 for unrestricted filters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game teams and encounters, repeat with rankTeamRef for current ranks), compute (combined). Omit analysis for scoreboard.',
   'In groups for 我/本人, alias, mention or reply sender, call identity_resolve first this turn then pass resolved personIds.',
   'Bare 战绩/战报: skip identity, use team=true as the only subject.',
   '今日/昨天: relative_period (today/yesterday), never same-day time_range. Date-only ranges use PUBG business days, to exclusive.',

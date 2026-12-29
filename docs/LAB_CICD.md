@@ -6,6 +6,22 @@
 
 仅当推送前的 main 提交可追溯，且该提交的 push CI 已成功，才按差异缩减检查。只改根目录 README.md、AGENTS.md 或 docs 下的 Markdown 时，保留共享策略、架构和凭据检查，跳过插件构建、插件测试和部署测试。只改一个插件的 src、tests 或 skills 时，运行该插件及公共检查。跨插件依赖、未知路径、历史缺失、上次运行未通过或手动触发均执行全量检查。范围见 Select Lab checks 日志。
 
+### 语义与工具选取检查
+
+每种 CI 范围都执行以下命令。新增可选择对象的工具时，保留经过验证的对象引用，由模型根据上下文选取。禁止把示例对象固化成唯一目标或穷举问法。测试要改变目标、顺序和名次，验证实际查询对象、无效引用及证据缺失时的行为。
+
+```sh
+node scripts/test-lab-semantics.mjs
+node scripts/check-lab-semantics.mjs
+pnpm --filter @agent/pubg-plugin exec tsx --test tests/team-ranks.test.ts
+```
+
+静态检查扫描两个 Lab 插件 src 内受 Git 跟踪的 JS 和 TS 文件，识别常见文本字段及局部别名上的比较、正则、词表查询和分支。新文件先暂存再检查。检查不判断自然语言含义，跨函数传递、改名和业务对象选择仍需代码审查和行为测试。
+
+`scripts/lab-semantic-baseline.json` 按文件、表达式及出现次数记录历史匹配，包含协议解析、检索、隐私过滤等存量逻辑。删除旧表达式时同步删除记录。不要批量刷新基线或为语义路由加例外。新增协议、权限、范围、证据校验若命中，审查其用途并在提交中说明理由。
+
+段位测试使用合成遥测和模拟 API，区分交火列表顺序与名次。单局 opponents 先返回各队 teamRef，再传 rankTeamRef 查询一队本赛季当前段位。缺失或跨局的引用不能触发默认查询。
+
 ## GitHub 跨仓库调度
 
 公开仓库的 lab-dispatch.yml 只向私有仓库发送源码 SHA 和 CI 运行 ID。调度任务在 GitHub 云端执行。M204 暂时离线时，已创建的 Lab CD 任务在 GitHub 排队。旧的签名 Webhook、M204 接收器和网关路由均已停用。

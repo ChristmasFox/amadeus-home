@@ -55,6 +55,11 @@ jobs:
           if [[ -n "${ffmpeg_pid:-}" ]]; then wait "$ffmpeg_pid"; fi
           ffmpeg -version
           ffprobe -version
+      - name: Lab semantic and target selection checks
+        run: |
+          node scripts/test-lab-semantics.mjs
+          node scripts/check-lab-semantics.mjs
+          pnpm --filter @agent/pubg-plugin exec tsx --test tests/team-ranks.test.ts
       - name: Lab candidate checks
         if: env.LAB_SCOPE != 'docs'
         run: |

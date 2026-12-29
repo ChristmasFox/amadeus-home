@@ -48,6 +48,7 @@ test('PUBG tool parameter schemas avoid anyOf/oneOf unions so Gemini/9Router tra
 
   const stats = metadata.tools.find((tool) => tool.name === 'pubg_query_stats')!;
   const statsProps = stats.parameters.properties as Record<string, any>;
+  assert.equal(statsProps.analysis.properties.rankTeamRef.type, 'string');
   assert.equal(statsProps.selector.type, 'object');
   assert.deepEqual(statsProps.selector.properties.type.enum, ['relative_period', 'time_range', 'last_n_matches', 'result_set']);
   assert.equal(statsProps.selector.properties.value.type, 'string');
@@ -301,7 +302,7 @@ test('strict adapters filling optional analysis fields cannot silently filter a 
   const args = {
     team: true, groupBy: 'player', refresh: false, metrics: ['matches','damage','kd'],
     selector: { type: 'time_range', from: '2026-01-01T22:00:00Z', to: '2026-01-02T22:00:00Z' },
-    analysis: { view: 'compute', phase: 1, weapon: 'AR', minDistance: 0, maxDistance: 3000, ranks: false },
+    analysis: { view: 'compute', phase: 1, weapon: 'AR', minDistance: 0, maxDistance: 3000, rankTeamRef: '' },
   };
   const answer = await tool.execute('score', { ...args, operation: 'report' });
   const block = answer.content[0];

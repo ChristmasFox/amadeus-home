@@ -199,12 +199,30 @@ export async function mobileReport(
         if (previous) add(previous, { ...x, games: 1 });
         else people.set(p.playerName, { ...x, games: 1 });
       }
-      if (analysis.view === 'opponents' && games.length === 1) enemies.push(...r.opponents.slice(0, 20));
     }
-    const ranks =
-      analysis.ranks && matches.length === 1 && paired.length && games[0].shard === 'steam' && games[0].players[0].rank !== 1
-        ? await currentRanks(source.api, reports.get(games[0].matchId)!.winners, mode, signal)
-        : undefined;
+    const game = matches.length === 1 && analysis.view === 'opponents' ? paired[0] : undefined;
+    const report = game && reports.get(game.matchId);
+    const teams = [];
+    let ranks;
+    if (game && report) {
+      const teamRef = (id: number) => game.matchId + '/' + id;
+      for (const { teamId, ...row } of report.opponents)
+        enemies.push({ ...row, teamRef: teamRef(teamId) });
+      const members = new Map<number, string[]>();
+      for (const { teamId, accountId } of report.roster) {
+        if (teamId === undefined || !Number.isInteger(teamId)) continue;
+        if (!members.has(teamId)) {
+          members.set(teamId, []);
+          teams.push({ teamRef: teamRef(teamId), rank: report.placements.get(teamId), own: teamId === report.team });
+        }
+        members.get(teamId)!.push(accountId);
+      }
+      teams.sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
+      if (analysis.rankTeamRef && game.shard === 'steam') {
+        const selected = [...members].find(([id]) => teamRef(id) === analysis.rankTeamRef);
+        if (selected) ranks = await currentRanks(source.api, selected[1], mode, signal);
+      }
+    }
     segments.push({
       mode,
       selected: games.length,
@@ -212,6 +230,7 @@ export async function mobileReport(
       us,
       champion,
       players: [...people],
+      teams: game ? teams : undefined,
       enemies,
       ranks,
     });

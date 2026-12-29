@@ -10,7 +10,8 @@ export type Event = {
   _T: string;
   _D: string;
   characters?: { character: Person }[];
-  gameResultOnFinished?: { results: { accountId: string; rank: number }[] };
+  gameResultOnFinished?: { results: { accountId: string; rank: number; teamId?: number }[] };
+  victimGameResult?: { accountId: string; teamId: number; rank: number };
   attacker?: Person;
   victim?: Person;
   killer?: Person;
@@ -79,7 +80,7 @@ function individual() {
   };
 }
 export type Analysis = {
-  ranks?: boolean;
+  rankTeamRef?: string;
   view?: 'events' | 'positions' | 'encounters' | 'opponents' | 'compute';
   phase?: number;
   weapon?: string;
@@ -94,12 +95,19 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
   const roster = start?.characters?.map((c) => c.character) ?? [];
   const team = roster.find((c) => tracked.includes(c.accountId))?.teamId;
   const squad = roster.filter((c) => c.teamId === team).map((c) => c.accountId);
-  const winners = events
-    .find((e) => e._T === 'LogMatchEnd')
-    ?.gameResultOnFinished?.results.filter((r) => r.rank === 1)
+  const results = events.find((e) => e._T === 'LogMatchEnd')?.gameResultOnFinished?.results;
+  const winners = results?.filter((r) => r.rank === 1)
     .map((r) => r.accountId);
   if (!start || !winners?.length || team === undefined || !tracked.length || !tracked.every((id) => squad.includes(id)))
     return;
+  // MatchEnd can contain only the winners. Early deaths can have rank zero.
+  const placements = new Map<number, number>();
+  for (const { victimGameResult: result } of events) {
+    if (result && Number.isInteger(result.rank) && result.rank > 0) placements.set(result.teamId, result.rank);
+  }
+  for (const result of results ?? []) {
+    if (result.teamId !== undefined && result.rank > 0) placements.set(result.teamId, result.rank);
+  }
   const players = new Map(tracked.map((id) => [id, individual()]));
   const us = side(),
     champion = side();
@@ -314,8 +322,11 @@ export function battle(events: Event[], tracked: string[], filter: Analysis = {}
     players,
     us,
     champion,
-    winners,
-    opponents: [...opponents.values()].map((r) => ({
+    team,
+    roster,
+    placements,
+    opponents: [...opponents].map(([teamId, r]) => ({
+      teamId,
       ...r,
       damageToUs: Math.round(r.damageToUs),
       damageFromUs: Math.round(r.damageFromUs),
