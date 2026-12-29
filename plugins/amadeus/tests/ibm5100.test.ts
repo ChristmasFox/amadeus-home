@@ -9,7 +9,9 @@ import { TEST_GROUP_IDS } from '@agent/identity';
 import { runGame } from '../src/capabilities/ibm5100/game-actions.js';
 import { waitForSteam } from '../src/capabilities/ibm5100/service.js';
 import { registerIbm5100 } from '../src/capabilities/ibm5100/register.js';
-import { labGroupEnabled } from '../src/delivery-boundary.js';
+import { observePower } from '../src/capabilities/ibm5100/power.js';
+import type { AsyncReceipt } from '../src/async-receipt.js';
+import { COMPLETION_PORTS_GLOBAL, labGroupEnabled } from '../src/delivery-boundary.js';
 
 const account = { agentId: 'main', messageChannel: 'whatsapp', agentAccountId: 'secondary' };
 const dm = {
@@ -408,4 +410,57 @@ test('a loading accelerator only accepts a new submission after a negative statu
   const check = '/v1/boost_status/123', boost = '/v1/boost/123';
   assert.deepEqual(paths, ['/v1/games', check, check, boost, check, boost, check, check, check,
     '/v1/games', check, check, check, '/v1/games', check, boost, check, boost, check, boost, check]);
+});
+
+test('standalone power observation uses only new samples, never infers shutdown from network errors', async t => {
+  let now = 1000000;
+  t.mock.method(Date, 'now', () => now);
+  const pause = async (ms: number) => { now += ms; };
+  const samples: [string, number][] = [['ok', 1000], ['ok', 1010], ['unreachable', 1015],
+    ['unreachable', 1015], ['ok', 1025], ['unreachable', 1030], ['unreachable', 1035]];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.equal(url, 'http://ibm5100-reader:8080/snapshot');
+    const sample = samples.shift();
+    if (!sample) throw Error('offline');
+    return Response.json({ status: sample[0], sampledAt: sample[1] });
+  });
+  assert.equal(await observePower('wake', () => true, pause), 'online_confirmed');
+  assert.equal(now, 1010000);
+  assert.equal(await observePower('shutdown', () => true, pause), 'unreachable');
+  assert.equal(now, 1035000);
+  assert.equal(await observePower('shutdown', () => true, pause), 'shutdown_requested');
+  assert.equal(await observePower('wake', () => true, pause), 'wake_sent');
+  assert.equal(await observePower('wake', () => false, pause), undefined);
+});
+
+test('standalone commands edit one originating receipt, reads stay silent', async t => {
+  const registry = globalThis as Record<string, unknown>;
+  const old = registry[COMPLETION_PORTS_GLOBAL];
+  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  const decisions = [{ action: 'wake' }, { action: 'launch', appId: 123 }, { action: 'boost', appId: 123 },
+    { action: 'close', appId: 123, selection: 'named' }, { action: 'boost_status', appId: 123 }];
+  const { tools, turn } = fixture(t, async () => decisions.shift());
+  const data = { status: 'ok', games };
+  scriptService(t, ['already_online', data, 'ready', 'launch_requested',
+    { status: 'ok', games: [{ ...installed, state: 'running' }] }, data, 'accelerated', data, 'close_requested', data, 'accelerated']);
+  for (const [action, first, final] of [['wake', '检查开机状态', '已在线'], ['launch', '核对安装状态', '游戏已运行'],
+    ['boost', '核对雷神加速', '已加速'], ['close', '请求退出游戏', '退出已请求'], ['boost_status', '', '']] as const) {
+    const ctx = turn(dm, action);
+    let sends = 0;
+    const edits: string[] = [];
+    registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+      messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
+      progressText: async (text: string, progress: boolean, receipt: AsyncReceipt) => {
+        sends++;
+        edits.push(text);
+        receipt.play(async line => { edits.push(line); });
+      },
+    }]]);
+    await tools.get('amadeus_ibm5100_' + action)!(ctx)!.execute('one', action === 'wake' ? {} : { appId: 123 });
+    assert.equal(sends, first ? 1 : 0);
+    if (first) {
+      assert.ok(edits[0]?.includes(first));
+      assert.ok(edits.at(-1)?.includes(final));
+    }
+  }
 });

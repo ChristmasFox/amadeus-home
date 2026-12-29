@@ -8,6 +8,8 @@ import { Value } from 'typebox/value';
 import { configFor, ownerRouting } from '../../config.js';
 import { isOwnerDirectSession, ownerLookups } from '../../dm-digest.js';
 import { record, structured, type Infer } from '../../intent/structured.js';
+import { turnProgress } from '../../delivery-boundary.js';
+import { gameTheater } from './game-theater.js';
 import { runGame } from './game-actions.js';
 import { installedGames, launchParameters, submit } from './service.js';
 import { readPrivateToken } from '../habitat/protocol.js';
@@ -52,29 +54,31 @@ const actions = {
   boost_status: '只读查询指定游戏的雷神加速状态。先查 games 确认 appId。仅 accelerated 表示目标已加速。',
   shutdown: '立即请求正常关机，可能中断工作。shutdown_requested 只代表请求已提交，无法证明已关机。',
 };
-async function followWake(api: OpenClawPluginApi, turn: Turn, id: string, permitted: () => boolean) {
+export async function observePower(action: 'wake' | 'shutdown', permitted: () => boolean,
+  pause: (ms: number) => Promise<void> = ms => delay(ms, undefined, { ref: false })) {
   const sent = Date.now();
-  const deadline = sent + 120_000;
-  let online = false;
-  while (!online && Date.now() < deadline) {
-    await delay(Math.min(5000, deadline - Date.now()), undefined, { ref: false });
-    if (!permitted() || !configFor(api).ownerNotificationDeliveryEnabled) return;
+  const deadline = sent + (action === 'wake' ? 120_000 : 60_000);
+  let last = sent;
+  let misses = 0;
+  while (Date.now() < deadline) {
+    await pause(Math.min(5000, deadline - Date.now()));
+    if (!permitted()) return;
     if (Date.now() >= deadline) break;
     try {
       const response = await fetch('http://ibm5100-reader:8080/snapshot', {
-        redirect: 'error', signal: AbortSignal.timeout(Math.min(5000, deadline - Date.now())),
+        redirect: 'error', signal: AbortSignal.timeout(Math.min(5000, Math.max(1, deadline - Date.now()))),
       });
       const data: unknown = response.ok && await response.json();
-      online = record(data) && data.status === 'ok' && typeof data.sampledAt === 'number' &&
-        data.sampledAt * 1000 >= sent && data.sampledAt * 1000 <= Date.now() + 999;
-    } catch {}
+      if (!record(data) || typeof data.sampledAt !== 'number') continue;
+      const stamp = data.sampledAt * 1000;
+      if (!Number.isFinite(stamp) || stamp <= last || stamp > Date.now() + 999 || Date.now() - stamp > 10_000) continue;
+      last = stamp;
+      if (action === 'wake' && data.status === 'ok') return 'online_confirmed';
+      misses = data.status === 'unreachable' ? misses + 1 : 0;
+      if (action === 'shutdown' && misses >= 2) return 'unreachable';
+    } catch { misses = 0; }
   }
-  if (!permitted() || !configFor(api).ownerNotificationDeliveryEnabled) return;
-  await api.runtime.gateway.request('send', {
-    agentId: 'main', channel: 'whatsapp', accountId: turn.account, to: turn.to,
-    message: online ? 'IBM-5100 已经上线了。' : '两分钟内没能确认 IBM-5100 上线，稍后可以再查一下。',
-    idempotencyKey: 'ibm5100-wake-' + id,
-  });
+  return action === 'wake' ? 'wake_sent' : 'shutdown_requested';
 }
 
 export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClawPluginToolContext) => boolean,
@@ -198,21 +202,46 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
             if (await Promise.race([turn.single, delay(5000, false, { ref: false })]) !== true || !current()) return result('forbidden');
             const key = await serviceKey();
             if (!key || !current()) return result('unavailable');
-            if (action !== 'wake' && action !== 'shutdown') {
-              const request = action === 'prepare' ? { action } as const : { action, appId: (raw as { appId: number }).appId };
-              const details = await runGame(request, {
-                key, id, message: turn.body, infer, signal: limit, current, approve: () => { approved = true; },
-              });
-              return textResult(JSON.stringify(details), details);
+            const send = action === 'boost_status' ? undefined : turnProgress(turn);
+            let background = false;
+            const permittedLater = () => permitted(turn) && configFor(api).ownerNotificationDeliveryEnabled;
+            const attached = () => turnProgress(turn) === send && (background ? permittedLater() : current());
+            const theater = send && gameTheater(attached, async receipt => send(receipt.first, true, receipt));
+            let outcome = 'unavailable';
+            try {
+              if (action !== 'wake' && action !== 'shutdown') {
+                const request = action === 'prepare' ? { action } as const : { action, appId: (raw as { appId: number }).appId };
+                const details = await runGame(request, {
+                  key, id, message: turn.body, infer, signal: limit, current, approve: () => { approved = true; },
+                  ...(theater && { progress: theater.progress }),
+                });
+                outcome = details.status;
+                return textResult(JSON.stringify(details), details);
+              }
+              const decision = await infer(question, { message: turn.body });
+              if (!record(decision) || Object.keys(decision).length !== 1 || decision.action !== action) return result('not_authorized');
+              if (!current()) return result('forbidden');
+              approved = true;
+              theater?.progress(action === 'wake' ? 'waking' : 'shutdown');
+              outcome = await submit({ action }, id, key, limit);
+              if ((outcome === 'wake_sent' || (theater && outcome === 'shutdown_requested')) && current() && permittedLater()) {
+                background = true;
+                theater?.progress(action === 'wake' ? 'wake' : 'shutting');
+                const live = theater ? attached : permittedLater;
+                void observePower(action, live).then(async state => {
+                  if (!state || !live()) return;
+                  if (theater) return theater.finish(state);
+                  await api.runtime.gateway.request('send', {
+                    agentId: 'main', channel: 'whatsapp', accountId: turn.account, to: turn.to,
+                    message: state === 'online_confirmed' ? 'IBM-5100 已经上线了。' : '两分钟内没能确认 IBM-5100 上线，稍后可以再查一下。',
+                    idempotencyKey: 'ibm5100-wake-' + id,
+                  });
+                }).catch(() => api.logger.warn('IBM-5100 power follow-up unavailable'));
+              }
+              return result(outcome);
+            } finally {
+              if (theater && !background) await Promise.race([theater.finish(outcome), delay(1500, undefined, { ref: false })]);
             }
-            const decision = await infer(question, { message: turn.body });
-            if (!record(decision) || Object.keys(decision).length !== 1 || decision.action !== action) return result('not_authorized');
-            if (!current()) return result('forbidden');
-            const status = await submit({ action }, id, key, limit);
-            if (status === 'wake_sent') {
-              void followWake(api, turn, id, () => permitted(turn)).catch(() => api.logger.warn('IBM-5100 wake follow-up unavailable'));
-            }
-            return result(status);
           } catch {
             return result(timeout.aborted ? 'timeout' : 'unavailable');
           } finally {

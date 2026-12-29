@@ -84,7 +84,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   deferAnimation?(job: Promise<void>): void;
   checkpoint?(envelope: DeliveryEnvelope, intent?: string, video?: string, delegatedVideo?: boolean): void;
   delivered?(): void;
-  sendText(text: string, progress?: boolean, theater?: DrawingTheater, purpose?: 'art_handoff'): Promise<DeliveryReceipt>;
+  sendText(text: string, progress?: boolean, theater?: import('./async-receipt.js').AsyncReceipt, purpose?: 'art_handoff'): Promise<DeliveryReceipt>;
   sendVoice(audio: { audio: Buffer; mimeType: string; waveform?: Uint8Array }): Promise<DeliveryReceipt>;
   sendImage(asset: ResolvedDeliveryAsset, caption?: string, batch?: boolean): Promise<DeliveryReceipt>;
   sendVideo?(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
@@ -157,6 +157,8 @@ function readRequestContext(contexts: Map<string, TimedRequestContext>, key: str
 
 export const COMPLETION_PORTS_GLOBAL = '__amadeusCompletionPorts20261021';
 type CompletionPort = {
+  messageId: string;
+  progressText: WhatsAppDeliveryPort['sendText'];
   beginAnimationStatus?: (runId: string, delegate?: ImageDelegate) => Promise<void>;
   accountId: string;
   conversationId: string;
@@ -218,6 +220,12 @@ function sharedCompletionPorts(): Map<string, CompletionPort> {
   const created = new Map<string, CompletionPort>();
   registry[COMPLETION_PORTS_GLOBAL] = created;
   return created;
+}
+
+export function turnProgress(turn: { session: string; account: string; messageId: string }) {
+  const port = sharedCompletionPorts().get(turn.session);
+  if (port && port.expiresAt > Date.now() && port.accountId === turn.account && port.messageId === turn.messageId)
+    return port.progressText;
 }
 
 function isResetStatusNotice(payload: unknown): boolean {
@@ -990,7 +998,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
           api.logger.info(`amadeus image completion ${JSON.stringify({ event: 'image_completion_delivery_settled', run_id: envelope.runId, delivery_id: envelope.deliveryId, channel: envelope.channel, caption_source: captionSource })}`);
         }
       };
-      completionPorts.set(port.sessionKey, { openMayuri: port.openMayuri, beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
+      completionPorts.set(port.sessionKey, { messageId: port.messageId, progressText: port.sendText, openMayuri: port.openMayuri, beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
       if (completionPorts.size > 1024) completionPorts.delete(completionPorts.keys().next().value!);
       return {
         async resumeWhatsAppDelivery(envelope: DeliveryEnvelope, video?: string, delegatedVideo = false) {

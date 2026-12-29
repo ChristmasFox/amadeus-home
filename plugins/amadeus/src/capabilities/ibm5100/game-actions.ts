@@ -25,6 +25,7 @@ type Execution = {
   key: string; id: string; message: string; infer: Infer; signal: AbortSignal;
   current: () => boolean;
   approve: () => void;
+  progress?: (stage: import('./game-theater.js').Stage) => void;
   pause?: (ms: number) => Promise<void>;
 };
 type Inventory = NonNullable<Awaited<ReturnType<typeof installedGames>>>;
@@ -68,9 +69,15 @@ async function accelerate(appId: number, id: string, ctx: Execution, readOnly: b
       attempts++;
       status = await submit({ action: 'boost', appId }, step, ctx.key, ctx.signal);
       if (status === 'boost_requested') {
+        ctx.progress?.('pending');
         pending = true;
         continue;
       }
+    }
+    if (!readOnly && ctx.current()) {
+      if (status === 'accelerated') ctx.progress?.(attempts || pending ? 'accelerated' : 'already');
+      if (status === 'client_starting') ctx.progress?.('client');
+      if (status === 'boost_requested') ctx.progress?.('pending');
     }
     if (status === 'boost_requested') pending = true;
     else if (status !== 'client_starting' && !(pending && status === 'not_accelerated')) return status;
@@ -81,7 +88,7 @@ async function accelerate(appId: number, id: string, ctx: Execution, readOnly: b
 }
 
 async function observeLaunch(appId: number, ctx: Execution) {
-  const deadline = Date.now() + 12_000;
+  const deadline = Date.now() + 30_000;
   while (ctx.current() && Date.now() < deadline) {
     const data = await installedGames(ctx.key, ctx.signal).catch(() => undefined);
     if (!data) break;
@@ -115,11 +122,13 @@ export async function runGame(request: GameRequest, ctx: Execution) {
     if (!data) {
       steps.wake = await submit({ action: 'wake' }, stepId('wake'), ctx.key, ctx.signal);
       if (!['wake_sent', 'already_online'].includes(steps.wake)) return result(steps.wake);
+      ctx.progress?.('wake');
       data = await waitForGames(ctx);
     } else steps.wake = 'already_online';
   }
   if (!ctx.current()) return result('forbidden');
   if (!data) return result('unavailable');
+  if (request.action === 'prepare') ctx.progress?.(steps.wake === 'already_online' ? 'online' : 'awake');
   if ('appId' in request && !data.games.some(game => game.appId === request.appId)) return result('not_installed');
   const game = await resolveGame(request, ctx, data, boost, target);
   if (!game) return result('not_authorized');
@@ -127,24 +136,34 @@ export async function runGame(request: GameRequest, ctx: Execution) {
   ctx.approve();
   const { appId, state } = game;
   if (request.action === 'close') {
+    ctx.progress?.('closing');
     return result(await submit({ action: 'close', appId }, ctx.id, ctx.key, ctx.signal));
   }
   if (request.action === 'boost_status' || request.action === 'boost') {
+    if (request.action === 'boost') ctx.progress?.('boost');
     return result(await accelerate(appId, ctx.id, ctx, request.action === 'boost_status'));
   }
+  if (request.action === 'launch') ctx.progress?.('inventory');
   if (state !== 'installed' && state !== 'running') return result(state, appId);
   if (state !== 'running') {
+    ctx.progress?.('steam');
     steps.steam = await waitForSteam(ctx.key, ctx.current, ctx.signal);
     if (steps.steam !== 'ready') return result(steps.steam, appId);
   }
   if (!ctx.current()) return result('forbidden', appId);
+  ctx.progress?.(state === 'running' ? 'existing' : 'ready');
   if (boost) {
+    ctx.progress?.('boost');
     steps.boost = await accelerate(appId, stepId('boost'), ctx, false);
     if (steps.boost !== 'accelerated') return result(steps.boost, appId);
   }
   if (!ctx.current()) return result('forbidden', appId);
+  if (state !== 'running') ctx.progress?.('launch');
   steps.launch = state === 'running' ? 'running'
     : await submit({ action: 'launch', appId }, stepId('launch'), ctx.key, ctx.signal);
-  if (steps.launch === 'launch_requested') steps.launch = await observeLaunch(appId, ctx);
+  if (steps.launch === 'launch_requested') {
+    ctx.progress?.('submitted');
+    steps.launch = await observeLaunch(appId, ctx);
+  }
   return result(steps.launch, appId);
 }
