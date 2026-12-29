@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { dailySources, consolidateDaily, selectDailyFacts } from '../src/daily-group-memory.js';
+import { dailyWindows, windowInput } from '../src/daily-windows.js';
+import { dailyGroupMemory, dailySources, consolidateDaily, selectDailyFacts, recoverWindows, legacyDay } from '../src/daily-group-memory.js';
 import { sessionDigestFile } from '../src/dm-digest.js';
 import { gameSlots } from '../src/group-game.js';
 import { contentHash, readGroupFacts, projectMemoryPrompt, rememberFact, type NoteOrigin, type ProvenanceMarker } from '../src/memory-store.js';
@@ -48,6 +49,7 @@ test('daily reset selects prior Shanghai day, reviewed senders and current group
     dailySources(db, { ...session, account }, now, cutoff, new Map([['sender','小雨']]));
   assert.equal(read(), undefined);
   db.prepare("INSERT INTO transcript_event_identities VALUES ('session',6,'reset',NULL,?)").run(now);
+  db.exec("INSERT INTO session_transcript_active_events VALUES ('session',6,1)");
   for (const reason of ['idle', 'reset', 'daily']) {
     db.prepare("INSERT OR REPLACE INTO transcript_events(rowid,session_id,seq,event_json) VALUES (88,'session',6,?)").run(JSON.stringify({ reason }));
     assert.deepEqual(read(), reason === 'daily' ? [sources[0]] : undefined);
@@ -60,8 +62,10 @@ test('daily reset selects prior Shanghai day, reviewed senders and current group
   db.exec('UPDATE transcript_event_identities SET seq=seq+1000; UPDATE transcript_events SET seq=seq+1000; UPDATE session_transcript_active_events SET event_seq=event_seq+1000;');
   for (let i = 1; i <= 610; i++) add(i, at, '读书会'.repeat(16));
   assert.equal(read()?.length, 611);
-  db.exec('UPDATE session_transcript_active_events SET context_eligible=0');
+  db.exec('UPDATE session_transcript_active_events SET context_eligible=0 WHERE event_seq != 1006');
   assert.deepEqual(read(), []);
+  db.exec('UPDATE session_transcript_active_events SET context_eligible=0');
+  assert.equal(read(),undefined);
 });
 
 test('model decides ambiguity and synonyms, cannot invent text or references', async () => {
@@ -182,4 +186,177 @@ test('later corrections veto earlier candidates and a failed page cannot commit 
   assert.equal(await consolidateDaily(job),'added');
   const body = await readFile(file,'utf8');
   assert.ok(!body.includes(rows[0]!.text) && body.includes(rows[1]!.text));
+});
+
+const day = 86_400_000;
+const range = {after:1,end:50,at:now-day,conversation:'fixture'};
+const cited = sources.map((row,i)=>({...row,seq:i+5,at:now-2*day+i}));
+
+async function checkpoint(workspaceDir:string) {
+  const dir=join(workspaceDir,'.amadeus-private/daily-v2',contentHash(sessionKey));
+  const files=await readdir(dir);
+  assert.equal(files.length,1);
+  const path=join(dir,files[0]!);
+  const text=await readFile(path,'utf8');
+  return {path,text,data:JSON.parse(text)};
+}
+
+test('reset intervals cover a multi-day gap and carry delayed morning input once, never through manual reset', t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`
+    CREATE TABLE session_windows(session_id, session_key, account_id, channel, chat_type, primary_conversation_id);
+    CREATE TABLE session_nodes(session_key, current_session_id);
+    CREATE TABLE session_transcript_active_events(session_id, event_seq, context_eligible);
+    CREATE TABLE transcript_event_identities(session_id, seq, event_type, message_idempotency_key, created_at);
+    CREATE TABLE transcript_events(session_id, seq, event_json);
+  `);
+  db.prepare("INSERT INTO session_windows VALUES('session',?,'secondary','whatsapp','group','here')").run(sessionKey);
+  db.prepare("INSERT INTO session_nodes VALUES(?,'session')").run(sessionKey);
+  function event(seq:number, timestamp:number, reason?:string) {
+    const message={role:'user',timestamp,content:'这次活动很难忘',__openclaw:{senderId:'sender',
+      transport:{channel:'whatsapp',conversationRef:'here'}}};
+    db.prepare("INSERT INTO transcript_events VALUES('session',?,?)").run(seq,JSON.stringify(reason?{reason}:{message}));
+    db.prepare("INSERT INTO transcript_event_identities VALUES('session',?,?,?,?)").run(seq,reason?'reset':'message',
+      reason?null:'channel-user:v1:'+seq,timestamp);
+    db.prepare("INSERT INTO session_transcript_active_events VALUES('session',?,1)").run(seq);
+  }
+  event(1,now-7*day,'daily');
+  event(2,now-6*day,'reset');
+  event(3,now-5*day);
+  event(4,now-4*day,'idle');
+  event(5,now-3*day);
+  event(6,now-2*day-3600000);
+  event(7,now-2*day,'daily');
+  event(8,now-day);
+  event(9,now,'daily');
+  const windows=dailyWindows(db,session,now)!;
+  assert.deepEqual(windows.map(r=>[r.after,r.end]),[[2,7],[7,9]]);
+  const read=(i:number,cutoff=0)=>windowInput(db,session,windows[i]!,cutoff,new Map([['sender','小雨']]));
+  assert.deepEqual(read(0).sources.map(r=>r.seq),[3,5]);
+  assert.deepEqual(read(0).later.map(r=>r.seq),[6,8]);
+  assert.deepEqual(read(1).sources.map(r=>r.seq),[6,8]);
+  assert.deepEqual(read(1,now-2*day).sources.map(r=>r.seq),[8]);
+  assert.equal(dailyWindows(db,{...session,account:'foreign'},now),undefined);
+  event(10,now,'reset');
+  assert.deepEqual(dailyWindows(db,session,now),[]);
+});
+
+test('a failed middle window is resumed chronologically after restart, completed work is not replayed',async t=>{
+  const {job,file}=await fixture(t);
+  const intervals=[1,2,3].map(i=>({...range,after:i-1,end:i,at:now-(3-i)*day}));
+  const calls:number[]=[];
+  let offline=true;
+  const run=()=>recoverWindows(intervals,r=>consolidateDaily({...job,range:r,sources:()=>[cited[r.end-1]!],
+    infer:async()=>{calls.push(r.end);return offline && r.end===2 ? undefined : {keep:[0]};}}));
+  assert.deepEqual(await run(),{status:'model_failed',completed:1});
+  offline=false;
+  assert.deepEqual(await run(),{status:'done',completed:2});
+  assert.deepEqual(await run(),{status:'done',completed:0});
+  assert.deepEqual(calls,[1,2,2,3]);
+  assert.equal((await readFile(file,'utf8')).split('「').length,4);
+});
+
+test('multi-speaker synthesis needs a separate evidence review and a private receipt with no raw dialogue',async t=>{
+  const {job,file}=await fixture(t);
+  const fact='读书会合办了首次交换书活动';
+  const draft={keep:[],joint:[{text:fact,refs:[0,1]}]};
+  const rows=[{...cited[0]!,text:'读书会和我们一起办了交换书活动'},
+    {...cited[2]!,text:'今天是第一次，活动刚结束'}];
+  for (const refs of [[0],[0,0],[1,3],[0,'1']]) {
+    assert.equal(await selectDailyFacts(async()=>({keep:[],joint:[{text:fact,refs}]}),'',[],rows),undefined);
+  }
+  assert.deepEqual(await selectDailyFacts(async(_,data)=>'samePage' in data?{keep:[]}:draft,'',[],rows),[]);
+  assert.equal(await consolidateDaily({...job,range,sources:()=>rows,
+    infer:async(_,data)=>'samePage' in data?{keep:[0]}:draft}),'added');
+  const receipt=await checkpoint(job.workspaceDir);
+  assert.ok((await readFile(file,'utf8')).includes(fact));
+  assert.ok(!receipt.text.includes(fact) && !receipt.text.includes('小雨') && !receipt.text.includes(rows[0]!.text));
+  assert.deepEqual(receipt.data.evidence[0].refs.map((r:{seq:number})=>r.seq),[5,7]);
+  receipt.data.state='pending';
+  await writeFile(receipt.path,JSON.stringify(receipt.data));
+  assert.equal(await consolidateDaily({...job,range,sources:()=>rows,infer:async()=>assert.fail()}),'recovered');
+});
+
+test('late evidence reopens an empty day and later vetoes never supply new facts',async t=>{
+  const {job,file}=await fixture(t);
+  const replay=(rows:typeof cited,later:typeof cited)=>consolidateDaily({...job,range,
+    sources:()=>({sources:rows,later}),infer:async(_,data)=>'later' in data?{keep:[]}:{keep:[0]}});
+  assert.equal(await replay([],[]),'empty');
+  assert.equal(await replay(cited.slice(0,1),cited.slice(1)),'empty');
+  await assert.rejects(readFile(file),{code:'ENOENT'});
+  assert.equal(await replay(cited,[]),'added');
+  assert.equal(await replay(cited,[]),'done');
+  assert.equal(await consolidateDaily({...job,range,sources:()=>[...cited,{...cited[2]!,seq:42}],
+    infer:async(_,data)=>{assert.equal((data as {sources:unknown[]}).sources.length,3);return {keep:[]};}}),'empty');
+});
+
+test('a withdrawal while publishing a note aborts the rename and leaves the interval retryable',async t=>{
+  const {job,file,marker}=await fixture(t);
+  let active=true;
+  const result=await consolidateDaily({...job,range,sources:()=>active?cited:[],
+    marker:async()=>async params=>{const rollback=await marker(params);active=false;return rollback;}});
+  assert.equal(result,'automatic_refused');
+  assert.equal(await job.origin(),undefined);
+  await assert.rejects(readFile(file),{code:'ENOENT'});
+  assert.equal(await consolidateDaily({...job,range,sources:()=>[]}),'empty');
+});
+
+test('old checkpoints are validated and never overwritten',async t=>{
+  const {job}=await fixture(t);
+  const dir=join(job.workspaceDir,'.amadeus-private');
+  await mkdir(dir,{recursive:true});
+  const old=join(dir,'daily-'+contentHash(sessionKey));
+  await writeFile(old,'2026-12-27');
+  assert.equal(legacyDay(job.workspaceDir,sessionKey),'2026-12-27');
+  await consolidateDaily({...job,range});
+  assert.equal(await readFile(old,'utf8'),'2026-12-27');
+  await writeFile(old,'invalid');
+  assert.throws(()=>legacyDay(job.workspaceDir,sessionKey));
+});
+
+test('startup and timer check the configured group without a successful user turn, stop cancels subsequent checks',async t=>{
+  const {job}=await fixture(t);
+  const target=join(job.workspaceDir,'main-group');
+  await writeFile(target,'123456789@g.us');
+  const db=new DatabaseSync(join(job.workspaceDir,'openclaw-agent.sqlite'));
+  db.exec('CREATE TABLE session_nodes(session_key,current_session_id)');
+  t.after(()=>db.close());
+  let service!:{start():void;stop():void};
+  let checks=0;
+  const api={
+    config:{agents:{defaults:{workspace:job.workspaceDir}}},
+    runtime:{agent:{resolveAgentDir:()=>{checks++;return job.workspaceDir;}}},
+    registerService:(s:typeof service)=>{service=s;},
+    logger:{warn:()=>assert.fail(),info:()=>{}},
+  };
+  t.mock.timers.enable({apis:['setInterval','Date'],now});
+  const wake=dailyGroupMemory(api as never,{ownerWhatsappAccountId:'secondary',labChatterGroupTargetFile:target} as never);
+  service.start();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(checks,1);
+  t.mock.timers.tick(15*60_000);
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(checks,2);
+  service.stop();
+  t.mock.timers.tick(15*60_000);
+  wake({agentId:'main',channel:'whatsapp',accountId:'secondary',trigger:'user',sessionKey});
+  assert.equal(checks,2);
+});
+
+test('a conversation crossing the page boundary needs evidence on both sides',async()=>{
+  const rows=Array.from({length:97},(_,i)=>({speaker:'小雨',text:'记录'+i,seq:i+1}));
+  const text='首次换书活动已结束';
+  const decide=(leadRefs:number[],refs:number[])=>selectDailyFacts(async(_,data)=>{
+    if ('lead' in data) return {keep:[],joint:[{text,leadRefs,refs}]};
+    if ('samePage' in data || 'earlier' in data) {
+      const evidence=(data as unknown as {sources:{evidence:{seq:number}[]}[]}).sources[0]!.evidence;
+      assert.deepEqual(evidence.map(row=>row.seq),[96,97]);
+      return {keep:[0]};
+    }
+    return {keep:[]};
+  },'',[],rows);
+  assert.deepEqual(await decide([11],[0]),[text]);
+  assert.equal(await decide([12],[0]),undefined);
+  assert.equal(await decide([10,11],[]),undefined);
 });

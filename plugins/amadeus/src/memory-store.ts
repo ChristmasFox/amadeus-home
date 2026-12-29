@@ -399,7 +399,7 @@ function readPrefix(fd: number, bytes: number): string {
 }
 
 export function readManagedNote(workspaceDir: string, path: string) {
-  const limit = path.startsWith('memory/sessions/') ? Infinity :
+  const limit = path.startsWith('memory/sessions/') || path.startsWith('.amadeus-private/daily-v2/') ? Infinity :
     path === FILE_FOR_SCOPE.private ? FILE_BUDGET.private : FILE_BUDGET.public;
   return withWorkspaceFile(workspaceDir, path, (fd, { size, mtimeMs }) => {
     if (size > limit * 3) throw new Error('oversized managed note');
