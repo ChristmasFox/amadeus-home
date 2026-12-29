@@ -321,6 +321,10 @@ def tray(state: Path, config: dict, password: str) -> None:
             if not finished.is_set():
                 icon.stop()
 
+    def calibrate() -> None:
+        from .capture_queue import measure_loop
+        measure_loop(sender, finished)
+
     def cleanup() -> None:
         from . import local_retention
         local_retention.run(queue, sender, state, finished)
@@ -328,7 +332,7 @@ def tray(state: Path, config: dict, password: str) -> None:
     def start(icon: pystray.Icon) -> None:
         try:
             icon.visible = True
-            for target in (hotkeys, monitor, upload, cleanup):
+            for target in (hotkeys, monitor, upload, cleanup, calibrate):
                 threading.Thread(target=worker, args=(target,), daemon=True).start()
         except Exception:
             icon.stop()

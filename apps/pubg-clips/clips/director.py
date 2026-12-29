@@ -183,8 +183,20 @@ def _time(iso: str) -> int:
     return round(stamp.timestamp() * FPS)
 
 
+def _valid_hud(source, samples):
+    """Require two distinct onsets consistent with the original SMB interval."""
+    offset, error = source.get("clock_offset_ms"), source.get("clock_uncertainty_ms")
+    return (isinstance(samples, list) and len(samples) == 2
+            and all(type(v) is int and abs(v) <= 3000 for v in samples)
+            and abs(samples[0] - samples[1]) <= 500 and type(offset) is int
+            and type(error) is int and 0 <= error <= 2000 and abs(sum(samples)/2 - offset) <= error)
+
+
 def _origin(source: dict, *, wide=False) -> int | None:
     offset, error = source.get("clock_offset_ms"), source.get("clock_uncertainty_ms")
+    if wide and source.get("visual_alignment") and _valid_hud(source, source.get("hud_samples")):
+        return (_time(source["requested_at"]) + round(sum(source["hud_samples"]) * FPS / 2000)
+                - _frames(source))
     limit = 3500 if wide and source.get("corroborated_clock") else 3000
     if (source.get("timing_trusted") is not True or type(offset) not in (int, float)
             or type(error) not in (int, float) or not 0 <= error <= (2000 if wide else 1000) or not abs(offset) + error <= limit):

@@ -307,6 +307,7 @@ class Sender:
         self.queue, self.drop, self.replies = queue, drop, replies
         self.check_route = check_route
         self.staging = staging
+        self.calibration = None
         self.sent: dict[str, Handshake] = {}
         self.staged: dict[str, str] = {}
         self.next_poll = self.next_route = 0.0
@@ -359,7 +360,7 @@ class Sender:
                         "clock_offset_ms": round(delta.total_seconds() * 1000),
                         "clock_uncertainty_ms": round(elapsed * 500),
                     }
-        return handshake.clock or {}
+        return _calibrated(self.calibration, row["requested"], handshake.clock or {})
 
     def _poll(self) -> None:
         phase = self.phase
@@ -554,3 +555,66 @@ class Sender:
                 self.queue.progress(key, "sending", min((i + 1) * wire.BLOCK, plan["bytes"]))
             self.queue.progress(key, "checking")
         return plan["sha256"]
+
+
+def _sample(drop):
+    # Query the server's creation timestamp on an exclusive, delete-on-close
+    # handle. This bypasses the receiver's polling and the bulk upload queue.
+    path = drop / (".clock-" + uuid.uuid4().hex)
+    start = time.monotonic()
+    wall = time.time()
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY)
+    try:
+        stat = os.fstat(fd)
+        created = getattr(stat, "st_birthtime", stat.st_ctime)
+        elapsed = time.monotonic() - start
+        if abs(time.time() - wall - elapsed) > .01:
+            raise ValueError("clock_step")
+        return elapsed, (created - wall - elapsed / 2) * 1000
+    finally:
+        os.close(fd)
+
+
+def _best(samples):
+    fast = sorted((dt, delta) for dt, delta in samples if 0 <= dt <= .1)
+    if len(fast) < 3:
+        return None
+    dt, offset = fast[0]
+    spread = max(abs(x - offset) for _, x in fast[:3])
+    # Include timestamp resolution, jitter and oscillator drift until refresh.
+    error = round(dt * 500 + spread) + 45
+    if error > 100 or abs(offset) + error > 3000:
+        return None
+    return round(offset), error
+
+
+def measure_loop(sender, finished):
+    while not finished.is_set():
+        try:
+            sender.check_route()
+            samples = []
+            for _ in range(5):
+                samples.append(_sample(sender.drop))
+                if finished.wait(.12):
+                    return
+            best = _best(samples)
+            if best:
+                sender.calibration = (time.monotonic(), time.time(), *best)
+                sender.log.info("clock offset_ms=%d uncertainty_ms=%d", *best)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        finished.wait(120)
+
+
+def _calibrated(sample, requested, fallback):
+    if not sample or not requested:
+        return fallback
+    tick, wall, offset, error = sample
+    age = time.monotonic() - tick
+    capture = wire.timestamp(requested).timestamp()
+    if (not 0 <= age <= 150 or abs(time.time() - wall - age) > .04
+            or not wall - 3 <= capture <= wall + 150):
+        return fallback
+    if fallback and abs(fallback["clock_offset_ms"] - offset) > fallback["clock_uncertainty_ms"] + error:
+        return fallback
+    return dict(clock_offset_ms=offset, clock_uncertainty_ms=error)

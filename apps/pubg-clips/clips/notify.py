@@ -88,13 +88,16 @@ def _presentation(event: dict) -> tuple[str, str]:
         raise ValueError("invalid_duration")
 
     headline, summary = _MESSAGES[kind]
+    missing = kind == "edit_skipped" and reason == "no_trusted_shots"
+    if missing:
+        headline, summary = "每日精选剪辑失败", "已有录像，但没有生成成片。"
     if kind.endswith(("_failed", "_waiting", "_skipped")):
         summary += _REASONS.get(reason, "")
     facts = [{"label": label, "value": event[k]} for k, label in _LABELS.items() if k in event]
     daily = kind.startswith("day_")
     args = ["--source", "pubg-sync" if daily else "media",
             "--theme", "dmail" if daily else "worldline_observation",
-            "--severity", "warning" if kind.endswith("_failed") else "info",
+            "--severity", "warning" if missing or kind.endswith("_failed") else "info",
             "--headline", headline, "--summary", summary,
             "--facts-json", json.dumps(facts, ensure_ascii=False)]
     return "pubg-clips:" + hashlib.sha256(key.encode()).hexdigest(), json.dumps(args)

@@ -77,6 +77,7 @@ def _edit(home: Home, report: dict, catalog: list[dict], choices: dict, *, gener
         materials = recover_clocks(materials)
         if home.vision_from and report["day"] >= home.vision_from and not choices:
             from . import vision
+            materials = vision.align_hud(home, report, materials, generate=generate)
             materials = vision.apply(home, report, materials, generate=generate)
     edit = director.plan(materials, report, overrides=choices, bpm=home.bpm,
                          beat_offset=home.beat_offset, player_id=home.player_id,
@@ -94,7 +95,7 @@ def _edit(home: Home, report: dict, catalog: list[dict], choices: dict, *, gener
 
 
 def analysis_key(home, report, catalog, choices):
-    return editions._hash([2 if composer.enabled(home, report["day"]) else 1, report["day"], report["revision"], home.player_id, choices,
+    return editions._hash(["hud-v1", 2 if composer.enabled(home, report["day"]) else 1, report["day"], report["revision"], home.player_id, choices,
                            home.hype_from, home.vision_from, home.bpm, home.beat_offset,
                            [(m, source.signature(m)) for m in catalog]])
 
@@ -196,7 +197,7 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
             materials, edit = _edit(home, report, catalog, choices)
         if not edit["shots"]:
             reason = "no_trusted_shots" if materials else "no_footage"
-            _notice(home, date, "edit_skipped", revision + reason, reason=reason)
+            _notice(home, date, "edit_skipped", reason, reason=reason)
             return {**summary, "status": "skipped", "reason": reason}
 
         def current() -> bool:
