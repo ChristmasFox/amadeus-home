@@ -73,7 +73,9 @@ function fixture(t: TestContext) {
 
 test('claim uses the single code in this native request and the sender’s verified identity once', async t => {
   const { state, turn, tool, calls, messages } = fixture(t);
-  for (const body of ['帮我绑定 K7M9-X3P2', '把我这台 k7m9-x3p2 连起来吧']) {
+  for (const [before, code, after] of [['帮我绑定 ', request.code, ''], ['把我这台 ', 'k7m9-x3p2', ' 连起来吧']] as const) {
+    state.decision = { action: 'claim', before, code, after };
+    const body = before + code + after;
     const ctx = turn(body);
     const claim = tool('claim', ctx)!;
     assert.deepEqual((await claim.execute('target', { ...request, personId: 'bob' })).details, { status: 'forbidden' });
@@ -83,6 +85,12 @@ test('claim uses the single code in this native request and the sender’s verif
     assert.deepEqual((await claim.execute('replay', request)).details, { status: 'forbidden' });
     assert.equal(tool('claim', turn(body, { messageId: ctx.amadeusHabitatMessageId })), null);
   }
+  for (const [before, after] of [['绑定 ', ' 和 AAAA-9999'], ['AAAA-9999 ', ''], ['绑定 K', ''], ['', '-X']] as const) {
+    state.decision = { action: 'claim', before, ...request, after };
+    assert.deepEqual((await tool('claim', turn(before + request.code + after))!.execute('claim', request)).details,
+      { status: 'not_authorized' });
+  }
+  state.decision = { action: 'claim', before: '绑定 ', ...request, after: '' };
   for (const body of ['绑定我的电脑', '绑定 AAAA-9999', '绑定 K7M9-X3P2 和 AAAA-9999', '绑定 KK7M9-X3P2']) {
     assert.deepEqual((await tool('claim', turn(body))!.execute('claim', request)).details, { status: 'invalid_code' });
   }

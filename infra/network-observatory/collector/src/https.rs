@@ -62,7 +62,7 @@ impl Client {
                 null(),
                 0,
             ))?;
-            check(WinHttpSetTimeouts(session.0, 2500, 2500, 3000, 3000))?;
+            check(WinHttpSetTimeouts(session.0, 5000, 12000, 12000, 12000))?;
             let conn = Handle::new(WinHttpConnect(session.0, hostname.as_ptr(), 443, 0))?;
             Ok(Self {
                 conn,

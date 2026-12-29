@@ -63,7 +63,7 @@ fn lock(path: &Path) -> Result<File> {
 }
 fn stop(dir: &Path) -> Result<()> {
     fs::write(dir.join("stop"), [])?;
-    let until = Instant::now() + Duration::from_secs(15);
+    let until = Instant::now() + Duration::from_secs(45);
     loop {
         match lock(&dir.join("worker.lock")) {
             Ok(_worker) => return fs::remove_file(dir.join("stop")),
