@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boundedSearch, vectorOrder } from '../src/group-vectors.js';
+import { boundedSearch, fitsPage, noteCost, PAGE_LIMIT, queryViews, vectorOrder } from '../src/group-vectors.js';
 
 test('cancel slow embedding calls without waiting for the provider', async()=>{
   let signal:AbortSignal|undefined;
@@ -25,4 +25,44 @@ test('scope, vector evidence and overlapping references at increasing corpus siz
     assert.equal(all.length,count);
     assert.equal(new Set(all).size,count);
   }
+});
+
+test('a seventh independent range survives alongside overlaps and screened gaps',()=>{
+  const rows = Array.from({length:122},(_,i)=>({line:3*i+8,text:'第'+i+'次活动'}));
+  const hits = Array.from({length:7},(_,i)=>({
+    startLine:i*30+7,endLine:i*30+28,vectorScore:0.9-i*0.1,source:'memory',path:'group',
+  }));
+  const page = vectorOrder(rows,'group',[...hits,...hits].reverse(),false);
+  assert.ok(page.includes(rows[60]!));
+  assert.equal(page[0],rows[0]);
+  assert.equal(new Set(page).size,page.length);
+  assert.equal(fitsPage(page),true);
+  assert.ok(page.length<rows.length);
+});
+
+test('a long secondary list cannot crowd out direct, contextual or distant evidence',()=>{
+  for (const count of [100,1000,10000]) {
+    const rows=Array.from({length:count},(_,i)=>({line:i+1,text:'资料"\\'.repeat(34)+i}));
+    const hit={source:'memory',path:'group',startLine:1,endLine:count,vectorScore:0.9};
+    const last={...hit,startLine:count,vectorScore:0.1};
+    const middle={...hit,startLine:count/2,endLine:count/2};
+    const page=vectorOrder(rows,'group',[hit],false,[[hit,last],[last],[middle]]);
+    assert.deepEqual(page.slice(0,4),[rows[0],rows[1],rows.at(-1),rows[count/2-1]]);
+    assert.equal(fitsPage(rows),false);
+    assert.ok(fitsPage(page));
+    assert.ok(2+page.reduce((size,r,i)=>size+noteCost(i,r.text),0)<=PAGE_LIMIT);
+    assert.equal(new Set(page).size,page.length);
+  }
+});
+
+test('overlapping search views preserve Unicode and do not rewrite the model question',()=>{
+  const message='🌙'.repeat(14)+'🎨'.repeat(14);
+  const context=[{text:'活动'}];
+  assert.deepEqual(queryViews(message,[],false),[message]);
+  const views=queryViews(message,context,true);
+  assert.equal(views.length,4);
+  assert.equal(views[0],message);
+  assert.equal(JSON.parse(views[1]!).message,message);
+  assert.equal(views[2],'🌙'.repeat(14)+'🎨'.repeat(3));
+  assert.equal(views[3],'🌙'.repeat(3)+'🎨'.repeat(14));
 });

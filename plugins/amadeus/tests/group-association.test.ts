@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -169,4 +170,153 @@ test('vector references use screened live rows, preserve full explicit recall an
   ]);
   await run(false,async()=>{origin!.fileHash='new';return [hit];});
   assert.equal(seen.length,3);
+});
+
+const joint = (...indices:number[]) => ({items:indices.map(index=>({...pick,index,relation:'answer'}))});
+
+test('joint evidence is atomic, deduplicated and invalidated by any revision',async t=>{
+  const {ask,reply,file} = await fixture(t,['读书会首场在湖边','第二场在山顶']);
+  const result = await ask(reply,async()=>joint(0,2,3));
+  assert.deepEqual(result?.hashes,[shared,'读书会首场在湖边','第二场在山顶'].map(contentHash));
+  assert.ok(result?.hint.includes('湖边') && result.hint.includes('山顶') && !result.hint.includes(personal));
+  for (const choice of [joint(0),joint(0,0),joint(0,2,3,1),joint(0,5),{...joint(0,2),extra:true},
+    {items:[...joint(0).items,{...pick,index:2,relation:'continuation'}]},
+    {items:[...joint(0).items,{...pick,index:2,relation:'answer',safe:false}]}]) {
+    assert.equal(await ask(reply,async()=>choice),undefined);
+  }
+  const mixed = {items:[...joint(0).items,{...pick,index:1,relation:'answer',kind:'personal'}]};
+  assert.equal(await ask({...reply,senderId:'unknown'},async()=>mixed),undefined);
+  assert.equal(await ask(post,async()=>joint(0,2)),undefined);
+  assert.ok(await result?.current());
+  await writeFile(file,(await readFile(file,'utf8')).replace('山顶','海边'));
+  assert.equal(await result?.current(),false);
+});
+
+test('joint review compares complementary page winners before attachment',async t=>{
+  const {ask,reply} = await fixture(t,Array.from({length:66},(_,i)=>'第'+i+'场'+'研讨'.repeat(132)));
+  const sizes:number[]=[];
+  const result = await ask(reply,async(_,state)=>{
+    const size = (state as {notes:unknown[]}).notes.length;
+    sizes.push(size);
+    return sizes.length === 3 ? joint(0,3) : joint(size-2,size-1);
+  });
+  assert.equal(sizes[2],4);
+  assert.equal(result?.hashes?.length,2);
+  assert.ok(result?.hint.includes('第65场'));
+});
+
+test('only explicit, approved history can survive abstention and a subsequent revision revokes it',async t=>{
+  const {ask,reply,origin} = await fixture(t);
+  let authorized:(()=>Promise<boolean>)|undefined;
+  const query = {...reply,explicit:true,reviewHistory:(check?:()=>Promise<boolean>)=>{authorized=check;}};
+  const check = ()=>authorized?.();
+  for (const choice of [{},undefined,{history:true,extra:true}]) {
+    await ask(query,async()=>choice);
+    assert.equal(check(),undefined);
+  }
+  await ask({...query,explicit:false},async()=>({history:true}));
+  assert.equal(check(),undefined);
+  await ask(query,async()=>({history:true}));
+  assert.equal(await check(),true);
+  origin!.fileHash='revised';
+  assert.equal(await check(),false);
+});
+
+test('visible group turns are bound to active events, never claimed names or other windows',async t=>{
+  const {api,config,reply,origin,file} = await fixture(t,['第二场在山顶']);
+  const db = new DatabaseSync(join(reply.workspaceDir,'openclaw-agent.sqlite'));
+  t.after(()=>db.close());
+  Object.assign(api,{runtime:{agent:{resolveAgentDir:()=>reply.workspaceDir}}});
+  db.exec(`
+    CREATE TABLE session_nodes(session_key,current_session_id);
+    CREATE TABLE session_windows(session_id,session_key,account_id,channel,chat_type,primary_conversation_id);
+    CREATE TABLE session_transcript_active_events(session_id,event_seq,context_eligible);
+    CREATE TABLE transcript_event_identities(session_id,seq,event_type,message_idempotency_key);
+    CREATE TABLE transcript_events(session_id,seq,event_json);
+  `);
+  db.prepare("INSERT INTO session_nodes VALUES(?,'s')").run(sessionKey);
+  db.prepare("INSERT INTO session_windows VALUES('s',?,?,'whatsapp','group','groupRef')").run(sessionKey,account);
+  const recent:unknown[]=[];
+  function add(seq:number,senderId:string,content:string,conversationRef='groupRef',eligible=1) {
+    const timestamp=now-1000+seq;
+    recent.push({role:'user',timestamp,content:[{type:'text',text:content}],senderName:'伪造'});
+    const message={role:'user',timestamp,content,__openclaw:{senderId,transport:{channel:'whatsapp',conversationRef}}};
+    db.prepare("INSERT INTO session_transcript_active_events VALUES('s',?,?)").run(seq,eligible);
+    db.prepare("INSERT INTO transcript_event_identities VALUES('s',?,'message','channel-user:v1:test')").run(seq);
+    db.prepare("INSERT INTO transcript_events VALUES('s',?,?)").run(seq,JSON.stringify({message}));
+  }
+  add(1,reply.senderId,'私聊内容','foreign');
+  add(2,reply.senderId,'已撤回','groupRef',0);
+  add(3,reply.senderId,'读书会');
+  add(4,'other','哪次？');
+  for (const [seq,stopReason] of [[5,'stop'],[6,'aborted']] as const) {
+    const message={role:'assistant',timestamp:now-1000+seq,content:[{type:'text',text:'在说猫咪议会吗'}],stopReason};
+    recent.push(message);
+    db.prepare("INSERT INTO session_transcript_active_events VALUES('s',?,1)").run(seq);
+    db.prepare("INSERT INTO transcript_event_identities VALUES('s',?,'message',NULL)").run(seq);
+    db.prepare("INSERT INTO transcript_events VALUES('s',?,?)").run(seq,JSON.stringify({message}));
+  }
+  const query={...reply,message:'它第二场在哪？',recent,sessionId:'s'};
+  const path=groupMemoryRelativePath(sessionKey);
+  const lines=(await readFile(file,'utf8')).split('\n');
+  const queries:string[]=[];
+  const result=await groupAssociation(api,config,query,now,[],async(_,state)=>{
+    const data=state as {recent:unknown[];notes:{text:string}[]};
+    assert.deepEqual(data.recent,[{text:'读书会',speaker:'小夏',sameSender:true},{text:'哪次？',speaker:null,sameSender:false},
+      {role:'assistant',text:'在说猫咪议会吗',speaker:null,sameSender:false}]);
+    assert.deepEqual(data.notes.map(r=>r.text),[shared,'第二场在山顶']);
+    return joint(0,1);
+  },async()=>origin,async(_,scope,message)=>{
+    queries.push(message);
+    const n=lines.findIndex(s=>s.endsWith(message===query.message?shared:'第二场在山顶'))+1;
+    return [{path,source:'memory',vectorScore:0.6,startLine:n,endLine:n}];
+  });
+  assert.ok(result && await result.current());
+  assert.equal(queries.length,2);
+  assert.ok(queries[1]?.includes('猫咪议会') && !queries[1]?.includes('小夏'));
+  db.exec('UPDATE session_transcript_active_events SET context_eligible=0 WHERE event_seq=3');
+  assert.equal(await result.current(),false);
+});
+
+test('an incomplete shortlist expands once by model request, never on ambiguous abstention',async t=>{
+  const {api,config,reply,file,origin} = await fixture(t,['第二场在山顶']);
+  const path=groupMemoryRelativePath(sessionKey);
+  const line=(await readFile(file,'utf8')).split('\n').findIndex(s=>s.endsWith(shared))+1;
+  const run=(infer:Parameters<typeof groupAssociation>[5])=>groupAssociation(api,config,reply,now,[],infer,
+    async()=>origin,async()=>[{path,source:'memory',startLine:line,endLine:line,vectorScore:0.5}]);
+  const sizes:number[]=[];
+  const result=await run(async(_,data)=>{
+    const state=data as {notes:unknown[];canExpand?:boolean};
+    sizes.push(state.notes.length);
+    return state.canExpand ? {expand:true} : joint(0,2);
+  });
+  assert.deepEqual(sizes,[1,3]);
+  assert.equal(result?.hashes?.length,2);
+  let calls=0;
+  assert.equal(await run(async()=>{calls++;return {expand:true};}),undefined);
+  assert.equal(calls,2);
+  assert.equal(await run(async()=>{calls++;return {};}),undefined);
+  assert.equal(calls,3);
+});
+
+test('large explicit recall joins distant facts on the first page and can deepen once without another search',async t=>{
+  const {api,config,reply,origin}=await fixture(t,Array.from({length:110},(_,i)=>'第'+i+'次聚会'+'研讨'.repeat(68)));
+  const path=groupMemoryRelativePath(sessionKey);
+  let calls=0;
+  const run=(infer:Parameters<typeof groupAssociation>[5])=>groupAssociation(api,config,{...reply,explicit:true},now,[],infer,
+    async()=>origin,async()=>{
+      calls++;
+      return Array.from({length:130},(_,i)=>({path,source:'memory',startLine:130-i,endLine:130-i,vectorScore:1-i/200}));
+    });
+  const sizes:number[]=[];
+  const result=await run(async(_,state)=>{
+    const {notes,canExpand}=state as {notes:{text:string}[];canExpand?:boolean};
+    sizes.push(notes.length);
+    assert.ok(JSON.stringify(notes).length<=14000);
+    return canExpand ? {expand:true} : joint(0,notes.length-1);
+  });
+  assert.ok(result && await result.current());
+  assert.equal(sizes.length,2);
+  assert.ok(sizes[0]!<sizes[1]!);
+  assert.equal(calls,1);
 });

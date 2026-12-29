@@ -302,22 +302,26 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
         } catch { api.logger.warn('amadeus group history unavailable'); }
       };
       for (const [hash, until] of recentBackground) if (turn.sentAt >= until) recentBackground.delete(hash);
+      // Other groups retain their existing explicit history path. Main group requires model approval.
+      let historyAllowed: (() => Promise<boolean>) | undefined = async () => explicit;
       const background = groupAssociation(api, configFor(api), {
-        mode: 'reply', sessionKey, workspaceDir: turn.workspaceDir, senderId: turn.senderId,
+        mode: 'reply', sessionKey, sessionId: turn.sessionId, reviewHistory: check => { historyAllowed = check; },
+        workspaceDir: turn.workspaceDir, senderId: turn.senderId,
         message: turn.body, selfMention: turn.selfMention, recent: event.messages ?? [], explicit,
       }, turn.sentAt, explicit ? [] : [...recentBackground.keys()], dependencies.infer, source);
-      // Start the fallback at the same time, but never block a verified match on it.
+      // Run explicit lookup concurrently, but never attach it after ambiguous or invalid selection.
       const fallback = historyCue().catch(() => undefined);
       return background.then(async selected => {
         const live = selected && await selected.current();
         if (!turn.current() || registry.check(sessionKey) !== 'ok') return rule;
         if (selected && live) {
-          recentBackground.set(selected.hash, turn.sentAt + 30 * 60_000);
+          for (const hash of selected.hashes ?? [selected.hash]) recentBackground.set(hash, turn.sentAt + 30 * 60_000);
           api.logger.info('amadeus group background attached');
           return { ...rule, prependContext: selected.hint };
         }
+        if (!explicit || !historyAllowed || !await historyAllowed()) return rule;
         const history = await fallback;
-        return history && turn.current() && registry.check(sessionKey) === 'ok'
+        return history && await historyAllowed() && turn.current() && registry.check(sessionKey) === 'ok'
           ? { ...rule, prependContext: history } : rule;
       }).catch(() => rule);
     }
