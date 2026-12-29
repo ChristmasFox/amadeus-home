@@ -301,7 +301,9 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
         mode: 'reply', sessionKey, workspaceDir: turn.workspaceDir, senderId: turn.senderId,
         message: turn.body, selfMention: turn.selfMention, recent: event.messages ?? [], explicit,
       }, turn.sentAt, explicit ? [] : [...recentBackground.keys()], dependencies.infer, source);
-      return Promise.all([background, historyCue()]).then(async ([selected, history]) => {
+      // Start the fallback at the same time, but never block a verified match on it.
+      const fallback = historyCue().catch(() => undefined);
+      return background.then(async selected => {
         const live = selected && await selected.current();
         if (!turn.current() || registry.check(sessionKey) !== 'ok') return rule;
         if (selected && live) {
@@ -309,7 +311,9 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
           api.logger.info('amadeus group background attached');
           return { ...rule, prependContext: selected.hint };
         }
-        return history ? { ...rule, prependContext: history } : rule;
+        const history = await fallback;
+        return history && turn.current() && registry.check(sessionKey) === 'ok'
+          ? { ...rule, prependContext: history } : rule;
       }).catch(() => rule);
     }
     if (decision !== 'schedule') return rule;

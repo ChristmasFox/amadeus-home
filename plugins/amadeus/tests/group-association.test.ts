@@ -115,16 +115,33 @@ test('recent notes remain eligible for direct questions but cannot prompt repeti
   assert.equal(await ask(post,direct),undefined);
 });
 
-test('natural association compares page winners and fails closed on incomplete results', async t => {
-  const {ask,reply} = await fixture(t,Array.from({length:48},(_,i)=>'本群读书会第'+i+'期'));
+test('a hundred short memories need one model call, including a match near the end', async t => {
+  const {ask,reply} = await fixture(t,Array.from({length:120},(_,i)=>'本群读书会第'+i+'期'));
+  let calls = 0;
+  const selected = await ask(reply,async (_,s)=>{
+    calls++;
+    assert.equal((s as {notes:unknown[]}).notes.length,122);
+    return {...pick,relation:'answer',index:121};
+  });
+  assert.equal(calls,1);
+  assert.ok(selected?.hint.includes('第119期'));
+});
+
+test('large notes still compare page winners and fail closed on incomplete results', async t => {
+  const extra = Array.from({length:66},(_,i)=>'本群读书会第'+i+'期'+'研讨'.repeat(132));
+  const {ask,reply} = await fixture(t,extra);
   const sizes: number[] = [];
   const selected = await ask(reply,async (_,s)=>{
-    const page = (s as {notes:unknown[]}).notes;
+    const page = (s as {notes:{index:number}[]}).notes;
     sizes.push(page.length);
-    return {...pick,relation:'answer',index:sizes.length === 3 ? 0 : page.length - 1};
+    assert.ok(JSON.stringify(page).length <= 14000);
+    assert.deepEqual(page.map(p=>p.index), page.map((_,i)=>i));
+    return {...pick,relation:'answer',index:sizes.length === 3 ? 1 : page.length - 1};
   });
-  assert.deepEqual(sizes,[48,2,2]);
-  assert.ok(selected?.hint.includes('第45期'));
+  assert.equal(sizes.length,3);
+  assert.equal(sizes[0]! + sizes[1]!,68);
+  assert.equal(sizes[2],2);
+  assert.ok(selected?.hint.includes('第65期'));
   let calls = 0;
   assert.equal(await ask(reply,async()=>++calls === 1 ? {...pick,relation:'answer'} : undefined),undefined);
 });

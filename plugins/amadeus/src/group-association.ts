@@ -32,6 +32,25 @@ const replyRule = [
 ].join('\n');
 const postRule = '为主群的一次日常冒泡选灵感。只可选择 shared。优先选择适合当下场景的共同经历；没有正在发生的事件时，也可以挑一个能自然延伸成新日常的老梗。跳过近期已用或相似的话题，避免点名、评价或暗示任何成员的个人情况。有明确场景时不能只凭同类事物牵强关联。仅输出 {"index":编号,"kind":"shared","safe":true} 或 {}。';
 
+// Budget serialized notes, including escapes and local indices. Small facts can share a request.
+function notePages(pool: string[]) {
+  const pages: {index: number; text: string}[][] = [];
+  let page: {index: number; text: string}[] = [];
+  let size = 2;
+  for (const text of pool) {
+    const cost = JSON.stringify({index: page.length, text}).length + 1;
+    if (page.length && size + cost > 14000) {
+      pages.push(page);
+      page = [];
+      size = 2;
+    }
+    page.push({index: page.length, text});
+    size += cost;
+  }
+  if (page.length) pages.push(page);
+  return pages;
+}
+
 // Remove only the verified account's transport mention. Other identifiers remain screened.
 export function associationMessage(raw: string, identity?: { lid?: string; e164?: string }) {
   let cleaned = raw;
@@ -74,15 +93,14 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
             safeGroupEvidence(row.content) ? [row.content.slice(0, 180)] : []) };
     const prompt = [...rules, input.mode === 'post' ? postRule : replyRule].join('\n');
     // Each round compares verified text only. A failed page invalidates the whole selection.
-    const pageSize = 48;
     let pool = notes;
     let selected: { text: string; answer: boolean } | undefined;
     while (pool.length) {
       const winners: { text: string; answer: boolean }[] = [];
-      for (let start = 0; start < pool.length; start += pageSize * 2) {
-        const pages = [pool.slice(start, start + pageSize), pool.slice(start + pageSize, start + pageSize * 2)];
-        const results = await Promise.all(pages.filter(page => page.length).map(async page => ({
-          page, choice: await infer(prompt, { ...context, notes: page.map((text, index) => ({ index, text })) }),
+      const pages = notePages(pool);
+      for (let start = 0; start < pages.length; start += 2) {
+        const results = await Promise.all(pages.slice(start, start + 2).map(async page => ({
+          page, choice: await infer(prompt, { notes: page, ...context }),
         })));
         for (const {page, choice} of results) {
           if (!record(choice)) return;
@@ -91,7 +109,7 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
               Object.keys(choice).length !== (input.mode === 'reply' ? 4 : 3) ||
               !(choice.kind === 'shared' || (choice.kind === 'personal' && input.mode === 'reply' && name))) return;
           if (input.mode === 'reply' && choice.relation !== 'answer' && choice.relation !== 'continuation') return;
-          const text = page[choice.index];
+          const text = page[choice.index]?.text;
           if (!text) return;
           winners.push({ text, answer: choice.relation === 'answer' });
         }

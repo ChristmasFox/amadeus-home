@@ -27,7 +27,7 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
   const clock = { now: friday - 86400000 };
   const source = new Map<string, NoteOrigin>();
   const reads: string[] = [];
-  const lookup: { wait?: () => Promise<void> } = {};
+  const lookup: { wait?: () => Promise<void>; history?: () => Promise<unknown> } = {};
   const { MARK_FUNCTION } = await import(new URL('../../../scripts/patch-openclaw-memory-provenance.mjs', import.meta.url).href);
   const mark: ProvenanceMarker = new Function('openStore', 'sha256', 'randomUUID', `
     const resolveAddress = ({ relativePath }) => ({ workspaceKey: 'test', relativePath, storeKey: relativePath });
@@ -73,7 +73,7 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
       registerTool(factory: (context: object) => AnyAgentTool) { tool = factory({ ...base, workspaceDir }); },
     } as never, {
       memoryIntent: (_,__,body) => body === '月光宝盒呢' ? 'recall' : schedules.has(body) ? 'schedule' : 'none',
-      infer: async (_,state) => 'notes' in state ? {safe:true,index:0,kind:'shared',relation:'continuation'} : 'facts' in state ? {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)} : 'message' in state ? schedules.get(String(state.message)) : {safe:true,index:0},
+      infer: async (_,state) => 'notes' in state ? {safe:true,index:0,kind:'shared',relation:'continuation'} : 'facts' in state ? {slots:(state.facts as string[]).map(s => agreements.get(s) ?? null)} : 'message' in state ? schedules.get(String(state.message)) : lookup.history?.() ?? {safe:true,index:0},
       registry: new TurnTrustRegistry(), now: () => new Date(clock.now), markProvenance: async () => recorder.mark,
       readGroupProvenance: async (_dir: string, path: string) => {
         reads.push(path);
@@ -495,7 +495,7 @@ test('only the default account uses an unsuffixed key, concurrent first writes p
 });
 
 test('same-group recall changes only the current input and respects the account, active branch and revisions', async t => {
-  const { workspaceDir, turn, clock, save } = await fixture(t);
+  const { workspaceDir, turn, clock, save, lookup } = await fixture(t, group, 'secondary', true);
   const dir = join(workspaceDir, 'agents/main/agent');
   mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(join(dir, 'openclaw-agent.sqlite'));
@@ -542,6 +542,17 @@ test('same-group recall changes only the current input and respects the account,
   db.exec(`UPDATE transcript_events SET event_json='{"reason":"daily"}' WHERE seq=2`);
   assert.deepEqual(await render(), hit);
   await save(original);
+  let started = false;
+  let release!: () => void;
+  lookup.history = () => new Promise(resolve => {
+    started = true;
+    release = () => resolve({safe:true,index:0});
+  });
+  const direct = await render();
+  assert.ok(started);
+  assert.ok(direct.prependContext?.includes(original));
+  release();
+  delete lookup.history;
   assert.equal((await save(original, 'forget')).status, 'forgotten');
   assert.deepEqual(await render(), baseline);
 });
