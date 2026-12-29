@@ -20,17 +20,15 @@ import { registerImageAssets } from './image-assets.js';
 import { registerIdentityLifecycle, registerOwnerNotificationWorker } from './shared/lifecycle.js';
 import { registerSelf } from './self.js';
 import { registerRealtimeFacts } from './realtime-facts.js';
+import { registerMemoryServices } from './memory-services.js';
 import { registerRemember } from './remember.js';
 import { registerOwnerAssociation } from './owner-association.js';
-import { registerDmDigest } from './dm-digest.js';
 import { registerTruncatedOutputGuard } from './truncated-output.js';
 import { registerSteamPresenceService, registerSteamTools } from './steam/register.js';
 import { registerLabChatterService } from './lab-chatter.js';
 import { registerLabLifeStatePrompt } from './lab-life-state.js';
 import { registerLabStatusService } from './lab-status.js';
 import { registerLuckinTools } from './luckin/register.js';
-import { registerMemoryOwnerOnly } from './memory-owner-only.js';
-import { registerPrivateMemoryGuard } from './private-memory.js';
 import { registerPerformanceObservability } from './performance-observability.js';
 
 export default definePluginEntry({
@@ -53,9 +51,7 @@ export default definePluginEntry({
     registerRemember(api);
     registerOwnerAssociation(api);
     registerTruncatedOutputGuard(api);
-    registerDmDigest(api, { config });
-    registerMemoryOwnerOnly(api);
-    registerPrivateMemoryGuard(api);
+    registerMemoryServices(api, config);
     registerIdentity(api);
     registerMedia(api, performanceTrace);
     registerNas(api);
