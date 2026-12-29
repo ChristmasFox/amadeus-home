@@ -55,10 +55,10 @@ async function fixture(t: TestContext) {
 }
 test('only verified speaker preferences enter replies, shared memories can inspire posts', async t => {
   const {ask,reply} = await fixture(t);
-  const preference = async () => ({...pick,kind:'personal',index:1});
+  const preference = async () => ({...pick,relation:'continuation',kind:'personal',index:1});
   const state: object[] = [];
   const hint = await ask({...reply,message:'推荐本侦探故事'},async (_,s)=>{state.push(s);return preference();});
-  assert.deepEqual(state,[{speaker:'小夏',message:'推荐本侦探故事',recall:false,recent:[],notes:[shared,personal]}]);
+  assert.deepEqual(state,[{speaker:'小夏',message:'推荐本侦探故事',recall:false,recent:[],notes:[{index:0,text:shared},{index:1,text:personal}]}]);
   assert.ok(hint && hint.hint.includes(personal));
   assert.ok(!hint.hint.includes(shared));
   assert.equal(await ask({...reply,senderId:'other'},preference),undefined);
@@ -68,7 +68,7 @@ test('only verified speaker preferences enter replies, shared memories can inspi
   assert.ok(!selected.hint.includes(personal));
   const seen: object[] = [];
   await ask(post,async (_,s)=>{seen.push(s);return {};},[selected.hash]);
-  assert.deepEqual(seen,[{clock:'午后',scene:undefined,recent:['翻书'],notes:[personal]}]);
+  assert.deepEqual(seen,[{clock:'午后',scene:undefined,recent:['翻书'],notes:[{index:0,text:personal}]}]);
 });
 test('ambiguity, model failure, fabricated index, stale data or a changed destination cannot inject', async t => {
   const {ask,reply,target,file,origin} = await fixture(t);
@@ -89,7 +89,7 @@ test('ambiguity, model failure, fabricated index, stale data or a changed destin
   await writeFile(target,'other@g.us');
   assert.equal(await selected?.current(),false);
   await writeFile(target,group);
-  assert.equal(await ask(reply,async()=>{await writeFile(file,'changed');return pick;}),undefined);
+  assert.equal(await ask(reply,async()=>{await writeFile(file,'changed');return {...pick,relation:'answer'};}),undefined);
   assert.equal(await selected?.current(),false);
 });
 
@@ -98,4 +98,19 @@ test('only a verified self mention may be substituted before identifier screenin
   assert.equal(associationMessage('@12345678 猫主席'), undefined);
   assert.equal(associationMessage('@123456789 猫主席', {lid:'12345678'}), undefined);
   assert.equal(associationMessage('@12345678 @98765432', {lid:'12345678'}), undefined);
+});
+
+test('recent notes remain eligible for direct questions but cannot prompt repetitive tangents', async t => {
+  const {ask,reply} = await fixture(t);
+  const recent = [contentHash(shared)];
+  const question = {...reply,message:'咱们的读书会还有个什么别名？'};
+  const direct = async () => ({...pick,relation:'answer'});
+  const selected = await ask(question,direct,recent);
+  assert.equal(selected?.hash,recent[0]);
+  assert.equal(await ask(reply,async()=>({...pick,relation:'continuation'}),recent),undefined);
+  assert.equal((await ask(reply,async()=>({...pick,relation:'continuation'})))?.hash,recent[0]);
+  for (const result of [pick,{...pick,relation:'weak'},{...pick,relation:'answer',index:99}]) {
+    assert.equal(await ask(question,async()=>result),undefined);
+  }
+  assert.equal(await ask(post,direct),undefined);
 });
