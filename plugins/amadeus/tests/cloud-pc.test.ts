@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { registerCloudPc } from '../src/capabilities/habitat/cloud-pc.js';
+import { registerCloudPc, submitPc } from '../src/capabilities/habitat/cloud-pc.js';
 
 const account = { agentId: 'main', messageChannel: 'whatsapp', agentAccountId: 'secondary' };
 const dm = {
@@ -28,7 +28,7 @@ function fixture(decision: unknown = { action: 'wake' }) {
     registerTool(factory: Factory) { tool = factory; },
   } as unknown as OpenClawPluginApi;
   registerCloudPc(api, async () => decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
-    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? 'online' : action === 'shutdown' ? 'shutdown_requested' : 'preview_wake'; });
+    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? 'online' : action === 'shutdown' ? 'shutdown_requested' : 'wake_sent'; });
   function turn(route: typeof dm | typeof main, body: string, flags = {}, prompt = {}) {
     const messageId = randomUUID();
     const runId = randomUUID();
@@ -89,7 +89,7 @@ test('an explicit mention remains optional and cannot grant authority', async ()
     const { tool, turn, calls } = fixture();
     assert.equal(tool(turn(main, '帮我开电脑', { selfMention, senderE164: '+12025550124' })), null);
     const t = tool(turn(main, '帮我开电脑', { selfMention }))!;
-    assert.deepEqual((await t.execute('wake', {action:'wake'})).details, {status:'preview_wake'});
+    assert.deepEqual((await t.execute('wake', {action:'wake'})).details, {status:'wake_sent'});
     assert.deepEqual(calls, ['wake']);
   }
 });
@@ -116,4 +116,25 @@ test('one authenticated submission, poll receipt only and reject unauthenticated
   assert.deepEqual(calls, ['submit', 'receipt']);
   assert.equal(await run(true, true), 'unknown');
   assert.deepEqual(calls, ['submit', 'receipt', 'submit']);
+});
+
+test('only authorized wake signs live WOL, status remains read-only and failures never resend', async () => {
+  const calls: string[] = [];
+  const sign = (text: string) => createHmac('sha256', key).update(text).digest('hex');
+  const request = (action: string, allowed = true, valid = true) =>
+    submitPc(action, '1'.repeat(64), key, AbortSignal.timeout(5000), () => allowed, async (_url, init) => {
+      const body = String(init?.body);
+      const cmd = JSON.parse(body);
+      calls.push(cmd.action);
+      assert.equal(new Headers(init?.headers).get('X-PC-MAC'), sign(body));
+      assert.equal(cmd.mode, action === 'wake' ? 'live' : 'preview');
+      const status = action === 'wake' ? 'wake_sent' : 'offline';
+      return Response.json({ status, mac: valid ? sign(body + ':' + status) : '' });
+    });
+  assert.equal(await request('wake', false), 'forbidden');
+  assert.equal(await request('other'), 'forbidden');
+  assert.equal(await request('status'), 'offline');
+  assert.equal(await request('wake'), 'wake_sent');
+  assert.equal(await request('wake', true, false), 'unknown');
+  assert.deepEqual(calls, ['status', 'wake', 'wake']);
 });
