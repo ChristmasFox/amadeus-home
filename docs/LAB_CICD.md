@@ -34,6 +34,8 @@ pnpm --filter @agent/pubg-plugin exec tsx --test tests/team-ranks.test.ts
 
 成功任务调用固定提交的 lab-auto-release.py once。发布器在检出前加锁，预检后再次确认 main。候选预检复用同一 SHA 的 CI 内存核心测试。部署仅在本轮同一 SHA 预检成功后复用纯脚本测试，保留本机环境校验。无运行时变化时记录 ignored_no_lab_changes。部署仍执行备份、镜像验证、容器健康检查、按需冒烟和失败回滚。耗尽重试时保留失败状态，后续新提交可替代它。正式发版仍须单独授权。
 
+部署涉及语音时，只在新容器内离线校验语音路由、凭据可用性和自动朗读设置。部署不调用语音合成、不探测 Fish 服务。配置校验失败仍回滚，外部语音服务可用性由运行期监控判断。
+
 在私有仓库 Actions 中重跑失败的 Lab CD，或手动运行 deploy.yml 并提供原始 push 的 sha 和 run_id。勾选 verify_only 只校验来源。禁止手动执行部署脚本的应用模式。
 
 M204 使用用户级 launchd 管理 Runner，安装目录为 ~/.local/share/amadeus/ops-runner，使用该目录的 svc.sh status 检查服务。

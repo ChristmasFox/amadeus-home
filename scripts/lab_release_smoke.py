@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Post-switch Lab release smokes. Generic chat always runs; PUBG and voice smokes run only when the
-deployed diff can affect them (see lab_auto_release_contract.smoke_scope). Nothing is sent to WhatsApp.
+deployed diff can affect them (see lab_auto_release_contract.smoke_scope). Voice checks are offline. Nothing is sent to WhatsApp.
 
 Chat and PUBG smokes run in a throwaway group-shaped session (no delivery, never a real group), so they get the
 group tool set (~37 tools) instead of the owner's ~104: the first request is about 3.3 万 tokens smaller."""
@@ -10,14 +10,12 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lab_auto_release_contract import smoke_scope, valid_pubg_stats_smoke  # noqa: E402
 
 ATTEMPTS = 3  # model-driven smokes are nondeterministic; a real regression fails every attempt
-FISH_LOG = Path.home() / "Library/Logs/Amadeus/fish-tts.log"
 
 
 def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
@@ -70,31 +68,30 @@ def pubg_smoke(machine: str, key: str) -> None:
     raise SystemExit("PUBG stats query was not verified on every attempt; automatic rollback will restore the prior image")
 
 
-def voice_smoke(machine: str) -> None:
-    health = run(["curl", "-s", "--max-time", "5", "http://127.0.0.1:18794/healthz"], 10).stdout
-    if '"status": "ready"' not in health and '"status":"ready"' not in health:
-        raise SystemExit("fish-tts /healthz is not ready; automatic rollback will restore the prior image")
-    print("FISH_TTS_HEALTH=ready")
-    script = (
-        'const k=process.env.OPENCLAW_9ROUTER_API_KEY;'
-        'fetch("http://9router:20128/v1/audio/speech",{method:"POST",headers:{Authorization:"Bearer "+k,"Content-Type":"application/json"},'
-        'body:JSON.stringify({model:"amadeus-tts",voice:"kurisu-v1",input:"もう、仕方ないわね。",response_format:"mp3",style:"irritated"})})'
-        '.then(async r=>{const b=Buffer.from(await r.arrayBuffer());console.log(JSON.stringify({s:r.status,t:r.headers.get("content-type"),n:b.length}))})'
-        '.catch(()=>console.log(JSON.stringify({s:0})))'
-    )
-    for attempt in range(1, ATTEMPTS + 1):
-        out = run(["orb", "-m", machine, "-u", "root", "docker", "exec", "openclaw", "node", "-e", script], 150).stdout.strip().splitlines()
-        try:
-            result = json.loads(out[-1])
-        except (IndexError, json.JSONDecodeError):
-            result = {"s": 0}
-        if result.get("s") == 200 and str(result.get("t", "")).startswith("audio/") and result.get("n", 0) > 2000:
-            print("VOICE_SMOKE=passed bridge=amadeus_tts local_fish=ready")
-            return
-        print(f"VOICE_SMOKE=retry attempt={attempt} status={result.get('s')}")
-        time.sleep(5)
-    raise SystemExit("Voice smoke (9Router speech and local Fish health) failed; automatic rollback will restore the prior image")
+# Inspect the deployed route inside OpenClaw. Never export credentials or contact a speech provider.
+VOICE_CHECK = r"""
+const path = process.env.OPENCLAW_CONFIG_PATH || process.env.HOME + '/.openclaw/openclaw.json';
+const config = JSON.parse(require('node:fs').readFileSync(path, 'utf8'));
+const tts = config.tts;
+const route = tts?.providers?.openai;
+const credential = route?.apiKey;
+const key = typeof credential === 'string' ? credential :
+  credential?.source === 'env' && process.env[credential.id];
+if (tts?.auto !== 'off' || tts.modelOverrides?.enabled !== false ||
+    !config.tools?.deny?.includes('tts') || tts.provider !== 'openai' ||
+    route?.model !== 'amadeus-tts' || route.speakerVoice !== 'kurisu-v1' ||
+    route.responseFormat !== 'mp3' || typeof key !== 'string' || !key.trim() ||
+    !route.baseUrl || route.baseUrl !== config.models?.providers?.nine_router?.baseUrl ||
+    !['http:', 'https:'].includes(new URL(route.baseUrl).protocol)) process.exit(1);
+console.log('voice_config_valid');
+"""
 
+
+def voice_smoke(machine: str) -> None:
+    result = run(["orb", "-m", machine, "-u", "root", "docker", "exec", "openclaw", "node", "-e", VOICE_CHECK], 15)
+    if result.returncode or result.stdout.strip() != "voice_config_valid":
+        raise SystemExit("Offline voice route validation failed; automatic rollback will restore the prior image")
+    print("VOICE_SMOKE=passed mode=offline_config synthesis=disabled")
 
 
 def changed_paths(root: Path, base: str | None) -> tuple[list[str] | None, str]:
