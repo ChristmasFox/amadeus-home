@@ -1,4 +1,4 @@
-import { coachBoundary, type scoreboard } from './scoreboard.js';
+import { COMPARISON_HEADER, coachBoundary, type scoreboard } from './scoreboard.js';
 import { renderDailyReview, type PubgStatsPresentation, type SessionReviewPresentation } from '@rine-kit/presentation';
 import {
   buildSessionReview,
@@ -24,6 +24,7 @@ import {
 import { issueQueryShare, querySharePlayers, queryShareTeamTotals } from './query-share.js';
 import {
   checkReviewTarget,
+  groupSlug,
   queueOwnerBlockedNotice,
   reviewIdempotencyKey,
   sendReview,
@@ -115,9 +116,37 @@ export interface ComposedDailyReview {
   render(link: string): string;
 }
 
+// Only the mobile ledger format has a comparison block followed by optional prose and a link.
+function recentOpenings({ store, subscription, team }: DailyReviewInput, businessDay: string): string[] {
+  const openings: string[] = [];
+  if (!subscription?.enabled || subscription.squadId !== team.id || subscription.tenantId !== team.tenantId) return openings;
+  const day = new Date(businessDay);
+  for (let offset = 1; offset <= 14 && openings.length < 3; offset++) {
+    day.setUTCDate(day.getUTCDate() - 1);
+    const key = dailyReviewKey(team.id, day.toISOString().slice(0, 10));
+    let prior: SessionReviewRecord | null;
+    try {
+      prior = store.getSessionReview(team.id, key);
+    } catch {
+      break; // Optional style context must never block a delivery.
+    }
+    if (prior?.status !== 'sent' || !prior.message || prior.squadId !== team.id ||
+        groupSlug(prior.detail ?? '') !== 'group:' + groupSlug(subscription.expectedName)) continue;
+    const blocks = prior.message.split('\n\n');
+    if (blocks.pop() !== DAILY_REVIEW_LINK) continue;
+    let opening: string | undefined;
+    while (blocks.length && !blocks.at(-1)?.includes('\n')) opening = blocks.pop();
+    if (opening && blocks.at(-1)?.startsWith(COMPARISON_HEADER + '\n')) {
+      openings.push([...opening].slice(0, 48).join(''));
+    }
+  }
+  return openings;
+}
+
 /** Builds one business day's review and its 战绩 card; null when the squad did not play together that day. Shared with the CLI preview. */
 export async function composeDailyReview(input: {
   store: Pick<DailyReviewStore, 'listMatches' | 'get'>;
+  recentOpenings?: readonly string[];
   team: DailyTeam;
   businessDay: string;
   timezone: string;
@@ -136,7 +165,7 @@ export async function composeDailyReview(input: {
   const mobile = stats.mobile;
   const base = mobile && { ...mobile, summary: review.summary };
   const extra = base && await stats.investigate?.(base).catch(() => []);
-  const coach = base && await coachBoundary()?.dailyCoach?.({ ...base, extra: extra ?? [] }).catch(() => undefined);
+  const coach = base && await coachBoundary()?.dailyCoach?.({ ...base, extra: extra ?? [], recentOpenings: input.recentOpenings ?? [] }).catch(() => undefined);
   return {
     session, review, stats,
     render: (link) => mobile ? [mobile.text,coach,link].filter(Boolean).join('\n\n') : renderDailyReview({ review: { ...review, link }, stats: stats.presentation, link, timezone: input.timezone, now: input.now }),
@@ -222,7 +251,7 @@ export async function runDailyReview(input: DailyReviewInput): Promise<DailyOutc
   const attempts = record?.status === 'pending_delivery' ? record.attempts : 0;
   let composed: ComposedDailyReview | null;
   try {
-    composed = await composeDailyReview({ store, team, businessDay, timezone, ...(input.businessDayStart ? { businessDayStart: input.businessDayStart } : {}), stats: input.stats, now });
+    composed = await composeDailyReview({ store, team, businessDay, recentOpenings: recentOpenings(input, businessDay), timezone, ...(input.businessDayStart ? { businessDayStart: input.businessDayStart } : {}), stats: input.stats, now });
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 200);
     const status = attempts + 1 >= DAILY_REVIEW_MAX_ATTEMPTS ? 'blocked' : 'pending_delivery';

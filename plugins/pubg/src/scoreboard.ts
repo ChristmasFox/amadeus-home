@@ -6,6 +6,7 @@ import { currentRanks } from './opponent-ranks.js';
 import { battle, add, side, type Battle, type Analysis } from './battle.js';
 import { groupNames, type ReadGroupRoster } from './group-addressing.js';
 
+export const COMPARISON_HEADER = '👑 **我方 vs 冠军队**';
 export const sources = new WeakMap<
   PubgDomainService,
   {
@@ -139,7 +140,7 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
     }
     if (paired.length !== games.length) lines.push('遥测覆盖 ' + paired.length + '/' + games.length + ' 局，缺失项略。');
     if (paired.length) {
-      lines.push('', '👑 **我方 vs 冠军队**');
+      lines.push('', COMPARISON_HEADER);
       const metric = (label: string, f: (s: typeof us) => string) =>
         lines.push('- ' + label + ' **' + f(us) + '** / ' + f(champion));
       metric('场均击杀', (s) => (s.kills / paired.length).toFixed(2));

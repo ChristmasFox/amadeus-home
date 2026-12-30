@@ -348,3 +348,37 @@ test('09:30 sends only squad data once even when model generation fails', async 
   assert.equal(gateway.sent.length, 1);
   assert.match(String(gateway.sent[0].message), /^👑 .*冠军队/u);
 });
+
+test('only the writer sees up to three recent sent openings for this squad and group', async t => {
+  const { input, store, gateway } = setup();
+  const boundary = '__amadeusDeliveryBoundaryV2_20260930';
+  const host = globalThis as Record<string, unknown>;
+  const previous = host[boundary];
+  t.after(() => { host[boundary] = previous; });
+  const group = 'group:' + SUBSCRIPTION.expectedName;
+  const card = '👑 **我方 vs 冠军队**\n- old stats';
+  const seed = (day: number, opening: string, status: SessionReviewRecord['status'] = 'sent', detail = group) => {
+    const sessionKey = 'pubg-daily:squad:2026-10-' + String(day).padStart(2, '0');
+    store.putSessionReview({ squadId: 'squad', sessionKey, status, detail, attempts: 1, matchIds: [],
+      lastMatchEndMs: 0, updatedAt: input.now.toISOString(),
+      message: [card, opening, opening && 'old conclusion', DAILY_REVIEW_LINK].filter(Boolean).join('\n\n') });
+  };
+  seed(17, '🤔'.repeat(55));
+  seed(16, 'preview', 'dry_run');
+  seed(15, 'elsewhere', 'sent', 'group:other');
+  seed(14, '');
+  seed(13, '也许先别急着夸？');
+  seed(12, 'pending', 'pending_delivery');
+  seed(11, '夸人这事先缓缓。');
+  seed(10, 'older');
+  let writer: unknown;
+  let investigation: unknown;
+  host[boundary] = { dailyCoach: async (facts: unknown) => { writer = facts; return 'new'; } };
+  input.stats = async () => ({ presentation: STATS, displayText: 'stats', dataUpdatedAt: null,
+    mobile: { text: 'card', guide: '', segments: [] },
+    investigate: async facts => { investigation = facts; return []; } });
+  await runDailyReview(input);
+  assert.ok(investigation && typeof investigation === 'object' && !('recentOpenings' in investigation));
+  assert.deepEqual(writer, { ...investigation, extra: [], recentOpenings: ['🤔'.repeat(48), '也许先别急着夸？', '夸人这事先缓缓。'] });
+  assert.ok(String(gateway.sent[0].message).startsWith('card\n\nnew\n\nhttps://'));
+});

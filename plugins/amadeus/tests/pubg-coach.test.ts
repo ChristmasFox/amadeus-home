@@ -12,7 +12,8 @@ test('daily coaching writes once, resolves measured ratios and skips invalid ref
     if (previous === undefined) delete process.env.OPENCLAW_9ROUTER_API_KEY;
     else process.env.OPENCLAW_9ROUTER_API_KEY = previous;
   });
-  const facts = { extra: [{ rows: [{ matched: 2, count: 7 }, { matched: 5, count: 1 }] }] };
+  const recentOpenings = ['前次的开场', '同一个意思换种说法'];
+  const facts = { recentOpenings, extra: [{ rows: [{ matched: 2, count: 7 }, { matched: 5, count: 1 }] }] };
   const outputs = [
     { text: '接枪呢？我看只有{{Q1R1}}。\n坏引用{{Q1R2}}\nhttps://bad.example\n我怀疑该换个角度了。' },
     { text: '错误{{Q2R1}}' }, {}, { text: '先报方向。' },
@@ -34,7 +35,9 @@ test('daily coaching writes once, resolves measured ratios and skips invalid ref
   assert.equal(requests.length, 1);
   assert.ok(prompts[0]?.includes(soul));
   rmSync(join(workspace, 'SOUL.md'));
-  assert.deepEqual(requests[0], {extra: [{rows: [{matched: 2, count: 7, ratioRef: '{{Q1R1}}'}, {matched: 5, count: 1}]}]});
+  assert.ok(prompts[0]?.includes('recentOpenings'));
+  assert.ok(!prompts[0]?.includes('最不服'));
+  assert.deepEqual(requests[0], {recentOpenings, extra: [{rows: [{matched: 2, count: 7, ratioRef: '{{Q1R1}}'}, {matched: 5, count: 1}]}]});
   assert.equal(await boundary.dailyCoach(facts), undefined);
   assert.equal(await boundary.dailyCoach(facts), undefined);
   assert.equal(await boundary.dailyCoach({}), '先报方向。');
