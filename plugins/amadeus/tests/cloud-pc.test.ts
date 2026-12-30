@@ -36,7 +36,7 @@ function fixture(decision: unknown = { action: 'wake' }) {
     const senderId = isGroup ? '123456789@lid' : dm.requesterSenderId;
     const { sessionKey } = route;
     const transport = { senderE164: dm.requesterSenderId, fromMe: false, forwarded: false, plainText: true, batched: false,
-      ...(isGroup && { groupJid: route.nativeChannelId, selfMention: true, senderJid: senderId }), ...flags };
+      ...(isGroup && { groupJid: route.nativeChannelId, senderJid: senderId }), ...flags };
     const context = { sessionKey, senderId, accountId: account.agentAccountId, messageId };
     hooks.before_dispatch!({ ...context, timestamp: Date.now(), isGroup, channel: 'whatsapp',
       amadeusHabitatNative: { body, unchanged: true, transport } }, { ...context, channelId: 'whatsapp' });
@@ -46,7 +46,7 @@ function fixture(decision: unknown = { action: 'wake' }) {
   }
   return { tool, turn, calls };
 }
-test('only the bound member in personal DM and mentioned main group, once per turn', async () => {
+test('only the bound member in personal DM and main group without a mention, once per turn', async () => {
   for (const route of [dm, main]) {
     const { tool, turn, calls } = fixture();
     const ctx = turn(route, '让我的电脑醒过来');
@@ -64,8 +64,8 @@ test('no cross-group, ambiguous, negated, forged or failed inference wake', asyn
   for (const [message, decision] of [['不要开机', {}], ['开一下', {}], ['开机', undefined], ['在线吗', {action:'status'}]]) {
     const { tool, turn, calls } = fixture(decision ?? null);
     assert.equal(tool(turn(group('999@g.us'), 'test')), null);
-    assert.equal(tool(turn(main, 'test', { selfMention: false })), null);
-    const ctx = turn(dm, String(message));
+    assert.equal(tool(turn(group('999@g.us'), 'test', { selfMention: true })), null);
+    const ctx = turn(main, String(message));
     await tool({...ctx, amadeusHabitatRunId: 'other'})!.execute('fake', {action:'wake'});
     await tool(ctx)!.execute('mismatch', {action:'wake'});
     assert.deepEqual(calls, []);
@@ -82,4 +82,14 @@ test('shutdown needs its own fresh instruction and returns a preview only', asyn
   await t.execute('again', {action:'shutdown'});
   await tool(turn(dm, 'test'))!.execute('bad', {action:'shutdown', device:'other'});
   assert.deepEqual(calls, ['shutdown']);
+});
+
+test('an explicit mention remains optional and cannot grant authority', async () => {
+  for (const selfMention of [true, false]) {
+    const { tool, turn, calls } = fixture();
+    assert.equal(tool(turn(main, '帮我开电脑', { selfMention, senderE164: '+12025550124' })), null);
+    const t = tool(turn(main, '帮我开电脑', { selfMention }))!;
+    assert.deepEqual((await t.execute('wake', {action:'wake'})).details, {status:'preview_wake'});
+    assert.deepEqual(calls, ['wake']);
+  }
 });
