@@ -525,7 +525,16 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
     }>): Promise<TurnIntent> {
       const { mode, model, timeoutMs } = readIntentConfig();
       const key = intentCacheKey(params.chatJid, params.messageId, params.scope);
+      const facts = params.routeFacts;
+      const main = mode === 'active' && params.scope === 'group' && facts?.surface === 'whatsapp_group' &&
+        params.input.surface === facts.surface && params.input.isGroup && params.messageId === params.input.currentMessageId &&
+        !TEST_GROUP_IDS.has(params.chatJid) && labGroupEnabled(api, params.chatJid);
+      const account = main && configFor(api).ownerWhatsappAccountId;
       return intentCoordinator.classify(key, params.input, {
+        ...(account && facts ? { groupMemory: {
+          session: `agent:main:whatsapp:group:${params.chatJid}:thread:whatsapp-account-${account}`,
+          id: params.messageId, facts: { ...facts },
+        } } : {}),
         mode,
         model,
         timeoutMs,

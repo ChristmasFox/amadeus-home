@@ -1,3 +1,5 @@
+import { allowGroupBackground } from './intent/group-memory.js';
+import { getIntentCoordinator } from './intent/coordinator.js';
 import { memoryHealth } from './memory-health.js';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
@@ -573,6 +575,8 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
     const sessionKey = context.sessionKey;
     const kind = chatKind(sessionKey);
     if (!sessionKey || kind === 'other') return;
+    const id = (context as { amadeusMessageId?: string }).amadeusMessageId;
+    if (kind === 'group' && !allowGroupBackground(getIntentCoordinator(), sessionKey, id)) return;
     const isOwnerDm = kind === 'direct' && isOwnerDirectSession(sessionKey, owner.getSync());
     try {
       const candidates = workspaceCandidates(api, context.workspaceDir, sessionKey);

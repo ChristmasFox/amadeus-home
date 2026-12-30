@@ -1,4 +1,4 @@
-import { classifyTurnIntent } from './jev-client.js';
+import { groupClassifier, type MemoryRequest } from './group-memory.js';
 import type { ResolvedRoute } from './router.js';
 import type { ContextMessage, IntentInput, IntentMode, TurnIntent } from './schema.js';
 import { directToolsForDomain } from './tool-domains.js';
@@ -31,6 +31,7 @@ export type CoordinatorClassifyOptions = Readonly<{
   apiKey?: string;
   fetchImpl?: typeof fetch;
   logger?: IntentLogger;
+  groupMemory?: MemoryRequest;
   describeRoute?: (intent: TurnIntent) => string;
 }>;
 
@@ -165,7 +166,7 @@ export class IntentCoordinator {
     }
     const active = this.inFlight.get(key);
     if (active) return active;
-    const pending = classifyTurnIntent({
+    const pending = groupClassifier(options.groupMemory, {
       config: options.config,
       input,
       model: options.model,

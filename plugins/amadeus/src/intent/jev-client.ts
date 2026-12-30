@@ -21,6 +21,7 @@ export type ClassifyIntentOptions = Readonly<{
   input: IntentInput;
   model: string;
   timeoutMs: number;
+  groupMemory?: boolean;
   apiKey?: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -39,7 +40,7 @@ export async function classifyTurnIntent(options: ClassifyIntentOptions): Promis
   const started = now();
   const elapsed = () => Math.max(0, Math.round(now() - started));
   const url = resolveSystemOneUrl(options.config);
-  const payload = buildJevRequest(options.model, options.input);
+  const payload = buildJevRequest(options.model, options.input, options.groupMemory);
   let response: Response;
   try {
     response = await fetchImpl(url, {

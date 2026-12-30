@@ -1,10 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { safeGroupEvidence } from './group-recall.js';
 import { shanghaiDay } from './memory-calendar.js';
-import { sanitizeEntry } from './memory-store.js';
+import { contentHash, sanitizeEntry } from './memory-store.js';
 
 export const businessDay = (at: number) => shanghaiDay(at - 4 * 3600_000);
 export type Source = { speaker: string; text: string; seq?: number; at?: number };
+// Keep transport identities and the exact event revision out of model input.
+const revisions = new WeakMap<Source,string>();
+export function sourceHash(row:Source) {
+  return revisions.get(row) ?? contentHash(JSON.stringify(row));
+}
+
 export type Session = { sessionKey: string; sessionId: string; account: string; workspaceDir: string };
 export type Interval = { after: number; end: number; at: number; conversation: string; carry?: { from:number; day:string } };
 
@@ -51,15 +57,17 @@ export function dailyWindows(db: DatabaseSync, session: Session, now: number) {
   return chronological();
 }
 
-export function windowInput(db: DatabaseSync, session: Session, range: Interval, cutoff: number, names: Map<string,string>, closedOnly = false) {
+export function windowInput(db: DatabaseSync, session: Session, range: Interval, cutoff: number, names: Map<string,string>, closedOnly = false, seqs?: number[]) {
   const records = db.prepare(`
-    SELECT i.seq, e.event_json FROM transcript_event_identities i
+    SELECT i.seq, i.message_idempotency_key, e.event_json FROM transcript_event_identities i
     JOIN transcript_events e USING(session_id,seq)
     JOIN session_transcript_active_events a ON a.session_id=i.session_id AND a.event_seq=i.seq
     WHERE i.session_id=? AND i.seq>? AND i.seq<? AND a.context_eligible=1
       AND i.message_idempotency_key LIKE 'channel-user:v1:%' AND i.created_at>?
-      AND length(e.event_json)<6000 ORDER BY i.seq ASC
-  `).iterate(session.sessionId, range.carry?.from ?? range.after, closedOnly ? range.end : Number.MAX_SAFE_INTEGER, cutoff);
+      AND length(e.event_json)<6000
+      ${seqs ? 'AND i.seq IN (SELECT value FROM json_each(?))' : ''}
+    ORDER BY i.seq ASC
+  `).iterate(session.sessionId, range.carry?.from ?? range.after, closedOnly ? range.end : Number.MAX_SAFE_INTEGER, cutoff, ...(seqs ? [JSON.stringify(seqs)] : []));
   const sources: Source[] = [], later: Source[] = [];
   for (const row of records) {
     const message = JSON.parse(String(row.event_json)).message;
@@ -74,7 +82,9 @@ export function windowInput(db: DatabaseSync, session: Session, range: Interval,
     const seq = Number(row.seq);
     if (seq <= range.after && (!range.carry || businessDay(message.timestamp) < range.carry.day)) continue;
     const closed = seq < range.end && businessDay(message.timestamp) < businessDay(range.at);
-    (closed ? sources : later).push({ speaker, text:clean.text, seq, at:message.timestamp });
+    const source = { speaker, text:clean.text, seq, at:message.timestamp };
+    revisions.set(source,contentHash(JSON.stringify([source,row.message_idempotency_key,row.event_json])));
+    (closed ? sources : later).push(source);
   }
   return { sources, later };
 }

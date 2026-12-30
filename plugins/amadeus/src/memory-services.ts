@@ -1,3 +1,4 @@
+import { dailyReader } from './daily-evidence.js';
 import { memoryHealth } from './memory-health.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { AmadeusConfig } from './config.js';
@@ -20,7 +21,8 @@ export function registerMemoryServices(api: OpenClawPluginApi, config: AmadeusCo
       ready = await prepareGroupVectors(host,active,scope).catch(() => false);
       if (!ready) return;
       const {dir,path,key,origin} = scope;
-      const records = readGroupRows(dir,path,key,origin,Date.now());
+      const now = Date.now();
+      const records = readGroupRows(dir,path,key,origin,now,dailyReader(host,settings,dir,key,now));
       const rows = records.filter(row => safeGroupEvidence(row.text));
       const facts = await prepareFacts(host,scope,fitsPage(rows) ? [] : rows,trusted).catch(() => undefined);
       if (records.length && await trusted()) {

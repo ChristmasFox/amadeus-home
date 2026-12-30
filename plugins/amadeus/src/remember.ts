@@ -1,3 +1,4 @@
+import { dailyReader } from './daily-evidence.js';
 import { EventChange, mainGroupForSession, sessionEvents } from './lab-events.js';
 import { configFor } from './config.js';
 import { createHash } from 'node:crypto';
@@ -9,7 +10,9 @@ import { groupAssociation } from './group-association.js';
 import { groupHistory } from './group-history.js';
 import { groupCue } from './group-recall.js';
 import { structured, type Infer } from './intent/structured.js';
-import { turnMeaning } from './intent/coordinator.js';
+import { reviewedGroupSenders } from './identity.js';
+import { groupMemoryFor } from './intent/group-memory.js';
+import { getIntentCoordinator, turnMeaning } from './intent/coordinator.js';
 import type { CalibratedChoice, MEMORY_KINDS } from './intent/schema.js';
 import { GROUP_CHAT_MODEL, WORKSHOP_MODEL } from './thinking-level.js';
 import { gameQuery, gameHint, gameSlots } from './group-game.js';
@@ -285,67 +288,87 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     if (kind === 'other' || registry.check(sessionKey) !== 'ok') return;
     const rule = { appendSystemContext: kind === 'group' ? GROUP_REMEMBER_RULE : REMEMBER_RULE };
     if (!turn || origin !== 'external_user') return rule;
-    const memory = dependencies.memoryIntent ? dependencies.memoryIntent(sessionKey, turn.messageId, turn.body)
-      : turnMeaning(sessionKey, turn.messageId)?.memory;
-    if (!memory || memory.value === 'decline') return rule;
     const config = configFor(api);
     const mainGroup = mainGroupForSession(config, sessionKey);
-    if (mainGroup && memory.value === 'standalone' && memory.probability >= 0.95 && memory.confidence >= 0.95) {
-      api.logger.info('amadeus group memory skipped reason=standalone');
-      return rule;
-    }
-    const infer = dependencies.infer ?? structured(api.config, mainGroup ? GROUP_CHAT_MODEL : WORKSHOP_MODEL);
-    const confident = memory.probability >= 0.8 && memory.confidence >= 0.75;
-    // Only the association model decides relevance. Uncertain intent cannot unlock raw history.
-    if (memory.value !== 'schedule') {
-      const explicit = memory.value === 'recall' && confident;
-      const historyCue = async () => {
-        if (!explicit) return;
-        try {
-          const cutoff = Math.max(...digestSources(turn.workspaceDir, false, sessionKey).map(s => s.revisedAtMs));
-          const history = groupHistory(api.runtime.state.resolveStateDir(), sessionKey, turn.sessionId, turn.accountId, turn.sentAt, cutoff);
-          return await groupCue(turn.body, event.messages ?? [], history, turn.sentAt, infer);
-        } catch { api.logger.warn('amadeus group history unavailable'); }
-      };
-      for (const [hash, until] of recentBackground) if (turn.sentAt >= until) recentBackground.delete(hash);
-      // Other groups retain their existing explicit history path. Main group requires model approval.
-      let historyAllowed: (() => Promise<boolean>) | undefined = async () => explicit;
-      const background = groupAssociation(api, config, {
-        mode: 'reply', sessionKey, sessionId: turn.sessionId, reviewHistory: check => { historyAllowed = check; },
-        workspaceDir: turn.workspaceDir, senderId: turn.senderId,
-        message: turn.body, selfMention: turn.selfMention, recent: event.messages ?? [], explicit,
-      }, turn.sentAt, explicit ? [] : [...recentBackground.keys()], dependencies.infer, source);
-      return background.then(async selected => {
-        const live = selected && await selected.current();
-        if (!turn.current() || registry.check(sessionKey) !== 'ok') return rule;
-        if (selected && live) {
-          for (const hash of selected.hashes ?? [selected.hash]) recentBackground.set(hash, turn.sentAt + 30 * 60_000);
-          api.logger.info('amadeus group background attached');
-          return { ...rule, prependContext: selected.hint };
+    const scoped = mainGroup && !dependencies.memoryIntent;
+    if (scoped) return groupMemoryFor(getIntentCoordinator(), sessionKey, turn.messageId, turn.body).then(recall, () => rule);
+    return recall();
+
+    async function recall(admission?: Awaited<ReturnType<typeof groupMemoryFor>>) {
+      if (!turn || !sessionKey) return rule;
+      const current = () => turn.current() && registry.check(sessionKey) === 'ok' &&
+        (!scoped || (admission?.current() && mainGroupForSession(config, sessionKey) === mainGroup));
+      const memory = dependencies.memoryIntent ? dependencies.memoryIntent(sessionKey, turn.messageId, turn.body)
+        : scoped ? admission?.memory : turnMeaning(sessionKey, turn.messageId)?.memory;
+      if (!memory || memory.value === 'decline' || !current()) return rule;
+      if (mainGroup && memory.value === 'standalone' && memory.probability >= 0.95 && memory.confidence >= 0.95) {
+        api.logger.info('amadeus group memory skipped reason=standalone');
+        return rule;
+      }
+      const infer = dependencies.infer ?? structured(api.config, mainGroup ? GROUP_CHAT_MODEL : WORKSHOP_MODEL);
+      const confident = memory.probability >= 0.8 && memory.confidence >= 0.75;
+      // Only the association model decides relevance. Uncertain intent cannot unlock raw history.
+      if (memory.value !== 'schedule') {
+        const explicit = memory.value === 'recall' && confident;
+        const historyCue = async () => {
+          if (!explicit) return;
+          try {
+            const read = () => {
+              const cutoff = Math.max(...digestSources(turn.workspaceDir, false, sessionKey).map(s => s.revisedAtMs));
+              const names = mainGroup && admission?.scope === 'attributed' ? reviewedGroupSenders(config, mainGroup) : undefined;
+              return groupHistory(api.runtime.state.resolveStateDir(), sessionKey, turn.sessionId, turn.accountId, turn.sentAt, cutoff, names);
+            };
+            const history = read();
+            const hint = await groupCue(turn.body, event.messages ?? [], history, turn.sentAt, infer);
+            if (hint && current() && JSON.stringify(history) === JSON.stringify(read())) return hint;
+          } catch { api.logger.warn('amadeus group history unavailable'); }
+        };
+        if (admission?.scope === 'attributed') {
+          const hint = await historyCue();
+          return hint && current() ? { ...rule, prependContext:hint } : rule;
         }
-        if (!explicit || !historyAllowed || !await historyAllowed()) return rule;
-        const history = await historyCue();
-        return history && await historyAllowed() && turn.current() && registry.check(sessionKey) === 'ok'
-          ? { ...rule, prependContext: history } : rule;
+        for (const [hash, until] of recentBackground) if (turn.sentAt >= until) recentBackground.delete(hash);
+        // Other groups retain their existing explicit history path. Main group requires model approval.
+        let historyAllowed: (() => Promise<boolean>) | undefined = async () => explicit;
+        const background = groupAssociation(api, config, {
+          mode: 'reply', sessionKey, sessionId: turn.sessionId, reviewHistory: check => { historyAllowed = check; },
+          workspaceDir: turn.workspaceDir, senderId: turn.senderId,
+          message: turn.body, selfMention: turn.selfMention, recent: event.messages ?? [], explicit,
+        }, turn.sentAt, explicit ? [] : [...recentBackground.keys()], dependencies.infer, source);
+        return background.then(async selected => {
+          const live = selected && await selected.current();
+          if (!current()) return rule;
+          if (selected && live) {
+            for (const hash of selected.hashes ?? [selected.hash]) recentBackground.set(hash, turn.sentAt + 30 * 60_000);
+            api.logger.info('amadeus group background attached');
+            return { ...rule, prependContext: selected.hint };
+          }
+          if (!explicit || !historyAllowed || !await historyAllowed()) return rule;
+          const history = await historyCue();
+          return history && await historyAllowed() && current()
+            ? { ...rule, prependContext: history } : rule;
+        }).catch(() => rule);
+      }
+      if (!confident || admission?.scope === 'attributed') return rule;
+      const path = groupMemoryRelativePath(sessionKey);
+      return Promise.resolve().then(async () => {
+        const value = await infer('仅当询问本群固定开黑时间时输出 {"day":"today"或"tomorrow"或星期数字（0为周日）,"evening":布尔值,"game":可选标准游戏名如 PUBG、CS2、Dota2}。不是明确问时间或是否有该约定则返回空对象。', { message: turn.body });
+        const query = gameQuery(value, turn.sentAt);
+        if (!query || !current()) return rule;
+        const record = await source(turn.workspaceDir, path);
+        if (!record || !current()) return rule;
+        const read = () => readGroupFacts(turn.workspaceDir, path, sessionKey, record, turn.sentAt, false, undefined,
+          dailyReader(api, config, turn.workspaceDir, sessionKey, turn.sentAt, turn.sessionId));
+        const facts = read();
+        const slots = await gameSlots(facts, infer);
+        if (!slots || !current() ||
+            JSON.stringify(facts) !== JSON.stringify(read())) return rule;
+        const hint = gameHint(query, slots);
+        if (!hint) return rule;
+        api.logger.info('amadeus group game schedule attached');
+        return { appendSystemContext: rule.appendSystemContext + '\n' + hint };
       }).catch(() => rule);
     }
-    if (!confident) return rule;
-    const path = groupMemoryRelativePath(sessionKey);
-    return Promise.resolve().then(async () => {
-      const value = await infer('仅当询问本群固定开黑时间时输出 {"day":"today"或"tomorrow"或星期数字（0为周日）,"evening":布尔值,"game":可选标准游戏名如 PUBG、CS2、Dota2}。不是明确问时间或是否有该约定则返回空对象。', { message: turn.body });
-      const query = gameQuery(value, turn.sentAt);
-      if (!query || !turn.current() || registry.check(sessionKey) !== 'ok') return rule;
-      const record = await source(turn.workspaceDir, path);
-      if (!record || !turn.current() || registry.check(sessionKey) !== 'ok') return rule;
-      const facts = readGroupFacts(turn.workspaceDir, path, sessionKey, record, turn.sentAt);
-      const slots = await gameSlots(facts, infer);
-      if (!slots || !turn.current() || registry.check(sessionKey) !== 'ok' ||
-          JSON.stringify(facts) !== JSON.stringify(readGroupFacts(turn.workspaceDir, path, sessionKey, record, turn.sentAt))) return rule;
-      const hint = gameHint(query, slots);
-      if (!hint) return rule;
-      api.logger.info('amadeus group game schedule attached');
-      return { appendSystemContext: rule.appendSystemContext + '\n' + hint };
-    }).catch(() => rule);
   });
   api.on('after_tool_call', (event, context) => {
     const sessionKey = context.sessionKey;

@@ -115,6 +115,7 @@ export type TurnIntent =
       duel?: CalibratedChoice<typeof DUEL_KINDS[number]>;
       household?: CalibratedChoice<'yes' | 'no'>;
       upscale?: CalibratedChoice<typeof UPSCALE_KINDS[number]>;
+      memoryScope?: CalibratedChoice<'here'|'attributed'|'outside'>;
       memory?: CalibratedChoice<typeof MEMORY_KINDS[number]>;
       toolDomain?: CalibratedChoice<ToolDomainKind>;
     }>;
@@ -218,6 +219,11 @@ export function parseJevResponse(
   const duel = parseCalibratedChoice(answers.duel, DUEL_KINDS);
   const household = parseCalibratedChoice(answers.household, ['yes','no'] as const);
   const upscale = parseCalibratedChoice(answers.upscale, UPSCALE_KINDS);
+  const scope = answers.memory_scope;
+  const memoryScope = isRecord(scope) && isRecord(scope.probabilities) &&
+    Object.keys(scope.probabilities).length === 3 &&
+    ['here','attributed','outside'].every(k => isUnitProbability((scope.probabilities as Record<string,unknown>)[k]))
+    ? parseCalibratedChoice(scope, ['here','attributed','outside'] as const) : undefined;
   const memory = parseCalibratedChoice(answers.memory, MEMORY_KINDS);
   const art = parseCalibratedChoice(answers.art_intent, ART_INTENT_KINDS);
   const requestRelation = parseCalibratedChoice(answers.request_relation, REQUEST_RELATION_KINDS);
@@ -258,6 +264,7 @@ export function parseJevResponse(
     ...(duel ? { duel } : {}),
     ...(household ? { household } : {}),
     ...(upscale ? { upscale } : {}),
+    ...(memoryScope ? { memoryScope } : {}),
     ...(memory ? { memory } : {}),
     ...(toolDomain ? { toolDomain } : {}),
   };

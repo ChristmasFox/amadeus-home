@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { safeGroupEvidence } from './group-recall.js';
 import { DAY } from './memory-calendar.js';
 
-export function groupHistory(stateDir: string, sessionKey: string, sessionId: string, accountId: string, now: number, cutoff: number) {
+export function groupHistory(stateDir: string, sessionKey: string, sessionId: string, accountId: string, now: number, cutoff: number, names?: Map<string,string>) {
   const db = new DatabaseSync(join(stateDir, 'agents/main/agent/openclaw-agent.sqlite'), { readOnly: true });
   try {
     const rows = db.prepare(`
@@ -21,7 +22,7 @@ export function groupHistory(stateDir: string, sessionKey: string, sessionId: st
         AND i.created_at > ? AND length(e.event_json)<6000)
       ORDER BY r.seq DESC
     `).all(sessionId, sessionKey, accountId, Math.max(cutoff, now - 14 * DAY));
-    const history: { text: string; at: number }[] = [];
+    const history: { text: string; at: number; speaker?:string }[] = [];
     for (const row of rows) {
       const event = JSON.parse(String(row.body));
       if (row.kind === 'reset') {
@@ -33,7 +34,9 @@ export function groupHistory(stateDir: string, sessionKey: string, sessionId: st
       if (message?.role !== 'user' || typeof message.content !== 'string' ||
           !row.conversation || transport?.channel !== 'whatsapp' || transport.conversationRef !== row.conversation ||
           !Number.isSafeInteger(message.timestamp) || message.timestamp <= cutoff || message.timestamp > now - 3_600_000) continue;
-      history.push({ text: message.content, at: message.timestamp });
+      const speaker = names?.get(message.__openclaw.senderId);
+      if (names && (!speaker || !safeGroupEvidence(speaker))) continue;
+      history.push({ text: message.content, at: message.timestamp, ...(speaker ? { speaker } : {}) });
     }
     return history;
   } finally {

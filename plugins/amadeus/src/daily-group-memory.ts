@@ -1,3 +1,4 @@
+import { approvalFor, approved, dailyLedger, liveProofs, receiptPath, type Proof, type Receipt } from './daily-evidence.js';
 import { GROUP_CHAT_MODEL } from './thinking-level.js';
 import { memoryHealth } from './memory-health.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +18,7 @@ import {
 } from './memory-store.js';
 import { groupMemoryRelativePath, loadProvenanceMarker, readGroupProvenance } from './remember.js';
 
-import { businessDay, dailyWindows, windowInput, type Session, type Source, type Interval } from './daily-windows.js';
+import { businessDay, dailyWindows, sourceHash, windowInput, type Session, type Source, type Interval } from './daily-windows.js';
 
 export function dailySources(db: DatabaseSync, session: Session, now: number, cutoff: number, names: Map<string, string>) {
   const range = dailyWindows(db,session,now)?.at(-1);
@@ -37,9 +38,6 @@ type Job = Session & {
   marker(): Promise<ProvenanceMarker | undefined>;
 };
 
-type Proof = { fact:string; refs:{seq:number;at:number;hash:string}[] };
-type Receipt = { state:string; fingerprint:string; evidence:Proof[] };
-
 export function legacyDay(dir:string, key:string) {
   const value = readManagedNote(dir,'.amadeus-private/daily-'+contentHash(key))?.content;
   if (value !== undefined && !validDay(value)) throw Error('invalid legacy daily checkpoint');
@@ -50,23 +48,27 @@ export async function consolidateDaily(job: Job) {
   const { sessionKey, sessionId, workspaceDir, now, range } = job;
   const path = groupMemoryRelativePath(sessionKey);
   const day = businessDay(range?.at ?? now);
-  const ledger = '.amadeus-private/daily-v2/'+contentHash(sessionKey);
-  const unit = contentHash(JSON.stringify([sessionId,range?.end ?? day,range?.at]));
-  const checkpoint = ledger+'/'+unit+'.json';
+  const ledger = dailyLedger(sessionKey);
+  const checkpoint = receiptPath(job,range?.end ?? day,range?.at);
   return serializedFileWrite(join(workspaceDir, ledger), async () => {
     const cutoffNow = () => Math.max(...digestSources(workspaceDir,false,sessionKey).map(s=>s.revisedAtMs));
     const cutoff = cutoffNow();
     const prior = readManagedNote(workspaceDir,checkpoint)?.content;
     const receipt: Receipt | undefined = prior ? JSON.parse(prior) : undefined;
-    if (receipt && complete.has(receipt.state)) {
+    const signature = (rows:Source[]) => contentHash(JSON.stringify(range && (!receipt || receipt.version === 3)
+      ? rows.map(sourceHash) : rows));
+    const sealed = range && receipt && approved(job,range,receipt);
+    if (receipt && (receipt.version !== undefined || receipt.approval !== undefined) && !sealed) return 'unverified';
+    const repair = sealed && JSON.stringify(sealed) !== JSON.stringify(receipt?.evidence);
+    if (receipt && complete.has(receipt.state) && !repair) {
       const preview = job.sources(cutoff,true);
       if (!preview) return 'no_reset';
-      if (receipt.fingerprint === contentHash(JSON.stringify(Array.isArray(preview) ? preview : preview.sources))) return 'done';
+      if (receipt.fingerprint === signature(Array.isArray(preview) ? preview : preview.sources)) return 'done';
     }
     const input = job.sources(cutoff);
     if (!input) return 'no_reset';
     const {sources,later} = Array.isArray(input) ? {sources:input,later:[]} : input;
-    const fingerprint = contentHash(JSON.stringify(sources));
+    const fingerprint = range ? contentHash(JSON.stringify(sources.map(sourceHash))) : signature(sources);
     const same = receipt?.fingerprint === fingerprint;
     const note = readManagedNote(workspaceDir,path);
     const header = groupMemoryHeader(sessionKey);
@@ -74,17 +76,31 @@ export async function consolidateDaily(job: Job) {
     const origin = await job.origin();
     if (note && (!origin || origin.originClass !== 'agent' || origin.sessionKey !== sessionKey ||
         origin.fileHash !== snapshot)) return 'unverified';
-    const existing = note && origin ? readGroupFacts(workspaceDir,path,sessionKey,origin,now,true) : [];
+    const valid = sealed ? liveProofs(sealed,sources) : [];
+    const allowed = new Set(valid.map(proof=>proof.fact));
+    const existing = note && origin ? readGroupFacts(workspaceDir,path,sessionKey,origin,now,true,undefined,
+      text=>allowed.has(contentHash(text))) : [];
     const workspace = await root(workspaceDir);
     const save = async (state:string,evidence:Proof[]) => {
       await workspace.write(checkpoint,JSON.stringify({state,day,range:range && [range.after,range.end,range.at],
-        fingerprint,evidence}),{mode:0o600,mkdir:true,durable:true});
+        fingerprint,evidence,...(range ? { version:3, approval:approvalFor(job,range,fingerprint,evidence) } : {})}),{mode:0o600,mkdir:true,durable:true});
     };
-    const original = JSON.stringify(input);
-    const unchanged = () => job.current() && cutoffNow() === cutoff && JSON.stringify(job.sources(cutoff)) === original;
+    const revision = (data:typeof input | undefined) => data && JSON.stringify(Array.isArray(data)
+      ? data.map(sourceHash) : [data.sources.map(sourceHash),data.later.map(sourceHash)]);
+    const original = revision(input);
+    const unchanged = () => job.current() && cutoffNow() === cutoff && revision(job.sources(cutoff)) === original;
     const hashes = new Set(existing.map(contentHash));
-    const preserved = (receipt?.evidence ?? []).filter(proof=>hashes.has(proof.fact));
-    if (same && receipt.state === 'pending' && preserved.length && preserved.length === receipt.evidence.length) {
+    const preserved = (range ? valid : receipt?.evidence ?? []).filter(proof=>hashes.has(proof.fact));
+    if (repair && same && complete.has(receipt.state)) {
+      if (!origin || preserved.length !== sealed.length || !unchanged()) return 'unverified';
+      await save('recovered',preserved);
+      const saved = readManagedNote(workspaceDir,checkpoint)?.content;
+      const result:Receipt | undefined = saved && JSON.parse(saved);
+      if (!result || !approved(job,range,result) || JSON.stringify(result.evidence) !== JSON.stringify(sealed) ||
+          contentHash(readManagedNote(workspaceDir,path)?.content ?? '') !== snapshot || !unchanged()) return 'unverified';
+      return 'recovered';
+    }
+    if (same && receipt.state === 'pending' && preserved.length && preserved.length === (sealed ?? receipt.evidence).length) {
       if (!unchanged()) return 'sources_changed';
       await save('recovered',preserved);
       return 'recovered';
@@ -92,7 +108,7 @@ export async function consolidateDaily(job: Job) {
     const digest = day === businessDay(now)
       ? await readDigest(workspaceDir,sessionDigestFile(workspaceDir,sessionKey,false),sessionKey) : undefined;
     const consumed = new Set(preserved.flatMap(proof=>proof.refs.map(ref=>ref.hash)));
-    const fresh = sources.filter(row=>!consumed.has(contentHash(JSON.stringify(row))));
+    const fresh = sources.filter(row=>!consumed.has(sourceHash(row)));
     const decisions = await dailyDecisions(job.infer,digest ?? '',existing,fresh,later);
     if (!decisions) {
       if (unchanged()) await save('failed',preserved);
@@ -105,7 +121,7 @@ export async function consolidateDaily(job: Job) {
     for (const item of decisions) {
       const fact = contentHash(item.text);
       if (hashes.has(fact)) continue;
-      evidence.push({fact,refs:item.evidence.map(row=>({seq:row.seq!,at:row.at!,hash:contentHash(JSON.stringify(row))}))});
+      evidence.push({fact,refs:item.evidence.map(row=>({seq:row.seq!,at:row.at!,hash:sourceHash(row)}))});
     }
     let status = 'empty';
     if (decisions.length) {
@@ -115,7 +131,7 @@ export async function consolidateDaily(job: Job) {
       const result = await rememberFact({
         sessionKey,sessionId,workspaceDir,relativePath:path,initialHeader:header,
         scope:'public',action:'add',text:decisions[0]!.text,now:new Date(now),markProvenance,
-        dailyGroup:{snapshot,additional:decisions.slice(1).map(row=>row.text),current:unchanged},
+        dailyGroup:{reviewed:Boolean(range),snapshot,additional:decisions.slice(1).map(row=>row.text),current:unchanged},
         verifyGroup:async hash=>{
           const latest = await job.origin();
           return latest?.originClass === 'agent' && latest.sessionKey === sessionKey && latest.fileHash === hash;

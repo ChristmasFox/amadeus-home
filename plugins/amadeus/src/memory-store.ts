@@ -68,7 +68,7 @@ export type RememberRequest = {
   scope: MemoryScope;
   relativePath?: string;
   initialHeader?: string;
-  dailyGroup?: { snapshot: string; additional: string[]; current(): boolean };
+  dailyGroup?: { reviewed?: boolean; snapshot: string; additional: string[]; current(): boolean };
   classifyGroup?: Infer;
   verifyGroup?: (hash:string) => Promise<boolean>;
   markProvenance?: ProvenanceMarker | undefined;
@@ -202,10 +202,10 @@ function assemble(section: Section, lines: string[]): string {
   return section.before + SECTION_START + section.newline + marker + lines.join('') + SECTION_END + section.after;
 }
 
-const DATED_PREFIX = /^- \((\d{4}-\d{2}-\d{2})( 自动)?\) /u;
+const DATED_PREFIX = /^- \((\d{4}-\d{2}-\d{2})( 自动| 汇总)?\) /u;
 
 function isAutomatic(line: string): boolean {
-  return Boolean(DATED_PREFIX.exec(line)?.[2]);
+  return DATED_PREFIX.exec(line)?.[2] === ' 自动';
 }
 
 function datedFacts(lines: string[], scope: MemoryScope, positions?: number[]): PrivateFact[] {
@@ -213,14 +213,14 @@ function datedFacts(lines: string[], scope: MemoryScope, positions?: number[]): 
   const valid = dayValidator();
   for (const [index, line] of lines.entries()) {
     const match = DATED_PREFIX.exec(line);
-    if (!match) continue;
+    if (!match || (scope !== 'public' && match[2] === ' 汇总')) continue;
     const day = match[1]!;
     if (!valid(day)) continue;
     const text = line.slice(match[0].length).replace(/\r?\n$/u, '');
     const clean = sanitizeEntry(text, scope);
     if ('text' in clean && clean.text === text) {
       positions?.push(index);
-      facts.push({ day, text, automatic: Boolean(match[2]) });
+      facts.push({ day, text, automatic: match[2] === ' 自动' });
     }
   }
   return facts;
@@ -246,14 +246,14 @@ export function groupMemoryHeader(sessionKey: string) {
   return `# 群聊独立记忆\n\nSession Key: ${sessionKey}\n\n`;
 }
 
-export function readGroupRows(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number) {
+export function readGroupRows(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number, verified?: (text:string)=>boolean) {
   const lines: number[] = [];
-  return readGroupFacts(workspaceDir, path, sessionKey, source, sentAt, false, lines)
+  return readGroupFacts(workspaceDir, path, sessionKey, source, sentAt, false, lines, verified)
     .map((text, i) => ({ line: lines[i]!, text }));
 }
 
 export function readGroupFacts(workspaceDir: string, path: string, sessionKey: string, source: NoteOrigin, sentAt: number,
-  strict = false, lines?: number[]) {
+  strict = false, lines?: number[], verified?: (text:string)=>boolean) {
   function unavailable(): string[] {
     if (strict) throw new Error('unverified group memory');
     return [];
@@ -268,6 +268,8 @@ export function readGroupFacts(workspaceDir: string, path: string, sessionKey: s
   const positions: number[] = [];
   return datedFacts(section.lines, 'public', positions).flatMap((row, i) => {
     if (row.automatic || row.day > today) return [];
+    const line = section.lines[positions[i]!]!;
+    if (DATED_PREFIX.exec(line)?.[2] === ' 汇总' && !verified?.(row.text)) return [];
     lines?.push(firstLine + positions[i]!);
     return [row.text];
   });
@@ -315,7 +317,7 @@ function recentStart(lines: string[], scope: MemoryScope): number {
 export function projectMemoryPrompt(content: string, scope: MemoryScope): string {
   const section = splitSection(content);
   if (!section || section === 'invalid') return content;
-  const lines = bootstrapLines(section.lines, scope);
+  const lines = bootstrapLines(section.lines, scope).filter(line => DATED_PREFIX.exec(line)?.[2] !== ' 汇总');
   const start = recentStart(lines, scope);
   if (!start && !section.revisedAtMs && lines.length === section.lines.length) return content;
   section.revisedAtMs = 0;
@@ -631,7 +633,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
           return { ok: true, status: 'duplicate', file: relativePath, scope: request.scope, provenance: 'unchanged' };
         }
         if (!targetExists) {
-          bullets = [...bullets, `- (${day}) ${cleaned.text}${section.newline}`];
+          bullets = [...bullets, `- (${day}${daily && daily.reviewed ? ' 汇总' : ''}) ${cleaned.text}${section.newline}`];
         }
       }
       if (daily) {
@@ -644,7 +646,7 @@ export function rememberFact(request: RememberRequest): Promise<RememberResult> 
           const key = normalizeForCompare(extra.text);
           if (seen.has(key)) continue;
           seen.add(key);
-          additions.push(`- (${day}) ${extra.text}${section.newline}`);
+          additions.push(`- (${day}${daily.reviewed ? ' 汇总' : ''}) ${extra.text}${section.newline}`);
         }
         if (additions.length) bullets = bullets.concat(additions);
         if (bullets === section.lines) {

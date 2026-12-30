@@ -42,6 +42,7 @@ export type JevSystemOneQuestions = Readonly<{
   duel?: JevChoiceQuestion<'start'|'continue'|'stop'|'none'>;
   household?: JevChoiceQuestion<'yes'|'no'>;
   upscale: JevChoiceQuestion<'double'|'quadruple'|'2k'|'4k'|'none'>;
+  memory_scope?: JevChoiceQuestion<'here'|'attributed'|'outside'>;
   memory: JevChoiceQuestion<'none'|'standalone'|'recall'|'observe'|'schedule'|'decline'>;
   tool_domain: JevChoiceQuestion<ToolDomainKind>;
 }>;
@@ -454,7 +455,7 @@ const TOOL_DOMAIN_QUESTION: JevChoiceQuestion<ToolDomainKind> = {
   },
 };
 
-export function buildJevRequest(model: string, input: IntentInput): JevSystemOneRequest {
+export function buildJevRequest(model: string, input: IntentInput, groupMemory = false): JevSystemOneRequest {
   const normalizedContext = normalizeIntentContext({
     ...(input.currentMessageId !== undefined ? { currentMessageId: input.currentMessageId } : {}),
     ...(input.quotedMessage !== undefined ? { quotedMessage: input.quotedMessage } : {}),
@@ -497,8 +498,16 @@ export function buildJevRequest(model: string, input: IntentInput): JevSystemOne
       criteria: { yes: '设备操作、状态或可能的跟进请求', no: '明确无关，含 IBM-5100 游戏电脑运维或电源操作' } } } : {}),
     upscale: { type: 'choice', instructions: '仅判断当前消息明确要求的图片超分规格，不把对比讨论或历史参数当请求。',
       criteria: { double: '放大两倍', quadruple: '放大四倍', '2k': '长边目标 2K', '4k': '长边目标 4K', none: '没有明确且唯一规格' } },
+    ...(groupMemory ? { memory_scope: {
+      type: 'choice' as const, instructions: '独立判断需要哪里的证据及是否要求核实发言者。根据本轮和前文理解指代。',
+      criteria: {
+        here: '当前群的事、群梗、约定、画面或普通交流，也包括没指定其它会话的旧事。',
+        attributed: '请求核实本群指定成员本人的原话、最后发言或活动情况。只问内容或画面角色不选。',
+        outside: '要求查询别的群、私聊或其他会话的内容，即使给出日期或有相同话题。引用别处的说法来问本群不选。',
+      },
+    }} : {}),
     memory: { type: 'choice', instructions: '本轮是否需要联想或更新可信记忆？转述、假设、敏感、不确定、无关时不记录。',
-      criteria: { standalone: '明确自足的寒暄或独立任务，无需任何过往信息。涉及指代、接梗、延续、个人偏好、约定或有疑义都不能选。', none: '其他闲聊或不确定是否涉及往事', recall: '需要回忆过去的信息、群梗或依赖个人背景', observe: '本人明确陈述或更正可记忆的偏好、近况、关系、计划等事实', schedule: '询问本群约定的游戏时间', decline: '要求不记忆、删除或保密' } },
+      criteria: { standalone: '明确自足的寒暄或独立任务，无需任何过往信息。涉及指代、接梗、延续、个人偏好、约定或有疑义都不能选。', none: '其他闲聊或不确定是否涉及往事', recall: '需要回忆过去的信息、群梗或依赖个人背景' + (groupMemory ? '，包括追问旧聊天是否遗漏或还能否找回，即使之前回复说找不到。' : ''), observe: '本人明确陈述或更正可记忆的偏好、近况、关系、计划等事实', schedule: '询问本群约定的游戏时间', decline: '要求不记忆、删除或保密' } },
   };
   return { model, state, questions };
 }

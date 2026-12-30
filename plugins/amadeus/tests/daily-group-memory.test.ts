@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { verifiedDailyFacts } from '../src/daily-evidence.js';
 import { dailyWindows, windowInput } from '../src/daily-windows.js';
 import { dailyGroupMemory, dailySources, consolidateDaily, selectDailyFacts, recoverWindows, legacyDay } from '../src/daily-group-memory.js';
 import { sessionDigestFile } from '../src/dm-digest.js';
@@ -201,7 +202,7 @@ async function checkpoint(workspaceDir:string) {
   return {path,text,data:JSON.parse(text)};
 }
 
-test('reset intervals cover a multi-day gap and carry delayed morning input once, never through manual reset', t=>{
+function transcript(t:TestContext) {
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   db.exec(`
@@ -221,6 +222,11 @@ test('reset intervals cover a multi-day gap and carry delayed morning input once
       reason?null:'channel-user:v1:'+seq,timestamp);
     db.prepare("INSERT INTO session_transcript_active_events VALUES('session',?,1)").run(seq);
   }
+  return {db,event};
+}
+
+test('reset intervals cover a multi-day gap and carry delayed morning input once, never through manual reset', t=>{
+  const {db,event}=transcript(t);
   event(1,now-7*day,'daily');
   event(2,now-6*day,'reset');
   event(3,now-5*day);
@@ -359,4 +365,70 @@ test('a conversation crossing the page boundary needs evidence on both sides',as
   assert.deepEqual(await decide([11],[0]),[text]);
   assert.equal(await decide([12],[0]),undefined);
   assert.equal(await decide([10,11],[]),undefined);
+});
+
+test('approved daily links survive index loss, but never an absent approval or a withdrawn source',async t=>{
+  const {job,relativePath,file}=await fixture(t);
+  const {db,event}=transcript(t);
+  const names=new Map([['sender','小雨']]);
+  event(1,now-3*day,'reset');
+  event(2,now-2*day);
+  event(3,now-day);
+  event(4,now,'daily');
+  const range=dailyWindows(db,job,now)![0]!;
+  const fact='大家一起回顾了这次活动';
+  let calls=0;
+  const run=()=>consolidateDaily({...job,range,
+    sources:cutoff=>windowInput(db,job,range,cutoff,names),
+    infer:async(_,data)=>{
+      calls++;
+      return 'samePage' in data ? {keep:[0]} : {keep:[],joint:[{text:fact,refs:[0,1]}]};
+    }});
+  assert.equal(await run(),'added');
+  const first=calls;
+  const origin=(await job.origin())!;
+  const read=(key=sessionKey)=>{
+    const valid=verifiedDailyFacts(db,{...job,sessionKey:key},now,0,names);
+    return readGroupFacts(job.workspaceDir,relativePath,sessionKey,origin,now,false,undefined,
+      text=>valid.has(contentHash(text)));
+  };
+  assert.deepEqual(read(),[fact]);
+  assert.deepEqual(read('other'),[]);
+  assert.deepEqual(readGroupFacts(job.workspaceDir,relativePath,sessionKey,origin,now),[]);
+  assert.ok(!projectMemoryPrompt(await readFile(file,'utf8'),'public').includes(fact));
+  const receipt=await checkpoint(job.workspaceDir);
+  for(const damage of ['partial','empty','absent','wrong']){
+    const data=JSON.parse(receipt.text);
+    if(damage==='partial') data.evidence[0].refs.pop();
+    if(damage==='empty') data.evidence=[];
+    if(damage==='absent') delete data.evidence;
+    if(damage==='wrong') data.evidence[0].refs[0].seq++;
+    await writeFile(receipt.path,JSON.stringify(data));
+    assert.deepEqual(read(),[]);
+    assert.equal(await run(),'recovered');
+    assert.deepEqual(read(),[fact]);
+    assert.deepEqual(read('other'),[]);
+    assert.equal(await run(),'done');
+    assert.equal(calls,first);
+  }
+  for(const partial of [true,false]){
+    const data=JSON.parse(receipt.text);
+    if(partial) data.approval.facts[0].refs.pop();
+    else delete data.approval;
+    await writeFile(receipt.path,JSON.stringify(data));
+    assert.deepEqual(read(),[]);
+    assert.equal(await run(),'unverified');
+    assert.equal(calls,first);
+  }
+  await writeFile(receipt.path,receipt.text);
+  assert.deepEqual(read(),[fact]);
+  names.set('sender','小明');
+  assert.deepEqual(read(),[]);
+  names.set('sender','小雨');
+  db.exec('UPDATE session_transcript_active_events SET context_eligible=0 WHERE event_seq=2');
+  assert.deepEqual(read(),[]);
+  db.exec('UPDATE session_transcript_active_events SET context_eligible=1 WHERE event_seq=2');
+  assert.deepEqual(read(),[fact]);
+  db.exec("UPDATE transcript_events SET event_json=json_set(event_json,'$.message.content','已编辑') WHERE seq=3");
+  assert.deepEqual(read(),[]);
 });

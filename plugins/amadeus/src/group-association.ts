@@ -1,3 +1,4 @@
+import { dailyReader } from './daily-evidence.js';
 import { boundedInference, memoryHealth } from './memory-health.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -103,7 +104,9 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
       return;
     }
     const revision = origin.fileHash;
-    const rows = readGroupRows(dir, path, key, origin, now)
+    const readRows = () => readGroupRows(dir, path, key, origin, now,
+      dailyReader(api, config, dir, key, now, input.mode === 'reply' ? input.sessionId : undefined));
+    const rows = readRows()
       .filter(row => safeGroupEvidence(row.text) && (input.mode === 'reply' || !exclude.includes(contentHash(row.text))));
     if (!rows.length) return;
     const participants = () => {
@@ -121,8 +124,9 @@ export async function groupAssociation(api: OpenClawPluginApi, config: AmadeusCo
         // The screened rows belong to this exact immutable revision. Recheck the bytes and provenance.
         const note = readManagedNote(dir, path);
         if (!note || latest.originClass !== 'agent' || latest.sessionKey !== key || contentHash(note.content) !== revision) return false;
+        const active = facts.length ? readRows() : rows;
         return live.name === name && JSON.stringify(live.recent) === JSON.stringify(recent) &&
-          facts.every(fact => rows.some(row => row.text === fact));
+          facts.every(fact => active.some(row => row.text === fact));
       } catch { return false; }
     };
     let candidates = rows;

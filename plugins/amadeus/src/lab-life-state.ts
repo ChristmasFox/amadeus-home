@@ -1,5 +1,6 @@
 import { structured } from './intent/structured.js';
-import { turnMeaning } from './intent/coordinator.js';
+import { allowGroupBackground } from './intent/group-memory.js';
+import { getIntentCoordinator, turnMeaning } from './intent/coordinator.js';
 import { GROUP_CHAT_MODEL } from './thinking-level.js';
 import { sessionEvents, eventRule } from './lab-events.js';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -172,6 +173,7 @@ export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: Amade
         ...(records ? { prependContext: '研究所日常记录（仅供参考）：\n' + records } : {}),
       });
       const id = (context as { amadeusMessageId?: string }).amadeusMessageId;
+      if (context.sessionKey && !allowGroupBackground(getIntentCoordinator(), context.sessionKey, id)) return build('');
       const memory = context.sessionKey && id ? turnMeaning(context.sessionKey, id)?.memory : undefined;
       if (memory?.value === 'recall' && memory.probability >= 0.8 && memory.confidence >= 0.75)
         return events.recall(event.prompt, structured(api.config, GROUP_CHAT_MODEL)).then(build);
