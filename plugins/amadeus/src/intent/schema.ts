@@ -49,7 +49,7 @@ export type GroupResponderKind = typeof GROUP_RESPONDER_KINDS[number];
 
 export const DUEL_KINDS = ['start','continue','stop','none'] as const;
 export const UPSCALE_KINDS = ['double','quadruple','2k','4k','none'] as const;
-export const MEMORY_KINDS = ['none','recall','observe','schedule','decline'] as const;
+export const MEMORY_KINDS = ['none','standalone','recall','observe','schedule','decline'] as const;
 export const TOOL_DOMAIN_KINDS = [
   'none',
   'pubg',

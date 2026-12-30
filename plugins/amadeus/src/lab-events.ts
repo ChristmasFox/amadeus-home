@@ -33,10 +33,15 @@ export function mainLabGroup(path: string): string | undefined {
   }
 }
 
-export function sessionEvents(config: AmadeusConfig, sessionKey?: string): LabEvents | undefined {
+export function mainGroupForSession(config: AmadeusConfig, sessionKey?: string): string | undefined {
   const group = /^agent:(?:main|okabe|mayuri):whatsapp:(?:[^:]+:)?group:(\d+(?:-\d+)?@g\.us)(?::thread:whatsapp-account-[a-z0-9_-]+)?$/u.exec(sessionKey ?? '')?.[1];
   if (!group) return;
-  if (mainLabGroup(config.labChatterGroupTargetFile) === group) {
+  return mainLabGroup(config.labChatterGroupTargetFile) === group ? group : undefined;
+}
+
+export function sessionEvents(config: AmadeusConfig, sessionKey?: string): LabEvents | undefined {
+  const group = mainGroupForSession(config, sessionKey);
+  if (group) {
     return new LabEvents(config.labLifeStateFile, group);
   }
 }

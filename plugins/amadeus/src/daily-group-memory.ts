@@ -1,3 +1,4 @@
+import { GROUP_CHAT_MODEL } from './thinking-level.js';
 import { memoryHealth } from './memory-health.js';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
@@ -169,7 +170,7 @@ export function dailyGroupMemory(api:OpenClawPluginApi, config:AmadeusConfig) {
     if (!ranges || !current()) return;
     const pending = ranges.filter(r=>!legacy || businessDay(r.at)>legacy);
     const result = await recoverWindows(pending,range=>consolidateDaily({
-      ...session,range,now,current,infer:structured(api.config,undefined,60_000,2400),
+      ...session,range,now,current,infer:structured(api.config,GROUP_CHAT_MODEL,60_000,2400),
       written:ok=>memoryHealth(api,'write',ok ? 'ok' : 'error'),
       marker:loadProvenanceMarker,origin:()=>readGroupProvenance(workspaceDir,groupMemoryRelativePath(sessionKey)),
       sources:(cutoff,closedOnly)=>read(db=>{

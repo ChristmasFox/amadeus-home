@@ -10,6 +10,7 @@ export const CHAT_THINKING_LEVEL = 'low';
 export const OWNER_DM_THINKING_LEVEL = CHAT_THINKING_LEVEL;
 export const GROUP_CHAT_THINKING_LEVEL = CHAT_THINKING_LEVEL;
 export const OWNER_DM_MODEL = 'kurisu-private-combo';
+export const GROUP_CHAT_MODEL = 'arthur-combo';
 export const WORKSHOP_MODEL = 'amadeus-workshop-combo';
 const ART_WORKER_SESSION = /^agent:mayuri:amadeus-art:[0-9a-f-]{36}$/u;
 export function isTestWhatsAppGroup(key: unknown): boolean {

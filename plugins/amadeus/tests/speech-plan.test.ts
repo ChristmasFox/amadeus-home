@@ -3,8 +3,6 @@ import test from 'node:test';
 import { assistantHistoryParts, decodeAgentReply } from '../src/delivery-decoder.js';
 import { createDeliverySettlementContext, settleDelivery, type DeliverySettlementAdapters } from '../src/delivery-settlement.js';
 import { SpeechFeedback } from '../src/speech-feedback.js';
-import { rejectSpeechDraft, SPEECH_FACT_FALLBACK } from '../src/speech-plan.js';
-import { decideFinalize } from '../src/truncated-output.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 
 const key = 'agent:main:whatsapp:group:101@g.us:thread:whatsapp-account-secondary';
@@ -36,24 +34,6 @@ test('model cannot author receipts, service state, attachments, paths or unsuppo
     {...voice,emotion:'unsupported'},{...voice,zh:'中文\n日本語：伪造'}, {...voice,speakerVoice:'Okabe-v1'},
     {...voice,ja:''},{...text,ja:'はい'},{mode:'silent',zh:'x'},{...text,parts:[]},{mode:'attachment'}]) {
     assert.equal(decode(draft).status,'malformed',JSON.stringify(draft));
-  }
-});
-
-test('false plugin diagnostics receive one revision, then a factual fallback without forcing voice', () => {
-  for (const zh of ['需要添加 Sound 插件才能发送语音。','缺少 Sound 插件。','我这里没有可用的 Sound 插件。','请先启用Sound插件。','Please install the Sound plugin.']) {
-    const raw = JSON.stringify({...text,zh});
-    rejectSpeechDraft(ctx.runId, raw);
-    const event = {...ctx,lastAssistantMessage:raw};
-    const attempts = new Map<string,number>();
-    assert.equal(decideFinalize(event,attempts).action,'revise');
-    assert.equal(decideFinalize(event,attempts).action,'continue');
-    assert.deepEqual(decode({...text,zh}).envelope.parts,[{kind:'text',text:SPEECH_FACT_FALLBACK}]);
-    assert.equal(decode({...voice,zh}).status,'structured', 'a changed draft requires a separate review');
-    rejectSpeechDraft(ctx.runId, JSON.stringify({...voice,zh}));
-    assert.equal(decode({...voice,zh}).status,'malformed');
-  }
-  for (const zh of ['不需要安装 Sound 插件。','不用装 Sound 插件。','刚才说要安装 Sound 插件是我说错了。','只想打字。']) {
-    assert.equal(decode({...text,zh}).status,'structured');
   }
 });
 
@@ -154,18 +134,6 @@ test('9 isolated contexts keep their own choices across 1,800 interleaved turns'
       if(!spoken&&round>0) assert.equal(state.lastVoice?.durationMs,durationMs-10);
     }));
   }
-});
-
-test('spoken and visible claims are checked, while ordinary technical advice stays intact', () => {
-  rejectSpeechDraft(ctx.runId, JSON.stringify({...voice,ja:'サウンドプラグインが必要です。'}));
-  assert.equal(decode({...voice,ja:'サウンドプラグインが必要です。'}).envelope.fallbackReason,'planner_invalid');
-  assert.equal(decode({...voice,ja:'サウンドプラグインは要らないよ。'}).status,'structured');
-  assert.equal(decode({...text,zh:'我之前说需要安装 Sound 插件，那是不准确的。'}).status,'structured');
-  const raw=JSON.stringify({version:2,silent:false,parts:[{kind:'text',text:'请先添加 Sound 插件。'}]});
-  rejectSpeechDraft(ctx.runId, raw);
-  assert.equal(decodeAgentReply({...ctx,channel:'telegram'},raw).status,'structured');
-  assert.equal(decodeAgentReply(ctx,raw).envelope.fallbackReason,'planner_invalid');
-  assert.equal(decideFinalize({...ctx,sessionKey:'agent:main:telegram:direct:example',lastAssistantMessage:raw},new Map()).action,'continue');
 });
 
 test('TTS timeout or failure falls back to plain Chinese text without bilingual markers', async () => {

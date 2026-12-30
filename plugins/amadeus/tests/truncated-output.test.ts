@@ -53,6 +53,12 @@ test('the registered hook returns the revision and never throws', () => {
   const hook = hooks.get('before_agent_finalize')!;
   assert.equal(hook({ runId: 'run-g', sessionKey: GROUP, lastAssistantMessage: '绑定', messages: withUsage(0) }, {}).action, 'revise');
   assert.equal(hook({ runId: 'run-g', sessionKey: GROUP, lastAssistantMessage: '绑定', messages: withUsage(0) }, {}), undefined);
+  for (const sessionKey of [GROUP, DM]) {
+    for (const draft of [{mode:'text',zh:'你好'}, {mode:'voice',zh:'你好',ja:'こんにちは。'}, {mode:'silent'}]) {
+      assert.equal(hook({runId:'local-only',sessionKey,lastAssistantMessage:JSON.stringify(draft),messages:withUsage(10)},
+        {trigger:'user'}), undefined, 'valid drafts finish synchronously without outbound inference');
+    }
+  }
   assert.equal(hook(null, null), undefined);
 });
 

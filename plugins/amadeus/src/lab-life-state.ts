@@ -1,6 +1,6 @@
 import { structured } from './intent/structured.js';
 import { turnMeaning } from './intent/coordinator.js';
-import { WORKSHOP_MODEL } from './thinking-level.js';
+import { GROUP_CHAT_MODEL } from './thinking-level.js';
 import { sessionEvents, eventRule } from './lab-events.js';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -174,7 +174,7 @@ export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: Amade
       const id = (context as { amadeusMessageId?: string }).amadeusMessageId;
       const memory = context.sessionKey && id ? turnMeaning(context.sessionKey, id)?.memory : undefined;
       if (memory?.value === 'recall' && memory.probability >= 0.8 && memory.confidence >= 0.75)
-        return events.recall(event.prompt, structured(api.config, WORKSHOP_MODEL)).then(build);
+        return events.recall(event.prompt, structured(api.config, GROUP_CHAT_MODEL)).then(build);
       return build(events.render());
     }
     return snippet ? { appendSystemContext: snippet } : undefined;

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { DeliveryContext } from './delivery-envelope.js';
 import type { SpeechFeedback } from './speech-feedback.js';
 
@@ -18,18 +17,6 @@ export function expandSpeechPlan(context: DeliveryContext, plan: Record<string, 
   const voice = { kind: 'voice', speechText: ja.trim(), emotion: emotion === undefined ? 'default' : emotion, clipId };
   text.text = '中文：' + zh.trim() + '\n\n日本語：' + ja.trim();
   return { version: 2, silent: false, parts: [voice, text] };
-}
-
-export const SPEECH_FACT_FALLBACK = 'Lab 的朗读由独立服务处理，你无需安装插件。我无法确认这次的语音状态。';
-
-// Bind an adverse model review to precisely this draft, never a later revision.
-const rejected = new Map<string, string>();
-export function rejectSpeechDraft(run: string, raw: string) {
-  rejected.set(run, createHash('sha256').update(raw).digest('hex'));
-  if (rejected.size > 256) rejected.delete(rejected.keys().next().value!);
-}
-export function rejectedSpeechDraft(run: string, raw: unknown) {
-  return typeof raw === 'string' && rejected.get(run) === createHash('sha256').update(raw).digest('hex');
 }
 
 export type SpeechPlanIntentHint = Readonly<{

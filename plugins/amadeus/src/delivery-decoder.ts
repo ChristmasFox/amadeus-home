@@ -1,5 +1,5 @@
 import { normalizeReactEmoji } from './whatsapp-react.js';
-import { rejectedSpeechDraft, expandSpeechPlan, SPEECH_FACT_FALLBACK } from './speech-plan.js';
+import { expandSpeechPlan } from './speech-plan.js';
 import { createDeliveryEnvelope, createTextDelivery, createSilentDelivery, type DeliveryContext, type DeliveryEnvelope, type DeliveryPart } from './delivery-envelope.js';
 
 export type AgentReplyDecode = Readonly<{ envelope: DeliveryEnvelope; status: 'structured' | 'silent' | 'malformed' }>;
@@ -230,11 +230,6 @@ export function assistantHistoryParts(raw: string, sessionKey: string): string[]
 /** Sole Agent protocol decoder. The wire object cannot supply asset ids/paths. */
 export function decodeAgentReply(context: DeliveryContext, raw: unknown): AgentReplyDecode {
   const decoded = decodeWire(context, raw);
-  if (context.channel === 'whatsapp' && ['external_user','inbound_voice'].includes(context.origin)
-      && rejectedSpeechDraft(context.runId, raw)) {
-    return { status: 'malformed', envelope: createTextDelivery(context, SPEECH_FACT_FALLBACK,
-      { source: 'agent_structured_output', fallbackReason: 'planner_invalid' }) };
-  }
   const unsafe = /MEDIA\s*[:：]\s*\S|\/\.openclaw\/media\/|\/var\/lib\/amadeus\/image-assets\//iu;
   if (decoded.envelope.parts.some(part => Object.values(part).some(value => typeof value === 'string' && unsafe.test(value)))) {
     return {

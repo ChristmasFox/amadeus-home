@@ -8,13 +8,14 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { resolveAgentWorkspaceDir } from 'openclaw/plugin-sdk/memory-core-host-engine-foundation';
 import { pendingRevision } from './association-turns.js';
 
+import { mainGroupForSession } from './lab-events.js';
 import { dailyGroupMemory } from './daily-group-memory.js';
 import { ownerRouting, type AmadeusConfig } from './config.js';
 import { assistantHistoryParts } from './delivery-decoder.js';
 import { shanghaiDay, validDay } from './memory-calendar.js';
 import { contentHash, managedSection, readManagedNote, serializedFileWrite } from './memory-store.js';
 import { chatKind, groupMemoryRelativePath, REMEMBER_TOOL_NAME } from './remember.js';
-import { OWNER_DM_MODEL } from './thinking-level.js';
+import { GROUP_CHAT_MODEL, OWNER_DM_MODEL } from './thinking-level.js';
 import { extractReactTag } from './whatsapp-react.js';
 
 export const DIGEST_DIR = '.amadeus-private';
@@ -241,12 +242,12 @@ export function nineRouterCompleter(config: unknown, fetchImpl: typeof fetch = f
     const messages = options.systemPrompt
       ? [{ role: 'system', content: options.systemPrompt }, { role: 'user', content: prompt }]
       : [{ role: 'user', content: prompt }];
-    // The private route starts with Astra, which accepts only its default temperature.
-    const temperature = model === OWNER_DM_MODEL ? undefined : options.temperature ?? 0.2;
+    // The group and private routes start with Astra, which accepts only its default temperature.
+    const temperature = model === OWNER_DM_MODEL || model === GROUP_CHAT_MODEL ? undefined : options.temperature ?? 0.2;
     const response = await fetchImpl(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, temperature, max_tokens: options.maxTokens ?? 1400, stream: false, messages }),
+      body: JSON.stringify({ model, temperature, ...(model === GROUP_CHAT_MODEL ? { reasoning_effort: 'low' } : {}), max_tokens: options.maxTokens ?? 1400, stream: false, messages }),
       signal,
     });
     if (!response.ok) throw new Error(`digest_http_${response.status}`);
@@ -469,7 +470,8 @@ export interface DigestDependencies extends OwnerDependencies {
 
 export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDependencies = {}): void {
   const now = dependencies.now ?? Date.now;
-  const complete = dependencies.complete ?? nineRouterCompleter(api.config);
+  const defaultComplete = dependencies.complete ?? nineRouterCompleter(api.config);
+  const groupComplete = dependencies.complete ?? nineRouterCompleter(api.config, fetch, { model: GROUP_CHAT_MODEL });
   const owner = ownerLookups(api, dependencies);
   const nextRefresh = new Map<string, { compact: number; stale: number; ownerDigest: boolean; completed?: string }>();
   type Pending = { transcript: string; stamp: string };
@@ -484,6 +486,8 @@ export function registerDmDigest(api: OpenClawPluginApi, dependencies: DigestDep
     if (mode !== 'compact' && !workspaceDir) return;
     [workspaceDir] = configuredSessionWorkspaces(api, sessionKey, { contextDir: workspaceDir });
     if (!workspaceDir) return;
+    const complete = kind === 'group' && dependencies.config && mainGroupForSession(dependencies.config, sessionKey)
+      ? groupComplete : defaultComplete;
     const key = `${workspaceDir}\u0000${sessionKey}`;
     const report = (ok:boolean) => {
       if (kind === 'group') memoryHealth(api,'digest',ok ? 'ok' : 'error');

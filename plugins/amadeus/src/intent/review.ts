@@ -26,9 +26,3 @@ export async function decide(config: unknown, model: string, timeoutMs: number, 
     return decisions;
   } catch { return {}; }
 }
-
-export const speechQuestion = {
-  instructions: '阅读 draft 的可见文字和语音台词，包括日语。是否错误声称本次 Lab 的 WhatsApp 朗读依赖用户装插件？',
-  criteria: { invalid: '肯定声称缺少插件导致语音不可用，或让用户为此安装、启用插件。',
-    valid: '普通回答、否定依赖、引用后纠正、疑问、其他产品的操作。' },
-};

@@ -1,4 +1,4 @@
-import { EventChange, sessionEvents } from './lab-events.js';
+import { EventChange, mainGroupForSession, sessionEvents } from './lab-events.js';
 import { configFor } from './config.js';
 import { createHash } from 'node:crypto';
 import { Type } from 'typebox';
@@ -11,7 +11,7 @@ import { groupCue } from './group-recall.js';
 import { structured, type Infer } from './intent/structured.js';
 import { turnMeaning } from './intent/coordinator.js';
 import type { CalibratedChoice, MEMORY_KINDS } from './intent/schema.js';
-import { WORKSHOP_MODEL } from './thinking-level.js';
+import { GROUP_CHAT_MODEL, WORKSHOP_MODEL } from './thinking-level.js';
 import { gameQuery, gameHint, gameSlots } from './group-game.js';
 import { registerGroupTurns } from './group-game-turn.js';
 import { registerTool } from './shared/register-tool.js';
@@ -263,7 +263,7 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
         if (params.action === null) return refuse('invalid_request');
         const { event, previousText, ...rest } = params;
         const fact = previousText == null ? rest : { ...rest, previousText };
-        return runRemember(api, fact, context, { infer: structured(api.config, WORKSHOP_MODEL), ...dependencies, registry });
+        return runRemember(api, fact, context, { infer: structured(api.config, mainGroupForSession(configFor(api), context.sessionKey) ? GROUP_CHAT_MODEL : WORKSHOP_MODEL), ...dependencies, registry });
       }
       if (params.scope !== 'public' || params.action || params.previousText ||
           authorizeRemember(context, params.scope, registry)) return refuse('invalid_request');
@@ -285,10 +285,16 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
     if (kind === 'other' || registry.check(sessionKey) !== 'ok') return;
     const rule = { appendSystemContext: kind === 'group' ? GROUP_REMEMBER_RULE : REMEMBER_RULE };
     if (!turn || origin !== 'external_user') return rule;
-    const infer = dependencies.infer ?? structured(api.config, WORKSHOP_MODEL);
     const memory = dependencies.memoryIntent ? dependencies.memoryIntent(sessionKey, turn.messageId, turn.body)
       : turnMeaning(sessionKey, turn.messageId)?.memory;
     if (!memory || memory.value === 'decline') return rule;
+    const config = configFor(api);
+    const mainGroup = mainGroupForSession(config, sessionKey);
+    if (mainGroup && memory.value === 'standalone' && memory.probability >= 0.95 && memory.confidence >= 0.95) {
+      api.logger.info('amadeus group memory skipped reason=standalone');
+      return rule;
+    }
+    const infer = dependencies.infer ?? structured(api.config, mainGroup ? GROUP_CHAT_MODEL : WORKSHOP_MODEL);
     const confident = memory.probability >= 0.8 && memory.confidence >= 0.75;
     // Only the association model decides relevance. Uncertain intent cannot unlock raw history.
     if (memory.value !== 'schedule') {
@@ -304,13 +310,11 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
       for (const [hash, until] of recentBackground) if (turn.sentAt >= until) recentBackground.delete(hash);
       // Other groups retain their existing explicit history path. Main group requires model approval.
       let historyAllowed: (() => Promise<boolean>) | undefined = async () => explicit;
-      const background = groupAssociation(api, configFor(api), {
+      const background = groupAssociation(api, config, {
         mode: 'reply', sessionKey, sessionId: turn.sessionId, reviewHistory: check => { historyAllowed = check; },
         workspaceDir: turn.workspaceDir, senderId: turn.senderId,
         message: turn.body, selfMention: turn.selfMention, recent: event.messages ?? [], explicit,
       }, turn.sentAt, explicit ? [] : [...recentBackground.keys()], dependencies.infer, source);
-      // Run explicit lookup concurrently, but never attach it after ambiguous or invalid selection.
-      const fallback = historyCue().catch(() => undefined);
       return background.then(async selected => {
         const live = selected && await selected.current();
         if (!turn.current() || registry.check(sessionKey) !== 'ok') return rule;
@@ -320,7 +324,7 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
           return { ...rule, prependContext: selected.hint };
         }
         if (!explicit || !historyAllowed || !await historyAllowed()) return rule;
-        const history = await fallback;
+        const history = await historyCue();
         return history && await historyAllowed() && turn.current() && registry.check(sessionKey) === 'ok'
           ? { ...rule, prependContext: history } : rule;
       }).catch(() => rule);

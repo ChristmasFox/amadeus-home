@@ -42,7 +42,7 @@ export type JevSystemOneQuestions = Readonly<{
   duel?: JevChoiceQuestion<'start'|'continue'|'stop'|'none'>;
   household?: JevChoiceQuestion<'yes'|'no'>;
   upscale: JevChoiceQuestion<'double'|'quadruple'|'2k'|'4k'|'none'>;
-  memory: JevChoiceQuestion<'none'|'recall'|'observe'|'schedule'|'decline'>;
+  memory: JevChoiceQuestion<'none'|'standalone'|'recall'|'observe'|'schedule'|'decline'>;
   tool_domain: JevChoiceQuestion<ToolDomainKind>;
 }>;
 
@@ -498,7 +498,7 @@ export function buildJevRequest(model: string, input: IntentInput): JevSystemOne
     upscale: { type: 'choice', instructions: '仅判断当前消息明确要求的图片超分规格，不把对比讨论或历史参数当请求。',
       criteria: { double: '放大两倍', quadruple: '放大四倍', '2k': '长边目标 2K', '4k': '长边目标 4K', none: '没有明确且唯一规格' } },
     memory: { type: 'choice', instructions: '本轮是否需要联想或更新可信记忆？转述、假设、敏感、不确定、无关时不记录。',
-      criteria: { none: '普通闲聊或无关任务', recall: '需要回忆过去的信息、群梗或依赖个人背景', observe: '本人明确陈述或更正可记忆的偏好、近况、关系、计划等事实', schedule: '询问本群约定的游戏时间', decline: '要求不记忆、删除或保密' } },
+      criteria: { standalone: '明确自足的寒暄或独立任务，无需任何过往信息。涉及指代、接梗、延续、个人偏好、约定或有疑义都不能选。', none: '其他闲聊或不确定是否涉及往事', recall: '需要回忆过去的信息、群梗或依赖个人背景', observe: '本人明确陈述或更正可记忆的偏好、近况、关系、计划等事实', schedule: '询问本群约定的游戏时间', decline: '要求不记忆、删除或保密' } },
   };
   return { model, state, questions };
 }
