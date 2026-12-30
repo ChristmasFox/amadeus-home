@@ -70,6 +70,9 @@ export type StickerContinuation = Readonly<{
 }>;
 
 export type ArtBrief = {
+  selection?: import('./group-art-memory.js').ArtSelection;
+  original?: import('./delivery-envelope.js').AttachmentPart;
+  author?: string;
   continuation?: StickerContinuation;
   duel?: number;
   orders?: ArtOrders;

@@ -93,7 +93,8 @@ class SignedRoutes(unittest.TestCase):
         self.run.return_value.returncode = 0
         self.run.return_value.stdout = b'{"status":"not_accelerated"}'
         self.assertEqual(self.post('/v1/boost_status/7', 'b')['status'], 'not_accelerated')
-        self.assertEqual(self.run.call_args.args[0][-1], power.GAMES + ' boost_status 7')
+        self.assertEqual(self.run.call_args.args[0][-2:], ['7', 'status'])
+        self.assertNotIn('--allow-time', self.run.call_args.args[0])
         self.run.return_value.stdout = b'{"status":"boost_requested"}'
         self.assertEqual(self.post('/v1/boost/7', 'c')['status'], 'boost_requested')
         self.assertEqual(self.post('/v1/boost/7', 'c')['status'], 'duplicate')
@@ -102,6 +103,24 @@ class SignedRoutes(unittest.TestCase):
         self.run.return_value.stdout = b'{"status":"launch_requested"}'
         self.assertEqual(self.post('/v1/launch/7', 'f')['status'], 'launch_requested')
         self.assertEqual(self.run.call_count, 3)
+
+    def test_cold_start_and_pause(self):
+        calls = []
+        def step(app, op):
+            calls.append((app, op))
+            return next(states)
+        states = iter(['client_not_running', 'client_starting', 'ready', 'accelerated', 'paused'])
+        with patch.object(power, 'booster_step', step):
+            self.assertEqual(self.post('/v1/boost/7')['status'], 'accelerated')
+            self.assertEqual(self.post('/v1/boost_pause/7', 'b')['status'], 'paused')
+        self.assertEqual(calls, [(7, op) for op in ('open','launch','open','start','pause')])
+
+    def test_no_timing_on_open_or_overlay(self):
+        for action, state in [('boost_open','ready'), ('boost','obstructed'), ('boost','other_game'),
+                              ('boost','unconfirmed'), ('boost','needs_attention')]:
+            with patch.object(power, 'booster_step', return_value=state) as step:
+                self.assertEqual(power.game_request(action, 7), state)
+                step.assert_called_once_with(7, 'open')
 
     def test_only_unsubmitted_boost_can_continue(self):
         self.run.return_value.returncode = 0
@@ -124,7 +143,7 @@ class SignedRoutes(unittest.TestCase):
         self.assertEqual(self.post('/v1/close/42')['status'], 'close_requested')
         self.assertEqual(self.run.call_args.args[0], power.SSH + [power.GAMES + ' close 42'])
         self.shutdown.assert_not_called()
-        self.assertEqual(self.post('/v1/boost_status/42')['status'], 'unavailable')
+        self.assertEqual(self.post('/v1/boost_status/42')['status'], 'needs_attention')
 
     def test_timeout_does_not_retry(self):
         self.run.side_effect = subprocess.TimeoutExpired('test', 1)

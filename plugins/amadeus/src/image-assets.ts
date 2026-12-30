@@ -65,6 +65,7 @@ type CurrentImageContext = ImageAssetOrigin & {
 };
 
 type PendingInboundImages = {
+  original?: AttachmentPart;
   paths: readonly string[];
   groupImageId?: Promise<string | undefined>;
   expiresAt: number;
@@ -132,6 +133,12 @@ export function animationReferencePaths(session: string, runId: string): readonl
 
 function pendingInboundImageKey(sessionKey: string, messageId: string): string {
   return `${sessionKey}\u0000${messageId}`;
+}
+
+export function inboundArtwork(session: string, id: string, paths?: readonly string[]) {
+  const entry = pendingInboundImages.get(pendingInboundImageKey(session, id));
+  if (entry && entry.expiresAt > Date.now() && paths?.length === 1 && entry.paths.length === 1 &&
+      paths[0] === entry.paths[0]) return entry.original;
 }
 
 function prunePendingInboundImages(now = Date.now()): void {
@@ -501,7 +508,7 @@ export async function importPaymentQrImage(config: AmadeusConfig, bytes: Buffer,
 }
 
 export function registerImageAssets(api: OpenClawPluginApi, profile = (session: string, id?: string) => upscaleProfile(turnMeaning(session,id)?.upscale)): void {
-  const importedInboundMedia = new Map<string, { expiresAt: number; imageId: Promise<string | undefined> }>();
+  const importedInboundMedia = new Map<string, { expiresAt: number; imageId: Promise<string | undefined>; original?: AttachmentPart }>();
   api.on('message_received', async (event, hookContext) => {
     const media = inboundMediaPaths(event);
     if (!media.length) return;
@@ -535,7 +542,10 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
       let entry = importedInboundMedia.get(key);
       if (!entry) {
         const imageId = importImageAsset(config, item.path, item.mimeType, 'inbound', origin)
-          .then(asset => canonicalImageId(asset.imageId))
+          .then(asset => {
+            if (entry && asset.status === 'ready' && asset.sha256) entry.original = imageAssetAttachment(asset, 'inline');
+            return canonicalImageId(asset.imageId);
+          })
           .catch(error => {
             api.logger.warn(`amadeus inbound image asset registration failed: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
@@ -547,6 +557,7 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
         pending.groupImageId = entry.imageId;
       }
       await entry.imageId;
+      if (images.length === 1 && entry.original) pending.original = entry.original;
     }
   });
   api.on('before_dispatch', (event, hookContext) => {
@@ -595,10 +606,17 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
       params = { ...params, quality: 'auto' };
       changed = true;
     }
+    const run = event.runId ?? hookContext.runId;
+    const session = hookContext.sessionKey;
+    const selected = run && session ? deliveryRuns.artBrief(run, session)?.selection : undefined;
+    if (generationAction && selected?.path && (selected.mode === 'edit' || selected.mode === 'inspire')) {
+      params = { ...params, referenceMode: selected.mode, image: selected.path, images: [] };
+      changed = true;
+    }
     if (generationAction && params.referenceMode === 'none') {
       return { params: { ...params, image: '', images: [] } };
     }
-    if (current?.referenceImagePaths?.length) {
+    if (!selected?.path && current?.referenceImagePaths?.length) {
       const repaired = repairInboundReferenceParams(params, current.referenceImagePaths);
       if (repaired) {
         params = repaired;

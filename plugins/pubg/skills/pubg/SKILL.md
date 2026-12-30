@@ -78,7 +78,10 @@ Tool rules:
   completed when it actually succeeded.
   Choose the reply format from the current request. Use `operation=detail`
   for focused lookups and premise checks. Answer directly from the facts.
-  Scoreboards use `operation=report`. Keep the mobile layout for a full report.
+  Team player cards use `team=true` and `groupBy=player`. Use `report` for a full record,
+  `strongest` for MVP, `weakest` for the weakest performance, or `rank` with the requested
+  metric and direction for a leaderboard. Preserve the mobile card, its ranking and ties.
+  Base the verdict on the displayed metric. Do not substitute KD or hardware data.
 - Resolve a person before a person-specific PUBG query. For “我”, call
   `identity_resolve` with `reference=self`; for a nickname or mention, resolve
   the group-scoped/global alias or trusted mention first. Pass the returned

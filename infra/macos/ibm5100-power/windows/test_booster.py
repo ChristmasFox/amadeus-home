@@ -80,3 +80,37 @@ Decide @('开始加速') @()
             'not_accelerated', 'accelerated', 'needs_attention', 'other_game', 'needs_attention',
             'boost_requested', 'needs_attention', 'needs_attention', 'unsupported', 'unsupported',
         ])
+
+
+class Sessions(unittest.TestCase):
+    def test_catalog_exact_steam_link(self):
+        with tempfile.TemporaryDirectory() as root:
+            exe = Path(root) / 'leigod.exe'
+            folder = exe.parent / 'resources' / 'static'
+            folder.mkdir(parents=True)
+            rows = [dict(id=i, title='星际', client_launch_config_v11={'Steam': f'steam://rungameid/{i}'})
+                    for i in (12, 123)]
+            (folder / ('a'*32)).write_bytes(booster.gzip.compress(booster.json.dumps({'game_list': rows}).encode()))
+            self.assertEqual(booster.catalog(exe, 12), {'12': {'星际'}})
+
+    def test_latest_verified_event(self):
+        prefix = '[7][2026-10-01 10:00:00.120] [debug] '
+        event = prefix + 'notify [accelerating-status-change] ' + booster.json.dumps(
+            dict(id='42', status='running', option=dict(game_id=42, game_name='星际')))
+        live = {'7': '2026-10-01 09:00:00'}
+        games = {'42': {'星际'}}
+        self.assertEqual(booster.session_state([event], live, games), 'accelerated')
+        self.assertEqual(booster.session_state([event], live, {}), 'other_game')
+        self.assertIsNone(booster.session_state([event], {'7': '2026-10-01 11:00:00'}, games))
+        self.assertIsNone(booster.session_state([event], {'8': live['7']}, games))
+        for newer in ('ipc handle stop-acc with []', 'notify [accelerating-status-change] {}'):
+            self.assertEqual(booster.session_state([event, prefix + newer], live, games), 'needs_attention')
+
+    @patch.object(booster, 'client_path', return_value=Path('leigod.exe'))
+    @patch.object(booster, 'inspect_client', return_value='pids:7')
+    @patch.object(booster, 'running_state', return_value='accelerated')
+    @patch.object(booster, 'start_client')
+    def test_verified_session_never_restarted(self, start, state, inspect, client):
+        self.assertEqual(booster.run('boost', 12, 'Orbit', time.time()+5), 'accelerated')
+        start.assert_not_called()
+        self.assertFalse(inspect.call_args.args[2])

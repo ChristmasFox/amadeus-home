@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configFor } from '../src/config.js';
-import { registerImageAssets, repairInboundReferenceParams, upscaleImage } from '../src/image-assets.js';
+import { deliveryRuns } from '../src/delivery-runs.js';
+import { inboundArtwork, registerImageAssets, repairInboundReferenceParams, upscaleImage } from '../src/image-assets.js';
 
 test('rebinds model-authored inbound staging paths to the current channel path', () => {
   const canonical = '/home/node/.openclaw/workspace/media/inbound/openclaw-staged-abfbb217-c172-4987/input-reference.jpg';
@@ -90,6 +91,8 @@ test('group upscaling pins the selected image despite interleaved member uploads
     return upscaleImage(config, { target: { imageId: id('c') } }, ctx);
   };
   await received('a');
+  assert.equal(inboundArtwork(sessionKey, 'a', [join(dir, 'a.png')])?.assetId, id('a'));
+  assert.equal(inboundArtwork(sessionKey, 'a', [join(dir, 'b.png')]), undefined);
   await received('b');
   await received('a');
   await dispatch('a');
@@ -137,4 +140,26 @@ test('a model-provided asset ID must belong to the WhatsApp group before upscali
   origin = { channel: 'whatsapp', conversationId };
   await select();
   assert.equal(upscales, 1);
+});
+
+test('a pinned correction cannot silently discard the chosen group reference', () => {
+  type Hook = (event: object, context: object) => { params: Record<string, unknown> };
+  let before!: Hook;
+  registerImageAssets({ config: {}, logger: { info() {} }, registerTool() {},
+    on(name: string, hook: Hook) { if (name === 'before_tool_call') before = hook; },
+  } as unknown as OpenClawPluginApi);
+  for (const sender of ['main', 'mayuri', 'okabe'] as const) {
+    const sessionKey = 'agent:' + sender + ':whatsapp:group:fixture@g.us';
+    const runId = 'edit-' + sender;
+    const path = '/fixture/media/inbound/bound.png';
+    deliveryRuns.start({ runId, sessionKey, origin: 'external_user', channel: 'whatsapp' },
+      { brief: { group: 'fixture@g.us', sender, messageId: 'edit', request: '修一下手',
+        selection: { mode: 'edit', parent: 'first', path } } });
+    const params = { prompt: '上下分镜', referenceMode: 'none', image: '', images: [] };
+    const result = before({ toolName: 'image_generate', params, runId }, { sessionKey }).params;
+    assert.equal(result.image, path);
+    assert.equal(result.referenceMode, 'edit');
+    assert.match(String(result.prompt), /编辑范围约束/);
+    assert.equal(before({ toolName: 'image_generate', params, runId: 'other' }, { sessionKey }).params.image, '');
+  }
 });

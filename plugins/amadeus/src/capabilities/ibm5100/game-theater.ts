@@ -2,6 +2,8 @@ import { asyncReceipt, type AsyncReceipt } from '../../async-receipt.js';
 import { sceneFor, type Stage } from './game-stories.js';
 
 const stages = {
+  checkingOffline: '首次不可达 · 正在复核',
+  opened: '加速页已打开 · 未开始计时', paused: '加速已停 · 计时已暂停', missingTarget: '游戏目标不明确',
   inventory: '核对安装状态', waking: '检查开机状态', wakeUnknown: '上线未确认', shutdown: '请求正常关机', shutting: '等待监控回报',
   offline: '监控不可达 · 关机未确认', shutdownUnknown: '关机已请求 · 结果未确认',
   closing: '请求退出游戏', closeSent: '退出已请求 · 未确认', absent: '游戏未运行',
@@ -18,14 +20,15 @@ export type { Stage };
 const outcomes = new Map<string, Stage>([
   ['already_online', 'online'], ['online_confirmed', 'awake'], ['wake_sent', 'wakeUnknown'],
   ['shutdown_requested', 'shutdownUnknown'], ['unreachable', 'offline'], ['close_requested', 'closeSent'],
-  ['not_running', 'absent'], ['no_window', 'window'], ['ambiguous', 'window'], ['no_desktop', 'desktop'],
-  ['accelerated', 'accelerated'], ['unsupported', 'attention'],
+  ['not_running', 'absent'], ['no_window', 'window'], ['ambiguous', 'missingTarget'], ['ready', 'opened'], ['paused', 'paused'], ['no_desktop', 'desktop'],
+  ['accelerated', 'accelerated'], ['unsupported', 'attention'], ['obstructed', 'attention'], ['unconfirmed', 'attention'],
   ['locked', 'locked'], ['steam_login', 'login'], ['steam_starting', 'late'], ['not_installed', 'missing'],
   ['running', 'running'], ['launch_requested', 'unconfirmed'], ['needs_attention', 'attention'],
   ['boost_unconfirmed', 'attention'], ['other_game', 'other'], ['update_required', 'required'], ['updating', 'updating'],
 ]);
 
-export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt) => Promise<unknown>, now = Date.now) {
+export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt) => Promise<unknown>, now = Date.now, log?: (event: string) => void) {
+  let delivery: Promise<unknown> | undefined;
   let stage: Stage = 'online';
   let receipt: AsyncReceipt | undefined;
   let finished = false;
@@ -39,15 +42,24 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
     since = now();
     scene = sceneFor(stage);
     if (receipt) return receipt.refresh();
-    receipt = asyncReceipt({ mode: 'theater', ack: '', active, now, frame: ({ time }) => {
+    const ack = next === 'shutting' ? 'IBM-5100 的正常关机请求已提交。'
+      : next === 'wake' ? '已向 IBM-5100 发出唤醒请求。'
+      : next === 'closeSent' ? '已向游戏窗口发送退出请求。'
+      : next === 'online' ? 'IBM-5100 已在线。'
+      : next === 'opened' ? '雷神的游戏详情页已打开。'
+      : next === 'paused' ? '已确认雷神暂停计时。'
+      : next === 'boost' || next === 'accelerated' ? '已受理雷神加速任务。'
+      : '已受理 IBM-5100 游戏任务。';
+    receipt = asyncReceipt({ mode: 'theater', ack, intervalMs: 20_000, retryEdit: true, active, now, log: event => log?.(stage + ' ' + event), frame: ({ time }) => {
       const beat = finished ? 0 : Math.max(0, Math.floor((now() - since) / 20_000));
       const line = scene[Math.min(beat, scene.length - 1)];
       return '`🎮 ' + line + '……「' + stages[stage] + ' ' + time + '」`';
     } });
-    void send(receipt).catch(() => receipt?.cancel());
+    delivery = send(receipt).catch(() => { log?.('send_failed'); receipt?.cancel(); });
   }
   return {
     progress,
+    sent: async () => { await delivery; },
     async finish(status: string) {
       if (finished) return;
       finished = true;
@@ -55,7 +67,7 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       const same = (status === 'accelerated' && stage === 'already') || (status === 'running' && stage === 'existing');
       if (!same) stage = outcomes.get(status) ?? 'blocked';
       if (!same) scene = sceneFor(stage);
-      const success = ['running', 'existing', 'already', 'accelerated', 'awake', 'online', 'absent'].includes(stage);
+      const success = ['running', 'existing', 'already', 'accelerated', 'awake', 'online', 'absent', 'paused', 'opened'].includes(stage);
       const uncertain = ['unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'offline', 'closeSent'].includes(stage);
       await receipt.finish(success ? 'sent' : uncertain ? 'unknown' : 'failed');
     },

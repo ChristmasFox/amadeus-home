@@ -8,6 +8,8 @@ export type ReceiptFrame = {
 type Silent = { mode: 'silent' };
 type Visible = {
   ack: string;
+  intervalMs?: number;
+  retryEdit?: boolean;
   queue?: Promise<void> | undefined;
   now?: () => number;
   active?: () => boolean;
@@ -60,7 +62,17 @@ export function asyncReceipt(input: Silent | Visible): AsyncReceipt | undefined 
       while (dirty && update && !cancelled && now() - start < limit && options.active?.() !== false) {
         dirty = false;
         const { at, outcome } = terminal ?? { at: now() };
-        await update(frame(at, outcome));
+        try {
+          await update(frame(at, outcome));
+        } catch (error) {
+          if (!options.retryEdit) throw error;
+          log?.('edit_failed');
+          // Retry only the bound edit, never the action or the initial send.
+          await new Promise<void>(resolve => { setTimeout(resolve, 1000).unref?.(); });
+          if (cancelled || options.active?.() === false || now() - start >= limit) return;
+          if (dirty) continue;
+          await update(frame(terminal?.at ?? now(), terminal?.outcome));
+        }
         log?.(outcome === 'sent' ? 'done' : outcome ?? 'tick');
       }
     } catch {
@@ -81,7 +93,10 @@ export function asyncReceipt(input: Silent | Visible): AsyncReceipt | undefined 
 
   function schedule() {
     if (cancelled || terminal || !update || now() - start >= limit || options.active?.() === false) return;
-    timer = setTimeout(refresh, (activeMs(now()) ?? 0) >= 180_000 ? 30_000 : 20_000);
+    const interval = options.intervalMs;
+    const wait = interval ? interval - Math.max(0, now() - start) % interval
+      : (activeMs(now()) ?? 0) >= 180_000 ? 30_000 : 20_000;
+    timer = setTimeout(refresh, wait);
     timer.unref?.();
   }
 

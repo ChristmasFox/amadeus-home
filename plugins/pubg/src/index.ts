@@ -1063,7 +1063,7 @@ export function jsonToolResult(
   }
   if (mobile && name === 'pubg_query_stats' && shared.status === 'ok' && record(shared.coverage)?.complete === true) {
     shared.displayText=mobile;
-    shared.replyGuide = '用户要战绩榜时，先原样输出完整 displayText，保留首行标题、单行汇总、各玩家列表和冠军队对比，再另起一段点评。链接由系统附加。单项追问按问题直接作答。' + teamRoastStyle;
+    shared.replyGuide = '团队战绩和玩家排名都先原样输出完整 displayText，保留首行标题、单行汇总、各玩家列表和冠军队对比，再另起一段点评。排名按卡片的指标和方向，点明榜首或并列，不按 KD 重排，不引用无关的硬件数据。链接由系统附加。单项追问按问题直接作答。' + teamRoastStyle;
   }
   if (envelope.error?.code === 'invalid_selector') {
     shared.replyGuide = `工具参数缺少或无效（${envelope.error.reason}）：请修正参数后立即重新调用工具（例如今日/昨日传 selector: { type: "relative_period", value: "today" }），不要把参数错误说成官方数据源故障。`;
@@ -1295,7 +1295,8 @@ function makeTool<Schema extends TypeSchema>(
           if (data && tactics) data.tactics = tactics;
         }
         let mobile;
-        if (stats?.team === true && (operation === 'report' || tactical)) {
+        const ranked = operation === 'strongest' || operation === 'weakest' || operation === 'rank';
+        if (stats?.team === true && (operation === 'report' || ranked || tactical)) {
           const selector=record(record(input)?.selector);
           const title=selector?.value==='today'?'今日战绩':selector?.value==='yesterday'?'昨日战绩':
             selector?.value==='last_week'?'上周战绩':selector?.type==='time_range'?String(selector.from).slice(0,10)+' 起战绩':'所选战绩';
@@ -1311,7 +1312,7 @@ function makeTool<Schema extends TypeSchema>(
           };
           if (analysis?.minDistance!==undefined && analysis.maxDistance!==undefined && analysis.minDistance>=analysis.maxDistance)
             return jsonToolResult(name,argumentError(name,'invalid_selector','minDistance must be below maxDistance'),displayTimezone);
-          mobile=await mobileReport(service,result,title,group,signal,analysis,operation === 'review');
+          mobile=await mobileReport(service,result,title,group,signal,analysis,operation === 'review',ranked);
           if (analysis && result.status==='ok') {
             const facts=mobile && 'analysis' in mobile?mobile.analysis:undefined;
             const incompleteRanks = analysis.rankTeamRef && !facts?.segments.some(s => s.ranks && !s.ranks.missing && s.ranks.ranks.length);
@@ -1387,7 +1388,7 @@ function normalizeDateOnlyStatsSelector(
 
 const QUERY_STATS_DESCRIPTION = [
   'PUBG stats with validated presentation/displayText.',
-  'Use operation=report only for a scoreboard. For focused questions or checking a premise use operation=detail and answer directly. Team tactical coaching and weekly review: team=true, operation=review, metrics=["matches"] (unfiltered, up to 100 ranked games by mode). Custom queries only: operation=analysis, team=true. Use phase=0 weapon=ALL minDistance=0 maxDistance=3000 for unrestricted filters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game teams and encounters, repeat with rankTeamRef for current ranks), compute (combined). Omit analysis for scoreboard.',
+  'Team scorecards use team=true and groupBy=player: report for records, strongest for MVP, weakest for worst, rank for a specific metric with orderBy. For focused questions or checking a premise use operation=detail and answer directly. Team tactical coaching and weekly review: team=true, operation=review, metrics=["matches"] (unfiltered, up to 100 ranked games by mode). Custom queries only: operation=analysis, team=true. Use phase=0 weapon=ALL minDistance=0 maxDistance=3000 for unrestricted filters. Views events (knock outcomes), positions (spacing/circle), encounters (initiative/losses), opponents (single game teams and encounters, repeat with rankTeamRef for current ranks), compute (combined). Omit analysis for scoreboard.',
   'In groups for 我/本人, alias, mention or reply sender, call identity_resolve first this turn then pass resolved personIds.',
   'Bare 战绩/战报: skip identity, use team=true as the only subject.',
   '今日/昨天: relative_period (today/yesterday), never same-day time_range. Date-only ranges use PUBG business days, to exclusive.',

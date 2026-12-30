@@ -132,6 +132,7 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       if (!id || !session) return event.toolName === 'amadeus_sticker' ? block('本次调用缺少会话，未接单。') : undefined;
       if (!brief && event.toolName !== 'amadeus_sticker') return;
       if (deliveryRuns.runIdFor(session) !== id) return block('这次请求已结束。');
+      if (brief?.selection?.mode === 'clarify') return block('请先问清要用哪一版或请对方补充缺失的素材。');
       const sticker = event.toolName === 'amadeus_sticker';
       const plan = deliveryRuns.artPlanFor(id, session);
       let message: ArtMessage | undefined = brief;
@@ -356,7 +357,7 @@ async function runMayuriOrder(
     }
     const canVerbatim =
       request.passthroughOnNoSubmit !== false &&
-      refs.length === 0 &&
+      !brief.selection && refs.length === 0 &&
       !brief.duel &&
       (!request.requestedCount || request.requestedCount === 1) &&
       brief.request.trim().length > 0;
@@ -472,8 +473,8 @@ async function runMayuriOrder(
         theater?.progress({ stage: 'sending' });
         const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption, count > 1);
         if (!sent?.messageId) throw Error('artwork_unconfirmed');
-        rememberArt(brief, sent.messageId, work.action, video ? work.prompt : work.extraPrompts[index - 1] ?? work.prompt);
-        if (!video && count === 1 && brief.orders?.scope) {
+        rememberArt(brief, sent.messageId, work.action, video ? work.prompt : work.extraPrompts[index - 1] ?? work.prompt, caption ?? '');
+        if (!video && brief.orders?.scope) {
           try {
             const stored = await importImageBytes(configFor(api), bytes, mimeType, 'generated',
               { channel: 'whatsapp', conversationId: brief.group, messageId: sent.messageId }, AbortSignal.timeout(5000));

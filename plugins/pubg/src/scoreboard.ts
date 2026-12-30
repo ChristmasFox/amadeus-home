@@ -1,3 +1,4 @@
+import { playerRanking } from './player-ranking.js';
 import type { NormalizedMatch, SqlitePubgRepository, ToolEnvelope, PubgDomainService } from '@rine-kit/pubg-domain';
 import type { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
 import { investigateDay } from './daily-investigation.js';
@@ -25,7 +26,7 @@ export function coachBoundary() {
 const pct = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—');
 const modeName: Record<string, string> = { squad: '四排', duo: '双排', 'squad-fpp': '四排 FPP', 'duo-fpp': '双排 FPP' };
 export const battleGuide = 'startedN 是开局 N 人的局数。按敌队枪伤间隔超过30秒分段，mutual 为双向交火，窗口至末枪后30秒。downFirst/knockFirst 为窗口内双方首个击倒是本队先倒/先放倒对手的交火数，downLoss/knockLoss 为各自窗口内本队有人死亡的交火数。rescued 为 downFirst 中同次倒地90秒内扶起，rescuedLoss 为其中窗口内有死亡，只有 afterRescueLoss 才指扶起之后窗口内仍有死亡。可重叠，可能有第三方。outsideN 为第 N 圈刷新时在白圈外的人次，survivedN 为其中活到下一圈的人次，未必在移动。outsideFightDeaths 只统计三至五圈刷新时在白圈外、未活到下圈且死亡发生在双向交火至末枪后30秒内的人次，outsideGunDeaths 统计刷新时在白圈外、未活到下圈且击杀归因为枪伤的人次，两项可重叠。无法确定死亡时是否在圈外、是否正在移动。冠军是按结果筛选的参照，不能据此断言因果。';
-export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Battle>, title: string, group = '') {
+export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Battle>, title: string, group = '', ranking?: ReturnType<typeof playerRanking>) {
   const modes = [...new Set(matches.map((m) => m.gameMode))];
   const cards = modes.map((mode) => {
     const games = matches.filter((m) => m.gameMode === mode);
@@ -54,6 +55,7 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
         const name = stats[0].playerName,
           alias = names?.forChat(name);
         return {
+          id,
           name,
           label: name + (alias && alias !== name ? '（' + alias + '）' : ''),
           n: played.length,
@@ -70,14 +72,14 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
         };
       })
       .sort((a, b) => b.kd - a.kd || b.avg - a.avg);
-    const legend: string[] = [];
+    const legend = new Map<string, string>();
     function award(icon: string, title: string, score: (r: (typeof rows)[number]) => number) {
       if (rows.length < 2) return;
       const best = Math.max(...rows.map(score));
       const winners = rows.filter((r) => score(r) === best);
       if (best > 0 && winners.length === 1 && winners[0].medals.length < 2) {
         winners[0].medals.push(icon);
-        legend.push(icon + ' ' + title);
+        legend.set(icon, title);
       }
     }
     award('🎯', '破点王', (r) => r.detail?.opening ?? NaN);
@@ -85,7 +87,9 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
     award('💣', '爆破专家', (r) => (r.detail?.rockets ?? NaN) / Math.max(1, r.detail?.knocks ?? 0));
     award('🔭', '神枪手', (r) => r.longest);
     award('🤝', '金牌辅助', (r) => r.assists);
-    const lines = ['🏆 **' + title + '｜竞技' + (modeName[mode] ?? mode) + '**'];
+    const visible = ranking ? [...ranking.entries.keys()].flatMap(id => rows.find(r => r.id === id) ?? []) : rows;
+    const heading = ranking ? title + ' · ' + ranking.title : title;
+    const lines = ['🏆 **' + heading + '｜竞技' + (modeName[mode] ?? mode) + '**'];
     const placements = games.map((m) => m.players[0].rank);
     const top = (n: number) => placements.filter((r) => r != null && r <= n).length;
     lines.push(
@@ -96,11 +100,15 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
           ? ' · 🐔 ' + top(1) + ' 鸡 · 前五 ' + top(5) + ' 次 · 前十 ' + top(10) + ' 次'
           : ' · 名次不全'),
     );
-    rows.forEach((r, i) => {
+    if (ranking) lines.push('按' + (modes.length > 1 ? '跨模式总榜的' : '') + ranking.label + ranking.order);
+    visible.forEach((r, i) => {
+      const entry = ranking?.entries.get(r.id);
+      const position = entry?.position ?? i + 1;
+      const score = entry ? ' · ' + ranking!.label + ' ' + entry.score : '';
       const d = r.detail;
       lines.push(
         '',
-        (['🥇', '🥈', '🥉'][i] ?? i + 1 + '.') + ' **' + r.label + '**' + (r.medals.length ? ' ' + r.medals.join('') : ''),
+        (['🥇', '🥈', '🥉'][position - 1] ?? position + '.') + ' **' + r.label + score + '**' + (r.medals.length ? ' ' + r.medals.join('') : ''),
         '- **KD ' + (Number.isFinite(r.kd) ? r.kd.toFixed(2) : '—') + '｜场均伤害 ' + r.avg.toFixed(1) + '**',
         '- ' + r.n + ' 局 · ' + r.kills + ' 杀 · ' + r.assists + ' 助攻 · ' + r.knocks + ' 击倒',
       );
@@ -118,8 +126,10 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
       }
       lines.push('- ' + r.revives + ' 救援 · ' + r.head + ' 爆头 · 最远击杀 ' + r.longest.toFixed(1) + 'm');
     });
-    if (legend.length) lines.push('', legend.slice(0, 3).join('　'));
-    if (legend.length > 3) lines.push(legend.slice(3).join('　'));
+    const badges = [...legend].filter(([icon]) => visible.some(r => r.medals.includes(icon)))
+      .map(([icon, name]) => icon + ' ' + name);
+    if (badges.length) lines.push('', badges.slice(0, 3).join('　'));
+    if (badges.length > 3) lines.push(badges.slice(3).join('　'));
     const paired = games.flatMap((m) => reports.get(m.matchId) ?? []);
     const us = side(),
       champion = side();
@@ -138,8 +148,8 @@ export function scoreboard(matches: NormalizedMatch[], reports: Map<string, Batt
       metric('交火无减员率', (s) => pct(s.mutualIntact, s.mutual));
       metric('圈外转移存活率', (s) => pct(s.survived, s.outside));
     }
-    return { text: lines.join('\n'), mode, verified: paired.length, us, champion, profiles: rows.map((r) => ({ name: r.name, ...r.detail })) };
-  });
+    return { text: lines.join('\n'), mode, verified: paired.length, us, champion, profiles: visible.map((r) => ({ name: r.name, ...r.detail })) };
+  }).filter(card => card.profiles.length);
   return { text: cards.map((c) => c.text).join('\n\n'), guide: battleGuide, segments: cards.map(({text, ...facts}) => facts) };
 }
 
@@ -151,6 +161,7 @@ export async function mobileReport(
   signal?: AbortSignal,
   analysis?: Analysis,
   investigate = false,
+  ranked = false,
 ) {
   const source = sources.get(service),
     ids = result.evidenceRefs?.matchIds;
@@ -163,6 +174,9 @@ export async function mobileReport(
     )
   )
     return;
+  const ranking = ranked ? playerRanking(result.data) : undefined;
+  if (ranked && !ranking) return;
+  if (ranking && [...ranking.entries.keys()].some(id => !matches.some(m => m.players.some(p => p.accountId === id)))) return;
   const reports = new Map<string, Battle>();
   for (const m of matches) {
     signal?.throwIfAborted();
@@ -180,7 +194,7 @@ export async function mobileReport(
       /* The scoreboard counts missing archives separately. */
     }
   }
-  if (!analysis) return scoreboard(matches, reports, title, group);
+  if (!analysis) return scoreboard(matches, reports, title, group, ranking);
   const segments = [];
   for (const mode of new Set(matches.map((m) => m.gameMode))) {
     const games = matches.filter((m) => m.gameMode === mode);

@@ -6,6 +6,7 @@ from __future__ import annotations
 from contextlib import redirect_stdout
 import importlib.util
 import io
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -491,6 +492,37 @@ assert "scripts/lab_release_smoke.py" in deploy, "post-switch smokes run through
 smoke = (ROOT / "scripts/lab_release_smoke.py").read_text()
 assert "PUBG_STATS_QUERY=passed" in smoke and "valid_pubg_stats_smoke" in smoke
 assert "CHAT_SMOKE=passed" in smoke and "VOICE_SMOKE=passed" in smoke and "ATTEMPTS = 3" in smoke
+import lab_release_smoke as release_smoke
+
+# Run the deployed check on a fixture only. No HTTP request or local speech service is needed.
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = Path(tmp) / "config.json"
+    route = {"baseUrl": "https://router.invalid/v1", "model": "amadeus-tts", "responseFormat": "mp3",
+             "speakerVoice": "kurisu-v1", "apiKey": {"source": "env", "id": "FIXTURE_KEY"}}
+    config = {"tts": {"auto": "off", "provider": "openai", "modelOverrides": {"enabled": False},
+                      "providers": {"openai": route}}, "tools": {"deny": ["tts"]},
+              "models": {"providers": {"nine_router": {"baseUrl": route["baseUrl"]}}}}
+    def offline_probe(command, timeout):
+        assert command == ["orb", "-m", "fixture", "-u", "root", "docker", "exec", "openclaw",
+                           "node", "-e", release_smoke.VOICE_CHECK]
+        cfg.write_text(json.dumps(config))
+        return subprocess.run(["node", "-e", command[-1]], timeout=timeout, text=True, capture_output=True,
+                              env={"PATH": os.environ["PATH"], "OPENCLAW_CONFIG_PATH": str(cfg), "FIXTURE_KEY": "fixture"})
+
+    assert "/audio/speech" not in smoke and "fetch(" not in smoke and "curl" not in smoke
+    with patch.object(release_smoke, "run", side_effect=offline_probe) as probe:
+        release_smoke.voice_smoke("fixture")
+        assert probe.call_count == 1
+        for field, invalid in [("model", "other"), ("apiKey", {"source": "env", "id": "MISSING"}),
+                               ("baseUrl", "https://other.invalid"), ("speakerVoice", "")]:
+            with patch.dict(route, {field: invalid}):
+                try:
+                    release_smoke.voice_smoke("fixture")
+                except SystemExit:
+                    pass
+                else:
+                    raise AssertionError("Invalid voice configuration accepted: " + field)
+
 assert "LAB_SMOKE_BASE_SHA" in runner and "live_release_sha" in runner
 assert "AUTO_RELEASE_ROLLBACK=passed" in deploy
 assert "restored_health" in deploy and "[[ \"$restored_health\" == healthy ]]" in deploy

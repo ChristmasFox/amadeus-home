@@ -323,14 +323,18 @@ async function amadeusIntentRecipient(params, group, replyContext, sender, artRe
   facts.stickerContinuation ??= boundary.resolveStickerContinuation?.(group, String(event.id), rawText, replyContext?.id ?? params.msg.quote?.id);
   const route = boundary.resolveInboundRoute(facts, intent);
   const recipient = route?.ownerAccount ?? route?.targetAccount ?? mentionedAccount ?? 'secondary';
-  if (recipient === accountId && !hasQuote && !payload.media && !payload.mediaList?.length &&
-      !mentionedOther && (route?.kind === 'chat' || route?.kind === 'direct_art_group') &&
-      intent?.kind === 'classified' && boundary.sharedArtwork && typeof amadeusTurnJournal === 'function' &&
+  if (recipient === accountId && (!hasQuote || replyContext?.id || params.msg.quote?.id) && !payload.media && !payload.mediaList?.length &&
+      !mentionedOther && (route?.kind === 'chat' || route?.kind === 'direct_art_group' || route?.kind === 'workshop_model_turn') &&
+      !route?.continuation && intent?.kind === 'classified' && boundary.sharedArtwork && typeof amadeusTurnJournal === 'function' &&
       (intent.requestRelation?.value === 'revise' || intent.requestRelation?.value === 'continue' ||
        intent.toolDomain?.value === 'art' || (intent.upscale && intent.upscale.value !== 'none'))) {
     try {
       const orders = amadeusTurnJournal().artOrders(group, sender.lid || sender.e164, event.id);
-      const image = orders?.scope && await boundary.sharedArtwork(group, orders.scope, rawText);
+      const image = orders?.scope && await boundary.sharedArtwork(group, orders.scope, rawText, {
+        id: String(event.id), relation: intent.requestRelation?.value, recent: recentMessages,
+        quote: replyContext?.id ?? params.msg.quote?.id,
+        author: boundary.artAuthor?.(group, sender.e164, sender.lid),
+      });
       if (image) {
         payload.media = image;
         payload.mediaList = [image];
@@ -645,7 +649,8 @@ function createWhatsAppReplyPlan(params) {
   const clearImageStatus = () => startImageStatus(null);
   const plan = boundary.createWhatsAppPlan({
     preferredArtist,
-    artQuoteId: humanGroup ? params.amadeusQuoteId : undefined,
+    artQuoteId: humanGroup ? quoteId : undefined,
+    artAuthor: artOrders ? boundary.artAuthor?.(companionTurn.chatJid, companionTurn.sender.e164, companionTurn.sender.lid) : undefined,
     artOrders,
     artRequest: humanGroup && !inboundVoice ? params.inbound.message?.rawBody?.trim() : undefined,
     artTranscript,
