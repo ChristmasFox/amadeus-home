@@ -28,7 +28,7 @@ function fixture(decision: unknown = { action: 'wake' }) {
     registerTool(factory: Factory) { tool = factory; },
   } as unknown as OpenClawPluginApi;
   registerCloudPc(api, async () => decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
-    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? 'online' : 'preview_' + action; });
+    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? 'online' : action === 'shutdown' ? 'shutdown_requested' : 'preview_wake'; });
   function turn(route: typeof dm | typeof main, body: string, flags = {}, prompt = {}) {
     const messageId = randomUUID();
     const runId = randomUUID();
@@ -75,10 +75,10 @@ test('no cross-group, ambiguous, negated, forged or failed inference wake', asyn
   assert.deepEqual(calls, ['status']);
 });
 
-test('shutdown needs its own fresh instruction and returns a preview only', async () => {
+test('shutdown needs its own fresh instruction and dispatches once without confirmation', async () => {
   const { tool, turn, calls } = fixture({action:'shutdown'});
   const t = tool(turn(main, '帮我把我那台电脑正常关掉'))!;
-  assert.deepEqual((await t.execute('shutdown', {action:'shutdown'})).details, {status:'preview_shutdown'});
+  assert.deepEqual((await t.execute('shutdown', {action:'shutdown'})).details, {status:'shutdown_requested'});
   await t.execute('again', {action:'shutdown'});
   await tool(turn(dm, 'test'))!.execute('bad', {action:'shutdown', device:'other'});
   assert.deepEqual(calls, ['shutdown']);
@@ -92,4 +92,28 @@ test('an explicit mention remains optional and cannot grant authority', async ()
     assert.deepEqual((await t.execute('wake', {action:'wake'})).details, {status:'preview_wake'});
     assert.deepEqual(calls, ['wake']);
   }
+});
+
+import { createHmac } from 'node:crypto';
+import { collectorShutdown } from '../src/capabilities/habitat/collector-shutdown.js';
+
+test('one authenticated submission, poll receipt only and reject unauthenticated success', async () => {
+  const calls: string[] = [];
+  const sign = (s: string) => createHmac('sha256', key).update(s).digest('hex');
+  const signal = AbortSignal.timeout(5000);
+  const run = (current: boolean, invalid = false) => collectorShutdown('1'.repeat(64), key, signal, () => current,
+    async (_url, init) => {
+      const { op, id, at, mac } = JSON.parse(String(init?.body));
+      calls.push(op);
+      const input = ['collector-pc-v1', op, id, at].join(':');
+      assert.equal(mac, sign(input));
+      const status = op === 'submit' ? 'queued' : 'shutdown_requested';
+      return Response.json({ status, mac: invalid ? '' : sign(input + ':' + status) });
+    }, async () => 'fixture', async () => {});
+  assert.equal(await run(false), 'no_shutdown');
+  assert.deepEqual(calls, []);
+  assert.equal(await run(true), 'shutdown_requested');
+  assert.deepEqual(calls, ['submit', 'receipt']);
+  assert.equal(await run(true, true), 'unknown');
+  assert.deepEqual(calls, ['submit', 'receipt', 'submit']);
 });
