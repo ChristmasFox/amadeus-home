@@ -58,6 +58,7 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'amadeus_ibm5100_snapshot',
       'amadeus_ibm5100_catalog',
       'amadeus_ibm5100_history',
+      'amadeus_cloud_pc',
       'amadeus_ibm5100_wake',
       'amadeus_ibm5100_shutdown',
       'amadeus_ibm5100_games',

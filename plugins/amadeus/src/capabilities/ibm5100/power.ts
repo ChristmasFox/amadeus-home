@@ -75,7 +75,13 @@ const actions = {
 };
 export async function observePower(action: 'wake' | 'shutdown', permitted: () => boolean,
   pause: (ms: number) => Promise<void> = ms => new Promise(resolve => { setTimeout(resolve, ms).unref?.(); }),
-  progress?: (stage: 'shutting' | 'checkingOffline') => void) {
+  progress?: (stage: 'shutting' | 'checkingOffline') => void,
+  sample: (deadline: number) => Promise<unknown> = async deadline => {
+      const response = await fetch('http://ibm5100-reader:8080/snapshot', {
+        redirect: 'error', signal: AbortSignal.timeout(Math.min(5000, Math.max(1, deadline - Date.now()))),
+      });
+      return response.ok && await response.json();
+  }) {
   const sent = Date.now();
   const deadline = sent + (action === 'wake' ? 120_000 : 60_000);
   let last = sent;
@@ -85,10 +91,7 @@ export async function observePower(action: 'wake' | 'shutdown', permitted: () =>
     if (!permitted()) return;
     if (Date.now() >= deadline) break;
     try {
-      const response = await fetch('http://ibm5100-reader:8080/snapshot', {
-        redirect: 'error', signal: AbortSignal.timeout(Math.min(5000, Math.max(1, deadline - Date.now()))),
-      });
-      const data: unknown = response.ok && await response.json();
+      const data = await sample(deadline);
       if (!record(data) || typeof data.sampledAt !== 'number') continue;
       const stamp = data.sampledAt * 1000;
       if (!Number.isFinite(stamp) || stamp <= last || stamp > Date.now() + 999 || Date.now() - stamp > 10_000) continue;

@@ -242,6 +242,12 @@ export function checkArchitecture(root = REPO_ROOT) {
     const powerBinding = path === join(root, 'plugins/amadeus/src/capabilities/ibm5100/power.ts') && !systemContext &&
       !/prependContext|appendContext/iu.test(content) && (content.match(/before_prompt_build/giu) ?? []).length === 1 &&
       content.includes("ctx.trigger !== 'user'") && content.includes('meta.amadeusSenderIsOwner !== true');
+    const pcBinding = path === join(root, 'plugins/amadeus/src/capabilities/habitat/cloud-pc.ts') &&
+      !systemContext && !/prependContext|appendContext/iu.test(content) &&
+      (content.match(/before_prompt_build/giu) ?? []).length === 1 &&
+      content.includes("ctx.trigger !== 'user'") && content.includes('ctx.senderId !== turn.sender') &&
+      content.includes('turn.run === meta.amadeusHabitatRunId') && content.includes('t.selfMention !== true') &&
+      !/\breturn\s+[^;\s]/u.test(content.split("api.on('before_prompt_build',")[1]?.split('\n  });')[0] ?? 'return unknown');
     const collectorBinding = path === join(root, 'plugins/amadeus/src/capabilities/collector/register.ts') &&
       !systemContext && !/prependContext|appendContext/iu.test(content) &&
       (content.match(/before_prompt_build/giu) ?? []).length === 1 &&
@@ -274,7 +280,7 @@ export function checkArchitecture(root = REPO_ROOT) {
       'toolAuthority.allows(tool)',
       "toolAuthority.allows('tool_search')",
     ].every((guard) => content.includes(guard));
-    if ((/before_prompt_build/iu.test(content) || systemContext) && !scopedPromptEnrichment.has(path) && !imageBinding && !powerBinding && !collectorBinding && !timingOnly && !ownerAssociation && !selfContext) {
+    if ((/before_prompt_build/iu.test(content) || systemContext) && !scopedPromptEnrichment.has(path) && !imageBinding && !powerBinding && !pcBinding && !collectorBinding && !timingOnly && !ownerAssociation && !selfContext) {
       errors.push(`amadeus source contains unscoped prompt enrichment: ${path.slice(root.length + 1)}`);
     }
   }

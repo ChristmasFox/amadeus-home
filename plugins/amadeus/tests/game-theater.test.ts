@@ -131,3 +131,18 @@ test('clock stays anchored after events, retries only an edit and continues beyo
   assert.equal(sends, 1);
   assert.equal(edits, frames.length + 1);
 });
+
+test('remote PC rehearsal edits only the original receipt and never claims delivery', async () => {
+  for (const stage of ['previewWake', 'previewShutdown'] as const) {
+    const frames: string[] = [];
+    const theater = gameTheater(() => true, async receipt => {
+      frames.push(receipt.ack, receipt.first);
+      receipt.play(async body => { frames.push(body); });
+    }, Date.now, undefined, 'Fixture');
+    theater.progress(stage);
+    await theater.sent();
+    await theater.finish(stage === 'previewWake' ? 'preview_wake' : 'preview_shutdown');
+    assert.match(frames[0]!, /Fixture/);
+    assert.ok(frames.every(frame => frame.includes('演练') && frame.includes('未') && !frame.includes('IBM')));
+  }
+});

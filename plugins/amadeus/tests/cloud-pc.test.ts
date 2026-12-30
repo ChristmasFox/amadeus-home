@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { registerCloudPc } from '../src/capabilities/habitat/cloud-pc.js';
+
+const account = { agentId: 'main', messageChannel: 'whatsapp', agentAccountId: 'secondary' };
+const dm = {
+  ...account, sessionKey: 'agent:main:whatsapp:secondary:direct:+12025550123',
+  senderIsOwner: true, requesterSenderId: '+12025550123',
+};
+const group = (id: string) => ({
+  ...account, sessionKey: `agent:main:whatsapp:group:${id}:thread:whatsapp-account-secondary`,
+  nativeChannelId: id, senderIsOwner: false,
+});
+const main = group('123456@g.us');
+type Factory = (context: unknown) => { execute(id: string, raw: unknown): Promise<{ details: unknown }> } | null;
+
+const key = 'a'.repeat(64);
+type Hook = (event: object, context: object) => void;
+function fixture(decision: unknown = { action: 'wake' }) {
+  const hooks: Record<string, Hook> = {};
+  let tool!: Factory;
+  const calls: string[] = [];
+  const api = {
+    pluginConfig: { ownerWhatsappAccountId: 'secondary' },
+    on(name: string, hook: Hook) { hooks[name] = hook; },
+    registerTool(factory: Factory) { tool = factory; },
+  } as unknown as OpenClawPluginApi;
+  registerCloudPc(api, async () => decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
+    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? 'online' : 'preview_' + action; });
+  function turn(route: typeof dm | typeof main, body: string, flags = {}, prompt = {}) {
+    const messageId = randomUUID();
+    const runId = randomUUID();
+    const isGroup = 'nativeChannelId' in route;
+    const senderId = isGroup ? '123456789@lid' : dm.requesterSenderId;
+    const { sessionKey } = route;
+    const transport = { senderE164: dm.requesterSenderId, fromMe: false, forwarded: false, plainText: true, batched: false,
+      ...(isGroup && { groupJid: route.nativeChannelId, selfMention: true, senderJid: senderId }), ...flags };
+    const context = { sessionKey, senderId, accountId: account.agentAccountId, messageId };
+    hooks.before_dispatch!({ ...context, timestamp: Date.now(), isGroup, channel: 'whatsapp',
+      amadeusHabitatNative: { body, unchanged: true, transport } }, { ...context, channelId: 'whatsapp' });
+    hooks.before_prompt_build!({}, { ...context, runId, agentId: 'main', channel: 'whatsapp', trigger: 'user',
+      amadeusMessageId: messageId, amadeusSenderIsOwner: false, ...prompt });
+    return { ...route, senderIsOwner: false, requesterSenderId: senderId, amadeusHabitatMessageId: messageId, amadeusHabitatRunId: runId };
+  }
+  return { tool, turn, calls };
+}
+test('only the bound member in personal DM and mentioned main group, once per turn', async () => {
+  for (const route of [dm, main]) {
+    const { tool, turn, calls } = fixture();
+    const ctx = turn(route, '让我的电脑醒过来');
+    const t = tool(ctx)!;
+    await t.execute('one', { action: 'wake' });
+    await t.execute('two', { action: 'wake' });
+    assert.deepEqual(calls, ['wake']);
+    assert.equal(tool(turn(route, 'test', { senderE164: '+12025550124' })), null);
+    assert.equal(tool(turn(route, 'test', { forwarded: true })), null);
+    assert.equal(tool(turn(route, 'test', {}, { trigger: 'cron' })), null);
+    assert.equal(tool({ ...turn(route, 'test'), requesterSenderId: '+12025550124', senderIsOwner: true }), null);
+  }
+});
+test('no cross-group, ambiguous, negated, forged or failed inference wake', async () => {
+  for (const [message, decision] of [['不要开机', {}], ['开一下', {}], ['开机', undefined], ['在线吗', {action:'status'}]]) {
+    const { tool, turn, calls } = fixture(decision ?? null);
+    assert.equal(tool(turn(group('999@g.us'), 'test')), null);
+    assert.equal(tool(turn(main, 'test', { selfMention: false })), null);
+    const ctx = turn(dm, String(message));
+    await tool({...ctx, amadeusHabitatRunId: 'other'})!.execute('fake', {action:'wake'});
+    await tool(ctx)!.execute('mismatch', {action:'wake'});
+    assert.deepEqual(calls, []);
+  }
+  const { tool, turn, calls } = fixture({action:'status'});
+  await tool(turn(main, '我家电脑连着网吗'))!.execute('status', {action:'status'});
+  assert.deepEqual(calls, ['status']);
+});
+
+test('shutdown needs its own fresh instruction and returns a preview only', async () => {
+  const { tool, turn, calls } = fixture({action:'shutdown'});
+  const t = tool(turn(main, '帮我把我那台电脑正常关掉'))!;
+  assert.deepEqual((await t.execute('shutdown', {action:'shutdown'})).details, {status:'preview_shutdown'});
+  await t.execute('again', {action:'shutdown'});
+  await tool(turn(dm, 'test'))!.execute('bad', {action:'shutdown', device:'other'});
+  assert.deepEqual(calls, ['shutdown']);
+});

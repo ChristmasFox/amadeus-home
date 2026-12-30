@@ -109,7 +109,8 @@ LEGACY_WHATSAPP_PRE_COLLECTOR = [
     "amadeus_ibm5100_prepare", "amadeus_ibm5100_close", "amadeus_ibm5100_boost_status", "amadeus_ibm5100_boost",
 ]
 LEGACY_WHATSAPP_SELF_COLLECTOR = [*LEGACY_WHATSAPP_PRE_COLLECTOR, "amadeus_collector_claim", "amadeus_collector_query", "amadeus_collector_revoke"]
-WHATSAPP_GROUP_TOOLS = [*LEGACY_WHATSAPP_SELF_COLLECTOR, "amadeus_collector_devices", "amadeus_collector_history"]
+PRE_CLOUD_PC = [*LEGACY_WHATSAPP_SELF_COLLECTOR, "amadeus_collector_devices", "amadeus_collector_history"]
+WHATSAPP_GROUP_TOOLS = [*PRE_CLOUD_PC, "amadeus_cloud_pc"]
 # What the per-sender owner rule used to hold; only recognised so prepare can remove it.
 GROUP_OWNER_TOOL_ALLOWLIST = list(LEGACY_GROUP_PRE_LUCKIN_TOOL_ALLOWLIST)
 LEGACY_GROUP_IMAGE_TOOL_ALLOWLIST = [*NON_OWNER_TOOL_ALLOWLIST, "image_generate"]
@@ -505,9 +506,10 @@ def ensure_non_owner_tools(config: dict) -> None:
     senders = config.setdefault("tools", {}).setdefault("toolsBySender", {})
     legacy = [*NON_OWNER_TOOL_ALLOWLIST, *LUCKIN_TOOL_ALLOWLIST]
     previous = [*legacy, "amadeus_animation"]
-    wanted = {"allow": [*previous, "amadeus_sticker"]}
+    prior = {"allow": [*previous, "amadeus_sticker"]}
+    wanted = {"allow": [*prior["allow"], "amadeus_cloud_pc"]}
     current = senders.get("*")
-    if current not in (None, {"allow": NON_OWNER_TOOL_ALLOWLIST}, {"allow": legacy}, {"allow": previous}, wanted):
+    if current not in (None, {"allow": NON_OWNER_TOOL_ALLOWLIST}, {"allow": legacy}, {"allow": previous}, prior, wanted):
         raise SystemExit("unexpected non-owner sender tool policy; refuse to replace unrelated restrictions")
     senders["*"] = wanted
 
@@ -589,7 +591,7 @@ def ensure_group_image_policies(channel: dict, owner_keys: list[str] | None = No
                             {"allow": LEGACY_GROUP_NO_OWNED_TOOL_ALLOWLIST},
                             {"allow": LEGACY_GROUP_NO_BATCH_TOOL_ALLOWLIST})
             if owner_keys:
-                legacy_tools += ({"allow": LEGACY_WHATSAPP_PRE_GAMES}, {"allow": LEGACY_WHATSAPP_PRE_PREPARE}, {"allow": LEGACY_WHATSAPP_PRE_COLLECTOR}, {"allow": LEGACY_WHATSAPP_SELF_COLLECTOR})
+                legacy_tools += ({"allow": PRE_CLOUD_PC}, {"allow": LEGACY_WHATSAPP_PRE_GAMES}, {"allow": LEGACY_WHATSAPP_PRE_PREPARE}, {"allow": LEGACY_WHATSAPP_PRE_COLLECTOR}, {"allow": LEGACY_WHATSAPP_SELF_COLLECTOR})
             if old_tools is not None and old_tools != wanted_tools and old_tools not in legacy_tools:
                 raise SystemExit("unexpected group tool policy; refuse to replace unrelated restrictions")
             old_senders = group.get("toolsBySender")

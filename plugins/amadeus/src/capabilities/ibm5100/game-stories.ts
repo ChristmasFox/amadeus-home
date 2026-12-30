@@ -1,5 +1,8 @@
 // Only verified game workflow events select a scene. Each row is one continuous take.
 export const gameStories = {
+  previewWake: [['红莉栖在演练单上核对了唤醒目标']],
+  previewShutdown: [['红莉栖在演练单上核对了关机目标']],
+  noShutdown: [['红莉栖把还没接通的关机按钮圈了出来']],
   opened: [['红莉栖把加速页留在了开始按钮前']],
   paused: [['红莉栖按停了雷神的计时器']],
   missingTarget: [['红莉栖摊开游戏清单，等你指一指是哪一款']],
@@ -53,6 +56,7 @@ const previous = new Map<Stage, number>();
 
 export function sceneFor(stage: Stage) {
   const pool = gameStories[stage];
+  if (pool.length === 1) return pool[0];
   const last = previous.get(stage);
   let index = Math.floor(Math.random() * (pool.length - (last === undefined ? 0 : 1)));
   if (last !== undefined && index >= last) index++;

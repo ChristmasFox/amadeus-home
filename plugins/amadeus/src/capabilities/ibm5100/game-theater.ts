@@ -2,6 +2,7 @@ import { asyncReceipt, type AsyncReceipt } from '../../async-receipt.js';
 import { sceneFor, type Stage } from './game-stories.js';
 
 const stages = {
+  previewWake: '开机演练 · 未发送唤醒', previewShutdown: '关机演练 · 未请求关机', noShutdown: '关机端未接入 · 未执行',
   checkingOffline: '首次不可达 · 正在复核',
   opened: '加速页已打开 · 未开始计时', paused: '加速已停 · 计时已暂停', missingTarget: '游戏目标不明确',
   inventory: '核对安装状态', waking: '检查开机状态', wakeUnknown: '上线未确认', shutdown: '请求正常关机', shutting: '等待监控回报',
@@ -18,6 +19,7 @@ const stages = {
 };
 export type { Stage };
 const outcomes = new Map<string, Stage>([
+  ['preview_wake', 'previewWake'], ['preview_shutdown', 'previewShutdown'], ['no_shutdown', 'noShutdown'],
   ['already_online', 'online'], ['online_confirmed', 'awake'], ['wake_sent', 'wakeUnknown'],
   ['shutdown_requested', 'shutdownUnknown'], ['unreachable', 'offline'], ['close_requested', 'closeSent'],
   ['not_running', 'absent'], ['no_window', 'window'], ['ambiguous', 'missingTarget'], ['ready', 'opened'], ['paused', 'paused'], ['no_desktop', 'desktop'],
@@ -27,7 +29,9 @@ const outcomes = new Map<string, Stage>([
   ['boost_unconfirmed', 'attention'], ['other_game', 'other'], ['update_required', 'required'], ['updating', 'updating'],
 ]);
 
-export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt) => Promise<unknown>, now = Date.now, log?: (event: string) => void) {
+export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt) => Promise<unknown>, now = Date.now, log?: (event: string) => void, device = 'IBM-5100') {
+  const lines = (next: Stage) => device === 'IBM-5100' ? sceneFor(next)
+    : sceneFor(next).map(line => line.replaceAll('IBM', () => device));
   let delivery: Promise<unknown> | undefined;
   let stage: Stage = 'online';
   let receipt: AsyncReceipt | undefined;
@@ -40,12 +44,13 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
     if (receipt && stage === next) return;
     stage = next;
     since = now();
-    scene = sceneFor(stage);
+    scene = lines(stage);
     if (receipt) return receipt.refresh();
-    const ack = next === 'shutting' ? 'IBM-5100 的正常关机请求已提交。'
-      : next === 'wake' ? '已向 IBM-5100 发出唤醒请求。'
+    const ack = next === 'previewWake' || next === 'previewShutdown' || next === 'noShutdown' ? device + ' · ' + stages[next]
+      : next === 'shutting' ? device + ' 的正常关机请求已提交。'
+      : next === 'wake' ? '已向 ' + device + ' 发出唤醒请求。'
       : next === 'closeSent' ? '已向游戏窗口发送退出请求。'
-      : next === 'online' ? 'IBM-5100 已在线。'
+      : next === 'online' ? device + ' 已在线。'
       : next === 'opened' ? '雷神的游戏详情页已打开。'
       : next === 'paused' ? '已确认雷神暂停计时。'
       : next === 'boost' || next === 'accelerated' ? '已受理雷神加速任务。'
@@ -66,8 +71,8 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       if (!receipt || !active()) return receipt?.cancel();
       const same = (status === 'accelerated' && stage === 'already') || (status === 'running' && stage === 'existing');
       if (!same) stage = outcomes.get(status) ?? 'blocked';
-      if (!same) scene = sceneFor(stage);
-      const success = ['running', 'existing', 'already', 'accelerated', 'awake', 'online', 'absent', 'paused', 'opened'].includes(stage);
+      if (!same) scene = lines(stage);
+      const success = ['previewWake', 'previewShutdown', 'running', 'existing', 'already', 'accelerated', 'awake', 'online', 'absent', 'paused', 'opened'].includes(stage);
       const uncertain = ['unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'offline', 'closeSent'].includes(stage);
       await receipt.finish(success ? 'sent' : uncertain ? 'unknown' : 'failed');
     },

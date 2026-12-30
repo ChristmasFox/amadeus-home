@@ -128,12 +128,16 @@ prepare.ensure_arthur_combo_thinking_levels({})  # no provider configured: nothi
 senders_config = {"tools": {"toolsBySender": {"*": {"allow": list(prepare.NON_OWNER_TOOL_ALLOWLIST)}, "id:owner": {"allow": ["*"]}}}}
 prepare.ensure_non_owner_tools(senders_config)
 once = json.dumps(senders_config, sort_keys=True)
+senders_config["tools"]["toolsBySender"]["*"]["allow"].remove("amadeus_cloud_pc")
+prepare.ensure_non_owner_tools(senders_config)
+assert json.dumps(senders_config, sort_keys=True) == once
+senders_config["tools"]["toolsBySender"]["*"]["allow"].remove("amadeus_cloud_pc")
 senders_config["tools"]["toolsBySender"]["*"]["allow"].remove("amadeus_sticker")
 prepare.ensure_non_owner_tools(senders_config)
 assert json.dumps(senders_config, sort_keys=True) == once
 prepare.ensure_non_owner_tools(senders_config)
 assert json.dumps(senders_config, sort_keys=True) == once
-assert senders_config["tools"]["toolsBySender"]["*"]["allow"] == [*prepare.NON_OWNER_TOOL_ALLOWLIST, *prepare.LUCKIN_TOOL_ALLOWLIST, "amadeus_animation", "amadeus_sticker"]
+assert senders_config["tools"]["toolsBySender"]["*"]["allow"] == [*prepare.NON_OWNER_TOOL_ALLOWLIST, *prepare.LUCKIN_TOOL_ALLOWLIST, "amadeus_animation", "amadeus_sticker", "amadeus_cloud_pc"]
 assert senders_config["tools"]["toolsBySender"]["id:owner"] == {"allow": ["*"]}
 try:
     prepare.ensure_non_owner_tools({"tools": {"toolsBySender": {"*": {"allow": ["exec"]}}}})

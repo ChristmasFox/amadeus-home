@@ -3,6 +3,7 @@ import { registerSticker } from './sticker.js';
 import { labGroupEnabled } from './delivery-boundary.js';
 import { definePluginEntry } from 'openclaw/plugin-sdk/core';
 import { pluginConfigSchema, configFor } from './config.js';
+import { registerCloudPc } from './capabilities/habitat/cloud-pc.js';
 import { registerHabitat } from './capabilities/habitat/register.js';
 import { registerHomeLab } from './capabilities/homelab/register.js';
 import { registerIdentity } from './capabilities/identity/register.js';
@@ -58,6 +59,7 @@ export default definePluginEntry({
     registerNas(api);
     registerHomeLab(api);
     registerHabitat(api);
+    registerCloudPc(api);
     registerKook(api);
     registerMarket(api);
     registerMacosHost(api);
