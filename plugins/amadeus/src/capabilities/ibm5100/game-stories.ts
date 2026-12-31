@@ -1,5 +1,6 @@
 // Only verified game workflow events select a scene. Each row is one continuous take.
 export const gameStories = {
+  powerCheck: [['红莉栖核对了控制台上的设备编号']],
   previewWake: [['红莉栖在演练单上核对了唤醒目标']],
   previewShutdown: [['红莉栖在演练单上核对了关机目标']],
   noShutdown: [['红莉栖把还没接通的关机按钮圈了出来']],

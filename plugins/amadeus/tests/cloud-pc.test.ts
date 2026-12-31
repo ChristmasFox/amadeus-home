@@ -31,7 +31,7 @@ function fixture(decision: unknown = { action: 'wake' }, state = 'online', heart
     on(name: string, hook: Hook) { hooks[name] = hook; },
     registerTool(factory: Factory) { tool = factory; },
   } as unknown as OpenClawPluginApi;
-  registerCloudPc(api, async () => Array.isArray(decision) ? decision.shift() : decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
+  registerCloudPc(api, async (_, data) => 'message' in data && 'action' in data ? { text: 'result' in data ? '检查好了。' : '交给我吧。' } : Array.isArray(decision) ? decision.shift() : decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
     () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? state : action === 'shutdown' ? 'shutdown_requested' : 'wake_sent'; },
     async (_, turn) => turn.identities.includes(dm.requesterSenderId) ? 'one' : 'two',
     control ?? (async (person, _id, action) => { calls.push(person + '/' + action); return {status:'shutdown_requested'}; }), heartbeat);
@@ -209,17 +209,21 @@ test('bound member shutdown confirms two offline samples with one submission and
   registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
-      frames.push(text);
+      if (!receipt) return { messageId: 'end' };
+      frames.push(text + '\n\n' + receipt.first);
       receipt.play(async body => { frames.push(body); });
+      return { messageId: 'first' };
     },
   }]]);
-  await tool(ctx)!.execute('shutdown', { action: 'shutdown' });
+  assert.deepEqual((await tool(ctx)!.execute('shutdown', { action: 'shutdown' })).details, {status:'in_progress'});
+  await setImmediate();
   for (const label of ['正在关机', '已关机']) {
     t.mock.timers.tick(5000);
     await setImmediate();
     assert.ok(frames.at(-1)?.includes('「' + label));
   }
-  assert.equal(frames.length, 3);
+  assert.match(frames[0]!, /核对电源请求/);
+  assert.equal(frames.length, 4);
   assert.deepEqual(calls, ['one/shutdown', 'status', 'status']);
 });
 
@@ -258,11 +262,14 @@ test('ordinary member shutdown follows their own heartbeat without a router or a
   registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
-      frames.push(text);
+      if (!receipt) return { messageId: 'end' };
+      frames.push(text + '\n\n' + receipt.first);
       receipt.play(async body => { frames.push(body); });
+      return { messageId: 'first' };
     },
   }]]);
-  await tool(ctx)!.execute('shutdown', { action: 'shutdown' });
+  assert.deepEqual((await tool(ctx)!.execute('shutdown', { action: 'shutdown' })).details, {status:'in_progress'});
+  await setImmediate();
   for (let i = 1; i <= 5; i++) {
     t.mock.timers.tick(5000);
     await setImmediate();
@@ -303,7 +310,8 @@ test('member preparation works without wake support and releases the group while
   registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
-      frames.push(text);
+      if (!receipt) return { messageId: 'end' };
+      frames.push(text + '\n\n' + receipt.first);
       receipt.play(async body => { frames.push(body); });
       return { messageId: 'first' };
     },

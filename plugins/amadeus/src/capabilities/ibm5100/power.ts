@@ -10,7 +10,8 @@ import { configFor, ownerRouting } from '../../config.js';
 import { isOwnerDirectSession, ownerLookups } from '../../dm-digest.js';
 import { record, structured, type Infer } from '../../intent/structured.js';
 import { turnProgress } from '../../delivery-boundary.js';
-import { gameTheater } from './game-theater.js';
+import { pcResult, pcTheater, receiptText } from './pc-replies.js';
+import type { gameTheater } from './game-theater.js';
 import { runGame } from './game-actions.js';
 import { installedGames, launchParameters, submit } from './service.js';
 import { readPrivateToken } from '../habitat/protocol.js';
@@ -26,7 +27,7 @@ type Native = {
 };
 type Turn = {
   session: string; messageId: string; owner: string; sender: string; account: string;
-  to: string; at: number; single: Promise<boolean>;
+  body: string; to: string; at: number; single: Promise<boolean>;
   run?: string; claimed?: boolean;
 };
 const registry = Symbol.for('amadeus.ibm5100.power.v1');
@@ -146,7 +147,7 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
     const single = t.singleText === undefined ? Promise.resolve(true) : t.singleText?.[isolation];
     if (!isPromise(single) || seen.size >= 256) return;
     seen.add(messageKey);
-    const turn: Turn = { session, messageId, account, owner: digits, sender, at, to, single: single.catch(() => false) };
+    const turn: Turn = { body: native.body, session, messageId, account, owner: digits, sender, at, to, single: single.catch(() => false) };
     turns.set(session, turn);
     setTimeout(() => {
       seen.delete(messageKey);
@@ -191,7 +192,7 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
   }
 
   const query = Type.Object({
-    watchAppId: Type.Optional(launchParameters.properties.appId),
+    receiptText, watchAppId: Type.Optional(launchParameters.properties.appId),
   }, { additionalProperties: false });
   const gamesTool = 'amadeus_ibm5100_games';
   api.registerTool(ctx => {
@@ -222,7 +223,7 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
             }
             turn.claimed = true;
             const live = () => permitted(turn) && authorized(ctx);
-            const theater = gameTheater(live, r => send(r.first, true, r));
+            const theater = pcTheater(live, send, infer, { action: 'watch_update', message: turn.body, receiptText: raw.receiptText });
             followUpdate(theater, key, live, game.name, appId, game);
             await theater.sent();
             return textResult('tracking', { status: 'tracking', appId });
@@ -234,8 +235,9 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
   }, { name: gamesTool });
 
   for (const action of ['wake', 'shutdown', 'launch', 'prepare', 'close', 'boost', 'boost_status'] as const) {
-    const parameters = action === 'prepare' ? prepareParameters : action === 'close' ? closeParameters
+    const schema = action === 'prepare' ? prepareParameters : action === 'close' ? closeParameters
       : action === 'wake' || action === 'shutdown' ? empty : action === 'boost' ? boostParameters : launchParameters;
+    const parameters = Type.Object({ ...schema.properties, receiptText }, { additionalProperties: false });
     const name = 'amadeus_ibm5100_' + action;
     api.registerTool(ctx => {
       const turn = ctx.sessionKey && turns.get(ctx.sessionKey);
@@ -271,13 +273,14 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
             // The editor belongs to the original provider message. A later group turn
             // may replace the discovery port, but cannot redirect an existing edit.
             const attached = () => background ? permittedLater() : permitted(turn);
-            const theater = send && gameTheater(attached, async receipt => send(receipt.ack || receipt.first, true, receipt),
-              Date.now, event => api.logger?.info?.('amadeus ibm5100 receipt ' + event));
+            const theater = send && pcTheater(attached, send, infer,
+              { action, message: turn.body, receiptText: raw.receiptText }, undefined, event => api.logger?.info?.('amadeus ibm5100 receipt ' + event));
             let outcome = 'unavailable';
             try {
               if (action !== 'wake' && action !== 'shutdown') {
+                const { receiptText: _intro, ...args } = raw;
                 const request = action === 'prepare'
-                  ? { ...raw as { game: string; boost: boolean; update?: 'only' | 'before_launch' }, action } as const : gameOperation(action, raw);
+                  ? { ...args as { game: string; boost: boolean; update?: 'only' | 'before_launch' }, action } as const : gameOperation(action, raw);
                 if (request.action === 'prepare' && request.update !== 'only') theater?.prepare(request.boost, true);
                 const executeGame = (running: () => boolean, taskSignal: AbortSignal) => runGame(request, {
                   key, id, infer, signal: taskSignal, current: running, approve: () => { approved = true; },
@@ -288,7 +291,7 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
                     },
                   }),
                 });
-                if (theater && turn.to !== '+' + turn.owner && action !== 'boost_status') {
+                if (theater && action !== 'boost_status') {
                   const prepare = request.action === 'prepare' && request.update !== 'only';
                   if (!await theater.begin(prepare ? 'waking' : 'inventory') || !current()) return result('unavailable');
                   detached = true;
@@ -305,23 +308,37 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
                 return textResult(JSON.stringify(details), details);
               }
               if (!current()) return result('forbidden');
+              if (theater) {
+                if (!await theater.begin('powerCheck') || !current()) return result('unavailable');
+                approved = true;
+                detached = true;
+                const operation = submit({ action }, id, key, timeout);
+                void operation.then(async status => {
+                  if ((status === 'wake_sent' || status === 'shutdown_requested') && permittedLater()) {
+                    background = true;
+                    theater.progress(action === 'wake' ? 'wake' : 'shutting');
+                    const state = await observePower(action, attached, undefined, theater.progress);
+                    return theater.finish(state ?? status);
+                  }
+                  return theater.finish(status);
+                }).catch(() => theater.finish('unknown')).finally(() => {
+                  if (active[activeKey] === turn) delete active[activeKey];
+                });
+                return result('in_progress');
+              }
               approved = true;
               outcome = await submit({ action }, id, key, limit);
-              if ((outcome === 'wake_sent' || (theater && outcome === 'shutdown_requested')) && current() && permittedLater()) {
-                background = true;
-                theater?.progress(action === 'wake' ? 'wake' : 'shutting');
-                const live = theater ? attached : permittedLater;
-                void observePower(action, live, undefined, theater?.progress).then(async state => {
-                  if (!state || !live()) return;
-                  if (theater) return theater.finish(state);
+              if (action === 'wake' && outcome === 'wake_sent' && current() && permittedLater()) {
+                void observePower(action, permittedLater).then(async state => {
+                  if (!state || !permittedLater()) return;
+                  const message = await pcResult(infer, { action, message: turn.body, result: { status: state } });
+                  if (!message || !permittedLater()) return;
                   await api.runtime.gateway.request('send', {
                     agentId: 'main', channel: 'whatsapp', accountId: turn.account, to: turn.to,
-                    message: state === 'online_confirmed' ? 'IBM-5100 已经上线了。' : '两分钟内没能确认 IBM-5100 上线，稍后可以再查一下。',
-                    idempotencyKey: 'ibm5100-wake-' + id,
+                    message, idempotencyKey: 'ibm5100-wake-' + id,
                   });
                 }).catch(() => api.logger.warn('IBM-5100 power follow-up unavailable'));
               }
-              if (outcome === 'already_online') theater?.progress('online');
               return result(outcome);
             } finally {
               if (theater && !detached) {

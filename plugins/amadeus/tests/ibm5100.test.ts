@@ -42,7 +42,7 @@ function fixture(t: TestContext, infer = async (_: string, _state: object): Prom
     on(name: string, hook: Hook) { hooks[name] = hook; },
     registerTool(factory: Factory, { name }: { name: string }) { tools.set(name, factory); },
   } as unknown as OpenClawPluginApi;
-  registerIbm5100(api, id => labGroupEnabled(api, id), { infer, readKey: async () => key });
+  registerIbm5100(api, id => labGroupEnabled(api, id), { infer: (prompt, data) => 'message' in data && 'action' in data ? Promise.resolve({ text: 'result' in data ? '检查好了。' : '交给我吧。' }) : infer(prompt, data), readKey: async () => key });
   assert.equal(tools.size, 11);
   function turn(route: typeof dm | typeof main, body: string, flags = {}, prompt = {}) {
     const messageId = randomUUID();
@@ -405,7 +405,7 @@ test('standalone power observation uses only new samples, never infers shutdown 
   assert.equal(await observePower('wake', () => false, pause), undefined);
 });
 
-test('standalone commands edit one originating receipt, reads stay silent', async t => {
+test('standalone commands edit the original and send one result, reads stay silent', async t => {
   const registry = globalThis as Record<string, unknown>;
   const old = registry[COMPLETION_PORTS_GLOBAL];
   t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
@@ -415,8 +415,8 @@ test('standalone commands edit one originating receipt, reads stay silent', asyn
   const data = { status: 'ok', games };
   scriptService(t, ['already_online', data, 'ready', 'launch_requested',
     { status: 'ok', games: [{ ...installed, state: 'running' }] }, data, 'accelerated', data, 'close_requested', data, 'accelerated']);
-  for (const [action, first, final] of [['wake', '已在线', '已在线'], ['launch', '核对安装状态', '游戏已运行'],
-    ['boost', '核对雷神加速', '已加速'], ['close', '退出已请求', '退出已请求'], ['boost_status', '', '']] as const) {
+  for (const [action, first, final] of [['wake', '核对电源请求', '已在线'], ['launch', '核对安装状态', '游戏已运行'],
+    ['boost', '核对安装状态', '已加速'], ['close', '核对安装状态', '退出已请求'], ['boost_status', '', '']] as const) {
     const ctx = turn(dm, action);
     let sends = 0;
     const edits: string[] = [];
@@ -424,15 +424,18 @@ test('standalone commands edit one originating receipt, reads stay silent', asyn
       messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
       progressText: async (text: string, progress: boolean, receipt: AsyncReceipt) => {
         sends++;
+        if (!receipt) { assert.equal(text, '检查好了。'); return {messageId:'end'}; }
         assert.equal(text, receipt.ack || receipt.first);
         edits.push(text + '\n\n' + receipt.first);
         receipt.play(async line => { edits.push(line); });
+        return {messageId:"first"};
       },
     }]]);
     await tools.get('amadeus_ibm5100_' + action)!(ctx)!.execute('one', action === 'wake' ? {} : { appId: 123, ...(action === 'close' && { selection: 'named' }) });
-    assert.equal(sends, first ? 1 : 0);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(sends, first ? 2 : 0);
     if (first) {
-      assert.ok(edits[0]?.includes(first));
+      assert.ok(edits[0]?.includes(first), action + JSON.stringify(edits));
       assert.ok(edits.at(-1)?.includes(final));
     }
   }
@@ -469,7 +472,7 @@ test('owner preparation returns after receipt and survives a later group turn', 
   registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (_text: string, _progress: boolean, receipt: AsyncReceipt) => {
-      receipt.play(async line => { edits.push(line); });
+      if (receipt) receipt.play(async line => { edits.push(line); });
       return {messageId:'first'};
     },
   }]]);
@@ -504,9 +507,15 @@ test('accepted shutdown uses one editable reply through later group messages, cl
     messageId: ctx.amadeusHabitatMessageId, inboundVoice: false, start() {}, stop() {},
     sendVoice: async () => assert.fail(), sendImage: async () => assert.fail(), sendDocument: async () => assert.fail(),
     sendText: async (text, progress, theater) => {
-      assert.ok(accepted && progress && theater);
+      assert.ok(progress);
+      assert.equal(accepted, !theater);
+      if (!theater) {
+        frames.push(text);
+        sends++;
+        return { messageId: 'result' };
+      }
       sends++;
-      assert.equal(text, theater.first);
+      assert.equal(text, theater.ack);
       frames.push(theater.first);
       theater.play(async line => { frames.push(line); });
       return { messageId: 'original' };
@@ -522,7 +531,8 @@ test('accepted shutdown uses one editable reply through later group messages, cl
     return Response.json({ status: Date.now() - start >= 25000 ? 'unreachable' : 'ok', sampledAt: Date.now() / 1000 });
   });
   const tool = tools.get('amadeus_ibm5100_shutdown')!(ctx)!;
-  assert.deepEqual((await tool.execute('id', {})).details, { status: 'shutdown_requested' });
+  assert.deepEqual((await tool.execute('id', {})).details, { status: 'in_progress' });
+  await tick(0);
   assert.equal(sends, 1);
   assert.match(frames[0]!, /^```\n🎮 .*00:00/);
   assert.equal(await plan.delivery.preparePayload({}, { kind: 'final' }), null);
@@ -535,10 +545,11 @@ test('accepted shutdown uses one editable reply through later group messages, cl
   await tick(5000);
   assert.match(frames.at(-1)!, /正在关机 00:25/);
   await tick(5000);
-  assert.match(frames.at(-1)!, /已关机 00:30/);
+  assert.match(frames.at(-2)!, /已关机 00:30/);
   await tick(60000);
-  assert.equal(frames.length, 4);
-  assert.equal(sends, 1);
+  assert.equal(frames.length, 6);
+  assert.equal(frames.at(-1), '检查好了。');
+  assert.equal(sends, 2);
 });
 
 test('owner download watch edits the original receipt and never launches, including after a 100% sample', async t => {
@@ -557,8 +568,10 @@ test('owner download watch edits the original receipt and never launches, includ
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
       sends++;
-      frames.push(text);
+      if (!receipt) return {messageId:'end'};
+      frames.push(text + '\n\n' + receipt.first);
       receipt.play(async line => { frames.push(line); });
+      return {messageId:'first'};
     },
   }]]);
   const query = tools.get('amadeus_ibm5100_games')!(ctx)!;
@@ -569,7 +582,7 @@ test('owner download watch edits the original receipt and never launches, includ
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(frames.at(-1)?.includes(line));
   }
-  assert.equal(sends, 1);
+  assert.equal(sends, 2);
   assert.deepEqual(paths, Array(3).fill('/v1/games'));
 });
 

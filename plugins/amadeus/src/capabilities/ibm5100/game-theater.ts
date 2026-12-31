@@ -3,6 +3,7 @@ import { asyncReceipt, type AsyncReceipt } from '../../async-receipt.js';
 import { sceneFor, type Stage } from './game-stories.js';
 
 const stages = {
+  powerCheck: '核对电源请求',
   previewWake: '开机演练 · 未发送唤醒', previewShutdown: '关机演练 · 未请求关机', noShutdown: '关机端未接入 · 未执行',
   connecting: '等待电脑就绪', offlineClient: '电脑控制端未就绪', obstructed: '雷神窗口被遮挡',
   checkingOffline: '正在关机',
@@ -35,7 +36,8 @@ const outcomes = new Map<string, Stage>([
   ['boost_unconfirmed', 'attention'], ['other_game', 'other'], ['update_required', 'required'], ['updating', 'updating'],
 ]);
 
-export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt) => Promise<unknown>, now = Date.now, log?: (event: string) => void, device = 'IBM-5100') {
+export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt) => Promise<unknown>, now = Date.now, log?: (event: string) => void, device = 'IBM-5100',
+  onResult?: (result: { status: string; label: string; steps: string; outcome: 'confirmed' | 'unknown' | 'failed' }) => Promise<void>) {
   const lines = (next: Stage) => device === 'IBM-5100' ? sceneFor(next)
     : sceneFor(next).map(line => line.replaceAll('IBM', () => device));
   let delivery: Promise<unknown> | undefined;
@@ -123,7 +125,13 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       }
       if (!same || steps) scene = lines(stage);
       const success = ['updated', 'noUpdate', 'poweredOff', 'prepared', 'previewWake', 'previewShutdown', 'running', 'existing', 'already', 'accelerated', 'awake', 'online', 'absent', 'paused', 'opened'].includes(stage);
-      await receipt.finish(success ? 'sent' : uncertain ? 'unknown' : 'failed');
+      const outcome = uncertain ? 'unknown' : success ? 'sent' : 'failed';
+      if (onResult) await delivery;
+      await receipt.finish(outcome);
+      if (onResult && accepted && active()) {
+        void onResult({ status, label: stages[stage], steps: detail(), outcome: outcome === 'sent' ? 'confirmed' : outcome })
+          .catch(() => log?.('result_failed'));
+      }
     },
   };
 }
