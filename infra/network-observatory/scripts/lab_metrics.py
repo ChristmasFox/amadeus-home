@@ -96,10 +96,29 @@ def delivery(ci, cd, job, main, live, result, log, now):
 
 
 def fetch(endpoint):
-    return json.loads(subprocess.check_output(
-        ["gh", "api", "--hostname", "github.com", "repos/ChristmasFox/" + endpoint],
-        stderr=subprocess.DEVNULL, timeout=12,
-    ))
+    command = ["gh", "api", "--hostname", "github.com", "repos/ChristmasFox/" + endpoint]
+    # Four independent reads run concurrently. Leave time for the import in the 60s step.
+    for attempt in range(1, 4):
+        retryable = True
+        try:
+            data = subprocess.check_output(command, stderr=subprocess.PIPE, timeout=10)
+            return json.loads(data)
+        except subprocess.TimeoutExpired:
+            reason = "timeout"
+        except subprocess.CalledProcessError as error:
+            status = re.search(rb"\(HTTP ([0-9]{3})\)", error.stderr or b"")
+            reason = f"gh exit {error.returncode}"
+            if status:
+                code = int(status[1])
+                reason = f"HTTP {code}"
+                retryable = code in (408, 429) or 500 <= code < 600
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            reason = "invalid JSON"
+        # Never publish response bodies, credentials or raw CLI diagnostics in Actions logs.
+        print(f"GitHub GET {endpoint} attempt={attempt} failed ({reason})", file=sys.stderr)
+        if not retryable or attempt == 3:
+            raise RuntimeError(f"GitHub GET failed ({reason})")
+        time.sleep(attempt)
 
 
 def collect(now):

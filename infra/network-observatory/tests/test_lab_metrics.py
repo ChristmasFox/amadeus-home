@@ -3,6 +3,7 @@ import json
 import os
 import re
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -30,6 +31,31 @@ class LabMetrics(unittest.TestCase):
 
     def render(self, outcome="success", main=SHA):
         return "\n".join(metrics.delivery(self.ci, self.cd, self.job, main, SHA, outcome, self.log, 100))
+
+    def test_retry_transient_github_reads(self):
+        failures = [
+            subprocess.TimeoutExpired("gh", 10),
+            subprocess.CalledProcessError(1, "gh", stderr=b"private (HTTP 502)"),
+            subprocess.CalledProcessError(1, "gh", stderr=b"private EOF"),
+            b"{",
+        ]
+        for failure in failures:
+            with self.subTest(failure=failure), patch.object(subprocess, "check_output",
+                    side_effect=[failure, b'{"jobs":[]}']), patch.object(metrics.time, "sleep") as sleep, \
+                    patch("sys.stderr.write") as log:
+                self.assertEqual(metrics.fetch("jobs"), {"jobs": []})
+                sleep.assert_called_once_with(1)
+                self.assertNotIn("private", str(log.call_args_list))
+
+    def test_github_failure_is_bounded_and_redacted(self):
+        for code, count in [(401, 1), (429, 3), (503, 3)]:
+            error = subprocess.CalledProcessError(1, "gh", stderr=f"private (HTTP {code})".encode())
+            with patch.object(subprocess, "check_output", side_effect=error) as read, \
+                    patch.object(metrics.time, "sleep"), patch("sys.stderr.write") as log:
+                with self.assertRaisesRegex(RuntimeError, f"HTTP {code}"):
+                    metrics.fetch("jobs")
+                self.assertEqual(read.call_count, count)
+                self.assertNotIn("private", str(log.call_args_list))
 
     def test_candidate_event(self):
         body = self.render()
