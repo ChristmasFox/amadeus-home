@@ -246,7 +246,9 @@ export function checkArchitecture(root = REPO_ROOT) {
       !systemContext && !/prependContext|appendContext/iu.test(content) &&
       (content.match(/before_prompt_build/giu) ?? []).length === 1 &&
       content.includes("ctx.trigger !== 'user'") && content.includes('ctx.senderId !== turn.sender') &&
-      content.includes('turn.run === meta.amadeusHabitatRunId') && content.includes('to !== group() || to !== g?.group') &&
+      content.includes('turn.run === meta.amadeusHabitatRunId') && content.includes('to !== group() || (g?.phone === t.senderE164 && to !== g.group)') &&
+      content.includes('config?.phone === personal && config.group === main') &&
+      content.includes("if (!g) return result('unsupported')") &&
       content.includes("t.senderE164 !== '+' + digits") && content.includes('decision.action !== raw.action') &&
       !/\breturn\s+[^;\s]/u.test(content.split("api.on('before_prompt_build',")[1]?.split('\n  });')[0] ?? 'return unknown');
     const collectorBinding = path === join(root, 'plugins/amadeus/src/capabilities/collector/register.ts') &&

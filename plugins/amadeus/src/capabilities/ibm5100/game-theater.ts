@@ -54,7 +54,7 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       : next === 'opened' ? '雷神的游戏详情页已打开。'
       : next === 'paused' ? '已确认雷神暂停计时。'
       : next === 'boost' || next === 'accelerated' ? '已受理雷神加速任务。'
-      : '已受理 IBM-5100 游戏任务。';
+      : '已受理 ' + device + ' 游戏任务。';
     receipt = asyncReceipt({ mode: 'theater', ack, intervalMs: 20_000, retryEdit: true, active, now, log: event => log?.(stage + ' ' + event), frame: ({ time }) => {
       const beat = finished ? 0 : Math.max(0, Math.floor((now() - since) / 20_000));
       const line = scene[Math.min(beat, scene.length - 1)];

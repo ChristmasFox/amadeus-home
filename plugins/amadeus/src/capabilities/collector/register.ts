@@ -61,7 +61,7 @@ const evidence = Type.Object({
   after: Type.String({ pattern: noOtherCode + '(?![a-zA-Z0-9-])' }),
 }, { additionalProperties: false });
 
-async function person(api: OpenClawPluginApi, turn: Turn) {
+export async function collectorPerson(api: OpenClawPluginApi, turn: Pick<Turn, 'account' | 'group' | 'identities'>) {
   const ids = new Set<string>();
   for (const requesterSenderId of turn.identities) {
     const data = await identityResolve(configFor(api), { reference: 'self' }, {
@@ -164,7 +164,7 @@ async function readGroup(api: OpenClawPluginApi, turn: Turn, infer: Infer, actio
   raw: unknown, current: () => boolean, signal?: AbortSignal) {
   const range = action === 'history' ? historyQuery(raw as Static<typeof history>)?.toString() : '';
   if (range === undefined) return status('invalid_time');
-  const sender = await person(api, turn);
+  const sender = await collectorPerson(api, turn);
   const members = computerMembers(configFor(api), turn.group, turn.account, ownerLookups(api, {}).getSync());
   const directory = members.map((m, i) => ({
     index: i + 1, names: m.aliases, self: m.id === sender, owner: m.isOwner,
@@ -292,7 +292,7 @@ export function registerCollector(api: OpenClawPluginApi, groupEnabled: (id: str
               if (decision.before + decision.code + decision.after !== turn.body ||
                   decision.code.toUpperCase() !== code) return status('invalid_code');
             } else if (Object.keys(decision).length !== 1) return status('not_authorized');
-            const personId = await person(api, turn);
+            const personId = await collectorPerson(api, turn);
             if (!personId) return textResult('无法核实本群发送者身份。请群主核对你的 WhatsApp 账号与成员身份绑定，再由你本人重新 @ 我。不要在群里提供手机号或密钥。',
               { status: 'identity_unverified' });
             if (!current()) return status('forbidden');

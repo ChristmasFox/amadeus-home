@@ -28,7 +28,9 @@ function fixture(decision: unknown = { action: 'wake' }) {
     registerTool(factory: Factory) { tool = factory; },
   } as unknown as OpenClawPluginApi;
   registerCloudPc(api, async () => decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
-    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? 'online' : action === 'shutdown' ? 'shutdown_requested' : 'wake_sent'; });
+    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? 'online' : action === 'shutdown' ? 'shutdown_requested' : 'wake_sent'; },
+    async (_, turn) => turn.identities.includes(dm.requesterSenderId) ? 'one' : 'two',
+    async (person, _id, action) => { calls.push(person + '/' + action); return {status:'shutdown_requested'}; });
   function turn(route: typeof dm | typeof main, body: string, flags = {}, prompt = {}) {
     const messageId = randomUUID();
     const runId = randomUUID();
@@ -54,7 +56,7 @@ test('only the bound member in personal DM and main group without a mention, onc
     await t.execute('one', { action: 'wake' });
     await t.execute('two', { action: 'wake' });
     assert.deepEqual(calls, ['wake']);
-    assert.equal(tool(turn(route, 'test', { senderE164: '+12025550124' })), null);
+    if (route === dm) assert.equal(tool(turn(route, 'test', { senderE164: '+12025550124' })), null);
     assert.equal(tool(turn(route, 'test', { forwarded: true })), null);
     assert.equal(tool(turn(route, 'test', {}, { trigger: 'cron' })), null);
     assert.equal(tool({ ...turn(route, 'test'), requesterSenderId: '+12025550124', senderIsOwner: true }), null);
@@ -81,13 +83,14 @@ test('shutdown needs its own fresh instruction and dispatches once without confi
   assert.deepEqual((await t.execute('shutdown', {action:'shutdown'})).details, {status:'shutdown_requested'});
   await t.execute('again', {action:'shutdown'});
   await tool(turn(dm, 'test'))!.execute('bad', {action:'shutdown', device:'other'});
-  assert.deepEqual(calls, ['shutdown']);
+  assert.deepEqual(calls, ['one/shutdown']);
 });
 
 test('an explicit mention remains optional and cannot grant authority', async () => {
   for (const selfMention of [true, false]) {
     const { tool, turn, calls } = fixture();
-    assert.equal(tool(turn(main, '帮我开电脑', { selfMention, senderE164: '+12025550124' })), null);
+    const other = tool(turn(main, '帮我开电脑', { selfMention, senderE164: '+12025550124' }))!;
+    assert.deepEqual((await other.execute('other', {action:'wake'})).details, {status:'unsupported'});
     const t = tool(turn(main, '帮我开电脑', { selfMention }))!;
     assert.deepEqual((await t.execute('wake', {action:'wake'})).details, {status:'wake_sent'});
     assert.deepEqual(calls, ['wake']);
@@ -137,4 +140,56 @@ test('only authorized wake signs live WOL, status remains read-only and failures
   assert.equal(await request('wake'), 'wake_sent');
   assert.equal(await request('wake', true, false), 'unknown');
   assert.deepEqual(calls, ['status', 'wake', 'wake']);
+});
+
+import { memberTask, requestControl } from '../src/capabilities/habitat/member-control.js';
+
+test('second member can only shut down their own binding and cannot select a target', async () => {
+  const { tool, turn, calls } = fixture({action:'shutdown'});
+  for (const message of ['关一下我的机器','请把我的电脑正常关闭']) {
+    const t = tool(turn(main, message, {senderE164:'+12025550124'}))!;
+    await t.execute('spoof', {action:'shutdown',personId:'one'});
+    await t.execute('ok', {action:'shutdown'});
+  }
+  assert.deepEqual(calls, ['two/shutdown','two/shutdown']);
+});
+test('game matching uses current library, checks identity before each step and fails closed', async () => {
+  for (const [choice, changed, expected] of [
+    [{appId: 30},false,['library','boost_start','launch']], [{appId: 20},true,['library']],
+    [{appId: 42},false,['library']], [{},false,['library']], [null,false,['library']],
+  ] as const) {
+    const calls: string[] = [];
+    await memberTask('prepare','加速后打开我的游戏','req',async () => changed && calls.length ? 'other' : 'person',
+      async () => choice, AbortSignal.timeout(1000), () => true, undefined,
+      async (p,_id,action,appId) => {
+        assert.equal(p,'person');
+        calls.push(action);
+        if (action === 'library') return {status:'library',detail:'20 A | installed | 0/0\n30 B | installed | 0/0\n'};
+        assert.equal(appId,30);
+        return {status:'accelerated'};
+      });
+    assert.deepEqual(calls,expected);
+  }
+});
+test('generic control polls only the original receipt and never resubmits', async () => {
+  const ops: string[] = [];
+  const r = await requestControl('p','id','close',45,AbortSignal.timeout(500),()=>true,async (_,init)=>{
+    const req=JSON.parse(String(init?.body));
+    assert.deepEqual(req,{personId:'p',op:req.op,id:'id',action:'close',appId:45});
+    ops.push(req.op);
+    return Response.json({status:ops.length===1?'delivered':'close_requested'});
+  },async ()=>'token',async ()=>{});
+  assert.deepEqual(ops,['submit','receipt']);
+  assert.equal(r.status,'close_requested');
+});
+
+test('two group turns stay isolated while the same sender supersedes a stale request', async () => {
+  const {tool, turn, calls} = fixture({action:'shutdown'});
+  const stale = tool(turn(main, '关闭电脑'))!;
+  const first = tool(turn(main, '现在关机'))!;
+  const second = tool(turn(main, '我要关机', {senderE164:'+12025550124'}))!;
+  await stale.execute('stale',{action:'shutdown'});
+  await second.execute('second',{action:'shutdown'});
+  await first.execute('first',{action:'shutdown'});
+  assert.deepEqual(calls,['two/shutdown','one/shutdown']);
 });
