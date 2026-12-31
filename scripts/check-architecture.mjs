@@ -229,6 +229,7 @@ export function checkArchitecture(root = REPO_ROOT) {
     // Device guidance is scoped to the active, verified Habitat run.
     join(root, 'plugins/amadeus/src/capabilities/habitat/register.ts'),
   ]);
+  const gamePlan = text(root, 'plugins/amadeus/src/capabilities/ibm5100/game-plan.ts');
   for (const path of amadeusSourceFiles) {
     const content = readFileSync(path, 'utf8');
     const systemContext = /appendSystemContext|prependSystemContext/iu.test(content);
@@ -249,7 +250,12 @@ export function checkArchitecture(root = REPO_ROOT) {
       content.includes('turn.run === meta.amadeusHabitatRunId') && content.includes('to !== group() || (g?.phone === t.senderE164 && to !== g.group)') &&
       content.includes('config?.phone === personal && config.group === main') &&
       content.includes("if (!g) return result('unsupported')") &&
-      content.includes("t.senderE164 !== '+' + digits") && content.includes('decision.action !== raw.action') &&
+      content.includes("t.senderE164 !== '+' + digits") &&
+      content.includes('const order = [raw.action, ...raw.next ?? []]') &&
+      content.includes('if (!reviewed(decision, order) || !current())') &&
+      gamePlan.includes('Value.Check(review, value) && value.action === order[0]') &&
+      gamePlan.includes('(value.next?.length ?? 0) === order.length - 1') &&
+      gamePlan.includes('order.slice(1).every((op, i) => value.next?.[i] === op)') &&
       !/\breturn\s+[^;\s]/u.test(content.split("api.on('before_prompt_build',")[1]?.split('\n  });')[0] ?? 'return unknown');
     const collectorBinding = path === join(root, 'plugins/amadeus/src/capabilities/collector/register.ts') &&
       !systemContext && !/prependContext|appendContext/iu.test(content) &&

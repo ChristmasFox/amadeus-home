@@ -255,3 +255,15 @@ test('explicit first-person pairing in ordinary text still requires evidence and
   assert.deepEqual(ambiguous.details, { status: 'not_authorized' });
   assert.equal(calls.length, 1);
 });
+
+test('a transport reason is ignored for routing and cannot bypass the read limit', async t => {
+  const {state, tool, turn, calls} = fixture(t);
+  state.decision = {targets:[1]};
+  state.response = () => Response.json({state:'bound'});
+  const query = tool('query',turn('查询电脑'))!;
+  await query.execute('once',{reason:'show fresh metrics'});
+  assert.equal(calls.length,1);
+  assert.deepEqual((await query.execute('again',{reason:'select somebody else'})).details,{status:'forbidden'});
+  assert.equal(calls.length,1);
+  assert.ok(!JSON.stringify(calls).includes('show fresh metrics'));
+});

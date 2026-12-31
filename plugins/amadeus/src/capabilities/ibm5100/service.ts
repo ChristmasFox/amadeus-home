@@ -38,19 +38,22 @@ export async function installedGames(key: string, signal?: AbortSignal) {
   return data;
 }
 
-export async function waitForSteam(key: string, current: () => boolean, signal?: AbortSignal,
+export function waitForSteam(key: string, current: () => boolean, signal?: AbortSignal, pause?: (ms: number) => Promise<void>) {
+  return pollSteam(limit => post('/v1/steam', randomBytes(32).toString('hex'), key, limit), current, signal, pause);
+}
+
+export async function pollSteam(probe: (limit: AbortSignal) => Promise<unknown>, current: () => boolean, signal?: AbortSignal,
   pause: (ms: number) => Promise<void> = ms => delay(ms, undefined, { signal })) {
   const deadline = Date.now() + 150_000;
   let last = 'unavailable';
   while (Date.now() < deadline) {
     if (!current() || signal?.aborted) return 'forbidden';
     const timeout = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
-    const data = await post('/v1/steam', randomBytes(32).toString('hex'), key,
-      signal ? AbortSignal.any([signal, timeout]) : timeout).catch(() => undefined);
+    const data = await probe(signal ? AbortSignal.any([signal, timeout]) : timeout).catch(() => undefined);
     if (!current() || signal?.aborted) return 'forbidden';
     if (Date.now() >= deadline) break;
     if (!record(data)) return 'unavailable';
-    if (data.status === 'ready') return 'ready';
+    if (data.status === 'ready' || data.status === 'locked' || data.status === 'upgrade_required') return data.status;
     if (data.status !== 'steam_login' && data.status !== 'steam_starting') return 'unavailable';
     last = data.status;
     await pause(Math.min(5000, deadline - Date.now()));
@@ -67,12 +70,13 @@ const statuses = {
   launch: ['launch_requested', 'steam_starting', 'steam_login', ...desktop, 'running', 'update_required', 'updating'],
   close: [...desktop, 'close_requested', 'not_running', 'ambiguous', 'no_window'],
   boost: [...desktop, ...acceleration],
-  boost_open: [...desktop, ...acceleration, 'ready'],
-  boost_pause: [...desktop, ...acceleration, 'paused', 'target_not_confirmed'],
+  boost_open: [...desktop, ...acceleration, 'ready', 'client_running'],
+  boost_pause: [...desktop, ...acceleration, 'paused', 'already_paused', 'target_not_confirmed', 'pause_required', 'client_not_running'],
+  boost_exit: [...desktop, ...acceleration, 'booster_exited', 'paused_exit_unconfirmed', 'pause_required', 'client_not_running'],
   boost_status: [...desktop, ...acceleration],
 };
 
-export type GameAction = 'launch' | 'close' | 'boost' | 'boost_status' | 'boost_open' | 'boost_pause';
+export type GameAction = 'launch' | 'close' | 'boost' | 'boost_status' | 'boost_open' | 'boost_pause' | 'boost_exit';
 export type Command = { action: 'wake' | 'shutdown' } | { action: GameAction | 'update'; appId: number };
 
 export async function submit(request: Command,

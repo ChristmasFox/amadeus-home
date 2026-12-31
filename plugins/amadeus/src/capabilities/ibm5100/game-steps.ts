@@ -1,3 +1,4 @@
+import type { Atom } from './game-plan.js';
 import type { Stage } from './game-stories.js';
 
 export function gameTitle(name: string) {
@@ -9,89 +10,80 @@ export function gameTitle(name: string) {
   return safe.slice(0, 36).join('').trim() || '游戏准备';
 }
 
-type Step = 'wake' | 'steam' | 'boost' | 'launch';
+type Step = Atom | 'steam';
 
-export function gameSteps(device: string, boost: boolean, power: boolean, steam = power) {
+export function gameSteps(device: string, order: readonly Atom[], power: boolean, steam: boolean) {
+  const labels: Record<Step, string> = {
+    wake: device + ' 开机', steam: 'Steam 就绪', update: '游戏更新', launch: '游戏启动', close: '游戏退出',
+    boost_open: '打开雷神', boost_start: '雷神加速', boost_pause: '暂停计时', boost_exit: '退出雷神',
+  };
   const rows = new Map<Step, string>();
-  if (power) {
-    rows.set('wake', device + ' 检查电源 ⏳');
-    if (steam) rows.set('steam', 'Steam 就绪检查');
-  }
-  if (boost) rows.set('boost', '雷神加速');
-  rows.set('launch', '启动游戏');
+  if (power) rows.set('wake', device + ' 检查电源 ⏳');
+  if (steam) rows.set('steam', 'Steam 就绪检查');
+  for (const op of order) if (op !== 'wake' && op !== 'update') rows.set(op, labels[op]);
   const done = new Set<Step>();
-  let title = '游戏准备';
+  let title = order.includes('close') ? '退出游戏' : order.includes('launch') ? '游戏准备' : '雷神';
+  let noUpdate = false;
   let current: Step | undefined = power ? 'wake' : undefined;
-
+  function set(step: Step, text: string, complete = false) {
+    if (!rows.has(step)) return;
+    rows.set(step, text + (complete ? ' ✅' : ' ⏳'));
+    if (complete) done.add(step);
+    current = complete ? undefined : step;
+  }
   function progress(stage: Stage) {
     switch (stage) {
-      case 'wake':
-        rows.set('wake', device + ' 正在开机 ⏳');
-        break;
-      case 'online': case 'awake':
-        rows.set('wake', device + (stage === 'online' ? ' 已在线 ✅' : ' 已开机 ✅'));
-        current = undefined;
-        break;
-      case 'steam':
-        current = 'steam';
-        rows.set(current, 'Steam 等待就绪 ⏳');
-        break;
-      case 'ready':
-        done.add('steam');
-        rows.set('steam', 'Steam 已就绪 ✅');
-        current = undefined;
-        break;
+      case 'wake': return set('wake', device + ' 正在开机');
+      case 'online': case 'awake': return set('wake', device + (stage === 'online' ? ' 已在线' : ' 已开机'), true);
+      case 'noUpdate': noUpdate = true; return;
+      case 'steam': return set('steam', 'Steam 等待就绪');
+      case 'ready': return set('steam', 'Steam 已就绪', true);
       case 'existing':
         rows.delete('steam');
-        done.add('launch');
-        rows.set('launch', '游戏已在运行 ✅');
-        current = undefined;
-        break;
-      case 'boost':
-        current = 'boost';
-        rows.set(current, '雷神正在加速 ⏳');
-        break;
+        return set('launch', '游戏已在运行', true);
+      case 'opening': return set('boost_open', '正在打开雷神');
+      case 'opened': return set('boost_open', '雷神已打开', true);
+      case 'boost': return set('boost_start', '雷神正在加速');
       case 'already': case 'accelerated':
-        done.add('boost');
-        rows.set('boost', stage === 'already' ? '雷神已在加速 ✅' : '雷神加速已开启 ✅');
-        current = undefined;
-        break;
-      case 'launch':
-        current = 'launch';
-        rows.set(current, '游戏正在启动 ⏳');
-        break;
+        return set('boost_start', stage === 'already' ? '雷神已在加速' : '雷神加速已开启', true);
+      case 'launch': return set('launch', '游戏正在启动');
+      case 'closing': case 'closeSent': return set('close', '游戏正在退出');
+      case 'closed': case 'absent': return set('close', stage === 'closed' ? '游戏已退出' : '游戏未运行', true);
+      case 'pausing': return set('boost_pause', '正在暂停计时');
+      case 'paused': return set('boost_pause', '计时已暂停', true);
+      case 'exiting': return set('boost_exit', '雷神正在退出');
+      case 'exited': return set('boost_exit', '雷神已退出', true);
+      case 'clientAbsent':
+        if (current === 'boost_pause') rows.delete('boost_pause');
+        return set('boost_exit', '雷神未运行', true);
     }
   }
 
   function finish(status: string, stage: Stage, reason: string, uncertain: boolean, updateStopped: boolean) {
-    if (updateStopped) {
-      if (steam) rows.set('steam', 'Steam 未检查');
-      if (boost) rows.set('boost', '雷神加速未执行');
-      rows.set('launch', '游戏未启动');
-      return;
-    }
     if (status === 'running') {
-      if (done.has('launch') && !done.has('boost')) rows.delete('boost');
-      if (current === 'launch') rows.set('launch', '游戏已启动 ✅');
+      if (done.has('launch')) {
+        for (const op of rows.keys()) if (!done.has(op)) rows.delete(op);
+      } else set('launch', '游戏已启动', true);
       return;
     }
-    const names = { wake: device + ' 开机', steam: 'Steam 就绪', boost: '雷神加速', launch: '游戏启动' };
-    const failed = current ?? 'launch';
-    if (!current && !done.has('steam')) rows.delete('steam');
-    if (uncertain) rows.set(failed, names[failed] + '未确认 ⚠️');
-    else rows.set(failed, (stage === 'blocked' ? names[failed] + '中断' : reason) + ' ❌');
-    if (steam && failed === 'wake') rows.set('steam', 'Steam 未检查');
-    if (boost && failed !== 'boost' && !done.has('boost')) rows.set('boost', '雷神加速未执行');
-    if (failed !== 'launch' && !done.has('launch')) rows.set('launch', '游戏未启动');
+    if (['exited','clientAbsent','paused','opened','closed','absent','accelerated'].includes(stage)) progress(stage);
+    if (!current && !updateStopped && !done.has('steam')) rows.delete('steam');
+    const failed = current ?? Array.from(rows.keys()).find(op => !done.has(op));
+    for (const op of rows.keys()) {
+      if (done.has(op)) continue;
+      if (!updateStopped && op === failed) {
+        const issue = uncertain ? labels[op] + '未确认' : stage === 'blocked' ? labels[op] + '中断' : reason;
+        rows.set(op, issue + (uncertain ? ' ⚠️' : ' ❌'));
+      } else rows.set(op, op === 'launch' ? '游戏未启动' : op === 'steam' ? 'Steam 未检查' : labels[op] + '未执行');
+    }
   }
 
   return {
     progress, finish,
-    target(name: string) {
-      title = gameTitle(name);
-    },
+    target(name: string) { title = gameTitle(name); },
     render(update: string[] = []) {
       const values = Array.from(rows.values());
+      if (noUpdate && !update.length) update = ['暂无待更新 ✅'];
       values.splice(power ? 1 : 0, 0, ...update);
       const lines = values.map((row, i) => (i === values.length - 1 ? '└ ' : '├ ') + row);
       return [title, ...lines].join('\n');

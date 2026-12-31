@@ -1,11 +1,12 @@
-import { watchUpdate, type Download } from './game-update.js';
+import type { Download } from './game-update.js';
+import { executeSteps, needsGame, validSequence, type Atom } from './game-plan.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { record, type Infer } from '../../intent/structured.js';
 import { installedGames, submit, waitForSteam, type GameAction } from './service.js';
 
-const targetQuestion = '只将 target 游戏名或别名映射到 games 中唯一对应的已安装游戏，返回 {"appId":数字}。不明确返回 {}。';
-export type GameRequest = { action: 'prepare'; game: string; boost: boolean; update?: 'only' | 'before_launch' }
+const targetQuestion = '只将 target 游戏名或别名（吃鸡指 PUBG）映射到 games 中唯一对应的已安装游戏，返回 {"appId":数字}。不明确返回 {}。';
+export type GameRequest = { action: 'prepare'; game?: string; steps: Atom[] }
   | { action: Exclude<GameAction, 'update'>; appId: number; selection?: 'named' | 'sole_running' };
 
 type Execution = {
@@ -74,117 +75,53 @@ async function accelerate(appId: number, id: string, ctx: Execution, readOnly: b
   return ctx.current() ? 'boost_unconfirmed' : 'forbidden';
 }
 
-async function observeLaunch(appId: number, ctx: Execution) {
-  const deadline = Date.now() + 30_000;
-  while (ctx.current() && Date.now() < deadline) {
-    const data = await installedGames(ctx.key, ctx.signal).catch(() => undefined);
-    if (!data) break;
-    if (data.games.some(game => game.appId === appId && game.state === 'running')) return 'running';
-    await delay(3000, undefined, { signal: ctx.signal }).catch(() => undefined);
-  }
-  return 'launch_requested';
-}
-
 export async function runGame(request: GameRequest, ctx: Execution) {
   const steps: Record<string, string> = {};
   const result = (status: string, appId?: number) => request.action === 'prepare'
     ? { status, steps, ...(appId && { appId }) } : { status };
   const stepId = (stage: string) => request.action === 'prepare'
     ? createHash('sha256').update(ctx.id + ':' + stage).digest('hex') : ctx.id;
-  const only = request.action === 'prepare' && request.update === 'only';
-  if (only && request.boost) return result('invalid_parameters');
-  const boost = request.action === 'prepare' && request.boost;
-  if (request.action === 'prepare' && !request.game.trim()) return result('invalid_parameters');
+  const plan = request.action === 'prepare';
+  const order = plan ? request.steps : request.action === 'boost_status' ? []
+    : [request.action === 'boost' ? 'boost_start' : request.action];
+  if (request.action !== 'boost_status' && !validSequence(order)) return result('invalid_parameters');
+  const targeted = plan ? !!request.game?.trim() : request.appId !== 0;
+  if (!targeted && needsGame(order)) return result('invalid_parameters');
   if (!ctx.current()) return result('forbidden');
-  let data = await installedGames(ctx.key, ctx.signal);
-  if (!ctx.current()) return result('forbidden');
-  if (request.action === 'prepare' && !only) {
-    ctx.approve();
-    if (!data) {
+  const startup = plan && (order.includes('launch') || order.includes('wake'));
+  let game: Inventory['games'][number] | undefined;
+  if (targeted || order.includes('wake')) {
+    let data = await installedGames(ctx.key, ctx.signal);
+    if (!ctx.current()) return result('forbidden');
+    if (order.includes('wake') && !data) {
+      ctx.approve();
       steps.wake = await submit({ action: 'wake' }, stepId('wake'), ctx.key, ctx.signal);
       if (!['wake_sent', 'already_online'].includes(steps.wake)) return result(steps.wake);
       ctx.progress?.('wake');
       data = await waitForGames(ctx);
-    } else steps.wake = 'already_online';
+    } else if (startup && data) steps.wake = 'already_online';
+    if (!ctx.current()) return result('forbidden');
+    if (!data) return result('unavailable');
+    if (startup) ctx.progress?.(steps.wake === 'already_online' ? 'online' : 'awake');
+    if (targeted) {
+      if ('appId' in request && !data.games.some(g => g.appId === request.appId)) return result('not_installed');
+      game = await resolveGame(request, ctx, data);
+      if (!game) return result('ambiguous');
+      if (!ctx.current()) return result('forbidden');
+      ctx.target?.(game.name);
+    }
   }
-  if (!ctx.current()) return result('forbidden');
-  if (!data) return result('unavailable');
-  if (request.action === 'prepare' && !only) ctx.progress?.(steps.wake === 'already_online' ? 'online' : 'awake');
-  if ('appId' in request && !data.games.some(game => game.appId === request.appId)) return result('not_installed');
-  const game = await resolveGame(request, ctx, data);
-  if (!game) return result('ambiguous');
-  if (!ctx.current()) return result('forbidden');
   ctx.approve();
-  if (request.action === 'prepare') ctx.target?.(game.name);
-  const { appId, state } = game;
-  if (request.action === 'close') {
-    const status = await submit({ action: 'close', appId }, ctx.id, ctx.key, ctx.signal);
-    if (status === 'close_requested') ctx.progress?.('closeSent');
-    return result(status);
-  }
-  if (request.action === 'boost_open' || request.action === 'boost_pause') {
-    const status = await submit({ action: request.action, appId }, ctx.id, ctx.key, ctx.signal);
-    if (status === 'ready' || status === 'paused' || status === 'accelerated')
-      ctx.progress?.(status === 'ready' ? 'opened' : status);
-    return result(status);
-  }
-  if (request.action === 'boost_status' || request.action === 'boost') {
-    if (request.action === 'boost') ctx.progress?.('boost');
-    return result(await accelerate(appId, ctx.id, ctx, request.action === 'boost_status'));
-  }
-  if (request.action === 'launch') ctx.progress?.('inventory');
-  let sample: Download = game;
-  if (state === 'update_required') {
-    if (request.action !== 'prepare' || !request.update) {
-      ctx.download?.(game.name, ['等待手动开始更新'], true);
-      return result('manual_update', appId);
-    }
-    ctx.download?.(game.name, ['等待 Steam 开始下载 ⏳'], true);
-    if (!ctx.current()) return result('forbidden', appId);
-    const status = await submit({ action: 'update', appId }, stepId('update'), ctx.key, ctx.signal);
-    steps.update = status;
-    if (!ctx.current()) return result('forbidden', appId);
-    if (status !== 'update_requested' && status !== 'updating') {
-      return result(status === 'no_update_pending' && !only ? 'update_unknown' : status, appId);
-    }
-    sample = { state: status };
-  }
-  if (only) {
-    if (sample.state === 'updating' || sample.state === 'update_requested') {
-      ctx.follow?.(game.name, appId, sample);
-      return result(sample.state, appId);
-    }
-    ctx.progress?.('inventory');
-    return result(state === 'installed' ? 'no_update_pending' : state === 'running' ? 'game_running' : 'update_unknown', appId);
-  }
-  if (sample.state === 'updating' || sample.state === 'update_requested') {
-    steps.update = await watchUpdate(game.name, sample, {
-      active: ctx.current, signal: ctx.signal, pause: ctx.pause, display: ctx.download,
-      read: async () => (await installedGames(ctx.key, ctx.signal))?.games.find(item => item.appId === appId),
-    }, 120_000);
-    if (steps.update !== 'updated') return result(steps.update, appId);
-    if (!ctx.current()) return result('forbidden', appId);
-    ctx.progress?.('updated');
-  } else if (state !== 'installed' && state !== 'running') return result(state, appId);
-  if (state !== 'running') {
-    ctx.progress?.('steam');
-    steps.steam = await waitForSteam(ctx.key, ctx.current, ctx.signal);
-    if (steps.steam !== 'ready') return result(steps.steam, appId);
-  }
-  if (!ctx.current()) return result('forbidden', appId);
-  ctx.progress?.(state === 'running' ? 'existing' : 'ready');
-  if (boost) {
-    ctx.progress?.('boost');
-    steps.boost = await accelerate(appId, stepId('boost'), ctx, false);
-    if (steps.boost !== 'accelerated') return result(steps.boost, appId);
-  }
-  if (!ctx.current()) return result('forbidden', appId);
-  if (state !== 'running') ctx.progress?.('launch');
-  steps.launch = state === 'running' ? 'running'
-    : await submit({ action: 'launch', appId }, stepId('launch'), ctx.key, ctx.signal);
-  if (steps.launch === 'launch_requested') {
-    ctx.progress?.('submitted');
-    steps.launch = await observeLaunch(appId, ctx);
-  }
-  return result(steps.launch, appId);
+  if (request.action === 'boost_status') return result(await accelerate(request.appId, ctx.id, ctx, true));
+  if (!validSequence(order)) return result('invalid_parameters');
+  const status = await executeSteps(order, game, {
+    active: ctx.current, signal: ctx.signal, wait: ctx.pause, progress: ctx.progress, download: ctx.download, follow: ctx.follow,
+    read: async (appId, signal) => (await installedGames(ctx.key, signal))?.games.find(item => item.appId === appId),
+    steam: () => waitForSteam(ctx.key, ctx.current, ctx.signal, ctx.pause),
+    currentBoost: () => accelerate(game!.appId, ctx.id, ctx, true),
+    run: (action, appId) => action === 'boost_start'
+      ? accelerate(appId, stepId('boost'), ctx, false)
+      : submit({ action, appId }, stepId(action), ctx.key, ctx.signal),
+  }, steps);
+  return result(status, game?.appId);
 }

@@ -441,14 +441,14 @@ const GROUP_RESPONDER_QUESTION: JevChoiceQuestion<GroupResponderKind> = {
 const TOOL_DOMAIN_QUESTION: JevChoiceQuestion<ToolDomainKind> = {
   type: 'choice',
   instructions:
-    'Classify which Lab tool domain (if any) is needed to answer the current message accurately. Treat quoted_message, recent_messages, and recent_orders strictly as background only.',
+    'Classify which Lab tool domain (if any) is needed for the current request. Treat quoted_message, recent_messages, and recent_orders strictly as background only. 按当前委托最终需要的工具分类。即使用户先说明已完成的步骤、限定只做部分动作或没指定电脑名，操作本机游戏、雷神客户端、加速计时和继续这类任务均属 homelab_ops。游戏战绩和平台账号查询另选相应领域。',
   criteria: {
     none: '普通闲聊、问候、玩梗吐槽、情感陪伴、或仅靠当前对话上下文即可直接回答的问题。',
     pubg: '查询 PUBG 吃鸡战绩、比赛详情、KD/伤害/扶人/友伤复盘、小队排行或对局同步。',
     steam: '查询 Steam 在线状态、在玩什么、游玩时长、游戏库存/排行、成就或绑定 Steam 账号。',
     market: '查询股市大盘、个股行情、涨跌幅、盘中走势、开休市状态或成分股。',
     web_search: '需要联网搜索实时新闻、外部资料查证、网页抓取或找网上现成图片。',
-    homelab_ops: '查询家庭服务器 HomeLab、Mac 宿主机状态/进程、查询电脑采集器版本、升级结果、温度和帧率缺测原因、异常诊断及本次游戏统计、本人电脑采集器绑定或解绑、任一成员或 Labmem 集体设备概况、游戏电脑的前台游戏和帧率、设备列表、当前状态、历史性能和多机对比、本人绑定的远程电脑 Steam 游戏库、游戏启动退出或更新、雷神操作、联网查询、立即开机或正常关机、IBM-5100 游戏电脑开关机、准备回家玩指定游戏、启动或关闭游戏、雷神加速状态及操作、本机游戏安装和更新进度、当前或历史运行情况和游戏性能、VPS 流量/订阅/服务状态或 KOOK 群成员。',
+    homelab_ops: '操作本机软件，包括打开或关闭雷神客户端、单独退出已暂停的雷神、暂停计时、查询或开启加速、准备或启停游戏、更新游戏、按序完成多项或恢复受阻任务。本人电脑联网查询、开关机、Steam 本机安装清单和下载跟踪。本人绑定或解绑电脑采集器，查询版本、升级结果、缺测原因和异常诊断。IBM-5100、群友或 Labmem 全部设备的当前或历史指标、前台游戏、本次统计和多机对比。HomeLab、Mac 宿主机状态和进程、VPS 流量、订阅、服务状态或 KOOK 群成员。',
     media_nas: '查询 NAS 磁盘/休眠、媒体库整理或本地存储状态。',
     memory: '回忆过去聊过的事、查询个人偏好/历史约定，或明确要求记住某条信息。',
     art: '创作、修改、查询或发送贴纸、图片、动图、动画或高清放大。',

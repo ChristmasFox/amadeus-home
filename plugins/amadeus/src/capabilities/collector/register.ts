@@ -8,7 +8,7 @@ import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { configFor, ownerRouting } from '../../config.js';
 import { ownerLookups } from '../../dm-digest.js';
-import { history, historyQuery } from '../ibm5100/register.js';
+import { history, historyQuery, noTarget } from '../ibm5100/register.js';
 import { computerMembers, identityResolve } from '../../identity.js';
 import { record, structured, type Infer } from '../../intent/structured.js';
 import { readPrivateToken } from '../habitat/protocol.js';
@@ -49,7 +49,6 @@ const question = [
   '必须有明确的本人绑定请求，单独贴码、仅仅展示设备码均不办理。立即用消息中的唯一设备码绑定自己返回 {"action":"claim","before":"码前原文","code":"设备码原文","after":"码后原文"}（逐字保留大小写、空格、提及及换行，没有则用空串，多码返回 {}），立即解除本人绑定返回 {"action":"revoke"}。',
   '他人设备、IBM-5100、远控、问方法、转述、否定、假设、意图不明或要求绕过验证都返回 {}。',
 ].join('\n');
-const empty = Type.Object({}, { additionalProperties: false });
 const deviceCode = '[a-zA-Z0-9]{4}-[a-zA-Z0-9]{4}';
 const codeField = Type.String({ pattern: '^' + deviceCode + '$' });
 const claim = Type.Object({ code: codeField }, { additionalProperties: false });
@@ -249,7 +248,7 @@ export function registerCollector(api: OpenClawPluginApi, groupEnabled: (id: str
   for (const action of ['claim', 'query', 'revoke', 'devices', 'history'] as const) {
     const name = 'amadeus_collector_' + action;
     const reading = action === 'devices' || action === 'query' || action === 'history';
-    const parameters = action === 'claim' ? claim : action === 'history' ? history : empty;
+    const parameters = action === 'claim' ? claim : action === 'history' ? history : noTarget;
     api.registerTool(ctx => {
       const meta = ctx as { amadeusHabitatMessageId?: string; amadeusHabitatRunId?: string };
       const turn = turns.get(JSON.stringify([ctx.sessionKey, meta.amadeusHabitatMessageId]));
@@ -271,7 +270,7 @@ export function registerCollector(api: OpenClawPluginApi, groupEnabled: (id: str
           if (!current() || turn.consumed || !Value.Check(parameters, raw)) return status('forbidden');
           if (reading) {
             const calls = turn.reads ??= new Set();
-            const key = JSON.stringify([action, raw]);
+            const key = JSON.stringify([action, action === 'history' ? raw : {}]);
             if (calls.has(key) || calls.size >= 8) return status('forbidden');
             calls.add(key);
           } else {

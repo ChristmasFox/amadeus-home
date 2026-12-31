@@ -159,7 +159,7 @@ function capture() {
 
 test('one fenced frame retains the real progress, validated title and completed steps', async () => {
   const { theater, frames } = capture();
-  theater.prepare(true, true);
+  theater.plan(['wake','boost_start','launch'], true, true);
   theater.progress('wake');
   assert.match(frames[0]!, /IBM-5100 正在开机 ⏳/);
   theater.progress('awake');
@@ -181,7 +181,7 @@ test('one fenced frame retains the real progress, validated title and completed 
 test('skipped, blocked and unconfirmed steps never invent a launch or Steam check', async () => {
   for (const status of ['steam_login', 'launch_requested', 'running']) {
     const { theater, frames } = capture();
-    theater.prepare(status !== 'launch_requested', true);
+    theater.plan(status === 'launch_requested' ? ['wake','launch'] : ['wake','boost_start','launch'], true, true);
     theater.progress('online');
     theater.target('Orbit\n```@');
     if (status === 'running') {
@@ -208,5 +208,30 @@ test('skipped, blocked and unconfirmed steps never invent a launch or Steam chec
       assert.doesNotMatch(final, /Steam/);
       assert.match(final, /雷神已在加速 ✅\n└ 游戏已在运行 ✅/);
     }
+  }
+});
+
+test('final exit tree only confirms observed steps and leaves a tray-only exit uncertain', async () => {
+  for (const status of ['booster_exited','paused_exit_unconfirmed','close_requested','pause_required']) {
+    const {theater, frames} = capture();
+    theater.plan(['close','boost_pause','boost_exit'],false,false);
+    theater.target('Orbit');
+    theater.progress('closing');
+    theater.progress('closeSent');
+    if (status !== 'close_requested') {
+      theater.progress('closed');
+      theater.progress('pausing');
+      if (status !== 'pause_required') {
+        theater.progress('paused');
+        theater.progress('exiting');
+      }
+    }
+    await theater.finish(status);
+    const final = frames.at(-1)!;
+    assert.equal(final.includes('游戏已退出 ✅'),status !== 'close_requested');
+    assert.equal(final.includes('计时已暂停 ✅'),['booster_exited','paused_exit_unconfirmed'].includes(status));
+    assert.equal(final.includes('雷神已退出 ✅'),status === 'booster_exited');
+    assert.equal(final.includes('未确认 ⚠️'),status !== 'booster_exited');
+    assert.ok(!final.includes('Steam') && final.endsWith('\n' + String.fromCharCode(96).repeat(3)));
   }
 });

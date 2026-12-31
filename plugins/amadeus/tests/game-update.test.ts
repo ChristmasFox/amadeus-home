@@ -34,7 +34,7 @@ test('even 100 percent cannot complete a partial, missing, stalled or interrupte
   for (const [next, result] of [[undefined, 'update_unknown'], [snapshot(100, 100), 'update_timeout'],
     [{ state: 'update_required' }, 'manual_update'], [{ state: 'running' }, 'update_unknown']] as const) {
     const { scene, frames } = capture();
-    scene.prepare(true, true);
+    scene.plan(['wake','boost_start','launch'], true, true);
     scene.target('Orbit');
     scene.progress('online');
     const status = await watchUpdate('Orbit', snapshot(100, 100), {
@@ -77,25 +77,26 @@ test('member update requests only once and follows the selected app with fresh l
 
 test('only the requested follow-up steps run after installation, never after identity changes', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
-  for (const action of ['update_launch', 'update_prepare', 'prepare']) {
+  for (const action of [['update','launch'], ['update','boost_start','launch'], ['boost_start','launch']] as const) {
     const { scene, frames } = capture();
     const calls: string[] = [];
-    const pending = memberTask(action, 'private', 'id', async () => action === 'prepare' && calls.length ? 'other' : 'one',
+    scene.plan(action, false, true);
+    const pending = memberTask(action, 'private', 'id', async () => action[0] !== 'update' && calls.length ? 'other' : 'one',
       async () => ({ appId: 22 }), new AbortController().signal, () => true, scene, async (_, _id, step) => {
         calls.push(step);
         if (step === 'library') return { status: 'library', detail: '22 Orbit | ' + (calls.length === 1 ? 'updating' : 'installed') + ' | 10/20' };
-        return { status: step === 'boost_start' ? 'accelerated' : 'running' };
+        return { status: step === 'steam_status' ? 'ready' : step === 'boost_start' ? 'accelerated' : 'running' };
       });
     await setImmediate();
     t.mock.timers.tick(15000);
     await setImmediate();
     const result = await pending;
     await scene.finish(result.status);
-    if (action === 'prepare') {
+    if (action[0] !== 'update') {
       assert.deepEqual(calls, ['library']);
       assert.equal(result.status, 'update_unknown');
     } else {
-      assert.deepEqual(calls, ['library', 'library', ...(action === 'update_prepare' ? ['boost_start'] : []), 'launch']);
+      assert.deepEqual(calls, ['library', 'library', 'steam_status', ...(action.length === 3 ? ['boost_start'] : []), 'launch']);
       assert.match(frames.at(-1)!, /游戏已更新 ✅.*游戏已启动 ✅/s);
     }
   }

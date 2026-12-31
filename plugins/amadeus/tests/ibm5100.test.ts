@@ -29,6 +29,11 @@ type Factory = (context: unknown) => { execute(id: string, raw: unknown): Promis
 const key = 'a'.repeat(64);
 type Hook = (event: object, context: object) => void;
 function fixture(t: TestContext, infer = async (_: string, _state: object): Promise<unknown> => undefined) {
+  // A mocked future clock must not hide the next fixture's native turn.
+  t.after(() => {
+    const turns = (globalThis as Record<symbol, Map<string, unknown>>)[Symbol.for('amadeus.ibm5100.power.v1')];
+    turns?.clear();
+  });
   const hooks: Record<string, Hook> = {};
   const dir = mkdtempSync(join(tmpdir(), 'ibm5100-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -105,7 +110,7 @@ test('bounded historical queries use catalog names and absolute instants, never 
     assert.deepEqual(await run('history', { metrics: ['future_sensor'], end }), { status: 'invalid_time' });
   }
   assert.equal(calls.length, 0);
-  assert.deepEqual(await run('catalog', {}), { status: 'ok', metrics: ['future_sensor'] });
+  assert.deepEqual(await run('catalog', { reason: 'read monitoring schema' }), { status: 'ok', metrics: ['future_sensor'] });
   await run('history', { metrics: ['future_sensor'], minutes: 15, end: '2026-03-03T12:00+08:00', buckets: 3 });
   const until = Date.parse('2026-03-03T04:00Z') / 1000;
   assert.deepEqual(calls, ['http://ibm5100-reader:8080/catalog',
@@ -191,9 +196,10 @@ test('Steam inventory and update progress are read-only in both groups and owner
   for (const route of [main, group([...TEST_GROUP_IDS][0]!), dm]) {
     const query = tools.get('amadeus_ibm5100_games')!(route)!;
     assert.deepEqual((await query.execute('id', { launch: true })).details, { status: 'invalid_parameters' });
-    assert.deepEqual((await query.execute('id', {})).details, { status: 'ok', games });
+    for (const raw of [{}, {watchAppId:0,receiptText:''}])
+      assert.deepEqual((await query.execute('id', raw)).details, { status: 'ok', games });
   }
-  assert.deepEqual(paths, Array(3).fill('/v1/games'));
+  assert.deepEqual(paths, Array(6).fill('/v1/games'));
 });
 
 test('one model selection can launch an installed game, once across all actions', async t => {
@@ -255,7 +261,7 @@ test('Steam readiness polls without launching, stops on cancellation or after 15
   assert.ok(paths.every(path => path === '/v1/steam'));
 });
 
-const plan = { game: 'Orbit', boost: true };
+const plan = { game: 'Orbit', steps: ['wake','boost_start','launch'] };
 const resolved = { appId: 123 };
 
 function scriptService(t: TestContext, responses: unknown[]) {
@@ -281,6 +287,10 @@ function scriptService(t: TestContext, responses: unknown[]) {
 test('preparation wakes only offline hosts and confirms acceleration before launch', async t => {
   const message = '回去想打 Orbit，帮我把设备和游戏都准备好';
   const { tools, turn } = fixture(t, async (_, state) => {
+    if ('message' in state) {
+      assert.deepEqual(state, { device: 'IBM-5100', message });
+      return { action: 'wake', next: ['boost_start','launch'] };
+    }
     assert.deepEqual(state, { target: plan.game, games: games.map(({ appId, name }) => ({ appId, name })) });
     return resolved;
   });
@@ -300,12 +310,14 @@ test('preparation wakes only offline hosts and confirms acceleration before laun
 });
 
 test('preparation skips completed work, respects no acceleration and stops at a blocker', async t => {
-  const { tools, turn } = fixture(t, async () => resolved);
+  const reviews = [['boost_start','launch'], ['launch'], ['boost_start','launch'], ['boost_start','launch']];
+  const { tools, turn } = fixture(t, async (_, data) =>
+    'message' in data ? { action: 'wake', next: reviews.shift() } : resolved);
   const data = { status: 'ok', games };
   const paths = scriptService(t, [{ status: 'ok', games: [{ ...installed, state: 'running' }] }, 'accelerated',
     data, 'ready', 'launch_requested', 'unavailable', data, 'ready', 'other_game', data, 'ready', 'not_accelerated', 'needs_attention']);
   const prepare = tools.get('amadeus_ibm5100_prepare')!;
-  const run = async (body: string, boost = true) => (await prepare(turn(main, body))!.execute('test', { ...plan, boost })).details;
+  const run = async (body: string, boost = true) => (await prepare(turn(main, body))!.execute('test', { ...plan, steps: boost ? plan.steps : ['wake', 'launch'] })).details;
   assert.deepEqual(await run('帮我把 Orbit 准备好'), { status: 'running', appId: 123,
     steps: { wake: 'already_online', boost: 'accelerated', launch: 'running' } });
   assert.deepEqual(await run('开机进 Orbit，不要加速', false), { status: 'launch_requested', appId: 123,
@@ -320,7 +332,8 @@ test('preparation skips completed work, respects no acceleration and stops at a 
 
 test('invalid plans, ambiguous game references, model failure and replacement cannot launch', async t => {
   const choices = [undefined, {}, { appId: 123, boost: true }, { appId: 999 }];
-  const { tools, turn } = fixture(t, async () => choices.shift());
+  const { tools, turn } = fixture(t, async (_, data) =>
+    'message' in data ? { action: 'wake', next: ['boost_start','launch'] } : choices.shift());
   const data = { status: 'ok', games };
   const paths = scriptService(t, [{ status: 'ok', games: [{ ...installed, path: 'private' }] }, ...Array(5).fill(data)]);
   const make = tools.get('amadeus_ibm5100_prepare')!;
@@ -341,15 +354,15 @@ test('invalid plans, ambiguous game references, model failure and replacement ca
 test('close and accelerator require owner and app, without bundled actions', async t => {
   const { tools, turn } = fixture(t, async () => assert.fail('no secondary inference'));
   const data = { status: 'ok', games };
-  const paths = scriptService(t, [data, 'close_requested', data, 'not_accelerated', data, 'accelerated']);
+  const paths = scriptService(t, [data, 'close_requested', 'unavailable', data, 'not_accelerated', data, 'accelerated']);
   for (const [action, status] of [['close', 'close_requested'], ['boost_status', 'not_accelerated'],
     ['boost', 'accelerated']] as const) {
     const tool = tools.get('amadeus_ibm5100_' + action)!;
     const ctx = turn(group([...TEST_GROUP_IDS][0]!), 'Orbit');
     assert.equal(tool({ ...ctx, senderIsOwner: false }), null);
-    assert.deepEqual((await tool(ctx)!.execute('id', { appId: 123, ...(action === 'close' && { selection: 'named' }) })).details, { status });
+    assert.deepEqual((await tool(ctx)!.execute('id', { appId: 123, ...(action === 'close' && { selection: 'named' }), ...(action === 'boost' && { operation: 'start' }) })).details, { status });
   }
-  assert.deepEqual(paths, ['/v1/games', '/v1/close/123', '/v1/games', '/v1/boost_status/123',
+  assert.deepEqual(paths, ['/v1/games', '/v1/close/123', '/v1/games', '/v1/games', '/v1/boost_status/123',
     '/v1/games', '/v1/boost_status/123']);
 });
 
@@ -358,12 +371,12 @@ test('unnamed game exit requires the sole running game and a matching request', 
   const other = { ...running, appId: 999 };
   const { tools, turn } = fixture(t);
   const paths = scriptService(t, [{ status: 'ok', games: [running, other] }, { status: 'ok', games },
-    { status: 'ok', games: [running] }, 'close_requested']);
+    { status: 'ok', games: [running] }, 'close_requested', 'unavailable']);
   const close = tools.get('amadeus_ibm5100_close')!;
   for (const status of ['ambiguous', 'ambiguous', 'close_requested']) {
     assert.deepEqual((await close(turn(dm, '把游戏关了'))!.execute('id', { appId: 123, selection: 'sole_running' })).details, { status });
   }
-  assert.deepEqual(paths, ['/v1/games', '/v1/games', '/v1/games', '/v1/close/123']);
+  assert.deepEqual(paths, ['/v1/games', '/v1/games', '/v1/games', '/v1/close/123', '/v1/games']);
 });
 
 test('a loading accelerator only accepts a new submission after a negative status and never after acknowledgement', async t => {
@@ -414,9 +427,9 @@ test('standalone commands edit the original and send one result, reads stay sile
   const { tools, turn } = fixture(t, async () => decisions.shift());
   const data = { status: 'ok', games };
   scriptService(t, ['already_online', data, 'ready', 'launch_requested',
-    { status: 'ok', games: [{ ...installed, state: 'running' }] }, data, 'accelerated', data, 'close_requested', data, 'accelerated']);
+    { status: 'ok', games: [{ ...installed, state: 'running' }] }, data, 'accelerated', data, 'close_requested', 'unavailable', data, 'accelerated']);
   for (const [action, first, final] of [['wake', '核对电源请求', '已在线'], ['launch', '核对安装状态', '游戏已运行'],
-    ['boost', '核对安装状态', '已加速'], ['close', '核对安装状态', '退出已请求'], ['boost_status', '', '']] as const) {
+    ['boost', '核对安装状态', '已加速'], ['close', '核对安装状态', '游戏退出未确认'], ['boost_status', '', '']] as const) {
     const ctx = turn(dm, action);
     let sends = 0;
     const edits: string[] = [];
@@ -431,7 +444,7 @@ test('standalone commands edit the original and send one result, reads stay sile
         return {messageId:"first"};
       },
     }]]);
-    await tools.get('amadeus_ibm5100_' + action)!(ctx)!.execute('one', action === 'wake' ? {} : { appId: 123, ...(action === 'close' && { selection: 'named' }) });
+    await tools.get('amadeus_ibm5100_' + action)!(ctx)!.execute('one', action === 'wake' ? {} : { appId: 123, ...(action === 'close' && { selection: 'named' }), ...(action === 'boost' && { operation: 'start' }) });
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.equal(sends, first ? 2 : 0);
     if (first) {
@@ -461,7 +474,11 @@ test('LeiGod open and pause use the selected operation without starting timing',
 test('owner preparation returns after receipt and survives a later group turn', async t => {
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
-  const { tools, turn } = fixture(t, async () => { await pending; return resolved; });
+  const { tools, turn } = fixture(t, async (_, data) => {
+    if ('message' in data) return { action: 'wake', next: ['boost_start','launch'] };
+    await pending;
+    return resolved;
+  });
   const paths = scriptService(t, [{status:'ok',games},'ready','accelerated','launch_requested',
     {status:'ok',games:[{...installed,state:'running'}]}]);
   const ctx = turn(main, '准备 Orbit');
@@ -591,7 +608,7 @@ test('owner preparation waits for matching installed app before Steam, boost and
     { status: 'ok', games }, { status: 'ok', games: [installed, { ...games[1], state: 'installed' }] },
     'ready', 'accelerated', 'running',
   ]);
-  const details = await runGame({ action: 'prepare', game: 'Moon', boost: true }, {
+  const details = await runGame({ action: 'prepare', game: 'Moon', steps: ['wake','boost_start','launch'] }, {
     key, id: 'one', signal: AbortSignal.timeout(1000), current: () => true, approve() {},
     infer: async () => ({ appId: 456 }), pause: async () => {},
   });
@@ -606,13 +623,13 @@ test('owner update-only operation is single-use, never wakes, boosts or launches
   const paths = scriptService(t, [pending, 'update_requested', 'unavailable', { status: 'ok', games },
     { status: 'ok', games: [{ ...installed, state: 'updating' }] }, pending, 'manual_update']);
   const make = tools.get('amadeus_ibm5100_prepare')!;
-  const args = { game: 'Orbit', boost: false, update: 'only' };
+  const args = { game: 'Orbit', steps: ['update'] };
   for (const status of ['update_requested', 'unavailable', 'no_update_pending', 'updating', 'manual_update']) {
     const tool = make(turn(dm, '只更新 Orbit'))!;
     assert.equal(((await tool.execute('update', args)).details as { status: string }).status, status);
     assert.deepEqual((await tool.execute('again', args)).details, { status: 'forbidden' });
   }
-  assert.equal(((await make(turn(dm, '无效组合'))!.execute('bad', { ...args, boost: true })).details as { status: string }).status, 'invalid_parameters');
+  assert.equal(((await make(turn(dm, '无效组合'))!.execute('bad', { ...args, steps: ['close','launch'] })).details as { status: string }).status, 'invalid_parameters');
   assert.deepEqual(paths, ['/v1/games', '/v1/update/123', '/v1/games', '/v1/games', '/v1/games', '/v1/games', '/v1/update/123']);
 });
 
@@ -620,8 +637,8 @@ test('a requested update before launch requires fresh matching installation evid
   const pending = { status: 'ok', games: [{ ...installed, state: 'update_required' }] };
   const paths = scriptService(t, [pending, 'update_requested', { status: 'ok', games: [] },
     pending, 'update_requested', { status: 'ok', games }, 'ready', 'running', pending]);
-  const run = (update: boolean) => runGame({ action: 'prepare', game: 'Orbit', boost: false,
-    ...(update && { update: 'before_launch' as const }) }, {
+  const run = (update: boolean) => runGame({ action: 'prepare', game: 'Orbit',
+    steps: update ? ['update','launch'] : ['launch'] }, {
     key, id: randomUUID(), signal: AbortSignal.timeout(1000), current: () => true, approve() {},
     infer: async () => resolved, pause: async () => {},
   });
@@ -631,4 +648,46 @@ test('a requested update before launch requires fresh matching installation evid
   assert.equal((await run(false)).status, 'manual_update');
   assert.deepEqual(paths, ['/v1/games', '/v1/update/123', '/v1/games', '/v1/games', '/v1/update/123',
     '/v1/games', '/v1/steam', '/v1/launch/123', '/v1/games']);
+});
+
+test('single launch cannot be silently expanded to an owner wake or billed prep by a tool call', async t => {
+  const decisions = [{action:'launch'}, {action:'boost_start',next:['launch']}, {}, undefined];
+  const { tools, turn } = fixture(t, async (_, data) => {
+    assert.deepEqual(data, {message:'只打开 Orbit', device:'IBM-5100'});
+    return decisions.shift();
+  });
+  const paths = scriptService(t, []);
+  while (decisions.length) {
+    const prepare = tools.get('amadeus_ibm5100_prepare')!(turn(dm, '只打开 Orbit'))!;
+    assert.deepEqual((await prepare.execute('id', plan)).details, {status:'clarify'});
+  }
+  assert.deepEqual(paths, []);
+});
+
+test('owner exit observes the same game twice, then pauses and exits with unique signed ids', async t => {
+  const running = { status:'ok', games:[{...installed,state:'running'}] };
+  const stopped = { status:'ok', games:[installed] };
+  const paths = scriptService(t, [running, 'close_requested', running, stopped, stopped, 'paused', 'booster_exited',
+    'already_paused', 'booster_exited']);
+  const run = (named:boolean) => runGame({ action:'prepare',
+    ...(named && {game:'Orbit'}), steps: named ? ['close','boost_pause','boost_exit'] : ['boost_pause','boost_exit'] }, {
+    id: randomUUID(), key, current: () => true, signal: new AbortController().signal,
+    approve: () => {}, infer: async () => resolved, pause: async () => {},
+  });
+  assert.deepEqual(await run(true), {status:'booster_exited',appId:123,
+    steps:{close:'closed',boost_pause:'paused',boost_exit:'booster_exited'}});
+  assert.deepEqual(await run(false), {status:'booster_exited',steps:{boost_pause:'already_paused',boost_exit:'booster_exited'}});
+  assert.deepEqual(paths, ['/v1/games','/v1/close/123','/v1/games','/v1/games','/v1/games',
+    '/v1/boost_pause/123','/v1/boost_exit/123','/v1/boost_pause/0','/v1/boost_exit/0']);
+});
+
+test('owner current-client operations allow no game id only where safe', async t => {
+  const { tools, turn } = fixture(t);
+  const paths = scriptService(t,['client_running','not_accelerated']);
+  for (const [action, raw, status] of [['boost',{operation:'open',appId:0},'client_running'],['boost_status',{appId:0},'not_accelerated'],
+    ['boost',{operation:'start'},'invalid_parameters']] as const) {
+    const tool = tools.get('amadeus_ibm5100_' + action)!(turn(main,'雷神'))!;
+    assert.deepEqual((await tool.execute('id', raw)).details,{status});
+  }
+  assert.deepEqual(paths,['/v1/boost_open/0','/v1/boost_status/0']);
 });

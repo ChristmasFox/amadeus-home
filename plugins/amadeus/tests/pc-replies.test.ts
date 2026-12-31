@@ -16,7 +16,7 @@ test('one combined receipt stays intact, then a single generated result follows 
       return { messageId: 'sent' };
     }, async (_, data) => { evidence.push(data); return { text: '模型收尾' }; },
     { message: '帮我准备游戏', action: 'prepare', receiptText: '模型接单' });
-    theater.prepare(true, false);
+    theater.plan(['boost_start','launch'], false, false);
     assert.ok(await theater.begin('inventory'));
     theater.target('Orbit');
     theater.progress('boost');

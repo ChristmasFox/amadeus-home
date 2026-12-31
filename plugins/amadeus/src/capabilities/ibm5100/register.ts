@@ -7,7 +7,9 @@ import { isOwnerDirectSession, ownerLookups } from '../../dm-digest.js';
 import type { Infer } from '../../intent/structured.js';
 import { registerPower } from './power.js';
 
-const empty = Type.Object({}, { additionalProperties: false });
+// Some function transports inject a required reason for an empty object.
+// It has no effect on the destination, authorization or forwarded arguments.
+export const noTarget = Type.Object({ reason: Type.Optional(Type.String({ maxLength: 240 })) }, { additionalProperties: false });
 export const history = Type.Object({
   metrics: Type.Array(Type.String({ pattern: '^[a-z0-9_]{1,64}$' }), {
     minItems: 1, maxItems: 8, uniqueItems: true, description: '从 catalog 选原始指标名，不带标签。',
@@ -63,7 +65,7 @@ export function registerIbm5100(api: OpenClawPluginApi, groupEnabled: (id: strin
   registerPower(api, authorized, groupEnabled, power?.infer, power?.readKey);
   for (const path of ['snapshot', 'catalog', 'history'] as const) {
     const name = 'amadeus_ibm5100_' + path;
-    const parameters = path === 'history' ? history : empty;
+    const parameters = path === 'history' ? history : noTarget;
     api.registerTool(ctx => {
       if (!authorized(ctx)) return null;
       return {
