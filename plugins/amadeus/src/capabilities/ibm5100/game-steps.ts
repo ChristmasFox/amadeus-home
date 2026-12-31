@@ -1,5 +1,14 @@
 import type { Stage } from './game-stories.js';
 
+export function gameTitle(name: string) {
+  // Keep untrusted library metadata on one line, outside WhatsApp markup.
+  const safe = Array.from(name).filter(c =>
+    (c >= ' ' && c !== '`' && c !== '@' && c < '\u007f') ||
+    (c >= '\u00a0' && c < '\u2000') || (c >= '\u3000' && c <= '\ud7ff') ||
+    (c >= '\uff01' && c <= '\uffef'));
+  return safe.slice(0, 36).join('').trim() || '游戏准备';
+}
+
 type Step = 'wake' | 'steam' | 'boost' | 'launch';
 
 export function gameSteps(device: string, boost: boolean, power: boolean) {
@@ -51,7 +60,13 @@ export function gameSteps(device: string, boost: boolean, power: boolean) {
     }
   }
 
-  function finish(status: string, stage: Stage, reason: string, uncertain: boolean) {
+  function finish(status: string, stage: Stage, reason: string, uncertain: boolean, updateStopped: boolean) {
+    if (updateStopped) {
+      if (power) rows.set('steam', 'Steam 未检查');
+      if (boost) rows.set('boost', '雷神加速未执行');
+      rows.set('launch', '游戏未启动');
+      return;
+    }
     if (status === 'running') {
       if (current === 'launch') rows.set('launch', '游戏已启动 ✅');
       return;
@@ -69,15 +84,12 @@ export function gameSteps(device: string, boost: boolean, power: boolean) {
   return {
     progress, finish,
     target(name: string) {
-      // Keep untrusted library metadata on one line, outside WhatsApp markup.
-      const safe = Array.from(name).filter(c =>
-        (c >= ' ' && c !== '`' && c !== '@' && c < '\u007f') ||
-        (c >= '\u00a0' && c < '\u2000') || (c >= '\u3000' && c <= '\ud7ff') ||
-        (c >= '\uff01' && c <= '\uffef'));
-      title = safe.slice(0, 36).join('').trim() || '游戏准备';
+      title = gameTitle(name);
     },
-    render() {
-      const lines = Array.from(rows.values(), (row, i) => (i === rows.size - 1 ? '└ ' : '├ ') + row);
+    render(update: string[] = []) {
+      const values = Array.from(rows.values());
+      values.splice(power ? 1 : 0, 0, ...update);
+      const lines = values.map((row, i) => (i === values.length - 1 ? '└ ' : '├ ') + row);
       return [title, ...lines].join('\n');
     },
   };

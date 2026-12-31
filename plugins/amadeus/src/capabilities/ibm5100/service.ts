@@ -63,6 +63,7 @@ const desktop = ['locked', 'no_desktop', 'not_installed'];
 const statuses = {
   wake: ['wake_sent', 'already_online'],
   shutdown: ['shutdown_requested'],
+  update: ['update_requested', 'updating', 'manual_update', 'no_update_pending', 'game_running', 'steam_starting', 'steam_login', ...desktop],
   launch: ['launch_requested', 'steam_starting', 'steam_login', ...desktop, 'running', 'update_required', 'updating'],
   close: [...desktop, 'close_requested', 'not_running', 'ambiguous', 'no_window'],
   boost: [...desktop, ...acceleration],
@@ -72,7 +73,7 @@ const statuses = {
 };
 
 export type GameAction = 'launch' | 'close' | 'boost' | 'boost_status' | 'boost_open' | 'boost_pause';
-export type Command = { action: 'wake' | 'shutdown' } | { action: GameAction; appId: number };
+export type Command = { action: 'wake' | 'shutdown' } | { action: GameAction | 'update'; appId: number };
 
 export async function submit(request: Command,
   id: string, key: string, signal?: AbortSignal) {

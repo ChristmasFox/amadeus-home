@@ -513,3 +513,82 @@ test('accepted shutdown uses one editable reply through later group messages, cl
   assert.equal(frames.length, 4);
   assert.equal(sends, 1);
 });
+
+test('owner download watch edits the original receipt and never launches, including after a 100% sample', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const { tools, turn } = fixture(t);
+  const ctx = turn(dm, '帮我盯着 Moon 下载');
+  const game = games[1]!;
+  const paths = scriptService(t, [game, { ...game, downloaded: 250 }, { ...game, state: 'installed' }]
+    .map(item => ({ status: 'ok', games: [installed, item] })));
+  const registry = globalThis as Record<string, unknown>;
+  const old = registry[COMPLETION_PORTS_GLOBAL];
+  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  const frames: string[] = [];
+  let sends = 0;
+  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+    messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
+    progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
+      sends++;
+      frames.push(text);
+      receipt.play(async line => { frames.push(line); });
+    },
+  }]]);
+  const query = tools.get('amadeus_ibm5100_games')!(ctx)!;
+  assert.deepEqual((await query.execute('watch', { watchAppId: 456 })).details, { status: 'tracking', appId: 456 });
+  assert.match(frames[0]!, /Moon\n├ 下载进度 60% ⏳/);
+  for (const [ms, line] of [[15000, '下载进度 60%'], [5000, '等待安装确认'], [10000, '游戏已更新 ✅']] as const) {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(frames.at(-1)?.includes(line));
+  }
+  assert.equal(sends, 1);
+  assert.deepEqual(paths, Array(3).fill('/v1/games'));
+});
+
+test('owner preparation waits for matching installed app before Steam, boost and launch', async t => {
+  const paths = scriptService(t, [
+    { status: 'ok', games }, { status: 'ok', games: [installed, { ...games[1], state: 'installed' }] },
+    'ready', 'accelerated', 'running',
+  ]);
+  const details = await runGame({ action: 'prepare', game: 'Moon', boost: true }, {
+    key, id: 'one', signal: AbortSignal.timeout(1000), current: () => true, approve() {},
+    infer: async () => ({ appId: 456 }), pause: async () => {},
+  });
+  assert.deepEqual(details, { status: 'running', appId: 456,
+    steps: { wake: 'already_online', update: 'updated', steam: 'ready', boost: 'accelerated', launch: 'running' } });
+  assert.deepEqual(paths, ['/v1/games', '/v1/games', '/v1/steam', '/v1/boost_status/456', '/v1/launch/456']);
+});
+
+test('owner update-only operation is single-use, never wakes, boosts or launches, even when offline', async t => {
+  const { tools, turn } = fixture(t, async () => resolved);
+  const pending = { status: 'ok', games: [{ ...installed, state: 'update_required' }] };
+  const paths = scriptService(t, [pending, 'update_requested', 'unavailable', { status: 'ok', games },
+    { status: 'ok', games: [{ ...installed, state: 'updating' }] }, pending, 'manual_update']);
+  const make = tools.get('amadeus_ibm5100_prepare')!;
+  const args = { game: 'Orbit', boost: false, update: 'only' };
+  for (const status of ['update_requested', 'unavailable', 'no_update_pending', 'updating', 'manual_update']) {
+    const tool = make(turn(dm, '只更新 Orbit'))!;
+    assert.equal(((await tool.execute('update', args)).details as { status: string }).status, status);
+    assert.deepEqual((await tool.execute('again', args)).details, { status: 'forbidden' });
+  }
+  assert.equal(((await make(turn(dm, '无效组合'))!.execute('bad', { ...args, boost: true })).details as { status: string }).status, 'invalid_parameters');
+  assert.deepEqual(paths, ['/v1/games', '/v1/update/123', '/v1/games', '/v1/games', '/v1/games', '/v1/games', '/v1/update/123']);
+});
+
+test('a requested update before launch requires fresh matching installation evidence', async t => {
+  const pending = { status: 'ok', games: [{ ...installed, state: 'update_required' }] };
+  const paths = scriptService(t, [pending, 'update_requested', { status: 'ok', games: [] },
+    pending, 'update_requested', { status: 'ok', games }, 'ready', 'running', pending]);
+  const run = (update: boolean) => runGame({ action: 'prepare', game: 'Orbit', boost: false,
+    ...(update && { update: 'before_launch' as const }) }, {
+    key, id: randomUUID(), signal: AbortSignal.timeout(1000), current: () => true, approve() {},
+    infer: async () => resolved, pause: async () => {},
+  });
+  assert.equal((await run(true)).status, 'update_unknown');
+  assert.deepEqual(await run(true), { status: 'running', appId: 123,
+    steps: { wake: 'already_online', update: 'updated', steam: 'ready', launch: 'running' } });
+  assert.equal((await run(false)).status, 'manual_update');
+  assert.deepEqual(paths, ['/v1/games', '/v1/update/123', '/v1/games', '/v1/games', '/v1/update/123',
+    '/v1/games', '/v1/steam', '/v1/launch/123', '/v1/games']);
+});

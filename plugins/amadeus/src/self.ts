@@ -39,7 +39,7 @@ const personal: Record<string, string> = {
   memory_search: '搜索记忆', amadeus_remember: '管理记忆', amadeus_market_quote: '查询行情',
   amadeus_habitat_status: '查询家居状态（客厅空调无法回读）', amadeus_habitat_command: '家居控制（仅限本轮明确指令）',
   amadeus_ibm5100_games: '查询本机 Steam 安装和更新进度', amadeus_ibm5100_launch: '启动本机 Steam 游戏',
-  amadeus_ibm5100_prepare: '按需唤醒、加速和启动游戏', amadeus_ibm5100_close: '请求游戏正常退出',
+  amadeus_ibm5100_prepare: '按需唤醒、更新、加速和启动游戏', amadeus_ibm5100_close: '请求游戏正常退出',
   amadeus_ibm5100_boost_status: '检查指定游戏的雷神加速状态', amadeus_ibm5100_boost: '打开指定游戏的雷神详情、开始加速或暂停计时',
   amadeus_ibm5100_wake: '唤醒游戏电脑', amadeus_ibm5100_shutdown: '请求游戏电脑正常关机',
   amadeus_ibm5100_snapshot: '查询游戏电脑现状', amadeus_ibm5100_catalog: '查看游戏电脑指标', amadeus_ibm5100_history: '查询游戏电脑历史',

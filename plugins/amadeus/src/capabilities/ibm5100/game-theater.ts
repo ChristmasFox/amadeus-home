@@ -1,4 +1,4 @@
-import { gameSteps } from './game-steps.js';
+import { gameSteps, gameTitle } from './game-steps.js';
 import { asyncReceipt, type AsyncReceipt } from '../../async-receipt.js';
 import { sceneFor, type Stage } from './game-stories.js';
 
@@ -15,11 +15,15 @@ const stages = {
   already: '已加速 · 跳过', accelerated: '加速已确认', launch: '正在启动', submitted: '正在启动',
   client: '等待雷神启动', pending: '等待加速确认', required: '游戏待更新',
   locked: '桌面已锁定', login: 'Steam 需要登录', late: 'Steam 未就绪', missing: '游戏未安装',
-  attention: '雷神待确认', other: '保留其他游戏线路', updating: '等待游戏更新',
+  attention: '雷神待确认', other: '保留其他游戏线路', updating: '正在更新',
+  updatePending: '等待下载', updated: '更新完成', noUpdate: '暂无待更新',
+  updateFailed: '更新失败', manualUpdate: '请在 Steam 开始更新', updateUnknown: '更新未确认', updateTimeout: '仍在更新',
   running: '游戏已运行', unconfirmed: '启动未确认', blocked: '准备中断',
 };
 export type { Stage };
 const outcomes = new Map<string, Stage>([
+  ['game_running', 'existing'], ['update_failed', 'updateFailed'], ['updated', 'updated'], ['no_update_pending', 'noUpdate'], ['manual_update', 'manualUpdate'],
+  ['update_unknown', 'updateUnknown'], ['update_timeout', 'updateTimeout'], ['update_requested', 'updateUnknown'],
   ['preview_wake', 'previewWake'], ['preview_shutdown', 'previewShutdown'], ['no_shutdown', 'noShutdown'],
   ['already_online', 'online'], ['online_confirmed', 'awake'], ['wake_sent', 'wakeUnknown'],
   ['shutdown_requested', 'shutdownUnknown'], ['shutdown_confirmed', 'poweredOff'], ['close_requested', 'closeSent'],
@@ -37,13 +41,25 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
   let stage: Stage = 'online';
   let receipt: AsyncReceipt | undefined;
   let steps: ReturnType<typeof gameSteps> | undefined;
+  let update: { title: string; rows: string[]; complete: boolean } | undefined;
   let finished = false;
+
+  function detail() {
+    if (steps) return steps.render(update?.rows);
+    if (!update) return '';
+    const lines = update.rows.map((row, i, all) => (i === all.length - 1 ? '└ ' : '├ ') + row);
+    return [update.title, ...lines].join('\n');
+  }
   let scene: readonly string[];
   let since = now();
 
   function progress(next: Stage) {
     if (finished || !active()) return;
     if (receipt && stage === next) return;
+    if (update && next === 'updated') {
+      update.complete = true;
+      update.rows = ['游戏已更新 ✅'];
+    }
     steps?.progress(next);
     stage = next;
     since = now();
@@ -55,15 +71,22 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       const line = scene[Math.min(beat, scene.length - 1)];
       let label = stages[stage];
       if (steps && ['boost', 'client', 'pending'].includes(stage)) label = '正在加速';
-      if (steps && finished && stage !== 'prepared' && stage !== 'unconfirmed') {
+      if (steps && finished && stage !== 'updateTimeout' && stage !== 'prepared' && stage !== 'unconfirmed') {
         label = outcome === 'unknown' ? '结果未确认' : '准备中断';
       }
       const story = '🎮 ' + line + '……「' + label + ' ' + time + '」';
-      return '```\n' + story + (steps ? '\n\n' + steps.render() : '') + '\n```';
+      return '```\n' + story + (steps || update ? '\n\n' + detail() : '') + '\n```';
     } });
     delivery = send(receipt).catch(() => { log?.('send_failed'); receipt?.cancel(); });
   }
   return {
+    download(name: string, rows: string[], pending: boolean) {
+      if (finished || !active()) return;
+      update = { title: gameTitle(name), rows, complete: false };
+      const next = pending ? 'updatePending' : 'updating';
+      // The receipt's regular beat paints new samples without a second stream of edits.
+      if (!receipt || stage !== next) progress(next);
+    },
     prepare(boost: boolean, power: boolean) { steps = gameSteps(device, boost, power); },
     target(name: string) { steps?.target(name); },
     progress,
@@ -74,14 +97,22 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       if (!receipt || !active()) return receipt?.cancel();
       const same = (status === 'accelerated' && stage === 'already') || (status === 'running' && stage === 'existing');
       if (!same) stage = outcomes.get(status) ?? 'blocked';
-      const uncertain = ['unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'closeSent'].includes(stage)
+      const updateStopped = !!update && !update.complete && stage !== 'updated' && stage !== 'noUpdate';
+      if (updateStopped && stage === 'blocked') stage = 'updateUnknown';
+      if (update && (updateStopped || stage === 'updated' || stage === 'noUpdate')) {
+        if (stage === 'updated') update.rows = ['游戏已更新 ✅'];
+        else if (stage === 'noUpdate') update.rows = ['暂无待更新 ✅'];
+        else if (stage === 'updateTimeout') update.rows = ['仍在更新，已停止跟踪 ⚠️', ...update.rows.slice(1, 2)];
+        else update.rows = [stages[stage] + (stage === 'updateFailed' ? ' ❌' : ' ⚠️')];
+      }
+      const uncertain = ['updateUnknown', 'updateTimeout', 'unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'closeSent'].includes(stage)
         || ['boost_unconfirmed', 'unconfirmed', 'unknown', 'unavailable'].includes(status);
       if (steps) {
-        steps.finish(status, stage, stages[stage], uncertain);
+        steps.finish(status, stage, stages[stage], uncertain, updateStopped);
         if (status === 'running') stage = 'prepared';
       }
       if (!same || steps) scene = lines(stage);
-      const success = ['poweredOff', 'prepared', 'previewWake', 'previewShutdown', 'running', 'existing', 'already', 'accelerated', 'awake', 'online', 'absent', 'paused', 'opened'].includes(stage);
+      const success = ['updated', 'noUpdate', 'poweredOff', 'prepared', 'previewWake', 'previewShutdown', 'running', 'existing', 'already', 'accelerated', 'awake', 'online', 'absent', 'paused', 'opened'].includes(stage);
       await receipt.finish(success ? 'sent' : uncertain ? 'unknown' : 'failed');
     },
   };

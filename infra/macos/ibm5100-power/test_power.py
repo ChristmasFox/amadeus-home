@@ -65,6 +65,25 @@ class SignedRoutes(unittest.TestCase):
         self.shutdown.assert_not_called()
         self.wake.assert_not_called()
 
+    def test_signed_update_only_once_and_same_app_continuation(self):
+        self.post('/v1/update/42', signed='/v1/launch/42', code=403)
+        self.post('/v1/update/0', code=400)
+        self.run.assert_not_called()
+        self.run.return_value.returncode = 0
+        self.run.return_value.stdout = b'{"status":"update_requested"}'
+        self.assertEqual(self.post('/v1/update/42')['status'], 'update_requested')
+        self.assertEqual(self.run.call_args.args[0], power.SSH + [power.GAMES + ' update 42'])
+        self.assertEqual(self.post('/v1/update/42')['status'], 'duplicate')
+        self.assertEqual(self.post('/v1/update/42', 'b')['status'], 'busy')
+        self.assertEqual(self.post('/v1/launch/43', 'c')['status'], 'busy')
+        self.assertEqual(self.run.call_count, 1)
+        self.run.return_value.stdout = b'{"status":"launch_requested"}'
+        self.assertEqual(self.post('/v1/launch/42', 'd')['status'], 'launch_requested')
+        self.assertFalse(power.compatible('/v1/boost/42', '/v1/update/42', 'manual_update'))
+        self.assertTrue(power.compatible('/v1/boost/42', '/v1/update/42', 'update_requested'))
+        self.wake.assert_not_called()
+        self.shutdown.assert_not_called()
+
     def test_read_then_launch_and_deduplicate(self):
         game = {'appId': 42, 'name': 'Example', 'state': 'updating', 'total': 500, 'downloaded': 123}
         self.run.return_value.returncode = 0

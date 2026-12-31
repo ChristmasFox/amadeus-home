@@ -31,11 +31,12 @@ exit $LASTEXITCODE
 LOCK = threading.Lock()
 READ_SLOT = threading.BoundedSemaphore(2)
 GAMES = r'py -3.12 -I "%LOCALAPPDATA%\Amadeus\Games\games.py"'
-GAME_PATH = re.compile(r"/v1/(launch|close|boost|boost_open|boost_pause|boost_status)/([1-9][0-9]{0,9})")
+GAME_PATH = re.compile(r"/v1/(launch|update|close|boost|boost_open|boost_pause|boost_status)/([1-9][0-9]{0,9})")
 STEAM_WAIT = {"steam_starting", "steam_login"}
 DESKTOP_RESULTS = {"locked", "no_desktop", "not_installed", "busy", "unavailable"}
 BOOST_RESULTS = {"obstructed", "unconfirmed", "game_running", "accelerated", "not_accelerated", "other_game", "needs_attention", "unsupported"}
 GAME_RESULTS = {
+    "update": STEAM_WAIT | {"update_requested", "updating", "manual_update", "no_update_pending", "game_running"},
     "launch": STEAM_WAIT | {"launch_requested", "running", "update_required", "updating"},
     "close": {"close_requested", "not_running", "ambiguous", "no_window"},
     "boost_open": BOOST_RESULTS | {"ready"},
@@ -161,7 +162,9 @@ def compatible(path, previous, result):
     if path.startswith("/v1/boost/") and previous == path.replace("/boost/", "/boost_open/"):
         return result in ("ready", "accelerated")
     if previous == "/v1/wake" and result in ("wake_sent", "already_online"):
-        return path.startswith(("/v1/boost/", "/v1/launch/"))
+        return path.startswith(("/v1/boost/", "/v1/launch/", "/v1/update/"))
+    if previous.startswith("/v1/update/") and result in ("update_requested", "updating", "no_update_pending"):
+        return path in (previous.replace("/update/", "/boost/"), previous.replace("/update/", "/launch/"))
     if path.startswith("/v1/boost/") and path == previous:
         return result == "client_starting"
     if path.startswith("/v1/launch/") and previous == path.replace("/launch/", "/boost/"):

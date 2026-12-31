@@ -1,4 +1,5 @@
 """Steam inventory over SSH and a short-lived interactive desktop worker."""
+import base64
 import ctypes
 import importlib.util
 import json
@@ -284,18 +285,56 @@ def booster():
     return module
 
 
+def update_game(app, expires):
+    root = steam_root()
+    entries = [item for item, _ in installations(root)]
+    matches = [g for g in entries if g['appId'] == int(app)]
+    if not matches:
+        return 'not_installed'
+    if len(matches) != 1:
+        return 'manual_update'
+    game = matches[0]
+    if game['state'] != 'update_required':
+        return {'installed': 'no_update_pending', 'updating': 'updating',
+                'running': 'game_running'}.get(game['state'], 'unavailable')
+    title = game['name']
+    if sum(g['name'].casefold() == title.casefold() for g in entries) != 1:
+        return 'manual_update'
+    status = steam_status()
+    if status != 'ready':
+        return status
+    script = Path(__file__).with_name('download.ps1').read_text(encoding='utf-8')
+    encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
+    shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    remaining = expires - time.time()
+    if remaining <= 0:
+        return 'unavailable'
+    try:
+        result = subprocess.run([str(shell), '-NoLogo', '-NoProfile', '-NonInteractive',
+                                 '-EncodedCommand', encoded], cwd=shell.parent,
+                                env=dict(os.environ, AMADEUS_GAME_TITLE=title, AMADEUS_GAME_ROOT=str(root),
+                                         AMADEUS_DEADLINE_MS=str(int(expires * 1000))),
+                                creationflags=0x08000000, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=remaining)
+    except subprocess.TimeoutExpired:
+        return 'unavailable'
+    return {0: 'update_requested', 2: 'manual_update'}.get(result.returncode, 'unavailable')
+
+
 def perform(job, expires):
     # Old rows contain a decimal app ID for launch or NULL for a desktop probe.
     if job is None or APP_ID.fullmatch(job):
         return launch(job, expires)
     action, _, app = job.partition(':')
-    if action not in ('boost', 'boost_status', 'close') or not APP_ID.fullmatch(app):
+    if action not in ('boost', 'boost_status', 'close', 'update') or not APP_ID.fullmatch(app):
         return 'unavailable'
     status = desktop()
     if status != 'ready':
         return status
     if time.time() >= expires:
         return 'unavailable'
+    if action == 'update':
+        return update_game(app, expires)
     if action == 'close':
         return close_game(app, expires)
     root = steam_root()
@@ -347,7 +386,7 @@ def request(db, app):
 
 def main(args):
     if args == ['check']:
-        if not callable(booster().run):
+        if not Path(__file__).with_name('download.ps1').is_file() or not callable(booster().run):
             return dict(status='unsupported')
         return dict(status='ok', count=len(catalog(steam_root())))
     if args == ['steam']:
@@ -364,7 +403,7 @@ def main(args):
             action, app = args
             if action == 'launch':
                 return dict(status=request(db, app))
-            if action in ('boost', 'boost_status', 'close'):
+            if action in ('boost', 'boost_status', 'close', 'update'):
                 return dict(status=request(db, f'{action}:{app}'))
     return dict(status='unavailable')
 

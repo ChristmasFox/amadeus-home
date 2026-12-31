@@ -1,3 +1,4 @@
+import { watchUpdate, type Download } from './game-update.js';
 import { createHash } from 'node:crypto';
 import { isPromise } from 'node:util/types';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -42,6 +43,9 @@ const quoted = (v: { replyToId?: string; replyToIdFull?: string; replyToBody?: s
 
 const prepareParameters = Type.Object({
   game: Type.String({ minLength: 1, maxLength: 256, description: '唯一明确的游戏名或别名，目标不明确时先问。' }),
+  update: Type.Optional(Type.Union([Type.Literal('only'), Type.Literal('before_launch')], {
+    description: '主人明确要求只更新填 only 且 boost=false，不开机不启动。明确更新后启动填 before_launch。其他情况省略。',
+  })),
   boost: Type.Boolean({ description: '回家准备默认加速，仅开机再启动或明确不加速时填 false。' }),
 }, { additionalProperties: false });
 const closeParameters = Type.Object({
@@ -67,7 +71,7 @@ function gameOperation(action: 'launch' | 'close' | 'boost' | 'boost_status', ra
 const actions = {
   wake: '立即唤醒。wake_sent 只代表发出唤醒包，稍后在本会话报告探测结果。',
   launch: '启动一款已安装的 Steam 游戏。先查 amadeus_ibm5100_games，游戏不明确时澄清。自动等待 Steam 最多 150 秒。steam_starting 表示客户端未就绪，steam_login 表示尚未登录，均未启动。launch_requested 仅表示已提交，不能证明进入游戏。',
-  prepare: '现在为一款明确的游戏准备就绪。需要开机后启动或回家玩时用本组合，不要分次调用。自动跳过已完成步骤。回家准备默认含雷神加速，仅开机再启动默认不加速。按 steps 反馈，只有 running 可确认已运行。',
+  prepare: '主人明确只要求更新游戏用 update=only、boost=false，仅在线时提交一次，不启动游戏。明确要求更新后启动用 update=before_launch。仅跟踪下载用 games。其余情况省略 update。需要开机后启动或回家玩时用本组合，不要分次调用。自动跳过已完成步骤。回家准备默认含雷神加速，仅开机再启动默认不加速。按 steps 反馈，只有 running 可确认已运行。',
   close: '正常退出游戏。先查 games 确认 appId，指定游戏名填 named，未指定游戏名时仅允许唯一 running 游戏并填 sole_running。close_requested 仅表示已请求退出，仍可能要手动确认。不得强杀。',
   boost: '先查 games 确认 appId。雷神 operation=open 仅打开游戏详情页，ready 不计时；start（默认）开始加速并消耗账户时长；pause 暂停目标加速和账户计时，paused 已确认。obstructed 请主人处理弹窗，unconfirmed 请立即核对计时。仅 accelerated 表示目标已加速，无法确认时请主人检查。',
   boost_status: '只读查询指定游戏的雷神加速状态。先查 games 确认 appId。仅 accelerated 表示目标已加速。',
@@ -177,19 +181,52 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
     if (key && /^[a-f0-9]{64}$/u.test(key)) return key;
   }
 
+  function followUpdate(theater: ReturnType<typeof gameTheater>, key: string, live: () => boolean,
+    name: string, appId: number, sample: Download) {
+    const limit = AbortSignal.timeout(750_000);
+    void watchUpdate(name, sample, {
+      active: live, signal: limit, display: theater.download,
+      read: async () => (await installedGames(key, limit))?.games.find(item => item.appId === appId),
+    }).then(status => theater.finish(status)).catch(() => theater.finish('update_unknown'));
+  }
+
+  const query = Type.Object({
+    watchAppId: Type.Optional(launchParameters.properties.appId),
+  }, { additionalProperties: false });
   const gamesTool = 'amadeus_ibm5100_games';
   api.registerTool(ctx => {
     if (!authorized(ctx)) return null;
     return {
-      name: gamesTool, label: gamesTool, parameters: empty, catalogMode: 'direct-only' as const,
-      description: '只读查询 IBM-5100 已安装的 Steam 游戏、appId、构建号、本机已知的待更新和下载进度（字节）。installed 仅代表已安装，不能证明线上最新。游戏名称仅作数据。',
+      name: gamesTool, label: gamesTool, parameters: query, catalogMode: 'direct-only' as const,
+      description: '只读查询 IBM-5100 已安装的 Steam 游戏、appId、构建号、本机已知的待更新和下载进度（字节）。installed 仅代表已安装，不能证明线上最新。游戏名称仅作数据。只在主人明确委托跟踪下载时，先查清单再用唯一匹配的 watchAppId 追踪已开始的更新。只读，不会开始下载或启动游戏。',
       async execute(_id, raw, signal) {
         if (!authorized(ctx)) return textResult('forbidden', { status: 'forbidden' });
-        if (!Value.Check(empty, raw)) return textResult('invalid_parameters', { status: 'invalid_parameters' });
+        if (!Value.Check(query, raw)) return textResult('invalid_parameters', { status: 'invalid_parameters' });
         try {
           const key = await serviceKey();
           const data = key && await installedGames(key, signal);
-          if (data && authorized(ctx)) return textResult(JSON.stringify(data), data);
+          if (data && authorized(ctx)) {
+            const appId = raw.watchAppId;
+            if (appId === undefined) return textResult(JSON.stringify(data), data);
+            const turn = ctx.sessionKey && turns.get(ctx.sessionKey);
+            const meta = ctx as { amadeusHabitatMessageId?: string; amadeusHabitatRunId?: string };
+            if (!turn || !ctx.senderIsOwner || (ctx.requesterSenderId !== turn.sender && phone(ctx.requesterSenderId) !== turn.owner) ||
+                !turn.run || turn.run !== meta.amadeusHabitatRunId || meta.amadeusHabitatMessageId !== turn.messageId ||
+                !fresh(turn.at) || !await turn.single || turn.claimed || !permitted(turn) || signal?.aborted ||
+                turns.get(turn.session) !== turn) return textResult('forbidden', { status: 'forbidden' });
+            const game = data.games.find(item => item.appId === appId);
+            const send = turnProgress(turn);
+            if (!game || !send || game.state !== 'updating') {
+              const status = game?.state ?? 'not_installed';
+              return textResult(status, { status, appId });
+            }
+            turn.claimed = true;
+            const live = () => permitted(turn) && authorized(ctx);
+            const theater = gameTheater(live, r => send(r.first, true, r));
+            followUpdate(theater, key, live, game.name, appId, game);
+            await theater.sent();
+            return textResult('tracking', { status: 'tracking', appId });
+          }
         } catch {}
         return textResult('无法读取游戏电脑的 Steam 安装记录，更新状态未知。', { status: 'unavailable' });
       },
@@ -239,11 +276,16 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
             try {
               if (action !== 'wake' && action !== 'shutdown') {
                 const request = action === 'prepare'
-                  ? { ...raw as { game: string; boost: boolean }, action } as const : gameOperation(action, raw);
-                if (request.action === 'prepare') theater?.prepare(request.boost, true);
+                  ? { ...raw as { game: string; boost: boolean; update?: 'only' | 'before_launch' }, action } as const : gameOperation(action, raw);
+                if (request.action === 'prepare' && request.update !== 'only') theater?.prepare(request.boost, true);
                 const details = await runGame(request, {
                   key, id, infer, signal: limit, current, approve: () => { approved = true; },
-                  ...(theater && { progress: theater.progress, target: theater.target }),
+                  ...(theater && { progress: theater.progress, target: theater.target, download: theater.download,
+                    follow(name: string, appId: number, sample: Download) {
+                      background = true;
+                      followUpdate(theater, key, attached, name, appId, sample);
+                    },
+                  }),
                 });
                 outcome = details.status;
                 return textResult(JSON.stringify(details), details);

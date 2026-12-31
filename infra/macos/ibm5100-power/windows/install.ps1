@@ -18,7 +18,7 @@ if ($old) {
     $xml = Export-ScheduledTask -TaskName $name -TaskPath '\'
     $xml | Set-Content "$backup\task.xml" -Encoding Unicode
 }
-$files = 'booster.py','games.py'
+$files = 'download.ps1','booster.py','games.py'
 foreach ($file in $files) {
     if (Test-Path "$root\$file") { Copy-Item "$root\$file" $backup }
 }
