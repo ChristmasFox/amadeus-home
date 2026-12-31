@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -81,6 +82,32 @@ class Worker(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
                 worker.check_game(42, operation, entries)
             self.assertEqual(json.loads(out.getvalue()), {'status': expected})
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell required')
+    def test_completion_between_polls_never_returns_running_or_starts_twice(self):
+        script = (leigod.BUNDLE / 'run.ps1').read_text()
+        # Isolate the task lifecycle. Never register a task or launch a client.
+        mock = """
+$ErrorActionPreference = 'Stop'
+$name = 'mock'
+$script:polls = 0
+function Start-ScheduledTask { Write-Output 'start' }
+function Start-Sleep { if ($script:polls -gt 4) {throw 'stuck'} }
+function Get-ScheduledTask {
+    $script:polls++
+    return @{State='Ready'}
+}
+function Get-ScheduledTaskInfo {
+    $code = if ($script:polls -lt 2) {0x41301} else {103}
+    return @{LastRunTime=[datetime]::Now; LastTaskResult=$code}
+}
+function Stop-ScheduledTask { throw 'timeout' }
+function Unregister-ScheduledTask { Write-Output 'cleanup' }
+"""
+        result = subprocess.run([shutil.which('pwsh'), '-NoProfile', '-NonInteractive', '-Command',
+                                 mock + script[script.index('try {'):]], capture_output=True, timeout=8)
+        self.assertEqual(result.stdout.splitlines(), [b'start', b'cleanup'])
+        self.assertEqual(result.returncode, 103)
 
     @patch.dict(worker.os.environ, SystemRoot='/Windows')
     @patch.object(subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True)

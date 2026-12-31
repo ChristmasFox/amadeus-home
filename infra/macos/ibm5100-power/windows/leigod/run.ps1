@@ -14,8 +14,10 @@ try {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Milliseconds 250
+        # Read the exit code only after completion. The previous sample can still mean running.
+        if ((Get-ScheduledTask -TaskName $name).State -ne 'Ready') {continue}
         $info = Get-ScheduledTaskInfo -TaskName $name
-        if ($info.LastRunTime.Year -gt 2000 -and (Get-ScheduledTask -TaskName $name).State -eq 'Ready') {
+        if ($info.LastRunTime.Year -gt 2000 -and $info.LastTaskResult -notin 0x41301,0x41303) {
             exit $info.LastTaskResult
         }
     } while ($timer.ElapsedMilliseconds -lt 36000)
