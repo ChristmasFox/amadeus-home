@@ -81,4 +81,4 @@ Then, in your own WhatsApp conversation, test an explicit squad request and a bo
 
 ## Publication blockers
 
-The current `amadeus-home` repository contains private-environment history, network topology, and an account-specific 9Router policy. **Do not market this main repository as a scrubbed community release yet.** An independent full-history/credential audit and separate community-safe 9Router profile (without owner account allowlist) are prerequisites. Keep the existing production image-account separation in place during that migration.
+The current `amadeus-lab` repository contains private-environment history, network topology, and an account-specific 9Router policy. **Do not market this main repository as a scrubbed community release yet.** An independent full-history/credential audit and separate community-safe 9Router profile (without owner account allowlist) are prerequisites. Keep the existing production image-account separation in place during that migration.

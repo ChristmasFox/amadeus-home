@@ -133,7 +133,7 @@ def collect(now):
     url = f"amadeus-ops/actions/runs/{cd_id}/attempts/{attempt}"
     with ThreadPoolExecutor(max_workers=4) as pool:
         ci, cd, jobs, branch = pool.map(fetch, (
-            f"amadeus-home/actions/runs/{run}", url, url + "/jobs", "amadeus-home/branches/main",
+            f"amadeus-lab/actions/runs/{run}", url, url + "/jobs", "amadeus-lab/branches/main",
         ))
     if ci["head_sha"] != sha or ci["workflow_id"] != 385519791 or ci["event"] != "push" or ci["head_branch"] != "main":
         raise ValueError("Unexpected CI source")

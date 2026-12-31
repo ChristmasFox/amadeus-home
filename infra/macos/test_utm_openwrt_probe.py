@@ -15,7 +15,7 @@ class NotificationHelperTests(unittest.TestCase):
     def test_helper_uses_current_main_checkout(self):
         self.assertEqual(
             probe.NOTIFY_HELPER,
-            Path.home() / "future-gadget-lab/amadeus-home/scripts/notify-owner.sh",
+            Path.home() / "future-gadget-lab/amadeus-lab/scripts/notify-owner.sh",
         )
 
     def test_missing_helper_is_reported_without_changing_pending_events(self):

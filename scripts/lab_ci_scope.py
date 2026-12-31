@@ -4,7 +4,7 @@ import os
 import re
 import subprocess
 
-REPO = "ChristmasFox/amadeus-home"
+REPO = "ChristmasFox/amadeus-lab"
 STEAM_PLAYTIME_INPUTS = {
     "plugins/pubg/src/index.ts",
     "plugins/pubg/src/daily-review.ts",

@@ -1,6 +1,6 @@
 # Lab WhatsApp 手机配对码
 
-在 M204 的交互终端进入 amadeus-home。命令只支持已配置且被 WhatsApp 以 401 登出的 Lab 账号。角色参数可选 `mayuri`、`kurisu`、`okabe`。Kurisu 对应 `secondary`。
+在 M204 的交互终端进入 amadeus-lab。命令只支持已配置且被 WhatsApp 以 401 登出的 Lab 账号。角色参数可选 `mayuri`、`kurisu`、`okabe`。Kurisu 对应 `secondary`。
 
 ```sh
 scripts/lab-whatsapp-pair mayuri --check

@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, TextIO
 
-REPOSITORY = "ChristmasFox/amadeus-home"
+REPOSITORY = "ChristmasFox/amadeus-lab"
 REMOTE = "origin"
 BRANCH = "main"
 STATE_ROOT = Path.home() / ".local/state/amadeus/lab-auto-release"

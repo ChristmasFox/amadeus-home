@@ -2,7 +2,7 @@
 # Safe local Git bundle backup; no checkout reset, force push, or service action.
 set -Eeuo pipefail
 if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-  echo 'ERROR: run inside the local amadeus-home repository' >&2
+  echo 'ERROR: run inside the local amadeus-lab repository' >&2
   exit 2
 fi
 ROOT="$(git rev-parse --show-toplevel)"
@@ -12,7 +12,7 @@ if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
   exit 2
 fi
 origin="$(git remote get-url origin)"
-if [[ "$origin" != *ChristmasFox/amadeus-home* ]]; then
+if [[ "$origin" != *ChristmasFox/amadeus-lab* ]]; then
   echo 'ERROR: origin is not the expected repository' >&2
   exit 2
 fi

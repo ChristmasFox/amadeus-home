@@ -54,7 +54,7 @@ class ScopeTests(unittest.TestCase):
         git("commit", "-qm", "rename")
         moved = git("rev-parse", "HEAD")
         run = dict(head_sha=base, workflow_id=385519791, head_branch="main", event="push",
-                   status="completed", conclusion="success", head_repository={"full_name": "ChristmasFox/amadeus-home"})
+                   status="completed", conclusion="success", head_repository={"full_name": "ChristmasFox/amadeus-lab"})
         real = subprocess.check_output
 
         def check(head=docs, **updates):

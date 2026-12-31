@@ -1,8 +1,8 @@
-# Amadeus Home
+# Amadeus Lab
 
 **Lab · 基于 OpenClaw 的自托管 Kurisu，支持 WhatsApp、Telegram 和 PUBG 战绩查询**
 
-[![Community CI](https://github.com/ChristmasFox/amadeus-home/actions/workflows/community-pubg-onboarding.yml/badge.svg)](https://github.com/ChristmasFox/amadeus-home/actions/workflows/community-pubg-onboarding.yml)
+[![Community CI](https://github.com/ChristmasFox/amadeus-lab/actions/workflows/community-pubg-onboarding.yml/badge.svg)](https://github.com/ChristmasFox/amadeus-lab/actions/workflows/community-pubg-onboarding.yml)
 
 > **🚧 社区预览版 / Community Preview**
 >
@@ -124,8 +124,8 @@ Docker Compose v2、Node.js 24+、你自己的 [PUBG Developer API Key](https://
 ### 1. 初始化独立的社区配置
 
 ```bash
-git clone https://github.com/ChristmasFox/amadeus-home.git
-cd amadeus-home
+git clone https://github.com/ChristmasFox/amadeus-lab.git
+cd amadeus-lab
 node scripts/init-community.mjs --model YOUR_CHAT_MODEL
 ```
 
@@ -224,7 +224,7 @@ pnpm check:secrets
 
 ## 状态、反馈与许可
 
-欢迎通过 [GitHub Issues](https://github.com/ChristmasFox/amadeus-home/issues) 提交功能想法与脱敏后的错误信息。
+欢迎通过 [GitHub Issues](https://github.com/ChristmasFox/amadeus-lab/issues) 提交功能想法与脱敏后的错误信息。
 
 **Lab 社区发行待办：** 全新 Linux 主机的真实 WhatsApp + 9Router + PUBG 端到端验收、旧 PR 历史引用的 Support 清理结果和适合公开的脱敏截图。
 
