@@ -398,7 +398,7 @@ test('standalone power observation uses only new samples, never infers shutdown 
   });
   assert.equal(await observePower('wake', () => true, pause), 'online_confirmed');
   assert.equal(now, 1010000);
-  assert.equal(await observePower('shutdown', () => true, pause), 'unreachable');
+  assert.equal(await observePower('shutdown', () => true, pause), 'shutdown_confirmed');
   assert.equal(now, 1035000);
   assert.equal(await observePower('shutdown', () => true, pause), 'shutdown_requested');
   assert.equal(await observePower('wake', () => true, pause), 'wake_sent');
@@ -424,7 +424,7 @@ test('standalone commands edit one originating receipt, reads stay silent', asyn
       messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
       progressText: async (text: string, progress: boolean, receipt: AsyncReceipt) => {
         sends++;
-        assert.equal(text, receipt.ack);
+        assert.equal(text, receipt.ack || receipt.first);
         edits.push(text + '\n\n' + receipt.first);
         receipt.play(async line => { edits.push(line); });
       },
@@ -479,8 +479,9 @@ test('accepted shutdown uses one editable reply through later group messages, cl
     sendText: async (text, progress, theater) => {
       assert.ok(accepted && progress && theater);
       sends++;
-      frames.push(text + '\n\n' + theater.first);
-      theater.play(async line => { frames.push(text + '\n\n' + line); });
+      assert.equal(text, theater.first);
+      frames.push(theater.first);
+      theater.play(async line => { frames.push(line); });
       return { messageId: 'original' };
     },
   };
@@ -496,18 +497,18 @@ test('accepted shutdown uses one editable reply through later group messages, cl
   const tool = tools.get('amadeus_ibm5100_shutdown')!(ctx)!;
   assert.deepEqual((await tool.execute('id', {})).details, { status: 'shutdown_requested' });
   assert.equal(sends, 1);
-  assert.match(frames[0]!, /关机请求已提交。\n\n`🎮 .*00:00/);
+  assert.match(frames[0]!, /^```\n🎮 .*00:00/);
   assert.equal(await plan.delivery.preparePayload({}, { kind: 'final' }), null);
   assert.deepEqual(await plan.delivery.deliver({}, { kind: 'final' }), { visibleReplySent: true });
   assert.equal(plan.finalize({}), true);
   boundary.createWhatsAppPlan({ ...port, messageId: 'unrelated', sendText: async () => assert.fail() });
   turn(main, '其他消息');
   for (let i = 0; i < 4; i++) await tick(5000);
-  assert.match(frames.at(-1)!, /等待监控回报 00:20/);
+  assert.match(frames.at(-1)!, /正在关机 00:20/);
   await tick(5000);
-  assert.match(frames.at(-1)!, /正在复核 00:25/);
+  assert.match(frames.at(-1)!, /正在关机 00:25/);
   await tick(5000);
-  assert.match(frames.at(-1)!, /关机未确认 00:30/);
+  assert.match(frames.at(-1)!, /已关机 00:30/);
   await tick(60000);
   assert.equal(frames.length, 4);
   assert.equal(sends, 1);

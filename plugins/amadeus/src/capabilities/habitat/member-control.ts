@@ -42,19 +42,25 @@ export async function requestControl(personId: string, id: string, action: strin
 }
 
 export async function memberTask(action: string, message: string, id: string, resolve: () => Promise<string | undefined>,
-  infer: Infer, signal: AbortSignal, active: Active, theater?: ReturnType<typeof gameTheater>, send = requestControl): Promise<Reply> {
+  infer: Infer, signal: AbortSignal, active: Active, theater?: ReturnType<typeof gameTheater>, send = requestControl,
+  accepted?: (person: string, id: string) => void): Promise<Reply> {
   const person = await resolve();
   if (!person || !active()) return { status: 'forbidden' };
+  const stepId = (step: string) => createHash('sha256').update(JSON.stringify([id, person, step])).digest('hex');
   const run = async (step: string, appId = 0) => {
     if (await resolve() !== person || !active() || signal.aborted) return { status: 'forbidden' };
-    return send(person, createHash('sha256').update(JSON.stringify([id, person, step])).digest('hex'), step, appId, signal, active);
+    return send(person, stepId(step), step, appId, signal, active);
   };
   if (['library','shutdown','boost_open','boost_pause','boost_status'].includes(action)) {
     const result = await run(action);
-    if (result.status === 'shutdown_requested') theater?.progress('shutting');
+    if (action === 'shutdown' && result.status === 'shutdown_requested') {
+      accepted?.(person, stepId(action));
+      theater?.progress('shutting');
+    }
     return result;
   }
   if (!['launch','close','update','boost_start','prepare'].includes(action)) return { status: 'unsupported' };
+  if (action === 'prepare') theater?.prepare(true, false);
   theater?.progress('inventory');
   const library = await run('library');
   if (!['library', 'library_partial'].includes(library.status)) return {status: library.status};
@@ -69,13 +75,40 @@ export async function memberTask(action: string, message: string, id: string, re
   if (!Value.Check(Type.Object({ appId: Type.Integer() }, { additionalProperties: false }), choice)) return { status: 'ambiguous' };
   const game = games.find(g => g.appId === choice.appId);
   if (!game || !active() || games.filter(g => g.appId === choice.appId).length !== 1) return { status: 'ambiguous' };
+  if (action === 'prepare') theater?.target(game.title);
   if (action === 'prepare' && game.state !== 'installed') return {status: game.state};
   if (action === 'prepare' || action === 'boost_start') {
     theater?.progress('boost');
     const boost = await run('boost_start', game.appId);
     if (action !== 'prepare' || boost.status !== 'accelerated') return boost;
+    theater?.progress('accelerated');
   }
   if (action === 'close') theater?.progress('closing');
   if (action === 'launch' || action === 'prepare') theater?.progress('launch');
   return run(action === 'prepare' ? 'launch' : action, game.appId);
+}
+
+// A shutdown is delivered on a live push. Only after that acknowledgement
+// can expiry of the collector's 15-second heartbeat window mean powered off.
+export async function shutdownHeartbeat(personId: string, id: string, signal: AbortSignal,
+  active: Active, transport = fetch, token = () => readPrivateToken('/run/secrets/amadeus_collector_token')) {
+  const secret = await token();
+  if (!secret || !active()) return;
+  const read = async (path: string, params: object) => {
+    const res = await transport('http://collector:19284/internal/' + path, {
+      method: 'POST', redirect: 'error', signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + secret },
+      body: JSON.stringify({ personId, ...params }),
+    });
+    const data: unknown = res.ok && await res.json();
+    return active() && record(data) ? data : undefined;
+  };
+  const data = await read('query', {});
+  if (data?.state !== 'bound' || typeof data.ageSeconds !== 'number' ||
+      !Number.isSafeInteger(data.ageSeconds) || data.ageSeconds < 0) return;
+  const sampledAt = Date.now() / 1000;
+  if (data.ageSeconds <= 15) return { sampledAt, status: 'ok' };
+  // Unbinding deletes the device-scoped job. Never submit again during observation.
+  const receipt = await read('control', { op: 'receipt', id, action: 'shutdown', appId: 0 });
+  if (receipt?.status === 'shutdown_requested') return { sampledAt, status: 'unreachable' };
 }

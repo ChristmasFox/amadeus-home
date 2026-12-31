@@ -1,3 +1,7 @@
+import { setImmediate } from 'node:timers/promises';
+import { COMPLETION_PORTS_GLOBAL } from '../src/delivery-boundary.js';
+import type { AsyncReceipt } from '../src/async-receipt.js';
+import { gameTheater } from '../src/capabilities/ibm5100/game-theater.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -18,7 +22,7 @@ type Factory = (context: unknown) => { execute(id: string, raw: unknown): Promis
 
 const key = 'a'.repeat(64);
 type Hook = (event: object, context: object) => void;
-function fixture(decision: unknown = { action: 'wake' }) {
+function fixture(decision: unknown = { action: 'wake' }, state = 'online', heartbeat = shutdownHeartbeat) {
   const hooks: Record<string, Hook> = {};
   let tool!: Factory;
   const calls: string[] = [];
@@ -28,9 +32,9 @@ function fixture(decision: unknown = { action: 'wake' }) {
     registerTool(factory: Factory) { tool = factory; },
   } as unknown as OpenClawPluginApi;
   registerCloudPc(api, async () => decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
-    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? 'online' : action === 'shutdown' ? 'shutdown_requested' : 'wake_sent'; },
+    () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? state : action === 'shutdown' ? 'shutdown_requested' : 'wake_sent'; },
     async (_, turn) => turn.identities.includes(dm.requesterSenderId) ? 'one' : 'two',
-    async (person, _id, action) => { calls.push(person + '/' + action); return {status:'shutdown_requested'}; });
+    async (person, _id, action) => { calls.push(person + '/' + action); return {status:'shutdown_requested'}; }, heartbeat);
   function turn(route: typeof dm | typeof main, body: string, flags = {}, prompt = {}) {
     const messageId = randomUUID();
     const runId = randomUUID();
@@ -142,7 +146,7 @@ test('only authorized wake signs live WOL, status remains read-only and failures
   assert.deepEqual(calls, ['status', 'wake', 'wake']);
 });
 
-import { memberTask, requestControl } from '../src/capabilities/habitat/member-control.js';
+import { memberTask, requestControl, shutdownHeartbeat } from '../src/capabilities/habitat/member-control.js';
 
 test('second member can only shut down their own binding and cannot select a target', async () => {
   const { tool, turn, calls } = fixture({action:'shutdown'});
@@ -192,4 +196,88 @@ test('two group turns stay isolated while the same sender supersedes a stale req
   await second.execute('second',{action:'shutdown'});
   await first.execute('first',{action:'shutdown'});
   assert.deepEqual(calls,['two/shutdown','one/shutdown']);
+});
+
+test('bound member shutdown confirms two offline samples with one submission and one receipt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const { tool, turn, calls } = fixture({ action: 'shutdown' }, 'offline');
+  const ctx = turn(dm, '关掉我的电脑');
+  const frames: string[] = [];
+  const registry = globalThis as Record<string, unknown>;
+  const old = registry[COMPLETION_PORTS_GLOBAL];
+  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+    messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
+    progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
+      frames.push(text);
+      receipt.play(async body => { frames.push(body); });
+    },
+  }]]);
+  await tool(ctx)!.execute('shutdown', { action: 'shutdown' });
+  for (const label of ['正在关机', '已关机']) {
+    t.mock.timers.tick(5000);
+    await setImmediate();
+    assert.ok(frames.at(-1)?.includes('「' + label));
+  }
+  assert.equal(frames.length, 3);
+  assert.deepEqual(calls, ['one/shutdown', 'status', 'status']);
+});
+
+test('member preparation includes only the selected library game, boost and launch', async () => {
+  const frames: string[] = [];
+  const scene = gameTheater(() => true, async receipt => {
+    frames.push(receipt.first);
+    receipt.play(async body => { frames.push(body); });
+  });
+  const reply = await memberTask('prepare', 'private', 'id', async () => 'person',
+    async () => ({ appId: 30 }), AbortSignal.timeout(1000), () => true, scene,
+    async (_person, _id, action) => action === 'library'
+      ? { status: 'library', detail: '30 Orbit | installed | 0/0' }
+      : { status: action === 'boost_start' ? 'accelerated' : 'running' });
+  await scene.finish(reply.status);
+  assert.match(frames.at(-1)!, /\nOrbit\n├ 雷神加速已开启 ✅\n└ 游戏已启动 ✅/);
+  assert.ok(frames.every(frame => !frame.includes('private') && !frame.includes('IBM') && !frame.includes('Steam 已就绪')));
+});
+
+test('ordinary member shutdown follows their own heartbeat without a router or another submission', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const ages = [5, 10, 15, 20, 25];
+  const receipts: string[] = [];
+  const { tool, turn, calls } = fixture({ action: 'shutdown' }, 'online', (person, id, signal, active) =>
+    shutdownHeartbeat(person, id, signal, active, async (url, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (String(url).endsWith('/query')) return Response.json({ state: 'bound', ageSeconds: ages.shift() });
+      receipts.push([body.personId, body.op, body.action, body.id].join('/'));
+      return Response.json({ status: 'shutdown_requested' });
+    }, async () => 'fixture'));
+  const ctx = turn(main, '把我的机器关掉', { senderE164: '+12025550124' });
+  const frames: string[] = [];
+  const registry = globalThis as Record<string, unknown>;
+  const old = registry[COMPLETION_PORTS_GLOBAL];
+  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+    messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
+    progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
+      frames.push(text);
+      receipt.play(async body => { frames.push(body); });
+    },
+  }]]);
+  await tool(ctx)!.execute('shutdown', { action: 'shutdown' });
+  for (let i = 1; i <= 5; i++) {
+    t.mock.timers.tick(5000);
+    await setImmediate();
+    assert.ok(frames.at(-1)?.includes(i === 5 ? '「已关机' : '「正在关机'));
+  }
+  assert.deepEqual(calls, ['two/shutdown']);
+  assert.equal(receipts.length, 2);
+  assert.match(receipts[0]!, /^two\/receipt\/shutdown\/[a-f0-9]{64}$/);
+  assert.equal(receipts[0], receipts[1]);
+});
+
+test('missing heartbeat, unbound device or lost receipt never confirms shutdown', async () => {
+  for (const data of [{ state: 'bound' }, { state: 'unbound', ageSeconds: 20 }, { state: 'bound', ageSeconds: 30 }]) {
+    const result = await shutdownHeartbeat('p', 'id', AbortSignal.timeout(1000), () => true,
+      async url => Response.json(String(url).endsWith('/query') ? data : { status: 'unknown' }), async () => 'fixture');
+    assert.equal(result, undefined);
+  }
 });

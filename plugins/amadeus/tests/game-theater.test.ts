@@ -22,7 +22,7 @@ test('one editable code receipt follows the actual game stages and never forward
   await receipt.finish('running');
   receipt.progress('steam');
   assert.equal(sends, 1);
-  assert.ok(frames.every(f => /^`🎮 .*「.+ \d\d:\d\d」`$/u.test(f)));
+  assert.ok(frames.every(f => /^```\n🎮 .*「.+ \d\d:\d\d」\n```$/u.test(f)));
   for (const stage of ['wake', 'steam', 'already', 'running'] as const)
     assert.ok(frames.some(f => gameStories[stage].some(scene => f.includes(scene[0]))));
   assert.ok(frames.some(f => f.includes('已加速 · 跳过')));
@@ -122,9 +122,9 @@ test('clock stays anchored after events, retries only an edit and continues beyo
   theater.progress('awake');
   await setImmediate();
   await tick(1000);
-  assert.match(frames.at(-1)!, /已上线 00:08/);
+  assert.match(frames.at(-1)!, /已开机 00:08/);
   await tick(12000);
-  assert.match(frames.at(-1)!, /已上线 00:20/);
+  assert.match(frames.at(-1)!, /已开机 00:20/);
   for (let i = 0; i < 9; i++) await tick(20000);
   assert.match(frames.at(-1)!, /03:20/);
   await theater.finish('running');
@@ -144,5 +144,69 @@ test('remote PC rehearsal edits only the original receipt and never claims deliv
     await theater.finish(stage === 'previewWake' ? 'preview_wake' : 'preview_shutdown');
     assert.match(frames[0]!, /Fixture/);
     assert.ok(frames.every(frame => frame.includes('演练') && frame.includes('未') && !frame.includes('IBM')));
+  }
+});
+
+function capture() {
+  const frames: string[] = [];
+  const theater = gameTheater(() => true, async r => {
+    assert.equal(r.ack, '');
+    frames.push(r.first);
+    r.play(async frame => { frames.push(frame); });
+  });
+  return { theater, frames };
+}
+
+test('one fenced frame retains the real progress, validated title and completed steps', async () => {
+  const { theater, frames } = capture();
+  theater.prepare(true, true);
+  theater.progress('wake');
+  assert.match(frames[0]!, /IBM-5100 正在开机 ⏳/);
+  theater.progress('awake');
+  theater.target('Orbit');
+  for (const stage of ['steam', 'ready', 'boost', 'accelerated', 'launch', 'submitted'] as const) {
+    theater.progress(stage);
+    await setImmediate();
+  }
+  await theater.finish('running');
+  assert.ok(frames.every(f => f.startsWith('```\n🎮 ') && f.endsWith('\n```') && f.split('```').length === 3));
+  for (const line of ['Steam 等待就绪 ⏳', '雷神正在加速 ⏳', '游戏正在启动 ⏳'])
+    assert.ok(frames.some(frame => frame.includes(line)));
+  assert.match(frames.at(-1)!, /「准备就绪 /);
+  assert.deepEqual(frames.at(-1)!.split('\n').slice(2), [
+    '', 'Orbit', '├ IBM-5100 已开机 ✅', '├ Steam 已就绪 ✅', '├ 雷神加速已开启 ✅', '└ 游戏已启动 ✅', '```',
+  ]);
+});
+
+test('skipped, blocked and unconfirmed steps never invent a launch or Steam check', async () => {
+  for (const status of ['steam_login', 'launch_requested', 'running']) {
+    const { theater, frames } = capture();
+    theater.prepare(status !== 'launch_requested', true);
+    theater.progress('online');
+    theater.target('Orbit\n```@');
+    if (status === 'running') {
+      theater.progress('existing');
+      theater.progress('boost');
+      theater.progress('already');
+    } else {
+      theater.progress('steam');
+      if (status === 'launch_requested') {
+        theater.progress('ready');
+        theater.progress('launch');
+      }
+    }
+    await theater.finish(status);
+    const final = frames.at(-1)!;
+    assert.ok(final.includes('\nOrbit\n├ IBM-5100 已在线 ✅'));
+    assert.doesNotMatch(final, /⏳|游戏已启动/);
+    if (status === 'steam_login') assert.match(final, /Steam 需要登录 ❌\n├ 雷神加速未执行\n└ 游戏未启动/);
+    if (status === 'launch_requested') {
+      assert.doesNotMatch(final, /雷神/);
+      assert.match(final, /游戏启动未确认 ⚠️/);
+    }
+    if (status === 'running') {
+      assert.doesNotMatch(final, /Steam/);
+      assert.match(final, /雷神已在加速 ✅\n└ 游戏已在运行 ✅/);
+    }
   }
 });

@@ -9,7 +9,7 @@ import { mainLabGroup } from '../../lab-events.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { collectorPerson } from '../collector/register.js';
-import { command as parameters, memberInstructions as instructions, memberTask, requestControl } from './member-control.js';
+import { command as parameters, memberInstructions as instructions, memberTask, requestControl, shutdownHeartbeat } from './member-control.js';
 import { Value } from 'typebox/value';
 import { configFor, ownerRouting } from '../../config.js';
 import { isOwnerDirectSession } from '../../dm-digest.js';
@@ -67,7 +67,8 @@ export async function submitPc(action: string, id: string, key: string, signal: 
 }
 
 export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structured(api.config),
-  grant = load, group = () => mainLabGroup(configFor(api).labChatterGroupTargetFile), send = submitPc, resolve = collectorPerson, control = requestControl) {
+  grant = load, group = () => mainLabGroup(configFor(api).labChatterGroupTargetFile), send = submitPc, resolve = collectorPerson, control = requestControl,
+  heartbeatSample = shutdownHeartbeat) {
   api.on('before_dispatch', (event, ctx) => {
     const { sessionKey: session, messageId, accountId: account, senderId: sender } = ctx;
     if (!session || !account || account !== ownerRouting(api).ownerWhatsappAccountId || ctx.channelId !== 'whatsapp') return;
@@ -144,6 +145,20 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
       return main === group() && (turn.to === personal || turn.to === main) &&
         (!g || (now?.phone === personal && now.key === g.key && now.alias === g.alias && now.group === main));
     };
+    type Sample = NonNullable<Parameters<typeof observePower>[4]>;
+    function routerSample(key: string): Sample {
+      return async deadline => {
+        const id = createHash('sha256').update(randomUUID()).digest('hex');
+        const state = await send('status', id, key, AbortSignal.timeout(Math.max(1, Math.min(10000, deadline - Date.now()))), permitted);
+        if (state !== 'online' && state !== 'offline') throw new Error('unknown');
+        return { sampledAt: Date.now() / 1000, status: state === 'online' ? 'ok' : 'unreachable' };
+      };
+    }
+    function followPower(action: 'wake' | 'shutdown', sample: Sample, theater: ReturnType<typeof gameTheater>) {
+      const pending = action === 'wake' ? 'wake_sent' : 'shutdown_requested';
+      void observePower(action, permitted, undefined, theater.progress, sample)
+        .then(state => theater.finish(state ?? pending)).catch(() => theater.finish(pending));
+    }
     const valid = () => permitted() &&
         turns.get(JSON.stringify([turn.session, turn.owner])) === turn && ctx.sessionKey === turn.session && fresh(turn.at) &&
         ctx.agentId === 'main' && ctx.messageChannel === 'whatsapp' && ctx.agentAccountId === turn.account &&
@@ -173,11 +188,18 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
               identities: [...new Set([turn.sender, personal, turn.owner + '@s.whatsapp.net'])] });
             const timeout = AbortSignal.timeout(95000);
             const progress = turnProgress(turn);
-            const scene = decision.action === 'update' ? undefined : progress && gameTheater(current, r => progress(r.ack, true, r), Date.now, undefined, g?.alias ?? '你的电脑');
+            const scene = decision.action === 'update' ? undefined : progress && gameTheater(decision.action === 'shutdown' ? permitted : current, r => progress(r.ack || r.first, true, r), Date.now, undefined, g?.alias ?? '你的电脑');
+            let sample = g && routerSample(g.key);
             let outcome = 'unknown';
             try {
               const reply = await memberTask(decision.action, turn.body, id, who, infer,
-                signal ? AbortSignal.any([signal, timeout]) : timeout, current, scene, control);
+                signal ? AbortSignal.any([signal, timeout]) : timeout, current, scene, control, (person, job) => {
+                  sample ??= async deadline => {
+                    if (await who() !== person || !permitted()) return;
+                    const signal = AbortSignal.timeout(Math.max(1, Math.min(5000, deadline - Date.now())));
+                    return heartbeatSample(person, job, signal, permitted);
+                  };
+                });
               if (!current()) return result('unknown');
               // Only the legacy pinned machine can use the signed pre-upgrade path.
               // An unavailable reply means no generic request was accepted.
@@ -190,7 +212,9 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
               return textResult(JSON.stringify(reply), reply);
             } finally {
               await scene?.sent();
-              await scene?.finish(outcome);
+              if (scene && sample && decision.action === 'shutdown' && outcome === 'shutdown_requested' && current()) {
+                followPower('shutdown', sample, scene);
+              } else await scene?.finish(outcome);
             }
           }
           if (!g) return result('unsupported');
@@ -202,7 +226,7 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
           const action = decision.action;
           if (action === 'status') return result(status);
           const progress = turnProgress(turn);
-          const theater = progress && gameTheater(permitted, r => progress(r.ack, true, r), Date.now, undefined, g.alias);
+          const theater = progress && gameTheater(permitted, r => progress(r.ack || r.first, true, r), Date.now, undefined, g.alias);
           const preview = 'preview_wake';
           if (status === preview) {
             theater?.progress('previewWake');
@@ -213,12 +237,7 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
             return result('already_online');
           } else if (theater && status === 'wake_sent') {
             theater.progress('wake');
-            void observePower(action, permitted, undefined, theater.progress, async deadline => {
-              const id = createHash('sha256').update(randomUUID()).digest('hex');
-              const state = await send('status', id, g.key, AbortSignal.timeout(Math.max(1, Math.min(10000, deadline - Date.now()))), permitted);
-              if (state !== 'online' && state !== 'offline') throw new Error('unknown');
-              return { sampledAt: Date.now() / 1000, status: state === 'online' ? 'ok' : 'unreachable' };
-            }).then(state => theater.finish(state ?? 'unknown')).catch(() => theater.finish('unknown'));
+            followPower(action, routerSample(g.key), theater);
             await theater.sent();
             return result(status);
           }

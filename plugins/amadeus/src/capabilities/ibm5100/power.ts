@@ -92,13 +92,13 @@ export async function observePower(action: 'wake' | 'shutdown', permitted: () =>
     if (Date.now() >= deadline) break;
     try {
       const data = await sample(deadline);
-      if (!record(data) || typeof data.sampledAt !== 'number') continue;
+      if (!record(data) || typeof data.sampledAt !== 'number') { misses = 0; continue; }
       const stamp = data.sampledAt * 1000;
-      if (!Number.isFinite(stamp) || stamp <= last || stamp > Date.now() + 999 || Date.now() - stamp > 10_000) continue;
+      if (!Number.isFinite(stamp) || stamp <= last || stamp > Date.now() + 999 || Date.now() - stamp > 10_000) { misses = 0; continue; }
       last = stamp;
       if (action === 'wake' && data.status === 'ok') return 'online_confirmed';
       misses = data.status === 'unreachable' ? misses + 1 : 0;
-      if (action === 'shutdown' && misses >= 2) return 'unreachable';
+      if (action === 'shutdown' && misses >= 2) return 'shutdown_confirmed';
       if (action === 'shutdown') progress?.(misses ? 'checkingOffline' : 'shutting');
     } catch { misses = 0; }
   }
@@ -233,16 +233,17 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
             // The editor belongs to the original provider message. A later group turn
             // may replace the discovery port, but cannot redirect an existing edit.
             const attached = () => background ? permittedLater() : permitted(turn);
-            const theater = send && gameTheater(attached, async receipt => send(receipt.ack, true, receipt),
+            const theater = send && gameTheater(attached, async receipt => send(receipt.ack || receipt.first, true, receipt),
               Date.now, event => api.logger?.info?.('amadeus ibm5100 receipt ' + event));
             let outcome = 'unavailable';
             try {
               if (action !== 'wake' && action !== 'shutdown') {
                 const request = action === 'prepare'
                   ? { ...raw as { game: string; boost: boolean }, action } as const : gameOperation(action, raw);
+                if (request.action === 'prepare') theater?.prepare(request.boost, true);
                 const details = await runGame(request, {
                   key, id, infer, signal: limit, current, approve: () => { approved = true; },
-                  ...(theater && { progress: theater.progress }),
+                  ...(theater && { progress: theater.progress, target: theater.target }),
                 });
                 outcome = details.status;
                 return textResult(JSON.stringify(details), details);

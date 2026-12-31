@@ -12,6 +12,7 @@ type Execution = {
   current: () => boolean;
   approve: () => void;
   progress?: (stage: import('./game-theater.js').Stage) => void;
+  target?: (name: string) => void;
   pause?: (ms: number) => Promise<void>;
 };
 type Inventory = NonNullable<Awaited<ReturnType<typeof installedGames>>>;
@@ -109,6 +110,7 @@ export async function runGame(request: GameRequest, ctx: Execution) {
   if (!game) return result('ambiguous');
   if (!ctx.current()) return result('forbidden');
   ctx.approve();
+  if (request.action === 'prepare') ctx.target?.(game.name);
   const { appId, state } = game;
   if (request.action === 'close') {
     const status = await submit({ action: 'close', appId }, ctx.id, ctx.key, ctx.signal);
