@@ -134,6 +134,30 @@ class PipelineTest(unittest.TestCase):
             run()
             self.assertEqual(edit.call_count, 2)
 
+    def test_snapshot_interruption_reuses_only_unchanged_verified_movie(self):
+        from automation import deliver
+        self.collect(FIRST)
+        self.collect(SECOND)
+        item = self.accept(self.record())
+        movie = daily.reconcile(self.home, DAY, now=NOW, automatic=True)
+        ready = day.verify(self.home.state, self.home.archive, DAY, self.home.player_id, now=NOW)
+        for reason in ("second_check_required", "source_stale"):
+            waiting = dict(ready, status="waiting", reason=reason)
+            with patch.object(day, "verify", return_value=waiting):
+                self.assertEqual(daily.reconcile(self.home, DAY, now=NOW, automatic=True)["status"], "reused")
+                self.assertEqual(deliver.current(self.home, DAY)["id"], movie["id"])
+                with patch.object(ingest, "pending", return_value=[dict(requested_at=None)]):
+                    self.assertIsNone(deliver.current(self.home, DAY))
+                with patch.object(daily, "_choices", return_value={"exclude": [item["sha256"]]}):
+                    self.assertIsNone(deliver.current(self.home, DAY))
+        for changes in (dict(reason="roster_changed"), dict(revision="new"),
+                        dict(gaps={"match":"missing"}), dict(verified=0)):
+            with patch.object(day, "verify", return_value=dict(waiting, **changes)):
+                self.assertIsNone(deliver.current(self.home, DAY))
+        with patch.object(day, "verify", return_value=waiting):
+            Path(item["path"]).touch()
+            self.assertIsNone(deliver.current(self.home, DAY))
+
     def test_midnight_pending_upload_original_replay_and_on_demand_narration(self):
         self.collect(FIRST)
         self.assertEqual(self.run_day(FIRST)["reason"], "second_check_required")

@@ -15,6 +15,7 @@ from clips import caption, daily, day, ingest_wire, jobs, mobile, notify, render
 from clips.home import Home
 
 HERE = Path(__file__).resolve().parent
+PREFLIGHT_TIME = time(9, 20)
 SEND_TIME = time(9, 30)
 LIMIT = 96_000_000
 PROFILE = "1080p60-6m-v1"
@@ -37,7 +38,7 @@ def current(h, d):
     if daily._marker(h, d, "lock").get("pinned"):
         return None
     report = day.verify(h.state, h.archive, d, h.player_id)
-    if report["status"] != "ready":
+    if report["status"] != "ready" and not daily.verified_edition(report, completed):
         return None
     pending, catalog, choices = daily._inputs(h, report)
     if pending:
@@ -109,16 +110,23 @@ def deliver(h, d, machine, now=None):
     work = h.state / "automation"
     receipt, uncertain = work / (d + ".sent"), work / (d + ".sending")
     cache, stamp = work / (d + ".mobile"), work / (d + ".mobile.json")
-    if not due(d, started) and stamp.is_file() and cache.is_file():
+    preflight = started.astimezone(day.SHANGHAI).time() >= PREFLIGHT_TIME
+    if not preflight and not due(d, started) and stamp.is_file() and cache.is_file():
         meta = ingest_wire.read_json(stamp)
         if (meta.get("profile") == PROFILE and meta.get("id")
                 and meta["id"] == daily._marker(h, d, "completed").get("job")
                 and meta.get("bytes") == cache.stat().st_size):
             return
     movie = current(h, d)
+    if not movie and preflight and not due(d, started):
+        # Wake the watcher even if no directory changed since the last attempt.
+        if not daily._marker(h, d, "recheck").get("preflight"):
+            daily._marker(h, d, "recheck", {"preflight": True})
     if not movie or not prepare(h, movie, cache, stamp):
         return
     text = comment(work, d, movie, machine)
+    if preflight and not due(d, started):
+        print(d, "preflight ready", movie["id"][:12], file=sys.stderr)
     if not due(d, clock()) or (current(h, d) or {}).get("id") != movie["id"]:
         return
     raw = cache.read_bytes()

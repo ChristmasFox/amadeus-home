@@ -43,6 +43,22 @@ PLAN
   exit 0
 fi
 
+# Each attempt builds a fresh SQLite backup and releases its own lock on exit.
+if [[ "${PUBG_SNAPSHOT_ATTEMPT:-}" == "" ]]; then
+  for delay in 0 60 180 300; do
+    if (( delay )); then
+      echo "INTELLIGENCE_SNAPSHOT=retry delay_seconds=$delay" >&2
+      sleep "$delay"
+    fi
+    if PUBG_SNAPSHOT_ATTEMPT=1 /bin/bash "$0" "$@"; then
+      exit 0
+    else
+      failure=$?
+    fi
+  done
+  exit "$failure"
+fi
+
 mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
 LOCK="$STATE_DIR/.refresh.lock"

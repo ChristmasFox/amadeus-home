@@ -139,6 +139,15 @@ def preview(home: Home, date: str, *, now: datetime | None = None, manual=False)
     return {"status": "preview", "pending": len(pending), "edit": edit, "events": events}
 
 
+def verified_edition(report, completed):
+    """A freshness interruption cannot invalidate identical, previously verified evidence."""
+    return bool(completed.get("analysis") and completed.get("job")
+                and completed.get("revision") == report["revision"]
+                and report["status"] == "waiting"
+                and report["reason"] in {"second_check_required", "source_stale"}
+                and not report["gaps"] and report["expected"] == report["verified"] > 0)
+
+
 def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=False) -> dict:
     if not home.player_id:
         raise ValueError("player_required")
@@ -153,6 +162,16 @@ def reconcile(home: Home, date: str, *, now: datetime | None = None, automatic=F
     facts = {k: report[k] for k in ("expected", "verified")}
     revision = report["revision"]
     completed = _marker(home, date, "completed")
+    if verified_edition(report, completed):
+        if _marker(home, date, "lock").get("pinned"):
+            return {"day": date, "status": "pinned"}
+        home.check_storage()
+        pending, catalog, choices = _inputs(home, report)
+        if not pending and analysis_key(home, report, catalog, choices) == completed["analysis"]:
+            movie = jobs.latest(home.exports, date)
+            if movie and movie["id"] == completed["job"]:
+                return {"day": date, "status": "reused", "id": movie["id"], "path": movie["path"],
+                        "reason": "verified_edition"}
     if completed and (completed.get("revision") != revision or report["status"] != "ready"):
         _marker(home, date, "completed", {})
     prior = _marker(home, date, "receipt").get("reported")

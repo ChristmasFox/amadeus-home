@@ -99,9 +99,20 @@ class AutomationTests(unittest.TestCase):
         self.tick("02:00")
         self.send.assert_not_called()
 
+    def test_preflight_repairs_same_size_corruption_without_sending(self):
+        self.tick("01:00")
+        cache = self.work / (self.d + ".mobile")
+        cache.write_bytes(b"broken!")
+        self.tick("01:20")
+        self.assertEqual(cache.read_bytes(), b"fixture")
+        self.send.assert_not_called()
+        self.tick("01:30")
+        self.send.assert_called_once()
+
     def test_rollback_on_bootstrap_failure(self):
         specs = list(install.plans(self.root, Path("/bin/python")))
-        self.assertEqual(plistlib.loads(specs[-1][1])["StartCalendarInterval"], {"Hour": 9, "Minute": 30})
+        self.assertEqual(plistlib.loads(specs[-1][1])["StartCalendarInterval"],
+                         [{"Hour": 9, "Minute": 20}, {"Hour": 9, "Minute": 30}])
         base = self.root / "agents"
         base.mkdir()
         for name, _ in specs:

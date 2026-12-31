@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from clips import ingest_wire
 from clips.home import Home
-from automation.deliver import SEND_TIME
+from automation.deliver import PREFLIGHT_TIME, SEND_TIME
 
 MODES = {"intelligence-lab-refresh": "refresh", "clips-receive": "watch", "clips-delivery": "send"}
 
@@ -34,7 +34,8 @@ def plans(state, python):
             spec.update(RunAtLoad=True, KeepAlive=True, ThrottleInterval=12, ProcessType="Background")
         else:
             spec.update(RunAtLoad=True, ProcessType="Background", StartInterval=90,
-                        StartCalendarInterval={"Hour": SEND_TIME.hour, "Minute": SEND_TIME.minute})
+                        StartCalendarInterval=[{"Hour": t.hour, "Minute": t.minute}
+                                               for t in (PREFLIGHT_TIME, SEND_TIME)])
         yield label, plistlib.dumps(spec)
 
 
