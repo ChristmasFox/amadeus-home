@@ -6,6 +6,7 @@ import { cappedStickerOrder } from './art-failure.js';
 import { foregroundArt } from './sticker-stock.js';
 import { structured, record } from './intent/structured.js';
 import { decide } from './intent/review.js';
+import { playDuelSticker } from './duel-play.js';
 import { StickerDuel } from './sticker-duel.js';
 import { StickerChoice } from './sticker-choice.js';
 import { deliverSticker, type StickerRequest, type StickerDeliveryOptions } from './sticker.js';
@@ -81,6 +82,7 @@ export type WhatsAppDeliveryPort = Readonly<{
   artRecentContext?: readonly ArtReferenceContextItem[];
   preferredArtist?: string;
   inboundSticker?: string;
+  inboundTimestampMs?: number;
   sendSavedSticker?(bytes: Buffer, batch?: boolean): Promise<DeliveryReceipt>;
   referenceImages?: readonly string[];
   deferAnimation?(job: Promise<void>): void;
@@ -105,6 +107,7 @@ export type DeliveryBoundaryOptions = Readonly<StickerDeliveryOptions & {
   captionEnricher?: ImageCaptionEnricher;
   lifecycleMessageEnricher?: ImageGenerationMessageEnricher;
   intentFetch?: typeof fetch;
+  duelFetch?: typeof fetch;
   directArtReceiptCompleter?: Completer;
 }>;
 const settlement = deliverySettlementState;
@@ -1017,6 +1020,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
       completionPorts.set(port.sessionKey, { messageId: port.messageId, progressText, openMayuri: port.openMayuri, beginAnimationStatus, accountId: port.accountId, conversationId: port.conversationId, send: settleTyped, beginImageStatus: port.beginImageStatus, endImageStatus: port.endImageStatus, expiresAt: Date.now() + 30 * 60_000 });
       if (completionPorts.size > 1024) completionPorts.delete(completionPorts.keys().next().value!);
       return {
+        playDuelSticker: (active: () => boolean) => playDuelSticker(api, stickerDuel, port, configFor(api).labLifeStateFile,
+          () => !finalized && !port.inboundVoice && boundary.groupRoundsEnabled(port.conversationId) && active(), options.duelFetch),
         async resumeWhatsAppDelivery(envelope: DeliveryEnvelope, video?: string, delegatedVideo = false) {
           if (!validateDeliveryEnvelope(envelope) || envelope.channel !== 'whatsapp' || envelope.sessionKey !== port.sessionKey || envelope.origin === 'media_completion') throw new Error('invalid_recovery_envelope');
           if (delegatedVideo) {

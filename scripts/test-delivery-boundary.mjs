@@ -1651,6 +1651,60 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
   await port.sendSavedSticker(motion);
   await port.sendSticker(bytes, '出招');
   assert.equal(port.sendStickerPack, undefined);
+  {
+    const create = duelBoundary.createWhatsAppPlan;
+    const prior = hooks.visible;
+    hooks.visible = false;
+    duelBoundary.stickerDuel = { turn: () => ({ account: 'secondary', number: 2, sticker: true }) };
+    const source = { groupJid: group, senderJid: participant, fromMe: false, batched: false, forwarded: false };
+    const media = { kind: 'sticker', path: '/inbound/one.webp', contentType: 'image/webp' };
+    const inbound = { ...input.inbound, media: [media], context: { amadeusHabitatWhatsAppEvent: source } };
+    const events = [];
+    const turn = {
+      active: true, sending() { events.push('sending'); }, delivered() { events.push('delivered'); },
+    };
+    const request = { ...input, inbound, amadeusTurn: turn,
+      dispatchReplyFromConfig: async () => { events.push('agent'); return {}; },
+      transport: { ...input.transport,
+        reply: async () => { events.push('text'); return { providerAccepted: true, messageId: 'text' }; },
+        sendMedia: async (payload, options) => {
+          assert.deepEqual(payload.sticker, bytes);
+          assert.match(options.messageId, /^handoff-/);
+          events.push('send');
+          return { providerAccepted: true, messageId: options.messageId };
+        },
+      },
+    };
+    for (const outcome of ['sent', 'empty', 'failed', 'stale']) {
+      duelBoundary.createWhatsAppPlan = p => ({
+        ...create(p),
+        async playDuelSticker(active) {
+          assert.ok(active());
+          assert.equal(p.inboundSticker, media.path);
+          events.push('pick');
+          if (outcome === 'sent') {
+            assert.ok((await p.sendSavedSticker(bytes)).messageId);
+            p.delivered();
+          }
+          return outcome;
+        },
+      });
+      const plan = make(request);
+      const result = await plan.dispatchReplyFromConfig({});
+      if (outcome !== 'empty') assert.equal(plan.finalize(result), outcome === 'sent');
+      assert.deepEqual(events.splice(0), outcome === 'sent' ? ['pick', 'sending', 'send', 'delivered']
+        : outcome === 'empty' ? ['pick', 'agent'] : ['pick']);
+    }
+    for (const change of [{ fromMe: true }, { batched: true }, { forwarded: true }, { senderJid: 'other' }, { groupJid: 'other' }]) {
+      const context = { amadeusHabitatWhatsAppEvent: { ...source, ...change } };
+      assert.equal(make({ ...request, inbound: { ...inbound, context } }).dispatchReplyFromConfig, undefined);
+    }
+    assert.equal(make({ ...request, inbound: { ...inbound, media: [media, media] } }).dispatchReplyFromConfig, undefined);
+    assert.equal(make({ ...request, amadeusTurn: undefined }).dispatchReplyFromConfig, undefined);
+    duelBoundary.createWhatsAppPlan = create;
+    hooks.visible = prior;
+    console.log('WHATSAPP_DUEL_SINGLE_DISPATCH=passed');
+  }
   delete duelBoundary.stickerDuel;
   const sticker = { kind: 'sticker', path: '/inbound/saved.webp', contentType: 'image/webp' };
   for (const accountId of ['secondary', 'mayuri', 'okabe']) {

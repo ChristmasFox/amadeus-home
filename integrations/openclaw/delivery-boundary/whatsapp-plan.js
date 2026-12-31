@@ -531,10 +531,10 @@ function createWhatsAppReplyPlan(params) {
   }
   const direct = params.transport.conversationKind === 'direct' && sessionKey?.includes(':direct:');
   const humanGroup = companionTurn?.human && companionTurn.chatJid === params.inbound.conversation.id;
-  const audioSource = params.inbound.context?.amadeusHabitatWhatsAppEvent;
+  const nativeSource = params.inbound.context?.amadeusHabitatWhatsAppEvent;
   const transcript = params.inbound.context?.transcript;
-  const artTranscript = humanGroup && inboundVoice && audioSource?.groupJid === companionTurn.chatJid &&
-    audioSource.forwarded === false && audioSource.fromMe === false && audioSource.batched === false &&
+  const artTranscript = humanGroup && inboundVoice && nativeSource?.groupJid === companionTurn.chatJid &&
+    nativeSource.forwarded === false && nativeSource.fromMe === false && nativeSource.batched === false &&
     typeof transcript === 'string' ? transcript.trim() : undefined;
   const round = humanGroup && boundary.stickerDuel?.turn(companionTurn.chatJid, messageId);
   const duel = round && round.account === params.route.accountId && round.number > 0;
@@ -655,6 +655,7 @@ function createWhatsAppReplyPlan(params) {
     artRequest: humanGroup && !inboundVoice ? params.inbound.message?.rawBody?.trim() : undefined,
     artTranscript,
     artRecentContext: artRecentContext?.length ? artRecentContext : undefined,
+    inboundTimestampMs: params.inbound.event?.timestamp,
     inboundSticker: (direct || humanGroup) && attachment?.kind === 'sticker' ? attachment.path : undefined,
     sendStickerPack: allowPack ? async pack => receipt(await params.transport.sendMedia(
       { amadeusStickerPack: pack }, packOptions(params.route.accountId, pack))) : undefined,
@@ -901,9 +902,20 @@ function createWhatsAppReplyPlan(params) {
       ...(voiceTs !== undefined ? { timestampMs: voiceTs } : {}),
     });
   }
-  if (clarifyStickerContinuation || directTextArt || directVoiceArt || classifyDmVoice) {
+  let duelOutcome;
+  const singleDuelPlay = duel && round.sticker && turn?.active && !inboundVoice &&
+    attachment?.kind === 'sticker' && attachment.path && nativeSource?.groupJid === companionTurn.chatJid &&
+    nativeSource.senderJid === params.transport.senderJid && nativeSource.fromMe === false &&
+    nativeSource.forwarded === false && nativeSource.batched === false && typeof plan.playDuelSticker === 'function';
+  if (singleDuelPlay || clarifyStickerContinuation || directTextArt || directVoiceArt || classifyDmVoice) {
     const fallbackDispatch = params.dispatchReplyFromConfig;
     plan.dispatchReplyFromConfig = async (dispatchParams) => {
+      if (singleDuelPlay) {
+        duelOutcome = await plan.playDuelSticker(() => turn.active);
+        // Only an empty album needs the existing creative workflow. Never dispatch
+        // another agent turn after an uncertain provider receipt or a stopped game.
+        if (duelOutcome !== 'empty') return { queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } };
+      }
       const clarifyContinuation = async () => {
         await sendText('你想接着做哪一套贴纸？可以引用那套作品，再说一次想怎么做。');
         continuationAnswered = true;
@@ -1044,10 +1056,11 @@ function createWhatsAppReplyPlan(params) {
   };
   const settleNativeStatus = plan.finalize;
   plan.finalize = (dispatchResult) => {
-    const delivered = settleNativeStatus(dispatchResult) || continuationAnswered;
+    const delivered = settleNativeStatus(dispatchResult) || continuationAnswered || duelOutcome === 'sent';
+    const duelWithoutReply = duelOutcome === 'failed' || duelOutcome === 'stale';
     const terminal = readAgentRunTerminalOutcome(dispatchResult);
     // NO_REPLY / an empty completion is not a successful ending for a user turn: answer in text instead.
-    const fallback = delivered || startedSending ? null : sendText(terminal === 'completed' ? SILENT_TURN_TEXT : FAILED_TURN_TEXT).then(() => true, () => false);
+    const fallback = delivered || startedSending || duelWithoutReply ? null : sendText(terminal === 'completed' ? SILENT_TURN_TEXT : FAILED_TURN_TEXT).then(() => true, () => false);
     const visible = delivered || fallback !== null;
     if (statusReactionController && (imageStatusPending || imageStatusTerminal)) {
       statusReactionController.cancelPending();
@@ -1056,7 +1069,7 @@ function createWhatsAppReplyPlan(params) {
     } else if (statusReactionController) {
       // ❌ only for a failed run, or when nothing at all reached the user (not even the fallback).
       const settle = (fallbackSent) => {
-        const outcome = terminal === 'failed' || (terminal !== 'completed' && !delivered) || (!delivered && !fallbackSent) ? 'error' : 'done';
+        const outcome = duelWithoutReply || terminal === 'failed' || (terminal !== 'completed' && !delivered) || (!delivered && !fallbackSent) ? 'error' : 'done';
         return contextualEmoji && outcome === 'done' && statusReactionController.finishWithContextual
           ? statusReactionController.finishWithContextual(contextualEmoji)
           : finalizeWhatsAppStatusReaction({ controller: statusReactionController, outcome });

@@ -234,16 +234,18 @@ function settingsFor(config: unknown): NineRouterSettings {
 }
 
 /** Configured 9router chat model; a plain-text completion with a hard output bound. */
-export function nineRouterCompleter(config: unknown, fetchImpl: typeof fetch = fetch, options: { model?: string; temperature?: number; maxTokens?: number; systemPrompt?: string } = {}): Completer {
+export function nineRouterCompleter(config: unknown, fetchImpl: typeof fetch = fetch, options: { model?: string; temperature?: number; maxTokens?: number; systemPrompt?: string; webp?: Buffer } = {}): Completer {
   const defaults = settingsFor(config);
   const baseUrl = defaults.baseUrl;
   const model = options.model?.trim() || defaults.model;
   return async (prompt, signal) => {
     const key = process.env.OPENCLAW_9ROUTER_API_KEY;
     if (!key) throw new Error('digest_key_missing');
-    const messages = options.systemPrompt
-      ? [{ role: 'system', content: options.systemPrompt }, { role: 'user', content: prompt }]
-      : [{ role: 'user', content: prompt }];
+    const input = { role: 'user', content: options.webp ? [
+      { type: 'text', text: prompt },
+      { type: 'image_url', image_url: { url: 'data:image/webp;base64,' + options.webp.toString('base64') } },
+    ] : prompt };
+    const messages = options.systemPrompt ? [{ role: 'system', content: options.systemPrompt }, input] : [input];
     // The group and private routes start with Astra, which accepts only its default temperature.
     const temperature = model === OWNER_DM_MODEL || model === GROUP_CHAT_MODEL ? undefined : options.temperature ?? 0.2;
     const response = await fetchImpl(`${baseUrl}/chat/completions`, {

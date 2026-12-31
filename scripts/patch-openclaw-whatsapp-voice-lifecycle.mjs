@@ -265,7 +265,7 @@ export function patchWhatsAppNativeBatchingSource(original) {
   return patchGroupRounds(patchWhatsAppSingleTextSource(patchWhatsAppConversationBatchingSource(original)));
 }
 
-const roundMarker = 'amadeus-whatsapp-group-round-v3';
+const roundMarker = 'amadeus-whatsapp-group-round-v4';
 
 export function createGroupRounds(dispatch) {
   const queues = new Map();
@@ -294,6 +294,15 @@ export function createGroupRounds(dispatch) {
     }
     queues.delete(key);
   }
+  function singleDuelPlay({ route, msg }) {
+    const { admission, event, payload, platform } = msg;
+    if (payload?.media?.kind !== 'sticker' || !payload.media.path || payload.albumId ||
+        payload.mediaList?.length > 1 || payload.amadeusHabitatForwarded !== false || !event?.id || event.isBatched ||
+        !platform?.senderJid || platform.fromMe !== false || !route?.accountId || admission?.accountId !== route.accountId ||
+        admission.conversation?.kind !== 'group' || admission.conversation.id !== platform.chatJid) return false;
+    const round = globalThis.__amadeusDeliveryBoundaryV2_20260930?.stickerDuel?.turn?.(admission.conversation.id, event.id);
+    return round?.sticker && round.account === route.accountId && round.number > 0 && round.match?.stopped === false;
+  }
   return (key, params, delay) => {
     const queue = queues.get(key) ?? { pending: [], deadline: Date.now() + 12000 };
     queues.set(key, queue);
@@ -302,6 +311,9 @@ export function createGroupRounds(dispatch) {
     if (!queue.running) {
       clearTimeout(queue.timer);
       const now = Date.now();
+      // A seated native sticker is already a complete move. Respect pending batches
+      // and the same ingress lock, but don't start a new media collection window.
+      if (queue.pending.length === 1 && singleDuelPlay(params)) delay = 0;
       queue.ready = Math.max(queue.ready ?? 0, now + delay);
       queue.timer = setTimeout(() => drain(key, queue), Math.min(queue.ready, queue.deadline) - now);
     } else if (queue.pending.length === 1) {
@@ -430,13 +442,16 @@ const enqueueGroupRound = createGroupRounds(dispatchGroupRound);
 
 export function patchGroupRounds(source) {
   if (source.includes(roundMarker)) return source;
-  const previous = source.indexOf('// amadeus-whatsapp-group-round-v2\n');
+  const v3 = source.indexOf('// amadeus-whatsapp-group-round-v3\n');
+  const previous = v3 >= 0 ? v3 : source.indexOf('// amadeus-whatsapp-group-round-v2\n');
   if (previous >= 0) {
     const queue = source.slice(previous, source.indexOf('function mergeGroupRound(', previous));
-    if (createHash('sha256').update(queue).digest('hex') !== '0219d2a3f605ba1e6099eee741ee9400ec287ac85bab05ebb75adf0adafc4365') {
-      throw new Error('WhatsApp group round v2 queue mismatch');
+    const expected = v3 >= 0 ? '338c48d14282620a7ec0c711e460f20cdd3fb91076fda92077567442517951ca'
+      : '0219d2a3f605ba1e6099eee741ee9400ec287ac85bab05ebb75adf0adafc4365';
+    if (createHash('sha256').update(queue).digest('hex') !== expected) {
+      throw new Error('WhatsApp group round queue mismatch');
     }
-    return replaceOnce(source, queue, `// ${roundMarker}\n${createGroupRounds}\n`, 'WhatsApp group round v2 upgrade');
+    return replaceOnce(source, queue, `// ${roundMarker}\n${createGroupRounds}\n`, 'WhatsApp group round upgrade');
   }
   const insert = (needle, replacement) => {
     source = replaceOnce(source, needle, replacement, 'WhatsApp group rounds: ' + needle.slice(0,40));

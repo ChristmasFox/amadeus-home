@@ -41,3 +41,37 @@ await activeTurn;
 await Promise.all([p1,p2,p3]);
 assert.deepEqual(batches,[['m1','m2','m3']]);
 console.log('WHATSAPP_TRANSPORT_LIFECYCLE_ONLY=passed');
+
+// Only a new, already seated sticker can bypass the group media window.
+{
+  const delays = [];
+  let seat = { account: 'okabe', number: 2, sticker: true, match: { stopped: false } };
+  const enqueue = vm.runInNewContext('(' + createGroupRounds + ')', {
+    setTimeout: (_, ms) => delays.push(ms), clearTimeout() {}, Date: { now: () => 100 },
+    __amadeusDeliveryBoundaryV2_20260930: { stickerDuel: { turn: (group, id) => group === 'room' && id === 'move' && seat } },
+  })(() => {});
+  const route = { accountId: 'okabe' };
+  const payload = { media: { kind: 'sticker', path: '/inbound/play.webp' }, amadeusHabitatForwarded: false };
+  const platform = { chatJid: 'room', senderJid: 'member', fromMe: false };
+  const msg = { event: { id: 'move' }, payload, platform, admission: { accountId: 'okabe', conversation: { kind: 'group', id: 'room' } } };
+  function delay(change, key = String(delays.length)) {
+    enqueue(key, { route, msg: { ...msg, ...change } }, 3000);
+    return delays.at(-1);
+  }
+  assert.equal(delay({}), 0);
+  for (const other of [
+    { event: { id: 'before' } }, { event: { id: 'move', isBatched: true } },
+    { payload: { ...payload, amadeusHabitatForwarded: true } }, { payload: { ...payload, albumId: 'album' } },
+    { payload: { ...payload, mediaList: [payload.media, payload.media] } }, { payload: { ...payload, media: { ...payload.media, kind: 'image' } } },
+    { platform: { ...platform, fromMe: true } }, { platform: { ...platform, chatJid: 'other' } },
+  ]) assert.equal(delay(other), 3000);
+  assert.equal(delay({ payload: {} }, 'mixed'), 3000);
+  assert.equal(delay({}, 'mixed'), 3000);
+  for (const change of [{ account: 'mayuri' }, { sticker: false }, { number: 0 }, { match: { stopped: true } }]) {
+    const original = seat;
+    seat = { ...original, ...change };
+    assert.equal(delay({}), 3000);
+    seat = original;
+  }
+}
+console.log('WHATSAPP_SEATED_STICKER_WINDOW=passed');

@@ -8,7 +8,7 @@ const host = dirname(dirname(dirname(require.resolve('openclaw/plugin-sdk/core')
 const acorn = createRequire(host + '/package.json')('acorn');
 const text = readFileSync(new URL('../integrations/openclaw/delivery-boundary/whatsapp-plan.js', import.meta.url), 'utf8');
 const ast = acorn.parse(text, { ecmaVersion: 'latest' });
-const fn = ast.body[0];
+const fn = ast.body.find(n => n.type === 'FunctionDeclaration' && n.id.name === 'createWhatsAppReplyPlan');
 const decl = fn.body.body.find(n => n.type === 'VariableDeclaration' && n.declarations[0]?.id?.name === 'resolveCompanionMentions');
 const listDecl = fn.body.body.find(n => n.type === 'VariableDeclaration' && n.declarations[0]?.id?.name === 'COMPANION_MENTIONS');
 const maxDecl = fn.body.body.find(n => n.type === 'VariableDeclaration' && n.declarations[0]?.id?.name === 'MAX_COMPANION_BOT_CHAIN');

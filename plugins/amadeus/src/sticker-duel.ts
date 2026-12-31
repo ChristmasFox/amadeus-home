@@ -1,7 +1,10 @@
 // A round is driven only by an admitted human WhatsApp message. The same
 // provider event can reach all linked accounts, including out of order.
 type Account = 'secondary' | 'okabe' | 'mayuri';
-type Round = { account: Account; number: number; expires: number };
+type Round = {
+  account: Account; number: number; expires: number;
+  sticker: boolean; match: { stopped: boolean };
+};
 const idle = 3 * 60_000;
 const maxRounds = 12;
 
@@ -18,7 +21,7 @@ export class StickerDuel {
     if (round && round.expires > now) return round;
   }
 
-  route(group: string, id: string, decision: string, sticker: boolean, accounts: Account[], target?: Account, now = Date.now()) {
+  route(group: string, id: string, decision: string | undefined, sticker: boolean, accounts: Account[], target?: Account, now = Date.now()) {
     if (!id || !accounts.length) return;
     const prior = this.turn(group, id, now);
     if (prior) return prior.account;
@@ -30,7 +33,12 @@ export class StickerDuel {
     const previous = active && !start ? accounts.indexOf(game.account) : -1;
     const account = target && accounts.includes(target) ? target : accounts[(previous + 1) % accounts.length]!;
     const number = stop ? 0 : previous < 0 ? 1 : game!.number + 1;
-    const round = { account, number, expires: now + idle };
+    if (game && (start || stop)) game.match.stopped = true;
+    const round = {
+      account, number, expires: now + idle,
+      sticker: sticker && !decision,
+      match: active && !start ? game.match : { stopped: false },
+    };
     if (!number || number >= maxRounds) this.games.delete(group);
     else this.games.set(group, round);
     for (const [key, item] of this.turns) if (item.expires <= now) this.turns.delete(key);
