@@ -407,11 +407,11 @@ const EDIT_SPECIFIC_MISSING_MEDIA_QUESTION: JevNoulQuestion = {
 
 const REPLY_MODALITY_QUESTION: JevChoiceQuestion<ReplyModalityKind> = {
   type: 'choice',
-  instructions: 'Choose whether the user prefers or is best served by a voice reply or a text reply.',
+  instructions: '只识别当前说话人对本轮回复形式表达的意愿，结合语境理解委婉表达、否定和改口。不要根据话题、篇幅、输入形式或角色风格推荐回复形式。',
   criteria: {
-    voice: '结合语境，用户明确或委婉地希望听到本轮回答。讨论语音功能本身不代表想听。',
-    text: '技术排障、数据查询、配置说明、长列表/代码/链接、或用户明确要求发文字。',
-    any: '日常闲聊、问候、斗嘴、安慰等没有明显形式偏好时，两者皆可。',
+    voice: '用户希望听到这次回答，或表示不想看文字。',
+    text: '用户希望阅读这次回答，或表示不想听语音。',
+    any: '未表达偏好、两者皆可或意愿不明。仅讨论语音功能或转述他人的要求不代表自己的偏好。',
   },
 };
 

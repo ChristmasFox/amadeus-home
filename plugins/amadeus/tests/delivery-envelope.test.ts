@@ -187,11 +187,11 @@ test('user-requested JSON, including protocol-looking keys, is normal text insid
   const envelope = decodeAgentReply(context, wire([{ kind:'text',text:requested }])).envelope;
   await settleDelivery(envelope, adapters(calls), createDeliverySettlementContext()); assert.deepEqual(calls, [`text:${requested}`]);
 });
-test('internal origins always silence, inbound voice policy uses the visible fallback', () => {
+test('internal origins always silence, spoken input accepts the chosen text reply', () => {
   for (const origin of ['heartbeat','cron','internal_handoff','system'] as const) assert.equal(decodeAgentReply({ ...context, origin }, wire([voice,text])).envelope.silent,true);
   const decoded = decodeAgentReply({ ...context, origin:'inbound_voice' }, wire([text]));
-  assert.equal(decoded.status,'malformed');
-  assert.deepEqual(decoded.envelope.parts, [{ kind: 'text', text: INVALID_STRUCTURED_OUTPUT_MESSAGE }]);
+  assert.equal(decoded.status,'structured');
+  assert.deepEqual(decoded.envelope.parts, [text]);
 });
 test('TTS failure uses only typed plain-Chinese text fallback, no implicit speech or raw JSON', async () => {
   const calls: string[] = []; const result = await settleDelivery(decodeAgentReply(context,wire([voice,text])).envelope, { ...adapters(calls), synthesize: async () => { throw new Error('private provider detail'); } }, createDeliverySettlementContext());

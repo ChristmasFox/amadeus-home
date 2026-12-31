@@ -22,7 +22,7 @@ test('plans retain subtitles and reactions through the existing delivery path', 
   assert.deepEqual(assistantHistoryParts(JSON.stringify(voice),key),['中文：晚安。\n\n日本語：おやすみ。']);
   assert.equal(decode({mode:'silent'}).status,'silent');
   assert.equal(decode(text).status,'structured');
-  assert.equal(decodeAgentReply({...ctx, origin:'inbound_voice'},JSON.stringify(text)).status,'malformed');
+  assert.equal(decodeAgentReply({...ctx, origin:'inbound_voice'},JSON.stringify(text)).status,'structured');
   assert.equal(decodeAgentReply({...ctx, channel:'telegram'},JSON.stringify(voice)).status,'malformed');
   assert.equal(decodeAgentReply({...ctx, origin:'media_completion'},JSON.stringify(voice)).status,'malformed');
   deliveryRuns.clearSession(key);

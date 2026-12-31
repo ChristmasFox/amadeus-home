@@ -343,7 +343,6 @@ function decodeWire(context: DeliveryContext, raw: unknown): AgentReplyDecode {
       silent: wire.silent, parts: parts as DeliveryPart[],
       source: wire.silent ? 'system_silent' : context.origin === 'inbound_voice' ? 'inbound_voice_policy' : 'agent_structured_output',
     });
-    if (context.origin === 'inbound_voice' && !envelope.silent && !envelope.parts.some((part) => part.kind === 'voice')) return fail();
     const normalized = normalizeVoiceSubtitles(context, envelope);
     if (normalized.fallback) return normalized.fallback;
     // Only typed parts escape this function; `raw`/`wire` are not retained.

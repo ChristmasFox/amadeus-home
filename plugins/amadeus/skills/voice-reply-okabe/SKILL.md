@@ -18,8 +18,8 @@ request. Put longer details in writing without splitting the audio. Use text for
 factual replies or quiet direct messages unless voice fits. Questions about TTS or
 voice do not by themselves request a spoken answer.
 
-For a verified inbound WhatsApp voice, an explicit audio-answer request, or an
-autonomous voice reply, include exactly one voice part followed by one visible
+A voice input alone does not require a spoken reply. When choosing voice,
+include exactly one voice part followed by one visible
 text part. The spoken audio must be natural Japanese, even when the user writes
 in Chinese. Never leave Chinese nicknames, Steins;Gate terms, or Chinese-only
 kanji compounds untranslated in `speechText` (e.g. write `バイト戦士`,

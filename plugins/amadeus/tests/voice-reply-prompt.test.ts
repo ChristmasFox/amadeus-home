@@ -17,7 +17,7 @@ test('WhatsApp leaves reaction choice open without example emoji', () => {
 test('voice lease stays lifecycle-only and typed prompts request plans',()=>{
  const hooks=setup();(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL]=new Map([['voice-s',{closed:false,messageId:'m',sessionKey:'voice-s'}]]);
  assert.equal(hasActiveWhatsAppVoiceLease('whatsapp','voice-s'),true);assert.equal(hasActiveWhatsAppVoiceLease('telegram','voice-s'),false);
- const prompt=hooks.get('before_prompt_build')?.({}, {runId:'prompt-r',sessionKey:'voice-s',channel:'whatsapp'});assert.match(prompt.appendSystemContext,/已验证的语音/u);assert.match(prompt.appendSystemContext,/"mode":"voice"/u);delete(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL];
+ const prompt=hooks.get('before_prompt_build')?.({}, {runId:'prompt-r',sessionKey:'voice-s',channel:'whatsapp'});assert.match(prompt.appendSystemContext,/已验证的语音，输入形式不限定回复形式/u);assert.match(prompt.appendSystemContext,/"mode":"voice"/u);delete(globalThis as Record<string,unknown>)[WHATSAPP_VOICE_RUNS_GLOBAL];
 });
 for (const agent of ['main', 'okabe', 'mayuri']) test(`${agent} WhatsApp animation prompt offers a single action or a loop`, () => {
  const prompt = setup().get('before_prompt_build')?.({}, {runId:'animation-prompt',sessionKey:`agent:${agent}:whatsapp:group:animation`,channel:'whatsapp'});
@@ -128,7 +128,7 @@ test('WhatsApp reply drafting distinguishes Lab speech from Sound across account
    const {appendSystemContext} = await hooks.get('before_prompt_build')?.({}, {sessionKey,channel:'whatsapp'});
    assert.match(appendSystemContext, /朗读服务独立运行，用户无需安装任何插件/u);
    assert.doesNotMatch(appendSystemContext, /Sound 插件/u);
-   assert.match(appendSystemContext, /先标注偏好/u);
+   assert.match(appendSystemContext, /自主选择回复形式/u);
    assert.match(appendSystemContext, route.startsWith('group:') ? /群聊，日常自主回复/u : /私聊，普通聊天偏好文字/u);
   }
  }
@@ -151,10 +151,10 @@ test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter w
  assert.doesNotMatch(dmResult.appendSystemContext,/@Okabe/u);
  for (const group of [kurisuGroup, okabeGroup, mayuriGroup]) {
   assert.match(group.appendSystemContext, /语音和纯文字大约各半/u);
-  assert.match(group.appendSystemContext, /委婉表达也优先满足/u);
+  assert.match(group.appendSystemContext, /用户的意愿优先于比例/u);
   assert.match(group.appendSystemContext, /约 60 个日文字符.*最多 96 字.*长篇朗读/u);
-  assert.match(group.appendSystemContext, /先标注偏好/u);
-  assert.match(group.appendSystemContext, /语音呢.*排障的咨询适合文字/u);
+  assert.match(group.appendSystemContext, /自主选择回复形式/u);
+  assert.match(group.appendSystemContext, /没有提示也能满足委婉的请求/u);
   assert.match(group.appendSystemContext, /情况未知时只陈述可验证的事实/u);
  }
 
@@ -300,7 +300,7 @@ test('Jev intent hints guide reply modality, group silence, and workshop turns o
     route: { kind: 'chat', modalityHint: 'voice' },
   });
   const voicePrompt = build({}, { runId: 'r-voice', sessionKey, channel: 'whatsapp' }).appendSystemContext;
-  assert.match(voicePrompt, /本条更适合语音回复，若非必须静默请优先选 voice/);
+  assert.match(voicePrompt, /用户倾向听到本轮回答/);
 
   coordinator.bindSession(sessionKey, {
     messageId: 'm-text',
@@ -309,7 +309,7 @@ test('Jev intent hints guide reply modality, group silence, and workshop turns o
     route: { kind: 'chat', modalityHint: 'text', suggestSilence: true },
   });
   const textSilencePrompt = build({}, { runId: 'r-text', sessionKey, channel: 'whatsapp' }).appendSystemContext;
-  assert.match(textSilencePrompt, /本条更适合文字回复，请优先选 text/);
+  assert.match(textSilencePrompt, /用户倾向阅读本轮回答/);
   assert.match(textSilencePrompt, /明确指向他人且与你无关，若无必要插话请返回 \{"mode":"silent"\}/);
 
   const dmKey = 'agent:main:whatsapp:secondary:direct:peer';

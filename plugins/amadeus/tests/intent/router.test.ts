@@ -318,6 +318,14 @@ test('chat route emits calibrated modalityHint and group silence suggestion with
   );
   assert.deepEqual(
     resolveTurnRoute({ ...GROUP_FACTS, inboundVoice: true }, classified({ modality: 'text', modalityP: 0.95 })),
+    { kind: 'chat', modalityHint: 'text' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ modality: 'any', modalityP: 0.99 })),
+    { kind: 'chat' },
+  );
+  assert.deepEqual(
+    resolveTurnRoute(GROUP_FACTS, classified({ modality: 'voice', modalityP: 0.51 })),
     { kind: 'chat' },
   );
   assert.deepEqual(

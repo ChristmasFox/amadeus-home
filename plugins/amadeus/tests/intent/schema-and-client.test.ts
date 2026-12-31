@@ -331,6 +331,10 @@ test('buildJevRequest bounds message text, emits structured recent_orders/contex
   assert.equal(groupReq.questions.explicit_self_artist.type, 'noul');
   assert.equal(groupReq.questions.edit_specific_missing_media.type, 'noul');
   assert.equal(groupReq.questions.reply_modality.type, 'choice');
+  const preference = groupReq.questions.reply_modality;
+  assert.match(preference.instructions, /只识别当前说话人.*不要根据话题、篇幅、输入形式/);
+  assert.match(preference.criteria.any, /未表达偏好.*转述/);
+  assert.doesNotMatch(preference.criteria.text, /排障|代码|数据查询/);
   assert.match(groupReq.questions.art_intent.instructions, /quoted_message.*recent_messages.*recent_orders.*background/u);
   assert.match(groupReq.questions.art_intent.instructions, /mentioned_targets.*mentioned_other/u);
   assert.match(groupReq.questions.request_relation.instructions, /quoted_message.*recent_messages.*recent_orders.*background/u);

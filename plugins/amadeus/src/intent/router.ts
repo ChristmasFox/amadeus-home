@@ -157,7 +157,6 @@ function resolveChatRoute(
 
   let modalityHint: 'voice' | 'text' | undefined;
   if (
-    !facts.inboundVoice &&
     (intent.modality.value === 'voice' || intent.modality.value === 'text') &&
     intent.modality.probability >= policy.modalityProbability &&
     intent.modality.confidence >= policy.modalityProbability
