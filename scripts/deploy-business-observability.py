@@ -21,6 +21,15 @@ p=json.load(sys.stdin); stage=p['stage']; apply=p['apply']; payload=p['files']
 root=pathlib.Path('/var/lib/casaos/apps/network-observatory')
 backup_root=pathlib.Path('/DATA/AppData/network-observatory/backups')
 outbox=pathlib.Path('/DATA/AppData/openclaw/notifications')
+if stage == "probes":
+    import fcntl
+    sys.path.insert(0, str(root / "scripts"))
+    from alloy_guard import Guard, LOCK
+    if apply:
+        lock = open(LOCK, "a")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    guard = Guard()
+
 def call(*args, **kw): return subprocess.run(args,check=True,**kw)
 def docker(*args): return subprocess.check_output(['docker',*args],text=True).strip()
 def digest(data): return hashlib.sha256(data).hexdigest()
@@ -192,10 +201,12 @@ if p.get('rollback'):
         expected=before.replace(anchor,anchor+'\n'+candidate[first:last])
         if before.count(anchor)!=1 or config.read_text()!=expected: raise RuntimeError('current Alloy configuration changed')
         exact(modules,get('modules','candidate'))
+        guard.plan(before.encode(), (saved/'blackbox.yml').read_bytes(), p['alloy_review'], apply)
         print('ROLLBACK_PREFLIGHT probes ready',flush=True)
         if not apply: sys.exit(0)
         atomic(config,before.encode()); atomic(modules,(saved/'blackbox.yml').read_bytes())
         call('docker','restart',name,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=45); wait_running(name)
+        guard.finish()
     print('ROLLED_BACK '+stage+' checkpoint='+str(saved),flush=True)
     sys.exit(0)
 if stage=='bridge':
@@ -265,6 +276,7 @@ elif stage=='probes':
         raise RuntimeError('unexpected live Alloy target configuration')
     first=candidate.index(start); last=candidate.index('\n    ],',first)
     new=before.replace(anchor,anchor+'\n'+candidate[first:last])
+    guard.plan(new.encode(), get('modules','candidate'), p['alloy_review'], apply)
     print('PREFLIGHT probes ready',flush=True)
     if not apply: sys.exit(0)
     saved=checkpoint(); shutil.copy2(config,saved/'config.alloy'); shutil.copy2(modules,saved/'blackbox.yml')
@@ -277,6 +289,7 @@ elif stage=='probes':
             if check_probe_series(): break
             time.sleep(5)
         else: raise RuntimeError('new public probe series did not appear')
+        guard.finish()
     except BaseException:
         atomic(config,(saved/'config.alloy').read_bytes()); atomic(modules,(saved/'blackbox.yml').read_bytes())
         subprocess.run(['docker','restart',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=45)
@@ -315,6 +328,7 @@ elif stage=='rules':
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=FILES)
+    parser.add_argument('--alloy-review', metavar='SHA256')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--rollback-checkpoint', help='checkpoint to restore; defaults to preview')
     parser.add_argument('--update-expected-sha', help='update the installed bridge only if its SHA-256 matches')
@@ -333,7 +347,7 @@ def main():
         path = 'infra/network-observatory/grafana/provisioning/alerting/availability.yaml'
         baseline = subprocess.check_output(['git', '-C', str(ROOT), 'show', base_ref+':'+path])
         files['availability_base'] = {'base': base64.b64encode(baseline).decode()}
-    payload = {'stage': args.stage, 'apply': args.apply, 'rollback': args.rollback_checkpoint,
+    payload = {'stage': args.stage, 'alloy_review': args.alloy_review, 'apply': args.apply, 'rollback': args.rollback_checkpoint,
                'update_expected_sha': args.update_expected_sha, 'files': files}
     result = subprocess.run(['orb', '-m', 'nyannyan', '-u', 'root', 'python3', '-c', REMOTE],
                             input=json.dumps(payload), text=True, timeout=480)

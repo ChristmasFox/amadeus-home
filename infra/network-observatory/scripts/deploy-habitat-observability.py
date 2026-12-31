@@ -186,7 +186,12 @@ else:
                 raise RuntimeError("Existing Habitat Grafana file differs: " + relative)
 
 if stage == "probes":
-    docker("exec", "-i", alloy, "alloy", "validate", "/dev/stdin", data=replacement)
+    sys.path.insert(0, str(root / "scripts"))
+    from alloy_guard import Guard
+    guard = Guard()
+    if original != guard.files["config.alloy"]:
+        raise RuntimeError("Concurrent Alloy edit")
+    guard.plan(replacement, guard.files["blackbox.yml"], args["alloy_review"], args["apply"])
     before = {alloy_path: original}
 else:
     before = {relative: read(relative) for relative in ([paths["dashboard"]] if expected_dashboard else grafana_paths)}
@@ -216,6 +221,7 @@ try:
                 raise RuntimeError("Alloy is not using the staged configuration")
             if not args["remove"]:
                 wait_probe_series(after)
+            guard.finish()
     elif expected_dashboard:
         relative = paths["dashboard"]
         payload = args["files"][relative].encode()
@@ -260,6 +266,7 @@ finally:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=("probes", "grafana"))
+    parser.add_argument("--alloy-review", metavar="SHA256")
     parser.add_argument("--apply", action="store_true", help="apply after preflight")
     parser.add_argument("--remove", action="store_true", help="remove only unchanged Habitat configuration")
     parser.add_argument("--update-dashboard-from", metavar="SHA256",

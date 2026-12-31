@@ -18,9 +18,11 @@ The candidate capture profile is **all packets seen on `br-lan`, snaplen 96 byte
 
 The scripts are run on the `nyannyan` OrbStack machine. Supply its LAN address and the ImmortalWrt address through local environment variables. Do not put these values or generated secrets in Git.
 
-1. Copy this directory to `/var/lib/casaos/apps/network-observatory` on `nyannyan`.
+For existing installations follow the [Alloy update procedure](docs/deployment.md#alloy-deployment-guard). Never synchronize over the live Alloy inputs.
+
+1. For a new installation copy this directory to `/var/lib/casaos/apps/network-observatory` on `nyannyan`.
 2. Run `ANO_HOST_ADDRESS=... ANO_ROUTER_IP=... scripts/prepare-candidate.sh` from that directory. It verifies the Avalon mount, creates a mount identity marker, runtime secrets and TLS certificate, and writes `/DATA/AppData/network-observatory/runtime.env`.
-3. Run `scripts/deploy-candidate.sh` to validate Compose, pull the pinned images, build the small collector, and start the candidate. If the registry is temporarily unavailable, `ANO_SKIP_IMAGE_PULL=1 scripts/deploy-candidate.sh` uses the same pinned images only when all are already cached.
+3. Prepare the site overlay, run `scripts/deploy-candidate.sh --check` and follow the [initial review](docs/deployment.md#alloy-deployment-guard). The deployment will validate Compose, pull the pinned images, build the small collector, and start the candidate. If the registry is temporarily unavailable, `ANO_SKIP_IMAGE_PULL=1 scripts/deploy-candidate.sh` uses the same pinned images only when all are already cached.
 4. Run `host/install-relay.sh` on the M204 host with the same host/router address variables. It installs a per-user LaunchAgent and source-restricts router-facing ports before traffic enters OrbStack.
 5. Verify `docker compose --env-file /DATA/AppData/network-observatory/runtime.env -f compose.yaml ps`, `curl -k https://127.0.0.1:3000/api/health`, and the collector health endpoint from its container. If the optional LAN forwarder is installed, also request Grafana `/api/health` at the host LAN address on port 3000.
 

@@ -247,8 +247,12 @@ def remote():
         path, = paths
         if docker("exec", alloy, "cat", "/etc/alloy/config.alloy").encode() != old[path]:
             raise RuntimeError("Alloy file differs from its bind mount")
-        for payload in (old[path], new[path]):
-            docker("exec", "-i", alloy, "alloy", "validate", "/dev/stdin", inp=payload)
+        sys.path.insert(0, str(root / "scripts"))
+        from alloy_guard import Guard
+        guard = Guard()
+        if old[path] != guard.files["config.alloy"]:
+            raise RuntimeError("Concurrent Alloy edit")
+        guard.plan(new[path], guard.files["blackbox.yml"], plan["alloy_review"], plan["apply"])
     summary = {"stage": stage, "boards": len(boards), "sources": len(sources),
                "changed": [p for p in paths if new[p] != old[p]], "before": fingerprints(old)}
     print(json.dumps(summary), flush=True)
@@ -268,6 +272,8 @@ def remote():
         change(new)
         if read() != new:
             raise RuntimeError("Post-apply digest mismatch")
+        if stage == "alloy":
+            guard.finish()
     except BaseException:
         if any(v not in (old[k], new[k]) for k, v in read().items()):
             raise RuntimeError("Concurrent edit detected, preserved backup " + backup.name)
@@ -279,6 +285,7 @@ def remote():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=["alloy", "grafana"])
+    parser.add_argument("--alloy-review", metavar="SHA256")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--rollback", metavar="BACKUP_NAME")
     args = parser.parse_args()
