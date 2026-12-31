@@ -621,3 +621,49 @@ with (
     assert "manifest_recovered" in output.getvalue()
     assert auto.load_state()["lastCandidateSha"] == old and not auto.load_state()["pending"]
     assert auto.load_state()["lastProcessedMainSha"] == "b"*40
+
+
+def check_release_presentation():
+    version = (ROOT / "VERSION").read_text().strip()
+    body = (ROOT / "RELEASE_NOTES.md").read_text().split("\n", 1)[1].strip()
+    title = f"Amadeus Lab {version}"
+    sha = "a" * 40
+    real_run = subprocess.run
+    original = auto.command
+    created = []
+
+    def command(args, **kwargs):
+        if args[0] == "bash":
+            return original(args, **kwargs)
+        assert args[:2] == ["gh", "release"]
+        if args[2] == "create":
+            assert args[3] == f"lab/v{version}"
+            assert args[args.index("--title") + 1] == title
+            assert args[args.index("--notes") + 1] == body
+            created.append(title)
+            return ""
+        assert args[2] == "view"
+        return json.dumps(dict(name=title, body=published, isDraft=False, isPrerelease=False))
+
+    with patch.object(auto, "checkout_for_sha", return_value=ROOT), \
+            patch.object(auto, "git", return_value=sha), patch.object(auto, "command", command), \
+            patch.object(auto.subprocess, "run") as run:
+
+        def offline(args, **kwargs):
+            if args[0] == "bash":
+                return real_run(args, **kwargs)
+            assert args[0] in ("git", "gh")
+            return subprocess.CompletedProcess(args, int(args[0] == "gh" and not created))
+
+        run.side_effect = offline
+        for published in (body, body, f"# Amadeus {version}\n\n{body}"):
+            pending = dict(version=version, releaseSha=sha)
+            try:
+                auto.publish_release(ROOT, pending, {})
+            except auto.AutomationError:
+                assert published != body
+            assert bool(pending.get("deployed")) == (published == body)
+        assert created == [title]
+
+
+check_release_presentation()

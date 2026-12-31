@@ -30,6 +30,8 @@ pnpm --filter @agent/pubg-plugin exec tsx --test tests/team-ranks.test.ts
 
 ## 发布与恢复
 
+GitHub Release 标题统一为 `Amadeus Lab X.Y.Z`，保留 `lab/vX.Y.Z` 标签。仓库中的 `RELEASE_NOTES.md` 首行保留版本校验标题。发布器使用 `bash scripts/amadeus-version.sh notes` 提取正文，发布后分别核对标题和正文。
+
 私有仓库 ChristmasFox/amadeus-ops 的 Lab CD 使用 M204 专用 Runner。请求包含完整源码 SHA 和 Lab CI 运行 ID。Runner 独立查询 GitHub，校验来源、发起者、重跑人、分支、结果和最新 main。过期提交跳过。CI 失败或超时登记到 M204 故障队列，跳过部署。同一次运行按 run ID 和尝试序号去重。
 
 成功任务调用固定提交的 lab-auto-release.py once。发布器在检出前加锁，预检后再次确认 main。候选预检复用同一 SHA 的 CI 内存核心测试。部署仅在本轮同一 SHA 预检成功后复用纯脚本测试，保留本机环境校验。无运行时变化时记录 ignored_no_lab_changes。部署仍执行备份、镜像验证、容器健康检查、按需冒烟和失败回滚。耗尽重试时保留失败状态，后续新提交可替代它。正式发版仍须单独授权。

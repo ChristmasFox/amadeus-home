@@ -475,16 +475,18 @@ def publish_release(root: Path, pending: dict[str, Any], deployment: dict[str, s
     target = git(tree, "ls-remote", REMOTE, f"refs/tags/{tag}^{{}}")
     if target.split()[:1] != [pending["releaseSha"]]:
         raise AutomationError(f"Lab remote tag verification failed (push status {result.returncode})")
+    title = f"Amadeus Lab {pending['version']}"
+    body = command(["bash", "scripts/amadeus-version.sh", "notes"], cwd=tree)
     release_exists = subprocess.run(["gh", "release", "view", tag, "--repo", REPOSITORY],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     if not release_exists:
         command(["gh", "release", "create", tag, "--verify-tag", "--repo", REPOSITORY,
-                 "--title", f"Lab v{pending['version']}", "--notes-file", str(tree / "RELEASE_NOTES.md")],
+                 "--title", title, "--notes", body],
                 cwd=tree, timeout=120)
     published = json.loads(command(["gh", "release", "view", tag, "--repo", REPOSITORY,
-                                    "--json", "body,isDraft,isPrerelease"], cwd=tree))
+                                    "--json", "name,body,isDraft,isPrerelease"], cwd=tree))
     if (published["isDraft"] or published["isPrerelease"] or
-            published["body"].strip() != (tree / "RELEASE_NOTES.md").read_text().strip()):
+            published["name"] != title or published["body"].strip() != body):
         raise AutomationError("GitHub release does not match the formal release notes")
     pending["deployed"] = True
     pending["deployment"] = deployment
