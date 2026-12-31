@@ -4,6 +4,7 @@ import { sceneFor, type Stage } from './game-stories.js';
 
 const stages = {
   previewWake: '开机演练 · 未发送唤醒', previewShutdown: '关机演练 · 未请求关机', noShutdown: '关机端未接入 · 未执行',
+  connecting: '等待电脑就绪', offlineClient: '电脑控制端未就绪', obstructed: '雷神窗口被遮挡',
   checkingOffline: '正在关机',
   opened: '加速页已打开 · 未开始计时', paused: '加速已停 · 计时已暂停', missingTarget: '游戏目标不明确',
   inventory: '核对安装状态', waking: '检查开机状态', wakeUnknown: '上线未确认', shutdown: '请求正常关机', shutting: '正在关机',
@@ -28,7 +29,7 @@ const outcomes = new Map<string, Stage>([
   ['already_online', 'online'], ['online_confirmed', 'awake'], ['wake_sent', 'wakeUnknown'],
   ['shutdown_requested', 'shutdownUnknown'], ['shutdown_confirmed', 'poweredOff'], ['close_requested', 'closeSent'],
   ['not_running', 'absent'], ['no_window', 'window'], ['ambiguous', 'missingTarget'], ['ready', 'opened'], ['paused', 'paused'], ['no_desktop', 'desktop'],
-  ['accelerated', 'accelerated'], ['unsupported', 'attention'], ['obstructed', 'attention'], ['unconfirmed', 'attention'],
+  ['accelerated', 'accelerated'], ['unsupported', 'attention'], ['obstructed', 'obstructed'], ['client_unavailable', 'offlineClient'], ['unconfirmed', 'attention'],
   ['locked', 'locked'], ['steam_login', 'login'], ['steam_starting', 'late'], ['not_installed', 'missing'],
   ['running', 'running'], ['launch_requested', 'unconfirmed'], ['needs_attention', 'attention'],
   ['boost_unconfirmed', 'attention'], ['other_game', 'other'], ['update_required', 'required'], ['updating', 'updating'],
@@ -43,6 +44,7 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
   let steps: ReturnType<typeof gameSteps> | undefined;
   let update: { title: string; rows: string[]; complete: boolean } | undefined;
   let finished = false;
+  let accepted = false;
 
   function detail() {
     if (steps) return steps.render(update?.rows);
@@ -77,7 +79,9 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       const story = '🎮 ' + line + '……「' + label + ' ' + time + '」';
       return '```\n' + story + (steps || update ? '\n\n' + detail() : '') + '\n```';
     } });
-    delivery = send(receipt).catch(() => { log?.('send_failed'); receipt?.cancel(); });
+    delivery = send(receipt).then(result => {
+      accepted = !!result && typeof result === 'object' && 'messageId' in result && !!result.messageId;
+    }).catch(() => { log?.('send_failed'); receipt?.cancel(); });
   }
   return {
     download(name: string, rows: string[], pending: boolean) {
@@ -87,7 +91,13 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       // The receipt's regular beat paints new samples without a second stream of edits.
       if (!receipt || stage !== next) progress(next);
     },
-    prepare(boost: boolean, power: boolean) { steps = gameSteps(device, boost, power); },
+    prepare(boost: boolean, power: boolean, steam = power) { steps ??= gameSteps(device, boost, power, steam); },
+    async begin(stage: Stage) {
+      progress(stage);
+      await delivery;
+      if (!accepted) receipt?.cancel();
+      return accepted && active();
+    },
     target(name: string) { steps?.target(name); },
     progress,
     sent: async () => { await delivery; },

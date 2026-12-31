@@ -22,7 +22,7 @@ type Factory = (context: unknown) => { execute(id: string, raw: unknown): Promis
 
 const key = 'a'.repeat(64);
 type Hook = (event: object, context: object) => void;
-function fixture(decision: unknown = { action: 'wake' }, state = 'online', heartbeat = shutdownHeartbeat) {
+function fixture(decision: unknown = { action: 'wake' }, state = 'online', heartbeat = shutdownHeartbeat, control?: typeof requestControl) {
   const hooks: Record<string, Hook> = {};
   let tool!: Factory;
   const calls: string[] = [];
@@ -31,10 +31,10 @@ function fixture(decision: unknown = { action: 'wake' }, state = 'online', heart
     on(name: string, hook: Hook) { hooks[name] = hook; },
     registerTool(factory: Factory) { tool = factory; },
   } as unknown as OpenClawPluginApi;
-  registerCloudPc(api, async () => decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
+  registerCloudPc(api, async () => Array.isArray(decision) ? decision.shift() : decision, () => ({ phone: dm.requesterSenderId, key, alias: 'test', group: main.nativeChannelId }),
     () => main.nativeChannelId, async action => { calls.push(action); return action === 'status' ? state : action === 'shutdown' ? 'shutdown_requested' : 'wake_sent'; },
     async (_, turn) => turn.identities.includes(dm.requesterSenderId) ? 'one' : 'two',
-    async (person, _id, action) => { calls.push(person + '/' + action); return {status:'shutdown_requested'}; }, heartbeat);
+    control ?? (async (person, _id, action) => { calls.push(person + '/' + action); return {status:'shutdown_requested'}; }), heartbeat);
   function turn(route: typeof dm | typeof main, body: string, flags = {}, prompt = {}) {
     const messageId = randomUUID();
     const runId = randomUUID();
@@ -279,5 +279,88 @@ test('missing heartbeat, unbound device or lost receipt never confirms shutdown'
     const result = await shutdownHeartbeat('p', 'id', AbortSignal.timeout(1000), () => true,
       async url => Response.json(String(url).endsWith('/query') ? data : { status: 'unknown' }), async () => 'fixture');
     assert.equal(result, undefined);
+  }
+});
+
+test('member preparation works without wake support and releases the group while the library is pending', async t => {
+  const calls: string[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const plan = { game: 'Orbit', wake: true, boost: true };
+  const { tool, turn, calls: router } = fixture([plan, plan, {appId: 30}], 'online', shutdownHeartbeat,
+    async (person, _id, action, app) => {
+      calls.push([person, action, app].join('/'));
+      await pending;
+      if (action === 'library') return { status: 'library', detail: '30 Orbit | installed | 0/0' };
+      return { status: action === 'boost_start' ? 'accelerated' : 'running' };
+    });
+  const flags = { senderE164: '+12025550124' };
+  const ctx = turn(main, '开机，帮我准备 Orbit', flags);
+  const frames: string[] = [];
+  const registry = globalThis as Record<string, unknown>;
+  const old = registry[COMPLETION_PORTS_GLOBAL];
+  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+    messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
+    progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
+      frames.push(text);
+      receipt.play(async body => { frames.push(body); });
+      return { messageId: 'first' };
+    },
+  }]]);
+  const first = tool(ctx)!;
+  assert.deepEqual((await first.execute('prepare', { action: 'prepare' })).details, {status:'in_progress'});
+  assert.deepEqual((await first.execute('again', { action: 'library' })).details, {status:'already_handled'});
+  await setImmediate();
+  assert.deepEqual(calls, ['two/library/0']);
+  const next = tool(turn(main, '准备 Orbit', flags))!;
+  assert.deepEqual((await next.execute('race', {action:'prepare'})).details, {status:'busy'});
+  release();
+  await setImmediate();
+  assert.deepEqual(router, []);
+  assert.deepEqual(calls, ['two/library/0', 'two/boost_start/30', 'two/launch/30']);
+  assert.match(frames.at(-1)!, /你的电脑 已在线 ✅\n├ 雷神加速已开启 ✅\n└ 游戏已启动 ✅/);
+});
+
+test('offline members stop, manual starts skip wake, and only a confirmed boost allows launch', async () => {
+  for (const state of ['offline','manual','wake','obstructed','unconfirmed','running']) {
+    const steps: string[] = [];
+    let samples = 0;
+    const ids = new Set<string>();
+    const reply = await memberTask('prepare','Orbit','req',async () => 'member',async () => ({appId:30}),
+      AbortSignal.timeout(2000), () => true, undefined, async (_, id, action) => {
+        assert.ok(!ids.has(id));
+        ids.add(id);
+        steps.push(action);
+        if (action === 'library') {
+          if (++samples === 1 && ['offline','wake'].includes(state)) return {status:'unavailable'};
+          const running = state === 'running' || steps.includes('launch');
+          return {status:'library',detail:'30 Orbit | ' + (running ? 'running' : 'installed') + ' | 0/0'};
+        }
+        if (action === 'boost_start') return {status:['obstructed','unconfirmed'].includes(state) ? state : 'accelerated'};
+        return {status:'launch_requested'};
+      }, undefined, undefined, { wait: async () => {}, ...(state !== 'offline' && {
+        power: async () => { steps.push('wake'); return 'wake_sent'; },
+      }) });
+    assert.deepEqual(steps, state === 'offline' || state === 'running' ? ['library']
+      : ['obstructed','unconfirmed'].includes(state) ? ['library','boost_start']
+      : [...(state === 'wake' ? ['library','wake'] : []),'library','boost_start','launch','library']);
+    assert.equal(reply.status, state === 'offline' ? 'client_unavailable'
+      : ['obstructed','unconfirmed'].includes(state) ? state : 'running');
+  }
+});
+
+test('only the same member can resume a safe preparation, never after success or failed inference', async () => {
+  const answers = [null, {}, {game:'Orbit',wake:false,boost:true}, {appId:30}, {resume:true}, {resume:true}, {appId:30}, {resume:true}];
+  let first = true;
+  const {tool, turn} = fixture(answers, 'online', shutdownHeartbeat, async (_, _id, action) => {
+    if (action === 'library') return {status:'library',detail:'30 Orbit | installed | 0/0'};
+    if (action === 'boost_start' && first) { first = false; return {status:'obstructed'}; }
+    return {status:action === 'boost_start' ? 'accelerated' : 'running'};
+  });
+  for (const [message, status, other] of [['准备 Orbit','clarify'],['不要启动游戏','clarify'],['帮我备好 Orbit','obstructed'],
+    ['确认','clarify',true],['开好了，再来','running'],['再来','clarify']] as const) {
+    const ctx = turn(main, message, other ? {senderE164:'+12025550124'} : {});
+    assert.deepEqual((await tool(ctx)!.execute('go',{action:'prepare'})).details,{status});
   }
 });

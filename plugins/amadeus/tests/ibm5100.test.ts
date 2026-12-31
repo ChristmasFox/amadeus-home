@@ -455,6 +455,33 @@ test('LeiGod open and pause use the selected operation without starting timing',
   assert.deepEqual(paths, ['/v1/games', '/v1/boost_open/123', '/v1/games', '/v1/boost_pause/123']);
 });
 
+test('owner preparation returns after receipt and survives a later group turn', async t => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const { tools, turn } = fixture(t, async () => { await pending; return resolved; });
+  const paths = scriptService(t, [{status:'ok',games},'ready','accelerated','launch_requested',
+    {status:'ok',games:[{...installed,state:'running'}]}]);
+  const ctx = turn(main, '准备 Orbit');
+  const registry = globalThis as Record<string, unknown>;
+  const old = registry[COMPLETION_PORTS_GLOBAL];
+  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  const edits: string[] = [];
+  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+    messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
+    progressText: async (_text: string, _progress: boolean, receipt: AsyncReceipt) => {
+      receipt.play(async line => { edits.push(line); });
+      return {messageId:'first'};
+    },
+  }]]);
+  const prepare = tools.get('amadeus_ibm5100_prepare')!;
+  assert.deepEqual((await prepare(ctx)!.execute('first',plan)).details,{status:'in_progress'});
+  assert.deepEqual((await prepare(turn(main,'下一条'))!.execute('second',plan)).details,{status:'busy'});
+  release();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(paths,['/v1/games','/v1/steam','/v1/boost_status/123','/v1/launch/123','/v1/games']);
+  assert.match(edits.at(-1)!, /游戏已启动 ✅/);
+});
+
 test('accepted shutdown uses one editable reply through later group messages, clock ticks and monitor events', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() + 1000 });
   const start = Date.now();

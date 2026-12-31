@@ -110,6 +110,47 @@ class Window {
         }
         return Point.Empty;
     }
+    static Point promo;
+    static bool dismissed;
+    // Only the winter campaign with a red bow, gold banner and a circled X.
+    static Point WinterClose(Bitmap b) {
+        int w=b.Width,h=b.Height;
+        if(Math.Abs((double)w/h-1.6)>.03)return Point.Empty;
+        foreach(int x in new[]{45,50,55}){
+            var bow=b.GetPixel(w*x/100,h*30/100);
+            var gold=b.GetPixel(w*x/100,h*70/100);
+            if(bow.R<190 || bow.G>75 || bow.B>100 ||
+               gold.R<205 || gold.G<130 || gold.G>235 || gold.B>90)return Point.Empty;
+        }
+        Func<int,int,bool> white=(x,y)=>{
+            var c=b.GetPixel(x,y);
+            return c.R>150 && c.G>170 && c.B>180;
+        };
+        int r=(int)Math.Round(w*.0116);
+        Point found=Point.Empty;
+        for(int y=h*25/100;y<h*27/100;y++)for(int x=w*72/100;x<w*74/100;x++){
+            if(!white(x,y))continue;
+            int hits=0;
+            for(int i=0;i<32;i++){
+                double a=i*Math.PI/16;
+                for(int d=r-1;d<=r+1;d++){
+                    if(white(x+(int)Math.Round(d*Math.Cos(a)),y+(int)Math.Round(d*Math.Sin(a)))){
+                        hits++; break;
+                    }
+                }
+            }
+            if(hits<29)continue;
+            int arms=0;
+            foreach(int dx in new[]{-1,1})foreach(int dy in new[]{-1,1}){
+                int k=r/4;
+                if(white(x+dx*k,y+dy*k) && !white(x+dx*k,y) && !white(x,y+dy*k))arms++;
+            }
+            if(arms!=4)continue;
+            if(!found.IsEmpty && (Math.Abs(found.X-x)>2 || Math.Abs(found.Y-y)>2))return Point.Empty;
+            found=new Point(x,y);
+        }
+        return found;
+    }
     static OcrResult Read() {
         Rectangle r;
         int pid;
@@ -125,6 +166,8 @@ class Window {
             }
             clockPoint=PauseControl(bitmap);
             dimmed=clockPoint.IsEmpty && !BrightClock(bitmap);
+            promo=dimmed && !dismissed && (request[0]=="open" || request[0]=="start")
+                ? WinterClose(bitmap) : Point.Empty;
             return Recognize(bitmap);
         }
     }
@@ -183,6 +226,7 @@ class Window {
     }
     static string Decide(OcrResult data,out Point hit) {
         hit=Point.Empty;
+        if(!promo.IsEmpty){hit=promo;return "winter_close";}
         if(dimmed)return "obstructed";
         var side=Find(data,"title","side");
         var title=Find(data,"title","game");
@@ -209,7 +253,7 @@ class Window {
         if(!GetClientRect(win,out bounds))return;
         string state=Decide(Read(),out first);
         Report.Add(state);
-        bool permitted=(mode=="open" && state=="selectable") || (mode=="start" && state=="ready") ||
+        bool permitted=state=="winter_close" || (mode=="open" && state=="selectable") || (mode=="start" && state=="ready") ||
                        (mode=="pause" && state=="timing");
         if(!permitted) {
             if (state!="obstructed" && mode!="inspect" && !(mode=="open" && state=="ready")){
@@ -226,10 +270,20 @@ class Window {
         GetWindowThreadProcessId(win,out pid);
         if(pid!=owner || IsIconic(win) || !IsWindowVisible(win) || !GetClientRect(win,out current) ||
            bounds!=current) throw new InvalidOperationException();
+        var desktop=OpenInputDesktop(0,false,1);
+        if(desktop==IntPtr.Zero)throw new InvalidOperationException();
+        CloseDesktop(desktop);
+        if(InputTime()!=lastInput)throw new InvalidOperationException();
         var pos=(IntPtr)((second.Y<<16)|second.X);
         if(!PostMessage(win,512,IntPtr.Zero,pos) || !PostMessage(win,513,(IntPtr)1,pos) ||
            !PostMessage(win,514,IntPtr.Zero,pos))throw new InvalidOperationException();
         Thread.Sleep(1350);
+        if(state=="winter_close"){
+            dismissed=true;
+            Report.Clear();
+            Inspect();
+            return;
+        }
         if (mode=="open") {
             Report.Clear(); Report.Add(Decide(Read(),out second)); return;
         }

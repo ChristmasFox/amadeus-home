@@ -11,11 +11,11 @@ export function gameTitle(name: string) {
 
 type Step = 'wake' | 'steam' | 'boost' | 'launch';
 
-export function gameSteps(device: string, boost: boolean, power: boolean) {
+export function gameSteps(device: string, boost: boolean, power: boolean, steam = power) {
   const rows = new Map<Step, string>();
   if (power) {
-    rows.set('wake', device + ' 正在开机 ⏳');
-    rows.set('steam', 'Steam 就绪检查');
+    rows.set('wake', device + ' 检查电源 ⏳');
+    if (steam) rows.set('steam', 'Steam 就绪检查');
   }
   if (boost) rows.set('boost', '雷神加速');
   rows.set('launch', '启动游戏');
@@ -25,6 +25,9 @@ export function gameSteps(device: string, boost: boolean, power: boolean) {
 
   function progress(stage: Stage) {
     switch (stage) {
+      case 'wake':
+        rows.set('wake', device + ' 正在开机 ⏳');
+        break;
       case 'online': case 'awake':
         rows.set('wake', device + (stage === 'online' ? ' 已在线 ✅' : ' 已开机 ✅'));
         current = undefined;
@@ -62,12 +65,13 @@ export function gameSteps(device: string, boost: boolean, power: boolean) {
 
   function finish(status: string, stage: Stage, reason: string, uncertain: boolean, updateStopped: boolean) {
     if (updateStopped) {
-      if (power) rows.set('steam', 'Steam 未检查');
+      if (steam) rows.set('steam', 'Steam 未检查');
       if (boost) rows.set('boost', '雷神加速未执行');
       rows.set('launch', '游戏未启动');
       return;
     }
     if (status === 'running') {
+      if (done.has('launch') && !done.has('boost')) rows.delete('boost');
       if (current === 'launch') rows.set('launch', '游戏已启动 ✅');
       return;
     }
@@ -76,7 +80,7 @@ export function gameSteps(device: string, boost: boolean, power: boolean) {
     if (!current && !done.has('steam')) rows.delete('steam');
     if (uncertain) rows.set(failed, names[failed] + '未确认 ⚠️');
     else rows.set(failed, (stage === 'blocked' ? names[failed] + '中断' : reason) + ' ❌');
-    if (failed === 'wake') rows.set('steam', 'Steam 未检查');
+    if (steam && failed === 'wake') rows.set('steam', 'Steam 未检查');
     if (boost && failed !== 'boost' && !done.has('boost')) rows.set('boost', '雷神加速未执行');
     if (failed !== 'launch' && !done.has('launch')) rows.set('launch', '游戏未启动');
   }
