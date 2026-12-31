@@ -129,7 +129,7 @@ test('WhatsApp reply drafting distinguishes Lab speech from Sound across account
    assert.match(appendSystemContext, /朗读服务独立运行，用户无需安装任何插件/u);
    assert.doesNotMatch(appendSystemContext, /Sound 插件/u);
    assert.match(appendSystemContext, /先标注偏好/u);
-   assert.match(appendSystemContext, route.startsWith('group:') ? /群聊，问候/u : /私聊，普通聊天偏好文字/u);
+   assert.match(appendSystemContext, route.startsWith('group:') ? /群聊，日常自主回复/u : /私聊，普通聊天偏好文字/u);
   }
  }
 });
@@ -149,17 +149,17 @@ test('Kurisu, Okabe, and Mayuri group prompts encourage lively Lab trio banter w
  assert.match(okabeGroup.appendSystemContext,/@Mayuri/u);
  const dmResult=hooks.get('before_prompt_build')?.({}, {runId:'kurisu-dm',sessionKey:'agent:main:whatsapp:direct:example',channel:'whatsapp'});
  assert.doesNotMatch(dmResult.appendSystemContext,/@Okabe/u);
- assert.match(kurisuGroup.appendSystemContext,/群聊，问候、斗嘴、接梗、安慰偏好语音/u);
- assert.match(okabeGroup.appendSystemContext,/群聊，问候、斗嘴、接梗、安慰偏好语音/u);
- assert.match(mayuriGroup.appendSystemContext,/群聊，问候、斗嘴、接梗、安慰偏好语音/u);
  for (const group of [kurisuGroup, okabeGroup, mayuriGroup]) {
+  assert.match(group.appendSystemContext, /语音和纯文字大约各半/u);
+  assert.match(group.appendSystemContext, /委婉表达也优先满足/u);
+  assert.match(group.appendSystemContext, /约 60 个日文字符.*最多 96 字.*长篇朗读/u);
   assert.match(group.appendSystemContext, /先标注偏好/u);
   assert.match(group.appendSystemContext, /语音呢.*排障的咨询适合文字/u);
   assert.match(group.appendSystemContext, /情况未知时只陈述可验证的事实/u);
  }
 
  assert.doesNotMatch(okabeGroup.appendSystemContext,/Kurisu/u);
- assert.doesNotMatch(dmResult.appendSystemContext,/群聊，问候/u);
+ assert.doesNotMatch(dmResult.appendSystemContext,/群聊，日常自主回复/u);
  assert.match(dmResult.appendSystemContext,/私聊，普通聊天偏好文字/u);
 });
 

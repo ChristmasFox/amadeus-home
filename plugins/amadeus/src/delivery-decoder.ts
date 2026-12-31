@@ -1,5 +1,5 @@
 import { normalizeReactEmoji } from './whatsapp-react.js';
-import { expandSpeechPlan } from './speech-plan.js';
+import { expandSpeechPlan, GROUP_SPEECH_LIMIT } from './speech-plan.js';
 import { createDeliveryEnvelope, createTextDelivery, createSilentDelivery, type DeliveryContext, type DeliveryEnvelope, type DeliveryPart } from './delivery-envelope.js';
 
 export type AgentReplyDecode = Readonly<{ envelope: DeliveryEnvelope; status: 'structured' | 'silent' | 'malformed' }>;
@@ -209,6 +209,11 @@ function normalizeVoiceSubtitles(context: DeliveryContext, envelope: DeliveryEnv
   const tags = visible.match(actions)?.join('') ?? '';
   const withoutTags = visible.replace(actions, '').trim();
   const fallbackText = chinese.replace(actions, '').trim();
+  if (context.sessionKey.includes(':whatsapp:group:') && ['whatsapp', 'history'].includes(context.channel)
+      && ['external_user', 'inbound_voice'].includes(context.origin)
+      && Array.from(voice.speechText).length > GROUP_SPEECH_LIMIT) {
+    return { envelope: createTextDelivery({ ...context, deliveryId: envelope.deliveryId }, chinese) };
+  }
   const japaneseLine = `日本語：${spoken}`;
   const normalizedText = /(?:^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u.test(withoutTags)
     ? withoutTags.replace(/(^|\n)[ \t]*日本語[ \t]*[:：][^\n]*/u, (_m, before: string) => `${before}${japaneseLine}`) + tags

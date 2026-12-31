@@ -18,7 +18,7 @@ type Receipt = {
 
 // A process-local cache. A reset invalidates outstanding writes as well as prior receipts.
 export class SpeechFeedback {
-  private readonly sessions = new Map<string, { last?: Receipt; lastVoice?: Receipt }>();
+  private readonly sessions = new Map<string, { last?: Receipt; lastVoice?: Receipt; recent?: Receipt[] }>();
   constructor(private readonly now = Date.now) {}
 
   reset(key: string) { this.sessions.delete(key); }
@@ -45,6 +45,9 @@ export class SpeechFeedback {
         ...(envelope.fallbackReason ? { fallback: envelope.fallbackReason } : {}),
         ...(voice && result.duration_ms ? { durationMs: result.duration_ms } : {}),
       };
+      if (key.includes(':whatsapp:group:') && result.final_status === 'sent' && (voice || text)) {
+        session.recent = [...(session.recent ?? []), receipt].slice(-10);
+      }
       session.last = receipt;
       if (receipt.requested === 'voice') session.lastVoice = receipt;
     };
@@ -56,6 +59,8 @@ export class SpeechFeedback {
     const fresh = (r?: Receipt) => r && now >= r.at && now - r.at < retentionMs ? r : undefined;
     const last = fresh(session?.last);
     const lastVoice = fresh(session?.lastVoice);
+    const recent = session?.recent?.filter(fresh) ?? [];
+    const text = recent.filter(r => r.sent === 'text').length;
     let configured = false;
     try { configured = hasSpeechRoute(api, speakerVoiceForSessionKey(key)); } catch { /* unknown agent */ }
     const recentSuccess = lastVoice && now - lastVoice.at < recentMs && lastVoice.sent.startsWith('voice');
@@ -63,6 +68,7 @@ export class SpeechFeedback {
       configured,
       available: configured ? (recentSuccess ? true : 'unknown') : false,
       last: last ?? null,
+      ...(recent.length ? { recentGroup: { voice: recent.length - text, text } } : {}),
       ...(lastVoice && lastVoice !== last ? { lastVoice } : {}),
     };
   }

@@ -409,9 +409,9 @@ const REPLY_MODALITY_QUESTION: JevChoiceQuestion<ReplyModalityKind> = {
   type: 'choice',
   instructions: 'Choose whether the user prefers or is best served by a voice reply or a text reply.',
   criteria: {
-    voice: '问候、日常闲聊、情感安慰、斗嘴接梗、或用户明确要求发语音/催问“语音呢”。',
+    voice: '结合语境，用户明确或委婉地希望听到本轮回答。讨论语音功能本身不代表想听。',
     text: '技术排障、数据查询、配置说明、长列表/代码/链接、或用户明确要求发文字。',
-    any: '两者皆可，无明显倾向。',
+    any: '日常闲聊、问候、斗嘴、安慰等没有明显形式偏好时，两者皆可。',
   },
 };
 

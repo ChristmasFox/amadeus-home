@@ -154,3 +154,35 @@ test('TTS timeout or failure falls back to plain Chinese text without bilingual 
   assert.equal(res.final_status, 'text_fallback');
   assert.deepEqual(sentOnTimeout, ['晚安。']);
 });
+
+test('group limits keep the entire Chinese answer without synthesizing long drafts', async () => {
+  const zh = '这是完整的中文说明。'.repeat(30);
+  const ja = 'あ'.repeat(96);
+  assert.equal(decode({...voice,ja,zh}).envelope.parts[0]?.kind,'voice');
+  const raw = JSON.stringify({...voice,ja:ja+'。',zh});
+  for (const origin of ['external_user','inbound_voice'] as const) {
+    const { envelope, status } = decodeAgentReply({...ctx,origin},raw);
+    assert.equal(status,'structured');
+    const sent: string[] = [];
+    const result = await settleDelivery(envelope,{...adapters(),
+      synthesize:async()=>{throw Error('unexpected synthesis');},
+      sendText:async part=>{sent.push(part.text);return {};},
+    },createDeliverySettlementContext());
+    assert.equal(result.final_status,'sent');
+    assert.deepEqual(sent,[zh]);
+  }
+  assert.equal(decodeAgentReply({...ctx,sessionKey:'agent:main:whatsapp:direct:example'},raw).envelope.parts[0]?.kind,'voice');
+});
+
+test('group mix counts a captioned voice once and ages out earlier replies', async () => {
+  let now = 0;
+  const ledger = new SpeechFeedback(()=>now);
+  for (let i=0;i<11;i++) {
+    const envelope = decodeAgentReply({...ctx,runId:String(i)},JSON.stringify(i<7 ? voice : text)).envelope;
+    ledger.recorder(envelope)!(await settleDelivery(envelope,adapters(),createDeliverySettlementContext()));
+  }
+  assert.deepEqual(ledger.snapshot(api,key).recentGroup,{voice:6,text:4});
+  assert.equal(ledger.snapshot(api,key.replace('101','202')).recentGroup,undefined);
+  now += 21600001;
+  assert.equal(ledger.snapshot(api,key).recentGroup,undefined);
+});
