@@ -22,7 +22,7 @@ class CLI(unittest.TestCase):
     def test_reject_implicit_time_and_invalid_app(self):
         with patch.object(leigod.subprocess, 'check_output') as host, contextlib.redirect_stderr(io.StringIO()):
             for args in (['10', 'start'], ['10', 'open', '--allow-time'], ['10', 'start', '--allow'],
-                         ['10', 'status', '--allow-time'], ['0'], ['-1'], ['9000000000']):
+                         ['10', 'status', '--allow-time'], ['0', 'start', '--allow-time'], ['0', 'launch'], ['-1'], ['9000000000']):
                 with patch('sys.argv', ['leigod.py', *args]), self.assertRaises(SystemExit):
                     leigod.main()
             host.assert_not_called()
@@ -34,7 +34,7 @@ class CLI(unittest.TestCase):
 
     def test_payload_and_default_read_only(self):
         for args, op in [([], 'status'), (['inspect'], 'status'), (['open'], 'open'),
-                         (['start', '--allow-time'], 'start'), (['pause'], 'pause')]:
+                         (['start', '--allow-time'], 'start'), (['pause'], 'pause'), (['exit'], 'exit')]:
             with patch('sys.argv', ['leigod.py', '42', *args]), patch.object(
                     leigod.subprocess, 'check_output', return_value=b'IBM-5100'), patch.object(
                     leigod, 'engine', return_value={}), patch.object(leigod.subprocess, 'run') as run:
@@ -75,9 +75,13 @@ class Worker(unittest.TestCase):
         running = {'appId': 7, 'state': 'running'}
         worker.check_game(42, 'status', [game, running])
         worker.check_game(42, 'start', [game])
+        worker.check_game(0, 'exit', [])
+        worker.check_game(0, 'pause', [game])
+        worker.check_game(0, 'status', [game, running])
+        worker.check_game(0, 'open', [])
         for operation, entries, expected in [
             ('status', [], 'not_installed'), ('start', [game, game], 'not_installed'),
-            *((op, [game, running], 'game_running') for op in ['launch', 'open', 'start', 'pause']),
+            *((op, [game, running], 'game_running') for op in ['launch', 'open', 'start', 'pause', 'exit']),
         ]:
             with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
                 worker.check_game(42, operation, entries)
@@ -119,6 +123,9 @@ function Unregister-ScheduledTask { Write-Output 'cleanup' }
             for op, result, expected in [('start', 'accelerated', 'accelerated'),
                                          ('launch', 'client_running', 'client_running'),
                                          ('open', 'detail_requested', 'detail_requested'),
+                                         ('status', 0x4c9a9667, 'accelerated'),
+                                         ('exit', 0x4c9a9667, 'unconfirmed'),
+                                         ('exit', 'booster_exited', 'booster_exited'),
                                          ('pause', 'paused', 'paused'), ('start', 99, 'unconfirmed'),
                                          ('start', 0, 'unconfirmed'), ('start', 999, 'unconfirmed')]:
                 run.reset_mock()

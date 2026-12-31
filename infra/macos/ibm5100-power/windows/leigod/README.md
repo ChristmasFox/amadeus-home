@@ -1,15 +1,15 @@
 # IBM-5100 雷神控制
 
-M204 通过 SSH 将一次操作发到 IBM-5100。需要 Windows Python 3.12、.NET Framework 编译器、已登录的桌面和已安装的雷神。暂停及计时复查需要中文 OCR。使用现有的 Steam 安装清单进行校验。游戏运行时只允许查询。
+M204 通过 SSH 将一次操作发到 IBM-5100。需要 Windows Python 3.12、.NET Framework 编译器、已登录的桌面和已安装的雷神。暂停、退出及计时复查需要中文 OCR。使用现有的 Steam 安装清单进行校验。游戏运行时只允许查询。
 
 ## 安装引擎
 
-在 M204 准备更新目录时，复制本目录的 Launcher.cs、run.ps1 和 worker.py，保留相对位置。另从 Amadeus Link v0.4.7 提取两份文件，放在它们旁边的 engine 子目录。下例中 LINK 是 Link 仓库路径，STAGE 是本次部署的暂存根目录。部署前从暂存的 windows 目录核对两份源码摘要，线上不依赖 Git 或工作树。
+在 M204 准备更新目录时，复制本目录的 Launcher.cs、run.ps1 和 worker.py，保留相对位置。另从 Amadeus Link v0.5.0 提取两份文件，放在它们旁边的 engine 子目录。下例中 LINK 是 Link 仓库路径，STAGE 是本次部署的暂存根目录。部署前从暂存的 windows 目录核对两份源码摘要，线上不依赖 Git 或工作树。
 
 ```sh
 mkdir -p "$STAGE/windows/leigod/engine"
 for file in control.ps1 Window.cs; do
-  git -C "$LINK" show "v0.4.7:collector/src/booster/$file" > "$STAGE/windows/leigod/engine/$file" || exit 1
+  git -C "$LINK" show "v0.5.0:collector/src/booster/$file" > "$STAGE/windows/leigod/engine/$file" || exit 1
 done
 (cd "$STAGE/windows" && python3 -B -c 'import leigod; leigod.engine(leigod.BUNDLE / "engine")')
 ```
@@ -27,6 +27,12 @@ done
 | `python3 leigod.py 578080 open` | 按需启动雷神并请求打开游戏详情 |
 | `python3 leigod.py 578080 start --allow-time` | 允许使用已有时长，发起一次加速并验证 |
 | `python3 leigod.py 578080 pause` | 当前目标和计时按钮均已确认时暂停 |
+| `python3 leigod.py 0 status` | 查询当前加速状态，未指定目标游戏 |
+| `python3 leigod.py 0 open` | 仅打开客户端 |
+| `python3 leigod.py 0 pause` | 暂停当前计时，已经暂停则不点击 |
+| `python3 leigod.py 0 exit` | 仅当已暂停时请求正常退出，复查客户端进程 |
+
+退出前核实窗口身份并两次读取暂停后的界面。游戏运行、用户输入、遮挡或计时状态不明确时停止。退出请求后连续两次确认进程消失才返回 booster_exited，留在托盘会返回 paused_exit_unconfirmed。
 
 打开详情和开始加速直接调用已验证的雷神程序，无需点击广告或加速按钮。detail_requested 只表示详情请求已送达。已确认目标正在加速时返回 accelerated，不再开始。目标有多个匹配项或其他游戏占线时停止。新操作仅凭当前进程新增的目标加速结果或线路数据确认。开始后会尝试清除自动加速参数，避免暂停后重新计时。reset_unconfirmed 表示已确认加速但未确认清除参数。结果不明时请本人核对计时，勿自动重试。
 

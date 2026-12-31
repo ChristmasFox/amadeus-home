@@ -135,6 +135,9 @@ class SignedRoutes(unittest.TestCase):
             ('boost_open', 'open', 'detail_requested', 'ready'),
             ('boost_open', 'open', 'client_not_running', 'needs_attention'),
             ('boost_pause', 'pause', 'paused', 'paused'),
+            ('boost_exit', 'exit', 'booster_exited', 'booster_exited'),
+            ('boost_exit', 'exit', 'pause_required', 'pause_required'),
+            ('boost_exit', 'exit', 'paused', 'needs_attention'),
             ('boost_status', 'status', 'client_not_running', 'not_accelerated'),
             ('boost_status', 'status', 'status_unavailable', 'needs_attention'),
         ]:
@@ -145,6 +148,42 @@ class SignedRoutes(unittest.TestCase):
                 self.run.assert_called_once()
                 tail = ['7', op] + (['--allow-time'] if op == 'start' else [])
                 self.assertEqual(self.run.call_args.args[0][-len(tail):], tail)
+
+    def test_independent_exit_after_matching_actions(self):
+        self.run.return_value.returncode = 0
+        for action in ('boost', 'launch', 'close', 'update'):
+            self.post('/v1/' + action + '/0', code=400)
+        self.run.assert_not_called()
+        self.run.return_value.stdout = b'{"status":"close_requested"}'
+        self.assertEqual(self.post('/v1/close/7')['status'], 'close_requested')
+        self.assertEqual(self.post('/v1/boost_pause/8', 'b')['status'], 'busy')
+        self.run.return_value.stdout = b'{"status":"paused"}'
+        self.assertEqual(self.post('/v1/boost_pause/7', 'c')['status'], 'paused')
+        self.run.return_value.stdout = b'{"status":"booster_exited"}'
+        self.assertEqual(self.post('/v1/boost_exit/8', 'd')['status'], 'busy')
+        self.assertEqual(self.post('/v1/boost_exit/7', 'e')['status'], 'booster_exited')
+        self.assertEqual(self.post('/v1/boost_exit/7', 'e')['status'], 'duplicate')
+        self.assertEqual(self.run.call_count, 3)
+
+    def test_current_client_reads_and_open_never_authorize_start(self):
+        self.run.return_value.returncode = 0
+        for action, result in [('boost_status', 'not_accelerated'), ('boost_open', 'client_running')]:
+            self.run.return_value.stdout = json.dumps({'status': result}).encode()
+            self.assertEqual(self.post('/v1/' + action + '/0')['status'], result)
+            self.assertNotIn('--allow-time', self.run.call_args.args[0])
+        self.assertTrue(power.compatible('/v1/boost_pause/0', '/v1/close/7', 'close_requested'))
+        self.assertFalse(power.compatible('/v1/boost_pause/0', '/v1/close/7', 'ambiguous'))
+        self.assertTrue(power.compatible('/v1/boost_open/7', '/v1/update/7', 'updating'))
+        self.assertTrue(power.compatible('/v1/launch/7', '/v1/boost_open/7', 'ready'))
+        self.assertFalse(power.compatible('/v1/launch/7', '/v1/boost_open/7', 'unconfirmed'))
+
+    def test_exit_without_game_does_not_charge_time(self):
+        self.run.return_value.returncode = 0
+        self.run.return_value.stdout = b'{"status":"already_paused"}'
+        self.assertEqual(self.post('/v1/boost_pause/0')['status'], 'already_paused')
+        self.run.return_value.stdout = b'{"status":"paused_exit_unconfirmed"}'
+        self.assertEqual(self.post('/v1/boost_exit/0', 'b')['status'], 'paused_exit_unconfirmed')
+        self.assertEqual(self.run.call_args.args[0][-2:], ['0', 'exit'])
 
     def test_only_unsubmitted_boost_can_continue(self):
         self.run.return_value.returncode = 0

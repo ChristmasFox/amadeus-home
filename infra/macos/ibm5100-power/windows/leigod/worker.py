@@ -13,6 +13,7 @@ RESULTS = (
     'not_accelerated', 'paused', 'game_running', 'detail_requested', 'ambiguous_game',
     'reset_unconfirmed', 'no_matching_title', 'target_not_confirmed', 'locked', 'needs_attention',
     'obstructed', 'unsupported', 'unconfirmed', 'unsafe_or_changed', 'status_unavailable',
+    'already_paused', 'pause_required', 'booster_exited', 'paused_exit_unconfirmed',
 )
 
 
@@ -63,11 +64,11 @@ def client_path():
 def finish(status):
     print(json.dumps(dict(status=status)))
     raise SystemExit(0 if status in ('accelerated', 'paused', 'detail_requested', 'client_running',
-                                    'client_starting', 'not_accelerated') else 1)
+                                    'client_starting', 'not_accelerated', 'already_paused', 'booster_exited') else 1)
 
 
 def check_game(app, action, entries):
-    if sum(game['appId'] == app for game in entries) != 1:
+    if not (app == 0 and action in ('open', 'status', 'pause', 'exit')) and sum(game['appId'] == app for game in entries) != 1:
         finish('not_installed')
     if action != 'status' and any(game['state'] == 'running' for game in entries):
         finish('game_running')
@@ -90,14 +91,18 @@ def invoke(directory, app, action, exe, files, runner):
            check=True, timeout=8, **options)
     result = sp.run([str(shell), '-NoProfile', '-NonInteractive', '-File', 'run.ps1'],
                     timeout=46, **options)
-    index = result.returncode - 100
+    code = result.returncode
+    if action == 'status' and code >> 24 == 0x4c:
+        code &= 255  # Link attaches two local diagnostics to read-only replies.
+    index = code - 100
     return RESULTS[index] if 0 <= index < len(RESULTS) else 'unconfirmed'
 
 
 def run(app, action, files, runner, source):
     if os.environ['COMPUTERNAME'] != 'IBM-5100' or not ctypes.windll.shell32.IsUserAnAdmin():
         finish('wrong_session')
-    if type(app) is not int or not 0 < app < 2**32 or action not in ('launch', 'status', 'open', 'start', 'pause'):
+    minimum = 0 if action in ('open', 'status', 'pause', 'exit') else 1
+    if type(app) is not int or not minimum <= app < 2**32 or action not in ('launch', 'status', 'open', 'start', 'pause', 'exit'):
         finish('unsupported')
     kernel = ctypes.windll.kernel32
     kernel.CreateMutexW.restype = ctypes.c_void_p

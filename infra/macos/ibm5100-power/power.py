@@ -31,7 +31,7 @@ exit $LASTEXITCODE
 LOCK = threading.Lock()
 READ_SLOT = threading.BoundedSemaphore(2)
 GAMES = r'py -3.12 -I "%LOCALAPPDATA%\Amadeus\Games\games.py"'
-GAME_PATH = re.compile(r"/v1/(launch|update|close|boost|boost_open|boost_pause|boost_status)/([1-9][0-9]{0,9})")
+GAME_PATH = re.compile(r"/v1/(launch|update|close|boost|boost_open|boost_pause|boost_exit|boost_status)/(0|[1-9][0-9]{0,9})")
 STEAM_WAIT = {"steam_starting", "steam_login"}
 DESKTOP_RESULTS = {"locked", "no_desktop", "not_installed", "busy", "unavailable"}
 BOOST_RESULTS = {"obstructed", "unconfirmed", "game_running", "accelerated", "not_accelerated", "other_game", "needs_attention", "unsupported"}
@@ -39,8 +39,9 @@ GAME_RESULTS = {
     "update": STEAM_WAIT | {"update_requested", "updating", "manual_update", "no_update_pending", "game_running"},
     "launch": STEAM_WAIT | {"launch_requested", "running", "update_required", "updating"},
     "close": {"close_requested", "not_running", "ambiguous", "no_window"},
-    "boost_open": BOOST_RESULTS | {"ready"},
-    "boost_pause": BOOST_RESULTS | {"paused", "target_not_confirmed"},
+    "boost_open": BOOST_RESULTS | {"ready", "client_starting", "client_running"},
+    "boost_pause": BOOST_RESULTS | {"paused", "already_paused", "pause_required", "target_not_confirmed", "client_not_running"},
+    "boost_exit": BOOST_RESULTS | {"booster_exited", "paused_exit_unconfirmed", "pause_required", "client_not_running"},
     "boost": BOOST_RESULTS | {"boost_requested", "client_starting"},
     "boost_status": BOOST_RESULTS | {"boost_requested", "client_starting"},
 }
@@ -85,7 +86,7 @@ def shutdown():
 
 
 def booster_request(action, app_id):
-    operation = {"boost": "start", "boost_open": "open", "boost_pause": "pause", "boost_status": "status"}[action]
+    operation = {"boost": "start", "boost_open": "open", "boost_pause": "pause", "boost_exit": "exit", "boost_status": "status"}[action]
     args = [sys.executable, "-I", "-B", str(ROOT / "windows" / "leigod.py"), str(app_id), operation]
     if operation == "start":
         args.append("--allow-time")
@@ -104,9 +105,14 @@ def booster_request(action, app_id):
     return status if isinstance(status, str) else "unconfirmed"
 
 
+def valid_target(action, app_id):
+    minimum = 0 if action in ("boost_open", "boost_status", "boost_pause", "boost_exit") else 1
+    return action in GAME_RESULTS and type(app_id) is int and minimum <= app_id < 2**32
+
+
 def game_request(action, app_id=None):
-    if action in GAME_RESULTS and type(app_id) is int and 1 <= app_id < 2**32:
-        if action in ("boost_status", "boost", "boost_open", "boost_pause"):
+    if valid_target(action, app_id):
+        if action in ("boost_status", "boost", "boost_open", "boost_pause", "boost_exit"):
             status = booster_request(action, app_id)
             return status if status in DESKTOP_RESULTS | GAME_RESULTS[action] else "needs_attention"
         command = f"{GAMES} {action} {app_id}"
@@ -137,26 +143,35 @@ def game_request(action, app_id=None):
 
 
 def compatible(path, previous, result):
+    if path.startswith(("/v1/boost_pause/", "/v1/boost_exit/")):
+        target = path.rsplit("/", 1)[1]
+        if previous == "/v1/close/" + target or (target == "0" and previous.startswith("/v1/close/")):
+            return result in ("close_requested", "not_running")
+        if path.startswith("/v1/boost_exit/") and previous == "/v1/boost_pause/" + target:
+            return result in ("paused", "already_paused")
     if path.startswith("/v1/boost_pause/"):
         return previous == "/v1/wake" or previous in (path.replace("/boost_pause/", "/boost/"),
                                                        path.replace("/boost_pause/", "/boost_open/"))
     if path.startswith("/v1/boost/") and previous == path.replace("/boost/", "/boost_open/"):
         return result in ("ready", "accelerated")
     if previous == "/v1/wake" and result in ("wake_sent", "already_online"):
-        return path.startswith(("/v1/boost/", "/v1/launch/", "/v1/update/"))
+        return path.startswith(("/v1/boost/", "/v1/boost_open/", "/v1/launch/", "/v1/update/"))
     if previous.startswith("/v1/update/") and result in ("update_requested", "updating", "no_update_pending"):
-        return path in (previous.replace("/update/", "/boost/"), previous.replace("/update/", "/launch/"))
+        return path in (previous.replace("/update/", "/boost/"), previous.replace("/update/", "/boost_open/"),
+                        previous.replace("/update/", "/launch/"))
     if path.startswith("/v1/boost/") and path == previous:
         return result == "client_starting"
     if path.startswith("/v1/launch/") and previous == path.replace("/launch/", "/boost/"):
         return result in ("accelerated", "boost_requested", "client_starting")
+    if path.startswith("/v1/launch/") and previous == path.replace("/launch/", "/boost_open/"):
+        return result in ("ready", "accelerated")
     return False
 
 
 def dispatch(path, request_id, timestamp):
     game = GAME_PATH.fullmatch(path)
     if game:
-        if game[1] == "boost_status" or int(game[2]) >= 2**32:
+        if game[1] == "boost_status" or not valid_target(game[1], int(game[2])):
             return "unavailable"
     elif path not in ("/v1/wake", "/v1/shutdown"):
         return "unavailable"
@@ -200,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         game = GAME_PATH.fullmatch(self.path)
         if ((self.path not in ("/v1/wake", "/v1/shutdown", "/v1/games", "/v1/steam")
-             and (not game or int(game[2]) >= 2**32)) or self.headers.get("Transfer-Encoding")
+             and (not game or not valid_target(game[1], int(game[2])))) or self.headers.get("Transfer-Encoding")
                 or self.headers.get_all("Content-Length", ["0"]) != ["0"]):
             return self.reply(400, "unavailable")
         fields = ("X-Timestamp", "X-Request-Id", "X-Signature")
