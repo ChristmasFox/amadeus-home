@@ -434,14 +434,18 @@ function appendTtsMetric(metric) {
   return appendFile('/app/data/tts-metrics.jsonl', JSON.stringify(metric) + '\n', 'utf8');
 }
 
-export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudVoiceId, mayuriCloudVoiceId, mayuriV2CloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, paidCloudEnabled = false, localFallbackEnabled = false, fetchFn = fetch, spawnFn = spawn, writeMetric = appendTtsMetric, cloudTimeoutMs = undefined, freeCloudTimeoutMs = cloudTimeoutMs ?? FREE_CLOUD_BUDGET_MS, paidCloudTimeoutMs = cloudTimeoutMs ?? PAID_CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB, cloudConcurrency = CLOUD_CONCURRENCY, localConcurrency = LOCAL_CONCURRENCY, maxQueued = MAX_TTS_QUEUE, nowFn = () => Date.now(), freeCloudCooldownMs = FREE_CLOUD_COOLDOWN_MS, freeCloudMaxCooldownMs = FREE_CLOUD_MAX_COOLDOWN_MS, freeCloudFailureThreshold = FREE_CLOUD_FAILURE_THRESHOLD }) {
+export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudVoiceId, mayuriCloudVoiceId, mayuriV2CloudVoiceId, localKey, cloudUrl, localUrl = 'http://host.docker.internal:18794/v1/audio/speech', style = DEFAULT_STYLE, emotionsEnabled = true, paidOnly = false, paidCloudEnabled = false, localFallbackEnabled = false, fetchFn = fetch, spawnFn = spawn, writeMetric = appendTtsMetric, cloudTimeoutMs = undefined, freeCloudTimeoutMs = cloudTimeoutMs ?? FREE_CLOUD_BUDGET_MS, paidCloudTimeoutMs = cloudTimeoutMs ?? PAID_CLOUD_BUDGET_MS, localTimeoutMs = LOCAL_BUDGET_MS, cloudGainDb = CLOUD_GAIN_DB, cloudConcurrency = CLOUD_CONCURRENCY, localConcurrency = LOCAL_CONCURRENCY, maxQueued = MAX_TTS_QUEUE, nowFn = () => Date.now(), freeCloudCooldownMs = FREE_CLOUD_COOLDOWN_MS, freeCloudMaxCooldownMs = FREE_CLOUD_MAX_COOLDOWN_MS, freeCloudFailureThreshold = FREE_CLOUD_FAILURE_THRESHOLD }) {
   if (!bridgeKey || bridgeKey.length < 32 || !cloudKey || cloudKey.length < 20 || !/^[a-f0-9]{32}$/u.test(cloudVoiceId || '') || (okabeCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(okabeCloudVoiceId)) || (mayuriCloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(mayuriCloudVoiceId)) || (mayuriV2CloudVoiceId !== undefined && !/^[a-f0-9]{32}$/u.test(mayuriV2CloudVoiceId)) || !localKey || localKey.length < 32) throw new Error('protected_tts_keys_required');
   validateCloudStyle(style); const endpoint = validCloudEndpoint(cloudUrl); const localEndpoint = new URL(localUrl);
   if (localEndpoint.protocol !== 'http:' || localEndpoint.port !== '18794' || localEndpoint.pathname !== '/v1/audio/speech') throw new Error('invalid_local_tts_endpoint');
   const cloudSemaphore = createDeadlineSemaphore(cloudConcurrency, maxQueued);
   const localSemaphore = createDeadlineSemaphore(localConcurrency, maxQueued);
   const freeCloudCircuit = createFreeCloudCircuit({ nowFn, cooldownMs: freeCloudCooldownMs, maxCooldownMs: freeCloudMaxCooldownMs, failureThreshold: freeCloudFailureThreshold });
-  const defaultCloudModels = paidCloudEnabled ? CLOUD_MODELS : [CLOUD_MODEL];
+  if (paidOnly) {
+    paidCloudEnabled = true;
+    localFallbackEnabled = false;
+  }
+  const defaultCloudModels = paidOnly ? CLOUD_MODELS.slice(1) : paidCloudEnabled ? CLOUD_MODELS : [CLOUD_MODEL];
   const fallbackOrder = [...defaultCloudModels, ...(localFallbackEnabled ? [LOCAL_PROVIDER] : [])];
   return createServer(async (req, res) => {
     const started = Date.now();
@@ -454,7 +458,7 @@ export function createTtsServer({ bridgeKey, cloudKey, cloudVoiceId, okabeCloudV
     const size = Number(req.headers['content-length'] || 0);
     if (!Number.isInteger(size) || size < 1 || size > MAX_BODY || !String(req.headers['content-type'] || '').includes('application/json')) return sendJson(413, failure(413, 'audio_invalid').body);
     let data; try { data = JSON.parse((await readBounded(req, MAX_BODY)).toString('utf8')); } catch { return sendJson(400, failure(400, 'audio_invalid').body); }
-    if (!data || typeof data !== 'object' || !MODEL_ALIASES.has(data.model)) return sendJson(400, failure(400, 'audio_invalid').body);
+    if (!data || typeof data !== 'object' || !MODEL_ALIASES.has(data.model) || (paidOnly && data.model === 'amadeus-local')) return sendJson(400, failure(400, 'audio_invalid').body);
     if (!VOICE_IDS.includes(data.voice)) return sendJson(400, failure(400, 'audio_invalid').body);
     if (typeof data.input !== 'string' || !data.input.trim() || data.input.length > MAX_TEXT) return sendJson(400, failure(400, 'audio_invalid').body);
     const format = data.response_format || 'opus'; if (!CLOUD_FORMATS.has(format)) return sendJson(400, failure(400, 'audio_invalid').body);
@@ -630,6 +634,6 @@ if (process.argv[1]?.endsWith('/tts-bridge.mjs')) {
   const okabeCloudVoiceId = process.env.AMADEUS_TTS_OKABE_FISH_VOICE_ID?.trim() || undefined;
   const mayuriCloudVoiceId = process.env.AMADEUS_TTS_MAYURI_FISH_VOICE_ID?.trim() || undefined;
   const mayuriV2CloudVoiceId = process.env.AMADEUS_TTS_MAYURI_V2_FISH_VOICE_ID?.trim() || undefined;
-  const server = createTtsServer({ bridgeKey: read('AMADEUS_TTS_BRIDGE_KEY_FILE', 'tts_bridge_key', { min: 32 }), cloudKey: read('AMADEUS_TTS_ROUTER_API_KEY_FILE', 'tts_router_api_key', { min: 20 }), cloudVoiceId: read('AMADEUS_TTS_FISH_VOICE_ID_FILE', 'tts_fish_voice_id', { min: 32, max: 32 }), okabeCloudVoiceId, mayuriCloudVoiceId, mayuriV2CloudVoiceId, localKey: read('AMADEUS_TTS_LOCAL_KEY_FILE', 'tts_local_key', { min: 32 }), cloudUrl: process.env.AMADEUS_TTS_CLOUD_URL, localUrl: process.env.AMADEUS_TTS_LOCAL_URL || 'http://host.docker.internal:18794/v1/audio/speech', style, emotionsEnabled: process.env.AMADEUS_TTS_EMOTIONS_ENABLED !== 'false', paidCloudEnabled: process.env.AMADEUS_TTS_PAID_CLOUD_ENABLED === 'true', localFallbackEnabled: process.env.AMADEUS_TTS_LOCAL_FALLBACK_ENABLED === 'true' });
+  const server = createTtsServer({ bridgeKey: read('AMADEUS_TTS_BRIDGE_KEY_FILE', 'tts_bridge_key', { min: 32 }), cloudKey: read('AMADEUS_TTS_ROUTER_API_KEY_FILE', 'tts_router_api_key', { min: 20 }), cloudVoiceId: read('AMADEUS_TTS_FISH_VOICE_ID_FILE', 'tts_fish_voice_id', { min: 32, max: 32 }), okabeCloudVoiceId, mayuriCloudVoiceId, mayuriV2CloudVoiceId, localKey: read('AMADEUS_TTS_LOCAL_KEY_FILE', 'tts_local_key', { min: 32 }), cloudUrl: process.env.AMADEUS_TTS_CLOUD_URL, localUrl: process.env.AMADEUS_TTS_LOCAL_URL || 'http://host.docker.internal:18794/v1/audio/speech', style, emotionsEnabled: process.env.AMADEUS_TTS_EMOTIONS_ENABLED !== 'false', paidOnly: true });
   const port = Number(process.env.AMADEUS_TTS_BRIDGE_PORT || DEFAULT_PORT); server.listen(port, '127.0.0.1', () => console.info(`tts bridge listening on container loopback port=${port}`));
 }

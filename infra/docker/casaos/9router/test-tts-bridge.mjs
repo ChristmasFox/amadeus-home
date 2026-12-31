@@ -445,3 +445,29 @@ try {
   assert.equal(health.freeCloudCircuit.consecutiveFailures, 0);
   console.log('TTS default free-only + 3-minute circuit breaker checks passed');
 } finally { defaultServer.close(); }
+
+const paidCalls = [];
+const paidServer = createTtsServer({
+  bridgeKey: key, cloudKey: key, cloudVoiceId: voice, localKey: key,
+  paidOnly: true, localFallbackEnabled: true, writeMetric: capture,
+  fetchFn: async (_, options) => {
+    paidCalls.push(JSON.parse(options.body).model);
+    return new Response(null, { status: 429 });
+  },
+});
+paidServer.listen(0, '127.0.0.1');
+await once(paidServer, 'listening');
+try {
+  const base = 'http://127.0.0.1:' + paidServer.address().port;
+  const health = await (await fetch(base + '/healthz')).json();
+  assert.deepEqual(health.fallbackOrder, ['fish-audio/s3-pro']);
+  assert.equal(health.localFallbackEnabled, false);
+  for (const model of ['amadeus-tts', 'qwen3-tts-1.7b', 'amadeus-local']) {
+    const response = await fetch(base + '/v1/audio/speech', {
+      method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+      body: JSON.stringify({ model, voice: 'kurisu-v1', input: 'テスト。', response_format: 'mp3' }),
+    });
+    assert.equal(response.ok, false);
+  }
+  assert.deepEqual(paidCalls, Array(2).fill('fish-audio/s3-pro/' + voice));
+} finally { paidServer.close(); }
