@@ -66,6 +66,27 @@ class NineRouterAlloyConfigTests(unittest.TestCase):
         cls.source = extract_alloy_block(cls.config, 'loki.source.file "ninerouter"')
         cls.process = extract_alloy_block(cls.config, 'loki.process "ninerouter"')
 
+    def test_tts_metrics_resume_with_original_labels_and_event_time(self):
+        match = extract_alloy_block(self.config, 'local.file_match "tts_bridge_metrics"')
+        source = extract_alloy_block(self.config, 'loki.source.file "tts_bridge_metrics"')
+        process = extract_alloy_block(self.config, 'loki.process "tts_bridge_metrics"')
+        for key, value in {
+            "__path__": "/var/log/9router/tts-metrics.jsonl",
+            "device": "tts-bridge",
+            "role": "tts",
+            "environment": "home",
+            "component": "tts-metrics",
+        }.items():
+            self.assertIn(f'{key} = "{value}"', " ".join(match.split()))
+        self.assertIn("local.file_match.tts_bridge_metrics.targets", source)
+        self.assertIn("loki.process.tts_bridge_metrics.receiver", source)
+        self.assertNotIn("tail_from_end", source)
+        timestamp = extract_alloy_block(process, "stage.timestamp")
+        self.assertIn('source = "ts"', timestamp)
+        self.assertIn('format = "UnixMs"', timestamp)
+        self.assertEqual(extract_label_keys(process), {"model", "voice", "ok"})
+        self.assertIn("loki.write.local.receiver", process)
+
     def test_existing_blocks_preserved(self):
         for header in (
             'loki.source.syslog "openwrt"',

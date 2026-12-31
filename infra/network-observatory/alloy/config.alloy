@@ -146,6 +146,50 @@ prometheus.remote_write "local" {
   }
 }
 
+// The live Compose override mounts the JSONL file read-only. Keep the source name and static labels stable for saved offsets.
+local.file_match "tts_bridge_metrics" {
+  path_targets = [
+    {
+      __path__    = "/var/log/9router/tts-metrics.jsonl",
+      device      = "tts-bridge",
+      role        = "tts",
+      environment = "home",
+      component   = "tts-metrics",
+    },
+  ]
+}
+
+loki.source.file "tts_bridge_metrics" {
+  targets    = local.file_match.tts_bridge_metrics.targets
+  forward_to = [loki.process.tts_bridge_metrics.receiver]
+}
+
+loki.process "tts_bridge_metrics" {
+  stage.json {
+    expressions = {
+      ts    = "ts",
+      model = "model",
+      voice = "voice",
+      ok    = "ok",
+    }
+  }
+
+  stage.timestamp {
+    source = "ts"
+    format = "UnixMs"
+  }
+
+  stage.labels {
+    values = {
+      model = "",
+      voice = "",
+      ok    = "",
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
 local.file_match "ninerouter_logs" {
   path_targets = [
     {
