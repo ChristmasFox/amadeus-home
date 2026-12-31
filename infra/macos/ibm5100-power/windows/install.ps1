@@ -18,7 +18,7 @@ if ($old) {
     $xml = Export-ScheduledTask -TaskName $name -TaskPath '\'
     $xml | Set-Content "$backup\task.xml" -Encoding Unicode
 }
-$files = 'download.ps1','booster.py','games.py'
+$files = 'download.ps1','games.py'
 foreach ($file in $files) {
     if (Test-Path "$root\$file") { Copy-Item "$root\$file" $backup }
 }
@@ -27,11 +27,12 @@ $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIden
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 20) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 function DesktopConsoles {
     Get-Process WindowsTerminal,OpenConsole,conhost -ErrorAction SilentlyContinue |
-        Where-Object { $_.SessionId -gt 0 -and ($_.Name -ne 'conhost' -or $_.MainWindowHandle) } |
+        Where-Object { $_.SessionId -gt 0 -and ($_.Name -ne 'conhost' -or $_.MainWindowHandle -ne 0) } |
         Select-Object -ExpandProperty Id
 }
 $before = @(DesktopConsoles)
 try {
+    if (Test-Path "$root\booster.py") { Move-Item "$root\booster.py" $backup }
     foreach ($file in $files) { Move-Item "$stage\$file" "$root\$file" -Force }
     Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Principal $principal -Settings $settings -Force | Out-Null
     $probe = & $python -I -B $script probe | ConvertFrom-Json
@@ -40,6 +41,7 @@ try {
     Write-Output "new_consoles=$($extra.Count)"
     Write-Output "desktop=$($probe.status)"
 } catch {
+    if (Test-Path "$backup\booster.py") { Copy-Item "$backup\booster.py" $root -Force }
     foreach ($file in $files) {
         if (Test-Path "$backup\$file") { Copy-Item "$backup\$file" $root -Force }
         elseif (Test-Path "$root\$file") { Remove-Item "$root\$file" }

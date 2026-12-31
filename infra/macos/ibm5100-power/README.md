@@ -26,18 +26,18 @@ Windows 任务在解锁的桌面上检查本机清单和 Steam 登录状态。�
 
 主人可以直接委托 Kurisu 为回家玩一款游戏做好准备。Kurisu 传入游戏名和加速选择。组合任务取得安装清单后，只把目标名称和清单交给模型匹配唯一应用 ID，不允许改动操作。回家准备默认包含雷神加速，若只要求开机后启动或明确跳过加速，就不调用雷神。准备工具复用独立操作，整个流程最多 210 秒。已在线、目标已加速、游戏已运行时分别跳过对应操作。目标不明、未安装、需要手动更新、桌面锁定或加速无法确认时停止，保留已完成的步骤。
 
-雷神工具按 Steam AppID 匹配本地雷神目录。boost_status 只读会话日志。boost 的 open 操作按需冷启动并打开详情，start 操作还会消耗已有时长，pause 操作仅在当前游戏匹配时暂停账户计时。含加速的准备流程仅在日志确认目标后继续。被遮挡、登录失效或状态不明时请本人核实，不自动重试计费点击，不向其他窗口发送按键。详见 [雷神脚本](windows/leigod/README.md)。
+雷神控制复用 Amadeus Link 的本地引擎，按 Steam AppID 和客户端地区匹配游戏。打开详情和开始加速使用雷神原生链接。只有 start 可以开始消耗已有时长。新请求需核实本次加速结果或目标线路数据，未确认时停止组合，不重复提交。只读查询优先使用当前会话记录，缺少记录时可核对游戏计时。暂停仍需核对目标游戏和计时按钮。详见[雷神控制](windows/leigod/README.md)。
 
 关闭工具只向经 Steam 运行状态、安装目录、进程映像和唯一桌面窗口共同确认的游戏发送一次 WM_CLOSE。无法确认时保持原状。游戏可能询问是否保存或退出。请求已发送不能证明游戏已退出。关闭游戏不会停止加速、暂停计时或关机。
 
 ### Windows 组件
 
-在 M204 从此目录运行 `bash windows/install.sh`。它检查 IBM-5100 主机名与游戏库，将脚本放到该 Windows 用户的 `%LOCALAPPDATA%\Amadeus\Games`，注册按需运行的低权限交互任务 `Amadeus-SteamDesktop`。入口为 Python 3.12 的 `pythonw.exe`，没有常驻进程或新端口。安装探针只检查桌面。短时任务使用同目录的 `request.sqlite3`，过期请求不执行。升级前在带时间戳的子目录备份原脚本和已有任务 XML。回滚时恢复上版文件与任务，首次安装则注销该任务并停用脚本。
+在 M204 从此目录运行 `bash windows/install.sh`。它检查 IBM-5100 主机名与游戏库，将脚本放到该 Windows 用户的 `%LOCALAPPDATA%\Amadeus\Games`，注册按需运行的低权限交互任务 `Amadeus-SteamDesktop`。入口为 Python 3.12 的 `pythonw.exe`，没有常驻进程或新端口。安装探针只检查桌面。短时任务使用同目录的 `request.sqlite3`，过期请求不执行。升级前在带时间戳的子目录备份原脚本和已有任务 XML。旧版独立的 booster.py 一并移入备份，Steam 任务只负责游戏操作。回滚时恢复上版文件与任务，首次安装则注销该任务并停用脚本。
 
 ## 部署
 
 1. 以配置了 SSH 别名 `IBM-5100` 的用户安装。核对别名、专用私钥、已登记的主机指纹和 Windows 账户的本机关机权限。私钥留在 M204。
-2. 在 M204 建立 `~/Library/Application Support/Amadeus/ibm5100-power`，权限设为 700。更新前备份原有脚本和 plist。将 `power.py` 放入该目录，同时按相对路径放入 windows 下的 leigod.py、games.py、booster.py 和 leigod 子目录。
+2. 在 M204 建立 `~/Library/Application Support/Amadeus/ibm5100-power`，权限设为 700。更新前备份原有脚本和 plist。将 `power.py` 放入该目录，同时按相对路径放入 windows 下的 leigod.py、games.py 和 leigod 子目录。按[引擎安装说明](windows/leigod/README.md)从已验证的 Link 版本提取文件，核对摘要后一起切换。
 3. 在目录内准备权限为 600 的 `mac` 和 `key` 文件。前者写入已核对的 IBM-5100 有线网卡 MAC，使用连续 12 位十六进制字符。后者使用独立生成的 32 字节随机值，编码为 64 位小写十六进制字符串。两端按字符串的 ASCII 字节签名。
 4. 在 OrbStack 的 `/DATA/AppData/openclaw/secrets/ibm5100-power-key` 安全保存同一密钥副本。属主为容器运行账户，权限 600。Lab 部署会将该文件只读挂载到 `/run/secrets/ibm5100_power_key`。容器必须能通过 `host.docker.internal:18816` 访问宿主回环。不要公开监听端口，也不要让请求经过代理。
 5. 将示例 plist 的 `__HOME__` 替换为当前用户主目录绝对路径，安装到 `~/Library/LaunchAgents/com.amadeus.ibm5100-power.plist`。用 `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.amadeus.ibm5100-power.plist"` 加载。用 `launchctl print "gui/$(id -u)/com.amadeus.ibm5100-power"` 查看状态。

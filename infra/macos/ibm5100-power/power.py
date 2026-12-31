@@ -84,43 +84,24 @@ def shutdown():
     return "shutdown_requested" if result.returncode == 0 else "unavailable"
 
 
-def booster_step(app_id, operation):
+def booster_request(action, app_id):
+    operation = {"boost": "start", "boost_open": "open", "boost_pause": "pause", "boost_status": "status"}[action]
     args = [sys.executable, "-I", "-B", str(ROOT / "windows" / "leigod.py"), str(app_id), operation]
     if operation == "start":
         args.append("--allow-time")
     result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, timeout=78)
+                            stderr=subprocess.DEVNULL, timeout=70)
     if result.returncode not in (0, 1) or len(result.stdout) > 512:
         return "unconfirmed"
     data = json.loads(result.stdout)
     status = data.get("status") if isinstance(data, dict) else None
-    if not isinstance(status, str):
+    if operation == "status" and status == "client_not_running":
+        return "not_accelerated"
+    if operation == "open" and status == "detail_requested":
+        return "ready"
+    if status == "reset_unconfirmed":
         return "unconfirmed"
-    if data.get("focus_unchanged") is False and status not in ("accelerated", "paused"):
-        return "needs_attention"
-    return status
-
-
-def booster_request(action, app_id):
-    if action == "boost_status":
-        status = booster_step(app_id, "status")
-        return "not_accelerated" if status == "client_not_running" else status
-    if action == "boost_pause":
-        return booster_step(app_id, "pause")
-    deadline = time.monotonic() + 48
-    status = booster_step(app_id, "open")
-    if status == "client_not_running":
-        if time.monotonic() >= deadline:
-            return "unconfirmed"
-        status = booster_step(app_id, "launch")
-        if status not in ("client_running", "client_starting"):
-            return status
-        status = booster_step(app_id, "open")
-    if action == "boost" and status == "ready":
-        if time.monotonic() >= deadline:
-            return "unconfirmed"
-        return booster_step(app_id, "start")
-    return status
+    return status if isinstance(status, str) else "unconfirmed"
 
 
 def game_request(action, app_id=None):

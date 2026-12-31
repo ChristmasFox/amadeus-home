@@ -148,32 +148,18 @@ class GamesTest(unittest.TestCase):
             self.assertEqual(games.perform('close:42', expires), 'close_requested')
             post.assert_called_once_with(10)
 
-    @patch.object(games, 'booster')
-    @patch.object(games, 'catalog', return_value=[{'appId': 42, 'name': 'Example'}])
-    @patch.object(games, 'steam_root', return_value=Path('/fake'))
-    @patch.object(games, 'desktop', return_value='ready')
-    def test_booster_uses_only_catalog_names(self, desktop, root, catalog, adapter):
-        expires = time.time() + 8
-        for job in ['close:-42', 'boost:42:custom', 'run:42', 'launch:42', 'boost:game.exe']:
-            self.assertEqual(games.perform(job, expires), 'unavailable')
-        self.assertEqual(games.perform('boost:43', expires), 'not_installed')
-        self.assertEqual(games.perform('boost:42', 0), 'unavailable')
-        desktop.return_value = 'locked'
-        self.assertEqual(games.perform('boost:42', expires), 'locked')
-        adapter.assert_not_called()
-        desktop.return_value = 'ready'
-        for action in ['boost_status', 'boost']:
-            adapter.return_value.run.return_value = 'accelerated'
-            self.assertEqual(games.perform(action + ':42', expires), 'accelerated')
-            adapter.return_value.run.assert_called_with(action, 42, 'Example', expires, root.return_value)
+    def test_steam_worker_rejects_malformed_and_legacy_booster_jobs(self):
+        for job in ['close:-42', 'boost:42:custom', 'run:42', 'launch:42', 'boost:42', 'boost_status:42']:
+            self.assertEqual(games.perform(job, time.time() + 8), 'unavailable')
 
     @patch.object(games, 'DB', ':memory:')
     @patch.object(games, 'request', return_value='busy')
     def test_cli_dispatch(self, request):
-        for args in [['close'], ['boost', '0'], ['boost', '4294967296'], ['close', '42', 'extra'], ['kill', '42']]:
+        for args in [['close'], ['boost', '42'], ['boost_status', '42'], ['update', '0'],
+                     ['launch', '4294967296'], ['close', '42', 'extra'], ['kill', '42']]:
             self.assertEqual(games.main(args), {'status': 'unavailable'})
         request.assert_not_called()
-        for action in ['launch', 'update', 'close', 'boost', 'boost_status']:
+        for action in ['launch', 'update', 'close']:
             self.assertEqual(games.main([action, '42']), {'status': 'busy'})
             self.assertEqual(request.call_args.args[1], '42' if action == 'launch' else action + ':42')
 

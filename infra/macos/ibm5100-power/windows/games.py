@@ -1,7 +1,6 @@
 """Steam inventory over SSH and a short-lived interactive desktop worker."""
 import base64
 import ctypes
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -277,14 +276,6 @@ def close_game(app, expires):
     return 'close_requested' if post_close(hwnd) else 'no_window'
 
 
-def booster():
-    spec = importlib.util.spec_from_file_location('booster', Path(__file__).with_name('booster.py'))
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def update_game(app, expires):
     root = steam_root()
     entries = [item for item, _ in installations(root)]
@@ -326,7 +317,7 @@ def perform(job, expires):
     if job is None or APP_ID.fullmatch(job):
         return launch(job, expires)
     action, _, app = job.partition(':')
-    if action not in ('boost', 'boost_status', 'close', 'update') or not APP_ID.fullmatch(app):
+    if action not in ('close', 'update') or not APP_ID.fullmatch(app):
         return 'unavailable'
     status = desktop()
     if status != 'ready':
@@ -335,13 +326,7 @@ def perform(job, expires):
         return 'unavailable'
     if action == 'update':
         return update_game(app, expires)
-    if action == 'close':
-        return close_game(app, expires)
-    root = steam_root()
-    game = next((g for g in catalog(root) if str(g['appId']) == app), None)
-    if not game:
-        return 'not_installed'
-    return booster().run(action, int(app), game['name'], expires, root)
+    return close_game(app, expires)
 
 
 def worker(db):
@@ -386,7 +371,7 @@ def request(db, app):
 
 def main(args):
     if args == ['check']:
-        if not Path(__file__).with_name('download.ps1').is_file() or not callable(booster().run):
+        if not Path(__file__).with_name('download.ps1').is_file():
             return dict(status='unsupported')
         return dict(status='ok', count=len(catalog(steam_root())))
     if args == ['steam']:
@@ -403,7 +388,7 @@ def main(args):
             action, app = args
             if action == 'launch':
                 return dict(status=request(db, app))
-            if action in ('boost', 'boost_status', 'close', 'update'):
+            if action in ('close', 'update'):
                 return dict(status=request(db, f'{action}:{app}'))
     return dict(status='unavailable')
 

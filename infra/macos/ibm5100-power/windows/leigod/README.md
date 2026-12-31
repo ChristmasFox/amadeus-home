@@ -1,18 +1,33 @@
-# IBM-5100 雷神窗口控制
+# IBM-5100 雷神控制
 
-在 M204 的 windows 目录运行。需要现有 IBM-5100 SSH 管理员连接、Windows Python 3.12、.NET Framework 编译器和中文 OCR。使用本人已登录且未锁定的桌面，Steam 已运行，雷神已安装并配置自动登录。仅在未运行游戏时使用。
+M204 通过 SSH 将一次操作发到 IBM-5100。需要 Windows Python 3.12、.NET Framework 编译器、已登录的桌面和已安装的雷神。暂停及计时复查需要中文 OCR。使用现有的 Steam 安装清单进行校验。游戏运行时只允许查询。
 
-以 PUBG 的 Steam AppID 为例，每条命令独立执行。
+## 安装引擎
 
-| 命令 | 操作 |
+在 M204 准备更新目录时，复制本目录的 Launcher.cs、run.ps1 和 worker.py，保留相对位置。另从 Amadeus Link v0.4.7 提取两份文件，放在它们旁边的 engine 子目录。下例中 LINK 是 Link 仓库路径，STAGE 是本次部署的暂存根目录。部署前从暂存的 windows 目录核对两份源码摘要，线上不依赖 Git 或工作树。
+
+```sh
+mkdir -p "$STAGE/windows/leigod/engine"
+for file in control.ps1 Window.cs; do
+  git -C "$LINK" show "v0.4.7:collector/src/booster/$file" > "$STAGE/windows/leigod/engine/$file" || exit 1
+done
+(cd "$STAGE/windows" && python3 -B -c 'import leigod; leigod.engine(leigod.BUNDLE / "engine")')
+```
+
+引擎和客户端程序版本均须通过校验。更新引擎时同步审核 leigod.py 的文件摘要及 worker.py 的结果映射。无需在 IBM 安装群友版、绑定设备或增加常驻服务。回滚时同时恢复 M204 的控制脚本和引擎文件。
+
+## 使用
+
+从部署目录下的 windows 运行。开发时加 `--engine` 指向 Link 的 collector/src/booster 目录，仍会核对摘要。
+
+| 命令 | 行为 |
 | --- | --- |
-| `python3 leigod.py 578080 status` | 仅读取当前会话日志，不打开窗口 |
-| `python3 leigod.py 578080 launch` | 客户端退出时检查发布者与已验证版本的文件摘要，启动官方启动器，不点击加速 |
-| `python3 leigod.py 578080` | 检查当前游戏、计时和窗口状态，不点击 |
-| `python3 leigod.py 578080 open` | 从左侧已添加的游戏里打开目标详情，不启动游戏 |
-| `python3 leigod.py 578080 start --allow-time` | 允许使用现有账户时长，点击开始加速，按客户端日志核验 |
-| `python3 leigod.py 578080 pause` | 仅当日志确认目标游戏正在加速时，暂停账户时长并停止加速 |
+| `python3 leigod.py 578080 status` | 查询 PUBG 加速状态，省略操作或使用 inspect 也只读 |
+| `python3 leigod.py 578080 launch` | 只启动雷神客户端 |
+| `python3 leigod.py 578080 open` | 按需启动雷神并请求打开游戏详情 |
+| `python3 leigod.py 578080 start --allow-time` | 允许使用已有时长，发起一次加速并验证 |
+| `python3 leigod.py 578080 pause` | 当前目标和计时按钮均已确认时暂停 |
 
-返回 client_not_running 表示雷神已退出，需要先单独启动官方客户端并等待登录。open 只打开游戏详情页。返回 ready 表示详情页已就绪，selectable 表示可先执行 open。accelerated 表示目标已有加速记录，paused 表示界面已恢复到开启时长。start 成功后会持续计时，使用完请单独暂停。已运行游戏、正在加速其他游戏、找不到控件或有遮挡时可能拒绝操作。unconfirmed、超时、失败或中断后请立即检查客户端计时，勿自动重复提交。脚本不购买、不换区、不启动游戏、不处理登录。open 和 start 仅在两次识别到相同冬季大促图案和关闭按钮时关闭该弹窗。仅在雷神 11.0.23 的 PUBG 亚服上验证过加速和暂停。跨午夜或日志缺失时可能无法确认目标，请手动暂停。
+打开详情和开始加速直接调用已验证的雷神程序，无需点击广告或加速按钮。detail_requested 只表示详情请求已送达。已确认目标正在加速时返回 accelerated，不再开始。目标有多个匹配项或其他游戏占线时停止。新操作仅凭当前进程新增的目标加速结果或线路数据确认。开始后会尝试清除自动加速参数，避免暂停后重新计时。reset_unconfirmed 表示已确认加速但未确认清除参数。结果不明时请本人核对计时，勿自动重试。
 
-脚本按需在受保护目录生成临时 Windows 无控制台程序，使用一次性管理员计划任务。只对雷神窗口做内存取图和 OCR，不传回截图。最小化时会临时还原窗口，结束时尝试恢复。focus_unchanged 表示前后采样的前台窗口句柄是否相同，不保证中途没有变化。focus_intervention 表示检测到雷神尝试切到前台并尝试恢复。收到用户输入即停止恢复。其他遮罩或多个窗口返回 obstructed，由本人处理，脚本不会发送 Esc。请勿在操作过程中切换界面。Kurisu 通过 M204 服务按需执行，无需在 Windows 额外安装常驻服务。
+Windows 临时任务以无控制台程序为入口，查询使用普通权限，控制沿用原有的单次高权限任务。只回传固定状态。雷神画面、日志和账户信息留在本机。任务结束后注销并清理临时文件。原生链接可能唤起雷神界面，检测到用户输入后停止恢复焦点。不会购买时长、切换区服、处理登录或启动游戏。

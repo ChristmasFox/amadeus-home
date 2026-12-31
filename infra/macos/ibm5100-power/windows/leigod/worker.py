@@ -1,107 +1,120 @@
-"""Runs over SSH. Code and the UI worker are staged only for this invocation."""
-import base64
+"""Session-zero SSH worker. Only the temporary GUI launcher runs on the desktop."""
 import ctypes
 import json
 import os
 from pathlib import Path
 import subprocess as sp
-import sys
 import tempfile
-import time
 import types
 
-
-def module(name, source):
-    mod = types.ModuleType(name)
-    mod.__file__ = name + '.py'
-    sys.modules[name] = mod
-    exec(compile(source, mod.__file__, 'exec'), mod.__dict__)
-    return mod
-
-
-def finish(status, **values):
-    print(json.dumps(dict(status=status, **values)))
-    raise SystemExit(0 if status in ('ready', 'accelerated', 'paused', 'selectable', 'client_running', 'client_starting', 'not_accelerated') else 1)
+# Link encodes the index in this caller-supplied list as exit code 100 + index.
+RESULTS = (
+    'client_not_running', 'client_starting', 'client_running', 'accelerated', 'other_game',
+    'not_accelerated', 'paused', 'game_running', 'detail_requested', 'ambiguous_game',
+    'reset_unconfirmed', 'no_matching_title', 'target_not_confirmed', 'locked', 'needs_attention',
+    'obstructed', 'unsupported', 'unconfirmed', 'unsafe_or_changed', 'status_unavailable',
+)
 
 
-def run(app, action, source, runner):
+def installed(exe, folder, icon):
+    if not exe.is_file():
+        return False
+    if folder:
+        directory = Path(folder.strip('"'))
+        return directory.is_absolute() and bool(directory.name) and exe.resolve().is_relative_to(directory.resolve())
+    path, sep, index = icon.rpartition(',')
+    if sep and index.strip().lstrip('-').isdigit():
+        icon = path
+    location = Path(icon.strip().strip('"'))
+    return location.is_absolute() and location.resolve() == exe.resolve()
+
+
+def client_path():
+    import winreg
+
+    def value(key, field):
+        try:
+            return winreg.QueryValueEx(key, field)[0]
+        except FileNotFoundError:
+            return ''
+
+    # Never execute the URL handler's arguments, only an installed machine-wide binary.
+    handler = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, r'leigod\shell\open\command')
+    raw = handler.strip()
+    if not raw or (raw.startswith('"') and raw.count('"') < 2):
+        return None
+    candidate = Path(raw.split('"')[1] if raw.startswith('"') else raw.split()[0])
+    if not candidate.is_absolute() or not candidate.drive.endswith(':') or candidate.name.lower() != 'leigod.exe':
+        return None
+    for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+        key = r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | view) as apps:
+            for index in range(winreg.QueryInfoKey(apps)[0]):
+                try:
+                    with winreg.OpenKey(apps, winreg.EnumKey(apps, index)) as entry:
+                        if winreg.QueryValueEx(entry, 'DisplayName')[0] != '雷神加速器':
+                            continue
+                        if installed(candidate, value(entry, 'InstallLocation'), value(entry, 'DisplayIcon')):
+                            return candidate.resolve()
+                except OSError:
+                    continue
+
+
+def finish(status):
+    print(json.dumps(dict(status=status)))
+    raise SystemExit(0 if status in ('accelerated', 'paused', 'detail_requested', 'client_running',
+                                    'client_starting', 'not_accelerated') else 1)
+
+
+def check_game(app, action, entries):
+    if sum(game['appId'] == app for game in entries) != 1:
+        finish('not_installed')
+    if action != 'status' and any(game['state'] == 'running' for game in entries):
+        finish('game_running')
+
+
+def invoke(directory, app, action, exe, files, runner):
+    system = Path(os.environ['SystemRoot'])
+    compiler = system / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    shell = system / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    for name in ('Launcher.cs', 'Window.cs', 'control.ps1'):
+        encoding = 'utf-8-sig' if name.endswith('.ps1') else 'utf8'
+        (directory / name).write_bytes(files[name].encode(encoding))
+    (directory / 'run.ps1').write_text(runner, encoding='utf-8-sig')
+    mode, target = ('open', 0) if action == 'launch' else (action, app)
+    request = [str(exe), str(target), mode, ','.join(RESULTS)]
+    (directory / 'request').write_text('\n'.join(request), encoding='utf8')
+    options = dict(cwd=directory, creationflags=sp.CREATE_NO_WINDOW, stdin=sp.DEVNULL,
+                   stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    sp.run([str(compiler), '/nologo', '/target:winexe', '/platform:x64', 'Launcher.cs'],
+           check=True, timeout=8, **options)
+    result = sp.run([str(shell), '-NoProfile', '-NonInteractive', '-File', 'run.ps1'],
+                    timeout=46, **options)
+    index = result.returncode - 100
+    return RESULTS[index] if 0 <= index < len(RESULTS) else 'unconfirmed'
+
+
+def run(app, action, files, runner, source):
     if os.environ['COMPUTERNAME'] != 'IBM-5100' or not ctypes.windll.shell32.IsUserAnAdmin():
         finish('wrong_session')
-    # Serialize independent manual invocations on the Windows host.
+    if type(app) is not int or not 0 < app < 2**32 or action not in ('launch', 'status', 'open', 'start', 'pause'):
+        finish('unsupported')
     kernel = ctypes.windll.kernel32
     kernel.CreateMutexW.restype = ctypes.c_void_p
     mutex = kernel.CreateMutexW(None, True, 'Global\\AmadeusLeiGodAction')
     if not mutex or kernel.GetLastError() == 183:
         finish('busy')
-    # The SSH worker exits after a single operation, releasing its mutex.
-    exe = booster.client_path()
-    if not exe:
-        finish('unsupported')
-    installed = games.catalog(games.steam_root())
-    if not any(game['appId'] == app for game in installed):
-        finish('not_installed')
-    if action != 'status' and any(game['state'] == 'running' for game in installed):
-        finish('game_running')
-    titles = booster.catalog(exe, app)
-    labels = sorted({x for group in titles.values() for x in group if x.isprintable() and len(x) <= 80})
-    if not labels:
-        finish('no_matching_title')
-    win = Path(os.environ['SystemRoot'])
-    fw = win/'Microsoft.NET/Framework64/v4.0.30319'
-    refs = [fw/'System.Runtime.WindowsRuntime.dll', fw/'System.Runtime.dll']
-    refs += [win/'System32/WinMetadata'/('Windows.'+n+'.winmd') for n in
-             ['Foundation', 'Storage', 'Media', 'Graphics', 'Globalization']]
-    with tempfile.TemporaryDirectory(prefix='AmadeusLei-', dir=os.environ['ProgramFiles']) as path:
-        d = Path(path)
-        (d/'Window.cs').write_text(source, encoding='utf-8-sig')
-        (d/'client').write_text(str(exe), encoding='utf8')
-        (d/'request').write_text('\n'.join([action, *labels]), encoding='utf8')
-        sp.run([str(fw/'csc.exe'), '/nologo', '/target:winexe', '/platform:x64', '/out:inspect.exe',
-                '/r:System.Drawing.dll', *['/r:'+str(r) for r in refs], 'Window.cs'], cwd=d, check=True)
-        shell = str(win/'System32/WindowsPowerShell/v1.0/powershell.exe')
-        def invoke(stage):
-            result = sp.run([shell, '-NoProfile', '-NonInteractive', '-EncodedCommand',
-                             base64.b64encode(runner.encode('utf-16le')).decode()], cwd=d,
-                            env=dict(os.environ, LG_PATH=str(exe), LG_STAGE=stage), capture_output=True)
-            if result.returncode == 20 and stage == 'verify' and action == 'launch':
-                invoke('cold')
-                return
-            if result.returncode == 21:
-                finish('client_starting')
-            if result.returncode == 22:
-                finish('unsupported')
-            if result.returncode == 20:
-                finish('client_not_running')
-            if result.returncode:
-                finish('helper_failed', stage=stage)
-        invoke('verify')
-        if action == 'launch':
-            if (d/'pids').exists():
-                finish('client_running')
-            lines = (d/'result.txt').read_text(encoding='utf-8-sig').splitlines()
-            finish(lines[0], focus_unchanged='focus_unchanged=True' in lines,
-                   focus_intervention='focus_intervention=True' in lines)
-        pids = (d/'pids').read_text().split()
-        state = booster.running_state(exe, pids, titles)
-        if action == 'status':
-            finish(state or 'not_accelerated')
-        if state == 'other_game' or (state == 'accelerated' and action != 'pause'):
-            finish(state)
-        if action == 'pause' and state != 'accelerated':
-            finish('target_not_confirmed')
-        invoke('run')
-        if not (d/'result.txt').is_file():
-            finish('no_desktop_result')
-        lines = (d/'result.txt').read_text(encoding='utf-8-sig').splitlines()
-        focus = next((line.endswith('True') for line in lines if line.startswith('focus_unchanged=')), None)
-        evidence = dict(focus_unchanged=focus, focus_intervention='focus_intervention=True' in lines)
-        if 'clicked' not in lines:
-            finish(lines[0] if lines else 'no_result', **evidence)
-        for _ in range(16):
-            if action == 'start' and booster.running_state(exe, pids, titles) == 'accelerated':
-                finish('accelerated', **evidence)
-            if (action == 'pause' and 'pause_verified' in lines
-                    and booster.running_state(exe, pids, titles) == 'not_accelerated'):
-                finish('paused', **evidence)
-            time.sleep(.5)
-        finish('unconfirmed', **evidence)
+    # The one-shot SSH process owns the mutex until it exits.
+    games = types.ModuleType('games')
+    games.__file__ = 'games.py'
+    exec(compile(source, games.__file__, 'exec'), games.__dict__)
+    try:
+        check_game(app, action, [game for game, _ in games.installations(games.steam_root())])
+        exe = client_path()
+        if not exe or exe.name.lower() != 'leigod.exe':
+            finish('unsupported')
+        with tempfile.TemporaryDirectory(prefix='AmadeusLei-', dir=os.environ['ProgramFiles']) as path:
+            result = invoke(Path(path), app, action, exe, files, runner)
+    except (OSError, ValueError, sp.SubprocessError):
+        finish('unconfirmed')
+    finish(result)

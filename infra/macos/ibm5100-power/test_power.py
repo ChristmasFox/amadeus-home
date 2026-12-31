@@ -123,23 +123,28 @@ class SignedRoutes(unittest.TestCase):
         self.assertEqual(self.post('/v1/launch/7', 'f')['status'], 'launch_requested')
         self.assertEqual(self.run.call_count, 3)
 
-    def test_cold_start_and_pause(self):
-        calls = []
-        def step(app, op):
-            calls.append((app, op))
-            return next(states)
-        states = iter(['client_not_running', 'client_starting', 'ready', 'accelerated', 'paused'])
-        with patch.object(power, 'booster_step', step):
-            self.assertEqual(self.post('/v1/boost/7')['status'], 'accelerated')
-            self.assertEqual(self.post('/v1/boost_pause/7', 'b')['status'], 'paused')
-        self.assertEqual(calls, [(7, op) for op in ('open','launch','open','start','pause')])
-
-    def test_no_timing_on_open_or_overlay(self):
-        for action, state in [('boost_open','ready'), ('boost','obstructed'), ('boost','other_game'),
-                              ('boost','unconfirmed'), ('boost','needs_attention')]:
-            with patch.object(power, 'booster_step', return_value=state) as step:
-                self.assertEqual(power.game_request(action, 7), state)
-                step.assert_called_once_with(7, 'open')
+    def test_each_boost_request_maps_to_one_operation(self):
+        self.run.return_value.returncode = 0
+        for action, op, state, expected in [
+            ('boost', 'start', 'accelerated', 'accelerated'),
+            ('boost', 'start', 'other_game', 'other_game'),
+            ('boost', 'start', 'reset_unconfirmed', 'unconfirmed'),
+            ('boost', 'start', 'detail_requested', 'needs_attention'),
+            ('boost', 'start', 'ambiguous_game', 'needs_attention'),
+            ('boost', 'start', 'unconfirmed', 'unconfirmed'),
+            ('boost_open', 'open', 'detail_requested', 'ready'),
+            ('boost_open', 'open', 'client_not_running', 'needs_attention'),
+            ('boost_pause', 'pause', 'paused', 'paused'),
+            ('boost_status', 'status', 'client_not_running', 'not_accelerated'),
+            ('boost_status', 'status', 'status_unavailable', 'needs_attention'),
+        ]:
+            with self.subTest(action=action, state=state):
+                self.run.reset_mock()
+                self.run.return_value.stdout = json.dumps({'status': state}).encode()
+                self.assertEqual(power.game_request(action, 7), expected)
+                self.run.assert_called_once()
+                tail = ['7', op] + (['--allow-time'] if op == 'start' else [])
+                self.assertEqual(self.run.call_args.args[0][-len(tail):], tail)
 
     def test_only_unsubmitted_boost_can_continue(self):
         self.run.return_value.returncode = 0
