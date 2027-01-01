@@ -174,14 +174,13 @@ function resolveChatRoute(
   let toolDomain: ToolDomainKind | undefined;
   let directTools: readonly string[] | undefined;
   let toolPromptHint: string | undefined;
-  if (
-    intent.toolDomain &&
-    intent.toolDomain.probability >= policy.toolDomainProbability &&
-    intent.toolDomain.confidence >= policy.toolDomainConfidence
-  ) {
+  const confident = intent.toolDomain && intent.toolDomain.probability >= policy.toolDomainProbability &&
+    intent.toolDomain.confidence >= policy.toolDomainConfidence;
+  if (intent.toolDomain && (confident || intent.toolDomain.value === 'homelab_ops')) {
     toolDomain = intent.toolDomain.value;
     const tools = directToolsForDomain(toolDomain);
-    if (tools.length > 0) directTools = tools;
+    if (tools.length > 0) directTools = confident ? tools :
+      tools.filter(name => name === 'amadeus_cloud_pc' || name.startsWith('amadeus_ibm5100_'));
     toolPromptHint = promptHintForDomain(toolDomain);
   }
 

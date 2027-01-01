@@ -14,6 +14,7 @@ export type Turn = {
   body: string; to: string; at: number; single: Promise<boolean>;
   run?: string; claimed?: boolean;
 };
+export const turnKey = (turn: Turn) => JSON.stringify([turn.account, turn.session, turn.messageId]);
 export const phone = (value?: string) => /^(?:whatsapp:)?\+?([1-9]\d{6,14})(?:@s\.whatsapp\.net)?$/u.exec(value ?? '')?.[1];
 export const fresh = (at: number) => Number.isSafeInteger(at) && at <= Date.now() + 999 && Date.now() - at < 120_000;
 export const quoted = (v: { replyToId?: string; replyToIdFull?: string; replyToBody?: string; replyToSender?: string; replyToIsQuote?: boolean }) =>
@@ -24,25 +25,17 @@ export function createPowerTracker() {
   const seen = new Set<string>();
   const running = new Map<string, Turn>();
 
-  // Supersede the previous turn before checking the new body's eligibility.
-  function begin(slot: string, messageKey: string, at: number) {
-    const prior = turns.get(slot);
-    if (!fresh(at) || (prior && prior.at > at) || seen.has(messageKey)) return false;
-    turns.delete(slot);
-    return true;
-  }
-
-  function remember(slot: string, messageKey: string, turn: Omit<Turn, 'single'>, transport: NonNullable<Native['transport']>) {
+  function remember(messageKey: string, turn: Omit<Turn, 'single'>, transport: NonNullable<Native['transport']>) {
     const single = transport.singleText === undefined ? Promise.resolve(true) : transport.singleText?.[isolation];
-    if (!isPromise(single) || seen.size >= 256) return;
+    if (!isPromise(single)) return;
     seen.add(messageKey);
     const entry = { ...turn, single: single.catch(() => false) };
-    turns.set(slot, entry);
+    turns.set(messageKey, entry);
     setTimeout(() => {
       seen.delete(messageKey);
-      if (turns.get(slot) === entry) turns.delete(slot);
+      turns.delete(messageKey);
     }, 331_000).unref();
   }
 
-  return { turns, running, begin, remember };
+  return { turns, running, seen, remember };
 }

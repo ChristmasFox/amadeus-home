@@ -2,15 +2,14 @@ import type { Download } from './game-update.js';
 import { executeSteps, needsGame, validSequence, type Atom } from './game-plan.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { matchGame, waitForBoot } from './game-preflight.js';
-import type { Infer } from '../../intent/structured.js';
+import { installedTarget, waitForBoot } from './game-preflight.js';
 import { installedGames, submit, waitForSteam, type GameAction } from './service.js';
 
 export type GameRequest = { action: 'prepare'; game?: string; steps: Atom[] }
   | { action: Exclude<GameAction, 'update'>; appId: number; selection?: 'named' | 'sole_running' };
 
 type Execution = {
-  key: string; id: string; infer: Infer; signal: AbortSignal;
+  key: string; id: string; signal: AbortSignal;
   current: () => boolean;
   approve: () => void;
   progress?: (stage: import('./game-theater.js').Stage) => void;
@@ -21,10 +20,10 @@ type Execution = {
 };
 type Inventory = NonNullable<Awaited<ReturnType<typeof installedGames>>>;
 
-async function resolveGame(request: GameRequest, ctx: Execution, data: Inventory) {
+function resolveGame(request: GameRequest, data: Inventory) {
   if (request.action === 'prepare') {
     if (!request.game) return;
-    return matchGame({ target: request.game }, data.games, ctx.infer, ctx.signal, ctx.current);
+    return installedTarget(request.game.trim(), data.games);
   }
   if (request.action === 'close' && request.selection === 'sole_running') {
     const running = data.games.filter(game => game.state === 'running');
@@ -35,33 +34,19 @@ async function resolveGame(request: GameRequest, ctx: Execution, data: Inventory
 
 async function accelerate(appId: number, id: string, ctx: Execution, readOnly: boolean) {
   const deadline = Date.now() + 40_000;
-  let pending = false;
-  let attempts = 0;
+  // The native start checks the current session before issuing its URI.
+  let status = readOnly
+    ? await submit({ action: 'boost_status', appId }, randomBytes(32).toString('hex'), ctx.key, ctx.signal)
+    : await submit({ action: 'boost', appId }, id, ctx.key, ctx.signal);
   while (ctx.current() && Date.now() < deadline) {
-    let status = await submit({ action: 'boost_status', appId }, randomBytes(32).toString('hex'), ctx.key, ctx.signal);
-    if (!ctx.current()) return 'forbidden';
-    if (status === 'not_accelerated' && !pending && !readOnly) {
-      if (attempts >= 3 || Date.now() >= deadline) break;
-      const step = attempts === 0 ? id : createHash('sha256').update(id + ':' + attempts).digest('hex');
-      attempts++;
-      status = await submit({ action: 'boost', appId }, step, ctx.key, ctx.signal);
-      if (status === 'boost_requested') {
-        ctx.progress?.('pending');
-        pending = true;
-        continue;
-      }
-    }
-    if (!readOnly && ctx.current()) {
-      if (status === 'accelerated') ctx.progress?.(attempts || pending ? 'accelerated' : 'already');
-      if (status === 'client_starting') ctx.progress?.('client');
-      if (status === 'boost_requested') ctx.progress?.('pending');
-    }
-    if (status === 'boost_requested') pending = true;
-    else if (status !== 'client_starting' && !(pending && status === 'not_accelerated')) return status;
+    if (status !== 'client_starting' && status !== 'boost_requested') break;
+    if (!readOnly) ctx.progress?.(status === 'client_starting' ? 'client' : 'pending');
     const ms = Math.min(status === 'client_starting' ? 5000 : 3000, deadline - Date.now());
     if (ms > 0) await (ctx.pause ? ctx.pause(ms) : delay(ms, undefined, { signal: ctx.signal }));
+    if (!ctx.current() || Date.now() >= deadline) break;
+    status = await submit({ action: 'boost_status', appId }, randomBytes(32).toString('hex'), ctx.key, ctx.signal);
   }
-  return ctx.current() ? 'boost_unconfirmed' : 'forbidden';
+  return !ctx.current() ? 'forbidden' : ['client_starting', 'boost_requested'].includes(status) ? 'boost_unconfirmed' : status;
 }
 
 export async function runGame(request: GameRequest, ctx: Execution) {
@@ -94,7 +79,7 @@ export async function runGame(request: GameRequest, ctx: Execution) {
     if (startup) ctx.progress?.(steps.wake === 'already_online' ? 'online' : 'awake');
     if (targeted) {
       if ('appId' in request && !data.games.some(g => g.appId === request.appId)) return result('not_installed');
-      const selected = await resolveGame(request, ctx, data);
+      const selected = resolveGame(request, data);
       if (!selected || typeof selected === 'string') return result(selected ?? 'ambiguous');
       game = selected;
       if (!ctx.current()) return result('forbidden');
@@ -106,7 +91,11 @@ export async function runGame(request: GameRequest, ctx: Execution) {
   if (!validSequence(order)) return result('invalid_parameters');
   const status = await executeSteps(order, game, {
     active: ctx.current, signal: ctx.signal, wait: ctx.pause, progress: ctx.progress, download: ctx.download, follow: ctx.follow,
-    read: async (appId, signal) => (await installedGames(ctx.key, signal))?.games.find(item => item.appId === appId),
+    read: async (appId, signal) => {
+      const data = await installedGames(ctx.key, signal);
+      if (!data) throw new Error('Steam unavailable');
+      return data.games.find(item => item.appId === appId);
+    },
     steam: () => waitForSteam(ctx.key, ctx.current, ctx.signal, ctx.pause),
     currentBoost: () => accelerate(game!.appId, ctx.id, ctx, true),
     run: (action, appId) => action === 'boost_start'

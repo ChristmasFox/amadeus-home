@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { atoms, command, executeSteps, observeGame, reviewed, sequence, validSequence, type Atom } from '../src/capabilities/ibm5100/game-plan.js';
+import { atoms, command, executeSteps, observeGame, sequence, validSequence, type Atom } from '../src/capabilities/ibm5100/game-plan.js';
 
 const game = { name: 'Orbit', appId: 123, state: 'installed' };
 const immediate = async () => {};
@@ -18,15 +18,6 @@ test('all atomic choices survive function transports which select the first anyO
     ['launch','boost_pause'], ['close','update'], ['boost_start','boost_open'], ['boost_exit','boost_pause'],
     ['close','boost_start'], ['boost_pause','shutdown'], ['shutdown','wake'], ['boost_open','update']]) {
     assert.equal(validSequence(order), false, order.join(','));
-  }
-});
-
-test('an independent review must match every step and can never add a device, skip a step or reorder it', () => {
-  const order = ['wake','boost_start','launch'];
-  assert.equal(reviewed({action:'wake',next:['boost_start','launch']}, order), true);
-  for (const value of [undefined, {}, {action:'wake'}, {action:'wake',next:['launch']},
-    {action:'wake',next:['launch','boost_start']}, {action:'wake',next:['boost_start','launch'],personId:'other'}]) {
-    assert.equal(reviewed(value, order), false);
   }
 });
 

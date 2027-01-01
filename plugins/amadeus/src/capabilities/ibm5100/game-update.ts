@@ -55,7 +55,9 @@ export async function watchUpdate(name: string, initial: Download, ctx: Observe,
       const ms = Math.min(15_000, left);
       await (ctx.pause ? ctx.pause(ms) : timers.setTimeout(ms, undefined, { signal: ctx.signal }));
       if (!live()) break;
-      const next = await ctx.read();
+      let next;
+      try { next = await ctx.read(); }
+      catch { continue; }
       if (!next || !live()) break;
       sample = next;
     }

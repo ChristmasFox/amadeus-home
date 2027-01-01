@@ -52,16 +52,16 @@ export async function pollSteam(probe: (limit: AbortSignal) => Promise<unknown>,
     const data = await probe(signal ? AbortSignal.any([signal, timeout]) : timeout).catch(() => undefined);
     if (!current() || signal?.aborted) return 'forbidden';
     if (Date.now() >= deadline) break;
-    if (!record(data)) return 'unavailable';
-    if (data.status === 'ready' || data.status === 'locked' || data.status === 'upgrade_required') return data.status;
-    if (data.status !== 'steam_login' && data.status !== 'steam_starting') return 'unavailable';
-    last = data.status;
+    last = record(data) && typeof data.status === 'string' ? data.status : 'unavailable';
+    if (['ready', 'locked', 'no_desktop', 'upgrade_required', 'forbidden', 'declined', 'rejected', 'unbound'].includes(last)) return last;
+    if (!['steam_login', 'steam_starting', 'steam_unavailable', 'unavailable', 'busy', 'timeout', 'unknown',
+      'expired', 'delivery_unconfirmed', 'result_unconfirmed'].includes(last)) return 'unavailable';
     await pause(Math.min(5000, deadline - Date.now()));
   }
   return last;
 }
 
-const acceleration = ['obstructed', 'unconfirmed', 'game_running', 'client_starting', 'accelerated', 'not_accelerated', 'boost_requested', 'other_game', 'needs_attention', 'unsupported'];
+const acceleration = ['reset_unconfirmed', 'no_session_evidence', 'client_starting', 'declined', 'no_matching_title', 'ambiguous_game', 'obstructed', 'unconfirmed', 'game_running', 'accelerated', 'not_accelerated', 'boost_requested', 'other_game', 'needs_attention', 'unsupported'];
 const desktop = ['locked', 'no_desktop', 'not_installed'];
 const statuses = {
   wake: ['wake_sent', 'already_online'],
