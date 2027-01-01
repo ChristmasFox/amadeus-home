@@ -21,7 +21,7 @@ import {
   type TelemetryFeatureKey,
   type TelemetryFeatureRecord,
 } from '@rine-kit/pubg-domain';
-import { issueQueryShare, querySharePlayers, queryShareTeamTotals } from './query-share.js';
+import { issueQueryShare, querySharePlayers, queryShareTeamTotals } from '@rine-kit/pubg-reply';
 import {
   checkReviewTarget,
   groupSlug,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reviewShareOpen, reviewShareTokenHash, SqlitePubgRepository } from '@rine-kit/pubg-domain';
-import { appendQueryShareLink, QUERY_SHARE_MAX_MATCHES } from '../src/query-share.js';
+import { appendQueryShareLink, QUERY_SHARE_MAX_MATCHES } from '@rine-kit/pubg-reply';
 
 const TEXT = '📊 今日战绩\n场次 3 · 吃鸡 1\n数据更新时间：22:05';
 const NOW = new Date('2026-10-19T14:00:00.000Z');
