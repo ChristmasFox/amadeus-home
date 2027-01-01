@@ -107,7 +107,9 @@ class CacheAlertTest(unittest.TestCase):
             event, = base.glob('*.pending.json')
             data = json.loads(event.read_text())
             self.assertEqual(data['severity'], 'success' if recovery else 'warning')
-            self.assertIs(data.get('worldLineClosing'), True)
+            self.assertNotIn('worldLineClosing', data)
+            self.assertTrue(data['summary'].endswith('\n\nEl Psy Kongroo'))
+            self.assertEqual(data['summary'].count('El Psy Kongroo'), 1)
             self.assertEqual(data['type'], 'owner_notification')
             self.assertIn('90.0%' if recovery else '10.0%', data['summary'])
 
