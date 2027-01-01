@@ -24,6 +24,7 @@ export function gameSteps(device: string, order: readonly Atom[], power: boolean
   const done = new Set<Step>();
   let title = order.includes('close') ? '退出游戏' : order.includes('launch') ? '游戏准备' : '雷神';
   let noUpdate = false;
+  let resetPending = false;
   let matchIssue: string | undefined;
   let current: Step | undefined = power ? 'wake' : undefined;
   function set(step: Step, text: string, complete = false) {
@@ -45,6 +46,9 @@ export function gameSteps(device: string, order: readonly Atom[], power: boolean
       case 'opening': return set('boost_open', '正在打开雷神');
       case 'opened': return set('boost_open', '雷神已打开', true);
       case 'boost': return set('boost_start', '雷神正在加速');
+      case 'reset':
+        resetPending = true;
+        return set('boost_start', '雷神加速已开启', true);
       case 'already': case 'accelerated':
         return set('boost_start', stage === 'already' ? '雷神已在加速' : '雷神加速已开启', true);
       case 'launch': return set('launch', '游戏正在启动');
@@ -91,6 +95,7 @@ export function gameSteps(device: string, order: readonly Atom[], power: boolean
       if (noUpdate && !update.length) update = ['暂无待更新 ✅'];
       values.splice(power ? 1 : 0, 0, ...update);
       const lines = values.map((row, i) => (i === values.length - 1 ? '└ ' : '├ ') + row);
+      if (resetPending) lines.push('', '⚠️ 自动加速参数清除未确认');
       return [title, ...lines].join('\n');
     },
   };

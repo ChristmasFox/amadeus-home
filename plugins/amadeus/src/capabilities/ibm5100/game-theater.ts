@@ -137,14 +137,14 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
         else if (stage === 'updateTimeout') update.rows = ['仍在更新，已停止跟踪 ⚠️', ...update.rows.slice(1, 2)];
         else update.rows = [stages[stage] + (stage === 'updateFailed' ? ' ❌' : ' ⚠️')];
       }
-      const uncertain = ['unclear', 'unreceived', 'noResult', 'boostEvidence', 'reset', 'timeout', 'updateUnknown', 'updateTimeout', 'unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'closeUnknown', 'pauseUnknown', 'exitUnknown'].includes(stage)
+      const uncertain = ['unclear', 'unreceived', 'noResult', 'boostEvidence', 'timeout', 'updateUnknown', 'updateTimeout', 'unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'closeUnknown', 'pauseUnknown', 'exitUnknown'].includes(stage)
         || ['boost_unconfirmed', 'unconfirmed', 'unknown', 'unavailable'].includes(status);
       if (steps) {
         steps.finish(status, stage, stages[stage], uncertain, updateStopped);
         if (status === 'running') stage = 'prepared';
       }
       if (!same || steps) scene = lines(stage);
-      const success = ['updated', 'noUpdate', 'poweredOff', 'prepared', 'previewWake', 'previewShutdown', 'running', 'existing', 'already', 'accelerated', 'awake', 'online', 'absent', 'closed', 'paused', 'opened', 'exited', 'clientAbsent'].includes(stage);
+      const success = ['updated', 'noUpdate', 'poweredOff', 'prepared', 'previewWake', 'previewShutdown', 'running', 'existing', 'already', 'accelerated', 'reset', 'awake', 'online', 'absent', 'closed', 'paused', 'opened', 'exited', 'clientAbsent'].includes(stage);
       const outcome = uncertain ? 'unknown' : success ? 'sent' : 'failed';
       if (onResult) await delivery;
       await receipt.finish(outcome);

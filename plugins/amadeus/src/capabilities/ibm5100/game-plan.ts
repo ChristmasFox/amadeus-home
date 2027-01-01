@@ -46,7 +46,8 @@ export function needsGame(order: readonly string[]) {
 const evidence = {
   update: ['update_requested', 'updating', 'no_update_pending'],
   boost_open: ['ready', 'client_running', 'detail_requested', 'accelerated'],
-  boost_start: ['accelerated'],
+  // Both clients report reset_unconfirmed only after confirming target acceleration.
+  boost_start: ['accelerated', 'reset_unconfirmed'],
   launch: ['launch_requested', 'running'],
   close: ['close_requested', 'not_running'],
   boost_pause: ['paused', 'already_paused', 'client_not_running'],
@@ -191,8 +192,8 @@ export async function executeSteps(order: readonly Atom[], game: Game | undefine
       progress(status === 'closed' ? 'closed' : 'absent');
     } else if (step === 'boost_pause' && (status === 'paused' || status === 'already_paused')) {
       progress('paused');
-    } else if (step === 'boost_start' && status === 'accelerated') {
-      progress('accelerated');
+    } else if (step === 'boost_start' && evidence.boost_start.includes(status)) {
+      progress(status === 'reset_unconfirmed' ? 'reset' : 'accelerated');
     } else if (step === 'boost_open' && evidence.boost_open.includes(status)) {
       progress('opened');
     } else return status;
