@@ -3,7 +3,7 @@ import type { ToolDomainKind } from './schema.js';
 export const controlTurnHint = 'in_progress 只说明该条消息已受理，本轮不要重复调用或另发回执。新消息的明确委托即使与上次完全相同，也应重新提交一次。旧回执和电脑在线状态不能证明任务仍在执行，只有本轮工具返回 busy 才表示冲突。';
 
 export const planHint = [
-  '吃鸡指 PUBG。先区分委托范围。单纯打开、进入或启动游戏仅 launch，单纯加速仅 boost_start，单独打开雷神或详情仅 boost_open，这些都不附加开机。明确分步委托只列指定步骤，如要求先加速再启动只选 boost_start、launch，不附加 wake。禁止为方便擅自扩展。',
+  '吃鸡指 PUBG，Steam AppID 为 578080。组合和群友工具的 game 填已知的 Steam AppID 字符串或库中完整名称，不猜编号。先区分委托范围。单纯打开、进入或启动游戏仅 launch，单纯加速仅 boost_start，单独打开雷神或详情仅 boost_open，这些都不附加开机。明确分步委托只列指定步骤，如要求先加速再启动只选 boost_start、launch，不附加 wake。禁止为方便擅自扩展。',
   '明确委托把游戏准备好才默认选 wake、boost_start、launch，按此顺序一次提交。wake 只在离线时按需唤醒，执行器会自动检查在线和等待 Steam，勿另查状态。已自行开机或要求不开机时省略 wake，明确不要加速时省略 boost_start。',
   '明确要求更新才选 update，跟踪已有下载不发起更新。只退出游戏用 close。只暂停计时用 boost_pause。关闭雷神先 boost_pause 再 boost_exit，已暂停且明确只退客户端用 boost_exit。都关闭时先 close，再处理雷神。',
   '只排除部分步骤时仍执行其余明确委托。目标不明先问，禁止根据过去的回复猜测权限。',

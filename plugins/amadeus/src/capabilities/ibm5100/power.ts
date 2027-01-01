@@ -2,7 +2,6 @@ import { controlTurnHint, planHint } from '../../intent/tool-domains.js';
 import { watchUpdate, type Download } from './game-update.js';
 import { createHash } from 'node:crypto';
 import { isPromise } from 'node:util/types';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type } from 'typebox';
@@ -10,12 +9,11 @@ import { Value } from 'typebox/value';
 import { configFor, ownerRouting } from '../../config.js';
 import { isOwnerDirectSession, ownerLookups } from '../../dm-digest.js';
 import { record, structured, type Infer } from '../../intent/structured.js';
-import { turnProgress } from '../../delivery-boundary.js';
-import { pcResult, pcTheater, receiptText, taskState } from './pc-replies.js';
+import { pcProgress, pcTheater, receiptText, taskState } from './pc-replies.js';
 import type { gameTheater } from './game-theater.js';
 import { bootMs, planTimeout } from './game-preflight.js';
 import { runGame } from './game-actions.js';
-import { controlInstructions, needsGame, reviewed, sequence, validSequence, type Atom } from './game-plan.js';
+import { gameTarget, needsGame, sequence, validSequence, type Atom } from './game-plan.js';
 import { installedGames, launchParameters, submit } from './service.js';
 import { readPrivateToken } from '../habitat/protocol.js';
 
@@ -34,6 +32,7 @@ type Turn = {
   run?: string; claimed?: boolean;
 };
 const registry = Symbol.for('amadeus.ibm5100.power.v1');
+const turnKey = (turn: Turn) => JSON.stringify([turn.account, turn.session, turn.messageId]);
 const turns = (globalThis as typeof globalThis & { [registry]?: Map<string, Turn> })[registry] ??= new Map();
 const messageIds = Symbol.for('amadeus.ibm5100.messages.v1');
 const seen = (globalThis as typeof globalThis & { [messageIds]?: Set<string> })[messageIds] ??= new Set();
@@ -46,7 +45,7 @@ const quoted = (v: { replyToId?: string; replyToIdFull?: string; replyToBody?: s
   v.replyToIsQuote || [v.replyToId, v.replyToIdFull, v.replyToBody, v.replyToSender].some(x => x !== undefined);
 
 const prepareParameters = Type.Object({
-  game: Type.Optional(Type.String({ maxLength: 256, description: '指定的唯一 Steam 游戏名或别名。只操作当前雷神客户端时填空串 ""，不要填软件名。' })),
+  game: gameTarget,
   steps: sequence,
 }, { additionalProperties: false });
 const closeParameters = Type.Object({
@@ -129,14 +128,12 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
     if (!t?.senderE164) return;
     const digits = owner.getSync();
     if (!digits || t.senderE164 !== '+' + digits) return;
-    const prior = turns.get(session);
     const at = event.timestamp;
-    if (!at || !fresh(at) || (prior && prior.at > at) ||
+    if (!at || !fresh(at) ||
         !messageId || messageId !== event.messageId || event.sessionKey !== session ||
         !sender || sender !== event.senderId || event.channel !== 'whatsapp') return;
     const messageKey = JSON.stringify([account, session, messageId]);
     if (seen.has(messageKey)) return;
-    turns.delete(session);
     if (quoted(event) || quoted(ctx) || native?.unchanged !== true || native.audio || native.transcript !== undefined ||
         typeof native.body !== 'string' || !native.body.trim() || native.body.length > 2000 ||
         (native.provenance !== undefined && native.provenance !== 'external_user') ||
@@ -149,36 +146,35 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
     } else if (event.isGroup !== false || t.groupJid !== undefined ||
         !session.startsWith('agent:main:whatsapp:' + account + ':direct:') || !isOwnerDirectSession(session, digits)) return;
     const single = t.singleText === undefined ? Promise.resolve(true) : t.singleText?.[isolation];
-    if (!isPromise(single) || seen.size >= 256) return;
+    if (!isPromise(single)) return;
     seen.add(messageKey);
     const turn: Turn = { body: native.body, session, messageId, account, owner: digits, sender, at, to, single: single.catch(() => false) };
-    turns.set(session, turn);
+    turns.set(messageKey, turn);
     setTimeout(() => {
       seen.delete(messageKey);
-      if (turns.get(session) === turn) turns.delete(session);
+      turns.delete(messageKey);
     }, 331_000).unref();
   });
 
   api.on('before_prompt_build', (_event, ctx) => {
-    const turn = ctx.sessionKey && turns.get(ctx.sessionKey);
-    if (!turn) return;
     const meta = ctx as { amadeusMessageId?: string; amadeusSenderIsOwner?: boolean };
-    if (meta.amadeusMessageId !== turn.messageId) return;
+    const turn = turns.get(JSON.stringify([ctx.accountId, ctx.sessionKey, meta.amadeusMessageId]));
+    if (!turn) return;
     const origin = ctx.inputProvenance;
     if (ctx.trigger !== 'user' || meta.amadeusSenderIsOwner !== true ||
         !ctx.runId || ctx.agentId !== 'main' || ctx.channel !== 'whatsapp' || ctx.accountId !== turn.account ||
         (ctx.senderId !== turn.sender && phone(ctx.senderId) !== turn.owner) ||
         (origin && (origin.kind !== 'external_user' || origin.sourceTool || origin.sourceSessionKey)) ||
         (turn.run && turn.run !== ctx.runId)) {
-      turns.delete(turn.session);
+      turns.delete(turnKey(turn));
       return;
     }
     turn.run = ctx.runId;
   });
 
   api.on('agent_end', (event, ctx) => {
-    const turn = ctx.sessionKey && turns.get(ctx.sessionKey);
-    if (turn && turn.run && turn.run === (event.runId ?? ctx.runId)) turns.delete(turn.session);
+    const turn = [...turns.values()].find(t => t.session === ctx.sessionKey && t.run === (event.runId ?? ctx.runId));
+    if (turn && turn.run && turn.run === (event.runId ?? ctx.runId)) turns.delete(turnKey(turn));
   });
 
   async function serviceKey() {
@@ -191,7 +187,11 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
     const limit = AbortSignal.timeout(750_000);
     void watchUpdate(name, sample, {
       active: live, signal: limit, display: theater.download,
-      read: async () => (await installedGames(key, limit))?.games.find(item => item.appId === appId),
+      read: async () => {
+        const data = await installedGames(key, limit);
+        if (!data) throw new Error('Steam unavailable');
+        return data.games.find(item => item.appId === appId);
+      },
     }).then(status => theater.finish(status)).catch(() => theater.finish('update_unknown'));
   }
 
@@ -215,14 +215,14 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
           if (data && authorized(ctx)) {
             const appId = raw.watchAppId;
             if (!appId) return textResult(JSON.stringify(data), data);
-            const turn = ctx.sessionKey && turns.get(ctx.sessionKey);
             const meta = ctx as { amadeusHabitatMessageId?: string; amadeusHabitatRunId?: string };
+            const turn = [...turns.values()].find(t => t.session === ctx.sessionKey && t.messageId === meta.amadeusHabitatMessageId);
             if (!turn || !ctx.senderIsOwner || (ctx.requesterSenderId !== turn.sender && phone(ctx.requesterSenderId) !== turn.owner) ||
                 !turn.run || turn.run !== meta.amadeusHabitatRunId || meta.amadeusHabitatMessageId !== turn.messageId ||
                 !fresh(turn.at) || !await turn.single || turn.claimed || !permitted(turn) || signal?.aborted ||
-                turns.get(turn.session) !== turn) return textResult('forbidden', { status: 'forbidden' });
+                turns.get(turnKey(turn)) !== turn) return textResult('forbidden', { status: 'forbidden' });
             const game = data.games.find(item => item.appId === appId);
-            const send = turnProgress(turn);
+            const send = pcProgress(api, turn);
             if (!game || !send || game.state !== 'updating') {
               const status = game?.state ?? 'not_installed';
               return textResult(status, { status, appId });
@@ -231,7 +231,6 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
             const live = () => permitted(turn) && authorized(ctx);
             const theater = pcTheater(live, send, infer, { action: 'watch_update', message: turn.body, receiptText: raw.receiptText });
             followUpdate(theater, key, live, game.name, appId, game);
-            await theater.sent();
             return textResult('tracking', { status: 'tracking', appId });
           }
         } catch {}
@@ -247,11 +246,11 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
     const parameters = Type.Object({ ...schema.properties, receiptText }, { additionalProperties: false });
     const name = 'amadeus_ibm5100_' + action;
     api.registerTool(ctx => {
-      const turn = ctx.sessionKey && turns.get(ctx.sessionKey);
       const meta = ctx as { amadeusHabitatMessageId?: string; amadeusHabitatRunId?: string };
+      const turn = [...turns.values()].find(t => t.session === ctx.sessionKey && t.messageId === meta.amadeusHabitatMessageId);
       if (!turn || !meta.amadeusHabitatRunId) return null;
       let approved = false;
-      const valid = () => turns.get(turn.session) === turn && ctx.sessionKey === turn.session &&
+      const valid = () => turns.get(turnKey(turn)) === turn && ctx.sessionKey === turn.session &&
         meta.amadeusHabitatMessageId === turn.messageId && (approved || fresh(turn.at)) && permitted(turn) && authorized(ctx) &&
         ctx.senderIsOwner === true && (ctx.requesterSenderId === turn.sender || phone(ctx.requesterSenderId) === turn.owner);
       if (!valid()) return null;
@@ -279,14 +278,10 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
           const current = () => !limit.aborted && valid() && turn.run === meta.amadeusHabitatRunId;
           const id = createHash('sha256').update(JSON.stringify([turn.account, turn.session, turn.messageId])).digest('hex');
           try {
-            if (await Promise.race([turn.single, delay(5000, false, { ref: false })]) !== true || !current()) return result('forbidden');
-            if (action === 'prepare' && args.steps.length > 1) {
-              const review = await infer(controlInstructions, { device: 'IBM-5100', message: turn.body });
-              if (!reviewed(review, args.steps) || !current()) return result('clarify');
-            }
+            if (!await turn.single || !current()) return result('forbidden');
             const key = await serviceKey();
             if (!key || !current()) return result('unavailable');
-            const send = action === 'boost_status' ? undefined : turnProgress(turn);
+            const send = action === 'boost_status' ? undefined : pcProgress(api, turn);
             let background = false;
             const permittedLater = () => permitted(turn) && configFor(api).ownerNotificationDeliveryEnabled;
             // The editor belongs to the original provider message. A later group turn
@@ -294,75 +289,54 @@ export function registerPower(api: OpenClawPluginApi, authorized: (ctx: OpenClaw
             const attached = () => background ? permittedLater() : permitted(turn);
             const theater = send && pcTheater(attached, send, infer,
               { action: action === 'prepare' ? args.steps.join(' → ') : action === 'boost' ? 'boost_' + args.operation : action, message: turn.body, receiptText: raw.receiptText }, undefined, event => api.logger?.info?.('amadeus ibm5100 receipt ' + event));
-            let outcome = 'unavailable';
-            try {
-              if (action !== 'wake' && action !== 'shutdown') {
-                const request = action === 'prepare'
-                  ? { steps: args.steps, ...(args.game && { game: args.game }), action } as const : gameOperation(action, raw);
-                if (request.action === 'prepare' && request.steps.length > 1) {
-                  theater?.plan(request.steps, request.steps.includes('wake') || request.steps.includes('launch'), request.steps.includes('launch'));
-                }
-                const executeGame = (running: () => boolean, taskSignal: AbortSignal) => runGame(request, {
-                  key, id, infer, signal: taskSignal, current: running, approve: () => { approved = true; },
-                  ...(theater && { progress: theater.progress, target: theater.target, download: theater.download,
-                    follow(name: string, appId: number, sample: Download) {
-                      background = true;
-                      followUpdate(theater, key, attached, name, appId, sample);
-                    },
-                  }),
-                });
-                if (theater && action !== 'boost_status') {
-                  const prepare = request.action === 'prepare' && request.steps.includes('wake');
-                  if (!await theater.begin(prepare ? 'waking' : 'inventory') || !current()) return result('unavailable');
-                  detached = true;
-                  const live = () => active[activeKey] === turn && !timeout.aborted && authorized(ctx) && permitted(turn);
-                  // Delivering the terminal edit must not keep the device busy.
-                  void executeGame(live, timeout).finally(release).then(details => {
-                    if (!background) return theater.finish(timeout.aborted ? 'timeout' : details.status);
-                  }).catch(() => theater.finish(timeout.aborted ? 'timeout' : 'unavailable'));
-                  return result('in_progress');
-                }
-                const details = await executeGame(current, limit);
-                outcome = details.status;
-                return textResult(JSON.stringify(details), details);
+            if (action !== 'wake' && action !== 'shutdown') {
+              const request = action === 'prepare'
+                ? { steps: args.steps, ...(args.game && { game: args.game }), action } as const : gameOperation(action, raw);
+              if (request.action === 'prepare' && request.steps.length > 1) {
+                theater?.plan(request.steps, request.steps.includes('wake') || request.steps.includes('launch'), request.steps.includes('launch'));
               }
-              if (!current()) return result('forbidden');
-              if (theater) {
-                if (!await theater.begin('powerCheck') || !current()) return result('unavailable');
-                approved = true;
-                detached = true;
-                const operation = submit({ action }, id, key, timeout);
-                void operation.then(async status => {
-                  if ((status === 'wake_sent' || status === 'shutdown_requested') && permittedLater()) {
+              const executeGame = (running: () => boolean, taskSignal: AbortSignal) => runGame(request, {
+                key, id, signal: taskSignal, current: running, approve: () => { approved = true; },
+                ...(theater && { progress: theater.progress, target: theater.target, download: theater.download,
+                  follow(name: string, appId: number, sample: Download) {
                     background = true;
-                    theater.progress(action === 'wake' ? 'wake' : 'shutting');
-                    const state = await observePower(action, attached, undefined, theater.progress);
-                    return theater.finish(state ?? status);
-                  }
-                  return theater.finish(status);
-                }).catch(() => theater.finish('unknown')).finally(release);
+                    followUpdate(theater, key, attached, name, appId, sample);
+                  },
+                }),
+              });
+              if (theater && action !== 'boost_status') {
+                const prepare = request.action === 'prepare' && request.steps.includes('wake');
+                theater.progress(prepare ? 'waking' : 'inventory');
+                detached = true;
+                const live = () => active[activeKey] === turn && !timeout.aborted && authorized(ctx) && permitted(turn);
+                // Delivering the terminal edit must not keep the device busy.
+                void executeGame(live, timeout).finally(release).then(details => {
+                  if (!background) return theater.finish(timeout.aborted ? 'timeout' : details.status);
+                }).catch(() => theater.finish(timeout.aborted ? 'timeout' : 'unavailable'));
                 return result('in_progress');
               }
-              approved = true;
-              outcome = await submit({ action }, id, key, limit);
-              if (action === 'wake' && outcome === 'wake_sent' && current() && permittedLater()) {
-                void observePower(action, permittedLater).then(async state => {
-                  if (!state || !permittedLater()) return;
-                  const message = await pcResult(infer, { action, message: turn.body, result: { status: state } });
-                  if (!message || !permittedLater()) return;
-                  await api.runtime.gateway.request('send', {
-                    agentId: 'main', channel: 'whatsapp', accountId: turn.account, to: turn.to,
-                    message, idempotencyKey: 'ibm5100-wake-' + id,
-                  });
-                }).catch(() => api.logger.warn('IBM-5100 power follow-up unavailable'));
-              }
-              return result(outcome);
-            } finally {
-              if (theater && !detached) {
-                if (!background) await theater.finish(outcome);
-                await theater.sent();
-              }
+              const details = await executeGame(current, limit);
+              return textResult(JSON.stringify(details), details);
             }
+            if (!current()) return result('forbidden');
+            if (theater) {
+              theater.progress('powerCheck');
+              approved = true;
+              detached = true;
+              const operation = submit({ action }, id, key, timeout);
+              void operation.finally(release).then(async status => {
+                if ((status === 'wake_sent' || status === 'shutdown_requested') && permittedLater()) {
+                  background = true;
+                  theater.progress(action === 'wake' ? 'wake' : 'shutting');
+                  const state = await observePower(action, attached, undefined, theater.progress);
+                  return theater.finish(state ?? status);
+                }
+                return theater.finish(status);
+              }).catch(() => theater.finish('unknown'));
+              return result('in_progress');
+            }
+            approved = true;
+            return result(await submit({ action }, id, key, limit));
           } catch {
             return result(timeout.aborted ? 'timeout' : 'unavailable');
           } finally {

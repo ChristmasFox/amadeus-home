@@ -237,7 +237,7 @@ test('final exit tree only confirms observed steps and leaves a tray-only exit u
 });
 
 test('a failed match is not a Steam failure, and later steps remain unexecuted', async () => {
-  for (const [status, label] of [['match_timeout','游戏匹配超时'],['match_unavailable','游戏匹配暂不可用'],['ambiguous','游戏目标不明确']] as const) {
+  for (const [status, label] of [['not_installed','游戏未安装'],['ambiguous','游戏目标不明确']] as const) {
     const { theater, frames } = capture();
     theater.plan(['wake','boost_start','launch'],true,true);
     theater.progress('awake');

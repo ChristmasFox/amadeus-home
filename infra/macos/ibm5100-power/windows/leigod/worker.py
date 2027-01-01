@@ -68,9 +68,9 @@ def finish(status):
 
 
 def check_game(app, action, entries):
-    if not (app == 0 and action in ('open', 'status', 'pause', 'exit')) and sum(game['appId'] == app for game in entries) != 1:
+    if app and sum(game['appId'] == app for game in entries) != 1:
         finish('not_installed')
-    if action != 'status' and any(game['state'] == 'running' for game in entries):
+    if action in ('start', 'pause', 'exit') and any(game['appId'] == app and game['state'] == 'running' for game in entries):
         finish('game_running')
 
 
@@ -114,7 +114,8 @@ def run(app, action, files, runner, source):
     games.__file__ = 'games.py'
     exec(compile(source, games.__file__, 'exec'), games.__dict__)
     try:
-        check_game(app, action, [game for game, _ in games.installations(games.steam_root())])
+        if app:
+            check_game(app, action, [game for game, _ in games.installations(games.steam_root())])
         exe = client_path()
         if not exe or exe.name.lower() != 'leigod.exe':
             finish('unsupported')

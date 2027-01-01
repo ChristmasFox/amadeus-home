@@ -17,7 +17,7 @@ test('one combined receipt stays intact, then a single generated result follows 
     }, async (_, data) => { evidence.push(data); return { text: '模型收尾' }; },
     { message: '帮我准备游戏', action: 'prepare', receiptText: '模型接单' });
     theater.plan(['boost_start','launch'], false, false);
-    assert.ok(await theater.begin('inventory'));
+    theater.progress('inventory');
     theater.target('Orbit');
     theater.progress('boost');
     if (status === 'running') { theater.progress('accelerated'); theater.progress('launch'); }
@@ -50,7 +50,7 @@ test('model outage, invalid output and permission loss never send a scripted or 
     scene.progress('wake');
     await scene.finish('wake_sent');
     await setImmediate();
-    assert.equal(sends.length, 1);
+    assert.equal(sends.length, fault === 'rejected' ? 2 : 1);
     if (fault !== 'rejected') assert.match(sends[0]!, /上线未确认/);
   }
 });

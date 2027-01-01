@@ -3,12 +3,12 @@ import { watchUpdate } from '../ibm5100/game-update.js';
 import { executeSteps, needsGame, validSequence, type Atom } from '../ibm5100/game-plan.js';
 import { createHash } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
-import { matchGame, waitForBoot } from '../ibm5100/game-preflight.js';
-import { record, type Infer } from '../../intent/structured.js';
+import { installedTarget, waitForBoot } from '../ibm5100/game-preflight.js';
+import { record } from '../../intent/structured.js';
 import { readPrivateToken } from './protocol.js';
 import type { gameTheater } from '../ibm5100/game-theater.js';
 
-export type Plan = { steps: Atom[]; message: string };
+export type Plan = { steps: Atom[]; game: string };
 
 type Reply = { status: string; detail?: string };
 type Active = () => boolean;
@@ -18,19 +18,28 @@ export async function requestControl(personId: string, id: string, action: strin
   token = () => readPrivateToken('/run/secrets/amadeus_collector_token'), wait = () => pause(1000, undefined, { signal })): Promise<Reply> {
   const secret = await token();
   if (!secret) return { status: 'unavailable' };
-  for (let i = 0; i < 60 && active() && !signal.aborted; ++i) {
+  const deadline = Date.now() + 62_000;
+  let pending = 'unknown';
+  for (let i = 0; Date.now() < deadline && active() && !signal.aborted; ++i) {
+    const timeout = AbortSignal.timeout(Math.max(1, Math.min(5000, deadline - Date.now())));
     const res = await transport('http://collector:19284/internal/control', {
-      method: 'POST', redirect: 'error', signal,
+      method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, timeout]),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + secret },
       body: JSON.stringify({ personId, op: i ? 'receipt' : 'submit', id, action, appId }),
-    });
-    const data: unknown = res.ok && await res.json();
+    }).catch(() => undefined);
+    if (!res || res.status >= 500 || res.status === 429) {
+      if (signal.aborted || !active()) return unknown;
+      await wait();
+      continue;
+    }
+    const data: unknown = res.ok && await res.json().catch(() => undefined);
     if (!record(data) || typeof data.status !== 'string' || !active()) return unknown;
-    if (data.status !== 'queued' && data.status !== 'delivered')
+    if (!['queued', 'delivered', 'received'].includes(data.status))
       return { status: data.status, ...(typeof data.detail === 'string' && { detail: data.detail.slice(0, 3000) }) };
+    pending = data.status;
     await wait();
   }
-  return unknown;
+  return {status: pending === 'received' ? 'result_unconfirmed' : pending === 'delivered' ? 'delivery_unconfirmed' : 'unknown'};
 }
 
 function listing(detail: string) {
@@ -55,10 +64,10 @@ export type UpdateFollow = {
   start: (task: Promise<string>) => void;
 };
 
-export async function memberTask(actions: string | readonly Atom[], message: string, id: string, resolve: () => Promise<string | undefined>,
-  infer: Infer, signal: AbortSignal, active: Active, theater?: ReturnType<typeof gameTheater>, send = requestControl,
+export async function memberTask(actions: string | readonly Atom[], target: string, id: string, resolve: () => Promise<string | undefined>,
+  signal: AbortSignal, active: Active, theater?: ReturnType<typeof gameTheater>, send = requestControl,
   accepted?: (person: string, id: string) => void, follow?: UpdateFollow,
-  startup?: { power?: () => Promise<string>; wait?: () => Promise<void> }, scoped = false): Promise<Reply> {
+  startup?: { power?: () => Promise<string>; wait?: () => Promise<void> }): Promise<Reply> {
   const order = typeof actions === 'string' ? [actions] : actions;
   const action = order[0];
   if (!action) return { status: 'invalid_parameters' };
@@ -69,7 +78,7 @@ export async function memberTask(actions: string | readonly Atom[], message: str
     if (await resolve() !== person || !active() || limit.aborted) return { status: 'forbidden' };
     return send(person, stepId(key), step, appId, limit, active);
   };
-  if (order.length === 1 && (action === 'library' || action === 'shutdown' || (action === 'boost_status' && !scoped))) {
+  if (order.length === 1 && (action === 'library' || action === 'shutdown' || (action === 'boost_status' && !target))) {
     const result = await run(action);
     if (action === 'shutdown' && result.status === 'shutdown_requested') {
       accepted?.(person, stepId(action));
@@ -85,33 +94,54 @@ export async function memberTask(actions: string | readonly Atom[], message: str
   let checks = 0;
   const steam = () => pollSteam(limit => run('steam_status', 0, 'steam:' + ++checks, limit),
     activeNow, signal, startup?.wait);
-  const liveGame = scoped || needsGame(order);
+  const liveGame = !!target || needsGame(order);
+  const app = Number(target);
+  const targetId = Number.isSafeInteger(app) && app > 0 && app < 10_000_000 && String(app) === target ? app : 0;
+  let targeted = true;
   let poll = 0;
+  const inventory = async (appId: number, limit: AbortSignal, live = active): Promise<Reply> => {
+    if (await resolve() !== person || !live() || limit.aborted) return {status: 'forbidden'};
+    const sample = await send(person, stepId('library:' + ++poll), 'library', targeted ? appId : 0, limit, live);
+    if (targeted && appId && sample.status === 'upgrade_required') {
+      targeted = false;
+      return inventory(0, limit, live);
+    }
+    return sample;
+  };
   const read = async (appId: number, limit: AbortSignal, live = active) => {
-    if (await resolve() !== person || !live() || limit.aborted) return;
-    const sample = await send(person, stepId('sample:' + ++poll), 'library', 0, limit, live);
-    const complete = sample.status === 'library';
-    if (!complete && (order.includes('close') || sample.status !== 'library_partial')) return;
-    if (!sample.detail || await resolve() !== person || !live() || limit.aborted) return;
+    const sample = await inventory(appId, limit, live);
+    if (['busy','timeout','expired','unknown','unavailable','steam_unavailable','delivery_unconfirmed','result_unconfirmed'].includes(sample.status))
+      throw new Error('Steam unavailable');
+    if (!['library','library_partial'].includes(sample.status)) return;
+    if (!sample.detail || !live() || limit.aborted) return;
     const matches = listing(sample.detail).filter(row => row.appId === appId);
     if (matches.length === 1) return matches[0];
   };
-  const perform = async (step: string, appId: number) => (await run(step, appId)).status;
-  const clientOnly = async () => ({ status: plan ? await executeSteps(plan, undefined, {
+  let last: Reply | undefined;
+  const perform = async (step: string, appId: number) => {
+    last = await run(step, appId);
+    return last.status;
+  };
+  const result = (status: string) => last?.status === status ? last : {status};
+  const clientOnly = async () => result(plan ? await executeSteps(plan, undefined, {
     run: perform, active, signal, read, progress: theater?.progress,
-  }) : 'unsupported' });
+  }) : 'unsupported');
   if (!liveGame && !order.includes('wake')) return clientOnly();
   if (!startup) theater?.progress('inventory');
-  let library = await run('library');
-  if (startup && library.status === 'unavailable') {
-    if (!startup.power || !order.includes('wake')) return { status: 'client_unavailable' };
-    if (await resolve() !== person || !active() || signal.aborted) return { status: 'forbidden' };
-    const power = await startup.power();
-    if (!['online', 'wake_sent', 'waking'].includes(power)) return { status: power };
-    if (power !== 'online') theater?.progress('wake');
-    const connected = await waitForBoot(signal, active, async (limit, i) => {
-      const sample = await run('library', 0, 'boot:' + i, limit);
-      return sample.status === 'unavailable' ? undefined : sample;
+  let library = await inventory(targetId, signal);
+  const disconnected = (status: string) => ['unavailable', 'expired'].includes(status);
+  const waiting = (status: string) => disconnected(status) || ['steam_unavailable', 'busy', 'timeout', 'delivery_unconfirmed', 'result_unconfirmed'].includes(status);
+  if (startup && waiting(library.status)) {
+    if (disconnected(library.status)) {
+      if (!startup.power || !order.includes('wake')) return { status: 'client_unavailable' };
+      if (await resolve() !== person || !activeNow()) return { status: 'forbidden' };
+      const power = await startup.power();
+      if (!['online', 'wake_sent', 'waking'].includes(power)) return { status: power };
+      if (power !== 'online') theater?.progress('wake');
+    }
+    const connected = await waitForBoot(signal, active, async limit => {
+      const sample = await inventory(targetId, limit);
+      return waiting(sample.status) ? undefined : sample;
     }, startup.wait);
     if (!activeNow()) return { status: 'forbidden' };
     if (!connected) return { status: 'boot_timeout' };
@@ -123,8 +153,8 @@ export async function memberTask(actions: string | readonly Atom[], message: str
     theater?.progress('inventory');
   }
   if (!liveGame) return clientOnly();
-  if (!library.detail) return { status: 'not_installed' };
-  const game = await matchGame({ message }, listing(library.detail), infer, signal, active);
+  const game = installedTarget(target, listing(library.detail ?? ''));
+  if (game === 'not_installed' && library.status === 'library_partial') return {status: 'library_partial'};
   if (typeof game === 'string') return { status: game };
   if (status) return run('boost_status', game.appId);
   theater?.target(game.name);
@@ -142,10 +172,11 @@ export async function memberTask(actions: string | readonly Atom[], message: str
       : game.state === 'updating' ? 'updating' : game.state === 'update_required' ? 'manual_update' : 'update_unknown' };
   }
   if (!plan) return { status: 'unsupported' };
-  return { status: await executeSteps(plan, game, {
+  return result(await executeSteps(plan, game, {
+    currentBoost: () => perform('boost_status', game.appId),
     signal, active: activeNow, run: perform, steam, read, wait: startup?.wait,
     progress: theater?.progress, download: theater?.download, follow: monitor,
-  }) };
+  }));
 }
 
 // A shutdown is delivered on a live push. Only after that acknowledgement
@@ -164,10 +195,10 @@ export async function shutdownHeartbeat(personId: string, id: string, signal: Ab
     return active() && record(data) ? data : undefined;
   };
   const data = await read('query', {});
-  if (data?.state !== 'bound' || typeof data.ageSeconds !== 'number' ||
-      !Number.isSafeInteger(data.ageSeconds) || data.ageSeconds < 0) return;
+  const age = data?.controlAgeSeconds ?? data?.ageSeconds;
+  if (data?.state !== 'bound' || typeof age !== 'number' || !Number.isSafeInteger(age) || age < 0) return;
   const sampledAt = Date.now() / 1000;
-  if (data.ageSeconds <= 15) return { sampledAt, status: 'ok' };
+  if (age <= 15) return { sampledAt, status: 'ok' };
   // Unbinding deletes the device-scoped job. Never submit again during observation.
   const receipt = await read('control', { op: 'receipt', id, action: 'shutdown', appId: 0 });
   if (receipt?.status === 'shutdown_requested') return { sampledAt, status: 'unreachable' };

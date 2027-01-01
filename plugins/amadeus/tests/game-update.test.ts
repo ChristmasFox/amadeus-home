@@ -56,7 +56,7 @@ test('member update requests only once and follows the selected app with fresh l
   const ids = new Set<string>();
   const states = ['update_required', 'updating', 'installed'];
   let task: Promise<string> | undefined;
-  const result = await memberTask('update', 'private', 'id', async () => 'self', async () => ({ appId: 22 }),
+  const result = await memberTask('update', '22', 'id', async () => 'self',
     new AbortController().signal, () => true, scene, async (_, id, action) => {
       ids.add(id);
       actions.push(action);
@@ -81,8 +81,8 @@ test('only the requested follow-up steps run after installation, never after ide
     const { scene, frames } = capture();
     const calls: string[] = [];
     scene.plan(action, false, true);
-    const pending = memberTask(action, 'private', 'id', async () => action[0] !== 'update' && calls.length ? 'other' : 'one',
-      async () => ({ appId: 22 }), new AbortController().signal, () => true, scene, async (_, _id, step) => {
+    const pending = memberTask(action, '22', 'id', async () => action[0] !== 'update' && calls.length ? 'other' : 'one',
+      new AbortController().signal, () => true, scene, async (_, _id, step) => {
         calls.push(step);
         if (step === 'library') return { status: 'library', detail: '22 Orbit | ' + (calls.length === 1 ? 'updating' : 'installed') + ' | 10/20' };
         return { status: step === 'steam_status' ? 'ready' : step === 'boost_start' ? 'accelerated' : 'running' };
