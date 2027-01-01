@@ -23,13 +23,13 @@ const peers = {
 const externalDecls = fn.body.body.filter(n => n.type === 'VariableDeclaration' && ['peers', 'fromExternal', 'wokeExternal'].includes(n.declarations[0]?.id?.name));
 const turnDecl = fn.body.body.find(n => n.type === 'VariableDeclaration' && n.declarations[0]?.id?.name === 'companionTurn');
 const make = (params, sender, peerMap = peers, chainMap = new Map(), boundary = {}) => vm.runInNewContext(
-  `(params, resolveWhatsAppAccount, readWebSelfId, resolveComparableIdentity, globalThis, boundary) => { ${[...externalDecls, listDecl, maxDecl, mapDecl, matchDecl, turnDecl, decl].map(d => text.slice(d.start, d.end)).join(';\n')}; return resolveCompanionMentions; }`,
+  `(params, resolveWhatsAppAccount, readWebSelfId, resolveComparableIdentity, boundary) => { ${[...externalDecls, listDecl, maxDecl, mapDecl, matchDecl, turnDecl, decl].map(d => text.slice(d.start, d.end)).join(';\n')}; return resolveCompanionMentions; }`,
 )(
   params,
   ({ accountId }) => ({ authDir: accountId }),
   (authDir) => peerMap[authDir] ?? {},
   () => sender,
-  { __amadeusCompanionChainV1: chainMap }, boundary,
+  { companionChain: chainMap, companionHumanEvents: new Set(), ...boundary },
 );
 const accounts = { secondary: { enabled: true }, okabe: { enabled: true }, mayuri: { enabled: true } };
 const base = { route: { agentId: 'main', accountId: 'secondary' }, transport: { conversationKind: 'group', chatJid: 'lab@g.us', senderJid: 'sender' }, cfg: { channels: { whatsapp: { accounts } } } };

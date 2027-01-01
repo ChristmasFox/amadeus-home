@@ -361,27 +361,30 @@ export function checkArchitecture(root = REPO_ROOT) {
   if (!/"check:architecture"\s*:/u.test(packageJson)) errors.push('root package.json does not expose check:architecture');
   if (!text(root, 'scripts/developer-workflow.sh').includes('pnpm check:architecture')) errors.push('developer workflow does not run check:architecture');
 
-  const ambientGlobalAllowlist = new Set([
-    'plugins/amadeus/src/capabilities/collector/register.ts',
+  // The host exposes callbacks and fetch. Internal stores must live on RuntimeState,
+  // including in files that also implement a host callback.
+  const hostAdapters = new Set([
     'plugins/amadeus/src/capabilities/habitat/register.ts',
-    'plugins/amadeus/src/capabilities/power-turns.ts',
     'plugins/amadeus/src/delivery-boundary.ts',
     'plugins/amadeus/src/intent/coordinator.ts',
-    'plugins/amadeus/src/lab-chatter.ts',
     'plugins/amadeus/src/lab-personas.ts',
-    'plugins/amadeus/src/owner-association.ts',
     'plugins/amadeus/src/performance-observability.ts',
     'plugins/amadeus/src/private-memory.ts',
-    'plugins/amadeus/src/runtime-state.ts',
     'plugins/amadeus/src/thinking-level.ts',
     'plugins/amadeus/src/voice-reply-prompt.ts',
+    'integrations/openclaw/delivery-boundary/whatsapp-plan.js',
   ]);
-  for (const path of amadeusSourceFiles) {
+  const sharedSlot = /\bglobalThis\s+as\s+typeof\s+globalThis\s*&/u;
+  const registryInit = /\bglobalThis\b[^;]*?(?:\?\?=|\|\|=|=\s*new\s+(?:Map|Set|WeakMap|WeakSet)\b)/u;
+  // single-text marks a message, not a process-wide store.
+  const privateSymbol = /Symbol\.for\(\s*['"]amadeus\.(?!whatsapp\.single-text['"])/u;
+  for (const path of [...amadeusSourceFiles, join(root, 'integrations/openclaw/delivery-boundary/whatsapp-plan.js')]) {
     const relative = path.slice(root.length + 1);
-    if (ambientGlobalAllowlist.has(relative)) continue;
-    const content = readFileSync(path, 'utf8');
-    if (/Symbol\.for\(\s*['"]amadeus\./u.test(content) || /\bglobalThis\b/u.test(content)) {
-      errors.push(`new ambient global state in ${relative}; store internal plugin state in plugins/amadeus/src/runtime-state.ts instead`);
+    if (relative === 'plugins/amadeus/src/runtime-state.ts') continue;
+    const content = text(root, relative);
+    if ((!hostAdapters.has(relative) && /\bglobalThis\b/u.test(content)) ||
+        sharedSlot.test(content) || registryInit.test(content) || privateSymbol.test(content)) {
+      errors.push('new ambient global state in ' + relative + '; add a typed field to plugins/amadeus/src/runtime-state.ts and pass it through the delivery boundary');
     }
   }
 

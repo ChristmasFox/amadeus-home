@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { christmasDay, christmasDecor, christmasScene } from './lab-christmas.js';
 import { artReviewer, StickerJokes } from './sticker-jokes.js';
 import { allowsLabAutomation } from '@agent/identity';
@@ -619,8 +620,7 @@ export function registerLabChatterService(api: OpenClawPluginApi, config: Amadeu
     generateImage: nineRouterImageGenerator(api.config, fetch),
     directSenderFor: (accountId) => getWhatsAppDirectSender(accountId),
     markCompanionChain: (groupId, depth) => {
-      const store = ((globalThis as Record<string, unknown>).__amadeusCompanionChainV1 ??= new Map<string, number>()) as Map<string, number>;
-      store.set(groupId, depth);
+      runtimeState.companionChain.set(groupId, depth);
     },
     log: (message) => api.logger.info(`amadeus ${message}`),
   };

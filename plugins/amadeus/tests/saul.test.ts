@@ -95,7 +95,8 @@ test('WhatsApp follow-ups share the chain limit across accounts and guard repeat
   const peer = { e164: '+15550100001', lid: '5550100001@lid' };
   let available = true;
   const scope = {
-    globalThis: { __amadeusCompanionChainV1: chain, __amadeusDeliveryBoundaryV2_20260930: {
+    globalThis: { __amadeusDeliveryBoundaryV2_20260930: {
+      companionChain: chain, companionHumanEvents: new Set(),
       version: 2, externalAis: () => [saul], matchesAi, resetExternalInvitations, resolveAiMentions, groupAis: async () => [available ? present : saul],
       resolveGroupMemberMentions: (_group: string, value: string) => value.replace('@律师', '@' + saul.e164),
       createWhatsAppPlan(input: { sendText: typeof send; inboundVoice: boolean }) { inboundVoice = input.inboundVoice; send = input.sendText; return { delivery: { observeMessageSent: true } }; },

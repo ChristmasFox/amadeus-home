@@ -17,6 +17,8 @@ import { createPowerTracker } from './capabilities/power-turns.js';
 // OpenClaw can dispatch, build prompts and execute tools in different plugin instances.
 // Share process-local state across them. Each capability owns expiry and cleanup.
 class RuntimeState {
+  readonly companionChain = new Map<string, number>();
+  readonly companionHumanEvents = new Set<string>();
   readonly selfTurns = new Map<string, SelfTurn>();
   readonly associations = new Set<AssociationTurn>();
   readonly gameTurns = new Set<GameTurn>();

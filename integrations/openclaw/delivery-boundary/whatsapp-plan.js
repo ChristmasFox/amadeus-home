@@ -380,7 +380,7 @@ function createWhatsAppReplyPlan(params) {
     { marker: /@kurisu\b/giu, accountId: 'secondary', fallback: 'Kurisu' },
   ];
   const MAX_COMPANION_BOT_CHAIN = 3;
-  const companionChainByGroup = (globalThis.__amadeusCompanionChainV1 ??= new Map());
+  const companionChainByGroup = boundary.companionChain;
   const identitiesMatch = (a, b) => Boolean((a?.e164 && a.e164 === b?.e164) || (a?.lid && a.lid === b?.lid));
   const companionTurn = (() => {
     if (params.transport.conversationKind !== 'group') return;
@@ -406,7 +406,7 @@ function createWhatsAppReplyPlan(params) {
     const human = known && complete && !fromExternal && !locals.some(({ peer }) => identitiesMatch(sender, peer));
     if (human) {
       // All accounts see the same WhatsApp event. Reset once on receipt, even for a silent turn.
-      const seen = globalThis.__amadeusCompanionHumanEventsV1 ??= new Set();
+      const seen = boundary.companionHumanEvents;
       const event = params.inbound?.event?.id;
       const key = JSON.stringify([chatJid, event]);
       if (!event || !seen.has(key)) {

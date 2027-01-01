@@ -138,6 +138,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
 
   const boundary = {
     version: 2 as const,
+    companionChain: runtimeState.companionChain,
+    companionHumanEvents: runtimeState.companionHumanEvents,
     afterWhatsAppCaption: deliveryRuns.afterWhatsAppCaption.bind(deliveryRuns),
     speechFeedback,
     stickerDuel,

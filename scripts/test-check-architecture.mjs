@@ -106,12 +106,12 @@ try {
   assert.ok(storageErrors.some((error) => error.includes('forbidden Docker volume cleanup')));
   writeFileSync(deployment, original);
 
-  // Guard 1: new ambient global state outside runtime-state.ts / allowlist
-  const leakedGlobalPath = join(fixture, 'plugins/amadeus/src/art-call.ts');
-  const savedArtCall = readFileSync(leakedGlobalPath, 'utf8');
-  writeFileSync(leakedGlobalPath, "const key = Symbol.for('amadeus.art-calls.v1');\nexport const calls = (globalThis as Record<symbol, unknown>)[key];\n");
-  assert.ok(checkArchitecture(fixture).some((error) => error.includes('new ambient global state in plugins/amadeus/src/art-call.ts')));
-  writeFileSync(leakedGlobalPath, savedArtCall);
+  // Guard 1: new ambient global state even inside a host adapter
+  const leakedGlobalPath = join(fixture, 'plugins/amadeus/src/delivery-boundary.ts');
+  const savedBoundarySource = readFileSync(leakedGlobalPath, 'utf8');
+  writeFileSync(leakedGlobalPath, savedBoundarySource + '\nconst host = globalThis as typeof globalThis & { __amadeusStickerDuelV1?: StickerDuel };\n');
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('new ambient global state in plugins/amadeus/src/delivery-boundary.ts')));
+  writeFileSync(leakedGlobalPath, savedBoundarySource);
 
   // Guard 2: duplicated Lab path scope definition outside scripts/lab_path_scope.py
   const autoReleasePath = join(fixture, 'scripts/lab-auto-release.py');

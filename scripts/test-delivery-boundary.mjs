@@ -1266,7 +1266,7 @@ assert.equal(body.includes('mediaOnlyCoalescer'),false);
 assert.equal(body.includes('mediaUrls'),false);
 assert.equal(body.includes('JSON.parse'),false);
 const hooks={visible:true,terminal:'completed',outcomes:[]};const provider=[];let port;const counts={typing:0,lease:0};
-const scope={globalThis:{__amadeusDeliveryBoundaryV2_20260930:{version:2,createWhatsAppPlan(input){port=input;return {replyOptions:{},dispatcherOptions:{},finalize:()=>hooks.visible,delivery:{observeMessageSent:true,preparePayload:async()=>null,durable:()=>false,deliver:async()=>({visibleReplySent:false})}};}}},
+const scope={globalThis:{__amadeusDeliveryBoundaryV2_20260930:{version:2,companionChain:new Map(),companionHumanEvents:new Set(),createWhatsAppPlan(input){port=input;return {replyOptions:{},dispatcherOptions:{},finalize:()=>hooks.visible,delivery:{observeMessageSent:true,preparePayload:async()=>null,durable:()=>false,deliver:async()=>({visibleReplySent:false})}};}}},
  readAgentRunTerminalOutcome:()=>hooks.terminal,finalizeWhatsAppStatusReaction:async({controller,outcome})=>{hooks.outcomes.push(outcome);if(outcome==='done')await controller.setDone();else await controller.setError();await controller.restoreInitial();},
  buildQuotedMessageOptions:params=>params,listWhatsAppSendResultMessageIds:result=>[result.messageId],markdownToWhatsAppChunks:text=>[text],resolveTextChunkLimit:()=>4000,resolveMarkdownTableMode$1:()=> 'code',resolveChunkMode:()=> 'length',
  resolveWhatsAppInboundReplyPolicy:()=>({suppressTyping:false,disableBlockStreaming:false}),resolveChannelStreamingBlockEnabled:()=>false,
