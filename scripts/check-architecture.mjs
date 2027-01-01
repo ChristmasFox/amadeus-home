@@ -126,6 +126,7 @@ export function checkArchitecture(root = REPO_ROOT) {
     'integrations/openclaw/workspace-seed/README.md',
     'package.json',
     'scripts/developer-workflow.sh',
+    'scripts/lab_path_scope.py',
     'plugins/amadeus/src/delivery-envelope.ts',
     'plugins/amadeus/src/delivery-decoder.ts',
     'plugins/amadeus/src/delivery-settlement.ts',
@@ -359,6 +360,67 @@ export function checkArchitecture(root = REPO_ROOT) {
   const packageJson = text(root, 'package.json');
   if (!/"check:architecture"\s*:/u.test(packageJson)) errors.push('root package.json does not expose check:architecture');
   if (!text(root, 'scripts/developer-workflow.sh').includes('pnpm check:architecture')) errors.push('developer workflow does not run check:architecture');
+
+  const ambientGlobalAllowlist = new Set([
+    'plugins/amadeus/src/capabilities/collector/register.ts',
+    'plugins/amadeus/src/capabilities/habitat/register.ts',
+    'plugins/amadeus/src/capabilities/power-turns.ts',
+    'plugins/amadeus/src/delivery-boundary.ts',
+    'plugins/amadeus/src/intent/coordinator.ts',
+    'plugins/amadeus/src/lab-chatter.ts',
+    'plugins/amadeus/src/lab-personas.ts',
+    'plugins/amadeus/src/owner-association.ts',
+    'plugins/amadeus/src/performance-observability.ts',
+    'plugins/amadeus/src/private-memory.ts',
+    'plugins/amadeus/src/runtime-state.ts',
+    'plugins/amadeus/src/thinking-level.ts',
+    'plugins/amadeus/src/voice-reply-prompt.ts',
+  ]);
+  for (const path of amadeusSourceFiles) {
+    const relative = path.slice(root.length + 1);
+    if (ambientGlobalAllowlist.has(relative)) continue;
+    const content = readFileSync(path, 'utf8');
+    if (/Symbol\.for\(\s*['"]amadeus\./u.test(content) || /\bglobalThis\b/u.test(content)) {
+      errors.push(`new ambient global state in ${relative}; store internal plugin state in plugins/amadeus/src/runtime-state.ts instead`);
+    }
+  }
+
+  for (const relative of ['scripts/lab_ci_scope.py', 'scripts/lab-auto-release.py', 'scripts/devctl.py', 'scripts/image-impact.py', 'scripts/developer-workflow.sh']) {
+    const content = text(root, relative);
+    if (content && !content.includes('lab_path_scope')) {
+      errors.push(`Lab path scope consumer bypasses shared rules in ${relative}; import shared path rules from scripts/lab_path_scope.py instead`);
+    }
+  }
+  for (const path of sourceFiles(join(root, 'scripts'), /\.(?:py|sh)$/u)) {
+    const relative = path.slice(root.length + 1);
+    if (relative === 'scripts/lab_path_scope.py' || relative.startsWith('scripts/test-') || relative.startsWith('scripts/tests/')) continue;
+    const content = readFileSync(path, 'utf8');
+    if (/^\s*(?:LAB_PATH_PREFIXES|LAB_PATH_FILES)\s*=/mu.test(content)) {
+      errors.push(`duplicated Lab path scope definition in ${relative}; import shared path rules from scripts/lab_path_scope.py instead`);
+    }
+  }
+
+  for (const relativeDir of ['plugins/amadeus/src', 'plugins/pubg/src']) {
+    for (const path of files(join(root, relativeDir))) {
+      const relative = path.slice(root.length + 1);
+      const stripped = readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '');
+      const codeLines = stripped.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('//'));
+      if (codeLines.length > 0 && codeLines.length <= 12 && codeLines.every((line) => /^export\s+(?:type\s+)?(?:\*|\{[^}]*\})\s+from\s+['"]/u.test(line))) {
+        errors.push(`pass-through re-export barrel in ${relative}; import the target module directly instead of adding a forwarding shim`);
+      }
+    }
+  }
+
+  const maxRawDataDumpLines = 1000;
+  for (const relativeDir of ['docs/reports', 'audit']) {
+    for (const path of sourceFiles(join(root, relativeDir), /\.(?:json|tsv|jsonl)$/u)) {
+      const relative = path.slice(root.length + 1);
+      const lineCount = readFileSync(path, 'utf8').split('\n').length;
+      if (lineCount > maxRawDataDumpLines) {
+        errors.push(`oversized raw data dump in ${relative} (${lineCount} lines > ${maxRawDataDumpLines}); keep only concise markdown summaries in git and store raw traces outside main`);
+      }
+    }
+  }
   return errors;
 }
 

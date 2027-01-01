@@ -123,3 +123,14 @@ AI 完成上述核验后，报告提交、线上版本或无需部署的依据�
 确认临时异常才重跑，源码问题最小修复、回归、推送并重新跟踪。功能验收失败也需处理。不得绕过 CI、削弱测试或无限重试。遇权限、数据风险、无法恢复或任务中断，报告阻塞、线上版本和待验项。
 
 本地通知队列沿用 guardian 路径，不再派发 Orca 任务。登记后 5 分钟未接手、15 分钟未恢复分别提醒。上线核验后发送恢复通知，确认投递后归档。仅有待处理故障时检查队列。Grafana 的 `amadeus-lab-cicd` 面板按事件更新，Runner 闲置时间不代表离线。
+
+## 防过度设计结构护栏
+
+以下高频过度设计模式已固化到 `scripts/check-architecture.mjs`（本地 `pnpm check:architecture` 与云端 `Lab source regression` 共同执行，回归夹具在 `scripts/test-check-architecture.mjs`）：
+
+| 规则 | 禁止模式 | 自动检查与修复指引 |
+| --- | --- | --- |
+| 内部全局状态单一归口 | 在 `plugins/amadeus/src/` 新增 `globalThis` 或 `Symbol.for('amadeus.*')` 注册表 | `check-architecture.mjs` 白名单棘轮拦截，提示改存 `plugins/amadeus/src/runtime-state.ts` |
+| Lab 路径范围单一事实源 | 在 `scripts/` 另写 `LAB_PATH_PREFIXES` / `LAB_PATH_FILES` 或绕过共享分类器 | `check-architecture.mjs` 检查所有路径消费者引用 `scripts/lab_path_scope.py` 并禁止重复定义 |
+| 禁止纯转发壳文件 | 在 `plugins/{amadeus,pubg}/src/` 新增 ≤12 行仅做 `export ... from ...` 的转发文件 | `check-architecture.mjs` 拦截纯 re-export barrel，提示调用方直接导入目标模块 |
+| 禁止原始大体积数据入库 | 在 `docs/reports/` 或 `audit/` 提交超过 1,000 行的 `.json`/`.tsv`/`.jsonl` 原始导出 | `check-architecture.mjs` 拦截超限原始数据，提示主线仅留 Markdown 摘要 |

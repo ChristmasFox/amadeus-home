@@ -7,8 +7,8 @@ import { checkArchitecture } from './check-architecture.mjs';
 const root = resolve(new URL('..', import.meta.url).pathname);
 const fixture = mkdtempSync(join(tmpdir(), 'amadeus-architecture-'));
 const copies = [
-  'AGENTS.md', 'package.json', 'docs/INFRASTRUCTURE_CLASSIFICATION.md', 'docs/OPERATION_SKULD_MIGRATION_MANIFEST.json', 'docs/OPERATION_SKULD_MAC_MINI_MIGRATION_RUNBOOK.md', 'docs/OPERATION_SKULD_SERVICE_INVENTORY.md', 'docs/STORAGE_RETENTION_POLICY.md',
-  'scripts/developer-workflow.sh', 'scripts/host-profile.sh', 'scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs', 'scripts/openclaw-voice-markers.mjs', 'scripts/migration-readiness.sh', 'scripts/storage-preflight.sh', 'scripts/migrate-immich-media.sh', 'scripts/reclaim-immich-old-source.sh', 'scripts/storage-maintenance.sh', 'scripts/apply-docker-log-policy.sh', 'scripts/externalize-casaos-secrets.sh', 'scripts/storage-health.sh', 'scripts/install-storage-scheduler-macos.sh', 'scripts/export-9router-runtime.sh', 'scripts/secrets-inventory.sh', 'scripts/export-skuld-secrets.sh', 'scripts/import-skuld-secrets.sh',
+  'AGENTS.md', 'package.json', 'docs/INFRASTRUCTURE_CLASSIFICATION.md', 'docs/OPERATION_SKULD_MIGRATION_MANIFEST.json', 'docs/OPERATION_SKULD_MAC_MINI_MIGRATION_RUNBOOK.md', 'docs/OPERATION_SKULD_SERVICE_INVENTORY.md', 'docs/STORAGE_RETENTION_POLICY.md', 'docs/reports',
+  'scripts/developer-workflow.sh', 'scripts/lab_path_scope.py', 'scripts/lab_ci_scope.py', 'scripts/lab-auto-release.py', 'scripts/devctl.py', 'scripts/image-impact.py', 'scripts/host-profile.sh', 'scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs', 'scripts/openclaw-voice-markers.mjs', 'scripts/migration-readiness.sh', 'scripts/storage-preflight.sh', 'scripts/migrate-immich-media.sh', 'scripts/reclaim-immich-old-source.sh', 'scripts/storage-maintenance.sh', 'scripts/apply-docker-log-policy.sh', 'scripts/externalize-casaos-secrets.sh', 'scripts/storage-health.sh', 'scripts/install-storage-scheduler-macos.sh', 'scripts/export-9router-runtime.sh', 'scripts/secrets-inventory.sh', 'scripts/export-skuld-secrets.sh', 'scripts/import-skuld-secrets.sh',
   'infra/docker/homelab/immich/docker-compose.example.yml',
   'plugins/amadeus/src', 'plugins/amadeus/openclaw.plugin.json', 'plugins/amadeus/skills',
   'integrations/openclaw/workspace-seed/SOUL.seed.md', 'integrations/openclaw/workspace-seed/AGENTS.seed.md',
@@ -71,9 +71,11 @@ try {
   writeFileSync(deployment, original);
 
   const soulPath = join(fixture, 'integrations/openclaw/workspace-seed/SOUL.seed.md');
-  writeFileSync(soulPath, `${readFileSync(soulPath, 'utf8')}\nDo not skip pubg_search_matches.\n`);
+  const savedSoul = readFileSync(soulPath, 'utf8');
+  writeFileSync(soulPath, `${savedSoul}\nDo not skip pubg_search_matches.\n`);
   const errors = checkArchitecture(fixture);
   assert.ok(errors.some((error) => error.includes('SOUL.seed.md contains capability-specific token')));
+  writeFileSync(soulPath, savedSoul);
 
   const nestedPromptPath = join(fixture, 'plugins/amadeus/src/capabilities/identity/nested-prompt.ts');
   writeFileSync(nestedPromptPath, 'export const hook = "before_prompt_build";\n');
@@ -87,9 +89,11 @@ try {
   assert.ok(checkArchitecture(fixture).some((error) => error.includes('amadeus source contains unscoped prompt enrichment: plugins/amadeus/src/performance-observability.ts')));
   writeFileSync(timingPath, timingSource);
   const pubgIndexPath = join(fixture, 'plugins/pubg/src/index.ts');
-  writeFileSync(pubgIndexPath, `${readFileSync(pubgIndexPath, 'utf8')}\nconst unmapped = { name: 'pubg_unmapped_tool' };\n`);
+  const savedPubgIndex = readFileSync(pubgIndexPath, 'utf8');
+  writeFileSync(pubgIndexPath, `${savedPubgIndex}\nconst unmapped = { name: 'pubg_unmapped_tool' };\n`);
   const registryErrors = checkArchitecture(fixture);
   assert.ok(registryErrors.some((error) => error.includes('PUBG tool has no presentation registry entry: pubg_unmapped_tool')));
+  writeFileSync(pubgIndexPath, savedPubgIndex);
 
   const privateRuntimeImport = join(fixture, 'apps/pubg-saas/src/private-runtime-import.ts');
   writeFileSync(privateRuntimeImport, "import runtime from '@agent/amadeus-plugin';\n");
@@ -100,7 +104,35 @@ try {
   writeFileSync(deployment, 'docker volume prune\n');
   const storageErrors = checkArchitecture(fixture);
   assert.ok(storageErrors.some((error) => error.includes('forbidden Docker volume cleanup')));
-  rmSync(deployment, { force: true });
+  writeFileSync(deployment, original);
+
+  // Guard 1: new ambient global state outside runtime-state.ts / allowlist
+  const leakedGlobalPath = join(fixture, 'plugins/amadeus/src/art-call.ts');
+  const savedArtCall = readFileSync(leakedGlobalPath, 'utf8');
+  writeFileSync(leakedGlobalPath, "const key = Symbol.for('amadeus.art-calls.v1');\nexport const calls = (globalThis as Record<symbol, unknown>)[key];\n");
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('new ambient global state in plugins/amadeus/src/art-call.ts')));
+  writeFileSync(leakedGlobalPath, savedArtCall);
+
+  // Guard 2: duplicated Lab path scope definition outside scripts/lab_path_scope.py
+  const autoReleasePath = join(fixture, 'scripts/lab-auto-release.py');
+  const savedAutoRelease = readFileSync(autoReleasePath, 'utf8');
+  writeFileSync(autoReleasePath, savedAutoRelease + '\nLAB_PATH_PREFIXES = ("plugins/amadeus/",)\n');
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('duplicated Lab path scope definition in scripts/lab-auto-release.py')));
+  writeFileSync(autoReleasePath, savedAutoRelease);
+
+  // Guard 3: pure pass-through re-export barrel shims in plugins/{amadeus,pubg}/src
+  const barrelPath = join(fixture, 'plugins/pubg/src/reply-guides.ts');
+  writeFileSync(barrelPath, "// forwarding shim\nexport { replyGuideFor } from '@rine-kit/pubg-reply';\n");
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('pass-through re-export barrel in plugins/pubg/src/reply-guides.ts')));
+  rmSync(barrelPath, { force: true });
+
+  // Guard 4: oversized raw data dumps in docs/reports/ or audit/
+  const rawDumpPath = join(fixture, 'docs/reports/RAW_BENCHMARK_DUMP.json');
+  writeFileSync(rawDumpPath, '[\n' + '  {"sample": 1},\n'.repeat(1001) + ']\n');
+  assert.ok(checkArchitecture(fixture).some((error) => error.includes('oversized raw data dump in docs/reports/RAW_BENCHMARK_DUMP.json')));
+  rmSync(rawDumpPath, { force: true });
+
+  assert.deepEqual(checkArchitecture(fixture), []);
   console.log('ARCHITECTURE_FIXTURE_CHECK=passed');
 } finally {
   rmSync(fixture, { recursive: true, force: true });
