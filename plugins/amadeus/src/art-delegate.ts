@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { artFailureText, cappedStickerOrder } from './art-failure.js';
 import { animationFailure, animationFailures } from './animation-status.js';
 import { classifyImageGenerationFailure } from '../../../integrations/openclaw/delivery-boundary/image-failure.mjs';
@@ -61,9 +62,8 @@ function order(params: Record<string, unknown>): Delegation | undefined {
 }
 
 // All accounts observe the same provider message ID, even with distinct agent runs.
-type ArtTurn = { actors: Set<string>; owner?: string };
-const turnKey = Symbol.for('amadeus.art-turns.v1');
-const turns = (globalThis as typeof globalThis & { [turnKey]?: Map<string, ArtTurn> })[turnKey] ??= new Map<string, ArtTurn>();
+export type ArtTurn = { actors: Set<string>; owner?: string };
+const turns = runtimeState.artTurns;
 const stickerOnly = new WeakSet<ArtBrief>();
 const duplicates = new Set<string>();
 export function duplicateArtwork(id: string) {

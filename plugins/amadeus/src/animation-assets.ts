@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { createAttachmentPart, type AttachmentPart, type DeliveryEnvelope } from './delivery-envelope.js';
@@ -11,9 +12,8 @@ export function animationAgent(sessionKey: string | undefined): string | undefin
   return agent;
 }
 
-type PendingAnimation = { runId: string; asset: ResolvedDeliveryAsset; expires: number };
-const shared = globalThis as typeof globalThis & { __amadeusAnimationsV1?: Map<string, PendingAnimation> };
-const pending = shared.__amadeusAnimationsV1 ??= new Map<string, PendingAnimation>();
+export type PendingAnimation = { runId: string; asset: ResolvedDeliveryAsset; expires: number };
+const pending = runtimeState.animations;
 const TTL = 5 * 60_000;
 const MAX_BYTES = 8 * 1024 * 1024;
 

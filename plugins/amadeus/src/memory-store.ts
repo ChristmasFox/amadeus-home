@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, type Stats } from 'node:fs';
 import { chown, mkdir, open, rename, rm } from 'node:fs/promises';
@@ -355,9 +356,7 @@ function removeFacts(bullets: string[], matches: (entry: string, compacted: bool
   return { bullets: next, removed };
 }
 
-const writerKey = Symbol.for('amadeus.memory.writers.v1');
-const host = globalThis as typeof globalThis & { [writerKey]?: Map<string, Promise<unknown>> };
-const queues = host[writerKey] ??= new Map<string, Promise<unknown>>();
+const queues = runtimeState.writers;
 
 export function serializedFileWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
   const previous = queues.get(key) ?? Promise.resolve();

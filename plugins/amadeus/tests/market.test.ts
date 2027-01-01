@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderOwnerNotification } from '@rine-kit/presentation';
-import { buildMarketNotification, formatCompact, formatPercent, formatPrice, formatSigned, directionGlyph } from '../src/market.js';
+import { buildMarketNotification } from '../src/market/presentation.js';
+import { formatCompact, formatPercent, formatPrice, formatSigned, directionGlyph } from '../src/market/format.js';
 import { intradayResult, normalizeConstituents, normalizeQuote, normalizeSession, normalizeTradingDays } from '../src/market/normalize.js';
 import { DEFAULT_INDEX_SYMBOLS, normalizeSymbol } from '../src/market/symbols.js';
 

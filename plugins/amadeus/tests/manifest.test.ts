@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { identityContextFromOpenClaw } from '../src/identity.js';
 import entry from '../src/index.js';
-import { macHostStatus } from '../src/machost.js';
+import { macHostStatus } from '../src/capabilities/macos-host/register.js';
 import { assertVpsSubscriptionOwnerContext, getVpsSubscriptionOverview, parseVpsSubscriptionProbe } from '../src/vps.js';
 import { isMacHostAgentHttpProbe, isMacHostShellProbe } from '../src/capabilities/macos-host/tool-guard.js';
 import { WHATSAPP_VOICE_RUNS_GLOBAL } from '../src/voice-reply-prompt.js';

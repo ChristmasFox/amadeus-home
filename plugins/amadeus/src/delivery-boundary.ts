@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { postSoulReader } from './lab-post.js';
 import { SpeechFeedback } from './speech-feedback.js';
 import { recallArtwork, bindSelection, type ArtTurn } from './group-art-memory.js';
@@ -34,12 +35,11 @@ import { createTextDelivery, validateDeliveryEnvelope, type AttachmentPart, type
 import { deliverySettlementState, settleDelivery, type DeliveryReceipt } from './delivery-settlement.js';
 import { createDeliverySpeech } from './delivery-speech.js';
 import { speakerVoiceForSessionKey } from './speech-profile.js';
-import { createWhatsAppAttachmentSender } from './whatsapp-delivery.js';
+import { createAttachmentSender, type ResolvedDeliveryAsset } from './delivery-assets.js';
 import { taskIntro, type TaskIntro } from './task-intro.js';
 import { extractReactTag, reactAfterDelivery } from './whatsapp-react.js';
 import { isWhatsAppDirectFallbackNotice } from './fallback-notice.js';
 import { deliverDelegation, deliverDirectMayuriArt, duplicateArtwork, observeArtwork } from './art-delegate.js';
-import type { ResolvedDeliveryAsset } from './delivery-assets.js';
 import { detectImageRequestLanguage, type ImageRequestLanguage } from './image-generation-context.js';
 import { getIntentCoordinator, intentCacheKey, type BoundTurnIntent } from './intent/coordinator.js';
 import { toMayuriReferenceContext, type NormalizeIntentContextInput } from './intent/questions.js';
@@ -160,8 +160,7 @@ function readRequestContext(contexts: Map<string, TimedRequestContext>, key: str
   return value;
 }
 
-export const COMPLETION_PORTS_GLOBAL = '__amadeusCompletionPorts20261021';
-type CompletionPort = {
+export type CompletionPort = {
   messageId: string;
   progressText: WhatsAppDeliveryPort['sendText'];
   beginAnimationStatus?: (runId: string, delegate?: ImageDelegate) => Promise<void>;
@@ -173,7 +172,7 @@ type CompletionPort = {
   endImageStatus: WhatsAppDeliveryPort['endImageStatus'];
   openMayuri: WhatsAppDeliveryPort['openMayuri'];
 };
-type ImageTaskPort = CompletionPort & {
+export type ImageTaskPort = CompletionPort & {
   sessionKey: string;
   delegate?: ImageDelegate;
   theater?: DrawingTheater;
@@ -202,11 +201,7 @@ async function runStickerOrder(port: WhatsAppDeliveryPort, action: StickerReques
   port.delivered?.();
 }
 
-const IMAGE_STATUS_PORTS_GLOBAL = '__amadeusImageStatusPorts20261120';
-const imageStatusRegistry = globalThis as Record<string, unknown>;
-const imageStatusPorts: Map<string, ImageTaskPort> = imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] instanceof Map
-  ? imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] as Map<string, ImageTaskPort>
-  : (imageStatusRegistry[IMAGE_STATUS_PORTS_GLOBAL] = new Map<string, ImageTaskPort>()) as Map<string, ImageTaskPort>;
+const { imageStatusPorts } = runtimeState;
 async function endImageStatus(taskId: string, emoji: string): Promise<void> {
   const port = imageStatusPorts.get(taskId);
   if (!port) return;
@@ -218,17 +213,8 @@ async function endImageStatus(taskId: string, emoji: string): Promise<void> {
     else await port.endImageStatus?.(emoji);
   } catch { /* reaction failure does not change delivery */ }
 }
-function sharedCompletionPorts(): Map<string, CompletionPort> {
-  const registry = globalThis as Record<string, unknown>;
-  const existing = registry[COMPLETION_PORTS_GLOBAL];
-  if (existing instanceof Map) return existing as Map<string, CompletionPort>;
-  const created = new Map<string, CompletionPort>();
-  registry[COMPLETION_PORTS_GLOBAL] = created;
-  return created;
-}
-
 export function turnProgress(turn: { session: string; account: string; messageId: string }) {
-  const port = sharedCompletionPorts().get(turn.session);
+  const port = runtimeState.completionPorts.get(turn.session);
   if (port && port.expiresAt > Date.now() && port.accountId === turn.account && port.messageId === turn.messageId)
     return port.progressText;
 }
@@ -312,7 +298,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
   // restart-safe recovery, ...). The WhatsApp plan is created through the
   // latest global boundary while a completion hook may run in an older
   // registration, so the per-session completion routes must be process-wide.
-  const completionPorts = sharedCompletionPorts();
+  const completionPorts = runtimeState.completionPorts;
   const lifecycleMessages = new Map<string, Promise<string>>();
   const sessionRequestContexts = new Map<string, TimedRequestContext>();
   const conversationRequestContexts = new Map<string, TimedRequestContext>();
@@ -409,9 +395,8 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
   };
 
   // Starting the artist worker may register a fresh plugin instance in this gateway.
-  const gateway = globalThis as typeof globalThis & { __amadeusStickerDuelV1?: StickerDuel; __amadeusSpeechFeedbackV1?: SpeechFeedback };
-  const stickerDuel = gateway.__amadeusStickerDuelV1 ??= new StickerDuel();
-  const speechFeedback = gateway.__amadeusSpeechFeedbackV1 ??= new SpeechFeedback();
+  const stickerDuel = runtimeState.stickerDuel ??= new StickerDuel();
+  const speechFeedback = runtimeState.speechFeedback ??= new SpeechFeedback();
   const intentCoordinator = getIntentCoordinator();
   const readIntentConfig = (): { mode: IntentMode; model: string; timeoutMs: number } => {
     try {
@@ -907,7 +892,7 @@ export function registerDeliveryBoundary(api: OpenClawPluginApi, options: Delive
             return receipt ?? port.sendImage(asset, caption, batch);
           },
         } : port;
-        const sendAttachment = createWhatsAppAttachmentSender(async part => {
+        const sendAttachment = createAttachmentSender(async part => {
           if (!part.assetId.startsWith(photoPrefix)) return resolveRegisteredImageAsset(config, part);
           const records = new LabLifeStateStore(config.labLifeStateFile).recentStatuses();
           const photo = resolvePhoto(config, port.sessionKey, records, part.assetId.slice(photoPrefix.length));

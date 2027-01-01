@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { archiveWork } from './group-art-memory.js';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -12,10 +13,8 @@ type Entry = Work & {
 };
 type Pending = { brief: ArtBrief; prompts: string[]; receipts: Set<string>; expires: number };
 const ttl = 30 * 60_000;
-const shared = globalThis as typeof globalThis & {
-  __labArtMemory?: { entries: Entry[]; pending: Map<string, Pending>; loadedFrom?: string | null };
-};
-const memory: NonNullable<typeof shared.__labArtMemory> = shared.__labArtMemory ??= { entries: [], pending: new Map<string, Pending>(), loadedFrom: null };
+export type ArtMemory = { entries: Entry[]; pending: Map<string, Pending>; loadedFrom?: string | null };
+const memory = runtimeState.artMemory;
 
 function persistencePath(): string | undefined {
   const configured = process.env.AMADEUS_ART_HISTORY_STATE_FILE?.trim();

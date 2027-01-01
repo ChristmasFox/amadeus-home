@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { configuredSessionWorkspaces } from './dm-digest.js';
 
@@ -12,15 +13,14 @@ type Agent = {
   accountId?: string; senderId?: string; sessionId?: string; channel?: string; messageProvider?: string; amadeusMessageId?: string;
   inputProvenance?: { kind: string; sourceTool?: string; sourceSessionKey?: string; originSessionId?: string; sourceChannel?: string };
 };
-type Turn = {
+export type Turn = {
   workspaceDir: string; sessionKey: string; messageId: string; accountId: string; senderId: string;
   at: number; body: string; selfMention: boolean;
   state: 'pending' | 'reading' | 'closed';
 };
 
 // The two hooks can run in separate plugin registries. Retain consumed ids until the replay window closes.
-const key = Symbol.for('amadeus.group-game.v1');
-const turns = (globalThis as typeof globalThis & { [key]?: Set<Turn> })[key] ??= new Set<Turn>();
+const turns = runtimeState.gameTurns;
 const lifetime = 5 * 60_000;
 const group = /^agent:main:whatsapp:group:(\d+(?:-\d+)?@g\.us)(?::thread:whatsapp-account-([a-z0-9_-]+))?$/u;
 const e164 = (value: unknown): value is string => typeof value === 'string' && /^\+[1-9]\d{6,14}$/u.test(value);

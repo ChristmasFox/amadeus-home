@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { memoryHealth } from './memory-health.js';
@@ -100,12 +101,11 @@ type GatewayManager = {
 };
 // Gateway services and turn hooks can load separate copies of the plugin and receive distinct API wrappers.
 // Only the main group's current verified revision may reuse its gateway-owned manager and fact search.
-const slot = Symbol.for('amadeus.group.vectors.v1');
-type Prepared = {
+
+export type Prepared = {
   scope: Scope; active: () => boolean; manager: GatewayManager;
   facts(query:string,signal:AbortSignal): ReturnType<typeof searchFacts>;
 };
-const shared = globalThis as typeof globalThis & { [slot]?: Prepared };
 
 async function acquireSearch(api: OpenClawPluginApi) {
   const specifier = 'openclaw/plugin-sdk/memory-host-search';
@@ -126,17 +126,17 @@ export async function prepareGroupVectors(api: OpenClawPluginApi, active: () => 
   const file = join(api.runtime.agent.resolveAgentDir(api.config, 'main'), 'openclaw-agent.sqlite');
   if (!active()) return false;
   if (!manager || !compatible(manager,file,scope)) {
-    delete shared[slot];
+    delete runtimeState.vectors;
     return false;
   }
   const {dir,path,key,hash} = scope;
-  shared[slot] = { scope:{dir,path,key,hash}, active, manager,
+  runtimeState.vectors = { scope:{dir,path,key,hash}, active, manager,
     facts:(query,signal) => searchFacts(api,scope,query,signal) };
   return true;
 }
 
 export function preparedGroupSearch(scope:Scope) {
-  const handle = shared[slot];
+  const handle = runtimeState.vectors;
   const saved = handle?.scope;
   if (handle && saved && handle.active() && saved.dir === scope.dir && saved.path === scope.path &&
       saved.key === scope.key && saved.hash === scope.hash) return handle;

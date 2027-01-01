@@ -1,7 +1,7 @@
 import { adaptWorldlineNotification } from '@rine-kit/presentation';
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import type { AmadeusConfig } from './config.js';
-import { isGroupContext } from './machost.js';
+import { isGroupContext } from './capabilities/macos-host/register.js';
 import { isTrustedOwnerContext, ownerEventForContext, type OwnerNotifier } from './owner.js';
 import { formatBytes, formatDecimalBytes } from './shared/units.js';
 import { getVpsLiveStatus, getVpsSubscriptionOverview, getVpsSystemAndServices, getVpsTrafficFuseStatus, getVpsUsage } from './vps.js';

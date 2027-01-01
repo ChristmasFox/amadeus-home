@@ -1,3 +1,4 @@
+import { runtimeState } from '../../runtime-state.js';
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isPromise } from 'node:util/types';
@@ -22,14 +23,13 @@ type Native = {
     singleText?: { [isolation]?: Promise<boolean> };
   };
 };
-type Turn = {
+export type Turn = {
   session: string; account: string; group: string; messageId: string; sender: string; identities: string[];
   body: string; mentioned: boolean; at: number; single: Promise<boolean>; run?: string; consumed?: boolean; reads?: Set<string>; closed?: boolean;
 };
 
 // Dispatch and agent tools may run in different OpenClaw plugin registries.
-const key = Symbol.for('amadeus.collector.turns.v1');
-const turns = (globalThis as typeof globalThis & { [key]?: Map<string, Turn> })[key] ??= new Map();
+const turns = runtimeState.collectorTurns;
 const fresh = (at: number) => Number.isSafeInteger(at) && at <= Date.now() + 999 && Date.now() - at < 120_000;
 const quoted = (v: { replyToId?: string; replyToIdFull?: string; replyToBody?: string; replyToSender?: string; replyToIsQuote?: boolean }) =>
   v.replyToIsQuote || [v.replyToId, v.replyToIdFull, v.replyToBody, v.replyToSender].some(x => x !== undefined);

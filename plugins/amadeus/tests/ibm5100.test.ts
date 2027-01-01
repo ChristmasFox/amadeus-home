@@ -1,3 +1,4 @@
+import { runtimeState } from '../src/runtime-state.js';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { registerIbm5100 } from '../src/capabilities/ibm5100/register.js';
 import { observePower } from '../src/capabilities/ibm5100/power.js';
 import type { AsyncReceipt } from '../src/async-receipt.js';
 import { registerVoiceReplyPrompt } from '../src/voice-reply-prompt.js';
-import { DELIVERY_BOUNDARY_GLOBAL, type WhatsAppDeliveryPort, COMPLETION_PORTS_GLOBAL, labGroupEnabled } from '../src/delivery-boundary.js';
+import { DELIVERY_BOUNDARY_GLOBAL, type WhatsAppDeliveryPort, labGroupEnabled } from '../src/delivery-boundary.js';
 
 const account = { agentId: 'main', messageChannel: 'whatsapp', agentAccountId: 'secondary' };
 const dm = {
@@ -31,8 +32,7 @@ type Hook = (event: object, context: object) => void;
 function fixture(t: TestContext, infer = async (_: string, _state: object): Promise<unknown> => undefined) {
   // A mocked future clock must not hide the next fixture's native turn.
   t.after(() => {
-    const turns = (globalThis as Record<symbol, Map<string, unknown>>)[Symbol.for('amadeus.ibm5100.power.v1')];
-    turns?.clear();
+    runtimeState.ibm5100.turns.clear();
   });
   const hooks: Record<string, Hook> = {};
   const dir = mkdtempSync(join(tmpdir(), 'ibm5100-'));
@@ -422,9 +422,8 @@ test('standalone power observation uses only new samples, never infers shutdown 
 });
 
 test('standalone commands edit the original and send one result, reads stay silent', async t => {
-  const registry = globalThis as Record<string, unknown>;
-  const old = registry[COMPLETION_PORTS_GLOBAL];
-  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  const old = runtimeState.completionPorts;
+  t.after(() => { runtimeState.completionPorts = old; });
   const decisions = [{ action: 'wake' }, { action: 'launch', appId: 123 }, { action: 'boost', appId: 123 },
     { action: 'close', appId: 123, selection: 'named' }, { action: 'boost_status', appId: 123 }];
   const { tools, turn } = fixture(t, async () => decisions.shift());
@@ -436,7 +435,7 @@ test('standalone commands edit the original and send one result, reads stay sile
     const ctx = turn(dm, action);
     let sends = 0;
     const edits: string[] = [];
-    registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+    runtimeState.completionPorts = new Map([[ctx.sessionKey, {
       messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
       progressText: async (text: string, progress: boolean, receipt: AsyncReceipt) => {
         sends++;
@@ -446,7 +445,7 @@ test('standalone commands edit the original and send one result, reads stay sile
         receipt.play(async line => { edits.push(line); });
         return {messageId:"first"};
       },
-    }]]);
+    }]]) as unknown as typeof old;
     await tools.get('amadeus_ibm5100_' + action)!(ctx)!.execute('one', action === 'wake' ? {} : { appId: 123, ...(action === 'close' && { selection: 'named' }), ...(action === 'boost' && { operation: 'start' }) });
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.equal(sends, first ? 2 : 0);
@@ -485,17 +484,16 @@ test('owner preparation returns after receipt and survives a later group turn', 
   const paths = scriptService(t, [{status:'ok',games},'ready','accelerated','launch_requested',
     {status:'ok',games:[{...installed,state:'running'}]}]);
   const ctx = turn(main, '准备 Orbit');
-  const registry = globalThis as Record<string, unknown>;
-  const old = registry[COMPLETION_PORTS_GLOBAL];
-  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  const old = runtimeState.completionPorts;
+  t.after(() => { runtimeState.completionPorts = old; });
   const edits: string[] = [];
-  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+  runtimeState.completionPorts = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (_text: string, _progress: boolean, receipt: AsyncReceipt) => {
       if (receipt) receipt.play(async line => { edits.push(line); });
       return {messageId:'first'};
     },
-  }]]);
+  }]]) as unknown as typeof old;
   const prepare = tools.get('amadeus_ibm5100_prepare')!;
   assert.deepEqual((await prepare(ctx)!.execute('first',plan)).details,{status:'in_progress'});
   const concurrent = prepare(turn(main,'准备 Orbit'))!;
@@ -582,12 +580,11 @@ test('owner download watch edits the original receipt and never launches, includ
   const game = games[1]!;
   const paths = scriptService(t, [game, { ...game, downloaded: 250 }, { ...game, state: 'installed' }]
     .map(item => ({ status: 'ok', games: [installed, item] })));
-  const registry = globalThis as Record<string, unknown>;
-  const old = registry[COMPLETION_PORTS_GLOBAL];
-  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  const old = runtimeState.completionPorts;
+  t.after(() => { runtimeState.completionPorts = old; });
   const frames: string[] = [];
   let sends = 0;
-  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+  runtimeState.completionPorts = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
       sends++;
@@ -596,7 +593,7 @@ test('owner download watch edits the original receipt and never launches, includ
       receipt.play(async line => { frames.push(line); });
       return {messageId:'first'};
     },
-  }]]);
+  }]]) as unknown as typeof old;
   const query = tools.get('amadeus_ibm5100_games')!(ctx)!;
   assert.deepEqual((await query.execute('watch', { watchAppId: 456 })).details, { status: 'tracking', appId: 456 });
   assert.match(frames[0]!, /Moon\n├ 下载进度 60% ⏳/);
@@ -704,9 +701,8 @@ test('same new owner message after a detached lookup failure submits again witho
   const answers = [undefined,undefined,resolved];
   const {tools,turn} = fixture(t, async (_, data) => 'message' in data
     ? {action:'wake',next:['boost_start','launch']} : answers.shift());
-  const registry = globalThis as Record<string, unknown>;
-  const old = registry[COMPLETION_PORTS_GLOBAL];
-  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  const old = runtimeState.completionPorts;
+  t.after(() => { runtimeState.completionPorts = old; });
   // Even a delayed final WhatsApp edit must not retain the device lock.
   let release!: () => void;
   const slowEdit = new Promise<void>(resolve => { release = resolve; });
@@ -714,7 +710,7 @@ test('same new owner message after a detached lookup failure submits again witho
   for (const expected of ['游戏匹配暂不可用','游戏已启动']) {
     const ctx = turn(main,'准备 Orbit');
     const frames: string[] = [];
-    registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+    runtimeState.completionPorts = new Map([[ctx.sessionKey, {
       messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
       progressText: async (_: string, _progress: boolean, receipt?: AsyncReceipt) => {
         receipt?.play(async frame => {
@@ -723,7 +719,7 @@ test('same new owner message after a detached lookup failure submits again witho
         });
         return {messageId:randomUUID()};
       },
-    }]]);
+    }]]) as unknown as typeof old;
     const tool = tools.get('amadeus_ibm5100_prepare')!(ctx)!;
     assert.match(tool.description, /可提交新委托/);
     assert.deepEqual((await tool.execute('requested',plan)).details,{status:'in_progress'});

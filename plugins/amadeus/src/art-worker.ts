@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { artContext, continuityHint } from './group-art-memory.js';
 import { recentArt, historyHint } from './art-history.js';
 import { randomUUID } from 'node:crypto';
@@ -46,15 +47,14 @@ export class SubmissionFailure extends Error {
     super(submissionFailures[status]);
   }
 }
-type Ticket = StickerQuantity & {
+export type Ticket = StickerQuantity & {
   selection?: ArtBrief['selection'];
   transparent?: boolean;
   duel: boolean; medium: ArtMedium; references: number; animatedReference: boolean;
   textOnlyNew?: boolean;
   rejected?: boolean; refClarifyNudge?: boolean; submit: (choice: Decision) => void;
 };
-const shared = globalThis as typeof globalThis & { __amadeusArtistTickets?: Map<string, Ticket> };
-const tickets = (shared.__amadeusArtistTickets ??= new Map<string, Ticket>());
+const tickets = runtimeState.tickets;
 const name = 'amadeus_workshop';
 const clarification = Type.Optional(Type.Union([Type.Literal('reference'), Type.Literal('prior'), Type.Literal('other')],
   { description: '澄清原因。reference 要求提供新的参考图片，prior 确认要改的旧作品，other 其他问题。' }));

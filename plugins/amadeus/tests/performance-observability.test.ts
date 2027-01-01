@@ -35,6 +35,18 @@ function saveEnvironment(keys: string[]): () => void {
 const traceEnvironment = ['AMADEUS_PERFORMANCE_TRACE_MODE', 'AMADEUS_PERFORMANCE_TRACE_PATH',
   'AMADEUS_PERFORMANCE_TRACE_SAMPLE_RATE', 'AMADEUS_PERFORMANCE_MODEL_LOCK', 'AMADEUS_PERFORMANCE_MODEL_AUDIT_PATH'];
 
+test('unset performance options leave fetch, hooks and services untouched', t => {
+  t.after(saveEnvironment(traceEnvironment));
+  for (const key of traceEnvironment) delete process.env[key];
+  const original = globalThis.fetch;
+  const { api, hooks, services, warnings } = makeApi();
+  assert.equal(registerPerformanceObservability(api), undefined);
+  assert.equal(globalThis.fetch, original);
+  assert.equal(hooks.size, 0);
+  assert.deepEqual(services, []);
+  assert.deepEqual(warnings, []);
+});
+
 test('Lab hooks keep a trace through send result and export only safe fields', async () => {
   const restoreEnvironment = saveEnvironment(traceEnvironment);
   const directory = mkdtempSync(join(tmpdir(), 'amadeus-performance-trace-'));

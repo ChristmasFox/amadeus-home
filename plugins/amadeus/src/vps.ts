@@ -6,7 +6,7 @@ import type { WorldlineNotificationIntent } from '@rine-kit/presentation';
 import type { AmadeusConfig } from './config.js';
 import { readRequiredFile } from './config.js';
 import { requestFormJson } from './http.js';
-import { isGroupContext } from './machost.js';
+import { isGroupContext } from './capabilities/macos-host/register.js';
 import { isTrustedOwnerContext } from './owner.js';
 import { formatDecimalBytes } from './shared/units.js';
 
