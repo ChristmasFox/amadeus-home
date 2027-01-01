@@ -10,7 +10,7 @@ VOICE="$HOME/Library/Application Support/Amadeus/voices/kurisu-v1"
 TOKEN="$HOME/Library/Application Support/Amadeus/speech/tts.token"
 SRC="$ROOT/apps/qwen3-tts-service"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-TARGET="gui/$(id -u)"
+source "$ROOT/infra/macos/launchd-common.sh"
 FILES=(service.py engine_contract.py fish_engine.py fish_emotion.py)
 mode=--dry-run
 while (($#)); do
@@ -21,7 +21,7 @@ while (($#)); do
   shift
 done
 if [[ "$mode" == --status ]]; then
-  launchctl print "$TARGET/$LABEL" 2>/dev/null | grep -E 'state =|pid =|last exit code =' || echo 'NOT_LOADED'
+  launchd_status "$LABEL" || echo 'NOT_LOADED'
   /usr/bin/curl -s --max-time 3 http://127.0.0.1:18794/healthz || true; echo
   for f in "${FILES[@]}"; do
     if cmp -s "$SRC/$f" "$BASE/$f"; then echo "IN_SYNC $f"; else echo "DRIFT $f"; fi
@@ -30,7 +30,7 @@ if [[ "$mode" == --status ]]; then
 fi
 printf 'MODE=%s\nSERVICE=%s\nPROFILE=%s\nPLIST=%s\n' "$mode" "$BASE" "$VOICE" "$PLIST"
 if [[ "$mode" == --uninstall ]]; then
-  launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+  launchd_bootout "$LABEL"
   rm -f -- "$PLIST" # keeps the runtime directory, models, voice profile and token for rollback
   exit 0
 fi
@@ -51,7 +51,7 @@ for f in "${FILES[@]}"; do install -m 0644 "$SRC/$f" "$BASE/$f"; done
 sed "s#/Users/OPERATOR#$HOME#g" "$ROOT/infra/macos/$LABEL.plist.example" > "$PLIST.tmp"
 plutil -lint "$PLIST.tmp" >/dev/null
 chmod 600 "$PLIST.tmp"; mv "$PLIST.tmp" "$PLIST"
-if launchctl print "$TARGET/$LABEL" >/dev/null 2>&1; then
+if launchd_loaded "$LABEL"; then
   launchctl kickstart -k "$TARGET/$LABEL"
 else
   launchctl bootstrap "$TARGET" "$PLIST"

@@ -9,7 +9,7 @@ VOICE="$HOME/Library/Application Support/Amadeus/voices/kurisu-v1"
 MLX_ROOT="$BASE/mlx-poc" # retained protected PoC path; no duplicate model/venv migration
 LOG="$HOME/Library/Logs/Amadeus"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-TARGET="gui/$(id -u)"
+source "$ROOT/infra/macos/launchd-common.sh"
 mode=--dry-run
 engine="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["productionEngine"])' "$CONFIG")"
 explicit_engine=0
@@ -25,14 +25,14 @@ while (($#)); do
   shift
 done
 [[ "$engine" == mlx || "$engine" == mps ]] || { echo 'unsupported TTS engine' >&2; exit 2; }
-[[ -n "$OPERATOR_HOSTNAME" && "$(hostname -s)" == "$OPERATOR_HOSTNAME" ]] || { echo 'operator host profile required' >&2; exit 1; }
+launchd_require_operator "$OPERATOR_HOSTNAME"
 if [[ "$mode" == --status ]]; then
   ((explicit_engine == 0)) || { echo '--status does not select an engine' >&2; exit 2; }
   if [[ -f "$PLIST" ]]; then
     current="$(plutil -extract EnvironmentVariables.AMADEUS_TTS_ENGINE raw "$PLIST" 2>/dev/null || printf mps)"
     printf 'ENGINE=%s\n' "$current"
   fi
-  launchctl print "$TARGET/$LABEL" 2>/dev/null | grep -E 'state =|pid =|last exit code =' || true
+  launchd_status "$LABEL" || true
   /usr/bin/curl -s -o /dev/null -w 'HEALTH_HTTP=%{http_code}\n' --max-time 2 http://127.0.0.1:18794/healthz || true
   exit 0
 fi
@@ -40,7 +40,7 @@ printf 'MODE=%s\nENGINE=%s\nSERVICE=%s\nPROFILE=%s\nPLIST=%s\n' "$mode" "$engine
 [[ "$mode" == --dry-run ]] && exit 0
 if [[ "$mode" == --uninstall ]]; then
   ((explicit_engine == 0)) || { echo '--uninstall does not select an engine' >&2; exit 2; }
-  launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+  launchd_bootout "$LABEL"
   rm -f -- "$PLIST" # preserve protected voice, token, model and rollback assets
   exit 0
 fi
@@ -107,9 +107,9 @@ install -m 600 "$temporary" "$PLIST"
 trap - EXIT
 rm -f "$temporary"
 old_pid="$(launchctl print "$TARGET/$LABEL" 2>/dev/null | awk '/pid =/{print $3;exit}' || true)"
-launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+launchd_bootout "$LABEL"
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  if ! launchctl print "$TARGET/$LABEL" >/dev/null 2>&1; then break; fi
+  if ! launchd_loaded "$LABEL"; then break; fi
   if [[ "$attempt" == 10 ]]; then
     echo 'old LaunchAgent did not retire; use protected checkpoint to recover' >&2
     exit 1

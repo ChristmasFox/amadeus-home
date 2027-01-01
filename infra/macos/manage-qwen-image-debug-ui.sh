@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 LABEL=com.amadeus.qwen-image-debug-ui
-TARGET="gui/$(id -u)"
+source "$ROOT/infra/macos/launchd-common.sh"
 BASE="$HOME/Library/Application Support/Amadeus/QwenImageDebugUI"
 OUTPUT="$HOME/Pictures/Amadeus/QwenImage"
 LOG="$HOME/Library/Logs/Amadeus/QwenImageDebugUI"
@@ -28,7 +28,7 @@ for argument in "$@"; do
 done
 
 if [[ "$ACTION" == --status ]]; then
-  if launchctl print "$TARGET/$LABEL" >/dev/null 2>&1; then
+  if launchd_loaded "$LABEL"; then
     echo 'QWEN_DEBUG_UI_AGENT=loaded'
   else
     echo 'QWEN_DEBUG_UI_AGENT=not_loaded'
@@ -43,8 +43,8 @@ fi
 
 if [[ "$ACTION" == --stop ]]; then
   (( APPLY == 1 )) || { echo '--stop changes a LaunchAgent; pass --stop --apply' >&2; exit 2; }
-  [[ -n "$OPERATOR_HOSTNAME" && "$(hostname -s)" == "$OPERATOR_HOSTNAME" ]] || { echo 'operator host profile required' >&2; exit 1; }
-  launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+  launchd_require_operator "$OPERATOR_HOSTNAME"
+  launchd_bootout "$LABEL"
   echo 'QWEN_DEBUG_UI_STOPPED=yes'
   exit 0
 fi
@@ -65,7 +65,7 @@ EOF
   exit 0
 fi
 
-[[ -n "$OPERATOR_HOSTNAME" && "$(hostname -s)" == "$OPERATOR_HOSTNAME" ]] || { echo 'operator host profile required' >&2; exit 1; }
+launchd_require_operator "$OPERATOR_HOSTNAME"
 PYTHON=/opt/homebrew/opt/python@3.11/libexec/bin/python3
 [[ -x "$PYTHON" ]] || PYTHON="$(command -v python3)"
 "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' || { echo 'Python 3.11 or newer is required' >&2; exit 1; }
@@ -103,17 +103,7 @@ plutil -lint "$temporary" >/dev/null
 install -m 600 "$temporary" "$PLIST"
 rm -f "$temporary"
 trap - EXIT
-launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
-bootstrapped=0
-for _ in {1..10}; do
-  if launchctl bootstrap "$TARGET" "$PLIST" 2>/dev/null; then
-    bootstrapped=1
-    break
-  fi
-  sleep 1
-done
-(( bootstrapped == 1 )) || { echo 'Qwen debug UI LaunchAgent could not be loaded; inspect launchd state' >&2; exit 1; }
-launchctl enable "$TARGET/$LABEL"
+launchd_reload_image_agent "$LABEL" "$PLIST" "Qwen debug UI"
 
 ready=0
 for _ in {1..20}; do

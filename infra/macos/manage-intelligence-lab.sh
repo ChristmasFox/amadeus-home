@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-TARGET="gui/$(id -u)"
+source "$ROOT/infra/macos/launchd-common.sh"
 SERVER_LABEL=com.amadeus.pubg-intelligence-lab
 REFRESH_LABEL=com.amadeus.pubg-intelligence-lab-refresh
 BACKUP_LABEL=com.amadeus.pubg-archive-backup
@@ -26,7 +26,7 @@ for argument in "$@"; do
   esac
 done
 
-loaded() { launchctl print "$TARGET/$1" >/dev/null 2>&1 && echo loaded || echo not_loaded; }
+loaded() { launchd_loaded "$1" && echo loaded || echo not_loaded; }
 
 if [[ "$ACTION" == --status ]]; then
   echo "INTELLIGENCE_LAB_SERVER=$(loaded "$SERVER_LABEL")"
@@ -43,9 +43,9 @@ fi
 
 if [[ "$ACTION" == --stop ]]; then
   (( APPLY == 1 )) || { echo '--stop changes LaunchAgents; pass --stop --apply' >&2; exit 2; }
-  launchctl bootout "$TARGET/$BACKUP_LABEL" 2>/dev/null || true
-  launchctl bootout "$TARGET/$REFRESH_LABEL" 2>/dev/null || true
-  launchctl bootout "$TARGET/$SERVER_LABEL" 2>/dev/null || true
+  launchd_bootout "$BACKUP_LABEL"
+  launchd_bootout "$REFRESH_LABEL"
+  launchd_bootout "$SERVER_LABEL"
   echo 'INTELLIGENCE_LAB_STOPPED=yes'
   exit 0
 fi
@@ -84,7 +84,7 @@ fi
 for label in "$SERVER_LABEL" "$REFRESH_LABEL" "$BACKUP_LABEL"; do
   sed -e "s#__ROOT__#$ROOT#g" -e "s#__LOG__#$LOG_DIR#g" "$ROOT/infra/macos/$label.plist.example" > "$AGENTS_DIR/$label.plist"
   plutil -lint "$AGENTS_DIR/$label.plist" >/dev/null
-  launchctl bootout "$TARGET/$label" 2>/dev/null || true
+  launchd_bootout "$label"
   # The old process may still be shutting down (the page stops its worker threads first); retry instead of aborting.
   for attempt in 1 2 3 4 5 6; do
     launchctl bootstrap "$TARGET" "$AGENTS_DIR/$label.plist" 2>/dev/null && break

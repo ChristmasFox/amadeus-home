@@ -6,7 +6,7 @@ CONFIG="$ROOT/infra/macos/qwen-image-engine.json"
 FAST_CONFIG="$ROOT/infra/macos/qwen-image-fast-engine.json"
 LABEL='com.amadeus.qwen-image'
 KREA_LABEL='com.amadeus.krea2-image'
-TARGET="gui/$(id -u)"
+source "$ROOT/infra/macos/launchd-common.sh"
 BASE="$HOME/Library/Application Support/Amadeus/QwenImage"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/Amadeus/QwenImage"
@@ -41,7 +41,7 @@ printf 'MODE=%s\nAPPLY=%s\nSERVICE=%s\nPORT=%s\nTOKEN_FILE=%s\nRUNTIME_PROFILE=%
   "$RUNTIME_PROFILE" "$PLIST"
 
 if [[ "$action" == --status ]]; then
-  launchctl print "$TARGET/$LABEL" 2>/dev/null | grep -E 'state =|pid =|last exit code =' || true
+  launchd_status "$LABEL" || true
   curl -sS --max-time 2 "http://127.0.0.1:$port/health" 2>/dev/null || true
   exit 0
 fi
@@ -54,10 +54,10 @@ if [[ "$action" == --dry-run ]]; then
 fi
 [[ "$action" == --uninstall || "$action" == --start || "$action" == --stop || "$action" == --restart ]] || { echo 'an action is required' >&2; exit 2; }
 ((apply == 1)) || { echo "$action changes the LaunchAgent or service files; pass --apply explicitly" >&2; exit 2; }
-[[ -n "$OPERATOR_HOSTNAME" && "$(hostname -s)" == "$OPERATOR_HOSTNAME" ]] || { echo 'operator host profile required' >&2; exit 1; }
+launchd_require_operator "$OPERATOR_HOSTNAME"
 
 if [[ "$action" == --uninstall ]]; then
-  launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+  launchd_bootout "$LABEL"
   rm -f -- "$PLIST"
   rm -f -- "$SCRIPT" "$INSTALLED_CONFIG" "$INSTALLED_FAST_CONFIG"
   echo 'QWEN_IMAGE_UNINSTALLED=yes'
@@ -67,7 +67,7 @@ if [[ "$action" == --uninstall ]]; then
 fi
 
 if [[ "$action" == --stop ]]; then
-  launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+  launchd_bootout "$LABEL"
   echo 'QWEN_IMAGE_STOPPED=yes'
   exit 0
 fi
@@ -82,7 +82,7 @@ if [[ "$action" == --start || "$action" == --restart ]]; then
     echo 'Qwen runtime profile host identity mismatch' >&2
     exit 1
   }
-  if launchctl print "$TARGET/$KREA_LABEL" >/dev/null 2>&1; then
+  if launchd_loaded "$KREA_LABEL"; then
     echo 'refusing concurrent Krea diffusion service' >&2
     exit 1
   fi
@@ -121,17 +121,7 @@ PY
   plutil -lint "$temporary" >/dev/null
   install -m 600 "$temporary" "$PLIST"
   rm -f "$temporary"
-  launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
-  bootstrapped=0
-  for _ in {1..10}; do
-    if launchctl bootstrap "$TARGET" "$PLIST" 2>/dev/null; then
-      bootstrapped=1
-      break
-    fi
-    sleep 1
-  done
-  ((bootstrapped == 1)) || { echo 'Qwen image bridge LaunchAgent could not be loaded; inspect launchd state' >&2; exit 1; }
-  launchctl enable "$TARGET/$LABEL"
+  launchd_reload_image_agent "$LABEL" "$PLIST" "Qwen image bridge"
   echo 'QWEN_IMAGE_AGENT=installed'
   ready=0
   for _ in {1..660}; do
