@@ -1829,6 +1829,79 @@ const params={route:{sessionKey:'s',accountId:'secondary'},cfg:{},inbound:{event
     assert.equal(messages.at(-1).wrapped, enabled);
   }
   delete boundary.wrappedReceiptEdit;
+  const lateCount = await port.sendText('马上开画。', true, {
+    ack: '马上开画。', first: '构思中',
+    play(edit) {
+      this.receiptNote = '单次最多 9 张，本次做 9 张。';
+      playback = edit('画整版').then(() => edit('完成'));
+    },
+  });
+  await playback;
+  assert.equal(messages.at(-3).content.text, '马上开画。\n\n构思中');
+  assert.equal(messages.at(-2).content.text, '马上开画。 单次最多 9 张，本次做 9 张。\n\n画整版');
+  assert.equal(messages.at(-1).content.text, '马上开画。 单次最多 9 张，本次做 9 张。\n\n完成');
+  assert.equal(messages.at(-1).content.edit.id, lateCount.messageId);
+  {
+    let bound;
+    const groupBoundary = {
+      ...boundary,
+      companionChain: new Map(),
+      companionHumanEvents: new Set(),
+      bindTurnIntent: (_key, value) => { bound = value; },
+      intentMode: () => 'active',
+      groupRoundsEnabled: () => true,
+      peekInboundIntent: () => undefined,
+      resolveInboundRoute: () => ({ kind: 'chat' }),
+      stickerDuel: undefined,
+    };
+    const groupScope = {
+      ...scope,
+      globalThis: { __amadeusDeliveryBoundaryV2_20260930: groupBoundary },
+      resolveComparableIdentity: ({ jid }) => (jid === 'human@lid' ? { lid: 'human@lid' } : jid === 'bot@lid' ? { lid: 'bot@lid' } : {}),
+      resolveWhatsAppAccount: ({ accountId }) => ({ authDir: accountId }),
+      readWebSelfId: (authDir) => ({ lid: authDir === 'secondary' ? 'bot@lid' : authDir + '@lid' }),
+    };
+    vm.runInNewContext(body + '\nglobalThis.createPlan=createWhatsAppReplyPlan;', groupScope);
+    const mayuriGroup = {
+      ...params,
+      cfg: { channels: { whatsapp: { accounts: { secondary: { enabled: true }, mayuri: { enabled: true } } } } },
+      route: { sessionKey: 'agent:mayuri:whatsapp:group:120363434530752817@g.us:thread:whatsapp-account-mayuri', accountId: 'mayuri', agentId: 'mayuri' },
+      transport: { ...params.transport, conversationKind: 'group', chatJid: '120363434530752817@g.us', senderJid: 'human@lid', reply },
+      inbound: { ...params.inbound, conversation: { id: '120363434530752817@g.us' } },
+    };
+    groupScope.globalThis.createPlan({
+      ...mayuriGroup,
+      inbound: { ...mayuriGroup.inbound, event: { id: 'mayuri-unclassified' }, message: { rawBody: '@Mayuri 画一套吧' } },
+    });
+    assert.equal(bound?.messageId, 'mayuri-unclassified');
+    assert.equal(bound?.route?.kind, 'chat');
+    assert.equal(bound?.intent?.kind, 'skipped');
+    assert.equal(bound?.workshopHandoff, true);
+    // Companion/non-human sender (no brief) must not enable workshopHandoff.
+    bound = 'untouched';
+    groupScope.globalThis.createPlan({
+      ...mayuriGroup,
+      transport: { ...mayuriGroup.transport, senderJid: 'bot@lid' },
+      inbound: { ...mayuriGroup.inbound, event: { id: 'mayuri-nonhuman' }, message: { rawBody: '@Mayuri 画一套吧' } },
+    });
+    assert.equal(bound, undefined);
+    // Empty body (no brief) must not enable workshopHandoff.
+    bound = 'untouched';
+    groupScope.globalThis.createPlan({
+      ...mayuriGroup,
+      inbound: { ...mayuriGroup.inbound, event: { id: 'mayuri-empty' }, message: { rawBody: '   ' } },
+    });
+    assert.equal(bound, undefined);
+    // Active duel with cached chat intent must explicitly disable workshopHandoff.
+    groupBoundary.peekInboundIntent = () => ({ kind: 'classified' });
+    groupBoundary.stickerDuel = { turn: () => ({ account: 'mayuri', number: 1 }) };
+    groupScope.globalThis.createPlan({
+      ...mayuriGroup,
+      inbound: { ...mayuriGroup.inbound, event: { id: 'mayuri-duel' }, message: { rawBody: '接招' } },
+    });
+    assert.equal(bound?.messageId, 'mayuri-duel');
+    assert.equal(bound?.workshopHandoff, false);
+  }
   const pack = { stickerPackId: 'C'.repeat(32) };
   await assert.rejects(sendMedia({ amadeusStickerPack: pack }, { quoted: { key: { remoteJid: 'foreign' } } }), /invalid_pack_reply/);
   await sendMedia({ amadeusStickerPack: pack }, { quoted: { key: { remoteJid: 'chat' } } });

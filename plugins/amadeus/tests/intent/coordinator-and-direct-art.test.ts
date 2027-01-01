@@ -265,9 +265,10 @@ test('delivery boundary records non-progress user-visible bot replies once and i
   );
 });
 
-for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) {
+for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user', 'over-limit'] as const) {
   const continuation = scenario === 'cross-user';
-  const ownerAccount = continuation ? 'secondary' : scenario;
+  const over = scenario === 'over-limit';
+  const ownerAccount = continuation || over ? 'secondary' : scenario;
   test(`prepareDirectArt bypasses main LLM and delivers artwork for ${scenario}`, async (t) => {
     const state = await mkdtemp(join(tmpdir(), `direct-art-${ownerAccount}-`));
     t.after(() => rm(state, { recursive: true, force: true }));
@@ -283,6 +284,7 @@ for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) 
     let openMayuriCalls = 0;
     const backgrounds: (boolean | undefined)[] = [];
     let capturedWorkerPayload: Record<string, unknown> | undefined;
+    let capturedReceiptPrompt = '';
 
     const api = {
       config: { agents: { defaults: { mediaModels: { image: 'openai/amadeus-image' } } } },
@@ -302,7 +304,7 @@ for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) 
             const workshop = tools.get('amadeus_workshop')!(job);
             assert.ok(workshop);
             const res = await workshop.execute('sub-1', {
-              command: continuation ? {
+              command: continuation || over ? {
                 action: 'batch', operation: 'animate', packName: '平安夜透明底',
                 items: ['真由理', '红莉栖', '冈伦'].map(text => ({ prompt: text, text, keepBackground: true })),
               } : { action: 'animate', prompt: '大黄开心摇尾巴', description: '大黄开心' },
@@ -323,12 +325,17 @@ for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) 
 
     const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f', 'hex');
     const boundary = registerDeliveryBoundary(api, {
-      directArtReceiptCompleter: async () => (ownerAccount === 'mayuri' ? '嘟嘟噜♪ 真由理马上画～' : '这就交给真由理做动态贴纸啦。'),
+      directArtReceiptCompleter: async (prompt) => {
+        capturedReceiptPrompt = prompt;
+        return over
+          ? '```json\n' + JSON.stringify({ receiptText: '交给真由理啦。', requestedCount: 10 }) + '\n```'
+          : (ownerAccount === 'mayuri' ? '嘟嘟噜♪ 真由理马上画～' : '这就交给真由理做动态贴纸啦。');
+      },
       stickerCaption: async () => undefined,
       stickerRenderer: async () => ({ variants: [webp], preview: webp }),
       stickerMotionRenderer: async (_, options) => {
         backgrounds.push(options.keepBackground);
-        return continuation ? Buffer.from('motion:' + options.text) : webp;
+        return continuation || over ? Buffer.from('motion:' + options.text) : webp;
       },
       stickerPackBuilder: buildTestPack,
     });
@@ -336,7 +343,7 @@ for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) 
 
     const runId = 'jev-art-' + randomUUID();
     const messageId = 'msg-' + randomUUID();
-    const artRequest = continuation ? '再做一套无背景的' : '给大黄做一张会动的贴纸';
+    const artRequest = over ? '给大黄做十张动态贴纸' : continuation ? '再做一套无背景的' : '给大黄做一张会动的贴纸';
     const requesterOrders = { scope: 'requester-b', recent: () => [], record() {} };
     if (continuation) {
       const completed = (request: string, id: string, count: number, stickerKind: 'static' | 'animated') =>
@@ -365,7 +372,11 @@ for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) 
       deferAnimation: (job) => jobs.push(job),
       beginImageStatus: async (emoji = '🎨') => { sent.push('self-status:' + emoji); },
       endImageStatus: async (emoji) => { sent.push('self-end:' + emoji); },
-      sendText: async (line) => { sent.push('text:' + line); return { messageId: 'm-text' }; },
+      sendText: async (line, _progress, theater) => {
+        sent.push('text:' + line);
+        if (over) assert.doesNotMatch(theater!.first, /单次最多/);
+        return { messageId: 'm-text' };
+      },
       sendVoice: async () => ({ messageId: 'm-voice' }),
       sendImage: async () => ({ messageId: 'm-img' }),
       sendDocument: async () => ({ messageId: 'm-doc' }),
@@ -435,7 +446,26 @@ for (const scenario of ['secondary', 'okabe', 'mayuri', 'cross-user'] as const) 
     await Promise.all(jobs);
 
     assert.deepEqual(capturedWorkerPayload?.recentContext, [{ speaker: '群友', text: '大黄刚刚在草坪打滚' }]);
-    if (continuation) {
+    if (!continuation) assert.match(capturedReceiptPrompt, /大黄刚刚在草坪打滚/);
+    if (over) {
+      const clarifyRun = 'jev-art-' + randomUUID();
+      const clarifyPlan = boundary.createWhatsAppPlan({
+        sessionKey, accountId: ownerAccount, conversationId: group, messageId: 'clarify-' + randomUUID(),
+        artRequest: '画这一版', artOrders: requesterOrders, inboundVoice: false, start() {}, stop() {},
+        deferAnimation: (job) => jobs.push(job),
+        sendText: async () => ({ messageId: 'm-clarify' }), sendVoice: async () => ({ messageId: 'm-v' }),
+        sendImage: async () => ({ messageId: 'm-i' }), sendDocument: async () => ({ messageId: 'm-d' }),
+      });
+      clarifyPlan.replyOptions.onAgentRunStart(clarifyRun);
+      deliveryRuns.artBrief(clarifyRun, sessionKey)!.selection = { mode: 'clarify' };
+      assert.equal(await boundary.prepareDirectArt(clarifyRun, sessionKey, route), false);
+    }
+    if (over) {
+      assert.equal(capturedWorkerPayload?.requestedCount, 10);
+      assert.equal(capturedWorkerPayload?.makeCount, 3);
+      assert.ok(sent.includes('text:交给真由理啦。 单次最多 3 张，本次做 3 张。'));
+      assert.deepEqual(sent.filter(line => line.startsWith('mayuri-pack:')), ['mayuri-pack:3']);
+    } else if (continuation) {
       assert.ok(route.continuation);
       assert.equal(route.continuation.sourceId, 'holiday-order-pack');
       assert.equal(capturedWorkerPayload?.stickerKind, 'animated');

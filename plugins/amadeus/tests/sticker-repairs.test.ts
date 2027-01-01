@@ -58,3 +58,31 @@ for (const stop of ['failure', 'cancel'] as const) {
     assert.deepEqual(run.calls, [1, 3]);
   });
 }
+
+test('nine edits of one reference use one 3x3 sheet and preserve crop order', async () => {
+  const reference = Buffer.from([255, 216, 255]);
+  const extras = Array.from({ length: 8 }, (_, i) => ({ prompt: String(i + 2), referenceMode: 'edit' as const }));
+  const input = { action: 'edit' as const, prompt: '1', extras };
+  const plans = stickerPlans(input, 'test', 'edit', {}, false, reference, reference);
+  assert.ok(plans.sheet);
+  let calls = 0;
+  const api = {
+    config: { agents: { defaults: { mediaModels: { image: 'test/image' } } } },
+    runtime: { imageGeneration: { async generate(request: { prompt: string; inputImages: { buffer: Buffer }[] }) {
+      calls++;
+      assert.equal(request.inputImages[0]?.buffer, reference);
+      const body = JSON.parse(request.prompt);
+      assert.deepEqual([body.format, body.rows, body.columns, body.referenceMode], ['sticker_sheet', 3, 3, 'edit']);
+      return { images: [{ buffer: Buffer.of(0) }] };
+    } } },
+  } as unknown as OpenClawPluginApi;
+  const result = await prepareStickers(api, 'test', plans, {
+    stickerSheetSplitter: async () => ({ width: 1536, height: 1536, cells: plans.plans.map(p => Buffer.of(p.index)) }),
+    stickerRenderer: async bytes => ({ variants: [Buffer.from(bytes)], preview: Buffer.from(bytes) }),
+    stickerProofReview: async () => Array(9).fill(1),
+  }, () => true, () => {});
+  assert.equal(calls, 1);
+  assert.deepEqual(result.map(p => p.source[0]), [0,1,2,3,4,5,6,7,8]);
+  assert.equal(stickerPlans(input, 'test', 'edit', { keepBackground: true }, false, reference).sheet, undefined);
+  assert.equal(stickerPlans(input, 'test', 'inspire', {}, false, reference, reference).sheet, undefined);
+});

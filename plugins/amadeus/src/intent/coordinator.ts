@@ -20,6 +20,7 @@ export type BoundTurnIntent = Readonly<{
   mode: IntentMode;
   intent: TurnIntent;
   route: ResolvedRoute;
+  workshopHandoff?: boolean;
   expiresAt: number;
 }>;
 

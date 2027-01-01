@@ -15,3 +15,9 @@ export function taskIntro(input: TaskIntro) {
     && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@＠<>\[\]`{}]|https?:|MEDIA:|NO_REPLY|HEARTBEAT_OK/iu.test(text);
   return safe ? text : '';
 }
+
+export function singleImageReceipt(input: TaskIntro) {
+  const intro = taskIntro(input);
+  const limit = '普通生图单次最多 1 张，本次画 1 张。';
+  return intro && intro.length + limit.length + 3 <= 120 ? intro + ' · ' + limit : limit;
+}

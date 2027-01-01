@@ -281,7 +281,9 @@ test('Lab treats text-only new art separately from editing a specific attachment
       assert.match(context, /10 张及以上静态或 4 张及以上动态.*按上限提交一次/);
       assert.match(context, /不因数量拒绝、追问或拆单/);
       assert.match(context, /套数不当作张数/);
-      assert.match(context, /receiptText.*实际会做几张/);
+      assert.match(context, /系统.*回执正文补充/);
+      assert.match(context, /由系统在回执说明上限/);
+      assert.doesNotMatch(context, /receiptText.*实际会做几张/);
       assert.match(context, /requestedCount/);
     }
   }

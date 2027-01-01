@@ -1,3 +1,4 @@
+import { record } from './intent/structured.js';
 import { runtimeState } from './runtime-state.js';
 import { artFailureText, cappedStickerOrder } from './art-failure.js';
 import { animationFailure, animationFailures } from './animation-status.js';
@@ -15,12 +16,12 @@ import { drawingTheater, labArtist } from './drawing-theater.js';
 import type { DeliveryBoundaryOptions, ImageDelegate, WhatsAppDeliveryPort } from './delivery-boundary.js';
 import { configFor } from './config.js';
 import { StickerAlbum } from './sticker-album.js';
-import { deliverSticker, artworkCaption, listStickers, resolveSticker, startStickerReceipt, stickerArtist, StickerFailure } from './sticker.js';
+import { deliverSticker, artworkCaption, listStickers, resolveSticker, workshopHandoff, startStickerReceipt, stickerArtist, StickerFailure } from './sticker.js';
 import { generateGif, imageType, readReference } from './native-gif.js';
 import { renderAnimation } from './animation.js';
 import { artworkSize } from './image-generation-policy.js';
 import { imageReferencePrompt, imageAssetAttachment, importImageBytes } from './image-assets.js';
-import { taskIntro } from './task-intro.js';
+import { singleImageReceipt, taskIntro } from './task-intro.js';
 import { MAX_ART_PROMPT, validArtPrompt, type ArtBrief, type ArtOrderState, type Delegation } from './mayuri-art.js';
 
 const name = 'amadeus_delegate';
@@ -32,7 +33,7 @@ const parameters = Type.Object(
       description: '贴纸委托的动静类型。动态贴纸新增和修改配字也选 animated。',
     })),
     requestedCount: Type.Optional(Type.Integer({
-      minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: '只用于贴纸。按用户指定的原始张数填写，超过单次上限也照填并接单。',
+      minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: '贴纸或图片按用户指定的原始张数填写，超过单次上限也照填并接单。',
     })),
     receiptText: Type.String({
       minLength: 1,
@@ -57,7 +58,7 @@ function order(params: Record<string, unknown>): Delegation | undefined {
     return {
       task, receiptText,
       ...(task === 'sticker' && stickerKind ? { stickerKind } : {}),
-      ...(task === 'sticker' && requestedCount ? { requestedCount } : {}),
+      ...(task !== 'animation' && requestedCount ? { requestedCount } : {}),
     };
 }
 
@@ -136,22 +137,33 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       const sticker = event.toolName === 'amadeus_sticker';
       const plan = deliveryRuns.artPlanFor(id, session);
       let message: ArtMessage | undefined = brief;
+      let handoff: Delegation | undefined;
       if (sticker) {
-        const { input, error, empty } = resolveSticker(event.params, session, id);
+        const command = event.params.command;
+        const chat = brief?.sender === 'mayuri' && brief.duel === undefined && workshopHandoff(session);
         if (!stickerArtist(session, enabled)) return block('当前会话不能使用贴纸工坊。');
-        if (empty !== undefined || input?.action === 'list') message = undefined;
-        else if (!brief?.duel) {
-          if (input?.action === 'save' || input?.action === 'send') message = undefined;
-          else if (input?.action === 'fresh') message = plan?.groupMessage;
-          else if (allowed(session)) {
-            if (brief) stickerOnly.add(brief);
-            return block('群内贴纸只由真由理制作，请调用 amadeus_delegate，task 填 sticker。');
-          } else message ??= plan?.groupMessage;
-        }
-        if (error) return block(error);
-        if (brief?.duel && input?.action === 'create') {
-          const hint = deliveryRuns.stickerChoice(id, session)?.reuseHint();
-          if (hint) return block(hint);
+        if (chat && record(command) && command.action === 'workshop' && Object.keys(event.params).length === 1) {
+          const { action, ...fields } = command;
+          if (!('to' in fields || 'task' in fields)) handoff = order({ ...fields, to: 'mayuri', task: 'sticker' });
+          if (!handoff) return block('请核对贴纸数量、格式和接单话。');
+        } else {
+          const { input, error, empty } = resolveSticker(event.params, session, id);
+          if (chat && input && ['create', 'edit', 'animate'].includes(input.action))
+            return block('请用 workshop 交给工坊设计，不填写单张创作参数。');
+          if (empty !== undefined || input?.action === 'list') message = undefined;
+          else if (!brief?.duel) {
+            if (input?.action === 'save' || input?.action === 'send') message = undefined;
+            else if (input?.action === 'fresh') message = plan?.groupMessage;
+            else if (allowed(session)) {
+              if (brief) stickerOnly.add(brief);
+              return block('群内贴纸只由真由理制作，请调用 amadeus_delegate，task 填 sticker。');
+            } else message ??= plan?.groupMessage;
+          }
+          if (error) return block(error);
+          if (brief?.duel && input?.action === 'create') {
+            const hint = deliveryRuns.stickerChoice(id, session)?.reuseHint();
+            if (hint) return block(hint);
+          }
         }
       } else if (brief?.duel !== undefined) {
         if (!brief.duel) return block('斗图已结束。');
@@ -177,7 +189,9 @@ export function registerArtDelegate(api: OpenClawPluginApi, enabled: (group: str
       if (!plan || !bindArtCall(event.toolName, session, callId, event.params, params => {
         if (deliveryRuns.artPlanFor(id, session) !== plan || deliveryRuns.artBrief(id, session) !== brief) return;
         if (duplicateArtwork(id) || (message && taken(message, id))) return textResult('同伴已在处理，静默结束，不重试。', { status: 'duplicate' });
-        if (sticker) {
+        if (handoff) {
+          if (!stickerArtist(session, enabled) || !deliveryRuns.claimDirectArt(id, session, handoff)) return;
+        } else if (sticker) {
           if (!stickerArtist(session, enabled)) return;
           const { input, empty } = resolveSticker(params, session, id);
           if (empty !== undefined) return textResult(empty, { status: 'empty' });
@@ -239,8 +253,7 @@ function verbatimFallbackWork(request: Delegation, brief: ArtBrief): Work | unde
       size: '',
       aspectRatio: '',
       resolution: '',
-      count: 1,
-      extraPrompts: [],
+      requestedCount: request.requestedCount ?? 1,
     };
   }
   return {
@@ -317,7 +330,6 @@ async function runMayuriOrder(
   let success = false;
   let failure = directSelf ? '制作准备时中断，尚未开始制作。' : '未能联系上真由理，委托尚未交接。';
   let accepted = false;
-  let confirmed = 0;
   let clarificationAttempted = false;
   let cap = request.task === 'sticker' ? cappedStickerOrder(request.requestedCount,
     request.stickerKind && request.stickerKind === 'animated') : undefined;
@@ -359,7 +371,7 @@ async function runMayuriOrder(
       request.passthroughOnNoSubmit !== false &&
       !brief.selection && refs.length === 0 &&
       !brief.duel &&
-      (!request.requestedCount || request.requestedCount === 1) &&
+      (request.task === 'image' || !request.requestedCount || request.requestedCount === 1) &&
       brief.request.trim().length > 0;
     sticker?.progress({ stage: 'planning' });
     const { work, aside } = await askMayuri(api, brief, request.task, refs, signal, hasDraft, request.receiptText, request).catch(
@@ -391,11 +403,13 @@ async function runMayuriOrder(
       if (!directSelf && aside) void sender.sendIntro?.(aside).catch(() => api.logger.warn('amadeus artist intro unavailable'));
     } else {
       const intro = !directSelf && aside ? sender.sendIntro : undefined;
-      theater = drawingTheater(intro ? aside : request.receiptText, 'mayuri', request.task, (event) =>
+      const receipt = work.action === 'image' && (work.requestedCount > 1 || (request.requestedCount ?? 1) > 1)
+        ? singleImageReceipt(request) : request.receiptText;
+      theater = drawingTheater(intro ? aside : receipt, 'mayuri', request.task, (event) =>
         api.logger.info('amadeus theater ' + event),
       );
       failure = '接单消息未能确认送达，制作尚未开始。';
-      await port.sendText(request.receiptText, true, intro ? undefined : theater, 'art_handoff');
+      await port.sendText(receipt, true, intro ? undefined : theater, 'art_handoff');
       if (intro && active()) await intro(aside, theater).catch(() => api.logger.warn('amadeus artist intro unavailable'));
     }
     if (!active()) return;
@@ -411,81 +425,71 @@ async function runMayuriOrder(
       });
     } else {
       const video = work.action === 'animation';
-      const count = video ? 1 : work.count;
       const useReference = work.referenceMode !== 'none';
-      for (let index = 0; index < count; index++) {
-        if (!active()) return;
-        const itemId = index ? runId + '-image-' + index : runId;
-        let bytes: Buffer;
-        if (video) {
-          let stage: 'image' | 'render' = 'image';
-          try {
-            const gif = await generateGif(api, { ...work, useReference }, { session, runId, references: paths }, signal,
-              stage => theater?.progress({ stage }));
-            if (!active()) return;
-            stage = 'render';
-            theater?.progress({ stage: 'converting' });
-            bytes = await (options.animationRenderer ?? renderAnimation)(work, signal, gif);
-          } catch (error) {
-            failure = animationFailures[animationFailure(stage, error, signal)];
-            throw error;
-          }
-        } else {
-          const model = api.config.agents?.defaults?.mediaModels?.image;
-          const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
-          if (!configuredLogicalModel) throw Error('missing_image_model');
-          const size = artworkSize(work);
-          const params = {
-            cfg: api.config,
-            imageRouteContext: { configuredLogicalModel, runId: itemId },
-            quality: work.quality,
-            count: 1,
-            size,
-            autoProviderFallback: false,
-            timeoutMs: 300000,
-            prompt: imageReferencePrompt(work.extraPrompts[index - 1] ?? work.prompt, work.referenceMode),
-            ...(useReference ? { inputImages: refs } : {}),
-          };
-          theater?.progress({ stage: 'drawing', completed: index, total: count });
-          const { images } = await api.runtime.imageGeneration.generate(params).catch(error => {
-            const reason = classifyImageGenerationFailure(error);
-            if (reason !== 'unknown') failure = fallbackMessage('chinese', {
-              kind: 'failed', taskId: itemId, agentId: 'mayuri', channel: 'whatsapp', sessionKey: session, failureReason: reason,
-            });
-            throw error;
-          });
-          if (images.length !== 1 || !images[0]?.buffer) throw Error('invalid_image_result');
-          bytes = images[0].buffer;
+      let bytes: Buffer;
+      if (video) {
+        let stage: 'image' | 'render' = 'image';
+        try {
+          const gif = await generateGif(api, { ...work, useReference }, { session, runId, references: paths }, signal,
+            stage => theater?.progress({ stage }));
+          if (!active()) return;
+          stage = 'render';
+          theater?.progress({ stage: 'converting' });
+          bytes = await (options.animationRenderer ?? renderAnimation)(work, signal, gif);
+        } catch (error) {
+          failure = animationFailures[animationFailure(stage, error, signal)];
+          throw error;
         }
-        if (!active()) return;
-        theater?.progress(video ? { stage: 'videoReady' } : { stage: 'drawn', completed: index + 1, total: count });
-        const mimeType = video ? 'video/mp4' : imageType(bytes);
-        const asset = {
-          bytes, mimeType, byteSize: bytes.length, ...(video ? { gifPlayback: work.loop } : {}),
-          fileName: video ? 'animation.mp4' : 'image-' + (index + 1) + '.' + mimeType.split('/')[1],
-          sha256: createHash('sha256').update(bytes).digest('hex'),
+      } else {
+        const model = api.config.agents?.defaults?.mediaModels?.image;
+        const configuredLogicalModel = (typeof model === 'string' ? model : model?.primary)?.trim();
+        if (!configuredLogicalModel) throw Error('missing_image_model');
+        const size = artworkSize(work);
+        const params = {
+          cfg: api.config,
+          imageRouteContext: { configuredLogicalModel, runId },
+          quality: work.quality,
+          count: 1,
+          size,
+          autoProviderFallback: false,
+          timeoutMs: 300000,
+          prompt: imageReferencePrompt(work.prompt, work.referenceMode),
+          ...(useReference ? { inputImages: refs } : {}),
         };
-        const caption = video || count > 1 ? undefined :
-          await artworkCaption(api, brief.group, runId, bytes, 1, brief.request, mimeType, options.captionEnricher).catch(() => undefined);
-        if (!active()) return;
-        failure = '当前作品已尝试发送，送达情况未确认。';
-        outcome = 'unknown';
-        theater?.progress({ stage: 'sending' });
-        const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption, count > 1);
-        if (!sent?.messageId) throw Error('artwork_unconfirmed');
-        rememberArt(brief, sent.messageId, work.action, video ? work.prompt : work.extraPrompts[index - 1] ?? work.prompt, caption ?? '');
-        if (!video && brief.orders?.scope) {
-          try {
-            const stored = await importImageBytes(configFor(api), bytes, mimeType, 'generated',
-              { channel: 'whatsapp', conversationId: brief.group, messageId: sent.messageId }, AbortSignal.timeout(5000));
-            bindArtwork(brief, sent.messageId, imageAssetAttachment(stored, 'inline'), directSelf ? brief.sender : 'mayuri');
-          } catch { api.logger.warn('amadeus shared artwork registration unavailable'); }
-        }
-        if (index + 1 < count) {
-          confirmed = index + 1;
-          failure = '其余图片未能完成。';
-          outcome = 'failed';
-        }
+        theater?.progress({ stage: 'drawing', completed: 0, total: 1 });
+        const { images } = await api.runtime.imageGeneration.generate(params).catch(error => {
+          const reason = classifyImageGenerationFailure(error);
+          if (reason !== 'unknown') failure = fallbackMessage('chinese', {
+            kind: 'failed', taskId: runId, agentId: 'mayuri', channel: 'whatsapp', sessionKey: session, failureReason: reason,
+          });
+          throw error;
+        });
+        if (images.length !== 1 || !images[0]?.buffer) throw Error('invalid_image_result');
+        bytes = images[0].buffer;
+      }
+      if (!active()) return;
+      theater?.progress(video ? { stage: 'videoReady' } : { stage: 'drawn', completed: 1, total: 1 });
+      const mimeType = video ? 'video/mp4' : imageType(bytes);
+      const asset = {
+        bytes, mimeType, byteSize: bytes.length, ...(video ? { gifPlayback: work.loop } : {}),
+        fileName: video ? 'animation.mp4' : 'image-1.' + mimeType.split('/')[1],
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      };
+      const caption = video ? undefined :
+        await artworkCaption(api, brief.group, runId, bytes, 1, brief.request, mimeType, options.captionEnricher).catch(() => undefined);
+      if (!active()) return;
+      failure = '当前作品已尝试发送，送达情况未确认。';
+      outcome = 'unknown';
+      theater?.progress({ stage: 'sending' });
+      const sent = video ? await sender.sendVideo?.(asset) : await sender.sendImage(asset, caption, false);
+      if (!sent?.messageId) throw Error('artwork_unconfirmed');
+      rememberArt(brief, sent.messageId, work.action, work.prompt, caption ?? '');
+      if (!video && brief.orders?.scope) {
+        try {
+          const stored = await importImageBytes(configFor(api), bytes, mimeType, 'generated',
+            { channel: 'whatsapp', conversationId: brief.group, messageId: sent.messageId }, AbortSignal.timeout(5000));
+          bindArtwork(brief, sent.messageId, imageAssetAttachment(stored, 'inline'), directSelf ? brief.sender : 'mayuri');
+        } catch { api.logger.warn('amadeus shared artwork registration unavailable'); }
       }
     }
     if (!active()) return;
@@ -503,8 +507,7 @@ async function runMayuriOrder(
       outcome = error.status;
       failure = error.message;
     }
-    const fact = confirmed ? '已有 ' + confirmed + ' 张确认送达。' + failure : failure;
-    const line = await artFailureText(api, accepted ? 'mayuri' : brief.sender, request.task, cap ?? brief.request, fact);
+    const line = await artFailureText(api, accepted ? 'mayuri' : brief.sender, request.task, cap ?? brief.request, failure);
     if (!active()) return;
     // Once acknowledged, never retry on a different account, even on an ambiguous send.
     const receipt = accepted

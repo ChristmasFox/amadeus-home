@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { describeImageFile } from 'openclaw/plugin-sdk/media-understanding-runtime';
-import { MAX_ART_PROMPT, stickerLimit } from './mayuri-art.js';
+import { MAX_ART_PROMPT, stickerLimit, type ReferenceMode } from './mayuri-art.js';
 import { directArtist } from './drawing-theater.js';
 
 type SheetSize = { width: number; height: number };
@@ -411,14 +411,15 @@ export type StickerArtwork = { prompt: string };
 
 export type SheetIssue = StickerSheetDetail['reason'] | 'edge' | 'small' | 'review';
 
-export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string, sheetLayout?: string, retry?: SheetIssue) {
+export function sheetRequest(items: StickerArtwork[], sharedPrompt?: string, sheetLayout?: string, retry?: SheetIssue, referenceMode?: ReferenceMode) {
   const { columns, rows, size } = stickerGrid(items.length);
   const cells = Array.from({ length: rows }, (_, row) =>
     Array.from({ length: columns }, (_, col) => items[row * columns + col] ?? { blank: true }));
   const margin = retry === 'edge' ? 31 : retry === 'small' ? 16 : 24;
   const extent = 100 - 2 * margin;
   const body = {
-    format: 'sticker_sheet', rows, columns, sheetLayout, renderText: false, background: '#ffffff', cellAspectRatio: '1:1',
+    format: 'sticker_sheet', referenceMode: referenceMode === 'none' ? undefined : referenceMode,
+    rows, columns, sheetLayout, renderText: false, background: '#ffffff', cellAspectRatio: '1:1',
     artworkPerOccupiedCell: 1, clearMarginPercentPerSide: margin,
     artworkMaxWidthPercentOfCell: extent, artworkMaxHeightPercentOfCell: extent,
     centeredInEachCell: true, clipArtwork: false, borders: false, cellLabels: false,

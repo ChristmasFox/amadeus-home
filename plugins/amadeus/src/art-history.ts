@@ -161,7 +161,7 @@ export function resolveStickerContinuation(group: string, messageId: string, req
   now = Date.now()): StickerContinuation | null | undefined {
   if (!request) return;
   const { name, count, kind, transparent } = request;
-  if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 30)) return null;
+  if (count !== undefined && (!Number.isSafeInteger(count) || count < 1)) return null;
   prune(now);
   const packs = memory.entries.filter(entry => entry.group === group && entry.requestId !== messageId && entry.pack);
   const matching = packs.filter(entry =>

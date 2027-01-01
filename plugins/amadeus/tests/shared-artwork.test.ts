@@ -95,6 +95,10 @@ test('a second group member can use a delivered image after restart, without inh
     const ambiguous: ArtBrief = { ...reply };
     bindSelection(ambiguous);
     if (choice !== 'none') assert.equal(ambiguous.selection?.mode, 'clarify');
+    const followup = { ...reply, messageId: 'new-pack-' + choice };
+    await boundary.sharedArtwork(group, reply.orders.scope, '就按这个主意做一套吧', { id: followup.messageId, relation: 'continue' });
+    bindSelection(followup);
+    assert.equal(followup.selection, undefined);
   }
   choice = 'v0';
   trackNativeArt(reply, 'image', 'edit', { prompt: 'another prompt' });
@@ -181,4 +185,18 @@ test('version graph survives the order cache, pins the actual source, and isolat
   assert.equal(candidates(group)[0]?.root, 'result');
   assert.equal(candidates(group)[0]?.parent, 'revised');
   assert.equal(candidates(group, 'result')[0]?.image?.assetId, version.assetId);
+  const textPack: ArtBrief = { group, messageId: 'text-pack-req', sender: 'mayuri', request: '画一套桶子贴纸',
+    orders: { scope: 'A', recent: () => [], record() {} } };
+  rememberArt(textPack, 'text-pack', 'sticker', '桶子贴纸九张');
+  const stickerFollow = { ...textPack, messageId: 'sticker-follow' };
+  await recallArtwork(group, 'A', '按桶子那套再画 9 张', { id: stickerFollow.messageId, relation: 'continue' },
+    async () => ({ source: 'v0', use: 'edit' }), async () => assert.fail('sticker pack has no stored image'));
+  bindSelection(stickerFollow);
+  assert.equal(stickerFollow.selection?.mode, 'text');
+  assert.equal(stickerFollow.selection?.parent, 'text-pack');
+  const stickerOriginalMissing = { ...textPack, messageId: 'sticker-orig-missing' };
+  await recallArtwork(group, 'A', '回到我上传的底图', { id: stickerOriginalMissing.messageId, relation: 'revise' },
+    async () => ({ source: 'v0', use: 'original' }), async () => assert.fail('missing original should clarify'));
+  bindSelection(stickerOriginalMissing);
+  assert.equal(stickerOriginalMissing.selection?.mode, 'clarify');
 });

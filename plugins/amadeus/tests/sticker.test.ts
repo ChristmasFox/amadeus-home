@@ -1,3 +1,4 @@
+import { getIntentCoordinator } from '../src/intent/coordinator.js';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,7 +34,7 @@ function stickerEvents(reports: string[]) {
 
 const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
 
-function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false, generationError?: Error, peer?: string, messageId: string = randomUUID()) {
+function turn(actor: string, references: string[] = [], state = '', offline = false, inboundSticker?: string, original = false, generationError?: Error, peer?: string, messageId: string = randomUUID(), artRequest?: string) {
   const runId = randomUUID();
   const sessionKey = peer ? 'agent:' + actor + ':whatsapp:' + (actor === 'main' ? 'secondary' : actor) + ':direct:' + peer : 'agent:' + actor + ':whatsapp:group:' + group;
   let before!: (event: object, ctx: object) => { block: boolean; blockReason: string } | undefined;
@@ -127,7 +128,7 @@ function turn(actor: string, references: string[] = [], state = '', offline = fa
   };
   const plan = boundary.createWhatsAppPlan({
     sessionKey, accountId: actor === 'main' ? 'secondary' : actor, conversationId: peer ?? group, messageId,
-    ...(actor === 'okabe' ? { artRequest: '画猫' } : {}),
+    ...(artRequest ? { artRequest } : actor === 'okabe' ? { artRequest: '画猫' } : {}),
     inboundVoice: false, start() {}, stop() {}, sendVoice: unexpected, sendDocument: unexpected, sendImage: unexpected,
     ...(inboundSticker ? {inboundSticker} : {}), async sendSavedSticker(bytes) {
       assert.deepEqual(bytes, webp);
@@ -312,6 +313,17 @@ test('animated sticker uses the GIF route and refuses a still response or missin
     }
     assert.equal(messages.some(message => message.startsWith('mayuri:')), false);
   }
+});
+
+test('optional inspiration without an attachment still makes a text-only sheet', async () => {
+  const job = turn('mayuri');
+  const items = [{ prompt: '喝茶', text: '茶', referenceMode: 'inspire' }, { prompt: '读书', text: '书', referenceMode: 'inspire' }];
+  await job.submit({ command: { action: 'batch', operation: 'create', items } });
+  job.plan.finalize({});
+  await Promise.all(job.jobs);
+  assert.equal(job.requests.length, 1);
+  assert.equal(JSON.parse(job.requests[0]!.prompt).format, 'sticker_sheet');
+  assert.equal(job.packs.length, 1);
 });
 
 test('delegate once, suppress model echoes and finish independently of the next turn', async () => {
@@ -657,7 +669,7 @@ test('a single referenced edit ignores an auto-filled extra at every hook and se
   assert.deepEqual(job.reactions, ['mayuri✂️', 'mayuri✅']);
 });
 
-test('only original static batches accept a sheet layout at the order level', async () => {
+test('original and edit static batches accept a sheet layout at the order level', async () => {
   const job = turn('mayuri');
   const tool = job.factory({ sessionKey: job.sessionKey })!;
   const sheetLayout = '上排两张，下排左侧一张。';
@@ -665,8 +677,9 @@ test('only original static batches accept a sheet layout at the order level', as
   const batch = { action: 'batch', operation: 'create', items };
   const valid = { ...batch, sheetLayout };
   assert.ok(Value.Check(tool.parameters, { command: valid }));
+  assert.ok(Value.Check(tool.parameters, { command: { ...valid, operation: 'edit' } }));
   for (const command of [
-    { ...valid, operation: 'edit' }, { ...valid, operation: 'animate' },
+    { ...valid, operation: 'animate' },
     { action: 'create', prompt: '风', sheetLayout },
     { ...batch, items: [{ ...items[0], sheetLayout }, items[1]] },
     { ...batch, sheetLayout: 1 }, { ...batch, sheetLayout: '字'.repeat(16_001) },
@@ -1253,7 +1266,7 @@ test('a sheet that exceeds the prompt budget counts the actual individual drawin
   assert.doesNotMatch(job.messages.join(''), /画整版|裁切中/);
 });
 
-test('a five-sticker reference redraw shows each completed proof while the next image is pending', async t => {
+test('a five-sticker background-preserving reference redraw shows each completed proof while the next image is pending', async t => {
   const state = await realpath(await mkdtemp(join(tmpdir(), 'sticker-redraw-')));
   t.after(() => rm(state, { recursive: true, force: true }));
   const dir = join(state, 'media/inbound');
@@ -1261,7 +1274,7 @@ test('a five-sticker reference redraw shows each completed proof while the next 
   const path = join(dir, 'reference.png');
   await writeFile(path, png);
   const job = turn('mayuri', [path], state);
-  const items = scenes(5).map(item => ({ ...item, referenceMode: 'inspire' }));
+  const items = scenes(5).map(item => ({ ...item, referenceMode: 'inspire', keepBackground: true }));
   let release!: () => void;
   job.faults.holdSecond = new Promise(resolve => { release = resolve; });
   let ready!: () => void;
@@ -1520,8 +1533,8 @@ for (const operation of ['create', 'animate']) {
       await Promise.all(job.jobs);
       assert.equal(job.descriptions, 0);
       assert.equal(job.firstFrames.length, 1);
-      assert.equal(job.firstFrames[0]!.includes('单次最多 ' + count + ' 张'), requested > count);
-      assert.equal(job.messages.at(-1)!.includes('单次最多 ' + count + ' 张'), requested > count);
+      assert.equal(job.messages[0], '海浪还没退呢。' + (requested > count ? ' 单次最多 ' + count + ' 张，本次做 ' + count + ' 张。' : ''));
+      assert.doesNotMatch([...job.firstFrames, ...job.messages.slice(1)].join(''), /单次最多/);
       const frames = job.messages.join('\n');
       if (operation === 'create') {
         assert.doesNotMatch(frames, /\d+\/\d+/);
@@ -1619,7 +1632,9 @@ test('a damaged sheet gets one wider redraw with the same artwork, lettering and
   assert.deepEqual(job.sources, fresh);
   assert.deepEqual(job.reviews, [items.map(item => '街角\n' + item.prompt)]);
   assert.equal(job.theaters, 1);
-  assert.ok(job.messages.some(line => line.includes('单次最多 9 张') && line.includes('整版')));
+  assert.match(job.messages[0]!, /单次最多 9 张，本次做 9 张/);
+  assert.ok(job.messages.some(line => line.includes('整版')));
+  assert.doesNotMatch(job.messages.slice(1).join(''), /单次最多/);
   assert.deepEqual(job.reactions, ['okabe✂️', 'okabe✅']);
   assert.deepEqual(job.notices, []);
   assert.equal(job.packs.length, 1);
@@ -1770,8 +1785,9 @@ test('a quoted animated sticker gets at most three new captions and never starts
   assert.deepEqual(job.requests, []);
   assert.deepEqual(job.sources, [motion, motion, motion]);
   assert.match(job.messages.join('\n'), /0\/3/);
-  assert.match(job.firstFrames[0]!, /单次最多 3 张/);
-  assert.match(job.messages.at(-1)!, /单次最多 3 张/);
+  assert.match(job.messages[0]!, /单次最多 3 张，本次做 3 张/);
+  assert.doesNotMatch(job.firstFrames[0]!, /单次最多/);
+  assert.doesNotMatch(job.messages.slice(1).join(''), /单次最多/);
   assert.deepEqual(unpack(job.packs[0]!).map(b => b.toString()), ['motion:一', 'motion:二', 'motion:三']);
 });
 
@@ -1789,9 +1805,10 @@ test('a GIF reference caps local lettering without enabling GIF input for ordina
   job.plan.finalize({});
   await Promise.all(job.jobs);
   assert.deepEqual(job.sources, [gif, gif, gif]);
-  assert.match(job.firstFrames[0]!, /单次最多 3 张/);
+  assert.match(job.messages[0]!, /单次最多 3 张，本次做 3 张/);
+  assert.doesNotMatch(job.firstFrames[0]!, /单次最多/);
   assert.doesNotMatch(job.messages.join(''), /单次最多 9 张/);
-  assert.match(job.messages.at(-1)!, /单次最多 3 张/);
+  assert.doesNotMatch(job.messages.slice(1).join(''), /单次最多/);
   assert.equal(job.packs.length, 1);
   const lost = turn('mayuri', [path], state);
   lost.faults.pack = 'receipt';
@@ -1808,7 +1825,8 @@ test('a GIF reference caps local lettering without enabling GIF input for ordina
   await still.submit({ command: { action: 'batch', operation: 'caption', items } });
   still.plan.finalize({});
   await Promise.all(still.jobs);
-  assert.match(still.firstFrames[0]!, /单次最多 9 张/);
+  assert.match(still.messages[0]!, /单次最多 9 张，本次做 9 张/);
+  assert.doesNotMatch(still.firstFrames[0]!, /单次最多/);
   assert.equal(still.packs[0]?.stickers.length, 9);
   const short = turn('mayuri', [stillPath], state);
   await short.submit({ command: { action: 'batch', operation: 'caption', items: items.slice(0, 4), requestedCount: 10 } });
@@ -1869,4 +1887,38 @@ test('newly created sticker pack sends a post-delivery remark after the pack is 
   const remarkIndex = job.messages.indexOf('嘟嘟噜♪ 猫猫红莉栖这一套做好啦～');
   assert.ok(packIndex >= 0, 'pack should be sent');
   assert.ok(remarkIndex > packIndex, 'remark should be sent after pack');
+});
+
+test('Mayuri group chat can hand a pack to the workshop without drafting items', async t => {
+  const messageId = randomUUID();
+  const job = turn('mayuri', [], '', false, undefined, false, undefined, undefined, messageId, '画一套十张小熊贴纸');
+  const coordinator = getIntentCoordinator();
+  coordinator.bindSession(job.sessionKey, { mode: 'active', messageId,
+    intent: { kind: 'unavailable', reason: 'timeout', ms: 4000 }, route: { kind: 'chat' }, workshopHandoff: true });
+  t.after(() => coordinator.clearSession(job.sessionKey));
+  const tool = job.factory({ sessionKey: job.sessionKey })!;
+  const legacy = { command: { action: 'create', prompt: '猫' } };
+  assert.equal(Value.Check(tool.parameters, legacy), false);
+  assert.ok(job.check(legacy));
+  assert.ok(Value.Check(tool.parameters, { command: { action: 'list' } }));
+  assert.ok(Value.Check(tool.parameters, { command: { action: 'caption', text: '晚安' } }));
+  assert.equal(Value.Check(tool.parameters, { command: { action: 'batch', operation: 'edit', items: pair } }), false);
+  const command = { action: 'workshop', requestedCount: 10, stickerKind: 'static', receiptText: '这套交给我啦。' };
+  assert.ok(Value.Check(tool.parameters, { command }));
+  assert.deepEqual(tool.prepareArguments(command), { command });
+  assert.ok(job.check({ command: { ...command, requestedCount: -1 } }));
+  assert.ok(turn('main').check({ command }));
+  assert.equal((await job.submit({ command }))?.details.status, 'queued');
+  assert.deepEqual(deliveryRuns.directArtFor(job.runId), { task: 'sticker', requestedCount: 10, stickerKind: 'static', receiptText: command.receiptText });
+  assert.equal(deliveryRuns.stickerFor(job.runId), undefined);
+  // Turn 2 before before_prompt_build: deliveryRuns still holds Turn 1's brief, but workshopHandoff stays consistent.
+  const turn2Id = randomUUID();
+  coordinator.bindSession(job.sessionKey, { mode: 'active', messageId: turn2Id,
+    intent: { kind: 'unavailable', reason: 'timeout', ms: 4000 }, route: { kind: 'chat' }, workshopHandoff: true });
+  assert.ok(Value.Check(job.factory({ sessionKey: job.sessionKey })!.parameters, { command }));
+  // Duel or empty-brief turns explicitly disable workshopHandoff so create stays available.
+  coordinator.bindSession(job.sessionKey, { mode: 'active', messageId: randomUUID(),
+    intent: { kind: 'skipped', reason: 'deterministic' }, route: { kind: 'chat' }, workshopHandoff: false });
+  assert.equal(Value.Check(job.factory({ sessionKey: job.sessionKey })!.parameters, legacy), true);
+  assert.equal(Value.Check(job.factory({ sessionKey: job.sessionKey })!.parameters, { command }), false);
 });

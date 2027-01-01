@@ -89,8 +89,8 @@ function progressLabel(artist: Artist, event: StickerProgress | ArtProgress, ani
 
 export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'animation' | 'sticker',
   log: (event: string) => void, queue?: Promise<void>,
-  { now = Date.now, storyRoll = Math.random(), active = () => true, limit }:
-    { now?: () => number; storyRoll?: number; active?: () => boolean; limit?: number | undefined } = {}) {
+  { now = Date.now, storyRoll = Math.random(), active = () => true }:
+    { now?: () => number; storyRoll?: number; active?: () => boolean } = {}) {
   const sticker = medium === 'sticker';
   const owner = artist;
   const book = library[owner];
@@ -107,9 +107,8 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
 
   function frame({ time, activeMs, outcome }: ReceiptFrame) {
     let clock = progressLabel(artist, progress, animated);
-    const quota = limit ? '单次最多 ' + limit + ' 张 · ' : '';
     if (outcome === 'clarify' || outcome === 'unknown') {
-      return '`' + icon + ' ' + quota + labels[outcome][artist] + ' ' + time + '`';
+      return '`' + icon + ' ' + labels[outcome][artist] + ' ' + time + '`';
     }
     if (outcome !== undefined) {
       const success = outcome === 'sent';
@@ -130,7 +129,7 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
       }
     }
     const narration = sticker ? line : line.slice(line.indexOf(' ') + 1);
-    return '`' + icon + ' ' + narration + '……「' + quota + clock + ' ' + time + '」`';
+    return '`' + icon + ' ' + narration + '……「' + clock + ' ' + time + '」`';
   }
 
   const receipt = asyncReceipt({ mode: 'theater', ack, queue, now, active, frame, log: stage => log(owner + ' ' + medium + ' ' + stage) });
@@ -139,7 +138,6 @@ export function drawingTheater(ack: string, artist: Artist, medium: 'image' | 'a
     progress(event: StickerProgress | ArtProgress) {
       if (event.stage === 'making') {
         animated = event.animated;
-        if (event.requested) limit = event.requested > event.total ? event.total : undefined;
       }
       const sameStep = progress.stage === event.stage && (event.stage === 'proof' || event.stage === 'made');
       progress = event;

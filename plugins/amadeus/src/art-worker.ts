@@ -38,7 +38,7 @@ export type Work =
   | { action: 'clarify'; question: string }
   | { action: 'sticker'; input: MakeSticker }
   | ({ prompt: string; quality: ArtQuality; referenceMode: ReferenceMode; size: string; aspectRatio: string; resolution: string } & (
-      | { action: 'image'; count: number; extraPrompts: string[] }
+      | { action: 'image'; requestedCount: number }
       | { action: 'animation'; seconds: number; loop: boolean }
     ));
 type Decision = { work: Work; aside: string };
@@ -86,8 +86,8 @@ function schema({ medium, duel }: Ticket) {
       ...(medium === 'animation'
         ? { loop: Type.Optional(Type.Boolean()), seconds: Type.Optional(Type.Integer({ minimum: 3, maximum: 10 })) }
         : {
-            extraPrompts: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT }), { maxItems: 3, description: '仅多张不同场景时填写，单张或同题变化填空数组。' })),
-            count: Type.Optional(Type.Integer({ minimum: 1, maximum: 4, description: '总张数，默认 1。仅在用户明确要求多张时增加。' })),
+            extraPrompts: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: MAX_ART_PROMPT }), { maxItems: 3, description: '兼容旧请求，留空。' })),
+            count: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: '用户要求的原始张数，默认 1。超额照填，只提交第一张的 prompt。' })),
           }),
     },
     { additionalProperties: false },
@@ -143,18 +143,19 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
     if (!ticket.references && action !== 'create' && action !== 'animate') return;
     const input: unknown = { ...rest, action, prompt, quality, ...(ticket.transparent ? { keepBackground: false } : {}) };
     if (!validSticker(input) || input.action === 'fresh' || input.action === 'list' || input.action === 'save' || input.action === 'send') return;
-    const { needsReference } = stickerReferences(input, ticket.references > 0);
+    const { input: normalized, needsReference } = stickerReferences(input, ticket.references > 0);
     if (needsReference && (ticket.references !== 1 || ticket.duel)) return;
     const motion = action === 'animate' || (ticket.animatedReference && (action === 'caption' || action === 'revise'));
     if (ticket.stickerKind && (ticket.stickerKind === 'animated') !== motion) return;
-    if (ticket.requestedCount && 1 + (input.extras?.length ?? 0) !== Math.min(ticket.requestedCount, stickerLimit(motion))) return;
-    return { work: { action: 'sticker', input: ticket.transparent && input.extras
-      ? { ...input, extras: input.extras.map(item => ({ ...item, keepBackground: false })) }
-      : input }, aside: line };
+    if (ticket.requestedCount && 1 + (normalized.extras?.length ?? 0) !== Math.min(ticket.requestedCount, stickerLimit(motion))) return;
+    return { work: { action: 'sticker', input: ticket.transparent && normalized.extras
+      ? { ...normalized, extras: normalized.extras.map(item => ({ ...item, keepBackground: false })) }
+      : normalized }, aside: line };
   }
   if ((action !== 'image' && action !== 'animation') || action !== ticket.medium || !validArtPrompt(prompt)) return;
   const selectedMode = ticket.selection?.mode;
-  const referenceMode = selectedMode === 'edit' || selectedMode === 'inspire' ? selectedMode : rest.referenceMode === undefined ? (ticket.references ? 'inspire' : 'none')
+  const referenceMode = selectedMode === 'edit' || selectedMode === 'inspire' ? selectedMode : !ticket.references && rest.referenceMode === 'inspire' ? 'none'
+    : rest.referenceMode === undefined ? (ticket.references ? 'inspire' : 'none')
     : referenceModes.find(mode => mode === rest.referenceMode);
   if (!referenceMode || (!ticket.references && referenceMode !== 'none')) return;
   const plan = { prompt, quality: artQuality(quality) ?? 'auto', referenceMode,
@@ -168,12 +169,8 @@ function decide(ticket: Ticket, params: Record<string, unknown>): Decision | und
     return { aside: line, work: { ...plan, action, seconds: seconds ?? 5, loop: rest.loop === true } };
   }
   const count = rest.count === undefined ? 1 : rest.count;
-  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 4) return;
-  // A note or placeholder in extraPrompts must never increase the order size.
-  const extraPrompts = count === 1 || rest.extraPrompts === undefined ? [] : rest.extraPrompts;
-  if (!Array.isArray(extraPrompts) || (extraPrompts.length && extraPrompts.length !== count - 1) ||
-      !extraPrompts.every(validArtPrompt)) return;
-  return { aside: line, work: { ...plan, action, count, extraPrompts } };
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) return;
+  return { aside: line, work: { ...plan, action, requestedCount: count } };
 }
 
 export function registerArtWorker(api: OpenClawPluginApi) {
@@ -243,7 +240,7 @@ export async function askMayuri(
     selection: brief.selection,
     ...(brief.continuation?.transparent ? { transparent: true } : {}),
     duel: !!brief.duel, medium, references: refs.length, animatedReference: refs.some(ref => isAnimatedSticker(ref.buffer)),
-    textOnlyNew: refs.length === 0 && !brief.duel && !brief.selection,
+    textOnlyNew: refs.length === 0 && !brief.duel && (!brief.selection || brief.selection.mode === 'text'),
     ...(requested ? { requestedCount: requested } : {}), ...(stickerKind ? { stickerKind } : {}), submit,
   };
   tickets.set(key, ticket);

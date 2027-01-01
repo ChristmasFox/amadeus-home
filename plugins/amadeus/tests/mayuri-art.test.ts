@@ -34,7 +34,7 @@ function gate() {
 }
 
 for (const agent of ['main', 'okabe'])
-  for (const task of ['sticker', 'sticker-pack', 'motion-pack', 'lost-pack', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout', 'invalid-submit', 'no-submit', 'offline', 'sticker-failed', 'image-failed', 'animation-failed', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial',
+  for (const task of ['sticker', 'sticker-pack', 'motion-pack', 'lost-pack', 'original', 'caption', 'duel', 'image', 'batch', 'inspire', 'animation', 'motion', 'clarify', 'timeout', 'invalid-submit', 'no-submit', 'offline', 'sticker-failed', 'image-failed', 'animation-failed', 'unconfirmed', 'notice-lost', 'invalid-wording', 'ten-images',
     'sticker-reset', 'sticker-clarify', 'question-lost', 'slow-status', 'status-failed', 'edit-failed',
     'sticker-offline', 'sticker-missing', 'sticker-batch-failed', 'late-reset'])
     test(agent + ' private delegation ' + task, async (t) => {
@@ -45,6 +45,8 @@ for (const agent of ['main', 'okabe'])
       const paused = task === 'sticker' || task === 'sticker-reset';
       const quota = ['sticker-reset', 'sticker-offline', 'sticker-missing'].includes(task) ? { requestedCount: 10, stickerKind: 'static' } :
         ['sticker-clarify', 'invalid-submit'].includes(task) ? { requestedCount: 9, stickerKind: 'animated' } : undefined;
+      const quotaCount = quota?.stickerKind === 'animated' ? 3 : 9;
+      const stickerAck = '真由理来啦' + (quota ? ' 单次最多 ' + quotaCount + ' 张，本次做 ' + quotaCount + ' 张。' : '') + '+story';
       const workerBatch = task === 'sticker-batch-failed';
       const requested = workerBatch ? 11 : quota?.requestedCount;
       const originalRequest = requested ? '保留这把伞，做' + requested + '款贴纸' : '保留这把伞';
@@ -54,8 +56,8 @@ for (const agent of ['main', 'okabe'])
       const pack = task.endsWith('-pack');
       const generationFailed = workerBatch || ['sticker-failed', 'image-failed', 'animation-failed'].includes(task);
       const failed = offline || generationFailed || !!submission ||
-        ['sticker-missing', 'lost-pack', 'unconfirmed', 'notice-lost', 'invalid-wording', 'partial'].includes(task);
-      const batch = task === 'batch' || task === 'partial';
+        ['sticker-missing', 'lost-pack', 'unconfirmed', 'notice-lost', 'invalid-wording'].includes(task);
+      const batch = task === 'batch' || task === 'ten-images';
       const notices: { agentId: string; message: string; extraSystemPrompt: string }[] = [];
       const wording = '小伞这次没有撑开呀～' + task;
       const medium = pack || slow || task.startsWith('sticker-') || ['question-lost', 'status-failed', 'edit-failed'].includes(task)
@@ -164,7 +166,7 @@ for (const agent of ['main', 'okabe'])
                           ...(task === 'duel' ? { description: '下雨时用来接招' } : {}),
                           ...(task === 'caption' ? { text: '下雨啦', font: 'brush', fontSize: 68, outlineColor: '#663344', outlineWidth: 5, tilt: -8, curve: 12, shadow: true, layout: 'right' } : { prompt: '雨伞上的水珠' }),
                           quality: 'high',
-                          ...(batch ? { count: 3, extraPrompts: ['雨伞上的水珠在清晨', '雨伞上的水珠在黄昏'], referenceMode: 'none', prompt: '雨伞上的水珠\n' + '很长'.repeat(900) } : {}),
+                          ...(batch ? { count: task === 'ten-images' ? 10 : 3, extraPrompts: ['雨伞上的水珠在清晨', '雨伞上的水珠在黄昏'], referenceMode: 'none', prompt: '雨伞上的水珠\n' + '很长'.repeat(900) } : {}),
                           ...(task === 'image' ? { referenceMode: 'edit', size: '1280x960', count: 1,
                             extraPrompts: agent === 'main' ? ['保留伞上的水珠'] : [' '] } : {}),
                           ...(task === 'inspire' ? { extraPrompts: ['仅供参考'] } : {}),
@@ -190,12 +192,10 @@ for (const agent of ['main', 'okabe'])
             async generate(input: { size: string; imageRouteContext: {runId: string}; prompt: string; quality: string; inputImages: { buffer: Buffer }[] }) {
               sent.push(input.quality);
               generated.add(input.imageRouteContext.runId);
-              if (generationFailed || (task === 'partial' && generated.size === 2))
+              if (generationFailed)
                 throw Object.assign(Error('private-provider-detail'), { status: 503 });
               if (batch) {
                 if (generated.size === 1 && (!input.prompt.includes('\n很长') || input.prompt.length < 1800)) errors.push('long prompt');
-                if (generated.size === 2 && !input.prompt.endsWith('清晨')) errors.push('morning');
-                if (generated.size === 3 && !input.prompt.endsWith('黄昏')) errors.push('evening');
                 if (input.prompt.includes('编辑范围约束')) errors.push('batch references');
               }
               if (pack && input.prompt.includes('伞下四季')) errors.push('pack title in artwork');
@@ -214,6 +214,8 @@ for (const agent of ['main', 'okabe'])
         captionEnricher: async () => ({ caption: '小雨伞' }),
         stickerCaption: async () => undefined,
         stickerPackBuilder: buildTestPack,
+        stickerSheetSplitter: async () => ({ width: 1536, height: 768, cells: [png, blue] }),
+        stickerProofReview: async (_, _scope, rows) => rows.map(() => 1),
         stickerMotionRenderer: async (_, options) => Buffer.from('motion:' + options.text),
         stickerRenderer: async (source, options) => {
           if (task === 'caption') {
@@ -224,7 +226,7 @@ for (const agent of ['main', 'okabe'])
             assert.equal(options.keepBackground, true);
           }
           const webp = Buffer.from('524946462e000000574542505650384c220000002fffc17f100750d55695a880018140b2bff70c45f43fe33ffff9cf7ffef39ffffc1f','hex');
-          return { variants: [pack && generated.size === 2 ? blue : webp], preview: webp };
+          return { variants: [pack && source.equals(blue) ? blue : webp], preview: webp };
         },
         animationRenderer: async () => Buffer.from('video'),
       });
@@ -304,7 +306,7 @@ for (const agent of ['main', 'okabe'])
               return receipt;
             },
             async sendImage(_asset, _caption, multiple) {
-              assert.equal(multiple, batch);
+              assert.equal(multiple, false);
               sent.push('image');
               if (task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording') return undefined;
               return receipt;
@@ -376,17 +378,17 @@ for (const agent of ['main', 'okabe'])
       assert.equal(plan.finalize({}), true);
       if (paused) {
         await workshopStarted.wait;
-        assert.deepEqual(sent, ['✂️', '真由理来啦+story']);
+        assert.deepEqual(sent, ['✂️', stickerAck]);
         assert.match(frames.join('\n'), /收到啦～.*读素材啦～.*构思中～/s);
         assert.match(frames.at(-1)!, /构思中～/);
         assert.match(frames[0]!, /^`✂️ 真由理.+00:00/u);
-        if (quota) assert.match(frames[0]!, /单次最多 9 张/);
+        assert.doesNotMatch(frames.join(''), /单次最多/);
         if (task === 'sticker-reset') deliveryRuns.clearSession(sessionKey);
         design.release();
       }
       await Promise.all(jobs);
       if (task === 'sticker-reset') {
-        assert.deepEqual(sent, ['✂️', '真由理来啦+story']);
+        assert.deepEqual(sent, ['✂️', stickerAck]);
         assert.equal(frames.length, 3);
         assert.match(frames.at(-1)!, /构思中～/);
         assert.deepEqual(states, ['working', 'unknown']);
@@ -408,13 +410,12 @@ for (const agent of ['main', 'okabe'])
       const uncertain = task === 'lost-pack' || task === 'question-lost' || task === 'unconfirmed' || task === 'notice-lost' || task === 'invalid-wording';
       assert.deepEqual(states, ['working', submission ?? (uncertain ? 'unknown' : clarify ? 'clarify' : failed ? 'failed' : 'sent')]);
       if (medium === 'sticker' && !offline) {
-        if (quota?.stickerKind === 'animated') assert.match(frames[0]!, /单次最多 3 张/);
+        assert.doesNotMatch(frames.join(''), /单次最多/);
         if (task === 'status-failed' || task === 'edit-failed') assert.ok(sent.includes('sticker'));
         else assert.match(frames.at(-1)!, uncertain ? /还没确认送达/ : clarify ? /等待补充/ : failed ? /这次没成/ : /完成啦/);
         if (task === 'motion-pack') assert.ok(frames.some(frame => frame.includes('1/2')));
         else if (pack) {
-          assert.deepEqual(frames.flatMap(frame => frame.match(/\d+\/\d+/g) ?? []), ['0/2', '1/2', '2/2']);
-          assert.match(frames.join('\n'), /出稿啦～ 1\/2.*出稿啦～ 2\/2/s);
+          assert.match(frames.join('\n'), /画整版啦～.*整版画好啦～.*裁切中～.*正在验稿/s);
           assert.ok(frames.some(frame => frame.includes('打包中')));
         }
       }
@@ -431,7 +432,6 @@ for (const agent of ['main', 'okabe'])
           assert.ok(!notice.message.includes(originalRequest));
         } else assert.equal(context.request, originalRequest);
         if (uncertain) assert.match(notice.message, /送达情况未确认|没能确认送达/);
-        if (task === 'partial') assert.match(notice.message, /已有 1 张确认送达/);
         if (task === 'timeout') assert.match(notice.message, /提交超时/);
         if (task === 'invalid-submit') assert.match(notice.message, /制作参数未通过检查/);
         if (task === 'no-submit') assert.match(notice.message, /未提交有效任务/);
@@ -443,17 +443,13 @@ for (const agent of ['main', 'okabe'])
         assert.equal(saved[0]?.description,'下雨时用来接招');
       }
       if (batch) {
-        assert.equal(generated.size, task === 'partial' ? 2 : 3);
-        const progress = frames.join('\n');
-        assert.match(progress, /画呀画呀～ 0\/3.*画好啦～ 1\/3.*发送中～.*画呀画呀～ 1\/3/s);
-        if (task === 'partial') {
-          assert.doesNotMatch(progress, /2\/3|3\/3|完成啦/);
-          assert.match(frames.at(-1)!, /这次没成/);
-        } else assert.match(progress, /画好啦～ 3\/3.*发送中～.*完成啦～/s);
+        assert.equal(generated.size, 1);
+        assert.match(sent.join(' '), /单次最多 1 张/);
+        assert.match(frames.at(-1)!, /完成啦/);
       }
       if (task === 'unconfirmed') assert.match(frames.at(-1)!, /还没确认送达/);
       if (pack) {
-        assert.equal(generated.size, 2);
+        assert.equal(generated.size, task === 'motion-pack' ? 2 : 1);
         const next = recentArt({ group, sender: 'mayuri', request: '继续', messageId: 'next', quoteId: runId,
           orders: { scope: runId, recent: () => [], record() {} } });
         assert.deepEqual(next?.map(item => item.caption), failed ? undefined : ['早', '晚']);
@@ -461,20 +457,21 @@ for (const agent of ['main', 'okabe'])
       assert.equal(jobs.length, 1);
       assert.deepEqual(errors, []);
       const reaction = medium === 'sticker' ? '✂️' : '🎨';
-      const handoff = medium === 'sticker' ? ['真由理来啦+story', ...(agent === 'okabe' ? ['小伞呀～'] : [])]
-        : agent === 'okabe' ? ['真由理来啦', '小伞呀～+story'] : ['真由理来啦+story'];
+      const ack = batch ? '真由理来啦 · 普通生图单次最多 1 张，本次画 1 张。' : '真由理来啦';
+      const handoff = medium === 'sticker' ? [stickerAck, ...(agent === 'okabe' ? ['小伞呀～'] : [])]
+        : agent === 'okabe' ? [ack, '小伞呀～+story'] : [ack + '+story'];
       if (offline) assert.deepEqual(sent, [wording]);
-      else if (task === 'sticker-missing') assert.deepEqual(sent, ['✂️', '真由理来啦+story', 'mayuri:' + wording, '❌']);
+      else if (task === 'sticker-missing') assert.deepEqual(sent, ['✂️', stickerAck, 'mayuri:' + wording, '❌']);
       else if (failed && !submission) {
         assert.deepEqual(sent, [
           reaction, ...handoff,
-          'high', ...(pack ? ['high', 'pack'] : uncertain ? ['image'] : task === 'partial' ? ['image','high'] : []),
+          'high', ...(pack ? ['pack'] : uncertain ? ['image'] : []),
           'mayuri:' + (task === 'invalid-wording' ? JSON.parse(notices[0]!.message).fact : wording),
           medium === 'sticker' && uncertain ? '❓' : '❌',
         ]);
       } else if (clarify || submission)
         assert.deepEqual(sent, [
-          reaction, ...(medium === 'sticker' ? ['真由理来啦+story'] : []),
+          reaction, ...(medium === 'sticker' ? [stickerAck] : []),
           clarify ? 'mayuri:想保留哪一把呀？' : 'mayuri:' + wording,
           clarify ? '❓' : '❌',
         ]);
@@ -482,7 +479,7 @@ for (const agent of ['main', 'okabe'])
         assert.deepEqual(sent, [
           reaction,
           ...handoff,
-          ...(pack ? ['high', 'high', 'pack'] : task === 'caption' ? [medium] : Array(batch ? 3 : 1).fill(['high', medium]).flat()),
+          ...(pack ? [...Array(task === 'motion-pack' ? 2 : 1).fill('high'), 'pack'] : task === 'caption' ? [medium] : ['high', medium]),
           '✅',
         ]);
     });

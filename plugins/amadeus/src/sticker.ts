@@ -1,3 +1,4 @@
+import { getIntentCoordinator } from './intent/coordinator.js';
 import { registerMainPack } from './sticker-publication.js';
 import { registerStickerWorkshop } from './sticker-workshop.js';
 import { stickerLimit, STICKER_CAPACITY, STICKER_COMPOSITION, referenceModeField, referenceModes, type ReferenceMode, artQuality, qualityField, validArtPrompt, MAX_ART_PROMPT, type ArtQuality } from './mayuri-art.js';
@@ -136,7 +137,7 @@ const knownKeys = new Set(['action', 'id', 'extras', ...Object.keys(freshFields)
 // OpenClaw flattens top-level unions into a single set of optional parameters.
 // Nest the discriminated command so album actions never advertise design fields.
 const closed = { additionalProperties: false };
-export function stickerWorkCommands(metadata: Record<string, TSchema>) {
+export function stickerWorkCommands(metadata: Record<string, TSchema>, localOnly = false) {
   const single = (operations: readonly string[], fields: Record<string, TSchema>) =>
     Type.Object({ action: Type.Union(operations.map(op => Type.Literal(op))), ...metadata, ...fields },
       { ...closed, description: '单张创作或改稿。' });
@@ -149,11 +150,12 @@ export function stickerWorkCommands(metadata: Record<string, TSchema>) {
       }),
       ...common,
       ...metadata,
-    }, { ...closed, description: '一套或多张只提交一次，最多' + STICKER_CAPACITY + '。超额时按上限提交并在回执说明。' });
+    }, { ...closed, description: '一套或多张只提交一次，最多' + STICKER_CAPACITY + '。超额按上限提交，系统在接单正文说明数量。' });
+  if (localOnly) return [single(local, localFields), batch(local, localFields, localBatchFields)];
   return [
     single(generated, designFields), single(local, localFields),
     batch(['create'], staticBatchFields, createBatchFields),
-    batch(['edit'], staticBatchFields, batchFields),
+    batch(['edit'], staticBatchFields, createBatchFields),
     batch(['animate'], { ...designFields, prompt: stickerPromptField }, batchFields),
     batch(local, localFields, localBatchFields),
   ];
@@ -166,6 +168,24 @@ const albumCommands = [
   Type.Object({ action: Type.Literal('fresh'), ...freshFields }, closed),
 ];
 const albumParameters = Type.Object({ command: Type.Union(albumCommands) }, closed);
+const handoffParameters = Type.Object({
+  command: Type.Union([...albumCommands, ...stickerWorkCommands(makeMetadata, true), Type.Object({
+    action: Type.Literal('workshop'),
+    requestedCount: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+    stickerKind: Type.Optional(Type.Union([Type.Literal('static'), Type.Literal('animated')])),
+    receiptText: Type.String({ minLength: 1, maxLength: 120 }),
+  }, closed)]),
+}, closed);
+
+export function workshopHandoff(session: string) {
+  const bound = getIntentCoordinator().turnIntentFor(session);
+  if (!bound || bound.mode !== 'active' || bound.route.kind !== 'chat') return false;
+  if (bound.workshopHandoff !== undefined) return bound.workshopHandoff;
+  const run = deliveryRuns.runIdFor(session);
+  const brief = run && deliveryRuns.artBrief(run, session);
+  return !brief || (brief.messageId === bound.messageId && brief.duel === undefined);
+}
+
 const workshopParameters = Type.Object({
   command: Type.Union([...albumCommands, ...stickerWorkCommands(makeMetadata)]),
 }, closed);
@@ -179,7 +199,7 @@ export function validSticker(input: unknown): input is StickerCommand {
   const p = input as Record<string, unknown>;
   if (!Object.keys(p).every(k => knownKeys.has(k) || (p.extras !== undefined && Object.hasOwn(createBatchFields, k)))) return false;
   if (p.packName !== undefined && typeof p.packName !== 'string') return false;
-  if (p.sheetLayout !== undefined && (p.action !== 'create' || !validArtPrompt(p.sheetLayout))) return false;
+  if (p.sheetLayout !== undefined && ((p.action !== 'create' && p.action !== 'edit') || !validArtPrompt(p.sheetLayout))) return false;
   if (p.sharedPrompt !== undefined && (!generated.some(value => value === p.action) || !validArtPrompt(p.sharedPrompt))) return false;
   if (p.action === 'fresh') return Object.keys(p).every(k => ['action', 'ids', 'count', 'animated', 'period', 'packName', 'aside', 'emoji'].includes(k))
     && (p.ids === undefined || Array.isArray(p.ids) && p.ids.length >= 1 && p.ids.length <= MAX_STICKER_PACK_SIZE && p.ids.every(validId))
@@ -385,15 +405,17 @@ export function registerSticker(api: OpenClawPluginApi, enabled: (group: string)
     const session = ctx.sessionKey;
     if (!session || !stickerArtist(session, enabled)) return null;
     const direct = directArtist(session);
+    const handoff = !direct && session.startsWith('agent:mayuri:') && workshopHandoff(session);
     const creator = direct || session.startsWith('agent:mayuri:');
     return {
       name, label: direct ? '贴纸工坊' : '真由理贴纸工坊', catalogMode: 'direct-only',
-      parameters: creator ? workshopParameters : albumParameters,
+      parameters: handoff ? handoffParameters : creator ? workshopParameters : albumParameters,
       description: 'Choose one command. Do not supply paths or recipients. Stop once queued. list browses this chat, send uses an offered id. In duels fresh plays one random candidate. Otherwise fresh sends random recent or filtered stickers and save stores a quoted sticker on request. Multiple stickers are delivered together as one native WhatsApp sticker pack. ' +
-        (creator ? 'Make a native WhatsApp sticker. animate for looping animated stickers from text prompt alone; set useReference=true only when animating a supplied still. caption adds new text locally to any supplied still or animated sticker without a draft, preserving existing content and motion. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create.' : 'Use amadeus_delegate for new stickers.'),
+        (handoff ? 'Use workshop once for all new or redrawn stickers. Pass the requested count and format, never draft individual prompts. Local conversion and lettering use convert, caption or revise.'
+          : creator ? 'Make a native WhatsApp sticker. animate for looping animated stickers from text prompt alone; set useReference=true only when animating a supplied still. caption adds new text locally to any supplied still or animated sticker without a draft, preserving existing content and motion. convert one attached or quoted image locally, including background removal without redrawing. create with prompt. revise quoted original sticker locally for lettering only (text empty removes it, omitted retains it), layout or style. For revise, auto retains the selected style and layout. Background is inherited. edit one attached or quoted image with prompt for AI redraw. Include description for create.' : 'Use amadeus_delegate for new stickers.'),
       prepareArguments(raw: unknown) {
         const payload = stickerPayload(raw);
-        if (payload?.action === 'batch') return { command: payload };
+        if (payload?.action === 'batch' || (handoff && payload?.action === 'workshop')) return { command: payload };
         const run = deliveryRuns.runIdFor(session);
         const input = stickerCommand(payload, run ? deliveryRuns.artBrief(run, session)?.duel : undefined);
         return input ? { command: input } : raw;
@@ -417,9 +439,16 @@ function referenceIntent(input: MakeSticker, attached: boolean): ReferenceMode {
 }
 
 export function stickerReferences(input: MakeSticker, attached: boolean) {
+  if (!attached && (input.action === 'create' || (input.action === 'animate' && input.useReference !== true))) {
+    input = { ...input,
+      ...(input.referenceMode === 'inspire' ? { referenceMode: 'none' } : {}),
+      ...(input.extras ? { extras: input.extras.map(extra =>
+        extra.referenceMode === 'inspire' ? { ...extra, referenceMode: 'none' as const } : extra) } : {}),
+    };
+  }
   const mode = referenceIntent(input, attached);
   const modes = [mode, ...(input.extras ?? []).map(extra => extra.referenceMode ?? mode)];
-  return { mode, needsReference: modes.some(value => value !== 'none'), needsDraft: modes.includes('edit') };
+  return { input, mode, needsReference: modes.some(value => value !== 'none'), needsDraft: modes.includes('edit') };
 }
 
 export async function artworkCaption(api: OpenClawPluginApi, scope: string, runId: string, bytes: Buffer, count: number, requestContext?: string, imageMime?: string, captioner?: ReturnType<typeof createImageCaptionEnricher>, medium?: 'sticker' | 'sticker_pack') {
@@ -465,8 +494,13 @@ export function startStickerReceipt(api: OpenClawPluginApi, port: WhatsAppDelive
   const start = Date.now();
   const trace: StickerTrace = event => api.logger.info('amadeus sticker ' + JSON.stringify({ order, ms: Date.now() - start, ...event }));
   trace({ stage: 'accepted' });
-  const theater = ack === undefined ? undefined : drawingTheater(ack, artist, 'sticker',
-    event => api.logger.info('amadeus theater ' + event), undefined, { active, limit });
+  const notice = (count: number) => '单次最多 ' + count + ' 张，本次做 ' + count + ' 张。';
+  const intro = limit ? [ack, notice(limit)].filter(Boolean).join(' ') : ack;
+  const theater = intro === undefined ? undefined : {
+    ...drawingTheater(intro, artist, 'sticker',
+      event => api.logger.info('amadeus theater ' + event), undefined, { active }),
+    receiptNote: '',
+  };
   async function notify(send: () => Promise<unknown> | undefined) {
     if (!active()) return;
     try { await send(); }
@@ -481,6 +515,9 @@ export function startStickerReceipt(api: OpenClawPluginApi, port: WhatsAppDelive
     trace,
     progress(event: StickerProgress) {
       trace(event);
+      // A delegated pack may first report its requested size after planning.
+      if (theater && !limit && event.stage === 'making' && event.requested && event.requested > event.total)
+        theater.receiptNote = notice(event.total);
       theater?.progress(event);
     },
     finish(outcome: ReceiptOutcome) {
@@ -531,7 +568,8 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
   const direct = directArtist(port.sessionKey, port.accountId);
   const actor = direct ?? labArtist(port.sessionKey, port.accountId, port.conversationId);
   if (!actor) return;
-  const active = assignment?.active ?? (() => deliveryRuns.stickerFor(runId, port.sessionKey) === input);
+  const order = input;
+  const active = assignment?.active ?? (() => deliveryRuns.stickerFor(runId, port.sessionKey) === order);
   const scope = albumScope(port.sessionKey, port.conversationId);
   const album = new StickerAlbum(configFor(api).labLifeStateFile, scope);
   if (!active()) return;
@@ -670,9 +708,10 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     }
     let reference: Buffer | undefined;
     let draft: ReturnType<StickerAlbum['draft']>;
-    let options: StickerOptions = input;
     const attached = !!(port.referenceImages?.length || port.inboundSticker);
-    const { mode, needsReference, needsDraft } = stickerReferences(input, attached);
+    const { input: design, mode, needsReference, needsDraft } = stickerReferences(input, attached);
+    input = design;
+    let options: StickerOptions = input;
     let visibleReference: Buffer | undefined;
     if (needsReference) {
       failure = input.action === 'caption' || input.action === 'revise'
@@ -770,7 +809,7 @@ export async function deliverSticker(api: OpenClawPluginApi, port: WhatsAppDeliv
     if (!active()) return;
     const pack = batch ? await localStickerStep(
       () => packFor(artist, finished.map(item => item.bytes), stickerPackBuilder,
-        publicPackName(input.packName) ?? publicPackName(finished[0]!.text)), active, retry) : undefined;
+        publicPackName(work.packName) ?? publicPackName(finished[0]!.text)), active, retry) : undefined;
     if (!active()) return;
     failure = '贴纸没能确认送达，请先检查是否收到，避免重复发送。';
     progress?.({ stage: 'sending' });

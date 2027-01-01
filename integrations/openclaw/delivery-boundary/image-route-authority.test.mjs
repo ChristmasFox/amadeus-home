@@ -123,7 +123,7 @@ test('pinned shallow hook merge sentinel is defense-in-depth, not the native aut
   assert.match(schema, /extraPrompts: Type.Optional.*maxItems: 3/);
   assert.doesNotMatch(schema, /extraPrompts: .*minItems|Omit count/);
   const end = patched.indexOf('const requestKey = buildMediaGenerationRequestKey({');
-  const admission = patched.slice(patched.lastIndexOf('const count = resolveRequestedCount(params);', end), end);
+  const admission = patched.slice(patched.lastIndexOf('const singleImage = routeAuthority.configuredLogicalModel', end), end);
   const resolve = new Function('params', 'routeAuthority', 'resolveRequestedCount', 'ToolInputError', admission + 'return [count, extraPrompts];');
   const plan = params => resolve(params, { configuredLogicalModel: 'openai/amadeus-image' }, input => input.count ?? 1, Error);
   for (const count of [undefined, 1]) {
@@ -131,13 +131,14 @@ test('pinned shallow hook merge sentinel is defense-in-depth, not the native aut
       assert.deepEqual(plan({ count, extraPrompts }), [1, undefined]);
     }
   }
-  assert.deepEqual(plan({ count: 3 }), [3, undefined]);
-  assert.deepEqual(plan({ count: 2, extraPrompts: [] }), [2, undefined]);
-  assert.deepEqual(plan({ count: 3, extraPrompts: ['rain', 'sun'] }), [3, ['rain', 'sun']]);
-  assert.throws(() => plan({ count: 2, extraPrompts: ['rain', 'sun'] }), /count must include/);
-  for (const extraPrompts of [[''], ['  '], [3], ['r','s','t','u']]) {
-    assert.throws(() => plan({ count: 2, extraPrompts }), /Invalid extraPrompts/);
+  assert.match(schema, /requestedCount: Type.Optional/);
+  for (const count of [2, 3, 10]) {
+    assert.deepEqual(plan({ count }), [1, undefined]);
+    assert.deepEqual(plan({ count, extraPrompts: ['rain', 'sun'] }), [1, undefined]);
   }
+  const other = params => resolve(params, { configuredLogicalModel: 'other' }, input => input.count, Error);
+  assert.deepEqual(other({ count: 2 }), [2, undefined]);
+  assert.throws(() => other({ count: 2, extraPrompts: ['rain'] }), /Invalid extraPrompts/);
   const descriptionLine = patched.slice(patched.indexOf('function createImageGenerateTool(options)'))
     .split('\n').find((line) => line.includes('description: "Create/edit images.'));
   assert.ok(descriptionLine);

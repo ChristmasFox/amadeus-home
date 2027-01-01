@@ -1,3 +1,4 @@
+import { singleImageReceipt } from './task-intro.js';
 import { structured, type Infer } from './intent/structured.js';
 import { WORKSHOP_MODEL } from './thinking-level.js';
 import { turnMeaning } from './intent/coordinator.js';
@@ -602,6 +603,10 @@ export function registerImageAssets(api: OpenClawPluginApi, profile = (session: 
     let changed = params !== event.params;
     let rebound = false;
     const generationAction = params.action === undefined || params.action === 'generate';
+    if (generationAction && [params.count, params.requestedCount].some(n => typeof n === 'number' && Number.isSafeInteger(n) && n > 1)) {
+      params = { ...params, count: 1, requestedCount: 1, extraPrompts: [], receiptText: singleImageReceipt(params) };
+      changed = true;
+    }
     if (generationAction && params.quality === undefined && !text(params.model)) {
       params = { ...params, quality: 'auto' };
       changed = true;

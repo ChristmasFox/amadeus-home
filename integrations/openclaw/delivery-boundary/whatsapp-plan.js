@@ -705,7 +705,10 @@ function createWhatsAppReplyPlan(params) {
     );
     let sent;
     if (progress && theater && chunks.length === 1 && !text.includes('@')) {
-      const render = body => theater.ack === '' ? body : chunks[0] + '\n\n' + body;
+      const render = body => {
+        const intro = [theater.ack === '' ? '' : chunks[0], theater.receiptNote].filter(Boolean).join(' ');
+        return intro ? intro + '\n\n' + body : body;
+      };
       const wrapped = transport.conversationKind === 'direct' && params.route.agentId === 'main' &&
         boundary.wrappedReceiptEdit?.(sessionKey, params.route.accountId) === true;
       sent = receipt(await transport.reply(render(theater.first), options, edit => {
@@ -880,6 +883,15 @@ function createWhatsAppReplyPlan(params) {
     return { groupMentions, intentMentionedOther, intentMentionedAccount, intentHasQuote, intentScope, intentRouteFacts };
   }
 
+  function mayuriWorkshopEligible() {
+    return Boolean(
+      humanGroup && !duel && messageId && params.route.accountId === 'mayuri'
+      && boundary.intentMode?.() === 'active'
+      && boundary.groupRoundsEnabled?.(companionTurn.chatJid)
+      && (inboundVoice ? artTranscript?.trim() : params.inbound.message?.rawBody?.trim()),
+    );
+  }
+
   function bindCachedIntent(intentScope, intentRouteFacts) {
     const cachedIntent = intentScope && messageId
       ? boundary.peekInboundIntent?.(String(params.transport.chatJid ?? ''), messageId, intentScope)
@@ -887,9 +899,17 @@ function createWhatsAppReplyPlan(params) {
     const resolvedIntentRoute = cachedIntent && intentRouteFacts && boundary.resolveInboundRoute
       ? boundary.resolveInboundRoute(intentRouteFacts, cachedIntent)
       : undefined;
+    const workshopEligible = mayuriWorkshopEligible();
     boundary.bindTurnIntent?.(sessionKey, cachedIntent && resolvedIntentRoute && messageId
-      ? { messageId, intent: cachedIntent, route: resolvedIntentRoute }
-      : undefined);
+      ? {
+          messageId,
+          intent: cachedIntent,
+          route: resolvedIntentRoute,
+          ...(params.route.accountId === 'mayuri' ? { workshopHandoff: workshopEligible && resolvedIntentRoute.kind === 'chat' } : {}),
+        }
+      : workshopEligible
+        ? { messageId, intent: { kind: 'skipped', reason: 'deterministic' }, route: { kind: 'chat' }, workshopHandoff: true }
+        : undefined);
     return resolvedIntentRoute;
   }
 
@@ -978,7 +998,12 @@ function createWhatsAppReplyPlan(params) {
 
   function bindVoiceIntent(intentRouteFacts, voiceIntent) {
     const voiceRoute = boundary.resolveInboundRoute(intentRouteFacts, voiceIntent);
-    boundary.bindTurnIntent?.(sessionKey, { messageId, intent: voiceIntent, route: voiceRoute });
+    boundary.bindTurnIntent?.(sessionKey, {
+      messageId,
+      intent: voiceIntent,
+      route: voiceRoute,
+      ...(params.route.accountId === 'mayuri' ? { workshopHandoff: mayuriWorkshopEligible() && voiceRoute.kind === 'chat' } : {}),
+    });
     return voiceRoute;
   }
 

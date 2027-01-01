@@ -23,6 +23,7 @@ const limit = 14 * 60_000;
 
 export type AsyncReceipt = {
   ack: string;
+  receiptNote?: string;
   first: string;
   play(edit: (body: string) => Promise<void>): void;
   refresh(): void;

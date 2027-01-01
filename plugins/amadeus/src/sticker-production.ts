@@ -75,11 +75,13 @@ export function stickerPlans(input: MakeSticker, runId: string, mode: ReferenceM
     };
   });
   const first = plans[0]!;
-  const compatible = plans.length > 1 && first.item.action === 'create' &&
-    plans.every(({ item, design, reuse }) => !reuse && item.referenceMode === 'none' && !design.keepBackground &&
+  const compatible = plans.length > 1 && !animated && (input.action === 'create' || input.action === 'edit') &&
+    (mode === 'none' || !!first.material) &&
+    plans.every(({ item, design, reuse, material }) => !reuse && !design.keepBackground &&
+      item.referenceMode === mode && material === first.material &&
       (item.quality ?? 'auto') === (first.item.quality ?? 'auto'));
   const artwork = plans.map(plan => plan.artwork);
-  const grid = compatible ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout) : undefined;
+  const grid = compatible ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout, undefined, mode) : undefined;
   const sheet = grid && grid.prompt.length <= MAX_ART_PROMPT ? grid : undefined;
   return { plans, artwork, sheet };
 }
@@ -250,7 +252,7 @@ export async function prepareStickers(api: OpenClawPluginApi, scope: string, { p
     check();
     const redraw = pass === 'redraw';
     progress?.({ stage: redraw ? 'redraw' : 'sheet' });
-    const request = redraw ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout, issue) : sheet;
+    const request = redraw ? sheetRequest(artwork, first.item.sharedPrompt, first.item.sheetLayout, issue, first.item.referenceMode) : sheet;
     const image = await generate(first, redraw ? first.itemId + '-redraw' : first.itemId, request);
     progress?.({ stage: 'sheetReady' });
     progress?.({ stage: 'cutting' });
