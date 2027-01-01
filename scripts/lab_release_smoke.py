@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lab_auto_release_contract import smoke_scope, valid_pubg_stats_smoke  # noqa: E402
+from lab_auto_release_contract import PUBG_SMOKE_DEPENDENCY_FILES, smoke_scope, valid_pubg_stats_smoke  # noqa: E402
 
 ATTEMPTS = 3  # model-driven smokes are nondeterministic; a real regression fails every attempt
 
@@ -98,7 +98,7 @@ def changed_paths(root: Path, base: str | None) -> tuple[list[str] | None, str]:
     if not base or run(["git", "-C", str(root), "cat-file", "-e", base + "^{commit}"], 20).returncode:
         return None, ""
     paths = run(["git", "-C", str(root), "diff", "--name-only", base, "HEAD"], 30).stdout.splitlines()
-    dependency = run(["git", "-C", str(root), "diff", base, "HEAD", "--", "package.json", "pnpm-lock.yaml", "plugins/pubg/package.json"], 30).stdout
+    dependency = run(["git", "-C", str(root), "diff", base, "HEAD", "--", *PUBG_SMOKE_DEPENDENCY_FILES], 30).stdout
     return paths, dependency
 
 

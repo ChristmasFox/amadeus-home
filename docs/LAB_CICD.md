@@ -126,11 +126,20 @@ AI 完成上述核验后，报告提交、线上版本或无需部署的依据�
 
 ## 防过度设计结构护栏
 
-以下高频过度设计模式已固化到 `scripts/check-architecture.mjs`（本地 `pnpm check:architecture` 与云端 `Lab source regression` 共同执行，回归夹具在 `scripts/test-check-architecture.mjs`）：
+本地与 `Lab source regression` 同用 `node scripts/check-architecture.mjs` 和 `python3 scripts/test-lab-ci-scope.py`。
 
 | 规则 | 禁止模式 | 自动检查与修复指引 |
 | --- | --- | --- |
-| 内部全局状态单一归口 | 在 `plugins/amadeus/src/` 新增 `globalThis` 或 `Symbol.for('amadeus.*')` 注册表 | `check-architecture.mjs` 白名单棘轮拦截，提示改存 `plugins/amadeus/src/runtime-state.ts` |
-| Lab 路径范围单一事实源 | 在 `scripts/` 另写 `LAB_PATH_PREFIXES` / `LAB_PATH_FILES` 或绕过共享分类器 | `check-architecture.mjs` 检查所有路径消费者引用 `scripts/lab_path_scope.py` 并禁止重复定义 |
+| 插件共享状态 | 在业务模块或宿主适配器另建全局注册表 | 在 `plugins/amadeus/src/runtime-state.ts` 声明类型化字段，WhatsApp 通过已有投递接口取用。架构检查在宿主适配器中也检查全局类型扩展、直接初始化和私有 Symbol，保留消息隔离标记 |
+| Lab 路径 | 复制工作区文件或插件根目录清单 | 从 `scripts/lab_path_scope.py` 派生。部署差异和冒烟判定共用 `PUBG_SMOKE_DEPENDENCY_FILES`。架构检查覆盖既有消费者和同名清单，范围测试用 Python AST 查 `scripts/` 顶层生产脚本中列表、元组、集合内同组至少两个路径字面量 |
 | 禁止纯转发壳文件 | 在 `plugins/{amadeus,pubg}/src/` 新增 ≤12 行仅做 `export ... from ...` 的转发文件 | `check-architecture.mjs` 拦截纯 re-export barrel，提示调用方直接导入目标模块 |
 | 禁止原始大体积数据入库 | 在 `docs/reports/` 或 `audit/` 提交超过 1,000 行的 `.json`/`.tsv`/`.jsonl` 原始导出 | `check-architecture.mjs` 拦截超限原始数据，提示主线仅留 Markdown 摘要 |
+
+### 历史反例
+
+回看截至 `6574071f` 的 200 个非合并提交，在集中重构前的 `9f22c7ac` 按文件去重。Amadeus 有 15 个文件扩展全局状态，发布和开发脚本有 6 个文件重复列工作区路径（5 个 Python、1 个 Shell）。同一快照下两插件源码中只有 2 个顶层函数声明直接按原参数返回另一标识符调用，尚未限定调用方数量。`scripts/performance/` 有 5 个名称含 benchmark 的脚本。后两项仅统计上述形式的候选，仍需核对用途。
+
+在临时副本保留当前检查，每次只以 `git show <提交>:<路径>` 覆盖目标文件。检查应非零退出且报出对应文件，恢复后应通过。
+
+- `9f22c7ac:plugins/amadeus/src/capabilities/collector/register.ts` 在注册文件创建 Map。另用 `9f22c7ac:plugins/amadeus/src/delivery-boundary.ts` 验证宿主接口不能豁免内部状态。回放 `dd5c14fa` 的 `lab-chatter.ts` 和 `integrations/openclaw/delivery-boundary/whatsapp-plan.js` 也应报错。
+- `91453313` 的 `scripts/lab_auto_release_contract.py` 和 `scripts/lab_release_smoke.py` 分别把同一组路径写进元组和 Git 参数。两处均应触发 `ScopeTests.test_no_parallel_path_lists`。

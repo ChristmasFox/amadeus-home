@@ -1,4 +1,5 @@
 """Prove path and base selection using an isolated history and synthetic GitHub responses."""
+import ast
 import json
 import os
 from pathlib import Path
@@ -8,10 +9,26 @@ import unittest
 from unittest.mock import patch
 
 from lab_ci_scope import scope_for, select
-from lab_path_scope import is_lab_source, is_runtime_source, workflow_group
+from lab_path_scope import PLUGIN_ROOTS, WORKSPACE_FILES, is_lab_source, is_runtime_source, workflow_group
 
 
 class ScopeTests(unittest.TestCase):
+    def test_no_parallel_path_lists(self):
+        # Inspect collections, including git diff arguments, regardless of variable name.
+        for path in Path(__file__).parent.glob("*.py"):
+            if path.name == "lab_path_scope.py" or path.name.startswith(("test-", "test_")):
+                continue
+            for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+                if not isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+                    continue
+                literals = {item.value for item in node.elts if isinstance(item, ast.Constant)}
+                for group in (WORKSPACE_FILES, PLUGIN_ROOTS.values()):
+                    repeated = literals.intersection(group)
+                    if len(repeated) >= 2:
+                        with self.subTest(script=path.name, line=node.lineno):
+                            self.fail(f"{path.name}:{node.lineno} duplicates {sorted(repeated)}. "
+                                      "Reuse scripts/lab_path_scope.py or the shared smoke contract.")
+
     def test_paths(self):
         docs = ["README.md", "AGENTS.md", "docs/notes.md"]
         amadeus = ["plugins/amadeus/src/a.ts", "plugins/amadeus/tests/a.test.ts"]

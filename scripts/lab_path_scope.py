@@ -9,7 +9,8 @@ OPENCLAW = "integrations/openclaw/"
 OPENCLAW_DOCKER = "infra/docker/casaos/openclaw/"
 DEPLOY_SCRIPT = "scripts/deploy-openclaw.sh"
 VOICE_PREFIX = "scripts/openclaw-voice-"
-WORKSPACE_FILES = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
+WORKSPACE_DEPENDENCIES = ("package.json", "pnpm-lock.yaml")
+WORKSPACE_FILES = (*WORKSPACE_DEPENDENCIES, "pnpm-workspace.yaml")
 RELEASE_FILES = ("VERSION", "RELEASE_NOTES.md")
 
 # Candidate deployment includes patches and build inputs, even outside source roots.
