@@ -49,8 +49,8 @@ IBM 和 Link 共用等待策略。已适配唤醒的电脑最多等 180 秒上�
 
 ## 请求与审计
 
-仅支持空正文 POST 到 `/v1/wake`、`/v1/shutdown`、`/v1/games`、`/v1/steam`、`/v1/update/<appId>`、`/v1/launch/<appId>`、`/v1/close/<appId>`、`/v1/boost_status/<appId>`、`/v1/boost_open/<appId>`、`/v1/boost_pause/<appId>`、`/v1/boost_exit/<appId>` 和 `/v1/boost/<appId>`。只查、打开、暂停或退出当前雷神可用 0，其余游戏操作须指定正整数 AppID。查询不写入操作记录，也不占用操作冷却时间。头字段 `X-Timestamp` 为 Unix 秒，`X-Request-Id` 为消息唯一的 64 位小写十六进制摘要。用换行依次连接时间、请求 ID 和路径，末尾不加换行。`X-Signature` 为 HMAC-SHA256 小写十六进制值。时差最多 30 秒。
+仅支持空正文 POST 到 `/v1/wake`、`/v1/shutdown`、`/v1/games`、`/v1/steam`、`/v1/update/<appId>`、`/v1/launch/<appId>`、`/v1/close/<appId>`、`/v1/boost_status/<appId>`、`/v1/boost_open/<appId>`、`/v1/boost_pause/<appId>`、`/v1/boost_exit/<appId>` 和 `/v1/boost/<appId>`。只查、打开、暂停或退出当前雷神可用 0，其余游戏操作须指定正整数 AppID。查询不写入操作记录，不占用写操作锁。头字段 `X-Timestamp` 为 Unix 秒，`X-Request-Id` 为消息唯一的 64 位小写十六进制摘要。用换行依次连接时间、请求 ID 和路径，末尾不加换行。`X-Signature` 为 HMAC-SHA256 小写十六进制值。时差最多 30 秒。
 
-服务在操作前将请求 ID、时间、路径和状态记入同目录的 `audit.sqlite3`，后续请求清理超过 90 天的记录。进程中断留下的待定请求也会去重。写操作串行执行。同一请求 ID 去重，30 秒内仅允许有序衔接的相关操作，包含从唤醒到更新、打开详情、加速和启动，以及从关闭游戏到暂停、退出雷神。不要自动重试结果不明的命令。
+服务在操作前将请求 ID、时间、路径和状态记入同目录的 `audit.sqlite3`，后续请求清理超过 90 天的记录。进程中断留下的待定请求也会去重。同一请求 ID 只执行一次。写操作进行中返回 busy，操作结束后立即接受新指令。组合步骤由 Lab 按本次委托和各步结果决定。不要自动重试结果不明的命令。
 
 SSH 已确认目标在线时跳过唤醒。唤醒包发出只说明本机已经发送。关机在同一 SSH 连接内核对主机名，再请求正常关机，不强制关闭程序。应用可能阻止关机。已接收关机请求后，Lab 按连续的新离线样本确认关机。监控接口报错或无数据时仍显示未确认。

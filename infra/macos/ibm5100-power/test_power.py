@@ -74,13 +74,10 @@ class SignedRoutes(unittest.TestCase):
         self.assertEqual(self.post('/v1/update/42')['status'], 'update_requested')
         self.assertEqual(self.run.call_args.args[0], power.SSH + [power.GAMES + ' update 42'])
         self.assertEqual(self.post('/v1/update/42')['status'], 'duplicate')
-        self.assertEqual(self.post('/v1/update/42', 'b')['status'], 'busy')
-        self.assertEqual(self.post('/v1/launch/43', 'c')['status'], 'busy')
         self.assertEqual(self.run.call_count, 1)
+        self.assertEqual(self.post('/v1/update/42', 'b')['status'], 'update_requested')
         self.run.return_value.stdout = b'{"status":"launch_requested"}'
         self.assertEqual(self.post('/v1/launch/42', 'd')['status'], 'launch_requested')
-        self.assertFalse(power.compatible('/v1/boost/42', '/v1/update/42', 'manual_update'))
-        self.assertTrue(power.compatible('/v1/boost/42', '/v1/update/42', 'update_requested'))
         self.wake.assert_not_called()
         self.shutdown.assert_not_called()
 
@@ -95,9 +92,13 @@ class SignedRoutes(unittest.TestCase):
         self.assertEqual(self.post('/v1/launch/42')['status'], 'launch_requested')
         self.assertEqual(self.run.call_args.args[0], power.SSH + [power.GAMES + ' launch 42'])
         self.assertEqual(self.post('/v1/launch/43')['status'], 'duplicate')
-        self.assertEqual(self.post('/v1/shutdown', 'b')['status'], 'busy')
+        with power.LOCK:
+            self.assertEqual(self.post('/v1/shutdown', 'b')['status'], 'busy')
         self.assertEqual(self.run.call_count, 2)
         self.shutdown.assert_not_called()
+        self.shutdown.return_value = 'shutdown_requested'
+        self.assertEqual(self.post('/v1/shutdown', 'c')['status'], 'shutdown_requested')
+        self.shutdown.assert_called_once()
 
     def test_steam_probe_does_not_launch_or_leak_user(self):
         self.run.return_value.returncode = 0
@@ -117,8 +118,6 @@ class SignedRoutes(unittest.TestCase):
         self.run.return_value.stdout = b'{"status":"boost_requested"}'
         self.assertEqual(self.post('/v1/boost/7', 'c')['status'], 'boost_requested')
         self.assertEqual(self.post('/v1/boost/7', 'c')['status'], 'duplicate')
-        self.assertEqual(self.post('/v1/boost/7', 'd')['status'], 'busy')
-        self.assertEqual(self.post('/v1/launch/8', 'e')['status'], 'busy')
         self.run.return_value.stdout = b'{"status":"launch_requested"}'
         self.assertEqual(self.post('/v1/launch/7', 'f')['status'], 'launch_requested')
         self.assertEqual(self.run.call_count, 3)
@@ -156,11 +155,9 @@ class SignedRoutes(unittest.TestCase):
         self.run.assert_not_called()
         self.run.return_value.stdout = b'{"status":"close_requested"}'
         self.assertEqual(self.post('/v1/close/7')['status'], 'close_requested')
-        self.assertEqual(self.post('/v1/boost_pause/8', 'b')['status'], 'busy')
         self.run.return_value.stdout = b'{"status":"paused"}'
         self.assertEqual(self.post('/v1/boost_pause/7', 'c')['status'], 'paused')
         self.run.return_value.stdout = b'{"status":"booster_exited"}'
-        self.assertEqual(self.post('/v1/boost_exit/8', 'd')['status'], 'busy')
         self.assertEqual(self.post('/v1/boost_exit/7', 'e')['status'], 'booster_exited')
         self.assertEqual(self.post('/v1/boost_exit/7', 'e')['status'], 'duplicate')
         self.assertEqual(self.run.call_count, 3)
@@ -171,11 +168,6 @@ class SignedRoutes(unittest.TestCase):
             self.run.return_value.stdout = json.dumps({'status': result}).encode()
             self.assertEqual(self.post('/v1/' + action + '/0')['status'], result)
             self.assertNotIn('--allow-time', self.run.call_args.args[0])
-        self.assertTrue(power.compatible('/v1/boost_pause/0', '/v1/close/7', 'close_requested'))
-        self.assertFalse(power.compatible('/v1/boost_pause/0', '/v1/close/7', 'ambiguous'))
-        self.assertTrue(power.compatible('/v1/boost_open/7', '/v1/update/7', 'updating'))
-        self.assertTrue(power.compatible('/v1/launch/7', '/v1/boost_open/7', 'ready'))
-        self.assertFalse(power.compatible('/v1/launch/7', '/v1/boost_open/7', 'unconfirmed'))
 
     def test_exit_without_game_does_not_charge_time(self):
         self.run.return_value.returncode = 0
@@ -185,14 +177,14 @@ class SignedRoutes(unittest.TestCase):
         self.assertEqual(self.post('/v1/boost_exit/0', 'b')['status'], 'paused_exit_unconfirmed')
         self.assertEqual(self.run.call_args.args[0][-2:], ['0', 'exit'])
 
-    def test_only_unsubmitted_boost_can_continue(self):
+    def test_new_requests_do_not_inherit_a_previous_cooldown(self):
         self.run.return_value.returncode = 0
         self.run.return_value.stdout = b'{"status":"client_starting"}'
         self.assertEqual(self.post('/v1/boost/7')['status'], 'client_starting')
-        self.assertEqual(self.post('/v1/boost/8', 'b')['status'], 'busy')
+        self.assertEqual(self.post('/v1/boost/8', 'b')['status'], 'client_starting')
         self.run.return_value.stdout = b'{"status":"accelerated"}'
         self.assertEqual(self.post('/v1/boost/7', 'c')['status'], 'accelerated')
-        self.assertEqual(self.post('/v1/boost/7', 'd')['status'], 'busy')
+        self.assertEqual(self.post('/v1/boost/7', 'd')['status'], 'accelerated')
         self.run.return_value.stdout = b'{"status":"launch_requested"}'
         self.assertEqual(self.post('/v1/launch/7', 'e')['status'], 'launch_requested')
 

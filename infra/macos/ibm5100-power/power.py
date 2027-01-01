@@ -142,33 +142,7 @@ def game_request(action, app_id=None):
     return {"status": "ok", "games": [{k: game[k] for k in fields if k in game} for game in games]}
 
 
-def compatible(path, previous, result):
-    if path.startswith(("/v1/boost_pause/", "/v1/boost_exit/")):
-        target = path.rsplit("/", 1)[1]
-        if previous == "/v1/close/" + target or (target == "0" and previous.startswith("/v1/close/")):
-            return result in ("close_requested", "not_running")
-        if path.startswith("/v1/boost_exit/") and previous == "/v1/boost_pause/" + target:
-            return result in ("paused", "already_paused")
-    if path.startswith("/v1/boost_pause/"):
-        return previous == "/v1/wake" or previous in (path.replace("/boost_pause/", "/boost/"),
-                                                       path.replace("/boost_pause/", "/boost_open/"))
-    if path.startswith("/v1/boost/") and previous == path.replace("/boost/", "/boost_open/"):
-        return result in ("ready", "accelerated")
-    if previous == "/v1/wake" and result in ("wake_sent", "already_online"):
-        return path.startswith(("/v1/boost/", "/v1/boost_open/", "/v1/launch/", "/v1/update/"))
-    if previous.startswith("/v1/update/") and result in ("update_requested", "updating", "no_update_pending"):
-        return path in (previous.replace("/update/", "/boost/"), previous.replace("/update/", "/boost_open/"),
-                        previous.replace("/update/", "/launch/"))
-    if path.startswith("/v1/boost/") and path == previous:
-        return result == "client_starting"
-    if path.startswith("/v1/launch/") and previous == path.replace("/launch/", "/boost/"):
-        return result in ("accelerated", "boost_requested", "client_starting")
-    if path.startswith("/v1/launch/") and previous == path.replace("/launch/", "/boost_open/"):
-        return result in ("ready", "accelerated")
-    return False
-
-
-def dispatch(path, request_id, timestamp):
+def dispatch(path, request_id):
     game = GAME_PATH.fullmatch(path)
     if game:
         if game[1] == "boost_status" or not valid_target(game[1], int(game[2])):
@@ -179,19 +153,14 @@ def dispatch(path, request_id, timestamp):
         with db:
             db.execute("BEGIN IMMEDIATE")
             now = int(time.time())
-            if abs(now - int(timestamp)) > 30:
-                return "unavailable"
             db.execute("DELETE FROM requests WHERE created < ?", (now - 90 * 86400,))
             added = db.execute("INSERT OR IGNORE INTO requests VALUES (?, ?, ?, 'pending')",
                                (request_id, now, path))
             if not added.rowcount:
                 return "duplicate"
-            recent = db.execute("SELECT path, result FROM requests WHERE id != ? AND created >= ? AND result != 'busy'",
-                                (request_id, now - 30))
-            if LOCK.locked() or any(not compatible(path, prior, result) for prior, result in recent):
-                db.execute("UPDATE requests SET result='busy' WHERE id=?", (request_id,))
-                return "busy"
-        with LOCK:
+        if not LOCK.acquire(blocking=False):
+            status = "busy"
+        else:
             try:
                 if game:
                     status = game_request(game[1], int(game[2]))
@@ -201,9 +170,11 @@ def dispatch(path, request_id, timestamp):
                     status = shutdown()
             except (OSError, ValueError, subprocess.SubprocessError):
                 status = "unavailable"
-            with db:
-                db.execute("UPDATE requests SET result=? WHERE id=?", (status, request_id))
-            return status
+            finally:
+                LOCK.release()
+        with db:
+            db.execute("UPDATE requests SET result=? WHERE id=?", (status, request_id))
+        return status
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -242,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
                 READ_SLOT.release()
             return self.reply(200, data)
         try:
-            status = dispatch(self.path, rid, stamp)
+            status = dispatch(self.path, rid)
         except sqlite3.Error:
             status = "unavailable"
         self.reply(200, status)
