@@ -20,8 +20,13 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 11.19.0
-      - name: Focused bridge and patch tests
-        run: pnpm test:9router-patches
+      - name: Run all 9Router bridge and patch tests
+        shell: bash
+        run: |
+          for test_file in infra/docker/casaos/9router/test-*.mjs; do
+            echo "Running $test_file"
+            node "$test_file"
+          done
       - name: Apply all patches to upstream 0.6.2 package
         shell: bash
         run: |

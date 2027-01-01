@@ -3,12 +3,12 @@
 // 1) tools[].external_web_access (Codex live web_search), even when false
 // 2) reasoning items that keep content:null alongside encrypted_content
 //    ("Could not decode the compaction blob...")
-import { chmod, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from 'node:fs/promises';
+import { bundles, checkPackage, isMain, rootArgument, writePatch } from './patch-helpers.mjs';
 
 export const MARKER = "amadeus-grok-strip-extweb-0.6.2";
 export const REASONING_MARKER = "amadeus-grok-reasoning-content-0.6.2";
-export const VERSION = "0.6.2";
+export { VERSION } from './patch-helpers.mjs';
 const HOSTED_HINT = 'new Set(["web_search","x_search","web_search_preview","file_search","image_generation","code_interpreter","mcp","local_shell"])';
 const NEEDLE1 = "if(r.has(d))return c.add(d),!0;";
 const REPL1 =
@@ -30,25 +30,6 @@ const REASONING_REPL =
   'if("reasoning"===a.type){if(!A(a.id)||"string"!=typeof a.encrypted_content)return null;/* ' +
   REASONING_MARKER +
   ' */delete c.content;Array.isArray(c.summary)||(c.summary=[]);return c;}';
-
-async function filesUnder(root) {
-  const output = [];
-  async function walk(dir) {
-    let entries;
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile() && path.endsWith(".js")) output.push(path);
-    }
-  }
-  await walk(root);
-  return output;
-}
 
 export function patchGrokStripExtwebSource(source) {
   let out = source;
@@ -73,8 +54,7 @@ export function patchGrokStripExtwebSource(source) {
 
 async function findCandidates(root) {
   const candidates = [];
-  for (const path of await filesUnder(root)) {
-    const source = await readFile(path, "utf8");
+  for await (const { path, source } of bundles(root, { skipUnreadable: true })) {
     const relevant =
       source.includes(HOSTED_HINT) ||
       source.includes(REASONING_NEEDLE) ||
@@ -97,15 +77,7 @@ async function findCandidates(root) {
 }
 
 export async function install(root, mode = "verify", { checkVersion = true } = {}) {
-  const packageJsonPath = join(root, "package.json");
-  try {
-    const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
-    if (checkVersion && packageJson.version !== VERSION) {
-      throw new Error(`9router_version_mismatch:${packageJson.version}`);
-    }
-  } catch (err) {
-    if (checkVersion) throw err;
-  }
+  if (checkVersion) await checkPackage(root);
   const candidates = await findCandidates(root);
   if (candidates.length < 1) throw new Error("grok_strip_extweb_bundle_count:0");
   const touched = [];
@@ -125,9 +97,7 @@ export async function install(root, mode = "verify", { checkVersion = true } = {
       touched.push(candidate.path);
       continue;
     }
-    const permissions = (await stat(candidate.path)).mode & 0o777;
-    await writeFile(candidate.path, output);
-    await chmod(candidate.path, permissions);
+    await writePatch(candidate.path, output);
     const verify = await readFile(candidate.path, "utf8");
     if (
       !verify.includes(MARKER) ||
@@ -141,11 +111,8 @@ export async function install(root, mode = "verify", { checkVersion = true } = {
   return touched;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const root = process.argv[process.argv.indexOf("--root") + 1];
-  if (!root) {
-    throw new Error("usage: patch-grok-strip-external-web-access.mjs --root PATH [--apply] [--allow-version-drift]");
-  }
+if (isMain(import.meta.url)) {
+  const root = rootArgument(' [--apply] [--allow-version-drift]');
   const paths = await install(root, process.argv.includes("--apply") ? "apply" : "verify", {
     checkVersion: !process.argv.includes("--allow-version-drift"),
   });

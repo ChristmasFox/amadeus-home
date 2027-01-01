@@ -1,6 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain, patchServerFile } from './patch-helpers.mjs';
 
 // Embedded into two separate webpack modules. Keep this helper self-contained.
 // Accept the same ordered strings as the Codex adapter without mutating the
@@ -82,11 +80,10 @@ export function patch(source) {
       }`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const root = process.argv[2];
-  if (JSON.parse(readFileSync(join(root, 'package.json'))).version !== '0.6.2') throw Error('unexpected_version');
-  const file = join(root, 'app/.next-cli-build/server/app/api/v1/images/generations/route.js');
-  const patched = patch(readFileSync(file, 'utf8'));
-  new Function(patched);
-  writeFileSync(file, patched);
+if (isMain(import.meta.url)) {
+  await patchServerFile(process.argv[2], 'app/api/v1/images/generations/route.js', source => {
+    const patched = patch(source);
+    new Function(patched);
+    return patched;
+  });
 }

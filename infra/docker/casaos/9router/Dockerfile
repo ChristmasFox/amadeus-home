@@ -22,6 +22,7 @@ COPY infra/docker/casaos/9router/asr-bridge.mjs /opt/amadeus/asr-bridge.mjs
 COPY infra/docker/casaos/9router/tts-bridge.mjs /opt/amadeus/tts-bridge.mjs
 COPY apps/qwen3-tts-service/kurisu_style.json /opt/amadeus/kurisu_style.json
 COPY infra/docker/casaos/9router/start-9router.mjs /opt/amadeus/start-9router.mjs
+COPY infra/docker/casaos/9router/patch-helpers.mjs /opt/amadeus/patch-helpers.mjs
 COPY infra/docker/casaos/9router/patch-selfhosted-tts-style.mjs /opt/amadeus/patch-selfhosted-tts-style.mjs
 RUN node /opt/amadeus/patch-selfhosted-tts-style.mjs --root /usr/local/lib/node_modules/9router
 COPY infra/docker/casaos/9router/patch-fish-audio-opus.mjs /opt/amadeus/patch-fish-audio-opus.mjs

@@ -1,6 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain, patchServerFile } from './patch-helpers.mjs';
 
 // Chat to Responses drops later system messages. At the Codex boundary the
 // original system context is either instructions or leading developer input.
@@ -78,11 +76,6 @@ export function patch(source) {
   return source.replace(anchor, () => replacement);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const root = resolve(process.argv[2]);
-  if (JSON.parse(readFileSync(resolve(root, 'package.json'))).version !== '0.6.2') throw Error('unexpected_version');
-  const file = resolve(root, 'app/.next-cli-build/server/chunks/5330.js');
-  const source = readFileSync(file, 'utf8');
-  const next = patch(source);
-  if (source !== next) writeFileSync(file, next);
+if (isMain(import.meta.url)) {
+  await patchServerFile(process.argv[2], 'chunks/5330.js', patch);
 }

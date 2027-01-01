@@ -1,6 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain, patchServerFile } from './patch-helpers.mjs';
 
 // OpenAI accepts JSON. Forcing SSE when its executor sends JSON runs the
 // stream finalizer on an ordinary response and corrupts the JSON document.
@@ -16,10 +14,6 @@ export function patch(source) {
   return source.replace(original, replacement);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const root = resolve(process.argv[2]);
-  if (JSON.parse(readFileSync(resolve(root, 'package.json'))).version !== '0.6.2') throw Error('unexpected_version');
-  const file = resolve(root, 'app/.next-cli-build/server/chunks/8895.js');
-  const source = readFileSync(file, 'utf8');
-  writeFileSync(file, patch(source));
+if (isMain(import.meta.url)) {
+  await patchServerFile(process.argv[2], 'chunks/8895.js', patch);
 }
