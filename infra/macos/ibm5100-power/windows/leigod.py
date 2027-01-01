@@ -6,10 +6,10 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parent
 BUNDLE = ROOT / "leigod"
-# Amadeus Link v0.5.0, collector/src/booster. Keep the deployed copy independent of a checkout.
+# Amadeus Link f35b805ce83b, collector/src/booster. Keep the deployed copy independent of a checkout.
 ENGINE = {
-    "control.ps1": "29010702a49aa0333bf2dbd03c650527af7dd2e0d2e1bbf522592f53e59e1122",
-    "Window.cs": "237e34b07a230a99a4eb376796317e734684cc474cf970a7b51e61bdf2100d17",
+    "control.ps1": "06123ee776cc48c83cf20dde493f0edd3ce4da7db264718329c554e843066582",
+    "Window.cs": "abc982705f7895d2e34404a8e0d3cd29a673103bb45529ceb556b5726fe8af4a",
 }
 
 
