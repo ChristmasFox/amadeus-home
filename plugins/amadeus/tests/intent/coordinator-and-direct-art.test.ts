@@ -574,14 +574,16 @@ test('direct Mayuri image creation falls back to verbatim brief.request when wor
   assert.ok(logs.includes('amadeus delegation image verbatim_passthrough'));
 });
 
-test('IntentCoordinator.directToolsFor exposes active tool_domain and workshop art tools only while bound', () => {
+test('IntentCoordinator.directToolsFor keeps WhatsApp group chat tools static while exposing DM chat and workshop art tools', () => {
   const coordinator = new IntentCoordinator();
-  const sessionKey = 'agent:main:whatsapp:group:120363999@g.us:thread:whatsapp-account-secondary';
+  const groupSession = 'agent:main:whatsapp:group:120363999@g.us:thread:whatsapp-account-secondary';
+  const dmSession = 'agent:main:whatsapp:secondary:direct:+15550100001';
   const dummyIntent = { kind: 'skipped', reason: 'off' } as const;
 
-  assert.deepEqual(coordinator.directToolsFor(sessionKey), []);
+  assert.deepEqual(coordinator.directToolsFor(groupSession), []);
+  assert.deepEqual(coordinator.directToolsFor(dmSession), []);
 
-  coordinator.bindSession(sessionKey, {
+  coordinator.bindSession(groupSession, {
     messageId: 'm1',
     mode: 'active',
     intent: dummyIntent,
@@ -591,9 +593,21 @@ test('IntentCoordinator.directToolsFor exposes active tool_domain and workshop a
       directTools: ['pubg_query_stats', 'pubg_search_matches'],
     },
   });
-  assert.deepEqual(coordinator.directToolsFor(sessionKey), ['pubg_query_stats', 'pubg_search_matches']);
+  assert.deepEqual(coordinator.directToolsFor(groupSession), []);
 
-  coordinator.bindSession(sessionKey, {
+  coordinator.bindSession(dmSession, {
+    messageId: 'm1-dm',
+    mode: 'active',
+    intent: dummyIntent,
+    route: {
+      kind: 'chat',
+      toolDomain: 'pubg',
+      directTools: ['pubg_query_stats', 'pubg_search_matches'],
+    },
+  });
+  assert.deepEqual(coordinator.directToolsFor(dmSession), ['pubg_query_stats', 'pubg_search_matches']);
+
+  coordinator.bindSession(dmSession, {
     messageId: 'm2',
     mode: 'shadow',
     intent: dummyIntent,
@@ -603,9 +617,9 @@ test('IntentCoordinator.directToolsFor exposes active tool_domain and workshop a
       directTools: ['pubg_query_stats'],
     },
   });
-  assert.deepEqual(coordinator.directToolsFor(sessionKey), []);
+  assert.deepEqual(coordinator.directToolsFor(dmSession), []);
 
-  coordinator.bindSession(sessionKey, {
+  coordinator.bindSession(groupSession, {
     messageId: 'm3',
     mode: 'active',
     intent: dummyIntent,
@@ -616,8 +630,8 @@ test('IntentCoordinator.directToolsFor exposes active tool_domain and workshop a
       promptHint: 'hint',
     },
   });
-  assert.ok(coordinator.directToolsFor(sessionKey).includes('image_generate'));
+  assert.ok(coordinator.directToolsFor(groupSession).includes('image_generate'));
 
-  coordinator.clearSession(sessionKey);
-  assert.deepEqual(coordinator.directToolsFor(sessionKey), []);
+  coordinator.clearSession(groupSession);
+  assert.deepEqual(coordinator.directToolsFor(groupSession), []);
 });

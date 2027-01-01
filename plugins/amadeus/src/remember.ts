@@ -366,7 +366,7 @@ export function registerRemember(api: OpenClawPluginApi, dependencies: RememberD
         const hint = gameHint(query, slots);
         if (!hint) return rule;
         api.logger.info('amadeus group game schedule attached');
-        return { appendSystemContext: rule.appendSystemContext + '\n' + hint };
+        return { ...rule, prependContext: hint };
       }).catch(() => rule);
     }
   });

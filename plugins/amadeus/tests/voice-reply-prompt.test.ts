@@ -357,3 +357,52 @@ test('Jev intent hints guide reply modality, group silence, and workshop turns o
   const afterReset = build({}, { runId: 'r-after-reset', sessionKey, channel: 'whatsapp' }).prependContext;
   assert.doesNotMatch(afterReset, /前置意图判定/);
 });
+
+test('WhatsApp group appendSystemContext stays identical across tool_domain, art context, and animation failure turns', async (t) => {
+  const coordinator = getIntentCoordinator();
+  t.after(() => coordinator.resetForTesting());
+  const hooks = setup();
+  const build = hooks.get('before_prompt_build')!;
+  const group = [...TEST_GROUP_IDS][0]!;
+  const sessionKey = 'agent:main:whatsapp:group:' + group;
+  const dummyIntent = { kind: 'skipped' as const, reason: 'off' as const };
+
+  const baseline = build({}, { runId: 'stable-base', sessionKey, channel: 'whatsapp' });
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm-homelab',
+    mode: 'active',
+    intent: dummyIntent,
+    route: { kind: 'chat', toolDomain: 'homelab_ops', toolPromptHint: '前置意图判定：本轮为运维请求。' },
+  });
+  const homelab = build({}, { runId: 'stable-homelab', sessionKey, channel: 'whatsapp' });
+  assert.equal(homelab.appendSystemContext, baseline.appendSystemContext);
+  assert.match(homelab.prependContext, /前置意图判定：本轮为运维请求/);
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm-none',
+    mode: 'active',
+    intent: dummyIntent,
+    route: { kind: 'chat', toolDomain: 'none', toolPromptHint: '前置意图判定：本轮为普通对话。' },
+  });
+  deliveryRuns.start({ runId: 'stable-art', sessionKey, channel: 'whatsapp', origin: 'external_user' }, {
+    brief: {
+      group,
+      sender: 'main',
+      messageId: 'm-art-brief',
+      request: '进度呢',
+      author: 'main',
+      orders: { scope: 'main', recent: () => [{ medium: 'sticker', status: 'working' }], record() {} },
+    },
+  });
+  const withBrief = build({}, { runId: 'stable-art', sessionKey, channel: 'whatsapp' });
+  assert.equal(withBrief.appendSystemContext, baseline.appendSystemContext);
+  assert.match(withBrief.prependContext, /追问对应委托时以本轮提供的实际进度为准/);
+  assert.match(withBrief.prependContext, /贴纸·处理中/);
+
+  deliveryRuns.claimAnimation('stable-art', sessionKey);
+  deliveryRuns.failAnimation('stable-art', 'raw', 'render');
+  const afterFailure = build({}, { runId: 'stable-after-fail', sessionKey, channel: 'whatsapp' });
+  assert.equal(afterFailure.appendSystemContext, baseline.appendSystemContext);
+  assert.match(afterFailure.prependContext, /GIF 转换为 WhatsApp 视频时出错/);
+});

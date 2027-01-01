@@ -252,6 +252,7 @@ export class IntentCoordinator {
     const bound = this.turnIntentFor(sessionKey);
     if (!bound || bound.mode !== 'active') return [];
     if (bound.route.kind === 'chat' && bound.route.directTools?.length) {
+      if (/:whatsapp:(?:[^:]+:)?group:/u.test(sessionKey)) return [];
       return bound.route.directTools;
     }
     if (bound.route.kind === 'workshop_model_turn') {

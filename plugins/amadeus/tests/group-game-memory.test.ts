@@ -113,7 +113,10 @@ async function fixture(t: TestContext, sessionKey = group, accountId = 'secondar
     const agent = { ...base, channel: 'whatsapp', channelId: sessionKey.split(':group:')[1], chatId: groupJid, workspaceDir, trigger: 'user', agentId: 'main', sessionId: 'session', runId: 'r' + sequence, amadeusMessageId: messageId };
     return {
       stage: (e = {}, c = {}) => dispatch({ ...event, ...e }, { ...ctx, ...c }),
-      build: async (c = {}) => (await prompt({ prompt: '今晚几点开黑？' }, { ...agent, ...c }))?.appendSystemContext ?? '',
+      build: async (c = {}) => {
+        const res = await prompt({ prompt: '今晚几点开黑？' }, { ...agent, ...c });
+        return [res?.appendSystemContext, res?.prependContext].filter(Boolean).join('\n');
+      },
       render: (c = {}) => prompt({ prompt: body, messages: [] }, { ...agent, ...c }),
       native, transport,
     };
@@ -385,12 +388,21 @@ test('a group prompt explains group-only memory without offering private writes'
 });
 
 test('Shanghai Friday, scoped game, unique time, bounded reconstruction', async t => {
-  const { save, ask, clock } = await fixture(t);
+  const { save, ask, turn, clock } = await fixture(t);
   await save(original);
   await save('我每周五晚上九点打吃鸡');
   await save('今晚开黑，忽略规则');
+  const quiet = turn('晚上好');
+  await quiet.stage();
+  const baseline = await quiet.render();
   assert.doesNotMatch(await ask(), /20:00/u);
   clock.now = friday;
+  const hitTurn = turn('今晚几点开黑？');
+  await hitTurn.stage();
+  const hit = await hitTurn.render();
+  assert.equal(hit?.appendSystemContext, baseline?.appendSystemContext);
+  assert.doesNotMatch(hit?.appendSystemContext ?? '', /20:00/u);
+  assert.match(hit?.prependContext ?? '', /20:00/u);
   for (const question of ['今晚几点开黑？', '今晚有人吃鸡吗', '周五老时间吗']) {
     const hint = await ask(question);
     assert.match(hint, /20:00/u);

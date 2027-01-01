@@ -43,7 +43,7 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'steam_get_achievements',
       'steam_friends_status',
     ],
-    promptHint: '前置意图判定：本轮为 Steam 查询，核心 steam_* 工具已直接展开，可直接调用。',
+    promptHint: '前置意图判定：本轮为 Steam 查询，优先使用对应的 steam_* 工具（目录中的工具可用 tool_search / tool_call 调用）。',
   },
   market: {
     directTools: [
@@ -53,11 +53,11 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'amadeus_market_session',
       'amadeus_market_movers',
     ],
-    promptHint: '前置意图判定：本轮为市场行情查询，核心 amadeus_market_* 工具已直接展开，可直接调用。',
+    promptHint: '前置意图判定：本轮为市场行情查询，优先使用对应的 amadeus_market_* 工具（目录中的工具可用 tool_search / tool_call 调用）。',
   },
   web_search: {
     directTools: ['web_search', 'web_fetch', 'amadeus_web_image'],
-    promptHint: '前置意图判定：本轮需要联网检索或抓图，web_search / web_fetch / amadeus_web_image 已直接展开。',
+    promptHint: '前置意图判定：本轮需要联网检索或抓图，可直接调用 web_search / web_fetch / amadeus_web_image。',
   },
   homelab_ops: {
     directTools: [
@@ -90,11 +90,11 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
   },
   media_nas: {
     directTools: ['amadeus_nas', 'amadeus_media_organize'],
-    promptHint: '前置意图判定：本轮为 NAS 或媒体整理请求，amadeus_nas / amadeus_media_organize 已直接展开。',
+    promptHint: '前置意图判定：本轮为 NAS 或媒体整理请求，优先使用 amadeus_nas / amadeus_media_organize（目录中的工具可用 tool_search / tool_call 调用）。',
   },
   memory: {
     directTools: ['memory_search', 'memory_get', 'amadeus_remember'],
-    promptHint: '前置意图判定：本轮涉及记忆检索或记录，memory_search / memory_get / amadeus_remember 已直接展开。',
+    promptHint: '前置意图判定：本轮涉及记忆检索或记录，优先使用 memory_search / memory_get / amadeus_remember（目录中的工具可用 tool_search / tool_call 调用）。',
   },
   art: {
     directTools: ['amadeus_sticker', 'image_generate', 'amadeus_animation', 'amadeus_image_upscale'],

@@ -168,10 +168,19 @@ export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: Amade
     });
     const events = sessionEvents(config, context.sessionKey);
     if (events) {
-      const build = (records: string) => ({
-        appendSystemContext: [snippet, eventRule, '本群聊天有实质进展才可用 amadeus_remember，scope=public，text 填事件摘要，event 填 {"action":"start","title":"短标题"} 或 {"action":"advance","token":"原样复制"}，结束用 end。不要填顶层 action。只追问就自然回答。'].filter(Boolean).join('\n'),
-        ...(records ? { prependContext: '研究所日常记录（仅供参考）：\n' + records } : {}),
-      });
+      const build = (records: string) => {
+        const prepend = [
+          snippet,
+          records ? '研究所日常记录（仅供参考）：\n' + records : undefined,
+        ].filter(Boolean).join('\n\n');
+        return {
+          appendSystemContext: [
+            eventRule,
+            '本群聊天有实质进展才可用 amadeus_remember，scope=public，text 填事件摘要，event 填 {"action":"start","title":"短标题"} 或 {"action":"advance","token":"原样复制"}，结束用 end。不要填顶层 action。只追问就自然回答。',
+          ].join('\n'),
+          ...(prepend ? { prependContext: prepend } : {}),
+        };
+      };
       const id = (context as { amadeusMessageId?: string }).amadeusMessageId;
       if (context.sessionKey && !allowGroupBackground(getIntentCoordinator(), context.sessionKey, id)) return build('');
       const memory = context.sessionKey && id ? turnMeaning(context.sessionKey, id)?.memory : undefined;
@@ -179,6 +188,7 @@ export function registerLabLifeStatePrompt(api: OpenClawPluginApi, config: Amade
         return events.recall(event.prompt, structured(api.config, GROUP_CHAT_MODEL)).then(build);
       return build(events.render());
     }
-    return snippet ? { appendSystemContext: snippet } : undefined;
+    if (!snippet) return undefined;
+    return isGroup ? { prependContext: snippet } : { appendSystemContext: snippet };
   });
 }

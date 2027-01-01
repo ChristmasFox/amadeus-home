@@ -344,16 +344,15 @@ test('reset hook writes per-session isolated digests without cross-session leaka
 
     const inject = (sessionKey: string) => hooks.get('before_prompt_build')!({}, { sessionKey, workspaceDir: dir });
     const groupInjected = inject(GROUP);
-    assert.doesNotMatch(groupInjected.appendSystemContext, /四排吃鸡/u);
+    assert.equal(groupInjected.appendSystemContext, undefined);
     assert.match(groupInjected.prependContext, /四排吃鸡/u);
     assert.doesNotMatch(groupInjected.prependContext, /NAS 硬盘休眠/u);
-    assert.match(groupInjected.appendSystemContext, new RegExp(SESSION_DIGEST_HEADER.slice(0, 12), 'u'));
-    assert.doesNotMatch(groupInjected.appendSystemContext, /NAS 硬盘休眠/u);
+    assert.match(groupInjected.prependContext, new RegExp(SESSION_DIGEST_HEADER.slice(0, 12), 'u'));
     groupNote = '- (2026-10-31) 群聊改约周末一起看电影';
     hooks.get('before_reset')!({ messages: [{ role: 'user', content: '群聊改约周末一起看电影，记得提前准备投影仪。' }, { role: 'assistant', content: '没问题，周末一起看电影。' }] }, { sessionKey: GROUP, workspaceDir: dir });
     await waitForWrites(4);
     const refreshed = inject(GROUP);
-    assert.equal(refreshed.appendSystemContext, groupInjected.appendSystemContext);
+    assert.equal(refreshed.appendSystemContext, undefined);
     assert.match(refreshed.prependContext, /周末一起看电影/u);
     const dmInjected = inject(DM);
     assert.match(dmInjected.appendSystemContext, /NAS 硬盘休眠/u);

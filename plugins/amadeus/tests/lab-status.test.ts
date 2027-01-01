@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { discoverLabPersonas } from '../src/lab-personas.js';
 import { postSoulReader } from '../src/lab-post.js';
-import { LabLifeStateStore, renderLifeStatePromptContext, STATUS_TTL_MS } from '../src/lab-life-state.js';
+import { LabLifeStateStore, registerLabLifeStatePrompt, renderLifeStatePromptContext, STATUS_TTL_MS } from '../src/lab-life-state.js';
 import { buildStatusJidList, buildStatusPostPrompt, LabStatusController } from '../src/lab-status.js';
 import { buildLabChatterPrompt, LabChatterController, localClockParts } from '../src/lab-chatter.js';
 
@@ -381,4 +381,57 @@ test('status and chatter image prompts specify 2011 Steins;Gate TV anime style w
     assert.match(prompt, /橄榄绿色沙发.*米色折帘.*昏暗的实验区/u);
     assert.match(prompt, /2011 Steins;Gate TV anime style/u);
   }
+});
+
+test('registerLabLifeStatePrompt keeps group appendSystemContext static across status updates while DMs retain appendSystemContext', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'lab-life-prompt-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'lab-life-state.json');
+  const targetFile = join(dir, 'main-group');
+  const mainGroup = '120363999000@g.us';
+  await writeFile(targetFile, mainGroup);
+
+  let hook!: (event: object, context: object) => { appendSystemContext?: string; prependContext?: string } | undefined;
+  const api = {
+    config: {},
+    pluginConfig: { labLifeStateFile: file, labChatterGroupTargetFile: targetFile },
+    on(event: string, cb: typeof hook) {
+      if (event === 'before_prompt_build') hook = cb;
+    },
+    logger: { info() {}, warn() {} },
+  } as never;
+  registerLabLifeStatePrompt(api);
+
+  const mainSession = `agent:main:whatsapp:group:${mainGroup}:thread:whatsapp-account-secondary`;
+  const otherGroupSession = 'agent:main:whatsapp:group:120363111000@g.us:thread:whatsapp-account-secondary';
+  const dmSession = 'agent:main:whatsapp:secondary:direct:+15550100001';
+
+  const beforeMain = hook({ prompt: '' }, { sessionKey: mainSession, channel: 'whatsapp' });
+  const beforeOther = hook({ prompt: '' }, { sessionKey: otherGroupSession, channel: 'whatsapp' });
+  assert.equal(beforeOther, undefined);
+
+  const store = new LabLifeStateStore(file);
+  const nowMs = Date.now();
+  store.recordStatus({
+    id: 'S-live',
+    agentId: 'main',
+    accountId: 'secondary',
+    displayName: 'Kurisu',
+    postedAt: nowMs - 60_000,
+    caption: '刚泡好黑咖啡',
+    perspective: 'pov',
+  }, nowMs);
+
+  const afterMain = hook({ prompt: '' }, { sessionKey: mainSession, channel: 'whatsapp' });
+  assert.equal(afterMain?.appendSystemContext, beforeMain?.appendSystemContext);
+  assert.match(afterMain?.prependContext ?? '', /刚泡好黑咖啡/u);
+  assert.doesNotMatch(afterMain?.appendSystemContext ?? '', /刚泡好黑咖啡/u);
+
+  const afterOther = hook({ prompt: '' }, { sessionKey: otherGroupSession, channel: 'whatsapp' });
+  assert.equal(afterOther?.appendSystemContext, undefined);
+  assert.match(afterOther?.prependContext ?? '', /刚泡好黑咖啡/u);
+
+  const afterDm = hook({ prompt: '' }, { sessionKey: dmSession, channel: 'whatsapp' });
+  assert.match(afterDm?.appendSystemContext ?? '', /刚泡好黑咖啡/u);
+  assert.equal(afterDm?.prependContext, undefined);
 });
