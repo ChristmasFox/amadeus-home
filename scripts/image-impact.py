@@ -13,15 +13,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+from lab_path_scope import OPENCLAW_DOCKER, PLUGIN_ROOTS, WORKSPACE_FILES
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILES = {
-    "openclaw": "infra/docker/casaos/openclaw/Dockerfile",
+    "openclaw": OPENCLAW_DOCKER + "Dockerfile",
     "gate": "apps/pubg-saas/Dockerfile",
 }
-WORKSPACE_GLOBALS = {".dockerignore", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
+WORKSPACE_GLOBALS = {".dockerignore", *WORKSPACE_FILES}
 IMAGE_ROOT_PACKAGES = {
-    "openclaw": ("plugins/amadeus", "plugins/pubg"),
+    "openclaw": tuple(root.rstrip("/") for root in PLUGIN_ROOTS.values()),
     "gate": ("apps/pubg-saas",),
 }
 

@@ -18,6 +18,10 @@ import tempfile
 from datetime import datetime, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from lab_path_scope import (  # noqa: E402
+    IDENTITY, OPENCLAW, PLUGIN_ROOTS, RELEASE_FILES, SOURCE_ROOTS, WORKSPACE_FILES,
+    is_runtime_source,
+)
 from gate_autopilot import (  # noqa: E402
     GATE_FROZEN,
     APPROVAL_SCHEMA as GATE_APPROVAL_SCHEMA,
@@ -45,12 +49,10 @@ SENSITIVE = (
     ".github/", "infra/", "scripts/deploy-", "scripts/release-",
     "scripts/host-profile", "scripts/patch-", "scripts/migrate-",
     "scripts/backup", "scripts/pubg-saas-backup", "scripts/notify-owner",
-    "scripts/goal-", "scripts/devctl", "integrations/openclaw/openclaw.json",
-    "integrations/openclaw/workspace/AGENTS.md", "VERSION", "RELEASE_NOTES.md",
+    "scripts/goal-", "scripts/devctl", OPENCLAW + "openclaw.json",
+    OPENCLAW + "workspace/AGENTS.md", *RELEASE_FILES,
     "apps/pubg-saas/src/infrastructure/postgres/migrations/",
 )
-SOURCE_ROOTS = ("plugins/", "packages/identity/",
-                "integrations/openclaw/")
 LEVELS = ("edit", "task", "phase", "release")
 
 
@@ -126,18 +128,12 @@ def scope_kind(paths: list[str]) -> tuple[bool, bool, str]:
     selection are separate decisions.
     """
     lab = any(p.startswith(SOURCE_ROOTS) for p in paths)
-    gate = any(p.startswith(("apps/pubg-saas/", "packages/identity/")) for p in paths)
+    gate = any(p.startswith(("apps/pubg-saas/", IDENTITY)) for p in paths)
     if not lab:
         return lab, gate, "not-affected"
-    # Workspace prompts and Skills are runtime inputs, even when Markdown.
-    runtime = [p for p in paths if p.startswith(SOURCE_ROOTS) and
-               not p.endswith((".json.example", "README.md")) and
-               (not p.endswith(".md") or p.startswith((
-                   "integrations/openclaw/workspace/", "plugins/pubg/skills/",
-                   "plugins/amadeus/skills/")))]
-    if not runtime:
+    if not any(is_runtime_source(p) for p in paths):
         return lab, gate, "no-runtime-change"
-    if any(p.startswith(SENSITIVE) or p in {"VERSION", "RELEASE_NOTES.md"} for p in paths):
+    if any(p.startswith(SENSITIVE) for p in paths):
         return lab, gate, "requires-separate-review"
     if not all(p.startswith(SOURCE_ROOTS) or p.startswith(("docs/", ".agent/")) or p in {"AGENTS.md", ".gitignore"} for p in paths):
         return lab, gate, "mixed-or-unknown-scope"
@@ -147,7 +143,7 @@ def scope_kind(paths: list[str]) -> tuple[bool, bool, str]:
 def fingerprint(paths: list[str], level: str, base: str) -> str:
     # Hash real worktree contents and the full HEAD, not a user-supplied cache
     # key. Changes to dependencies or test definitions invalidate reuse.
-    common = ("pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json",
+    common = (*WORKSPACE_FILES, "scripts/lab_path_scope.py",
               "scripts/developer-workflow.sh", "scripts/devctl.py", "scripts/run-check.sh",
               "docs/VALIDATION_MATRIX.md", "AGENTS.md")
     entries = []
@@ -381,9 +377,8 @@ def execute(command: list[str], label: str, dry_run: bool) -> None:
 
 PACKAGE_DIRS = (
     ("apps/pubg-saas/", "@agent/pubg-saas"),
-    ("plugins/amadeus/", "@agent/amadeus-plugin"),
-    ("plugins/pubg/", "@agent/pubg-plugin"),
-    ("packages/identity/", "@agent/identity"),
+    *((root, f"@agent/{name}-plugin") for name, root in PLUGIN_ROOTS.items()),
+    (IDENTITY, "@agent/identity"),
 )
 
 

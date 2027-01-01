@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from lab_ci_scope import scope_for, select
+from lab_path_scope import is_lab_source, is_runtime_source, workflow_group
 
 
 class ScopeTests(unittest.TestCase):
@@ -33,6 +34,31 @@ class ScopeTests(unittest.TestCase):
                      "plugins/pubg/src/daily-review-service.ts", "pnpm-lock.yaml", "docs/script.py",
                      "packages/identity/src/i.ts", "plugins/amadeus/package.json", "scripts/new.py"):
             self.assertEqual(scope_for(docs + [path]), "full", path)
+
+    def test_shared_path_boundaries(self):
+        # A focused suite, candidate input and local runtime change are distinct decisions.
+        cases = [
+            ("plugins/pubg/src/a.ts", "pubg", True, True, "pubg"),
+            ("plugins/amadeus/skills/a/SKILL.md", "amadeus", True, True, "amadeus"),
+            ("plugins/amadeus/src/README.md", "amadeus", True, False, "amadeus"),
+            ("plugins/pubg/src/", "full", True, True, "pubg"),
+            ("plugins/pubg-extra/src/a.ts", "full", False, True, "-"),
+            ("packages/identity/src/a.ts", "full", False, True, "identity"),
+            ("integrations/openclaw/workspace/a.md", "full", True, True, "openclaw"),
+            ("integrations/openclaw/a.json.example", "full", True, False, "openclaw"),
+            ("infra/docker/casaos/openclaw/Dockerfile", "full", True, False, "openclaw"),
+            ("scripts/deploy-openclaw.sh.bak", "full", False, False, "-"),
+            ("scripts/openclaw-voice-a.mjs", "full", True, False, "voice"),
+            ("scripts/openclaw-voice-a.md", "full", True, False, "-"),
+            ("pnpm-workspace.yaml", "full", True, False, "workspace"),
+            ("VERSION", "full", False, False, "release"),
+        ]
+        for path, ci, candidate, runtime, local in cases:
+            with self.subTest(path=path):
+                self.assertEqual(scope_for([path]), ci)
+                self.assertEqual(is_lab_source(path), candidate)
+                self.assertEqual(is_runtime_source(path), runtime)
+                self.assertEqual(workflow_group(path), local)
 
     def test_history(self):
         with tempfile.TemporaryDirectory() as tmp:

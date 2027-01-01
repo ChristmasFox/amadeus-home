@@ -4,18 +4,20 @@ import os
 import re
 import subprocess
 
+from lab_path_scope import PLUGIN_ROOTS, RELEASE_FILES, plugin_for
+
 REPO = "ChristmasFox/amadeus-lab"
 STEAM_PLAYTIME_INPUTS = {
-    "plugins/pubg/src/index.ts",
-    "plugins/pubg/src/daily-review.ts",
-    "plugins/pubg/src/daily-review-service.ts",
+    PLUGIN_ROOTS["pubg"] + "src/index.ts",
+    PLUGIN_ROOTS["pubg"] + "src/daily-review.ts",
+    PLUGIN_ROOTS["pubg"] + "src/daily-review-service.ts",
 }
 
 
 def scope_for(paths):
     if not paths:
         return "full"
-    if set(paths) == {"VERSION", "RELEASE_NOTES.md"}:
+    if set(paths) == set(RELEASE_FILES):
         return "release"
     plugins = set()
     for path in paths:
@@ -27,10 +29,10 @@ def scope_for(paths):
             if not path.endswith(".md"):
                 plugins.add("amadeus")
             continue
-        match = re.fullmatch(r"plugins/(amadeus|pubg)/(?:src|tests|skills)/.+", path)
-        if not match:
+        name = plugin_for(path)
+        if not name or not re.fullmatch(r"(?:src|tests|skills)/.+", path[len(PLUGIN_ROOTS[name]):]):
             return "full"
-        plugins.add(match[1])
+        plugins.add(name)
     if not plugins:
         return "docs"
     return plugins.pop() if len(plugins) == 1 else "full"

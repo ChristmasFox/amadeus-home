@@ -100,7 +100,8 @@ with tempfile.TemporaryDirectory(prefix="lab-pinned-") as temporary:
     repo = home / "source"
     script = repo / "scripts/lab-auto-release.py"
     script.parent.mkdir(parents=True)
-    script.write_bytes((ROOT / "scripts/lab-auto-release.py").read_bytes())
+    for name in (script.name, "lab_path_scope.py"):
+        (script.parent / name).write_bytes((ROOT / "scripts" / name).read_bytes())
     auto.git(repo, "init", "-b", "main")
     auto.git(repo, "remote", "add", "origin", str(repo))
     auto.git(repo, "add", "scripts")

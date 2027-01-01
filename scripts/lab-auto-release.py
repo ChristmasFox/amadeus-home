@@ -16,6 +16,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, TextIO
 
+from lab_path_scope import LAB_PATH_FILES, LAB_PATH_PREFIXES, is_lab_source
+
 REPOSITORY = "ChristmasFox/amadeus-lab"
 REMOTE = "origin"
 BRANCH = "main"
@@ -27,22 +29,6 @@ WORKTREE_NAME = "release-worktree"
 MAX_DEPLOY_ATTEMPTS = 3
 STATE_SCHEMA_V1 = "lab-main-auto-release/v1"
 STATE_SCHEMA = "lab-main-auto-release/v2"
-LAB_PATH_PREFIXES = (
-    "plugins/amadeus/",
-    "plugins/pubg/",
-    "integrations/openclaw/",
-    "infra/docker/casaos/openclaw/",
-    # Version-pinned OpenClaw/WhatsApp runtime patches and their shared helpers.
-    "scripts/patch-openclaw-",
-    "scripts/test-patch-openclaw-",
-    "scripts/openclaw-voice-",
-)
-LAB_PATH_FILES = {
-    "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
-    "scripts/deploy-openclaw.sh", "scripts/openclaw_prepare.py", "scripts/openclaw_telemetry_mount.py",
-    "scripts/lab_release_smoke.py",
-}
-
 
 
 class AutomationError(RuntimeError):
@@ -173,10 +159,7 @@ def lab_source_changes(root: Path, previous_sha: str, current_sha: str) -> list[
         raise AutomationError("last processed Lab main commit is not an ancestor of current main")
     raw = git(root, "diff", "--name-only", f"{previous_sha}..{current_sha}")
     paths = [path for path in raw.splitlines() if path]
-    return [
-        path for path in paths
-        if path in LAB_PATH_FILES or any(path == prefix or path.startswith(prefix) for prefix in LAB_PATH_PREFIXES)
-    ]
+    return [path for path in paths if is_lab_source(path)]
 
 
 def checkout_for_sha(root: Path, sha: str) -> Path:

@@ -43,6 +43,11 @@ assert_line "$amadeus" 'CHANGE_SCOPE_WORKFLOW=AMADEUS_IDENTITY'
 presentation="$(scope plugins/amadeus/src/owner.ts)"
 assert_line "$presentation" 'CHANGE_SCOPE_LEVEL=RUNTIME'
 
+assert_line "$(scope plugins/pubg/.env.local)" 'CHANGE_SCOPE_WORKFLOW=ENV_RECREATE_NO_BUILD'
+assert_line "$(scope plugins/amadeus/src/delivery-test.ts)" 'CHANGE_SCOPE_WORKFLOW=AMADEUS_IDENTITY'
+assert_line "$(scope $'docs/two\nlines.md' 'plugins/pubg/src/a b.ts')" 'CHANGE_SCOPE_WORKFLOW=PUBG_DOMAIN_PLUGIN'
+assert_line "$(scope plugins/pubg/package.json pnpm-lock.yaml)" 'CHANGE_SCOPE_WORKFLOW=RELEASE_BUILD_REQUIRED'
+
 speech="$(scope apps/qwen3-tts-service/service.py)"
 assert_line "$speech" 'CHANGE_SCOPE_LEVEL=RUNTIME'
 assert_line "$speech" 'CHANGE_SCOPE_WORKFLOW=QWEN3_TTS'

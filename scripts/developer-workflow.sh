@@ -70,28 +70,39 @@ has_fast=0
 env_count=0
 unknown=()
 
+# Batch the shared rules once, including for diffs too large for argv.
+groups="$(printf '%s\0' "${FILES[@]-}" | python3 scripts/lab_path_scope.py)"
+read -r -a path_groups <<<"$groups"
+index=0
 for path in "${FILES[@]-}"; do
+  group="${path_groups[index]}"
+  index=$((index + 1))
   [[ -n "$path" ]] || continue
   case "$path" in
     apps/pubg-saas/*|infra/pubg-saas/*|infra/docker/casaos/9router/docker-compose.gate-local.yml|.github/workflows/pubg-saas.yml|.github/workflows/gate-9router.yml)
       has_frozen_gate=1; continue ;;
   esac
   if is_env_path "$path"; then env_count=$((env_count + 1)); continue; fi
+  case "$group" in
+    pubg) has_pubg=1; continue ;;
+    identity) has_identity=1; continue ;;
+    amadeus) has_amadeus=1; continue ;;
+    openclaw)
+      has_openclaw_deploy=1
+      [[ "$path" == */Dockerfile ]] && has_package_meta=1
+      continue ;;
+    voice) has_voice_patch=1; continue ;;
+    workspace) has_package_meta=1; continue ;;
+    release) has_fast=1; continue ;;
+  esac
   case "$path" in
-    plugins/pubg/*) has_pubg=1 ;;
-    packages/identity/*) has_identity=1 ;;
-    plugins/amadeus/*) has_amadeus=1 ;;
     apps/qwen3-tts-service/*|infra/macos/*qwen3-tts*|infra/macos/*mlx*|scripts/provision-9router-speech.py|scripts/test-provision-9router-speech.py|scripts/patch-openclaw-voice-failure.mjs|scripts/test-patch-openclaw-voice-failure.mjs) has_speech=1 ;;
     scripts/prepare-mlx-tts-poc.sh) has_speech=1 ;;
     scripts/deploy-9router-speech.sh|scripts/test-9router-speech-image.sh|scripts/prepare-9router-speech-secrets.sh|scripts/prepare-qwen-audio-tts-runtime.sh|scripts/provision-9router-qwen-asr.sh|scripts/provision-qwen-audio-tts-voice.py|scripts/test-provision-qwen-audio-tts-voice.py|scripts/smoke-qwen-audio-tts.py|scripts/test-smoke-qwen-audio-tts.py) has_router=1 ;;
     infra/docker/casaos/9router/*) has_router=1; has_package_meta=1 ;;
     infra/docker/homelab/9router/*) has_router=1 ;;
-    infra/docker/casaos/openclaw/*|integrations/openclaw/*|scripts/deploy-openclaw.sh|scripts/verify-9router-image-reference.py|scripts/patch-openclaw-heartbeat-silence.mjs)
-      has_openclaw_deploy=1
-      [[ "$path" == */Dockerfile || "$path" == Dockerfile* ]] && has_package_meta=1
-      ;;
-    scripts/patch-openclaw-channel-identity.mjs|scripts/test-patch-openclaw-heartbeat-silence.mjs) has_openclaw_deploy=1 ;;
-    scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs|scripts/openclaw-voice-*.mjs|scripts/test-delivery-boundary.mjs|scripts/test-openclaw-voice-module-bundle.sh|scripts/test-patch-openclaw-whatsapp-voice-lifecycle.mjs|scripts/test-openclaw-bilingual-voice.mjs|plugins/amadeus/src/delivery-*.ts)
+    scripts/verify-9router-image-reference.py|scripts/patch-openclaw-heartbeat-silence.mjs|scripts/patch-openclaw-channel-identity.mjs|scripts/test-patch-openclaw-heartbeat-silence.mjs) has_openclaw_deploy=1 ;;
+    scripts/patch-openclaw-whatsapp-voice-lifecycle.mjs|scripts/test-delivery-boundary.mjs|scripts/test-openclaw-voice-module-bundle.sh|scripts/test-patch-openclaw-whatsapp-voice-lifecycle.mjs|scripts/test-openclaw-bilingual-voice.mjs)
       has_voice_patch=1
       ;;
     scripts/export-tts-performance-data.py|scripts/check-tts-performance-report.py|scripts/test-openclaw-docker-cache-order.py|scripts/test-openclaw-candidate-deploy.sh|scripts/test-openclaw-speech-config.py|scripts/test-openclaw-voice-image.sh|scripts/verify-voice.sh|scripts/accept-voice.sh) has_fast=1 ;;
@@ -105,8 +116,8 @@ for path in "${FILES[@]-}"; do
     docs/OPERATION_SKULD_*|docs/SERVICE_AWARE_BACKUP_REGISTRY.json|docs/VALIDATION_MATRIX.md)
       has_skuld_docs=1
       ;;
-    package.json|*/package.json|pnpm-lock.yaml|pnpm-workspace.yaml|.dockerignore|*/Dockerfile|Dockerfile|Dockerfile.*|*/Dockerfile.*) has_package_meta=1 ;;
-    docs/*|.agent/*|.gitignore|README.md|AGENTS.md|VERSION|RELEASE_NOTES.md|scripts/check-architecture.mjs|scripts/test-check-architecture.mjs|scripts/check-secrets.sh|scripts/test-check-secrets.sh|scripts/developer-workflow.sh|scripts/test-developer-workflow.sh|scripts/notify-owner.sh|*.md|*/tests/*|*/test/*|*.test.ts|*.spec.ts) has_fast=1 ;;
+    */package.json|.dockerignore|*/Dockerfile|Dockerfile|Dockerfile.*|*/Dockerfile.*) has_package_meta=1 ;;
+    docs/*|.agent/*|.gitignore|README.md|AGENTS.md|scripts/check-architecture.mjs|scripts/test-check-architecture.mjs|scripts/check-secrets.sh|scripts/test-check-secrets.sh|scripts/developer-workflow.sh|scripts/test-developer-workflow.sh|scripts/notify-owner.sh|*.md|*/tests/*|*/test/*|*.test.ts|*.spec.ts) has_fast=1 ;;
     *) unknown+=("$path") ;;
   esac
 done
