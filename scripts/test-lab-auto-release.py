@@ -123,6 +123,9 @@ with tempfile.TemporaryDirectory(prefix="lab-pinned-") as temporary:
     initial = invoke(current)
     assert initial.returncode == 0 and "initialized" in initial.stdout, initial.stderr
     assert auto.git(tree, "rev-parse", "HEAD") == current
+    for checkout in (repo, tree):
+        changes = auto.git(checkout, "status", "--porcelain", "--untracked-files=all")
+        assert not changes, changes
     auto.git(repo, *commit, "chore(lab): release v2.0.0", "--allow-empty")
     later = auto.git(repo, "rev-parse", "HEAD")
     with patch.object(auto, "STATE_ROOT", state_dir), auto.release_lock():

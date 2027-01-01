@@ -16,6 +16,10 @@ import time
 from datetime import datetime, timezone
 from typing import Any, TextIO
 
+# Local imports must leave both checkouts clean even without a .gitignore.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from lab_path_scope import LAB_PATH_FILES, LAB_PATH_PREFIXES, is_lab_source
 
 REPOSITORY = "ChristmasFox/amadeus-lab"
@@ -544,7 +548,7 @@ def launch_worker(root: Path, lock_fd: int, expected: str) -> None:
     if not worker.is_file() or git(worktree, "rev-parse", "HEAD") != main_sha:
         raise AutomationError("invalid managed release worker checkout")
     env = dict(os.environ, LAB_AUTO_RELEASE_MANAGED="1", LAB_RELEASE_LOCK_FD=str(lock_fd))
-    result = subprocess.run([sys.executable, str(worker), "once"], cwd=worktree, env=env,
+    result = subprocess.run([sys.executable, "-B", str(worker), "once"], cwd=worktree, env=env,
                             pass_fds=(lock_fd,), timeout=21600)
     if result.returncode:
         raise AutomationError("managed release worker failed")
