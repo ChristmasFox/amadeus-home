@@ -1,6 +1,6 @@
 import { christmasDay } from './lab-christmas.js';
 import { validateAnimatedSticker } from './animated-sticker.js';
-import { lettering, type StickerOptions } from './sticker-design.js';
+import { lettering, type StickerOptions } from './sticker-render.js';
 import { stickerLimit } from './mayuri-art.js';
 import { sanitizeEntry } from './memory-store.js';
 import { createHash, randomBytes } from 'node:crypto';

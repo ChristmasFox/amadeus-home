@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { StickerDuel } from '../src/sticker-duel.js';
+import { StickerDuel } from '../src/sticker-choice.js';
 
 const actors = ['secondary', 'okabe', 'mayuri'] as const;
 test('one human sticker selects one actor across three listeners; native target sets the next seat', () => {

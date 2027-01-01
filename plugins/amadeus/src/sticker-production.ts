@@ -4,9 +4,8 @@ import { MAX_ART_PROMPT, type ReferenceMode } from './mayuri-art.js';
 import type { StickerProgress } from './drawing-theater.js';
 import type { ImageGenerationFailureReason } from './image-generation-messages.js';
 import { imageType, isGif } from './native-gif.js';
-import { lettering, type StickerOptions } from './sticker-design.js';
-import { renderStickerProofs } from './sticker-render.js';
-import { localStickerStep, type StickerLocalFailure } from './sticker-local.js';
+import { lettering, renderStickerProofs, localStickerStep, type StickerOptions,
+  type StickerLocalFailure } from './sticker-render.js';
 import { retainRejectedProofs, retainRejectedSheet } from './sticker-diagnostics.js';
 import { checkedChoices, reviewStickerProofs, sheetRequest, splitStickerSheet, StickerSheetError,
   type ProofReason, type SheetIssue, type StickerArtwork, type StickerProofRow, type StickerSheetDetail } from './sticker-sheet.js';

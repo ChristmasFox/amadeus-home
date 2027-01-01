@@ -9,7 +9,7 @@ import { mainLabGroup } from './lab-events.js';
 import { StickerAlbum } from './sticker-album.js';
 import { approvedArt, artReviewer, publicArtwork } from './sticker-jokes.js';
 import { preparePack, type StickerPack } from './sticker-pack.js';
-import { mayuriArtContext } from './sticker-persona.js';
+import { mayuriArtContext } from './sticker-stock.js';
 import { validateStaticSticker } from './animated-sticker.js';
 
 type Receipt = { providerAccepted?: boolean; messageId?: string; delivered?: boolean };

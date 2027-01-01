@@ -8,7 +8,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { LabLifeStateStore } from '../src/lab-life-state.js';
 import { groupMemoryHeader, SECTION_START, SECTION_END } from '../src/memory-store.js';
 import { groupMemoryRelativePath } from '../src/remember.js';
-import { mayuriStockPlanner } from '../src/sticker-persona.js';
+import { mayuriStockPlanner } from '../src/sticker-stock.js';
 import { stickerSource } from '../src/sticker.js';
 
 test('Mayuri plans from her complete persona and verified public context without private or other group memory', async t => {
@@ -84,7 +84,7 @@ test('both sticker routes respect full composition, creator quality and integrat
 });
 
 test('Mayuri reads the verified WhatsApp account thread first and never crosses to another session', async t => {
-  const { mayuriArtContext } = await import('../src/sticker-persona.js');
+  const { mayuriArtContext } = await import('../src/sticker-stock.js');
   const root = mkdtempSync(join(tmpdir(), 'art-thread-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const group = 'lab@g.us';

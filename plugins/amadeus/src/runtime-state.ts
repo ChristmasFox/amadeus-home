@@ -11,7 +11,7 @@ import type { Turn as GameTurn } from './group-game-turn.js';
 import type { Prepared } from './group-vectors.js';
 import type { Turn as SelfTurn } from './self.js';
 import type { SpeechFeedback } from './speech-feedback.js';
-import type { StickerDuel } from './sticker-duel.js';
+import type { StickerDuel } from './sticker-choice.js';
 import { createPowerTracker } from './capabilities/power-turns.js';
 
 // OpenClaw can dispatch, build prompts and execute tools in different plugin instances.

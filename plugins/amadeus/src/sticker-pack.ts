@@ -4,7 +4,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { getChannelRuntimeContext } from 'openclaw/plugin-sdk/channel-runtime-context';
 import { ownerRouting } from './config.js';
 import { ownerDigits } from './dm-digest.js';
-import { StickerLocalFailure } from './sticker-local.js';
+import { StickerLocalFailure } from './sticker-render.js';
 import { soundDelivery, type SoundSender } from './sound-sticker.js';
 import { stickerLimit } from './mayuri-art.js';
 
