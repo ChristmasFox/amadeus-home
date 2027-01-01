@@ -1,15 +1,14 @@
+import { runtimeState } from './runtime-state.js';
 import { isDeepStrictEqual } from 'node:util';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 
-type Call = {
+export type Call = {
   expires: number;
   params: Record<string, unknown>;
   execute: (params: Record<string, unknown>) => ReturnType<typeof textResult> | undefined;
 };
 
-// OpenClaw can run the hook and tool in separate plugin instances.
-const key = Symbol.for('amadeus.art-calls.v1');
-const calls = (globalThis as typeof globalThis & { [key]?: Map<string, Call | null> })[key] ??= new Map<string, Call | null>();
+const calls = runtimeState.artCalls;
 
 export function bindArtCall(tool: string, session: string, id: string | undefined,
   params: Call['params'], execute: Call['execute']) {

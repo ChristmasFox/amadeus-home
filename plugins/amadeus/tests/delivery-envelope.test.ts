@@ -4,8 +4,7 @@ import { decodeAgentReply, INVALID_STRUCTURED_OUTPUT_MESSAGE } from '../src/deli
 import { createAttachmentPart, createDeliveryEnvelope, createSilentDelivery, validateDeliveryEnvelope, type DeliveryPart } from '../src/delivery-envelope.js';
 import { createDeliverySettlementContext, settleDelivery, type DeliverySettlementAdapters } from '../src/delivery-settlement.js';
 import { stripReactFromEnvelope } from '../src/whatsapp-react.js';
-import { createWhatsAppAttachmentSender } from '../src/whatsapp-delivery.js';
-import { createTelegramAttachmentSender } from '../src/telegram-delivery.js';
+import { createAttachmentSender } from '../src/delivery-assets.js';
 import { DeliveryRuns } from '../src/delivery-runs.js';
 
 const context = { runId: 'run-1', deliveryId: 'delivery-1', sessionKey: 'session-1', channel: 'whatsapp', origin: 'external_user' as const };
@@ -213,11 +212,11 @@ test('text/voice/attachment send failures cannot trigger duplicate text or compr
 });
 for (const [mimeType, disposition] of [['image/png','document'],['image/jpeg','document'],['image/png','inline']] as const) test(`${mimeType} ${disposition} survives tool -> envelope -> WhatsApp`, async () => {
   const calls: string[]=[]; const part=attachment(mimeType,disposition); const env=createDeliveryEnvelope({ ...context,silent:false,parts:[part],source:'tool_result' });
-  const send=createWhatsAppAttachmentSender(async()=>({ ...asset,mimeType }),{sendImage:async()=>{calls.push('image');return{};},sendDocument:async()=>{calls.push('document');return{};}});
+  const send=createAttachmentSender(async()=>({ ...asset,mimeType }),{sendImage:async()=>{calls.push('image');return{};},sendDocument:async()=>{calls.push('document');return{};}});
   await settleDelivery(env,{...adapters(calls),sendAttachment:send},createDeliverySettlementContext()); assert.deepEqual(calls,[disposition==='document'?'document':'image']);
 });
 test('document rejection is not downgraded to inline', async () => {
-  let imageCalls=0; const send=createWhatsAppAttachmentSender(async()=>asset,{sendImage:async()=>{imageCalls++;return{};},sendDocument:async()=>{throw new Error('rejected');}});
+  let imageCalls=0; const send=createAttachmentSender(async()=>asset,{sendImage:async()=>{imageCalls++;return{};},sendDocument:async()=>{throw new Error('rejected');}});
   await assert.rejects(send(attachment('image/png','document'))); assert.equal(imageCalls,0);
 });
 test('attachment caption preserves Kurisu-selected length while filtering protocol', () => {
@@ -236,7 +235,7 @@ for (const mimeType of ['image/png', 'image/jpeg']) test(`${mimeType} + caption 
   const texts: string[] = []; const provider: Array<{ image:Buffer; mimetype:string; caption?:string }> = [];
   const captionPart = createAttachmentPart({ ...attachment(mimeType, 'inline'), caption:'Kurisu sees the actual generated scene.' });
   const envelope = createDeliveryEnvelope({ ...context, silent:false, source:'tool_result', parts:[captionPart] });
-  const send = createWhatsAppAttachmentSender(async () => ({ ...asset, mimeType }), {
+  const send = createAttachmentSender(async () => ({ ...asset, mimeType }), {
     sendImage: async (resolved, caption) => { provider.push({ image:resolved.bytes, mimetype:resolved.mimeType, ...(caption ? { caption } : {}) }); return {}; },
     sendDocument: async () => { throw new Error('document primitive must not be used'); },
   });
@@ -246,7 +245,7 @@ for (const mimeType of ['image/png', 'image/jpeg']) test(`${mimeType} + caption 
   assert.deepEqual(texts, [], 'successful caption has zero independent text sends');
 });
 test('Telegram photo/document primitives obey the same disposition without voice regression', async () => {
-  const calls:string[]=[]; const send=createTelegramAttachmentSender(async()=>asset,{sendPhoto:async(_asset,caption)=>{calls.push(`photo:${caption ?? ''}`);return{};},sendDocument:async()=>{calls.push('document');return{};}});
+  const calls:string[]=[]; const send=createAttachmentSender(async()=>asset,{sendPhoto:async(_asset,caption)=>{calls.push(`photo:${caption ?? ''}`);return{};},sendDocument:async()=>{calls.push('document');return{};}});
   await send(attachment('image/png','document'));await send(createAttachmentPart({...attachment('image/png','inline'),caption:'同じ写真の説明'}));assert.deepEqual(calls,['document','photo:同じ写真の説明']);
 });
 test('complete-envelope concurrent and repeated idempotency', async () => {

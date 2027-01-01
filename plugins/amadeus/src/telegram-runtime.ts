@@ -7,7 +7,7 @@ import { configFor } from './config.js';
 import { bindImageDelivery, resolveRegisteredImageAsset } from './image-assets.js';
 import { deliverySettlementState, settleDelivery } from './delivery-settlement.js';
 import { createDeliverySpeech } from './delivery-speech.js';
-import { createTelegramAttachmentSender } from './telegram-delivery.js';
+import { createAttachmentSender } from './delivery-assets.js';
 import type { DeliveryEnvelope } from './delivery-envelope.js';
 const settlement = deliverySettlementState;
 
@@ -41,7 +41,7 @@ export async function settleTelegramDelivery(api: OpenClawPluginApi, envelope: D
     return { messageId: String(body.result.message_id) };
   };
   const config = configFor(api);
-  const attachment = createTelegramAttachmentSender((part) => resolveRegisteredImageAsset(config, part), {
+  const attachment = createAttachmentSender((part) => resolveRegisteredImageAsset(config, part), {
     sendPhoto: async (asset, caption) => {
       // Telegram's native sendPhoto accepts caption in the same media message.
       const form = new FormData(); form.set('chat_id', route.conversationId!);

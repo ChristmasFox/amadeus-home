@@ -1,9 +1,10 @@
+import { runtimeState } from '../src/runtime-state.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { gameStories } from '../src/capabilities/ibm5100/game-stories.js';
 import { gameTheater } from '../src/capabilities/ibm5100/game-theater.js';
-import { turnProgress, COMPLETION_PORTS_GLOBAL } from '../src/delivery-boundary.js';
+import { turnProgress } from '../src/delivery-boundary.js';
 
 test('one editable code receipt follows the actual game stages and never forwards private input', async () => {
   const frames: string[] = [];
@@ -48,15 +49,14 @@ test('uncertain outcomes stay distinct and cancelled runs stop editing', async (
 test('only the exact originating account, message and session receive edits', () => {
   const port = { accountId: 'a', messageId: 'b', expiresAt: Date.now()+30000, progressText: async () => ({}) };
   const turn = { account: 'a', messageId: 'b', session: 's' };
-  const registry = globalThis as Record<string, unknown>;
-  const old = registry[COMPLETION_PORTS_GLOBAL];
+  const old = runtimeState.completionPorts;
   try {
-    registry[COMPLETION_PORTS_GLOBAL] = new Map([['s', port]]);
+    runtimeState.completionPorts = new Map([['s', port]]) as unknown as typeof old;
     assert.equal(turnProgress(turn), port.progressText);
     for (const key of Object.keys(turn)) assert.equal(turnProgress({ ...turn, [key]: 'changed' }), undefined);
     port.expiresAt = 0;
     assert.equal(turnProgress(turn), undefined);
-  } finally { registry[COMPLETION_PORTS_GLOBAL] = old; }
+  } finally { runtimeState.completionPorts = old; }
 });
 
 test('successive runs rotate story lines and waiting does not advance the real stage', async () => {

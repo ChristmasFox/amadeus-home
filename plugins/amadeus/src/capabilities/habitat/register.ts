@@ -1,3 +1,4 @@
+import { runtimeState } from '../../runtime-state.js';
 import { turnMeaning } from '../../intent/coordinator.js';
 import { record, structured, type Infer } from '../../intent/structured.js';
 import { readFile } from 'node:fs/promises';
@@ -33,18 +34,11 @@ type Pending = PendingTurn & (
   | { source: 'local'; runId: string }
 );
 type RunAdmission = { sessionKey: string; messageId: string; expires: number };
-type HabitatRuntime = {
+export type HabitatRuntime = {
   turns: Map<string, Pending>;
   runs: Map<string, RunAdmission>;
   lastTarget: Map<string, { device: Device; expires: number }>;
 };
-const runtimeKey = Symbol.for('amadeus.habitat.turns.v1');
-
-function habitatRuntime(): HabitatRuntime {
-  const host = globalThis as typeof globalThis & { [runtimeKey]?: HabitatRuntime };
-  // Native dispatch and tool factories can come from different plugin registries.
-  return host[runtimeKey] ??= { turns: new Map(), runs: new Map(), lastTarget: new Map() };
-}
 
 type RuntimeContext = {
   agentId?: string | undefined;
@@ -122,7 +116,7 @@ export function registerHabitat(api: OpenClawPluginApi, classify: ClimateClassif
     return;
   }
 
-  const { turns, runs, lastTarget } = habitatRuntime();
+  const { turns, runs, lastTarget } = runtimeState.habitat;
   const key = (sessionKey: string, messageId: string) => JSON.stringify([sessionKey, messageId]);
   const ownerNumber = async () => phone(await readFile(config.ownerTargetFile, 'utf8').catch(() => undefined));
   const intentFor = async (body: string, previous?: Device, local = false): Promise<Intent | undefined> => {

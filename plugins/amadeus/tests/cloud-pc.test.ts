@@ -1,5 +1,5 @@
+import { runtimeState } from '../src/runtime-state.js';
 import { setImmediate } from 'node:timers/promises';
-import { COMPLETION_PORTS_GLOBAL } from '../src/delivery-boundary.js';
 import type { AsyncReceipt } from '../src/async-receipt.js';
 import { gameTheater } from '../src/capabilities/ibm5100/game-theater.js';
 import assert from 'node:assert/strict';
@@ -204,10 +204,9 @@ test('bound member shutdown confirms two offline samples with one submission and
   const { tool, turn, calls } = fixture({ action: 'shutdown' }, 'offline');
   const ctx = turn(dm, '关掉我的电脑');
   const frames: string[] = [];
-  const registry = globalThis as Record<string, unknown>;
-  const old = registry[COMPLETION_PORTS_GLOBAL];
-  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
-  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+  const old = runtimeState.completionPorts;
+  t.after(() => { runtimeState.completionPorts = old; });
+  runtimeState.completionPorts = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
       if (!receipt) return { messageId: 'end' };
@@ -215,7 +214,7 @@ test('bound member shutdown confirms two offline samples with one submission and
       receipt.play(async body => { frames.push(body); });
       return { messageId: 'first' };
     },
-  }]]);
+  }]]) as unknown as typeof old;
   assert.deepEqual((await tool(ctx)!.execute('shutdown', { action: 'shutdown' })).details, {status:'in_progress'});
   await setImmediate();
   for (const label of ['正在关机', '已关机']) {
@@ -258,10 +257,9 @@ test('ordinary member shutdown follows their own heartbeat without a router or a
     }, async () => 'fixture'));
   const ctx = turn(main, '把我的机器关掉', { senderE164: '+12025550124' });
   const frames: string[] = [];
-  const registry = globalThis as Record<string, unknown>;
-  const old = registry[COMPLETION_PORTS_GLOBAL];
-  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
-  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+  const old = runtimeState.completionPorts;
+  t.after(() => { runtimeState.completionPorts = old; });
+  runtimeState.completionPorts = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
       if (!receipt) return { messageId: 'end' };
@@ -269,7 +267,7 @@ test('ordinary member shutdown follows their own heartbeat without a router or a
       receipt.play(async body => { frames.push(body); });
       return { messageId: 'first' };
     },
-  }]]);
+  }]]) as unknown as typeof old;
   assert.deepEqual((await tool(ctx)!.execute('shutdown', { action: 'shutdown' })).details, {status:'in_progress'});
   await setImmediate();
   for (let i = 1; i <= 5; i++) {
@@ -306,10 +304,9 @@ test('member preparation works without wake support and releases the group while
   const flags = { senderE164: '+12025550124' };
   const ctx = turn(main, '开机，帮我准备 Orbit', flags);
   const frames: string[] = [];
-  const registry = globalThis as Record<string, unknown>;
-  const old = registry[COMPLETION_PORTS_GLOBAL];
-  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
-  registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+  const old = runtimeState.completionPorts;
+  t.after(() => { runtimeState.completionPorts = old; });
+  runtimeState.completionPorts = new Map([[ctx.sessionKey, {
     messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
     progressText: async (text: string, _progress: boolean, receipt: AsyncReceipt) => {
       if (!receipt) return { messageId: 'end' };
@@ -317,7 +314,7 @@ test('member preparation works without wake support and releases the group while
       receipt.play(async body => { frames.push(body); });
       return { messageId: 'first' };
     },
-  }]]);
+  }]]) as unknown as typeof old;
   const first = tool(ctx)!;
   assert.deepEqual((await first.execute('prepare', plan)).details, {status:'in_progress'});
   assert.deepEqual((await first.execute('again', { action: 'library' })).details, {status:'already_handled'});

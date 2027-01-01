@@ -31,11 +31,6 @@ interface ToolTraceLink {
   correlation: 'correlated' | 'untraced';
 }
 
-const traces = new Map<string, TraceState>();
-const toolStarts = new Map<string, number>();
-const modelStarts = new Map<string, number>();
-const untracedModelCallTraceIds = new Map<string, string>();
-
 function traceIdOf(...values: unknown[]): string | null {
   for (const value of values) {
     if (!value || typeof value !== 'object') continue;
@@ -82,7 +77,7 @@ function traceContextOf(...values: unknown[]): NativeTrace | undefined {
   return undefined;
 }
 
-function diagnosticTraceId(event: DiagnosticEventPayload): string | null {
+function diagnosticTraceId(event: DiagnosticEventPayload, untracedModelCallTraceIds: Map<string, string>): string | null {
   const correlated = traceIdOf(event);
   if (correlated) return correlated;
   if (event.type === 'model.call.started' || event.type === 'model.call.completed' || event.type === 'model.call.error') {
@@ -202,6 +197,10 @@ export function registerPerformanceObservability(api: OpenClawPluginApi): Perfor
     api.logger.warn('performance trace disabled: private output path unavailable');
     return;
   }
+  const traces = new Map<string, TraceState>();
+  const toolStarts = new Map<string, number>();
+  const modelStarts = new Map<string, number>();
+  const untracedModelCallTraceIds = new Map<string, string>();
   const write = output.sink;
   const toolTraceLinks = new Map<string, ToolTraceLink>();
   let outputClosed = false;
@@ -279,7 +278,7 @@ export function registerPerformanceObservability(api: OpenClawPluginApi): Perfor
         return;
       }
       stopDiagnostics = context.internalDiagnostics.onEvent((event: DiagnosticEventPayload) => {
-        const traceId = diagnosticTraceId(event);
+        const traceId = diagnosticTraceId(event, untracedModelCallTraceIds);
         if (!traceId || !allow(traceId)) return;
         const now = performance.now();
         if (event.type === 'model.call.started') {

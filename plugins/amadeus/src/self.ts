@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { readFileSync } from 'node:fs';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
@@ -47,10 +48,8 @@ const personal: Record<string, string> = {
   amadeus_nas: '管理 NAS', luckin_search_shops: '搜索咖啡门店', luckin_confirm_order: '确认咖啡订单（需授权）',
 };
 
-type Turn = { tools: string[]; model: string | undefined; catalog: string[] };
-const turnKey = Symbol.for('amadeus.self.turns.v1');
-const host = globalThis as typeof globalThis & { [turnKey]?: Map<string, Turn> };
-const turns = host[turnKey] ??= new Map<string, Turn>();
+export type Turn = { tools: string[]; model: string | undefined; catalog: string[] };
+const turns = runtimeState.selfTurns;
 const turnId = (sessionKey: string, runId: string) => JSON.stringify([sessionKey, runId]);
 
 export function registerSelf(api: OpenClawPluginApi, deps: OwnerDependencies & { manifestPath?: string } = {}) {

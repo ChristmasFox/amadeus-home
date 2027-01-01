@@ -6,7 +6,7 @@ import {
   rememberTrustedInboundReply,
 } from '../identity.js';
 import { ownerEvent, OwnerNotifier } from '../owner.js';
-import { macHostAnomalies } from '../machost.js';
+import { macHostAnomalies } from '../capabilities/macos-host/register.js';
 import { readVpsTrafficFuseSnapshotForWorker, trafficFuseWorldlineIntent, type VpsTrafficFuseEvent } from '../vps.js';
 
 export function registerIdentityLifecycle(api: OpenClawPluginApi): void {

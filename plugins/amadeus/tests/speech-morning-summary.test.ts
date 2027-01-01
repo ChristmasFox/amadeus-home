@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { renderSpeechMorningSummary } from '../src/homelab.js';
+import { renderSpeechMorningSummary } from '../src/capabilities/homelab/register.js';
 
 test('renderSpeechMorningSummary resolves underlying provider models from tts-metrics.jsonl', () => {
   const dir = mkdtempSync(join(tmpdir(), 'speech-summary-'));

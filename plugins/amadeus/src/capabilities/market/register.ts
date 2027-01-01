@@ -1,7 +1,7 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { Type } from 'typebox';
 import { configFor } from '../../config.js';
-import { MarketService } from '../../market.js';
+import { MarketService } from '../../market/service.js';
 import { registerTool } from '../../shared/register-tool.js';
 
 const MarketSymbol = Type.String({ minLength: 1, maxLength: 32,

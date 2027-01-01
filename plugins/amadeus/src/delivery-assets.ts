@@ -1,3 +1,5 @@
+import { takeAnimationAsset } from './animation-assets.js';
+import type { AttachmentPrimitive, DeliveryReceipt } from './delivery-settlement.js';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
@@ -41,4 +43,28 @@ export async function readRegisteredAsset(root: string, part: AttachmentPart, me
     if ((await file.stat()).size !== bytes.length || sniffMime(bytes) !== metadata.mimeType || createHash('sha256').update(bytes).digest('hex') !== metadata.sha256) throw new Error('asset_integrity_mismatch');
     return { bytes, mimeType: metadata.mimeType, fileName: part.fileName, byteSize: bytes.length, sha256: metadata.sha256 };
   } finally { await file.close(); }
+}
+
+type AttachmentProvider = Readonly<{
+  sendImage(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
+  sendVideo?(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
+  sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
+}> | Readonly<{
+  sendPhoto(asset: ResolvedDeliveryAsset, caption?: string): Promise<DeliveryReceipt>;
+  sendDocument(asset: ResolvedDeliveryAsset): Promise<DeliveryReceipt>;
+}>;
+
+export function createAttachmentSender(resolveAsset: (part: AttachmentPart) => Promise<ResolvedDeliveryAsset>, provider: AttachmentProvider, runId?: string) {
+  return async (part: AttachmentPart): Promise<DeliveryReceipt & { providerPrimitive: AttachmentPrimitive }> => {
+    if ('sendImage' in provider && part.mimeType === 'video/mp4') {
+      if (!runId || !provider.sendVideo) throw new Error('animation_port_unavailable');
+      return { ...await provider.sendVideo(takeAnimationAsset(runId, part), part.caption), providerPrimitive: 'video' };
+    }
+    const asset = await resolveAsset(part);
+    if (part.disposition === 'document') return { ...await provider.sendDocument(asset), providerPrimitive: 'document' };
+    const receipt = 'sendImage' in provider
+      ? await provider.sendImage(asset, part.caption)
+      : await provider.sendPhoto(asset, part.caption);
+    return { ...receipt, providerPrimitive: 'image' };
+  };
 }

@@ -6,7 +6,8 @@ import type { gameTheater } from '../ibm5100/game-theater.js';
 import { planTimeout } from '../ibm5100/game-preflight.js';
 import { observePower } from '../ibm5100/power.js';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { isPromise } from 'node:util/types';
+import { runtimeState } from '../../runtime-state.js';
+import { fresh, phone, quoted, turnKey, type Native } from '../power-turns.js';
 import { readFileSync, statSync } from 'node:fs';
 import { mainLabGroup } from '../../lab-events.js';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
@@ -20,30 +21,7 @@ import { isOwnerDirectSession } from '../../dm-digest.js';
 import { record, structured, type Infer } from '../../intent/structured.js';
 
 const parameters = Type.Object({ ...command.properties, receiptText }, { additionalProperties: false });
-const isolation = Symbol.for('amadeus.whatsapp.single-text');
-type Native = {
-  body?: string; unchanged?: boolean; audio?: boolean; transcript?: string; provenance?: string;
-  transport?: {
-    senderJid?: string; senderE164?: string; groupJid?: string;
-    forwarded?: boolean; batched?: boolean; fromMe?: boolean; plainText?: boolean;
-    singleText?: { [isolation]?: Promise<boolean> };
-  };
-};
-type Turn = {
-  session: string; messageId: string; owner: string; sender: string; account: string;
-  body: string; to: string; at: number; single: Promise<boolean>;
-  run?: string; claimed?: boolean;
-};
-const registry = Symbol.for('amadeus.cloud-pc.power.v1');
-const turnKey = (turn: Turn) => JSON.stringify([turn.account, turn.session, turn.messageId]);
-const turns = (globalThis as typeof globalThis & { [registry]?: Map<string, Turn> })[registry] ??= new Map();
-const messageIds = Symbol.for('amadeus.cloud-pc.messages.v1');
-const seen = (globalThis as typeof globalThis & { [messageIds]?: Set<string> })[messageIds] ??= new Set();
-const phone = (value?: string) => /^(?:whatsapp:)?\+?([1-9]\d{6,14})(?:@s\.whatsapp\.net)?$/u.exec(value ?? '')?.[1];
-const fresh = (at: number) => Number.isSafeInteger(at) && at <= Date.now() + 999 && Date.now() - at < 120_000;
-const quoted = (v: { replyToId?: string; replyToIdFull?: string; replyToBody?: string; replyToSender?: string; replyToIsQuote?: boolean }) =>
-  v.replyToIsQuote || [v.replyToId, v.replyToIdFull, v.replyToBody, v.replyToSender].some(x => x !== undefined);
-
+const { turns, seen, running, remember } = runtimeState.cloudPc;
 
 type Grant = { phone: string; key: string; alias: string; group: string };
 function load(): Grant | undefined {
@@ -75,8 +53,6 @@ export async function submitPc(action: string, id: string, key: string, signal: 
 export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structured(api.config),
   grant = load, group = () => mainLabGroup(configFor(api).labChatterGroupTargetFile), send = submitPc, resolve = collectorPerson, control = requestControl,
   heartbeatSample = shutdownHeartbeat) {
-  const busy = Symbol.for('amadeus.cloud-pc.active.v1');
-  const running = (globalThis as typeof globalThis & { [busy]?: Map<string, Turn> })[busy] ??= new Map();
   const retries = new Map<string, Plan>();
   api.on('before_dispatch', (event, ctx) => {
     const { sessionKey: session, messageId, accountId: account, senderId: sender } = ctx;
@@ -105,15 +81,7 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
           to !== group() || (g?.phone === t.senderE164 && to !== g.group)) return;
     } else if (event.isGroup !== false || t.groupJid !== undefined ||
         !session.startsWith('agent:main:whatsapp:' + account + ':direct:') || !isOwnerDirectSession(session, digits)) return;
-    const single = t.singleText === undefined ? Promise.resolve(true) : t.singleText?.[isolation];
-    if (!isPromise(single)) return;
-    seen.add(messageKey);
-    const turn: Turn = { session, messageId, account, body: native.body, owner: digits, sender, at, to, single: single.catch(() => false) };
-    turns.set(messageKey, turn);
-    setTimeout(() => {
-      seen.delete(messageKey);
-      turns.delete(messageKey);
-    }, 331_000).unref();
+    remember(messageKey, { session, messageId, account, body: native.body, owner: digits, sender, at, to }, t);
   });
 
   api.on('before_prompt_build', (_event, ctx) => {

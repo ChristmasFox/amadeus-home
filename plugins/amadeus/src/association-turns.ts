@@ -1,3 +1,4 @@
+import { runtimeState } from './runtime-state.js';
 import { realpathSync } from 'node:fs';
 import type { ObservationPlan } from './association-updates.js';
 
@@ -20,11 +21,7 @@ export type Turn = {
     | { kind: 'closed'; sessionId?: string; reference?: string };
 };
 
-// Dispatch, prompt assembly, tools and completion can run in distinct plugin registries.
-const runtime = Symbol.for('amadeus.owner-association.v2');
-
-const host = globalThis as typeof globalThis & { [runtime]?: Set<Turn> };
-export const turns = host[runtime] ??= new Set<Turn>();
+export const turns = runtimeState.associations;
 
 export function pendingRevision(workspaceDir: string, prompt?: { runId?: string; sessionKey?: string }) {
   for (const turn of turns) {
