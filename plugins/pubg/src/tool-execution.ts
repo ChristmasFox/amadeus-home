@@ -14,13 +14,6 @@ import { type IdentitySubjectInput, stripIdentityFields, prepareIdentitySubject 
 import { argumentError } from './selectors.js';
 import { ToolOutputSchema, QueryStatsParameters } from './tool-schemas.js';
 
-const DIRECT_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
-  'pubg_get_review_facts',
-  'pubg_query_stats',
-  'pubg_query_team_damage',
-  'pubg_search_matches',
-]);
-
 function runtimeError(error: unknown): ToolEnvelope {
   const apiError = error instanceof PubgApiError;
   const errorDetails = apiError
@@ -73,7 +66,6 @@ export function makeTool<Schema extends TypeSchema>(
     name,
     label: name,
     description,
-    ...(DIRECT_ONLY_TOOL_NAMES.has(name) ? { catalogMode: 'direct-only' as const } : {}),
     parameters,
     outputSchema: ToolOutputSchema,
     async execute(_toolCallId, rawParams, signal) {
