@@ -12,17 +12,11 @@ class BenchmarkFixtureTest(unittest.TestCase):
         self.assertTrue(40 <= lengths[1] <= 65)
         self.assertTrue(85 <= lengths[2] <= 120)
 
-    def test_outputs_must_be_external_private(self):
+    def test_private_output_is_exclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "profiles"
-            root.mkdir(mode=0o700)
-            repo = Path(benchmark.__file__).resolve().parents[2]
-            with self.assertRaises(ValueError):
-                benchmark.prepare_paths(root, repo / "samples", repo)
             out = Path(tmp) / "results"
-            benchmark.prepare_paths(root, out, repo)
-            self.assertEqual(out.stat().st_mode & 0o777, 0o700)
-            public = Path(tmp) / "public"
-            public.mkdir(mode=0o755)
-            with self.assertRaises(ValueError):
-                benchmark.prepare_paths(public, out, repo)
+            benchmark.write_private(out, b"sample")
+            self.assertEqual(out.stat().st_mode & 0o777, 0o600)
+            with self.assertRaises(FileExistsError):
+                benchmark.write_private(out, b"replacement")
+            self.assertEqual(out.read_bytes(), b"sample")
