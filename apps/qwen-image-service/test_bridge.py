@@ -557,7 +557,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(dashboard["schemaVersion"], 39)
         self.assertFalse(dashboard["editable"])
         self.assertEqual(dashboard["uid"], "amadeus-image-services")
-        self.assertEqual(dashboard["title"], "02 云端生图与资产超分")
+        self.assertEqual(dashboard["title"], "02 云端生图与本机超分")
         self.assertEqual(dashboard["tags"], ["ANO", "image", "gpu"])
         exprs = []
         for panel in dashboard["panels"]:

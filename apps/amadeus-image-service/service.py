@@ -329,9 +329,8 @@ def _escape_label(value: str) -> str:
     return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
 
-def _format_labels(labels: dict[str, str]) -> str:
-    inner = ",".join(f'{k}="{_escape_label(v)}"' for k, v in labels.items())
-    return "{" + inner + "}"
+def _format_labels(**labels: str) -> str:
+    return ",".join(f'{k}="{_escape_label(v)}"' for k, v in labels.items())
 
 
 def _status_class(http_status: int) -> str:
@@ -344,6 +343,13 @@ def _status_class(http_status: int) -> str:
     return "error"
 
 
+class _Duration:
+    def __init__(self, buckets: tuple[float, ...]):
+        self.counts = [0] * len(buckets)
+        self.total = 0.0
+        self.count = 0
+
+
 class ImageMetricsRegistry:
     """Thread-safe Prometheus text metrics registry for Amadeus image service."""
 
@@ -353,9 +359,7 @@ class ImageMetricsRegistry:
         self._lock = threading.Lock()
         self._in_flight = 0
         self._requests: dict[tuple[str, str, str], int] = {}
-        self._duration_buckets: dict[tuple[str, str], list[int]] = {}
-        self._duration_sum: dict[tuple[str, str], float] = {}
-        self._duration_count: dict[tuple[str, str], int] = {}
+        self._durations: dict[tuple[str, str], _Duration] = {}
         self._upscale_pixels_total = 0
 
     def inc_in_flight(self) -> None:
@@ -378,81 +382,53 @@ class ImageMetricsRegistry:
         hist_key = (route, profile)
         with self._lock:
             self._requests[req_key] = self._requests.get(req_key, 0) + 1
-            counts = self._duration_buckets.get(hist_key)
-            if counts is None:
-                counts = [0] * len(self.buckets)
-                self._duration_buckets[hist_key] = counts
+            if hist_key not in self._durations:
+                self._durations[hist_key] = _Duration(self.buckets)
+            series = self._durations[hist_key]
             for idx, bound in enumerate(self.buckets):
                 if duration <= bound:
-                    counts[idx] += 1
-            self._duration_sum[hist_key] = self._duration_sum.get(hist_key, 0.0) + duration
-            self._duration_count[hist_key] = self._duration_count.get(hist_key, 0) + 1
+                    series.counts[idx] += 1
+            series.total += duration
+            series.count += 1
 
     def render(self, backend_ready: bool) -> str:
         with self._lock:
             in_flight = self._in_flight
             upscale_pixels = self._upscale_pixels_total
             requests_snapshot = sorted(self._requests.items())
-            hist_keys = sorted(self._duration_count.keys())
             hist_snapshot = [
-                (
-                    key,
-                    list(self._duration_buckets[key]),
-                    self._duration_sum[key],
-                    self._duration_count[key],
-                )
-                for key in hist_keys
+                (key, series.counts.copy(), series.total, series.count)
+                for key, series in sorted(self._durations.items())
             ]
-        svc = _format_labels({"service": self.service})
+        svc = _format_labels(service=self.service)
         lines = [
             "# HELP image_backend_ready Whether the image service backend is ready (1) or not (0).",
             "# TYPE image_backend_ready gauge",
-            f"image_backend_ready{svc} {1 if backend_ready else 0}",
+            f"image_backend_ready{{{svc}}} {1 if backend_ready else 0}",
             "# HELP image_in_flight_requests Current number of in-flight image requests.",
             "# TYPE image_in_flight_requests gauge",
-            f"image_in_flight_requests{svc} {in_flight}",
+            f"image_in_flight_requests{{{svc}}} {in_flight}",
             "# HELP image_requests_total Total image requests processed by route, profile, and status.",
             "# TYPE image_requests_total counter",
         ]
         for (route, profile, status), count in requests_snapshot:
-            lbl = _format_labels({
-                "service": self.service,
-                "route": route,
-                "profile": profile,
-                "status": status,
-            })
-            lines.append(f"image_requests_total{lbl} {count}")
+            labels = _format_labels(service=self.service, route=route, profile=profile, status=status)
+            lines.append(f"image_requests_total{{{labels}}} {count}")
         lines.extend([
             "# HELP image_duration_seconds End-to-end image request duration in seconds.",
             "# TYPE image_duration_seconds histogram",
         ])
         for (route, profile), bucket_counts, total_sum, total_count in hist_snapshot:
-            for bound, bcount in zip(self.buckets, bucket_counts):
-                lbl = _format_labels({
-                    "service": self.service,
-                    "route": route,
-                    "profile": profile,
-                    "le": f"{bound:g}",
-                })
-                lines.append(f"image_duration_seconds_bucket{lbl} {bcount}")
-            inf_lbl = _format_labels({
-                "service": self.service,
-                "route": route,
-                "profile": profile,
-                "le": "+Inf",
-            })
-            base_lbl = _format_labels({
-                "service": self.service,
-                "route": route,
-                "profile": profile,
-            })
-            lines.append(f"image_duration_seconds_bucket{inf_lbl} {total_count}")
-            lines.append(f"image_duration_seconds_sum{base_lbl} {total_sum:.6f}")
-            lines.append(f"image_duration_seconds_count{base_lbl} {total_count}")
+            labels = _format_labels(service=self.service, route=route, profile=profile)
+            for bound, count in zip(self.buckets, bucket_counts):
+                lines.append(f'image_duration_seconds_bucket{{{labels},le="{bound:g}"}} {count}')
+            lines.append(f'image_duration_seconds_bucket{{{labels},le="+Inf"}} {total_count}')
+            lines.append(f"image_duration_seconds_sum{{{labels}}} {total_sum:.6f}")
+            lines.append(f"image_duration_seconds_count{{{labels}}} {total_count}")
         lines.extend([
             "# HELP image_upscale_pixels_total Total output pixels processed by upscale requests.",
             "# TYPE image_upscale_pixels_total counter",
-            f"image_upscale_pixels_total{svc} {upscale_pixels}",
+            f"image_upscale_pixels_total{{{svc}}} {upscale_pixels}",
         ])
         return "\n".join(lines) + "\n"
 

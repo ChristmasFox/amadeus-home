@@ -49,8 +49,8 @@ def _escape_prom_label(value: str) -> str:
     return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
 
-def _format_prom_labels(items: tuple[tuple[str, str], ...]) -> str:
-    return ",".join(f'{key}="{_escape_prom_label(val)}"' for key, val in items)
+def _format_prom_labels(**labels: str) -> str:
+    return ",".join(f'{key}="{_escape_prom_label(val)}"' for key, val in labels.items())
 
 
 def _format_prom_float(value: float) -> str:
@@ -143,18 +143,18 @@ class TtsMetricsRegistry:
         with self._lock:
             lines.append("# HELP tts_engine_ready Whether the TTS engine is ready to serve synthesis requests (1=ready, 0=not ready).")
             lines.append("# TYPE tts_engine_ready gauge")
-            lines.append(f'tts_engine_ready{{{_format_prom_labels((("engine", engine),))}}} {ready}')
+            lines.append(f'tts_engine_ready{{{_format_prom_labels(engine=engine)}}} {ready}')
 
             lines.append("# HELP tts_in_flight_requests Number of TTS synthesis requests currently in flight.")
             lines.append("# TYPE tts_in_flight_requests gauge")
             in_flight_engines = sorted(set(self._in_flight) | {engine})
             for eng in in_flight_engines:
-                lines.append(f'tts_in_flight_requests{{{_format_prom_labels((("engine", eng),))}}} {self._in_flight.get(eng, 0)}')
+                lines.append(f'tts_in_flight_requests{{{_format_prom_labels(engine=eng)}}} {self._in_flight.get(eng, 0)}')
 
             lines.append("# HELP tts_requests_total Total number of TTS synthesis requests by outcome.")
             lines.append("# TYPE tts_requests_total counter")
             for (eng, voice, fmt, status), count in sorted(self._requests_total.items()):
-                labels = _format_prom_labels((("engine", eng), ("voice", voice), ("format", fmt), ("status", status)))
+                labels = _format_prom_labels(engine=eng, voice=voice, format=fmt, status=status)
                 lines.append(f"tts_requests_total{{{labels}}} {count}")
 
             histogram_helps = (
@@ -169,20 +169,17 @@ class TtsMetricsRegistry:
                 lines.append(f"# HELP {name} {help_text}")
                 lines.append(f"# TYPE {name} histogram")
                 for label_values, series in sorted(series_map.items()):
-                    base_pairs = tuple(zip(label_names, label_values))
-                    base_labels = _format_prom_labels(base_pairs)
-                    for idx, bound in enumerate(bounds):
-                        bucket_labels = _format_prom_labels(base_pairs + (("le", _format_prom_float(bound)),))
-                        lines.append(f"{name}_bucket{{{bucket_labels}}} {series.bucket_counts[idx]}")
-                    inf_labels = _format_prom_labels(base_pairs + (("le", "+Inf"),))
-                    lines.append(f"{name}_bucket{{{inf_labels}}} {series.total_count}")
+                    base_labels = _format_prom_labels(**dict(zip(label_names, label_values)))
+                    for bound, count in zip(bounds, series.bucket_counts):
+                        lines.append(f'{name}_bucket{{{base_labels},le="{_format_prom_float(bound)}"}} {count}')
+                    lines.append(f'{name}_bucket{{{base_labels},le="+Inf"}} {series.total_count}')
                     lines.append(f"{name}_sum{{{base_labels}}} {_format_prom_float(series.total_sum)}")
                     lines.append(f"{name}_count{{{base_labels}}} {series.total_count}")
 
             lines.append("# HELP tts_audio_duration_seconds_sum Total seconds of synthesized audio generated.")
             lines.append("# TYPE tts_audio_duration_seconds_sum counter")
             for (eng, voice), total_audio_s in sorted(self._audio_duration_sum.items()):
-                labels = _format_prom_labels((("engine", eng), ("voice", voice)))
+                labels = _format_prom_labels(engine=eng, voice=voice)
                 lines.append(f"tts_audio_duration_seconds_sum{{{labels}}} {_format_prom_float(total_audio_s)}")
 
         return "\n".join(lines) + "\n"
