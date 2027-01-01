@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const MARKER = 'codex-amadeus-direct-utility-tools-v1';
+export const MARKER = 'codex-amadeus-direct-utility-tools-v2';
 export const PIN = Object.freeze({
   version: '2026.9.4',
   module: 'local-model-lean-Ct7p3GNL.mjs',
@@ -38,9 +38,19 @@ function isDirectVisibleCatalogTool(tool, directToolNames) {
 const DIRECT_NAMES_TARGET = 'const directToolNames = new Set(normalizeStringEntries(Array.from(params.directToolNames ?? [])));';
 const DIRECT_NAMES_REPLACEMENT = 'const directToolNames = new Set(normalizeStringEntries([...Array.from(params.directToolNames ?? []), ...amadeusIntentDirectTools(params.sessionKey)]));';
 
+const DIRECTORY = 'const uniqueCatalogToolNames = collectUniqueCatalogToolNames(params.tools);';
+const DIRECTORY_PREFIX = `const baseNames = new Set(normalizeStringEntries(Array.from(params.directToolNames ?? [])));
+	const uniqueCatalogToolNames = collectUniqueCatalogToolNames(params.tools);`;
+const VISIBLE = 'uniqueCatalogToolNames.has(tool.name) && isDirectVisibleCatalogTool(tool, directToolNames)';
+const VISIBLE_PREFIX = `uniqueCatalogToolNames.has(tool.name) && isDirectVisibleCatalogTool(tool, directToolNames),
+		isTurnTool: (tool) => shouldCatalogTool(tool) && directToolNames.has(tool.name) && !isDirectVisibleCatalogTool(tool, baseNames)`;
+const OUTPUT = 'tools: visible,\n\t\tcompacted: catalog.length > 0,';
+const ORDERED = `tools: params.isTurnTool ? visible.sort((a, b) => Number(params.isTurnTool(a)) - Number(params.isTurnTool(b))) : visible,
+		compacted: catalog.length > 0,`;
+
 export function patchDirectToolsSource(original) {
   if (original.includes(MARKER)) {
-    if (!original.includes('AMADEUS_DIRECT_UTILITY_TOOLS.has(tool.name)') || !original.includes('amadeusIntentDirectTools(params.sessionKey)')) {
+    if (!original.includes('AMADEUS_DIRECT_UTILITY_TOOLS.has(tool.name)') || !original.includes('amadeusIntentDirectTools(params.sessionKey)') || !original.includes(ORDERED)) {
       throw new Error('incomplete direct utility tools patch');
     }
     return original;
@@ -49,7 +59,12 @@ export function patchDirectToolsSource(original) {
   if (count !== 1) throw new Error(`pinned direct-tools anchor count=${count}; refusing to patch`);
   const directCount = original.split(DIRECT_NAMES_TARGET).length - 1;
   if (directCount !== 2) throw new Error(`pinned direct-tool-names anchor count=${directCount}; refusing to patch`);
-  return original.replace(TARGET, REPLACEMENT).replaceAll(DIRECT_NAMES_TARGET, DIRECT_NAMES_REPLACEMENT);
+  let source = original.replace(TARGET, REPLACEMENT).replaceAll(DIRECT_NAMES_TARGET, DIRECT_NAMES_REPLACEMENT);
+  for (const [anchor, replacement] of [[DIRECTORY, DIRECTORY_PREFIX], [VISIBLE, VISIBLE_PREFIX], [OUTPUT, ORDERED]]) {
+    if (source.split(anchor).length !== 2) throw new Error('unexpected directory tool layout');
+    source = source.replace(anchor, replacement);
+  }
+  return source;
 }
 
 function main(argv = process.argv.slice(2)) {

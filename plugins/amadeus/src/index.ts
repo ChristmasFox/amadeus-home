@@ -31,8 +31,8 @@ import { registerLabChatterService } from './lab-chatter.js';
 import { registerLabLifeStatePrompt } from './lab-life-state.js';
 import { registerLabStatusService } from './lab-status.js';
 import { registerLuckinTools } from './luckin/register.js';
+import { registerPromptPrefix } from './prompt-prefix.js';
 import { registerPerformanceObservability } from './performance-observability.js';
-
 export default definePluginEntry({
   id: 'amadeus',
   name: 'Amadeus capabilities',
@@ -49,6 +49,7 @@ export default definePluginEntry({
     registerOwnerNotificationWorker(api, config);
     registerRealtimeFacts(api);
     registerSelf(api);
+    registerPromptPrefix(api);
     const performanceTrace = registerPerformanceObservability(api);
     registerRemember(api);
     registerOwnerAssociation(api);

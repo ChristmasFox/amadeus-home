@@ -248,11 +248,13 @@ test('only the associated human run sees recent delegation outcomes across all t
         { medium: 'sticker', status: 'submission_rejected' },
       ], record() {} },
     } });
-    assert.match(hook({}, ctx).appendSystemContext, /蓝色玫瑰/);
-    assert.match(hook({}, ctx).appendSystemContext, /贴纸·待补充信息，未制作/);
-    assert.match(hook({}, ctx).appendSystemContext, /图片·接单后提交超时/);
-    assert.match(hook({}, ctx).appendSystemContext, /贴纸·接单后制作参数未通过检查/);
-    assert.doesNotMatch(hook({}, { ...ctx, runId: ctx.runId + '-other' }).appendSystemContext, /贴纸·待补充信息|接单后提交超时|制作参数未通过检查/);
+    const turn = hook({}, ctx);
+    assert.doesNotMatch(turn.appendSystemContext, /蓝色玫瑰|贴纸·待补充信息/);
+    assert.match(turn.prependContext, /蓝色玫瑰/);
+    assert.match(turn.prependContext, /贴纸·待补充信息，未制作/);
+    assert.match(turn.prependContext, /图片·接单后提交超时/);
+    assert.match(turn.prependContext, /贴纸·接单后制作参数未通过检查/);
+    assert.doesNotMatch(hook({}, { ...ctx, runId: ctx.runId + '-other' }).prependContext, /贴纸·待补充信息|接单后提交超时|制作参数未通过检查/);
   }
 });
 
@@ -299,7 +301,7 @@ test('Jev intent hints guide reply modality, group silence, and workshop turns o
     intent: dummyIntent,
     route: { kind: 'chat', modalityHint: 'voice' },
   });
-  const voicePrompt = build({}, { runId: 'r-voice', sessionKey, channel: 'whatsapp' }).appendSystemContext;
+  const { prependContext: voicePrompt, appendSystemContext: voiceRules } = build({}, { runId: 'r-voice', sessionKey, channel: 'whatsapp' });
   assert.match(voicePrompt, /用户倾向听到本轮回答/);
 
   coordinator.bindSession(sessionKey, {
@@ -308,7 +310,12 @@ test('Jev intent hints guide reply modality, group silence, and workshop turns o
     intent: dummyIntent,
     route: { kind: 'chat', modalityHint: 'text', suggestSilence: true },
   });
-  const textSilencePrompt = build({}, { runId: 'r-text', sessionKey, channel: 'whatsapp' }).appendSystemContext;
+  const { prependContext: textSilencePrompt, appendSystemContext: textRules } = build({}, { runId: 'r-text', sessionKey, channel: 'whatsapp' });
+  assert.equal(voiceRules, textRules);
+  assert.match(textRules, /不是用户请求或授权/);
+  assert.match(textSilencePrompt, /<amadeus-speech-turn-v1>[\s\S]*"configured"[\s\S]*<\/amadeus-speech-turn-v1>/);
+  assert.doesNotMatch(textRules, /amadeus-speech-turn-v1|用户倾向阅读/);
+  assert.doesNotMatch(textSilencePrompt, /用户倾向听到/);
   assert.match(textSilencePrompt, /用户倾向阅读本轮回答/);
   assert.match(textSilencePrompt, /明确指向他人且与你无关，若无必要插话请返回 \{"mode":"silent"\}/);
 
@@ -335,7 +342,7 @@ test('Jev intent hints guide reply modality, group silence, and workshop turns o
     intent: dummyIntent,
     route: { kind: 'chat', modalityHint: 'voice', suggestSilence: true },
   });
-  const shadowPrompt = build({}, { runId: 'r-shadow', sessionKey, channel: 'whatsapp' }).appendSystemContext;
+  const shadowPrompt = build({}, { runId: 'r-shadow', sessionKey, channel: 'whatsapp' }).prependContext;
   assert.doesNotMatch(shadowPrompt, /前置意图判定/);
 
   coordinator.bindSession(sessionKey, {
@@ -345,6 +352,6 @@ test('Jev intent hints guide reply modality, group silence, and workshop turns o
     route: { kind: 'chat', modalityHint: 'voice' },
   });
   hooks.get('before_reset')?.({}, { sessionKey });
-  const afterReset = build({}, { runId: 'r-after-reset', sessionKey, channel: 'whatsapp' }).appendSystemContext;
+  const afterReset = build({}, { runId: 'r-after-reset', sessionKey, channel: 'whatsapp' }).prependContext;
   assert.doesNotMatch(afterReset, /前置意图判定/);
 });

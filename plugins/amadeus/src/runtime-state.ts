@@ -1,3 +1,4 @@
+import type { Prefix } from './prompt-prefix.js';
 import type { PendingAnimation } from './animation-assets.js';
 import type { Call } from './art-call.js';
 import type { ArtTurn } from './art-delegate.js';
@@ -17,6 +18,7 @@ import { createPowerTracker } from './capabilities/power-turns.js';
 // OpenClaw can dispatch, build prompts and execute tools in different plugin instances.
 // Share process-local state across them. Each capability owns expiry and cleanup.
 class RuntimeState {
+  readonly promptPrefixes = new Map<string, Prefix>();
   readonly companionChain = new Map<string, number>();
   readonly companionHumanEvents = new Set<string>();
   readonly selfTurns = new Map<string, SelfTurn>();
