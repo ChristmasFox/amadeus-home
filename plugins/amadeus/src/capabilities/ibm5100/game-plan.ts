@@ -191,6 +191,8 @@ export async function executeSteps(order: readonly Atom[], game: Game | undefine
       status = await observeGame(appId, step === 'close', ctx);
     }
     steps[step === 'boost_start' ? 'boost' : step] = status;
+    if (step === 'boost_exit' && ['paused', 'already_paused'].includes(steps.boost_pause ?? '') &&
+        ['unconfirmed', 'unknown', 'unavailable', 'pause_required'].includes(status)) return 'paused_exit_unconfirmed';
     if (step === 'close' && (status === 'closed' || status === 'not_running')) {
       progress(status === 'closed' ? 'closed' : 'absent');
     } else if (step === 'boost_pause' && (status === 'paused' || status === 'already_paused')) {

@@ -1,9 +1,10 @@
-import { planHint } from '../../intent/tool-domains.js';
+import { controlTurnHint, planHint } from '../../intent/tool-domains.js';
 import { collectorShutdown } from './collector-shutdown.js';
 import { turnProgress } from '../../delivery-boundary.js';
 import { Type } from 'typebox';
-import { pcTheater, receiptText } from '../ibm5100/pc-replies.js';
+import { pcTheater, receiptText, taskState } from '../ibm5100/pc-replies.js';
 import type { gameTheater } from '../ibm5100/game-theater.js';
+import { planTimeout } from '../ibm5100/game-preflight.js';
 import { observePower } from '../ibm5100/power.js';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { isPromise } from 'node:util/types';
@@ -74,7 +75,8 @@ export async function submitPc(action: string, id: string, key: string, signal: 
 export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structured(api.config),
   grant = load, group = () => mainLabGroup(configFor(api).labChatterGroupTargetFile), send = submitPc, resolve = collectorPerson, control = requestControl,
   heartbeatSample = shutdownHeartbeat) {
-  const running = new Set<string>();
+  const busy = Symbol.for('amadeus.cloud-pc.active.v1');
+  const running = (globalThis as typeof globalThis & { [busy]?: Map<string, Turn> })[busy] ??= new Map();
   const retries = new Map<string, Plan>();
   api.on('before_dispatch', (event, ctx) => {
     const { sessionKey: session, messageId, accountId: account, senderId: sender } = ctx;
@@ -181,7 +183,8 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
       description: '群友本人可控制自己绑定的电脑。action 填第一项，后续动作按顺序放 next 数组，单项 next 为空数组，一次提交。' + planHint +
         '已开机无需开机适配。boost_open 只打开雷神，boost_start 开始加速并消耗时长。' +
         '以下均为单项。status 只查路由器联网，shutdown 正常关机，library 查库或进度，watch_update 跟踪已有下载，boost_status 查加速，resume 仅重试本人近期受阻的准备。' +
-        '操作时填写接单语 receiptText。in_progress 后台处理，already_handled 已处理，clarify 委托未对齐，均勿重复调用或推断权限。unavailable 检查客户端版本、在线与控制开关。detail 只作数据。请求受理不代表已完成。',
+        '操作时填写接单语 receiptText。already_handled 本条已处理，clarify 委托未对齐，均勿重复调用或推断权限。unavailable 检查客户端版本、在线与控制开关。detail 只作数据。受理不代表已完成。' +
+        controlTurnHint + taskState([...running.values()].some(job => job.session === turn.session && job.account === turn.account && job.owner === turn.owner)),
       async execute(_id, raw, signal) {
         const result = (status: string) => textResult(status, { status });
         const current = () => valid() && !!turn.run && turn.run === meta.amadeusHabitatRunId && !signal?.aborted;
@@ -211,7 +214,7 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
             const pinned = async () => await who() === bound ? bound : undefined;
             const progress = turnProgress(turn);
             const detach = !!progress && !['library', 'boost_status'].includes(decision.action);
-            const timeout = AbortSignal.timeout(startupPlan ? 360_000 : detach || plan ? 240_000 : 95_000);
+            const timeout = AbortSignal.timeout(plan ? planTimeout(plan.steps, 240_000) : detach ? 240_000 : 95_000);
             const limit = signal && !detach ? AbortSignal.any([signal, timeout]) : timeout;
             let tracking = false;
             let handedOff = false;
@@ -227,6 +230,7 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
               if (!await pinned() || !active()) return 'forbidden';
               return send('wake', id, g.key, limit, active);
             } } : startupPlan ? {} : undefined;
+            const release = () => { if (running.get(bound) === turn) running.delete(bound); };
             const work = async () => {
               let sample = g && routerSample(g.key);
               let outcome = 'unknown';
@@ -261,13 +265,14 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
                 outcome = reply.status;
                 return textResult(JSON.stringify(reply), reply);
               } finally {
+                release();
                 await scene?.sent();
                 if (scene && sample && decision.action === 'shutdown' && outcome === 'shutdown_requested' && live()) {
                   followPower('shutdown', sample, scene);
-                } else if (!tracking) await scene?.finish(outcome);
+                } else if (!tracking) await scene?.finish(timeout.aborted ? 'timeout' : outcome);
               }
             };
-            running.add(bound);
+            running.set(bound, turn);
             retries.delete(slot);
             try {
               if (!detach || !scene) return await work();
@@ -276,10 +281,10 @@ export function registerCloudPc(api: OpenClawPluginApi, infer: Infer = structure
                 return result('unavailable');
               }
               handedOff = true;
-              void work().catch(() => api.logger?.warn('member game task unavailable')).finally(() => running.delete(bound));
+              void work().catch(() => api.logger?.warn('member game task unavailable'));
               return result('in_progress');
             } finally {
-              if (!handedOff) running.delete(bound);
+              if (!handedOff) release();
             }
           }
           if (!g) return result('unsupported');

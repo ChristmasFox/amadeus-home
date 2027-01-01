@@ -18,7 +18,7 @@ const group = (id: string) => ({
   nativeChannelId: id, senderIsOwner: false,
 });
 const main = group('123456@g.us');
-type Factory = (context: unknown) => { execute(id: string, raw: unknown): Promise<{ details: unknown }> } | null;
+type Factory = (context: unknown) => { description: string; execute(id: string, raw: unknown): Promise<{ details: unknown }> } | null;
 
 const key = 'a'.repeat(64);
 type Hook = (event: object, context: object) => void;
@@ -323,12 +323,15 @@ test('member preparation works without wake support and releases the group while
   assert.deepEqual((await first.execute('again', { action: 'library' })).details, {status:'already_handled'});
   await setImmediate();
   assert.deepEqual(calls, ['two/library/0']);
+  assert.match(tool(turn(main, '准备 Orbit'))!.description, /可提交新委托/);
   const next = tool(turn(main, '准备 Orbit', flags))!;
+  assert.match(next.description, /本人控制任务在执行/);
   assert.deepEqual((await next.execute('race', plan)).details, {status:'busy'});
   release();
   await setImmediate();
   assert.deepEqual(router, []);
   assert.deepEqual(calls, ['two/library/0', 'two/steam_status/0', 'two/boost_start/30', 'two/launch/30']);
+  assert.match(tool(turn(main, '准备 Orbit', flags))!.description, /可提交新委托/);
   assert.match(frames.at(-1)!, /你的电脑 已在线 ✅\n├ Steam 已就绪 ✅\n├ 雷神加速已开启 ✅\n└ 游戏已启动 ✅/);
 });
 
@@ -447,4 +450,60 @@ test('empty followups are a single action, review mismatch never sends power or 
     assert.deepEqual(result.details,{status:'clarify'});
   }
   assert.deepEqual(calls,['status']);
+});
+
+test('a new identical member request can run after game matching fails, retaining per-message deduplication', async () => {
+  const plan = {action:'wake', next:['boost_start','launch']};
+  const calls: string[] = [];
+  const ids = new Set<string>();
+  const {tool,turn} = fixture([plan,undefined,undefined,plan,{appId:30}], 'online', shutdownHeartbeat,
+    async (_,id,action) => {
+      assert.ok(!ids.has(id));
+      ids.add(id);
+      calls.push(action);
+      if (action === 'library') return {status:'library',detail:'30 Orbit | installed | 0/0'};
+      return {status:action === 'steam_status' ? 'ready' : action === 'boost_start' ? 'accelerated' : 'running'};
+    });
+  for (const status of ['match_unavailable','running']) {
+    const request = tool(turn(main,'准备 Orbit'))!;
+    assert.match(request.description,/可提交新委托/);
+    assert.deepEqual((await request.execute('submit',plan)).details,{status});
+    assert.deepEqual((await request.execute('duplicate',plan)).details,{status:'already_handled'});
+  }
+  assert.deepEqual(calls,['library','library','steam_status','boost_start','launch']);
+});
+
+test('only an adapted member polls for up to three minutes after one wake, then waits for Steam', async t => {
+  let now = 0;
+  t.mock.method(Date,'now',() => now);
+  for (const readyAt of [170_000,180_000]) {
+    now = 0;
+    const calls: string[] = [];
+    const result = await memberTask(['wake','boost_start','launch'],'准备 Orbit','request',async ()=>'member',
+      async () => ({appId:30}),new AbortController().signal,()=>true,undefined,async (_,id,step)=>{
+        calls.push(step);
+        if (step === 'library') return now < readyAt ? {status:'unavailable'} : {status:'library',detail:'30 Orbit | installed | 0/0'};
+        if (step === 'steam_status') return {status:now < 315_000 ? 'steam_login' : 'ready'};
+        return {status:step === 'boost_start' ? 'accelerated' : 'running'};
+      },undefined,undefined,{power:async ()=>{calls.push('wake');return 'wake_sent';},wait:async ()=>{now+=5000;}});
+    const slow = readyAt === 180_000;
+    assert.equal(now, slow ? 180_000 : 315_000);
+    assert.equal(result.status,slow ? 'boot_timeout' : 'running');
+    assert.deepEqual(calls.filter(c=>!['library','steam_status'].includes(c)),slow ? ['wake'] : ['wake','boost_start','launch']);
+  }
+});
+
+test('closing the accelerator alone requires a confirmed pause, never relaunches or closes a game', async () => {
+  for (const [pause, exit, status] of [['unconfirmed','','unconfirmed'],['game_running','','game_running'],
+    ['already_paused','booster_exited','booster_exited'],['paused','pause_required','paused_exit_unconfirmed']] as const) {
+    const calls: string[] = [];
+    const result = await memberTask(['boost_pause','boost_exit'],'关闭雷神','request',async ()=>'member',
+      async ()=>assert.fail('no game selection'),new AbortController().signal,()=>true,undefined,async (_,id,step,appId)=>{
+        assert.equal(appId,0);
+        calls.push(step);
+        return {status:step === 'boost_pause' ? pause : exit};
+      });
+    assert.equal(result.status,status);
+    assert.deepEqual(calls,exit ? ['boost_pause','boost_exit'] : ['boost_pause']);
+  }
 });

@@ -2,10 +2,10 @@ import type { Download } from './game-update.js';
 import { executeSteps, needsGame, validSequence, type Atom } from './game-plan.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { record, type Infer } from '../../intent/structured.js';
+import { matchGame, waitForBoot } from './game-preflight.js';
+import type { Infer } from '../../intent/structured.js';
 import { installedGames, submit, waitForSteam, type GameAction } from './service.js';
 
-const targetQuestion = '只将 target 游戏名或别名（吃鸡指 PUBG）映射到 games 中唯一对应的已安装游戏，返回 {"appId":数字}。不明确返回 {}。';
 export type GameRequest = { action: 'prepare'; game?: string; steps: Atom[] }
   | { action: Exclude<GameAction, 'update'>; appId: number; selection?: 'named' | 'sole_running' };
 
@@ -23,25 +23,14 @@ type Inventory = NonNullable<Awaited<ReturnType<typeof installedGames>>>;
 
 async function resolveGame(request: GameRequest, ctx: Execution, data: Inventory) {
   if (request.action === 'prepare') {
-    const games = data.games.map(({ appId, name }) => ({ appId, name }));
-    const target = await ctx.infer(targetQuestion, { target: request.game, games });
-    if (!record(target) || Object.keys(target).length !== 1) return;
-    return data.games.find(game => game.appId === target.appId);
+    if (!request.game) return;
+    return matchGame({ target: request.game }, data.games, ctx.infer, ctx.signal, ctx.current);
   }
   if (request.action === 'close' && request.selection === 'sole_running') {
     const running = data.games.filter(game => game.state === 'running');
     if (running.length !== 1 || running[0]?.appId !== request.appId) return;
   }
   return data.games.find(game => game.appId === request.appId);
-}
-
-async function waitForGames(ctx: Execution) {
-  const deadline = Date.now() + 150_000;
-  while (ctx.current() && Date.now() < deadline) {
-    const data = await installedGames(ctx.key, ctx.signal);
-    if (data) return data;
-    await delay(5000, undefined, { signal: ctx.signal });
-  }
 }
 
 async function accelerate(appId: number, id: string, ctx: Execution, readOnly: boolean) {
@@ -98,15 +87,16 @@ export async function runGame(request: GameRequest, ctx: Execution) {
       steps.wake = await submit({ action: 'wake' }, stepId('wake'), ctx.key, ctx.signal);
       if (!['wake_sent', 'already_online'].includes(steps.wake)) return result(steps.wake);
       ctx.progress?.('wake');
-      data = await waitForGames(ctx);
+      data = await waitForBoot(ctx.signal, ctx.current, limit => installedGames(ctx.key, limit), ctx.pause);
     } else if (startup && data) steps.wake = 'already_online';
     if (!ctx.current()) return result('forbidden');
-    if (!data) return result('unavailable');
+    if (!data) return result(steps.wake ? 'boot_timeout' : 'unavailable');
     if (startup) ctx.progress?.(steps.wake === 'already_online' ? 'online' : 'awake');
     if (targeted) {
       if ('appId' in request && !data.games.some(g => g.appId === request.appId)) return result('not_installed');
-      game = await resolveGame(request, ctx, data);
-      if (!game) return result('ambiguous');
+      const selected = await resolveGame(request, ctx, data);
+      if (!selected || typeof selected === 'string') return result(selected ?? 'ambiguous');
+      game = selected;
       if (!ctx.current()) return result('forbidden');
       ctx.target?.(game.name);
     }

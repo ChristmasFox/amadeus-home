@@ -4,6 +4,10 @@ import { record, type Infer } from '../../intent/structured.js';
 import { taskIntro } from '../../task-intro.js';
 import { gameTheater } from './game-theater.js';
 
+export function taskState(busy: boolean) {
+  return busy ? '本会话有本人控制任务在执行，以本轮调用结果为准。' : '本会话当前没有本人控制任务占用执行器，可提交新委托。';
+}
+
 export const receiptText = Type.Optional(Type.String({
   description: '执行电脑任务时填写。结合当前对话，以你自己的人设自然接单一句，不预告结果，不加进度、格式或提及。只读查询省略。',
 }));

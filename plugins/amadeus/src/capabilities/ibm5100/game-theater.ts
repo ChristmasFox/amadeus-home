@@ -8,6 +8,7 @@ const stages = {
   connecting: '等待电脑就绪', offlineClient: '请先开机并连接 Link', obstructed: '雷神窗口被遮挡',
   checkingOffline: '正在关机',
   opening: '正在打开雷神', opened: '雷神已打开', pausing: '正在暂停计时', paused: '计时已暂停', missingTarget: '游戏目标不明确',
+  timeout: '任务超时', matchTimeout: '游戏匹配超时', matchUnavailable: '游戏匹配暂不可用', bootTimeout: '等待电脑上线超时',
   exiting: '正在退出雷神', exited: '雷神已退出', exitUnknown: '计时已暂停 · 退出未确认', clientAbsent: '雷神未运行',
   pauseUnknown: '暂停未确认', unbound: '请先绑定电脑', upgrade: '请更新 Link 至 0.5.0 或更高版本', gameBusy: '仍有游戏运行',
   inventory: '核对安装状态', waking: '检查开机状态', wakeUnknown: '上线未确认', shutdown: '请求正常关机', shutting: '正在关机',
@@ -26,6 +27,7 @@ const stages = {
 };
 export type { Stage };
 const outcomes = new Map<string, Stage>([
+  ['timeout', 'timeout'], ['match_timeout', 'matchTimeout'], ['match_unavailable', 'matchUnavailable'], ['boot_timeout', 'bootTimeout'],
   ['unbound', 'unbound'], ['game_running', 'gameBusy'], ['update_failed', 'updateFailed'], ['updated', 'updated'], ['no_update_pending', 'noUpdate'], ['manual_update', 'manualUpdate'],
   ['update_unknown', 'updateUnknown'], ['update_timeout', 'updateTimeout'], ['update_requested', 'updateUnknown'],
   ['preview_wake', 'previewWake'], ['preview_shutdown', 'previewShutdown'], ['no_shutdown', 'noShutdown'],
@@ -112,7 +114,8 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       finished = true;
       if (!receipt || !active()) return receipt?.cancel();
       const same = (status === 'accelerated' && stage === 'already') || (status === 'running' && stage === 'existing');
-      if (!same) stage = outcomes.get(status) ?? 'blocked';
+      if (stage === 'pausing' && ['unconfirmed', 'unknown', 'unavailable'].includes(status)) stage = 'pauseUnknown';
+      else if (!same) stage = outcomes.get(status) ?? 'blocked';
       const updateStopped = !!update && !update.complete && stage !== 'updated' && stage !== 'noUpdate';
       if (updateStopped && stage === 'blocked') stage = 'updateUnknown';
       if (update && (updateStopped || stage === 'updated' || stage === 'noUpdate')) {
@@ -121,7 +124,7 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
         else if (stage === 'updateTimeout') update.rows = ['仍在更新，已停止跟踪 ⚠️', ...update.rows.slice(1, 2)];
         else update.rows = [stages[stage] + (stage === 'updateFailed' ? ' ❌' : ' ⚠️')];
       }
-      const uncertain = ['updateUnknown', 'updateTimeout', 'unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'closeUnknown', 'pauseUnknown', 'exitUnknown'].includes(stage)
+      const uncertain = ['timeout', 'updateUnknown', 'updateTimeout', 'unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'closeUnknown', 'pauseUnknown', 'exitUnknown'].includes(stage)
         || ['boost_unconfirmed', 'unconfirmed', 'unknown', 'unavailable'].includes(status);
       if (steps) {
         steps.finish(status, stage, stages[stage], uncertain, updateStopped);

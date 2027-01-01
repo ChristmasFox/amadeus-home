@@ -1,5 +1,7 @@
 import type { ToolDomainKind } from './schema.js';
 
+export const controlTurnHint = 'in_progress 只说明该条消息已受理，本轮不要重复调用或另发回执。新消息的明确委托即使与上次完全相同，也应重新提交一次。旧回执和电脑在线状态不能证明任务仍在执行，只有本轮工具返回 busy 才表示冲突。';
+
 export const planHint = [
   '吃鸡指 PUBG。先区分委托范围。单纯打开、进入或启动游戏仅 launch，单纯加速仅 boost_start，单独打开雷神或详情仅 boost_open，这些都不附加开机。明确分步委托只列指定步骤，如要求先加速再启动只选 boost_start、launch，不附加 wake。禁止为方便擅自扩展。',
   '明确委托把游戏准备好才默认选 wake、boost_start、launch，按此顺序一次提交。wake 只在离线时按需唤醒，执行器会自动检查在线和等待 Steam，勿另查状态。已自行开机或要求不开机时省略 wake，明确不要加速时省略 boost_start。',
@@ -84,7 +86,7 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'amadeus_vps_subscription_overview',
     ],
     promptHint: '前置意图判定：本轮为运维请求。主群全员可直接互查游戏电脑，集体设备状态用采集器查询，无需 @，主人电脑是 IBM-5100，简称 IBM。用 amadeus_collector_devices 发现设备和指标，query 读当前，history 读历史。按语义判断本人、群友、多人或整个实验室成员的电脑。集体状态默认 query 全部并列对比，保留缺测和时间，不能只答 IBM。只问方法不调用。claim 仅接受发言人明确申请绑定本人电脑且同一条带唯一码，无需原生 @；revoke 仅限本人原生 @ 解除自己的绑定，采集器绑定全程在本主群和本人电脑完成。申请受理时必须在本群文字回复工具返回的六位公开核对号，它仅供比对，不具备授权能力。只让本人在电脑核对一致后点确认，无需私聊，不索取登录验证码。区分 M204 Mac、IBM-5100 游戏电脑和 VPS，目标不清先问。IBM-5100 当前用 snapshot，历史用 catalog 选指标后查 history。电脑控制只按本人当前明确委托。仅表达愿望、询问方法、转述、整体否定、缺操作对象时不执行。' + planHint +
-      '群友只用 amadeus_cloud_pc，action 放第一步，后续操作按顺序放 next，单项用空数组，一次调用。主人只用 IBM 工具，组合和更新用 amadeus_ibm5100_prepare 的 steps 数组，一次调用。查询清单固定用 games 的 watchAppId=0，仅持续跟踪下载时填先前查到的目标编号。只要求打开游戏时先用 games 再用 launch，不走默认准备流程。指定游戏的单项操作用 games 查唯一 appId 后调用 launch、close、boost_status 或 boost。in_progress 后台处理，回执和收尾由工具发送，勿重复发。受理不代表完成。',
+      '群友只用 amadeus_cloud_pc，action 放第一步，后续操作按顺序放 next，单项用空数组，一次调用。主人只用 IBM 工具，组合和更新用 amadeus_ibm5100_prepare 的 steps 数组，一次调用。查询清单固定用 games 的 watchAppId=0，仅持续跟踪下载时填先前查到的目标编号。只要求打开游戏时先用 games 再用 launch，不走默认准备流程。指定游戏的单项操作用 games 查唯一 appId 后调用 launch、close、boost_status 或 boost。回执和收尾由工具发送，受理不代表完成。' + controlTurnHint,
   },
   media_nas: {
     directTools: ['amadeus_nas', 'amadeus_media_organize'],

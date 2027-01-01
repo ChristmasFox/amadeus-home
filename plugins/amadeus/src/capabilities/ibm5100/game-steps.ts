@@ -24,6 +24,7 @@ export function gameSteps(device: string, order: readonly Atom[], power: boolean
   const done = new Set<Step>();
   let title = order.includes('close') ? '退出游戏' : order.includes('launch') ? '游戏准备' : '雷神';
   let noUpdate = false;
+  let matchIssue: string | undefined;
   let current: Step | undefined = power ? 'wake' : undefined;
   function set(step: Step, text: string, complete = false) {
     if (!rows.has(step)) return;
@@ -67,11 +68,13 @@ export function gameSteps(device: string, order: readonly Atom[], power: boolean
       return;
     }
     if (['exited','clientAbsent','paused','opened','closed','absent','accelerated'].includes(stage)) progress(stage);
-    if (!current && !updateStopped && !done.has('steam')) rows.delete('steam');
+    const matching = ['matchTimeout', 'matchUnavailable', 'missingTarget', 'missing'].includes(stage) && !current;
+    if (matching) matchIssue = reason + ' ❌';
+    if (!current && !matching && !updateStopped && !done.has('steam')) rows.delete('steam');
     const failed = current ?? Array.from(rows.keys()).find(op => !done.has(op));
     for (const op of rows.keys()) {
       if (done.has(op)) continue;
-      if (!updateStopped && op === failed) {
+      if (!matching && !updateStopped && op === failed) {
         const issue = uncertain ? labels[op] + '未确认' : stage === 'blocked' ? labels[op] + '中断' : reason;
         rows.set(op, issue + (uncertain ? ' ⚠️' : ' ❌'));
       } else rows.set(op, op === 'launch' ? '游戏未启动' : op === 'steam' ? 'Steam 未检查' : labels[op] + '未执行');
@@ -83,6 +86,7 @@ export function gameSteps(device: string, order: readonly Atom[], power: boolean
     target(name: string) { title = gameTitle(name); },
     render(update: string[] = []) {
       const values = Array.from(rows.values());
+      if (matchIssue) update = [matchIssue];
       if (noUpdate && !update.length) update = ['暂无待更新 ✅'];
       values.splice(power ? 1 : 0, 0, ...update);
       const lines = values.map((row, i) => (i === values.length - 1 ? '└ ' : '├ ') + row);

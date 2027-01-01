@@ -24,7 +24,7 @@ const group = (id: string) => ({
   nativeChannelId: id, senderIsOwner: false,
 });
 const main = group('123456@g.us');
-type Factory = (context: unknown) => { execute(id: string, raw: unknown): Promise<{ details: unknown }> } | null;
+type Factory = (context: unknown) => { description: string; execute(id: string, raw: unknown): Promise<{ details: unknown }> } | null;
 
 const key = 'a'.repeat(64);
 type Hook = (event: object, context: object) => void;
@@ -331,7 +331,7 @@ test('preparation skips completed work, respects no acceleration and stops at a 
 });
 
 test('invalid plans, ambiguous game references, model failure and replacement cannot launch', async t => {
-  const choices = [undefined, {}, { appId: 123, boost: true }, { appId: 999 }];
+  const choices = [undefined, undefined, {}, { appId: 123, boost: true }, { appId: 999 }];
   const { tools, turn } = fixture(t, async (_, data) =>
     'message' in data ? { action: 'wake', next: ['boost_start','launch'] } : choices.shift());
   const data = { status: 'ok', games };
@@ -342,7 +342,8 @@ test('invalid plans, ambiguous game references, model failure and replacement ca
     assert.deepEqual(await run(args), { status: 'forbidden' });
   assert.deepEqual(paths, []);
   assert.deepEqual(await run(plan), { status: 'unavailable' });
-  for (let i = 0; i < 4; i++) assert.deepEqual(await run(plan), { status: 'ambiguous', steps: { wake: 'already_online' } });
+  for (const status of ['match_unavailable', 'ambiguous', 'ambiguous', 'ambiguous'])
+    assert.deepEqual(await run(plan), { status, steps: { wake: 'already_online' } });
   const pending = run(plan);
   const concurrent = make(turn(main, '准备 Orbit'))!;
   assert.deepEqual((await concurrent.execute('id', plan)).details, { status: 'busy' });
@@ -414,7 +415,9 @@ test('standalone power observation uses only new samples, never infers shutdown 
   assert.equal(await observePower('shutdown', () => true, pause), 'shutdown_confirmed');
   assert.equal(now, 1035000);
   assert.equal(await observePower('shutdown', () => true, pause), 'shutdown_requested');
+  const start = now;
   assert.equal(await observePower('wake', () => true, pause), 'wake_sent');
+  assert.equal(now - start, 180_000);
   assert.equal(await observePower('wake', () => false, pause), undefined);
 });
 
@@ -495,11 +498,14 @@ test('owner preparation returns after receipt and survives a later group turn', 
   }]]);
   const prepare = tools.get('amadeus_ibm5100_prepare')!;
   assert.deepEqual((await prepare(ctx)!.execute('first',plan)).details,{status:'in_progress'});
-  assert.deepEqual((await prepare(turn(main,'下一条'))!.execute('second',plan)).details,{status:'busy'});
+  const concurrent = prepare(turn(main,'准备 Orbit'))!;
+  assert.match(concurrent.description, /本人控制任务在执行/);
+  assert.deepEqual((await concurrent.execute('second',plan)).details,{status:'busy'});
   release();
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(paths,['/v1/games','/v1/steam','/v1/boost_status/123','/v1/launch/123','/v1/games']);
   assert.match(edits.at(-1)!, /游戏已启动 ✅/);
+  assert.match(prepare(turn(main,'准备 Orbit'))!.description, /可提交新委托/);
 });
 
 test('accepted shutdown uses one editable reply through later group messages, clock ticks and monitor events', async t => {
@@ -690,4 +696,55 @@ test('owner current-client operations allow no game id only where safe', async t
     assert.deepEqual((await tool.execute('id', raw)).details,{status});
   }
   assert.deepEqual(paths,['/v1/boost_open/0','/v1/boost_status/0']);
+});
+
+test('same new owner message after a detached lookup failure submits again without stale busy or a second wake', async t => {
+  const inventory = {status:'ok',games};
+  const paths = scriptService(t, ['unavailable','wake_sent',inventory,inventory,'ready','accelerated','running']);
+  const answers = [undefined,undefined,resolved];
+  const {tools,turn} = fixture(t, async (_, data) => 'message' in data
+    ? {action:'wake',next:['boost_start','launch']} : answers.shift());
+  const registry = globalThis as Record<string, unknown>;
+  const old = registry[COMPLETION_PORTS_GLOBAL];
+  t.after(() => { registry[COMPLETION_PORTS_GLOBAL] = old; });
+  // Even a delayed final WhatsApp edit must not retain the device lock.
+  let release!: () => void;
+  const slowEdit = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => release());
+  for (const expected of ['游戏匹配暂不可用','游戏已启动']) {
+    const ctx = turn(main,'准备 Orbit');
+    const frames: string[] = [];
+    registry[COMPLETION_PORTS_GLOBAL] = new Map([[ctx.sessionKey, {
+      messageId: ctx.amadeusHabitatMessageId, accountId: 'secondary', expiresAt: Date.now() + 60000,
+      progressText: async (_: string, _progress: boolean, receipt?: AsyncReceipt) => {
+        receipt?.play(async frame => {
+          frames.push(frame);
+          if (frame.includes('游戏匹配暂不可用')) await slowEdit;
+        });
+        return {messageId:randomUUID()};
+      },
+    }]]);
+    const tool = tools.get('amadeus_ibm5100_prepare')!(ctx)!;
+    assert.match(tool.description, /可提交新委托/);
+    assert.deepEqual((await tool.execute('requested',plan)).details,{status:'in_progress'});
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.ok(frames.at(-1)?.includes(expected));
+  }
+  assert.deepEqual(paths,['/v1/games','/v1/wake','/v1/games','/v1/games','/v1/steam','/v1/boost_status/123','/v1/launch/123']);
+});
+
+test('on a slow boot IBM gets a full Steam window and retries only the game selection', async t => {
+  let now = 0;
+  t.mock.method(Date,'now',() => now);
+  const paths = scriptService(t, ['unavailable','wake_sent',...Array(34).fill('unavailable'),{status:'ok',games},
+    ...Array(29).fill('steam_starting'),'ready','accelerated','running']);
+  let attempts = 0;
+  const result = await runGame({action:'prepare',game:'Orbit',steps:['wake','boost_start','launch']},{
+    id:randomUUID(),key,signal:new AbortController().signal,current:()=>true,approve:()=>{},
+    infer:async () => ++attempts === 1 ? undefined : resolved, pause:async ms => {now += ms;},
+  });
+  assert.equal(result.status,'running');
+  assert.equal(attempts,2);
+  assert.equal(now,315_000);
+  assert.deepEqual(paths.filter(p => !['/v1/games','/v1/steam'].includes(p)),['/v1/wake','/v1/boost_status/123','/v1/launch/123']);
 });

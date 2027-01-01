@@ -235,3 +235,15 @@ test('final exit tree only confirms observed steps and leaves a tray-only exit u
     assert.ok(!final.includes('Steam') && final.endsWith('\n' + String.fromCharCode(96).repeat(3)));
   }
 });
+
+test('a failed match is not a Steam failure, and later steps remain unexecuted', async () => {
+  for (const [status, label] of [['match_timeout','游戏匹配超时'],['match_unavailable','游戏匹配暂不可用'],['ambiguous','游戏目标不明确']] as const) {
+    const { theater, frames } = capture();
+    theater.plan(['wake','boost_start','launch'],true,true);
+    theater.progress('awake');
+    await theater.finish(status);
+    const final = frames.at(-1)!;
+    assert.ok(final.includes('已开机 ✅\n├ '+label+' ❌\n├ Steam 未检查\n├ 雷神加速未执行\n└ 游戏未启动'));
+    assert.doesNotMatch(final, /Steam 未就绪|Steam 不可用/);
+  }
+});
