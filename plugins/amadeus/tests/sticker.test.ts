@@ -13,7 +13,7 @@ import { registerDeliveryBoundary } from '../src/delivery-boundary.js';
 import { deliveryRuns } from '../src/delivery-runs.js';
 import { blue, buildTestPack, unpack } from './sticker-pack-fixture.js';
 import { proofChoices, StickerSheetError } from '../src/sticker-sheet.js';
-import { StickerLocalFailure } from '../src/sticker-local.js';
+import { StickerLocalFailure } from '../src/sticker-render.js';
 import type { StickerPack } from '../src/sticker-pack.js';
 import { StickerAlbum } from '../src/sticker-album.js';
 import { registerSticker, selectSticker, validSticker, type StickerRequest, type StickerDeliveryOptions } from '../src/sticker.js';

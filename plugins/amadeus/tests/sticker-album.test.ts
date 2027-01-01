@@ -291,7 +291,7 @@ test('both stock formats accept optional captions without weakening chat or priv
 
 test('stock accepts long scenes, shared captions and expressive lettering while retaining valid fields', async t => {
   const { stockWorkshop } = await import('../src/sticker-stock.js');
-  const { captionDesign } = await import('../src/sticker-design.js');
+  const { captionDesign } = await import('../src/sticker-render.js');
   const { publicArtwork } = await import('../src/sticker-jokes.js');
   assert.deepEqual(captionDesign({ font: 'brush', layout: 'left', tilt: 26, color: 'invalid', shadow: true }),
     { font: 'brush', layout: 'left', tilt: 25, shadow: true });

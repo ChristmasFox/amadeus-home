@@ -24,10 +24,10 @@ import { drawingTheater, labArtist, directArtist, albumScope, artistNames, type 
 import type { ReceiptOutcome } from './async-receipt.js';
 import { readReference } from './native-gif.js';
 import { animatedWebP, isAnimatedSticker, prepareStickers, stickerPlans, type StickerTrace } from './sticker-production.js';
-import { localStickerStep, StickerLocalFailure } from './sticker-local.js';
+import { localStickerStep, StickerLocalFailure, renderSticker, renderStickerProofs, stickerStyles,
+  stickerLayouts, lettering, letteringRanges, stickerFonts, validLettering, fontGuide,
+  type StickerOptions } from './sticker-render.js';
 import { StickerSheetError, type reviewStickerProofs, type splitStickerSheet } from './sticker-sheet.js';
-import { renderSticker, renderStickerProofs, stickerStyles, stickerLayouts, type StickerOptions } from './sticker-render.js';
-import { lettering, letteringRanges, stickerFonts, validLettering, fontGuide } from './sticker-design.js';
 import { configFor } from './config.js';
 import { StickerAlbum, draftLimit, type FreshRequest } from './sticker-album.js';
 

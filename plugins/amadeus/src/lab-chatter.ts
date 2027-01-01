@@ -9,8 +9,7 @@ import {
 } from './lab-post.js';
 import { mainPublication, publishStickers } from './sticker-publication.js';
 import { StickerAlbum } from './sticker-album.js';
-import { mayuriStockPlanner } from './sticker-persona.js';
-import { stockWorkshop, type StockGenerator } from './sticker-stock.js';
+import { mayuriStockPlanner, stockWorkshop, type StockGenerator } from './sticker-stock.js';
 import { stickerSource } from './sticker.js';
 import { randomUUID } from 'node:crypto';
 import { saulHint } from './saul.js';

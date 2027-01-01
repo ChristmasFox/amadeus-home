@@ -1,6 +1,6 @@
 import { runtimeState } from './runtime-state.js';
 import { SpeechFeedback } from './speech-feedback.js';
-import { StickerDuel } from './sticker-duel.js';
+import { StickerDuel } from './sticker-choice.js';
 import type { StickerDeliveryOptions } from './sticker.js';
 import type { StickerPack } from './sticker-pack.js';
 import { readFileSync } from 'node:fs';

@@ -5,8 +5,7 @@ import { labArtist } from './drawing-theater.js';
 import { nineRouterCompleter } from './dm-digest.js';
 import { readReference } from './native-gif.js';
 import { StickerAlbum } from './sticker-album.js';
-import { StickerChoice, stickerTastes } from './sticker-choice.js';
-import type { StickerDuel } from './sticker-duel.js';
+import { StickerChoice, stickerTastes, type StickerDuel } from './sticker-choice.js';
 import { GROUP_CHAT_MODEL } from './thinking-level.js';
 
 type Outcome = 'sent' | 'empty' | 'failed' | 'stale';

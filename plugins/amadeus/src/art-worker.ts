@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type } from 'typebox';
-import { mayuriArtContext } from './sticker-persona.js';
+import { mayuriArtContext } from './sticker-stock.js';
 import { taskIntro } from './task-intro.js';
 import {
   artQuality,
