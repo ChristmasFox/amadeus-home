@@ -830,7 +830,7 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand-lockup"><div className="brand-mark">P<span>•</span></div><div><strong>PUBG INTELLIGENCE LAB</strong><small>LOCAL RESEARCH / R1</small></div></div>
-        <div className="topbar-right"><RefreshButton /><div className="source-pill"><span className="pulse" />只读快照 <b>{number(bootstrap?.matchCount ?? 0)} 场</b></div><div className="model-pill"><i>{bootstrap?.modelEnabled ? '✦' : '⌁'}</i>{bootstrap?.modelEnabled ? `9Router · ${bootstrap.modelId ?? '已配置'}` : '本地语义解析'}</div><div className="avatar">IL</div></div>
+        <div className="topbar-right"><RefreshButton /><div className="source-pill"><span className="pulse" />只读快照 <b>{number(bootstrap?.matchCount ?? 0)} 场</b></div><div className="model-pill"><i>{bootstrap?.modelEnabled ? '✦' : '⌁'}</i>{bootstrap?.modelEnabled ? `9Router · ${bootstrap.modelId ?? '已配置'}` : '研究模型未连接'}</div><div className="avatar">IL</div></div>
       </header>
 
       <main className="dashboard">
@@ -999,7 +999,7 @@ export function App() {
             <textarea rows={2} placeholder="例如：比较最近一个月队员的伤害贡献" value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitQuestion(); } }} />
             <div className="composer-bottom"><span><i />仅使用当前小队与时间范围</span><button type="submit" disabled={!question.trim() || loading}>分析 <b>↗</b></button></div>
           </form>
-          <div className="ai-note">{bootstrap?.modelEnabled ? 'AI SDK 可读取当前范围内的统计、交战和证据；数值由本机确定性规则计算。' : '未配置模型时仅使用本机确定性统计，并明确标记降级。'} 对话上下文不能改变小队或日期范围。</div>
+          <div className="ai-note">{bootstrap?.modelEnabled ? 'AI SDK 可读取当前范围内的统计、交战和证据；数值由本机确定性规则计算。' : '未配置模型时无法解读问题，仍可浏览本机统计。'} 对话上下文不能改变小队或日期范围。</div>
           </div>
           {activeResearch ? <div className="chat-evidence">
           {activeResearch && <div className="evidence-card"><div className="evidence-heading"><div><span className="eyebrow">EVIDENCE LEDGER</span><b>研究证据</b></div><span>{activeResearch.report.evidenceCount}</span></div><div className="evidence-list">{activeResearch.report.evidence.slice(0, 10).map((item) => <button className="evidence-row" key={item.id} onClick={() => setSelectedMatchId(item.matchId)}><div className="evidence-ref">{item.source === 'telemetry_feature' ? 'T' : 'M'}</div><div><span>{dateLabel(item.occurredAt)} · {item.mapName}</span><b>{item.value}</b><small>{item.description}</small></div><i>↗</i></button>)}</div></div>}

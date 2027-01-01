@@ -4,11 +4,8 @@ This is the only PUBG business entry in the migrated OpenClaw runtime. It
 registers ten deterministic tools and delegates all data, query, SQLite, and
 Telemetry work to `@rine-kit/pubg-domain`.
 
-OpenClaw owns Telegram, WhatsApp, and future channel transport. The plugin
-keeps a small adapter boundary in `src/adapters/`: the current OpenClaw
-adapter normalizes trusted channel/session context, while the Domain receives
-only platform-neutral inputs. Adding another OpenClaw channel or host adapter
-must not require changes to `packages/pubg-domain`.
+OpenClaw owns channel transport. `src/conversation.ts` normalizes trusted
+session and sender context before the plugin calls the domain.
 
 For person-specific requests, the plugin consumes canonical `Person` IDs and
 provider-neutral `pubg` external accounts from `@agent/identity`. It resolves

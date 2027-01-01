@@ -30,7 +30,7 @@ import { composeDailyReview, DAILY_REVIEW_LINK } from './daily-review.js';
 import { sources } from './scoreboard.js';
 import { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
 import { dailyStatsSource } from './daily-review-stats.js';
-import { issueQueryShare, querySharePlayers, queryShareTeamTotals } from './query-share.js';
+import { issueQueryShare, querySharePlayers, queryShareTeamTotals } from '@rine-kit/pubg-reply';
 
 const run = promisify(execFile);
 

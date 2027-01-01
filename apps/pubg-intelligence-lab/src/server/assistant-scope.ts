@@ -12,33 +12,6 @@ import {
 } from '@rine-kit/pubg-intelligence';
 import { createHash } from 'node:crypto';
 
-export interface ScopedPlayerAlias {
-  accountId: string;
-  name: string;
-  alias: string;
-}
-
-export function requestedRecentMatchCount(question: string): number {
-  const text = question.normalize('NFKC').toLocaleLowerCase('zh-CN');
-  const match = /(?:近|最近|last)\s*(\d{1,2}|[零一二两三四五六七八九十]+)\s*(?:场|局|matches?)?/iu.exec(text);
-  if (!match?.[1]) return 10;
-  const token = match[1];
-  const chinese: Record<string, number> = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
-  const parsed = /^\d+$/u.test(token) ? Number(token) : chinese[token];
-  return Math.max(1, Math.min(10, Number.isFinite(parsed) ? parsed! : 10));
-}
-
-export function requestedPlayerReview(question: string, players: readonly ScopedPlayerAlias[]): ScopedPlayerAlias | undefined {
-  const text = question.normalize('NFKC').toLocaleLowerCase('zh-CN');
-  if (!/(?:近\s*(?:[\d零一二两三四五六七八九十]+\s*)?(?:场|局)|最近.{0,8}(?:场|局|比赛)?|打法|复盘|分析|表现|状态|playstyle|performance|last\s+\d+)/iu.test(text)) return undefined;
-  const candidates = players.filter((player) => player.name.trim() && text.includes(player.name.normalize('NFKC').toLocaleLowerCase('zh-CN')))
-    .sort((left, right) => right.name.length - left.name.length);
-  const longestNameLength = candidates[0]?.name.length;
-  const best = candidates.filter((player) => player.name.length === longestNameLength);
-  const accounts = new Set(best.map((player) => player.accountId));
-  return accounts.size === 1 ? best[0] : undefined;
-}
-
 export interface AssistantEvidenceDetail extends ResearchAssistantEvidence {
   matchRef: string;
   occurredAt: string | null;
@@ -408,35 +381,4 @@ export function createScopedAssistantContext(input: {
     }),
   };
   return { tools, evidenceByAlias, labels };
-}
-
-export function deterministicAssistantFallback(question: string, reportAnswer: string, action: string): { answer: string; evidenceRefs: string[]; citeReportEvidence: boolean } {
-  const normalized = question.normalize('NFKC').toLocaleLowerCase('zh-CN');
-  const thirdCircleWipe = /第三(?:个)?圈|third\s+circle/iu.test(normalized)
-    && /团灭|全灭|wipe/iu.test(normalized)
-    && /为什么|原因|经常|频繁|why/iu.test(normalized);
-  if (thirdCircleWipe) {
-    return {
-      answer: '当前数据没有可核实的毒圈阶段编号和团灭因果标签，不能确认“第三圈经常团灭”。我先不推断原因。',
-      evidenceRefs: [],
-      citeReportEvidence: false,
-    };
-  }
-  const directedRevive = /谁救谁|谁.{0,8}(救|扶|拉).{0,8}谁|who.{0,12}revive/iu.test(normalized);
-  if (directedRevive) {
-    return {
-      answer: 'Match Store 只提供队员救援总数，不能确定具体是谁救了谁；当前没有 AI 分析可用的事件级证据，我先不比较救援方向。',
-      evidenceRefs: [],
-      citeReportEvidence: false,
-    };
-  }
-  if (action === 'unsupported') {
-    return {
-      answer: '我目前只研究当前选定小队的 PUBG 对局。可以问最近伤害趋势、队员对比、地图表现，或指定一场比赛复盘团战。',
-      evidenceRefs: [],
-      citeReportEvidence: false,
-    };
-  }
-  if (action === 'unsupported' || action === 'telemetry_coverage') return { answer: reportAnswer, evidenceRefs: [], citeReportEvidence: false };
-  return { answer: reportAnswer, evidenceRefs: [], citeReportEvidence: true };
 }

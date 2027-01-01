@@ -1,9 +1,9 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { openClawConversationAdapter } from '../src/adapters/openclaw.js';
+import { conversationIdentity, conversationSessionId } from '../src/conversation.js';
 
 test('normalizes Telegram and WhatsApp through the same OpenClaw adapter', () => {
-  const telegram = openClawConversationAdapter.adapt({
+  const telegram = conversationIdentity({
     sessionId: 'telegram-turn',
     sessionKey: 'agent:main:telegram:default:chat-1',
     messageChannel: 'telegram',
@@ -11,7 +11,7 @@ test('normalizes Telegram and WhatsApp through the same OpenClaw adapter', () =>
     nativeChannelId: 'chat-1',
     requesterSenderId: 'user-1',
   });
-  const whatsapp = openClawConversationAdapter.adapt({
+  const whatsapp = conversationIdentity({
     sessionId: 'whatsapp-turn',
     sessionKey: 'agent:main:whatsapp:default:group-1',
     messageChannel: 'whatsapp',
@@ -26,22 +26,22 @@ test('normalizes Telegram and WhatsApp through the same OpenClaw adapter', () =>
   assert.equal(whatsapp.channel, 'whatsapp');
   assert.equal(whatsapp.conversationId, 'group-1@g.us');
   assert.equal(whatsapp.senderId, 'user-2');
-  assert.notEqual(telegram.sessionId, whatsapp.sessionId);
+  assert.equal(whatsapp.accountId, 'default');
 });
 
 test('keeps OpenClaw reset/session precedence and has a safe fallback', () => {
   assert.equal(
-    openClawConversationAdapter.adapt({
+    conversationSessionId({
       sessionId: 'ephemeral-session',
       sessionKey: 'stable-session',
       messageChannel: 'WhatsApp',
-    }, 'tool-input-session').sessionId,
+    }, 'tool-input-session'),
     'ephemeral-session',
   );
   assert.equal(
-    openClawConversationAdapter.adapt({
+    conversationSessionId({
       messageChannel: 'future-channel',
-    }, 'tool-input-session').sessionId,
+    }, 'tool-input-session'),
     'tool-input-session',
   );
 });
