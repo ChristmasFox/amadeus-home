@@ -366,6 +366,10 @@ function prepareWhatsAppInboundContext(params, sender, getPrimaryIdentityId) {
   }
   assert.equal(fs.readFileSync(path.join(coreRoot, builtin), 'utf8'), attempt, 'full patch order keeps the same hook context');
   testAgentEndEvent(attempt);
+  const visible = attempt.match(/amadeusVisibleNames: (.*),/u)?.[1];
+  assert.ok(visible);
+  const names = new Function('input', 'return ' + visible);
+  assert.deepEqual(names({ tools: [{ name: 'hidden' }], effectiveTools: [{ name: 'b' }, { name: 'a' }] }), ['b', 'a']);
   const reader = attempt.match(/readAmadeusCatalog: (\(\) => \{[\s\S]*?\n\t\t\}),/u)?.[1];
   assert.ok(reader);
   const liveAllowedToolNames = new Set(['direct', 'allowed', 'revoked']);

@@ -5,6 +5,9 @@ import { pathToFileURL } from 'node:url';
 
 const patches = {
   'builtin-openclaw-B-H-7lKk.mjs': [[
+    '\t\timagesCount: input.imageCount,\n\t\ttools: input.tools\n',
+    '\t\timagesCount: input.imageCount,\n\t\tamadeusVisibleNames: input.effectiveTools.map(tool => tool.name),\n\t\ttools: input.tools\n',
+  ], [
     'hookRunner.runAuthorizedPromptBuild(promptEvent, hookCtx, {',
     'hookRunner.runAuthorizedPromptBuild(promptEvent, { ...hookCtx, amadeusDirectToolNames: [...promptCacheToolNames], amadeusCatalogToolNames: input.readAmadeusCatalog() }, {',
   ], [

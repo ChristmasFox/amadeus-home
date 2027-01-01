@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const MARKER = 'codex-amadeus-direct-utility-tools-v2';
+export const MARKER = 'codex-amadeus-direct-utility-tools-v3';
 export const PIN = Object.freeze({
   version: '2026.9.4',
   module: 'local-model-lean-Ct7p3GNL.mjs',
@@ -24,6 +24,14 @@ const TARGET = `function isDirectVisibleCatalogTool(tool, directToolNames) {
 
 const REPLACEMENT = `// ${MARKER}
 const AMADEUS_DIRECT_UTILITY_TOOLS = new Set(["memory_search", "memory_get", "web_search", "web_fetch"]);
+function amadeusGroupToolRank(tool) {
+	if (tool.catalogMode !== "direct-only") return 0;
+	if (tool.name === "amadeus_collector_revoke") return 3;
+	if (tool.name.startsWith("amadeus_collector_")) return 1;
+	if (tool.name === "amadeus_cloud_pc" || (tool.name.startsWith("amadeus_ibm5100_") &&
+		tool.name !== "amadeus_ibm5100_games" && tool.name !== "amadeus_ibm5100_snapshot")) return 2;
+	return 0;
+}
 function amadeusIntentDirectTools(sessionKey) {
 \tif (typeof sessionKey !== "string" || !sessionKey) return [];
 \tconst coordinator = globalThis.__amadeusIntentCoordinatorV1;
@@ -39,13 +47,17 @@ const DIRECT_NAMES_TARGET = 'const directToolNames = new Set(normalizeStringEntr
 const DIRECT_NAMES_REPLACEMENT = 'const directToolNames = new Set(normalizeStringEntries([...Array.from(params.directToolNames ?? []), ...amadeusIntentDirectTools(params.sessionKey)]));';
 
 const DIRECTORY = 'const uniqueCatalogToolNames = collectUniqueCatalogToolNames(params.tools);';
-const DIRECTORY_PREFIX = `const baseNames = new Set(normalizeStringEntries(Array.from(params.directToolNames ?? [])));
+const DIRECTORY_PREFIX = `const group = typeof params.sessionKey === "string" && params.sessionKey.startsWith("agent:main:whatsapp:group:");
+	const baseNames = new Set(normalizeStringEntries(Array.from(params.directToolNames ?? [])));
 	const uniqueCatalogToolNames = collectUniqueCatalogToolNames(params.tools);`;
 const VISIBLE = 'uniqueCatalogToolNames.has(tool.name) && isDirectVisibleCatalogTool(tool, directToolNames)';
 const VISIBLE_PREFIX = `uniqueCatalogToolNames.has(tool.name) && isDirectVisibleCatalogTool(tool, directToolNames),
-		isTurnTool: (tool) => shouldCatalogTool(tool) && directToolNames.has(tool.name) && !isDirectVisibleCatalogTool(tool, baseNames)`;
+		visibleToolRank: (tool) => {
+			if (shouldCatalogTool(tool) && directToolNames.has(tool.name) && !isDirectVisibleCatalogTool(tool, baseNames)) return 4;
+			return group ? amadeusGroupToolRank(tool) : 0;
+		}`;
 const OUTPUT = 'tools: visible,\n\t\tcompacted: catalog.length > 0,';
-const ORDERED = `tools: params.isTurnTool ? visible.sort((a, b) => Number(params.isTurnTool(a)) - Number(params.isTurnTool(b))) : visible,
+const ORDERED = `tools: params.visibleToolRank ? visible.sort((a, b) => params.visibleToolRank(a) - params.visibleToolRank(b)) : visible,
 		compacted: catalog.length > 0,`;
 
 export function patchDirectToolsSource(original) {

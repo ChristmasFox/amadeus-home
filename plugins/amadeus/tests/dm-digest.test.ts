@@ -326,7 +326,8 @@ test('reset hook writes per-session isolated digests without cross-session leaka
       () => assert.equal(logs.filter(line => line.endsWith(' updated')).length, count),
       { timeout: 10_000 },
     );
-    const hooks = setup(dir, async (prompt) => (prompt.includes('群聊') ? '- (2026-10-31) 群聊约定今晚四排吃鸡' : good), logs);
+    let groupNote = '- (2026-10-31) 群聊约定今晚四排吃鸡';
+    const hooks = setup(dir, async (prompt) => (prompt.includes('群聊') ? groupNote : good), logs);
     hooks.get('before_reset')!({ messages: [{ role: 'user', content: '今晚群聊八点钟一起四排吃鸡吗？记得提前上线准备。' }, { role: 'assistant', content: '没问题，八点准时在语音频道集合发车。' }] }, { sessionKey: GROUP, workspaceDir: dir });
     hooks.get('before_reset')!({ messages }, { sessionKey: OTHER_DM, workspaceDir: dir });
     await waitForWrites(2);
@@ -343,9 +344,17 @@ test('reset hook writes per-session isolated digests without cross-session leaka
 
     const inject = (sessionKey: string) => hooks.get('before_prompt_build')!({}, { sessionKey, workspaceDir: dir });
     const groupInjected = inject(GROUP);
-    assert.match(groupInjected.appendSystemContext, /四排吃鸡/u);
+    assert.doesNotMatch(groupInjected.appendSystemContext, /四排吃鸡/u);
+    assert.match(groupInjected.prependContext, /四排吃鸡/u);
+    assert.doesNotMatch(groupInjected.prependContext, /NAS 硬盘休眠/u);
     assert.match(groupInjected.appendSystemContext, new RegExp(SESSION_DIGEST_HEADER.slice(0, 12), 'u'));
     assert.doesNotMatch(groupInjected.appendSystemContext, /NAS 硬盘休眠/u);
+    groupNote = '- (2026-10-31) 群聊改约周末一起看电影';
+    hooks.get('before_reset')!({ messages: [{ role: 'user', content: '群聊改约周末一起看电影，记得提前准备投影仪。' }, { role: 'assistant', content: '没问题，周末一起看电影。' }] }, { sessionKey: GROUP, workspaceDir: dir });
+    await waitForWrites(4);
+    const refreshed = inject(GROUP);
+    assert.equal(refreshed.appendSystemContext, groupInjected.appendSystemContext);
+    assert.match(refreshed.prependContext, /周末一起看电影/u);
     const dmInjected = inject(DM);
     assert.match(dmInjected.appendSystemContext, /NAS 硬盘休眠/u);
     assert.doesNotMatch(dmInjected.appendSystemContext, /四排吃鸡/u);
@@ -918,7 +927,7 @@ test('group resets after a public edit keep only newer timestamped turns, even a
   ] }, context);
   await t.waitFor(() => assert.ok(logs.some((line) => line.endsWith('updated'))));
   const injected = setup(workspaceDir, async () => good).get('before_prompt_build')!({}, context);
-  assert.match(injected.appendSystemContext, /NAS/u);
+  assert.match(injected.prependContext, /NAS/u);
 });
 
 for (const [name, rotateBack] of [
