@@ -1,8 +1,23 @@
 import { Type } from 'typebox';
-import type { WhatsAppDeliveryPort } from '../../delivery-boundary.js';
+import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
+import { turnProgress, type WhatsAppDeliveryPort } from '../../delivery-boundary.js';
 import { record, type Infer } from '../../intent/structured.js';
 import { taskIntro } from '../../task-intro.js';
 import { gameTheater } from './game-theater.js';
+
+// A newer chat message may have replaced the editable provider port.
+// Keep the original recipient and deliver only the final response in that case.
+export function pcProgress(api: OpenClawPluginApi, turn: { session: string; account: string; messageId: string; to: string }): WhatsAppDeliveryPort['sendText'] | undefined {
+  const send = turnProgress(turn);
+  if (send || !api.runtime?.gateway?.request) return send;
+  return async (message, _, receipt) => {
+    if (!receipt) await api.runtime.gateway.request('send', {
+      agentId: 'main', channel: 'whatsapp', accountId: turn.account, to: turn.to, message,
+      idempotencyKey: 'pc-result-' + turn.messageId,
+    });
+    return {};
+  };
+}
 
 export function taskState(busy: boolean) {
   return busy ? '本会话有本人控制任务在执行，以本轮调用结果为准。' : '本会话当前没有本人控制任务占用执行器，可提交新委托。';

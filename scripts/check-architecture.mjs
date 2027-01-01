@@ -206,10 +206,10 @@ export function checkArchitecture(root = REPO_ROOT) {
       content.includes("if (!g) return result('unsupported')") &&
       content.includes("t.senderE164 !== '+' + digits") &&
       content.includes('const order = [raw.action, ...raw.next ?? []]') &&
-      content.includes('if (!reviewed(decision, order) || !current())') &&
-      gamePlan.includes('Value.Check(review, value) && value.action === order[0]') &&
-      gamePlan.includes('(value.next?.length ?? 0) === order.length - 1') &&
-      gamePlan.includes('order.slice(1).every((op, i) => value.next?.[i] === op)') &&
+      content.includes('if (!Value.Check(parameters, raw) || !current())') &&
+      content.includes('if (order.length > 1 && !validSequence(order))') &&
+      content.includes('if (!game && needsGame(plan?.steps ?? order))') &&
+      gamePlan.includes('!Value.Check(sequence, steps) || new Set(steps).size !== steps.length') &&
       !/\breturn\s+[^;\s]/u.test(content.split("api.on('before_prompt_build',")[1]?.split('\n  });')[0] ?? 'return unknown');
     const collectorBinding = path === join(root, 'plugins/amadeus/src/capabilities/collector/register.ts') &&
       !systemContext && !/prependContext|appendContext/iu.test(content) &&

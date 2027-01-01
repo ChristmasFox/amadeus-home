@@ -3,12 +3,22 @@ import { asyncReceipt, type AsyncReceipt } from '../../async-receipt.js';
 import { sceneFor, type Stage } from './game-stories.js';
 
 const stages = {
+  busy: '电脑正在执行另一条指令',
+  unclaimed: '电脑未取到指令',
+  unreceived: '已下发，接收未确认',
+  noResult: '已接收，结果未回传',
+  refused: '操作未获授权',
+  incomplete: '游戏清单不完整',
+  noBoost: '雷神未加速',
+  reset: '已加速，自动加速参数清除未确认',
+  unclear: '执行结果未确认',
+  boostEvidence: '加速状态未确认',
   powerCheck: '核对电源请求',
   previewWake: '开机演练 · 未发送唤醒', previewShutdown: '关机演练 · 未请求关机', noShutdown: '关机端未接入 · 未执行',
   connecting: '等待电脑就绪', offlineClient: '请先开机并连接 Link', obstructed: '雷神窗口被遮挡',
   checkingOffline: '正在关机',
   opening: '正在打开雷神', opened: '雷神已打开', pausing: '正在暂停计时', paused: '计时已暂停', missingTarget: '游戏目标不明确',
-  timeout: '任务超时', matchTimeout: '游戏匹配超时', matchUnavailable: '游戏匹配暂不可用', bootTimeout: '等待电脑上线超时',
+  timeout: '任务超时', bootTimeout: '等待电脑上线超时',
   exiting: '正在退出雷神', exited: '雷神已退出', exitUnknown: '计时已暂停 · 退出未确认', clientAbsent: '雷神未运行',
   pauseUnknown: '暂停未确认', unbound: '请先绑定电脑', upgrade: '请更新 Link 至 0.5.0 或更高版本', gameBusy: '仍有游戏运行',
   inventory: '核对安装状态', waking: '检查开机状态', wakeUnknown: '上线未确认', shutdown: '请求正常关机', shutting: '正在关机',
@@ -23,11 +33,23 @@ const stages = {
   attention: '雷神待确认', other: '保留其他游戏线路', updating: '正在更新',
   updatePending: '等待下载', updated: '更新完成', noUpdate: '暂无待更新',
   updateFailed: '更新失败', manualUpdate: '请在 Steam 开始更新', updateUnknown: '更新未确认', updateTimeout: '仍在更新',
-  running: '游戏已运行', unconfirmed: '启动未确认', blocked: '准备中断',
+  running: '游戏已运行', unconfirmed: '游戏启动未确认', blocked: '准备中断',
 };
 export type { Stage };
 const outcomes = new Map<string, Stage>([
-  ['timeout', 'timeout'], ['match_timeout', 'matchTimeout'], ['match_unavailable', 'matchUnavailable'], ['boot_timeout', 'bootTimeout'],
+  ['busy', 'busy'],
+  ['expired', 'unclaimed'],
+  ['delivery_unconfirmed', 'unreceived'],
+  ['result_unconfirmed', 'noResult'],
+  ['declined', 'refused'], ['rejected', 'refused'], ['forbidden', 'refused'],
+  ['library_partial', 'incomplete'],
+  ['not_accelerated', 'noBoost'],
+  ['reset_unconfirmed', 'reset'],
+  ['unavailable', 'unclear'], ['unknown', 'unclear'],
+  ['no_session_evidence', 'boostEvidence'], ['boost_unconfirmed', 'boostEvidence'], ['timer_missing', 'boostEvidence'], ['timer_unstable', 'boostEvidence'], ['window_unavailable', 'boostEvidence'], ['title_unverified', 'boostEvidence'], ['timer_unreadable', 'boostEvidence'], ['capture_failed', 'boostEvidence'], ['status_unavailable', 'boostEvidence'],
+  ['steam_unavailable', 'late'], ['client_starting', 'client'], ['unsafe_or_changed', 'attention'],
+  ['no_matching_title', 'missingTarget'], ['ambiguous_game', 'missingTarget'],
+  ['timeout', 'timeout'], ['boot_timeout', 'bootTimeout'],
   ['unbound', 'unbound'], ['game_running', 'gameBusy'], ['update_failed', 'updateFailed'], ['updated', 'updated'], ['no_update_pending', 'noUpdate'], ['manual_update', 'manualUpdate'],
   ['update_unknown', 'updateUnknown'], ['update_timeout', 'updateTimeout'], ['update_requested', 'updateUnknown'],
   ['preview_wake', 'previewWake'], ['preview_shutdown', 'previewShutdown'], ['no_shutdown', 'noShutdown'],
@@ -40,7 +62,7 @@ const outcomes = new Map<string, Stage>([
   ['accelerated', 'accelerated'], ['unsupported', 'attention'], ['obstructed', 'obstructed'], ['client_unavailable', 'offlineClient'], ['unconfirmed', 'attention'],
   ['locked', 'locked'], ['steam_login', 'login'], ['steam_starting', 'late'], ['not_installed', 'missing'],
   ['running', 'running'], ['launch_requested', 'unconfirmed'], ['needs_attention', 'attention'],
-  ['boost_unconfirmed', 'attention'], ['other_game', 'other'], ['update_required', 'required'], ['updating', 'updating'],
+  ['other_game', 'other'], ['update_required', 'required'], ['updating', 'updating'],
 ]);
 
 export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt) => Promise<unknown>, now = Date.now, log?: (event: string) => void, device = 'IBM-5100',
@@ -53,7 +75,6 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
   let steps: ReturnType<typeof gameSteps> | undefined;
   let update: { title: string; rows: string[]; complete: boolean } | undefined;
   let finished = false;
-  let accepted = false;
 
   function detail() {
     if (steps) return steps.render(update?.rows);
@@ -85,9 +106,7 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       const story = '🎮 ' + line + '……「' + label + ' ' + time + '」';
       return '```\n' + story + (steps || update ? '\n\n' + detail() : '') + '\n```';
     } });
-    delivery = send(receipt).then(result => {
-      accepted = !!result && typeof result === 'object' && 'messageId' in result && !!result.messageId;
-    }).catch(() => { log?.('send_failed'); receipt?.cancel(); });
+    delivery = send(receipt).catch(() => { log?.('send_failed'); receipt?.cancel(); });
   }
   return {
     download(name: string, rows: string[], pending: boolean) {
@@ -99,12 +118,6 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
     },
     plan(order: readonly import('./game-plan.js').Atom[], power: boolean, steam: boolean) {
       steps ??= gameSteps(device, order, power, steam);
-    },
-    async begin(stage: Stage) {
-      progress(stage);
-      await delivery;
-      if (!accepted) receipt?.cancel();
-      return accepted && active();
     },
     target(name: string) { steps?.target(name); },
     progress,
@@ -124,7 +137,7 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
         else if (stage === 'updateTimeout') update.rows = ['仍在更新，已停止跟踪 ⚠️', ...update.rows.slice(1, 2)];
         else update.rows = [stages[stage] + (stage === 'updateFailed' ? ' ❌' : ' ⚠️')];
       }
-      const uncertain = ['timeout', 'updateUnknown', 'updateTimeout', 'unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'closeUnknown', 'pauseUnknown', 'exitUnknown'].includes(stage)
+      const uncertain = ['unclear', 'unreceived', 'noResult', 'boostEvidence', 'reset', 'timeout', 'updateUnknown', 'updateTimeout', 'unconfirmed', 'wakeUnknown', 'shutdownUnknown', 'closeUnknown', 'pauseUnknown', 'exitUnknown'].includes(stage)
         || ['boost_unconfirmed', 'unconfirmed', 'unknown', 'unavailable'].includes(status);
       if (steps) {
         steps.finish(status, stage, stages[stage], uncertain, updateStopped);
@@ -135,7 +148,7 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       const outcome = uncertain ? 'unknown' : success ? 'sent' : 'failed';
       if (onResult) await delivery;
       await receipt.finish(outcome);
-      if (onResult && accepted && active()) {
+      if (onResult && active()) {
         void onResult({ status, label: stages[stage], steps: detail(), outcome: outcome === 'sent' ? 'confirmed' : outcome })
           .catch(() => log?.('result_failed'));
       }

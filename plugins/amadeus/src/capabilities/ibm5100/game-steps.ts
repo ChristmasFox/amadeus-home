@@ -68,14 +68,15 @@ export function gameSteps(device: string, order: readonly Atom[], power: boolean
       return;
     }
     if (['exited','clientAbsent','paused','opened','closed','absent','accelerated'].includes(stage)) progress(stage);
-    const matching = ['matchTimeout', 'matchUnavailable', 'missingTarget', 'missing'].includes(stage) && !current;
+    const matching = ['missingTarget', 'missing'].includes(stage) && !current;
     if (matching) matchIssue = reason + ' ❌';
     if (!current && !matching && !updateStopped && !done.has('steam')) rows.delete('steam');
     const failed = current ?? Array.from(rows.keys()).find(op => !done.has(op));
     for (const op of rows.keys()) {
       if (done.has(op)) continue;
       if (!matching && !updateStopped && op === failed) {
-        const issue = uncertain ? labels[op] + '未确认' : stage === 'blocked' ? labels[op] + '中断' : reason;
+        const issue = stage === 'blocked' ? labels[op] + '中断'
+          : ['unclear','unreceived','unclaimed','noResult','refused','busy'].includes(stage) ? labels[op] + ' · ' + reason : reason;
         rows.set(op, issue + (uncertain ? ' ⚠️' : ' ❌'));
       } else rows.set(op, op === 'launch' ? '游戏未启动' : op === 'steam' ? 'Steam 未检查' : labels[op] + '未执行');
     }

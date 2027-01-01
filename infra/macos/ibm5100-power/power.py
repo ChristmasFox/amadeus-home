@@ -34,7 +34,7 @@ GAMES = r'py -3.12 -I "%LOCALAPPDATA%\Amadeus\Games\games.py"'
 GAME_PATH = re.compile(r"/v1/(launch|update|close|boost|boost_open|boost_pause|boost_exit|boost_status)/(0|[1-9][0-9]{0,9})")
 STEAM_WAIT = {"steam_starting", "steam_login"}
 DESKTOP_RESULTS = {"locked", "no_desktop", "not_installed", "busy", "unavailable"}
-BOOST_RESULTS = {"obstructed", "unconfirmed", "game_running", "accelerated", "not_accelerated", "other_game", "needs_attention", "unsupported"}
+BOOST_RESULTS = {"reset_unconfirmed", "client_starting", "no_matching_title", "ambiguous_game", "declined", "no_session_evidence", "obstructed", "unconfirmed", "game_running", "accelerated", "not_accelerated", "other_game", "needs_attention", "unsupported"}
 GAME_RESULTS = {
     "update": STEAM_WAIT | {"update_requested", "updating", "manual_update", "no_update_pending", "game_running"},
     "launch": STEAM_WAIT | {"launch_requested", "running", "update_required", "updating"},
@@ -100,8 +100,6 @@ def booster_request(action, app_id):
         return "not_accelerated"
     if operation == "open" and status == "detail_requested":
         return "ready"
-    if status == "reset_unconfirmed":
-        return "unconfirmed"
     return status if isinstance(status, str) else "unconfirmed"
 
 
