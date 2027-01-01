@@ -519,8 +519,8 @@ test('accepted shutdown uses one editable reply through later group messages, cl
     sendVoice: async () => assert.fail(), sendImage: async () => assert.fail(), sendDocument: async () => assert.fail(),
     sendText: async (text, progress, theater) => {
       assert.ok(progress);
-      assert.equal(accepted, !theater);
       if (!theater) {
+        assert.ok(accepted);
         frames.push(text);
         sends++;
         return { messageId: 'result' };

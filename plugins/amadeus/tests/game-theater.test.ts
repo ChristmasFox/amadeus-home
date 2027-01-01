@@ -41,7 +41,7 @@ test('uncertain outcomes stay distinct and cancelled runs stop editing', async (
     active = status !== 'cancelled';
     await theater.finish(status);
     if (!active) assert.equal(frames.length, 0);
-    else assert.match(frames.at(-1)!, status === 'launch_requested' ? /未确认/u : /准备中断/u);
+    else assert.match(frames.at(-1)!, status === 'launch_requested' ? /启动未确认/u : /执行结果未确认/u);
   }
 });
 

@@ -70,18 +70,19 @@ class Worker(unittest.TestCase):
             self.assertFalse(worker.installed(exe, temp + '-other', str(exe)))
             self.assertFalse(worker.installed(exe, '', ''))
 
-    def test_one_matching_installation_and_no_writes_during_game(self):
+    def test_only_target_game_blocks_disruptive_operations(self):
         game = {'appId': 42, 'state': 'installed'}
         running = {'appId': 7, 'state': 'running'}
         worker.check_game(42, 'status', [game, running])
-        worker.check_game(42, 'start', [game])
+        worker.check_game(42, 'start', [game, running])
+        worker.check_game(42, 'open', [dict(game, state='running')])
         worker.check_game(0, 'exit', [])
         worker.check_game(0, 'pause', [game])
         worker.check_game(0, 'status', [game, running])
         worker.check_game(0, 'open', [])
         for operation, entries, expected in [
             ('status', [], 'not_installed'), ('start', [game, game], 'not_installed'),
-            *((op, [game, running], 'game_running') for op in ['launch', 'open', 'start', 'pause', 'exit']),
+            *((op, [dict(game, state='running')], 'game_running') for op in ['start', 'pause', 'exit']),
         ]:
             with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
                 worker.check_game(42, operation, entries)

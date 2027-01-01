@@ -127,9 +127,9 @@ class SignedRoutes(unittest.TestCase):
         for action, op, state, expected in [
             ('boost', 'start', 'accelerated', 'accelerated'),
             ('boost', 'start', 'other_game', 'other_game'),
-            ('boost', 'start', 'reset_unconfirmed', 'unconfirmed'),
+            ('boost', 'start', 'reset_unconfirmed', 'reset_unconfirmed'),
             ('boost', 'start', 'detail_requested', 'needs_attention'),
-            ('boost', 'start', 'ambiguous_game', 'needs_attention'),
+            ('boost', 'start', 'ambiguous_game', 'ambiguous_game'),
             ('boost', 'start', 'unconfirmed', 'unconfirmed'),
             ('boost_open', 'open', 'detail_requested', 'ready'),
             ('boost_open', 'open', 'client_not_running', 'needs_attention'),

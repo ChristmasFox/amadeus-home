@@ -33,7 +33,7 @@ const stages = {
   attention: '雷神待确认', other: '保留其他游戏线路', updating: '正在更新',
   updatePending: '等待下载', updated: '更新完成', noUpdate: '暂无待更新',
   updateFailed: '更新失败', manualUpdate: '请在 Steam 开始更新', updateUnknown: '更新未确认', updateTimeout: '仍在更新',
-  running: '游戏已运行', unconfirmed: '启动未确认', blocked: '准备中断',
+  running: '游戏已运行', unconfirmed: '游戏启动未确认', blocked: '准备中断',
 };
 export type { Stage };
 const outcomes = new Map<string, Stage>([
@@ -106,10 +106,7 @@ export function gameTheater(active: () => boolean, send: (receipt: AsyncReceipt)
       const story = '🎮 ' + line + '……「' + label + ' ' + time + '」';
       return '```\n' + story + (steps || update ? '\n\n' + detail() : '') + '\n```';
     } });
-    delivery = send(receipt).then(result => {
-      const accepted = !!result && typeof result === 'object' && 'messageId' in result && !!result.messageId;
-      if (!accepted) receipt?.cancel();
-    }).catch(() => { log?.('send_failed'); receipt?.cancel(); });
+    delivery = send(receipt).catch(() => { log?.('send_failed'); receipt?.cancel(); });
   }
   return {
     download(name: string, rows: string[], pending: boolean) {
