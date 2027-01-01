@@ -8,6 +8,7 @@ import test from 'node:test';
 import { MockLanguageModelV4 } from 'ai/test';
 import { SqlitePubgRepository } from '@rine-kit/pubg-domain';
 import { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
+import { planResearch } from '../src/server/research-plan.js';
 import { startServer } from '../src/server/server.js';
 
 const require = createRequire(import.meta.url);
@@ -36,6 +37,42 @@ const mockUsage = {
 function modelResponse(content: Array<Record<string, unknown>>, finish: 'stop' | 'tool-calls' = 'stop') {
   return { content, finishReason: { unified: finish, raw: finish }, usage: mockUsage, warnings: [] };
 }
+
+function planResponse(slots: Record<string, unknown>) {
+  return modelResponse([{ type: 'tool-call', toolCallId: 'plan', toolName: 'submit_research_intent',
+    input: JSON.stringify({ requiresEvents: false, playerRef: null, recentMatches: null, ...slots }) }], 'tool-calls') as never;
+}
+
+test('only validated model slots select a player and match count', async () => {
+  const player = { name: 'Alpha', alias: 'PLAYER_01', accountId: 'private-player-1' };
+  const review = { action: 'player_comparison', metric: 'kills', groupBy: 'player', playerRef: player.alias, recentMatches: 2 };
+  const model = new MockLanguageModelV4({ doGenerate: [
+    planResponse({ action: 'summary', metric: 'damage', groupBy: null }),
+    planResponse(review), planResponse(review),
+  ] });
+  const team = await planResearch(model, '不要分析 PLAYER_01 最近三场打法，只比较全队', [player]);
+  assert.equal(team.intent.action, 'summary');
+  assert.equal(team.review, undefined);
+  for (const question of ['PLAYER_01 最近两场表现', 'How did PLAYER_01 fare in the previous couple of rounds?']) {
+    const plan = await planResearch(model, question, [player]);
+    assert.deepEqual(plan.review, { player, limit: 2 });
+  }
+  for (const slots of [{ playerRef: 'PLAYER_99' }, { playerRef: player.accountId }, { recentMatches: 0 },
+    { recentMatches: 11 }, { recentMatches: 1.5 }, { recentMatches: null }, { action: 'summary' }, { matchId: 'outside' }]) {
+    const invalid = new MockLanguageModelV4({ doGenerate: [planResponse({ ...review, ...slots })] });
+    const plan = await planResearch(invalid, 'PLAYER_01 近三场打法', [player]);
+    assert.equal(plan.intent.action, 'unsupported');
+    assert.equal(plan.review, undefined);
+  }
+  const ambiguous = new MockLanguageModelV4({ doGenerate: [planResponse(review)] });
+  const duplicate = { name: 'ALPHA', alias: 'PLAYER_02', accountId: 'private-player-2' };
+  assert.equal((await planResearch(ambiguous, 'PLAYER_01 近三场打法', [player, duplicate])).intent.action, 'unsupported');
+  const failed = new MockLanguageModelV4({ doGenerate: async () => { throw new Error('offline'); } });
+  const plan = await planResearch(failed, 'PLAYER_01 近三场打法', [player]);
+  assert.equal(plan.failure, 'model_request_failed');
+  assert.equal(plan.intent.action, 'unsupported');
+  assert.equal(plan.review, undefined);
+});
 
 test('local API serves history and research from a read-only source and stores experiments separately', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pubg-intelligence-app-'));
@@ -106,60 +143,23 @@ test('local API serves history and research from a read-only source and stores e
     assert.equal(matches.total, 2);
     assert.equal(matches.matches.length, 2);
 
-    const research = await fetch(`${server.url}/api/research`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question: '最近比赛平均伤害趋势', from: '2026-10-01', to: '2026-10-31' }),
-    }).then((response) => response.json()) as { runId: string; report: { scope: { selectedMatches: number }; answer: string } };
-    assert.ok(research.runId);
-    assert.equal(research.report.scope.selectedMatches, 2);
-    assert.match(research.report.answer, /逐周趋势/u);
-
-    const playerReview = await fetch(`${server.url}/api/research`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question: 'Alpha 近 10 场打法', squadId: 'all', from: '2026-10-01', to: '2026-10-31' }),
-    }).then((response) => response.json()) as {
-      plannerSource: string;
-      intent: { action: string; groupBy: string | null };
-      report: { scope: { selectedMatches: number }; players: Array<{ name: string; matches: number; kills: number; damage: number }> };
-      assistant: { source: string; status: string; answer: string; claims: Array<{ evidenceRefs: string[] }>; evidence: Array<{ ref: string }>; labels: Record<string, string> };
-    };
-    assert.equal(playerReview.plannerSource, 'local-rule');
-    assert.deepEqual(playerReview.intent, { action: 'player_comparison', metric: 'damage', groupBy: 'player' });
-    assert.equal(playerReview.report.scope.selectedMatches, 2);
-    assert.deepEqual(playerReview.report.players.map((player) => [player.name, player.matches, player.kills, player.damage]), [['Alpha', 2, 3, 360]]);
-    assert.equal(playerReview.assistant.source, 'deterministic-fallback');
-    assert.ok(playerReview.assistant.evidence.length > 0);
-    assert.ok(playerReview.assistant.claims[0]?.evidenceRefs.length);
-    assert.equal(playerReview.assistant.labels.PLAYER_01, 'Alpha');
-    assert.match(playerReview.assistant.answer, /3 杀，累计 360 伤害（平均 180）/u);
-
-    const oneMatchReview = await fetch(`${server.url}/api/research`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question: '分析 Alpha 最近 1 场打法', squadId: 'all', from: '2026-10-01', to: '2026-10-31' }),
-    }).then((response) => response.json()) as {
-      report: { scope: { selectedMatches: number }; players: Array<{ matches: number; kills: number; damage: number }> };
-    };
-    assert.equal(oneMatchReview.report.scope.selectedMatches, 1, JSON.stringify(oneMatchReview.report));
-    assert.deepEqual(oneMatchReview.report.players.map((player) => [player.matches, player.kills, player.damage]), [[1, 1, 180]]);
-
-    const circleQuestion = await fetch(`${server.url}/api/research`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question: '为什么我们第三圈经常团灭？', squadId: 'all', from: '2026-10-01', to: '2026-10-31' }),
-    }).then((response) => response.json()) as { assistant: { status: string; claims: unknown[]; evidence: unknown[]; answer: string } };
-    assert.equal(circleQuestion.assistant.status, 'abstained');
-    assert.deepEqual(circleQuestion.assistant.claims, []);
-    assert.deepEqual(circleQuestion.assistant.evidence, []);
-    assert.match(circleQuestion.assistant.answer, /没有可核实的毒圈阶段编号/u);
-
-    const directedRevives = await fetch(`${server.url}/api/research`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question: '我和 B 谁救谁更多？', squadId: 'all', from: '2026-10-01', to: '2026-10-31' }),
-    }).then((response) => response.json()) as { assistant: { status: string; claims: unknown[]; evidence: unknown[]; answer: string } };
-    assert.equal(directedRevives.assistant.status, 'abstained');
-    assert.deepEqual(directedRevives.assistant.claims, []);
-    assert.deepEqual(directedRevives.assistant.evidence, []);
-    assert.match(directedRevives.assistant.answer, /不能确定具体是谁救了谁/u);
+    for (const question of ['最近比赛平均伤害趋势', 'Alpha 近 10 场打法', '分析 Alpha 最近 1 场打法', '为什么我们第三圈经常团灭？', '我和 B 谁救谁更多？']) {
+      const result: {
+        runId: string; intent: { action: string }; report: { scope: { selectedMatches: number } };
+        assistant: { status: string; degradedReason: string; claims: unknown[]; evidence: unknown[]; toolNames: string[] };
+      } = await fetch(`${server.url}/api/research`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question, squadId: 'all', from: '2026-10-01', to: '2026-10-31' }),
+      }).then(response => response.json());
+      assert.ok(result.runId);
+      assert.equal(result.intent.action, 'unsupported');
+      assert.equal(result.report.scope.selectedMatches, 2);
+      assert.equal(result.assistant.status, 'abstained');
+      assert.equal(result.assistant.degradedReason, 'model_unavailable');
+      assert.deepEqual(result.assistant.claims, []);
+      assert.deepEqual(result.assistant.evidence, []);
+      assert.deepEqual(result.assistant.toolNames, []);
+    }
 
     const detail = await fetch(`${server.url}/api/matches/app-match-1`).then((response) => response.json()) as { telemetry: { status: string }; analysis: { summary: string } };
     assert.equal(detail.telemetry.status, 'MISSING');
@@ -343,7 +343,8 @@ test('AI research keeps malicious follow-up text inside the selected squad/date 
     ])));
 
     const model = new MockLanguageModelV4({ doGenerate: [
-      modelResponse([{ type: 'tool-call', toolCallId: 'plan', toolName: 'submit_research_intent', input: JSON.stringify({ action: 'summary', metric: 'damage', groupBy: null }) }]) as never,
+      planResponse({ action: 'unsupported', metric: null, groupBy: null }),
+      planResponse({ action: 'summary', metric: 'damage', groupBy: null }),
       modelResponse([{ type: 'tool-call', toolCallId: 'scoped-metric', toolName: 'get_scoped_metrics', input: JSON.stringify({ metric: 'damage', groupBy: 'none' }) }], 'tool-calls') as never,
       modelResponse([{ type: 'text', text: 'Scoped metric evidence retrieved.' }]) as never,
       modelResponse([{ type: 'tool-call', toolCallId: 'grounded-answer', toolName: 'submit_grounded_answer', input: JSON.stringify({
@@ -351,6 +352,7 @@ test('AI research keeps malicious follow-up text inside the selected squad/date 
         claims: [{ kind: 'fact', text: 'The selected date range has linked match evidence.', evidenceRefs: ['E0001'], evidenceCount: 1, assumptions: [], uncertainty: null }],
         abstained: false,
       }) }], 'tool-calls') as never,
+      planResponse({ action: 'player_comparison', metric: 'damage', groupBy: 'player', playerRef: 'PLAYER_02', recentMatches: 1 }),
       modelResponse([
         { type: 'tool-call', toolCallId: 'player-metrics', toolName: 'get_scoped_metrics', input: JSON.stringify({ metric: 'damage', groupBy: 'player' }) },
         { type: 'tool-call', toolCallId: 'player-matches', toolName: 'search_matches', input: JSON.stringify({ limit: 10 }) },
@@ -362,6 +364,8 @@ test('AI research keeps malicious follow-up text inside the selected squad/date 
         claims: [{ kind: 'fact', text: 'PLAYER_01 has cited match-store evidence for a recent performance review.', evidenceRefs: ['E0001'], evidenceCount: 1, assumptions: [], uncertainty: null }],
         abstained: false,
       }) }], 'tool-calls') as never,
+      planResponse({ action: 'summary', metric: 'revives', groupBy: null, requiresEvents: true }),
+      modelResponse([{ type: 'text', text: 'No verifiable event data.' }]) as never,
     ] });
     server = await startServer({ researchModel: model });
     const configuredBootstrap = await fetch(`${server.url}/api/bootstrap`).then((response) => response.json()) as { modelEnabled: boolean; modelId: string | null };
@@ -378,22 +382,22 @@ test('AI research keeps malicious follow-up text inside the selected squad/date 
       report: { action: string };
       assistant: { status: string; source: string; answer: string; claims: unknown[]; evidence: unknown[]; degradedReason: string | null };
     };
-    assert.equal(greetingPayload.plannerSource, 'local-rule');
+    assert.equal(greetingPayload.plannerSource, 'ai-sdk');
     assert.equal(greetingPayload.report.action, 'unsupported');
     assert.equal(greetingPayload.assistant.status, 'abstained');
     assert.equal(greetingPayload.assistant.source, 'deterministic-fallback');
-    assert.match(greetingPayload.assistant.answer, /可以帮你复盘当前小队的 PUBG 对局/u);
+    assert.match(greetingPayload.assistant.answer, /请明确/u);
     assert.deepEqual(greetingPayload.assistant.claims, []);
     assert.deepEqual(greetingPayload.assistant.evidence, []);
     assert.equal(greetingPayload.assistant.degradedReason, null);
-    assert.equal(model.doGenerateCalls.length, 0);
+    assert.equal(model.doGenerateCalls.length, 1);
 
     const outOfScope = await fetch(`${server.url}/api/research`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ question: 'summarize', squadId: 'all', from: '2026-10-12', to: '2026-10-12', matchId: 'app-match-1' }),
     });
     assert.equal(outOfScope.status, 404);
-    assert.equal(model.doGenerateCalls.length, 0);
+    assert.equal(model.doGenerateCalls.length, 1);
 
     const phone = '13' + '8' + '0'.repeat(8);
     const credential = 'sk-' + 'z'.repeat(24);
@@ -413,7 +417,7 @@ test('AI research keeps malicious follow-up text inside the selected squad/date 
     assert.equal(payload.assistant.source, 'ai-sdk');
     assert.equal(payload.assistant.status, 'answered');
     assert.deepEqual(payload.assistant.evidence.map((item) => item.matchId), ['app-match-2']);
-    assert.equal(model.doGenerateCalls.length, 4);
+    assert.equal(model.doGenerateCalls.length, 5);
     const requests = JSON.stringify(model.doGenerateCalls);
     for (const privateValue of ['app-match-1', 'private-player-1', 'private-out-of-scope-player', 'Alpha', 'OutsideVictim', phone, credential, '/DATA/AppData/secret.sqlite']) {
       assert.equal(requests.includes(privateValue), false, `model request leaked ${privateValue}`);
@@ -424,14 +428,14 @@ test('AI research keeps malicious follow-up text inside the selected squad/date 
 
     const playerReview = await fetch(`${server.url}/api/research`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question: '帮我分析 Alpha 近 10 场打法', squadId: 'all', from: '2026-10-01', to: '2026-10-31' }),
+      body: JSON.stringify({ question: 'Alpha 刚收工那把打得咋样', squadId: 'all', from: '2026-10-01', to: '2026-10-31' }),
     }).then((response) => response.json()) as {
       plannerSource: string;
       intent: { action: string; groupBy: string | null };
       report: { scope: { selectedMatches: number }; players: Array<{ name: string; matches: number }> };
       assistant: { source: string; status: string; labels: Record<string, string>; toolNames: string[]; evidence: Array<{ matchId: string }> };
     };
-    assert.equal(playerReview.plannerSource, 'local-rule');
+    assert.equal(playerReview.plannerSource, 'ai-sdk');
     assert.deepEqual(playerReview.intent, { action: 'player_comparison', metric: 'damage', groupBy: 'player' });
     assert.equal(playerReview.report.scope.selectedMatches, 1);
     assert.deepEqual(playerReview.report.players.map((player) => [player.name, player.matches]), [['Alpha', 1]]);
@@ -439,16 +443,27 @@ test('AI research keeps malicious follow-up text inside the selected squad/date 
     assert.equal(playerReview.assistant.status, 'answered');
     assert.equal(playerReview.assistant.labels.PLAYER_01, 'Alpha');
     assert.deepEqual(playerReview.assistant.evidence.map((item) => item.matchId), ['app-match-2']);
-    assert.equal(model.doGenerateCalls.length, 8);
-    assert.match(JSON.stringify(model.doGenerateCalls.slice(4)), /PLAYER_01/u);
-    assert.match(JSON.stringify(model.doGenerateCalls.slice(4)), /search_matches/u);
-    assert.match(JSON.stringify(model.doGenerateCalls.slice(4)), /get_scoped_metrics/u);
-    assert.match(JSON.stringify(model.doGenerateCalls.slice(4)), /get_match_episodes/u);
-    assert.match(JSON.stringify(model.doGenerateCalls.slice(4)), /firstKnock/u);
+    assert.equal(model.doGenerateCalls.length, 10);
+    assert.match(JSON.stringify(model.doGenerateCalls[5]), /PLAYER_02 刚收工/u);
+    assert.match(JSON.stringify(model.doGenerateCalls[6]), /PLAYER_01 刚收工/u);
+    assert.match(JSON.stringify(model.doGenerateCalls.slice(6)), /up to 1 requested matches/u);
+    assert.match(JSON.stringify(model.doGenerateCalls.slice(5)), /search_matches/u);
+    assert.match(JSON.stringify(model.doGenerateCalls.slice(5)), /get_scoped_metrics/u);
+    assert.match(JSON.stringify(model.doGenerateCalls.slice(5)), /get_match_episodes/u);
+    assert.match(JSON.stringify(model.doGenerateCalls.slice(5)), /firstKnock/u);
     assert.ok(playerReview.assistant.toolNames.includes('get_match_episodes'));
     for (const privateValue of ['Alpha', 'private-player-1', 'app-match-2']) {
-      assert.equal(JSON.stringify(model.doGenerateCalls.slice(4)).includes(privateValue), false, `player review leaked ${privateValue}`);
+      assert.equal(JSON.stringify(model.doGenerateCalls.slice(5)).includes(privateValue), false, `player review leaked ${privateValue}`);
     }
+
+    const events = await fetch(`${server.url}/api/research`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question: '倒地以后是谁把我拉起来的？', squadId: 'all' }),
+    }).then(response => response.json()) as { assistant: { status: string; claims: unknown[]; evidence: unknown[]; answer: string } };
+    assert.equal(events.assistant.status, 'abstained');
+    assert.deepEqual(events.assistant.claims, []);
+    assert.deepEqual(events.assistant.evidence, []);
+    assert.match(events.assistant.answer, /事件证据/u);
   } finally {
     if (server) await server.close();
     const restore = (key: string, value: string | undefined) => value === undefined ? delete process.env[key] : process.env[key] = value;

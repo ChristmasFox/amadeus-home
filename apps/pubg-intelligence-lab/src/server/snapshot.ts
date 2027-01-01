@@ -18,7 +18,6 @@ import {
   MODE_GROUPS,
   type ModeGroup,
   modeGroupOf,
-  NaturalLanguageResearchPlanner,
   redactSensitiveText,
   type ResearchSquad,
 } from '@rine-kit/pubg-intelligence';
@@ -73,7 +72,6 @@ export interface Snapshot {
   analysisCache: AnalysisCache;
   battleTelemetry: Map<string, Promise<BattleTelemetryDocument>>;
   experimentStore: ExperimentRunStore;
-  planner: NaturalLanguageResearchPlanner;
   researchModel?: Exclude<LanguageModel, string>;
   modelEnabled: boolean;
   modelId: string | null;
@@ -205,7 +203,6 @@ export async function openSnapshot(modelOverride?: Exclude<LanguageModel, string
     analysisCache,
     battleTelemetry: new Map(),
     experimentStore: new ExperimentRunStore(experimentPath),
-    planner: new NaturalLanguageResearchPlanner(model),
     ...(model ? { researchModel: model } : {}),
     modelEnabled: Boolean(model),
     modelId: model?.modelId ?? null,

@@ -1,9 +1,5 @@
-import {
-  createScopedAssistantContext,
-  deterministicAssistantFallback,
-  requestedPlayerReview,
-  requestedRecentMatchCount,
-} from './assistant-scope.js';
+import { createScopedAssistantContext } from './assistant-scope.js';
+import { planResearch } from './research-plan.js';
 import {
   bindNetwork,
   isLocalRequest,
@@ -19,7 +15,7 @@ import {
   computeMatchStory,
   loadBattleTelemetry,
 } from './match-views.js';
-import { researchRecoveryMessage, shortConversationReply } from './messages.js';
+import { researchRecoveryMessage } from './messages.js';
 import { refreshStatus, startRefresh } from './refresh.js';
 import { isPublicRequest, loadPublicAccess, looksProxied, validSession } from './public-access.js';
 import { CLIENT_DIST, handlePublic, sendPublicJson, servePublicStatic } from './public-site.js';
@@ -71,7 +67,6 @@ import {
   buildSquadAnalytics,
   type RhythmMatch,
   buildWeaponEfficiency,
-  classifyResearchQuestion,
   type EvaluationReviewLabel,
   mapDisplayName,
   MODE_GROUPS,
@@ -645,18 +640,12 @@ async function handleApi(request: IncomingMessage, response: ServerResponse, sna
         playerNames.set(accountId, safePlayerName(player.displayName || player.playerName, index));
       }
     }
-    const playerAliases = [...playerNames.entries()].sort(([left], [right]) => left.localeCompare(right))
-      .map(([accountId, name], index) => ({ accountId, name, alias: `PLAYER_${String(index + 1).padStart(2, '0')}` }));
-    const playerReview = selectedMatchId ? undefined : requestedPlayerReview(question, playerAliases);
-    const playerReviewLimit = playerReview ? requestedRecentMatchCount(question) : 0;
-    const researchMatches = playerReview
-      ? scopedMatches.filter((match) => match.players.some((player) => player.accountId === playerReview.accountId))
-        .sort((left, right) => right.timestamp - left.timestamp || right.matchId.localeCompare(left.matchId))
-        .slice(0, playerReviewLimit)
-      : scopedMatches;
-    const researchSquad: ResearchSquad = playerReview
-      ? { ...squad, label: playerReview.name, memberIds: [playerReview.accountId] }
-      : squad;
+    // Use the same ordering and reserved member slots as the scoped evidence tools.
+    const memberIds = squad.memberIds.length ? squad.memberIds : [...playerNames.keys()];
+    const playerAliases = [...new Set(memberIds)].sort().flatMap((accountId, index) => {
+      const name = playerNames.get(accountId);
+      return name ? [{ accountId, name, alias: `PLAYER_${String(index + 1).padStart(2, '0')}` }] : [];
+    });
     const privateIdentifiers = [
       ...snapshot.matches.map((match) => ({ value: match.matchId, alias: '[比赛编号已隐藏]' })),
       ...snapshot.matches.flatMap((match) => match.players.map((player) => ({ value: player.accountId, alias: '[队员编号已隐藏]' }))),
@@ -666,6 +655,19 @@ async function handleApi(request: IncomingMessage, response: ServerResponse, sna
       .map((player) => player.displayName || player.playerName)
       .filter((name) => name.trim() && !selectedPlayerNames.has(name.toLocaleLowerCase('zh-CN')))
       .map((name) => ({ name, alias: '[范围外队员已隐藏]' }));
+    const aliases = [...playerAliases, ...outOfScopePlayerAliases];
+    const plan = await planResearch(snapshot.researchModel, anonymizeResearchText(question, aliases, privateIdentifiers),
+      selectedMatchId ? [] : playerAliases);
+    const playerReview = plan.review?.player;
+    const playerReviewLimit = plan.review?.limit;
+    const researchMatches = playerReview
+      ? scopedMatches.filter((match) => match.players.some((player) => player.accountId === playerReview.accountId))
+        .sort((left, right) => right.timestamp - left.timestamp || right.matchId.localeCompare(left.matchId))
+        .slice(0, playerReviewLimit)
+      : scopedMatches;
+    const researchSquad: ResearchSquad = playerReview
+      ? { ...squad, label: playerReview.name, memberIds: [playerReview.accountId] }
+      : squad;
     const reviewPlayerAliases = playerReview
       ? [
         { name: playerReview.name, alias: 'PLAYER_01' },
@@ -674,7 +676,7 @@ async function handleApi(request: IncomingMessage, response: ServerResponse, sna
           .filter((name) => name.trim() && name.toLocaleLowerCase('zh-CN') !== playerReview.name.toLocaleLowerCase('zh-CN'))
           .map((name) => ({ name, alias: '[范围外队员已隐藏]' })),
       ]
-      : [...playerAliases, ...outOfScopePlayerAliases];
+      : aliases;
     const modelQuestion = anonymizeResearchText(question, reviewPlayerAliases, privateIdentifiers);
     const rawHistory = Array.isArray(body.history) ? body.history : [];
     const priorTurns: Array<{ role: 'user' | 'assistant'; text: string }> = rawHistory.flatMap((item) => {
@@ -683,12 +685,6 @@ async function handleApi(request: IncomingMessage, response: ServerResponse, sna
       if ((row.role !== 'user' && row.role !== 'assistant') || typeof row.text !== 'string') return [];
       return [{ role: row.role as 'user' | 'assistant', text: anonymizeResearchText(redactSensitiveText(row.text), reviewPlayerAliases, privateIdentifiers) }];
     }).slice(-6);
-    const conversationReply = shortConversationReply(question);
-    const plan = conversationReply
-      ? { intent: { action: 'unsupported', metric: null, groupBy: null } as const, source: 'local-rule' as const }
-      : playerReview
-        ? { intent: { action: 'player_comparison', metric: classifyResearchQuestion(question).metric ?? 'damage', groupBy: 'player' } as const, source: 'local-rule' as const }
-        : await snapshot.planner.plan(modelQuestion);
     const report = buildResearchReport({
       matches: researchMatches,
       squad: researchSquad,
@@ -697,17 +693,19 @@ async function handleApi(request: IncomingMessage, response: ServerResponse, sna
     });
     let assistantLabels: Record<string, string> = {};
     let assistant: ResearchAssistantResult;
-    if (conversationReply) {
+    if (plan.intent.action === 'unsupported') {
       assistant = {
         version: 'research-assistant-v1',
         status: 'abstained',
         source: 'deterministic-fallback',
         template,
-        answer: conversationReply,
+        answer: plan.failure
+          ? '未能取得有效的研究计划，本次没有分析比赛。请稍后重试。'
+          : '请明确要研究的 PUBG 小队、队员或比赛指标，我会在当前范围内查证。',
         claims: [],
         evidence: [],
         toolNames: [],
-        degradedReason: null,
+        degradedReason: plan.failure ?? null,
       };
     } else {
       const assistantContext = createScopedAssistantContext({
@@ -715,20 +713,19 @@ async function handleApi(request: IncomingMessage, response: ServerResponse, sna
         matches: researchMatches,
         squad: researchSquad,
         telemetryMatchIds: new Set(snapshot.features.keys()),
-        ...(playerReview ? { requestedMatchLimit: playerReviewLimit } : {}),
+        ...(plan.review ? { requestedMatchLimit: plan.review.limit } : {}),
       });
       assistantLabels = assistantContext.labels;
       const fallbackMetrics = await assistantContext.tools.getScopedMetrics({
         metric: plan.intent.metric ?? 'damage',
         groupBy: plan.intent.groupBy ?? 'none',
       }) as { evidenceRefs?: string[] };
-      const deterministicFallback = deterministicAssistantFallback(question, report.answer, plan.intent.action);
       const targetMetrics = report.players[0];
       const fallbackAnswer = playerReview
         ? report.scope.selectedMatches
           ? `${playerReview.name} 最近请求的 ${playerReviewLimit} 场中，本地找到 ${report.scope.selectedMatches} 场：${targetMetrics?.kills ?? 0} 杀，累计 ${Math.round(targetMetrics?.damage ?? 0).toLocaleString('zh-CN')} 伤害（平均 ${Math.round(targetMetrics?.averageDamage ?? 0)}），${targetMetrics?.knocks ?? 0} 次击倒、${targetMetrics?.revives ?? 0} 次救援，平均生存 ${Math.round(targetMetrics?.averageSurvivalTime ?? 0)} 秒。${report.telemetry.currentCacheMatches}/${report.scope.selectedMatches} 场有本地 Telemetry 特征；没有模型时，我先不对武器选择或团战跟进作定性。`
           : `${playerReview.name} 在当前小队和日期范围内没有可分析比赛；可以确认小队选择或扩大日期范围。`
-        : deterministicFallback.answer;
+        : report.answer;
       assistant = await runResearchAssistant({
         ...(snapshot.researchModel ? { model: snapshot.researchModel } : {}),
         message: modelQuestion,
@@ -737,8 +734,8 @@ async function handleApi(request: IncomingMessage, response: ServerResponse, sna
         scopeDescription: playerReview
           ? `PLAYER_01, the latest ${researchMatches.length} of up to ${playerReviewLimit} requested matches within ${from ?? 'start'} through ${to ?? 'latest'}`
           : `${from ?? 'start'} through ${to ?? 'latest'}, selected squad, ${scopedMatches.length} eligible matches`,
-        fallbackAnswer,
-        fallbackEvidenceRefs: deterministicFallback.citeReportEvidence ? fallbackMetrics.evidenceRefs ?? [] : deterministicFallback.evidenceRefs,
+        fallbackAnswer: plan.requiresEvents ? '缺少可核实的事件证据，无法据此得出结论。' : fallbackAnswer,
+        fallbackEvidenceRefs: plan.requiresEvents || plan.intent.action === 'telemetry_coverage' ? [] : fallbackMetrics.evidenceRefs ?? [],
         tools: assistantContext.tools,
         evidenceByAlias: assistantContext.evidenceByAlias,
         signal: AbortSignal.timeout(45_000),
