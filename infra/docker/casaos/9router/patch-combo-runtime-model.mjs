@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 // Rewrite OpenClaw's Runtime prompt line per combo attempt in pinned 9Router 0.6.2
 // so agents see the actual upstream model serving the turn instead of nine_router/<combo>.
-import { chmod, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import { bundles, checkPackage, isMain, rootArgument, writePatch } from './patch-helpers.mjs';
 
 export const MARKER = 'amadeus-combo-runtime-model-0.6.2';
-export const VERSION = '0.6.2';
+export { VERSION } from './patch-helpers.mjs';
 
 const COMBO_HINT = 'Trying model ${';
 const ANCHOR = 'let g=await c(a,f);';
@@ -149,26 +148,9 @@ export function patchComboRuntimeModelSource(source) {
   return source.replace(ANCHOR, () => INLINE_REPLACEMENT);
 }
 
-async function filesUnder(root) {
-  const output = [];
-  async function walk(dir) {
-    let entries;
-    try { entries = await readdir(dir, { withFileTypes: true }); }
-    catch { return; }
-    for (const entry of entries) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile() && path.endsWith('.js')) output.push(path);
-    }
-  }
-  await walk(root);
-  return output;
-}
-
 async function findCandidate(root) {
   const candidates = [];
-  for (const path of await filesUnder(root)) {
-    const source = await readFile(path, 'utf8');
+  for await (const { path, source } of bundles(root, { skipUnreadable: true })) {
     if (source.includes(COMBO_HINT) && (source.includes(ANCHOR) || source.includes(MARKER))) {
       candidates.push({ path, source });
     }
@@ -178,15 +160,7 @@ async function findCandidate(root) {
 }
 
 export async function install(root, mode = 'verify', { checkVersion = true } = {}) {
-  const packageJsonPath = join(root, 'package.json');
-  try {
-    const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf8'));
-    if (checkVersion && packageJson.version !== VERSION) {
-      throw new Error(`9router_version_mismatch:${packageJson.version}`);
-    }
-  } catch (err) {
-    if (checkVersion) throw err;
-  }
+  if (checkVersion) await checkPackage(root);
   const candidate = await findCandidate(root);
   const output = patchComboRuntimeModelSource(candidate.source);
   if (mode === 'verify') {
@@ -196,9 +170,7 @@ export async function install(root, mode = 'verify', { checkVersion = true } = {
     return candidate.path;
   }
   if (output !== candidate.source) {
-    const permissions = (await stat(candidate.path)).mode & 0o777;
-    await writeFile(candidate.path, output);
-    await chmod(candidate.path, permissions);
+    await writePatch(candidate.path, output);
   }
   const verified = await readFile(candidate.path, 'utf8');
   if (!verified.includes(MARKER) || patchComboRuntimeModelSource(verified) !== verified) {
@@ -207,10 +179,8 @@ export async function install(root, mode = 'verify', { checkVersion = true } = {
   return candidate.path;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const rootIdx = process.argv.indexOf('--root');
-  const root = rootIdx !== -1 ? process.argv[rootIdx + 1] : undefined;
-  if (!root) throw new Error('usage: patch-combo-runtime-model.mjs --root PATH [--apply] [--allow-version-drift]');
+if (isMain(import.meta.url)) {
+  const root = rootArgument(' [--apply] [--allow-version-drift]');
   const path = await install(root, process.argv.includes('--apply') ? 'apply' : 'verify', {
     checkVersion: !process.argv.includes('--allow-version-drift'),
   });
