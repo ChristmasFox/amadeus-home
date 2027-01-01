@@ -1,0 +1,12 @@
+[Unit]
+Description=Check long 9Router requests for low cache reuse
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/python3 /usr/local/libexec/amadeus-cache-alert/cache_alert.py --database /DATA/AppData/9router/data/db/data.sqlite --state-dir /var/lib/amadeus-cache-alert --outbox /DATA/AppData/openclaw/notifications --apply
+TimeoutStartSec=40
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/amadeus-cache-alert /DATA/AppData/openclaw/notifications

@@ -1,0 +1,9 @@
+[Unit]
+Description=Check 9Router cache ratios every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
