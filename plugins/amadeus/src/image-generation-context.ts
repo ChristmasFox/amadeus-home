@@ -34,3 +34,9 @@ export function imageResponseMatchesRequestLanguage(request: string | undefined,
   const expected = explicitLanguage ?? detectImageRequestLanguage(request);
   return expected === 'unknown' || detectImageRequestLanguage(response) === expected;
 }
+
+export function boundedText(value: string | undefined, max: number): string | undefined {
+  if (!value) return undefined;
+  const text = value.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f]/gu, '').trim();
+  return text ? [...text].slice(0, max).join('') : undefined;
+}
