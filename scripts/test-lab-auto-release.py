@@ -231,6 +231,7 @@ with (
     patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
         [], 0, stdout="CHECKPOINT=fixture\nOPENCLAW_IMAGE=fixture\n")) as deploy,
 ):
+    auto.os.environ.pop("LAB_FORMAL_SHA", None)
     for kind, verified, preflight, expected_ci, expected_preflight in (
         ("candidate", sha, sha, sha, sha), ("candidate", None, sha, None, None),
         ("candidate", "b" * 40, sha, None, None), ("candidate", sha, "b" * 40, sha, None),
@@ -241,6 +242,13 @@ with (
         env = deploy.call_args.kwargs["env"]
         assert env.get("LAB_VERIFIED_CI_SHA") == expected_ci
         assert env.get("LAB_VERIFIED_PREFLIGHT_SHA") == expected_preflight
+    for approval, verified in ((sha, sha), ("b" * 40, sha), (sha, "b" * 40)):
+        with patch.dict(auto.os.environ, LAB_FORMAL_SHA=approval):
+            auto.deploy_pending(ROOT, dict(kind="formal", releaseSha=sha),
+                                verified_ci_sha=verified, verified_preflight_sha=sha)
+            env = deploy.call_args.kwargs["env"]
+            for key in ("LAB_VERIFIED_CI_SHA", "LAB_VERIFIED_PREFLIGHT_SHA"):
+                assert env.get(key) == (sha if approval == verified == sha else None)
 
 preflight_patches = ("heartbeat-silence", "memory-provenance", "memory-corpus",
                      "session-history-projection", "whatsapp-voice-lifecycle")
@@ -409,13 +417,15 @@ workflow = (ROOT / ".github/workflows/lab-source.yml").read_text()
 shared = {"typecheck:pubg", "test:pubg", "typecheck:amadeus", "test:amadeus", "test:openclaw-image-route-authority"}
 package_scripts = json.loads((ROOT / "package.json").read_text())["scripts"]
 prepare = workflow.split("      - name: Prepare ffmpeg and build Lab plugins\n", 1)[1].split("      - name:", 1)[0]
+semantic = workflow.split("      - name: Lab semantic and target selection checks\n", 1)[1].split("      - name:", 1)[0]
 step = workflow.split("      - name: Lab candidate checks\n", 1)[1].split("      - name:", 1)[0]
 
 
 def ci_commands(scope):
     stubs = 'set -eu\ncorepack() { :; }\nffmpeg() { :; }\nffprobe() { :; }\npnpm() { echo "$*"; }\n'
-    blocks = (prepare,) if scope == "docs" else (prepare, step)
-    shell = "\n".join(block.split("        run: |\n", 1)[1] for block in blocks)
+    stubs += 'node() { :; }\n'
+    blocks = (prepare, semantic) if scope in ("docs", "release") else (prepare, semantic, step)
+    shell = "\n".join("(\n" + block.split("        run: |\n", 1)[1] + "\n)" for block in blocks)
     result = subprocess.run(["/bin/bash", "-c", stubs + shell], env={"LAB_SCOPE": scope, "PATH": "/nonexistent"},
                             text=True, capture_output=True, check=True)
     commands = []
@@ -424,9 +434,13 @@ def ci_commands(scope):
     return commands
 
 
-assert ci_commands("docs") == ["pnpm install --frozen-lockfile"]
+rank_test = "pnpm --filter @agent/pubg-plugin exec tsx --test tests/team-ranks.test.ts"
+assert ci_commands("docs") == ci_commands("release") == ["pnpm install --frozen-lockfile", rank_test]
+assert 'run: bash scripts/test-amadeus-version.sh' in workflow
+assert (ROOT / "plugins/pubg/tests/team-ranks.test.ts").is_file()
 for scope in ("full", "amadeus", "pubg"):
     commands = ci_commands(scope)
+    assert commands.count(rank_test) + commands.count("pnpm --filter @agent/pubg-plugin test") == 1
     assert commands.count("pnpm install --frozen-lockfile") == 1
     assert package_scripts["test:openclaw-image-route-authority"] in commands
     for directory in ("packages/identity", "plugins/amadeus", "plugins/pubg"):
@@ -443,13 +457,16 @@ runtime = "test:model-capability-runtime"
 runtime_checks = package_scripts[runtime].split(" && ")
 assert package_scripts[adapter] == f"python3 scripts/test-openclaw-prompt-cache-key.py && pnpm {runtime}"
 assert "node scripts/test-patch-openclaw-memory-core.mjs" in workflow
-for candidate, full, verified, preflight, reuse, reuse_preflight in (
-    (1, 0, sha, sha, True, True), (1, 0, sha, "", True, False), (1, 0, sha, "b" * 40, True, False),
-    (1, 0, "", sha, False, False), (1, 0, "b" * 40, sha, False, False),
-    (0, 0, sha, sha, False, False), (1, 1, sha, sha, False, False),
+for candidate, approval, full, verified, preflight, reuse, reuse_preflight in (
+    (1, "", 0, sha, sha, True, True), (1, "", 0, sha, "", True, False), (1, "", 0, sha, "b" * 40, True, False),
+    (1, "", 0, "", sha, False, False), (1, "", 0, "b" * 40, sha, False, False),
+    (0, "", 0, sha, sha, False, False), (1, "", 1, sha, sha, False, False),
+    (0, sha, 0, sha, sha, True, True), (0, sha, 0, sha, "", True, False),
+    (0, "b" * 40, 0, sha, sha, False, False), (0, sha, 1, sha, sha, False, False),
 ):
     env = dict(ROOT_DIR=str(ROOT), HOME="/nonexistent", BUILD_OPENCLAW="1", APPLY="1",
-               CANDIDATE=str(candidate), FULL_VERIFY=str(full), SOURCE_REVISION=sha,
+               CANDIDATE=str(candidate), AUTO_RELEASE=str(1 - candidate), LAB_FORMAL_SHA=approval,
+               FULL_VERIFY=str(full), SOURCE_REVISION=sha,
                LAB_VERIFIED_CI_SHA=verified, LAB_VERIFIED_PREFLIGHT_SHA=preflight)
     stubs = 'set -eu\nbash() { :; }\nnode() { echo "node $*"; }\npnpm() { echo "$*"; }\n'
     result = subprocess.run(["bash", "-c", stubs + verify], env=env, capture_output=True, text=True, check=True)

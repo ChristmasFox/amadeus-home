@@ -21,12 +21,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 16
       - name: Select Lab checks
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE_SHA: ${{ github.event.before }}
         run: python3 scripts/lab_ci_scope.py
+      - name: Verify release metadata
+        if: env.LAB_SCOPE == 'release'
+        run: bash scripts/test-amadeus-version.sh
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -34,7 +37,7 @@ jobs:
       - name: Prepare ffmpeg and build Lab plugins
         shell: bash
         run: |
-          if [[ "$LAB_SCOPE" != docs ]] && { ! command -v ffmpeg || ! command -v ffprobe; }; then
+          if [[ "$LAB_SCOPE" != docs && "$LAB_SCOPE" != release ]] && { ! command -v ffmpeg || ! command -v ffprobe; }; then
             sources=/etc/apt/sources.list.d/ubuntu.sources
             if [[ ! -s "$sources" ]]; then sources=/etc/apt/sources.list; fi
             apt_opts=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
@@ -45,7 +48,7 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.19.0 --activate
           pnpm install --frozen-lockfile
-          if [[ "$LAB_SCOPE" == docs ]]; then exit 0; fi
+          if [[ "$LAB_SCOPE" == docs || "$LAB_SCOPE" == release ]]; then exit 0; fi
           if [[ "$LAB_SCOPE" == pubg ]]; then
             pnpm build:pubg
           else
@@ -59,9 +62,13 @@ jobs:
         run: |
           node scripts/test-lab-semantics.mjs
           node scripts/check-lab-semantics.mjs
-          pnpm --filter @agent/pubg-plugin exec tsx --test tests/team-ranks.test.ts
+          if [[ "$LAB_SCOPE" != full && "$LAB_SCOPE" != pubg ]]; then
+            pnpm --filter @agent/pubg-plugin exec tsx --test tests/team-ranks.test.ts
+          fi
       - name: Lab candidate checks
-        if: env.LAB_SCOPE != 'docs'
+        if: env.LAB_SCOPE != 'docs' && env.LAB_SCOPE != 'release'
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/lab-node-cache
         run: |
           if [[ "$LAB_SCOPE" == pubg ]]; then
             pnpm test:pubg
@@ -70,6 +77,12 @@ jobs:
             pnpm test:amadeus
           fi
           pnpm test:openclaw-image-route-authority
+      - name: Offline PC control checks
+        if: env.LAB_SCOPE == 'amadeus' || env.LAB_SCOPE == 'full'
+        working-directory: infra/macos/ibm5100-power
+        run: |
+          python3 -B -m unittest
+          python3 -B -m unittest discover -s windows
       - name: Shared Lab checks
         run: |
           python3 scripts/test-lab-ci-scope.py
@@ -77,7 +90,7 @@ jobs:
           python3 scripts/test-openclaw-memory-policy.py
           python3 scripts/test-openclaw-group-image-policy.py
       - name: Build and deployment fixtures
-        if: env.LAB_SCOPE != 'docs'
+        if: env.LAB_SCOPE != 'docs' && env.LAB_SCOPE != 'release'
         run: |
           bash scripts/test-openclaw-session-isolation.sh
           python3 scripts/test-image-impact.py

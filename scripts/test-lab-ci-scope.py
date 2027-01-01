@@ -17,6 +17,14 @@ class ScopeTests(unittest.TestCase):
         pubg = ["plugins/pubg/src/b.ts", "plugins/pubg/skills/pubg/SKILL.md"]
         self.assertEqual(scope_for(docs), "docs")
         self.assertEqual(scope_for(docs + amadeus), "amadeus")
+        ibm = ["infra/macos/ibm5100-power/windows/leigod.py"]
+        self.assertEqual(scope_for(ibm + amadeus), "amadeus")
+        self.assertEqual(scope_for(ibm + pubg), "full")
+        self.assertEqual(scope_for(["infra/macos/ibm5100-power/README.md"]), "docs")
+        release = ["VERSION", "RELEASE_NOTES.md"]
+        self.assertEqual(scope_for(release), "release")
+        for paths in (release[:1], release[1:], release + docs, release + amadeus):
+            self.assertEqual(scope_for(paths), "full")
         self.assertEqual(scope_for(pubg), "pubg")
         self.assertEqual(scope_for(["plugins/amadeus/skills/voice-reply/SKILL.md"]), "amadeus")
         self.assertEqual(scope_for(amadeus + pubg), "full")
@@ -67,6 +75,18 @@ class ScopeTests(unittest.TestCase):
 
         self.assertEqual(check(), "docs")
         self.assertEqual(check(moved), "full")
+        git("checkout", "-q", "--detach", base)
+        Path("VERSION").write_text("1.2.3\n")
+        Path("RELEASE_NOTES.md").write_text("# Amadeus 1.2.3\n说明\n")
+        git("add", "VERSION", "RELEASE_NOTES.md")
+        git("commit", "-qm", "chore(lab): release v1.2.2")
+        self.assertEqual(check(git("rev-parse", "HEAD")), "full")
+        git("commit", "--amend", "-qm", "chore(lab): release v1.2.3")
+        release = git("rev-parse", "HEAD")
+        self.assertEqual(check(release), "release")
+        self.assertEqual(check(release, conclusion="failure"), "full")
+        git("commit", "--allow-empty", "-qm", "chore(lab): release v1.2.3")
+        self.assertEqual(check(git("rev-parse", "HEAD")), "full")
         for updates in ({"head_sha": docs}, {"head_branch": "other"}, {"workflow_id": 1},
                         {"event": "workflow_dispatch"}, {"head_repository": {}}, {"status": "in_progress"},
                         {"conclusion": "failure"}, {"conclusion": "cancelled"}):

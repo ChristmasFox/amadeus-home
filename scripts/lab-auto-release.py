@@ -380,11 +380,13 @@ def deploy_pending(root: Path, pending: dict[str, Any], *, verified_ci_sha: str 
     ensure_private_dir(log_dir)
     log_path = log_dir / f"deploy-{str(pending['releaseSha'])[:12]}.log"
     kind = str(pending.get("kind") or "formal")
+    if verified_ci_sha == pending["releaseSha"] and (
+        kind == "candidate" or kind == "formal" and env.get("LAB_FORMAL_SHA") == verified_ci_sha
+    ):
+        env["LAB_VERIFIED_CI_SHA"] = verified_ci_sha
+        if verified_preflight_sha == verified_ci_sha:
+            env["LAB_VERIFIED_PREFLIGHT_SHA"] = verified_preflight_sha
     if kind == "candidate":
-        if verified_ci_sha == pending["releaseSha"]:
-            env["LAB_VERIFIED_CI_SHA"] = verified_ci_sha
-            if verified_preflight_sha == verified_ci_sha:
-                env["LAB_VERIFIED_PREFLIGHT_SHA"] = verified_preflight_sha
         deploy_args = ["bash", "scripts/deploy-openclaw.sh", "--apply", "--candidate", "--openclaw-only", "--build-openclaw"]
     elif kind == "formal":
         deploy_args = ["bash", "scripts/deploy-openclaw.sh", "--apply", "--auto-release", "--build-openclaw"]

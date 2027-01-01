@@ -15,12 +15,18 @@ STEAM_PLAYTIME_INPUTS = {
 def scope_for(paths):
     if not paths:
         return "full"
+    if set(paths) == {"VERSION", "RELEASE_NOTES.md"}:
+        return "release"
     plugins = set()
     for path in paths:
         if path in ("README.md", "AGENTS.md") or (path.startswith("docs/") and path.endswith(".md")):
             continue
         if path in STEAM_PLAYTIME_INPUTS:
             return "full"
+        if path.startswith("infra/macos/ibm5100-power/"):
+            if not path.endswith(".md"):
+                plugins.add("amadeus")
+            continue
         match = re.fullmatch(r"plugins/(amadeus|pubg)/(?:src|tests|skills)/.+", path)
         if not match:
             return "full"
@@ -46,7 +52,16 @@ def select(event, before, head):
                 and run["conclusion"] == "success"):
             return "full"
         names = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", before, head])
-        return scope_for(names.decode().split("\0")[:-1])
+        scope = scope_for(names.decode().split("\0")[:-1])
+        if scope == "release":
+            # Only a version-only child of this exact, successful main push may reuse it.
+            parent, subject = subprocess.check_output(
+                ["git", "show", "-s", "--format=%P%x00%s", head], text=True
+            ).rstrip("\n").split("\0")
+            version = subprocess.check_output(["git", "show", f"{head}:VERSION"], text=True).strip()
+            if parent != before or subject != f"chore(lab): release v{version}":
+                return "full"
+        return scope
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, IndexError):
         return "full"
 

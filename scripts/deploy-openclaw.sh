@@ -406,7 +406,8 @@ deploy_stage verify
   bash "$ROOT_DIR/scripts/sync-main-deps.sh" "$ROOT_DIR"
   reuse_lab_ci=0
   reuse_lab_preflight=0
-  if ((APPLY && CANDIDATE && !FULL_VERIFY)) && [[ "${LAB_VERIFIED_CI_SHA:-}" == "$SOURCE_REVISION" ]]; then
+  if ((APPLY && !FULL_VERIFY)) && [[ "${LAB_VERIFIED_CI_SHA:-}" == "$SOURCE_REVISION" &&
+    ( "$CANDIDATE" == 1 || ( "$AUTO_RELEASE" == 1 && "${LAB_FORMAL_SHA:-}" == "$SOURCE_REVISION" ) ) ]]; then
     reuse_lab_ci=1
     if [[ "${LAB_VERIFIED_PREFLIGHT_SHA:-}" == "$SOURCE_REVISION" ]]; then
       reuse_lab_preflight=1
