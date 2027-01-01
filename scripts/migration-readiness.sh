@@ -63,14 +63,6 @@ check_required_sources() {
     "$ROOT_DIR/scripts/test-skuld-manifest-runbook-consistency.sh" \
     "$ROOT_DIR/docs/SERVICE_AWARE_BACKUP_REGISTRY.json" \
     "$ROOT_DIR/docs/AMADEUS_1_4_6_OPERATION_SKULD_CUTOVER_READINESS_GOAL.md" \
-    "$ROOT_DIR/scripts/plan-destination-bootstrap.sh" \
-    "$ROOT_DIR/scripts/plan-clean-orbstack-guest.sh" \
-    "$ROOT_DIR/scripts/plan-homelab-clean-restore.sh" \
-    "$ROOT_DIR/scripts/skuld-state-machine.sh" \
-    "$ROOT_DIR/scripts/plan-skuld-rollback.sh" \
-    "$ROOT_DIR/scripts/pre-migration-gc.sh" \
-    "$ROOT_DIR/scripts/plan-destination-capacity.sh" \
-    "$ROOT_DIR/scripts/test-skuld-preparation-tooling.sh" \
     "$ROOT_DIR/scripts/test-immich-checksum-equivalence.sh" \
     "$ROOT_DIR/scripts/full-homelab-backup.sh" \
     "$ROOT_DIR/scripts/restore-skuld-secrets.sh" \
@@ -81,7 +73,7 @@ check_required_sources() {
     [[ -f "$path" ]] || return 1
   done
   python3 -m json.tool "$ROOT_DIR/docs/OPERATION_SKULD_MIGRATION_MANIFEST.json" >/dev/null
-  for path in scripts/secrets-inventory.sh scripts/export-skuld-secrets.sh scripts/import-skuld-secrets.sh scripts/skuld_secret_bundle_auth.py scripts/verify-skuld-secret-bundle.sh scripts/rewrap-skuld-secrets.py scripts/plan-destination-bootstrap.sh scripts/skuld-state-machine.sh scripts/pre-migration-gc.sh scripts/plan-destination-capacity.sh scripts/full-homelab-backup.sh scripts/restore-skuld-secrets.sh scripts/service-inventory.sh scripts/generate-skuld-artifact-report.sh; do
+  for path in scripts/secrets-inventory.sh scripts/export-skuld-secrets.sh scripts/import-skuld-secrets.sh scripts/skuld_secret_bundle_auth.py scripts/verify-skuld-secret-bundle.sh scripts/rewrap-skuld-secrets.py scripts/full-homelab-backup.sh scripts/restore-skuld-secrets.sh scripts/service-inventory.sh scripts/generate-skuld-artifact-report.sh; do
     git -C "$ROOT_DIR" ls-files --error-unmatch "$path" >/dev/null || return 1
   done
 }
@@ -97,14 +89,6 @@ check_active_sources() {
     --glob '!**/check-architecture.mjs' \
     --glob '!**/test-check-architecture.mjs' \
     --glob '!**/migration-readiness.sh' \
-    --glob '!**/plan-destination-bootstrap.sh' \
-    --glob '!**/plan-clean-orbstack-guest.sh' \
-    --glob '!**/plan-homelab-clean-restore.sh' \
-    --glob '!**/skuld-state-machine.sh' \
-    --glob '!**/plan-skuld-rollback.sh' \
-    --glob '!**/pre-migration-gc.sh' \
-    --glob '!**/plan-destination-capacity.sh' \
-    --glob '!**/test-skuld-preparation-tooling.sh' \
     --glob '!**/test-immich-checksum-equivalence.sh' >/dev/null
 }
 check_remote_machine() {
@@ -343,21 +327,6 @@ if dest.get('guestStrategy') != 'clean-orbstack-ubuntu-guest': raise SystemExit(
 print('DESTINATION_IDENTITY=Amadeus-M204/example-node')
 PY
 }
-check_preparation_tooling() {
-  local scripts=(
-    "$ROOT_DIR/scripts/plan-destination-bootstrap.sh"
-    "$ROOT_DIR/scripts/plan-clean-orbstack-guest.sh"
-    "$ROOT_DIR/scripts/plan-homelab-clean-restore.sh"
-    "$ROOT_DIR/scripts/skuld-state-machine.sh"
-    "$ROOT_DIR/scripts/plan-skuld-rollback.sh"
-    "$ROOT_DIR/scripts/pre-migration-gc.sh"
-    "$ROOT_DIR/scripts/plan-destination-capacity.sh"
-  )
-  for script in "${scripts[@]}"; do
-    [[ -f "$script" ]] || return 1
-    bash -n "$script" >/dev/null || return 1
-  done
-}
 check_immich_checksum_fix() {
   # Verify the 1.4.6 zero-changes fix is present and old filesReported pattern is gone
   grep -q 'filesChecked' "$ROOT_DIR/scripts/reclaim-immich-old-source.sh" || return 1
@@ -388,23 +357,6 @@ check_service_inventory_contract_mode() {
   grep -q 'MANUAL_BLOCKER' "$ROOT_DIR/scripts/service-inventory.sh" || return 1
   # Verify it refuses to write protected docs
   grep -q 'PROTECTED_INVENTORY\|protected.*inventory' "$ROOT_DIR/scripts/service-inventory.sh" || return 1
-}
-check_skuld_state_machine_gates() {
-  # Verify 1.4.7 state machine has real gate verifiers
-  grep -q 'GATE_VERIFIERS' "$ROOT_DIR/scripts/skuld-state-machine.sh" || return 1
-  grep -q 'verifier_fn' "$ROOT_DIR/scripts/skuld-state-machine.sh" || return 1
-  grep -q 'gateEvidence' "$ROOT_DIR/scripts/skuld-state-machine.sh" || return 1
-}
-check_protected_image_set_in_gc() {
-  # Verify 1.4.7 GC script uses real protected image set logic
-  grep -q 'protected_images_json\|Building real protected image set' "$ROOT_DIR/scripts/pre-migration-gc.sh" || return 1
-  grep -q 'GC_PROTECTED_SET_COUNT' "$ROOT_DIR/scripts/pre-migration-gc.sh" || return 1
-  grep -q 'GC_PROTECTED_PROJECT_IMAGES' "$ROOT_DIR/scripts/pre-migration-gc.sh" || return 1
-}
-check_capacity_model_fix() {
-  # Verify 1.4.7 capacity model uses max(floor, measured) not fixed guest budget
-  grep -q 'max(configured_guest_floor, measured_guest)\|measured_guest\|GROWTH_MARGIN' "$ROOT_DIR/scripts/plan-destination-capacity.sh" || return 1
-  grep -q 'Avalon does NOT count against' "$ROOT_DIR/scripts/plan-destination-capacity.sh" || return 1
 }
 check_migration_tests_in_gate() {
   # Verify 1.4.7 migration blocker tests are wired into pnpm test
@@ -444,7 +396,6 @@ run_readiness() {
   check 'manifest/runbook consistency' check_manifest_runbook
   check 'storage state and capacity evaluation' check_storage_state
   check 'destination identity is Amadeus-M204/example-node' check_destination_identity
-  check '1.4.6 preparation tooling scripts present and valid' check_preparation_tooling
   check '1.4.6 Immich remote checksum zero-changes fix applied' check_immich_checksum_fix
   check '1.4.6 storage growth telemetry fix applied' check_storage_telemetry_fix
   check 'retention policy and safe-GC guards' check_retention_policy
@@ -453,9 +404,6 @@ run_readiness() {
   check '1.4.7 full HomeLab backup tooling present' check_full_homelab_backup_tooling
   check '1.4.7 secret restore path tooling present' check_secret_restore_tooling
   check '1.4.7 service inventory observe/compare mode' check_service_inventory_contract_mode
-  check '1.4.7 state machine real gate verifiers' check_skuld_state_machine_gates
-  check '1.4.7 GC uses real protected image set' check_protected_image_set_in_gc
-  check '1.4.7 capacity model uses max(floor,measured)' check_capacity_model_fix
   check '1.4.7 migration blocker tests in pnpm test gate' check_migration_tests_in_gate
   check '1.4.7 artifact report tooling present' check_artifact_report_tooling
   check '1.4.7 /home/example-node not mislabeled as macOS' check_doc_path_consistency

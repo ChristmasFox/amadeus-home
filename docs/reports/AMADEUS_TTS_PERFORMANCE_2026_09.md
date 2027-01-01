@@ -1,6 +1,22 @@
 # Amadeus TTS Performance — September 2026
 
-Status: **Amadeus 1.6.0 formally applied with A/MLX/Auto; post-release owner WhatsApp voice/typed acceptance passed**. Four B profile configurations remain safety-incomplete by the 110s stop; the owner later explicitly cancelled further B testing (Goal §12). No success is imputed. Measured on M204 Apple Silicon / 24 GiB with the existing OpenClaw single-Agent architecture. This report uses only aggregate or numeric timing/memory data. The machine-checkable companion is [`data/AMADEUS_TTS_PERFORMANCE_2026_09.json`](data/AMADEUS_TTS_PERFORMANCE_2026_09.json); verify offline with `python3 scripts/check-tts-performance-report.py`. Protected raw logs, references and listening WAVs remain outside Git. No message content, transcript, user identity, token or voice bytes are published here.
+Status: **Amadeus 1.6.0 formally applied with A/MLX/Auto; post-release owner WhatsApp voice/typed acceptance passed**. Four B profile configurations remain safety-incomplete by the 110s stop; the owner later explicitly cancelled further B testing (Goal §12). No success is imputed. Measured on M204 Apple Silicon / 24 GiB with the existing OpenClaw single-Agent architecture. This report uses only aggregate or numeric timing/memory data. Protected raw logs, references and listening WAVs remain outside Git. No message content, transcript, user identity, token or voice bytes are published here.
+
+## Historical evidence
+
+The September 27 boundary run on 1.6.2 covered inputs from 25 to 600 Unicode code points. A request exceeded the 110-second watchdog. The sequential soak did not run, and the experiment established no production length limit.
+
+The raw performance and boundary JSON files are archived in Git at `9f22c7ac9077a04015dcb5e93e18d3afa3aa8ac4`. To reproduce the offline audit from the repository root without changing the current checkout, run
+
+```sh
+(
+  set -eu
+  archive=$(mktemp -d)
+  trap 'rm -rf "$archive"' EXIT
+  git archive 9f22c7ac9077a04015dcb5e93e18d3afa3aa8ac4 docs/reports scripts/check-tts-performance-report.py apps/qwen3-tts-service | tar -xf - -C "$archive"
+  python3 "$archive/scripts/check-tts-performance-report.py"
+)
+```
 
 ## 1. Original production baseline
 

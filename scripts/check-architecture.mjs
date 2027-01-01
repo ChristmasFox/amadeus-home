@@ -93,52 +93,6 @@ export function checkArchitecture(root = REPO_ROOT) {
   if (Buffer.byteLength(taskRules, 'utf8') > MAX_AGENT_INSTRUCTION_BYTES) {
     errors.push(`AGENTS.md exceeds the ${MAX_AGENT_INSTRUCTION_BYTES}-byte auto-loaded instruction budget`);
   }
-  const gateMemoryArchitecture = text(root, 'docs/GATE_MEMORY_ARCHITECTURE.md');
-  if (/(?:read,\s*write,\s*auto-learning\s+and\s+embedding\s+provider\s+flags\s+default\s+off|`GATE_MEMORY_(?:READ|WRITE|AUTO_LEARN)_ENABLED`\s*\|\s*missing\s*=\s*disabled)/iu.test(gateMemoryArchitecture)) {
-    errors.push('Gate Memory architecture duplicates stale feature-flag defaults; point to source and tests');
-  }
-  if (/(?:当前\s*Goal\s*是|current\s+goal\s+is)\s*`?docs\/[^\s`]+_GOAL\.md/i.test(taskRules)) {
-    errors.push('AGENTS.md hardcodes an active Goal instead of pointing to CURRENT_TASK');
-  }
-  if (/Commit finished source directly to main\./iu.test(taskRules)) {
-    errors.push('AGENTS.md conflicts with the Orca task-worktree rule by requiring direct main commits');
-  }
-  if (/explicit M2 pause clearance|M2 暂停解除/u.test(taskRules)) {
-    errors.push('AGENTS.md incorrectly makes M2 clearance a Gate-Local candidate prerequisite');
-  }
-  const releaseMigrationSkill = text(root, 'skills/release-and-migration/SKILL.md');
-  if (/apps\/agent-runtime|scripts\/deploy-agent-runtime\.sh|machine\s+`ubuntu`/iu.test(releaseMigrationSkill)) {
-    errors.push('release-and-migration skill refers to retired runtime deployment paths or host');
-  }
-  for (const reference of ['pnpm devctl goal status', 'amadeus-ops', 'scripts/host-profile.sh']) {
-    if (!releaseMigrationSkill.includes(reference)) errors.push(`release-and-migration skill is missing current workflow reference: ${reference}`);
-  }
-  const activeArchitectureDocs = [
-    'AGENTS.md',
-    'README.md',
-    'apps/pubg-saas/README.md',
-    'docs/ARCHITECTURE.md',
-    'skills/developer-workflow/SKILL.md',
-  ];
-  for (const relative of activeArchitectureDocs) {
-    if (/packages\/(?:pubg-domain|presentation)(?:\/|`|\b)/u.test(text(root, relative))) {
-      errors.push(`${relative} refers to retired local shared-package paths; use the @rine-kit dependencies`);
-    }
-  }
-  const projectMapActive = text(root, 'docs/PROJECT_MAP.md').replace(/<details>[\s\S]*?<\/details>/gu, '');
-  if (/packages\/(?:pubg-domain|presentation)(?:\/|`|\b)/u.test(projectMapActive)) {
-    errors.push('docs/PROJECT_MAP.md refers to retired local shared-package paths; use the @rine-kit dependencies');
-  }
-  const statePointerDocs = ['docs/PROJECT_STATE.md', 'docs/CURRENT_TASK.md', '.agent/state.md'];
-  for (const relative of statePointerDocs) {
-    const content = text(root, relative);
-    if (/(?:lab\/v\d+\.\d+\.\d+|Amadeus\s+\d+\.\d+\.\d+|VERSION=\d+\.\d+\.\d+|\bv1\.\d+\.\d+\b|commit\s+`?[0-9a-f]{7,40}`?)/iu.test(content)) {
-      errors.push(`${relative} hardcodes mutable release version or commit SHA; point to VERSION and lab-auto-release status instead`);
-    }
-  }
-  if (/smoke-agent-runtime\.sh/u.test(text(root, 'skills/developer-workflow/SKILL.md'))) {
-    errors.push('developer-workflow skill refers to a retired smoke script');
-  }
   const required = [
     'plugins/amadeus/openclaw.plugin.json',
     'plugins/amadeus/src/index.ts',

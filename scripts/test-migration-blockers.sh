@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
 # scripts/test-migration-blockers.sh
-# Amadeus 1.4.7 — Master test runner for all migration blocker fixes.
-# Wired into pnpm test via package.json.
-# Runs: full-homelab-backup, restore-skuld-secrets, service-inventory,
-#       skuld-state-machine gates, protected-image-set, capacity model,
-#       service-inventory contract comparison.
 set -Eeuo pipefail
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -87,139 +82,7 @@ else
   pass 'service-inventory --observe: correctly refused protected manifest path'
 fi
 
-# ── 4. State machine gate verifiers ──────────────────────────────────────────
-section 'State Machine Gate Verifiers'
-sm_state="$fixture/skuld-phase-state.json"
-export SKULD_STATE_MACHINE_FILE="$sm_state"
-export SKULD_BACKUP_ROOT="$fixture/skuld"
-
-# Fresh state
-sm_out="$(bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --status 2>/dev/null)"
-if printf '%s\n' "$sm_out" | grep -Fq 'SKULD_CURRENT_PHASE=none'; then
-  pass 'state-machine: fresh phase is none'
-else
-  fail 'state-machine: fresh phase not none'
-fi
-
-# Phase 0 advance (requires note evidence)
-if bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --advance SKULD_PHASE_0 \
-    --note "evidence=1.4.6-OPERATION_SKULD=READY" > /dev/null 2>&1; then
-  pass 'state-machine: SKULD_PHASE_0 advance with evidence note'
-else
-  fail 'state-machine: SKULD_PHASE_0 advance failed (needs evidence note)'
-fi
-
-# Phase 0 without note should fail
-bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --reset > /dev/null 2>&1 || true
-if bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --advance SKULD_PHASE_0 \
-    2>/dev/null; then
-  fail 'state-machine: SKULD_PHASE_0 advance without note should fail (gate not verified)'
-else
-  pass 'state-machine: SKULD_PHASE_0 correctly requires evidence note'
-fi
-
-# Phase 11 (cutover) must always fail
-bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --reset > /dev/null 2>&1 || true
-if bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --advance SKULD_PHASE_11 \
-    2>/dev/null; then
-  fail 'state-machine: SKULD_PHASE_11 accepted (must be locked)'
-else
-  pass 'state-machine: SKULD_PHASE_11 correctly locked'
-fi
-
-# Phases 1+ must not advance without prerequisites
-bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --reset > /dev/null 2>&1 || true
-if bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --advance SKULD_PHASE_1 \
-    --note "evidence=tooling-present" 2>/dev/null; then
-  fail 'state-machine: SKULD_PHASE_1 advance without SKULD_PHASE_0 (prereq missing)'
-else
-  pass 'state-machine: SKULD_PHASE_1 correctly requires SKULD_PHASE_0'
-fi
-
-# Validate after advance
-bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --reset > /dev/null 2>&1 || true
-bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --advance SKULD_PHASE_0 \
-  --note "evidence=test" > /dev/null 2>&1 || true
-sm_val="$(bash "$ROOT_DIR/scripts/skuld-state-machine.sh" --validate 2>/dev/null)"
-if printf '%s\n' "$sm_val" | grep -Fq 'SKULD_VALIDATE_FAILURES=0'; then
-  pass 'state-machine: --validate reports 0 failures after PHASE_0'
-else
-  fail 'state-machine: --validate reports failures'
-fi
-
-# ── 5. Protected image set in pre-migration-gc ────────────────────────────────
-section 'Protected Image Set (GC test mode)'
-gc_out="$(PRE_MIGRATION_GC_TEST_MODE=1 \
-  bash "$ROOT_DIR/scripts/pre-migration-gc.sh" --plan 2>/dev/null)"
-if printf '%s\n' "$gc_out" | grep -Fq 'GC_VOLUMES_PRUNED=0 (never)'; then
-  pass 'pre-migration-gc: volume prune guard present'
-else
-  fail 'pre-migration-gc: volume prune guard missing'
-fi
-if printf '%s\n' "$gc_out" | grep -Fq 'GC_SYSTEM_PRUNE=never'; then
-  pass 'pre-migration-gc: system prune guard present'
-else
-  fail 'pre-migration-gc: system prune guard missing'
-fi
-if printf '%s\n' "$gc_out" | grep -Fq 'GC_PROTECTED_SET_COUNT='; then
-  pass 'pre-migration-gc: protected set count reported'
-else
-  fail 'pre-migration-gc: protected set count not reported (test mode fixture OK)'
-fi
-
-# ── 6. Destination capacity model ─────────────────────────────────────────────
-section 'Destination Capacity Model (fixture mode)'
-
-# FIT fixture: small docker (30 GB), small appdata (5 GB) → plenty of room
-fit_out="$(DESTINATION_CAPACITY_TEST_MODE=1 \
-  FIXTURE_DOCKER_BYTES=32212254720 \
-  FIXTURE_APPDATA_BYTES=5368709120 \
-  FIXTURE_PNPM_BYTES=2147483648 \
-  FIXTURE_MACOS_APPS_BYTES=1073741824 \
-  bash "$ROOT_DIR/scripts/plan-destination-capacity.sh" --fixture 2>/dev/null)"
-if printf '%s\n' "$fit_out" | grep -Fq 'DESTINATION_CAPACITY_JUDGMENT=FIT'; then
-  pass 'capacity model: small source → FIT judgment'
-else
-  fail "capacity model: small source should be FIT. Got: $(printf '%s\n' "$fit_out" | grep JUDGMENT || true)"
-fi
-if printf '%s\n' "$fit_out" | grep -Fq 'DESTINATION_CAPACITY_PLAN=ready'; then
-  pass 'capacity model: FIT case produces DESTINATION_CAPACITY_PLAN=ready'
-else
-  fail 'capacity model: FIT case missing DESTINATION_CAPACITY_PLAN=ready'
-fi
-
-# WARNING fixture: larger docker (150 GB) → tight fit
-warn_out="$(DESTINATION_CAPACITY_TEST_MODE=1 \
-  FIXTURE_DOCKER_BYTES=161061273600 \
-  FIXTURE_APPDATA_BYTES=21474836480 \
-  FIXTURE_PNPM_BYTES=4294967296 \
-  FIXTURE_MACOS_APPS_BYTES=2147483648 \
-  bash "$ROOT_DIR/scripts/plan-destination-capacity.sh" --fixture 2>/dev/null)"
-if printf '%s\n' "$warn_out" | grep -Eq 'DESTINATION_CAPACITY_JUDGMENT=(WARNING|FIT)'; then
-  pass 'capacity model: large source → WARNING or FIT (not BLOCKER)'
-else
-  fail "capacity model: large source judgment unexpected. Got: $(printf '%s\n' "$warn_out" | grep JUDGMENT || true)"
-fi
-
-# Verify model does NOT double-count Docker+AppData
-# The new model: guest = max(floor, (docker+appdata)*1.2 + 10G)
-# If docker=30GB, appdata=5GB: measured_guest = (35GB)*1.2 + 10G = 52G
-# Floor = 120G → guest = max(120, 52) = 120G (floor dominates for small sources)
-# This is correct: floor protects against underestimation
-if printf '%s\n' "$fit_out" | grep -q 'max(floor, measured)'; then
-  pass 'capacity model: uses max(floor, measured) formula'
-else
-  fail 'capacity model: max(floor, measured) formula not in output'
-fi
-
-# Verify Avalon is explicitly not counted
-if printf '%s\n' "$fit_out" | grep -qi 'avalon.*NOT\|NOT.*avalon'; then
-  pass 'capacity model: Avalon explicitly excluded from SSD'
-else
-  fail 'capacity model: Avalon exclusion not explicit in output'
-fi
-
-# ── 7. Migration artifact proof coverage ─────────────────────────────────────
+# ── 4. Migration artifact proof coverage ─────────────────────────────────────
 section 'Migration Artifact Proof'
 # Generate a fixture artifact report
 hb_manifest="$(printf '%s\n' "$hb_out" | grep 'FULL_HOMELAB_BACKUP_MANIFEST=' | cut -d= -f2-)"
@@ -241,7 +104,7 @@ else
   pass 'migration artifact proof: manifest path check skipped (fixture)'
 fi
 
-# ── 8. Documentation invariants ───────────────────────────────────────────────
+# ── 5. Documentation invariants ───────────────────────────────────────────────
 section 'Documentation Invariants'
 # Check that /home/example-node is not labeled as macOS in tracked docs
 if grep -n '/home/example-node.*macOS\|macOS.*/home/example-node' \

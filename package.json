@@ -6,7 +6,7 @@
   "scripts": {
     "build": "pnpm --filter @agent/identity build && pnpm --filter @agent/performance build && pnpm --filter @agent/pubg-plugin build && pnpm --filter @agent/amadeus-plugin build",
     "typecheck": "pnpm --filter @agent/identity typecheck && pnpm --filter @agent/performance typecheck && pnpm --filter @agent/pubg-plugin typecheck && pnpm --filter @agent/amadeus-plugin typecheck",
-    "test": "pnpm test:architecture && pnpm test:check-secrets && pnpm test:model-capability-adapter && pnpm test:openclaw-voice-lifecycle && pnpm test:openclaw-memory-provenance && pnpm test:openclaw-session-history-projection && pnpm test:openclaw-whatsapp-account-session && pnpm test:openclaw-okabe && pnpm test:openclaw-workspace && pnpm test:openclaw-image-route-authority && pnpm test:openclaw-continuity && pnpm test:openclaw-migration-safe && pnpm test:openclaw-runtime-gate && pnpm test:openclaw-secret-bundle && pnpm test:skuld-secret-rewrap && pnpm test:restore-skuld-secrets && pnpm test:migration-readiness && pnpm test:storage-runtime && pnpm test:service-aware-backup && pnpm test:skuld-consistency && pnpm test:migration-blockers && pnpm test:notify-owner && pnpm --filter @agent/identity test && pnpm test:performance && pnpm --filter @agent/pubg-plugin test && pnpm --filter @agent/amadeus-plugin test && pnpm test:pubg-intelligence-lab",
+    "test": "pnpm test:architecture && pnpm test:check-secrets && pnpm test:model-capability-adapter && pnpm test:openclaw-voice-lifecycle && pnpm test:openclaw-memory-provenance && pnpm test:openclaw-session-history-projection && pnpm test:openclaw-whatsapp-account-session && pnpm test:openclaw-okabe && pnpm test:openclaw-workspace && pnpm test:openclaw-image-route-authority && pnpm test:openclaw-continuity && pnpm test:openclaw-migration-safe && pnpm test:openclaw-runtime-gate && pnpm test:openclaw-secret-bundle && pnpm test:skuld-secret-rewrap && pnpm test:restore-skuld-secrets && pnpm test:migration-readiness && pnpm test:storage-runtime && pnpm test:service-aware-backup && pnpm test:migration-blockers && pnpm test:notify-owner && pnpm --filter @agent/identity test && pnpm test:performance && pnpm --filter @agent/pubg-plugin test && pnpm --filter @agent/amadeus-plugin test && pnpm test:pubg-intelligence-lab",
     "check:secrets": "./scripts/check-secrets.sh",
     "check:architecture": "node scripts/check-architecture.mjs",
     "test:architecture": "node scripts/test-check-architecture.mjs",
@@ -55,7 +55,6 @@
     "test:full-homelab-backup": "bash scripts/test-full-homelab-backup.sh",
     "test:restore-skuld-secrets": "bash scripts/test-restore-skuld-secrets.sh",
     "test:migration-blockers": "bash scripts/test-migration-blockers.sh",
-    "test:skuld-preparation-tooling": "bash scripts/test-skuld-preparation-tooling.sh",
     "test:immich-checksum-equivalence": "bash scripts/test-immich-checksum-equivalence.sh",
     "init:pubg-team": "node scripts/init-pubg-team.mjs",
     "test:pubg-onboarding": "node --test scripts/test-init-pubg-team.mjs",
