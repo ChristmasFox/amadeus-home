@@ -77,7 +77,7 @@ def main():
             return
         if not args.outbox.is_dir():
             raise RuntimeError("owner outbox unavailable")
-        subprocess.run(["bash", str(Path(__file__).with_name("notify-owner.sh")), "--strict",
+        subprocess.run(["bash", str(Path(__file__).with_name("notify-owner.sh")), "--strict", "--worldline-closing",
                         "--outbox-dir", str(args.outbox), "--event-key", key,
                         "--source", "9router-cache", "--headline", title, "--summary", summary,
                         "--severity", "success" if recovery else "warning",

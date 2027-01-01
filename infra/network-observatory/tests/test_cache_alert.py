@@ -79,8 +79,14 @@ class CacheAlertTest(unittest.TestCase):
         self.assertEqual(list(samples(self.db, self.now))[0][2], 9)
 
     def test_real_outbox_and_retry(self):
+        for recovery in (False, True):
+            with self.subTest(recovery=recovery):
+                self.check_outbox(recovery)
+
+    def check_outbox(self, recovery):
+        self.db.execute("DELETE FROM usageHistory")
         self.now = datetime.now(timezone.utc)
-        self.add(10, 3000)
+        self.add(10, 27000 if recovery else 3000)
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
             script = base / SCRIPT.name
@@ -88,6 +94,8 @@ class CacheAlertTest(unittest.TestCase):
             (base / 'notify-owner.sh').symlink_to(ROOT / 'scripts/notify-owner.sh')
             state = base / 'cache-alert.json'
             pending = {'gemini-4-helium': {'since': iso(self.now-timedelta(minutes=5))}}
+            if recovery:
+                pending['gemini-4-helium']['incident'] = iso(self.now-timedelta(minutes=30))
             self.db.commit()
             with sqlite3.connect(base / 'sample.db') as disk:
                 self.db.backup(disk)
@@ -98,9 +106,10 @@ class CacheAlertTest(unittest.TestCase):
                 subprocess.run(args, check=True)
             event, = base.glob('*.pending.json')
             data = json.loads(event.read_text())
-            self.assertEqual(data['severity'], 'warning')
+            self.assertEqual(data['severity'], 'success' if recovery else 'warning')
+            self.assertIs(data.get('worldLineClosing'), True)
             self.assertEqual(data['type'], 'owner_notification')
-            self.assertIn('10.0%', data['summary'])
+            self.assertIn('90.0%' if recovery else '10.0%', data['summary'])
 
     def test_seventy_percent_is_not_low(self):
         self.add(10, 21000)
