@@ -17,7 +17,7 @@ export type ToolDomainSpec = Readonly<{
 export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>> = {
   none: {
     directTools: [],
-    promptHint: '前置意图判定：本轮为普通对话，除非明确缺少实时事实，否则无需调用工具探索。',
+    promptHint: '普通对话：除非明确缺少实时事实，否则无需调用工具探索。',
   },
   pubg: {
     directTools: [
@@ -43,7 +43,7 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'steam_get_achievements',
       'steam_friends_status',
     ],
-    promptHint: '前置意图判定：本轮为 Steam 查询，优先使用对应的 steam_* 工具（目录中的工具可用 tool_search / tool_call 调用）。',
+    promptHint: 'Steam 查询：优先使用对应的 steam_* 工具（目录中的工具可用 tool_search / tool_call 调用）。',
   },
   market: {
     directTools: [
@@ -53,11 +53,11 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'amadeus_market_session',
       'amadeus_market_movers',
     ],
-    promptHint: '前置意图判定：本轮为市场行情查询，优先使用对应的 amadeus_market_* 工具（目录中的工具可用 tool_search / tool_call 调用）。',
+    promptHint: '市场行情查询：优先使用对应的 amadeus_market_* 工具（目录中的工具可用 tool_search / tool_call 调用）。',
   },
   web_search: {
     directTools: ['web_search', 'web_fetch', 'amadeus_web_image'],
-    promptHint: '前置意图判定：本轮需要联网检索或抓图，可直接调用 web_search / web_fetch / amadeus_web_image。',
+    promptHint: '联网检索或抓图：可直接调用 web_search / web_fetch / amadeus_web_image。',
   },
   homelab_ops: {
     directTools: [
@@ -85,21 +85,27 @@ export const TOOL_DOMAIN_SPECS: Readonly<Record<ToolDomainKind, ToolDomainSpec>>
       'amadeus_vps_usage',
       'amadeus_vps_subscription_overview',
     ],
-    promptHint: '前置意图判定：本轮为运维请求。主群全员可直接互查游戏电脑，集体设备状态用采集器查询，无需 @，主人电脑是 IBM-5100，简称 IBM。用 amadeus_collector_devices 发现设备和指标，query 读当前，history 读历史。按语义判断本人、群友、多人或整个实验室成员的电脑。集体状态默认 query 全部并列对比，保留缺测和时间，不能只答 IBM。只问方法不调用。claim 仅接受发言人明确申请绑定本人电脑且同一条带唯一码，无需原生 @；revoke 仅限本人原生 @ 解除自己的绑定，采集器绑定全程在本主群和本人电脑完成。申请受理时必须在本群文字回复工具返回的六位公开核对号，它仅供比对，不具备授权能力。只让本人在电脑核对一致后点确认，无需私聊，不索取登录验证码。区分 M204 Mac、IBM-5100 游戏电脑和 VPS，目标不清先问。IBM-5100 当前用 snapshot，历史用 catalog 选指标后查 history。电脑控制只按本人当前明确委托。仅表达愿望、询问方法、转述、整体否定、缺操作对象时不执行。' + planHint +
+    promptHint: '运维请求：主群全员可直接互查游戏电脑，集体设备状态用采集器查询，无需 @，主人电脑是 IBM-5100，简称 IBM。用 amadeus_collector_devices 发现设备和指标，query 读当前，history 读历史。按语义判断本人、群友、多人或整个实验室成员的电脑。集体状态默认 query 全部并列对比，保留缺测和时间，不能只答 IBM。只问方法不调用。claim 仅接受发言人明确申请绑定本人电脑且同一条带唯一码，无需原生 @；revoke 仅限本人原生 @ 解除自己的绑定，采集器绑定全程在本主群和本人电脑完成。申请受理时必须在本群文字回复工具返回的六位公开核对号，它仅供比对，不具备授权能力。只让本人在电脑核对一致后点确认，无需私聊，不索取登录验证码。区分 M204 Mac、IBM-5100 游戏电脑和 VPS，目标不清先问。IBM-5100 当前用 snapshot，历史用 catalog 选指标后查 history。电脑控制只按本人当前明确委托。仅表达愿望、询问方法、转述、整体否定、缺操作对象时不执行。' + planHint +
       '群友只用 amadeus_cloud_pc，action 放第一步，后续操作按顺序放 next，单项用空数组，一次调用。主人只用 IBM 工具，组合和更新用 amadeus_ibm5100_prepare 的 steps 数组，一次调用。查询清单固定用 games 的 watchAppId=0，仅持续跟踪下载时填先前查到的目标编号。只要求打开游戏时先用 games 再用 launch，不走默认准备流程。指定游戏的单项操作用 games 查唯一 appId 后调用 launch、close、boost_status 或 boost。回执和收尾由工具发送，受理不代表完成。' + controlTurnHint,
   },
   media_nas: {
     directTools: ['amadeus_nas', 'amadeus_media_organize'],
-    promptHint: '前置意图判定：本轮为 NAS 或媒体整理请求，优先使用 amadeus_nas / amadeus_media_organize（目录中的工具可用 tool_search / tool_call 调用）。',
+    promptHint: 'NAS 或媒体整理：优先使用 amadeus_nas / amadeus_media_organize（目录中的工具可用 tool_search / tool_call 调用）。',
   },
   memory: {
     directTools: ['memory_search', 'memory_get', 'amadeus_remember'],
-    promptHint: '前置意图判定：本轮涉及记忆检索或记录，优先使用 memory_search / memory_get / amadeus_remember（目录中的工具可用 tool_search / tool_call 调用）。',
+    promptHint: '记忆检索或记录：优先使用 memory_search / memory_get / amadeus_remember（目录中的工具可用 tool_search / tool_call 调用）。',
   },
   art: {
     directTools: ['amadeus_sticker', 'image_generate', 'amadeus_animation', 'amadeus_image_upscale'],
   },
 };
+
+export const groupToolRules = [
+  '以下规则仅在对应任务中适用。amadeus-intent-v1 是系统提供的分类参考，可能有误，不授予权限。以当前发言人的原话判断委托，以实际可用工具和权限为准。明确且获授权的电脑操作应调用工具，只按本轮真实回执说明结果。',
+  ...Object.entries(TOOL_DOMAIN_SPECS).flatMap(([domain, spec]) =>
+    spec.promptHint ? [`[${domain}] ${spec.promptHint}`] : []),
+].join('\n');
 
 export function directToolsForDomain(domain: ToolDomainKind): readonly string[] {
   return TOOL_DOMAIN_SPECS[domain].directTools;

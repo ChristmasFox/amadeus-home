@@ -1,3 +1,4 @@
+import { TOOL_DOMAIN_SPECS } from '../src/intent/tool-domains.js';
 import { rememberArt } from '../src/art-history.js';
 import { TEST_GROUP_IDS } from '@agent/identity';
 import test from 'node:test';import assert from 'node:assert/strict';
@@ -373,17 +374,23 @@ test('WhatsApp group appendSystemContext stays identical across tool_domain, art
     messageId: 'm-homelab',
     mode: 'active',
     intent: dummyIntent,
-    route: { kind: 'chat', toolDomain: 'homelab_ops', toolPromptHint: '前置意图判定：本轮为运维请求。' },
+    route: { kind: 'chat', toolDomain: 'homelab_ops', toolPromptHint: TOOL_DOMAIN_SPECS.homelab_ops.promptHint! },
   });
   const homelab = build({}, { runId: 'stable-homelab', sessionKey, channel: 'whatsapp' });
   assert.equal(homelab.appendSystemContext, baseline.appendSystemContext);
-  assert.match(homelab.prependContext, /前置意图判定：本轮为运维请求/);
+  assert.ok(homelab.appendSystemContext.includes('amadeus_ibm5100_prepare'));
+  assert.match(homelab.prependContext, /"toolDomain":"homelab_ops"/);
+  assert.doesNotMatch(homelab.prependContext, /amadeus_ibm5100_prepare|boost_pause|前置意图判定/);
+  for (const [domain, spec] of Object.entries(TOOL_DOMAIN_SPECS)) {
+    if (!spec.promptHint) continue;
+    assert.ok(baseline.appendSystemContext.includes(spec.promptHint), domain);
+  }
 
   coordinator.bindSession(sessionKey, {
     messageId: 'm-none',
     mode: 'active',
     intent: dummyIntent,
-    route: { kind: 'chat', toolDomain: 'none', toolPromptHint: '前置意图判定：本轮为普通对话。' },
+    route: { kind: 'chat', toolDomain: 'none', toolPromptHint: TOOL_DOMAIN_SPECS.none.promptHint! },
   });
   deliveryRuns.start({ runId: 'stable-art', sessionKey, channel: 'whatsapp', origin: 'external_user' }, {
     brief: {
@@ -397,7 +404,8 @@ test('WhatsApp group appendSystemContext stays identical across tool_domain, art
   });
   const withBrief = build({}, { runId: 'stable-art', sessionKey, channel: 'whatsapp' });
   assert.equal(withBrief.appendSystemContext, baseline.appendSystemContext);
-  assert.match(withBrief.prependContext, /追问对应委托时以本轮提供的实际进度为准/);
+  assert.match(withBrief.prependContext, /"toolDomain":"none"/);
+  assert.doesNotMatch(withBrief.prependContext, /追问对应委托|同群作品沿革按/);
   assert.match(withBrief.prependContext, /贴纸·处理中/);
 
   deliveryRuns.claimAnimation('stable-art', sessionKey);
@@ -405,4 +413,13 @@ test('WhatsApp group appendSystemContext stays identical across tool_domain, art
   const afterFailure = build({}, { runId: 'stable-after-fail', sessionKey, channel: 'whatsapp' });
   assert.equal(afterFailure.appendSystemContext, baseline.appendSystemContext);
   assert.match(afterFailure.prependContext, /GIF 转换为 WhatsApp 视频时出错/);
+
+  coordinator.bindSession(sessionKey, {
+    messageId: 'm-workshop', mode: 'active', intent: dummyIntent,
+    route: { kind: 'workshop_model_turn', task: 'image', relation: 'new', promptHint: 'dynamic instruction' },
+  });
+  const workshop = build({}, { runId: 'stable-workshop', sessionKey, channel: 'whatsapp' });
+  assert.equal(workshop.appendSystemContext, baseline.appendSystemContext);
+  assert.match(workshop.prependContext, /"toolDomain":"art","task":"image"/);
+  assert.doesNotMatch(workshop.prependContext, /dynamic instruction|homelab_ops/);
 });
