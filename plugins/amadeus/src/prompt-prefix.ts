@@ -32,7 +32,6 @@ export function prefixStats(key: string, input: Input) {
   const commonCatalogInput = common(last?.tools, next.tools);
   const commonToolNames = input.amadeusVisibleNames && common(last?.visibleNames, next.visibleNames);
   const commonHistory = common(last?.history, next.history);
-  // Local comparison order only. A shorter list can match every remaining entry.
   let firstChanged: string | undefined;
   if (last) {
     if (!systemSame) firstChanged = 'system';

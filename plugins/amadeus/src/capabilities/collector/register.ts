@@ -9,7 +9,7 @@ import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { configFor, ownerRouting } from '../../config.js';
 import { ownerLookups } from '../../dm-digest.js';
-import { history, historyQuery, noTarget } from '../ibm5100/register.js';
+import { history, historyQuery, noTarget } from '../ibm5100/reader.js';
 import { computerMembers, identityResolve } from '../../identity.js';
 import { record, structured, type Infer } from '../../intent/structured.js';
 import { readPrivateToken } from '../habitat/protocol.js';

@@ -9,6 +9,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { TEST_GROUP_IDS } from '@agent/identity';
 import { runGame } from '../src/capabilities/ibm5100/game-actions.js';
 import { waitForSteam } from '../src/capabilities/ibm5100/service.js';
+import { readMetrics } from '../src/capabilities/ibm5100/reader.js';
 import { registerIbm5100 } from '../src/capabilities/ibm5100/register.js';
 import { observePower } from '../src/capabilities/ibm5100/power.js';
 import type { AsyncReceipt } from '../src/async-receipt.js';
@@ -25,7 +26,7 @@ const group = (id: string) => ({
   nativeChannelId: id, senderIsOwner: false,
 });
 const main = group('123456@g.us');
-type Factory = (context: unknown) => { description: string; execute(id: string, raw: unknown): Promise<{ details: unknown }> } | null;
+type Factory = (context: unknown) => { description: string; execute(id: string, raw: unknown, signal?: AbortSignal): Promise<{ details: unknown }> } | null;
 
 const key = 'a'.repeat(64);
 type Hook = (event: object, context: object) => void;
@@ -69,6 +70,7 @@ function fixture(t: TestContext, infer = async (_: string, _state: object): Prom
 
 test('only the configured owner DM, main group and test group can discover and run PC tools', async t => {
   const { tools, labChatterGroupTargetFile, ownerTargetFile } = fixture(t);
+  const backend = t.mock.method(globalThis, 'fetch', async () => Response.json({ status: 'ok' }));
   for (const [name, make] of tools) {
     if (!['snapshot', 'catalog', 'history', 'games'].some(id => name === 'amadeus_ibm5100_' + id)) {
       for (const route of [main, group([...TEST_GROUP_IDS][0]!), dm]) assert.equal(make(route), null);
@@ -84,11 +86,14 @@ test('only the configured owner DM, main group and test group can discover and r
       { ...group('999@g.us'), senderIsOwner: true },
     ]) assert.equal(make(route), null);
   }
-  const snapshot = tools.get('amadeus_ibm5100_snapshot')!;
-  const held = [snapshot(dm)!, snapshot(main)!];
+  const held = ['snapshot', 'catalog', 'history'].flatMap(path => {
+    const make = tools.get('amadeus_ibm5100_' + path)!;
+    return [make(dm)!, make(main)!];
+  });
   writeFileSync(ownerTargetFile, '+12025550124');
   writeFileSync(labChatterGroupTargetFile, '999@g.us');
   for (const tool of held) assert.deepEqual((await tool.execute('id', {})).details, { status: 'forbidden' });
+  assert.equal(backend.mock.callCount(), 0);
 });
 
 test('bounded historical queries use catalog names and absolute instants, never free text or commands', async t => {
@@ -115,6 +120,37 @@ test('bounded historical queries use catalog names and absolute instants, never 
   const until = Date.parse('2026-03-03T04:00Z') / 1000;
   assert.deepEqual(calls, ['http://ibm5100-reader:8080/catalog',
     `http://ibm5100-reader:8080/history?metrics=future_sensor&start=${until - 900}&end=${until}&buckets=3`]);
+});
+
+test('standalone and plugin readers preserve the same samples, empty buckets and cancellation', async t => {
+  const { tools } = fixture(t);
+  const end = Date.parse('2026-03-03T04:00Z') / 1000;
+  t.mock.method(Date, 'now', () => end * 1000);
+  const start = end - 600;
+  const input = { metrics: ['future_sensor'], minutes: 10, end: '2026-03-03T12:00+08:00', buckets: 2 };
+  const empty = { start: end - 300, end, metrics: {} };
+  const first = { start, end: end - 300, metrics: {} };
+  const metrics = { future_sensor: { count: 2, min: 20, max: 30, avg: 25 } };
+  const calls: string[] = [];
+  let sample: object;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    return Response.json(sample);
+  });
+  for (const [path, raw, expected] of [
+    ['catalog', {}, { status: 'ok', metrics: input.metrics }],
+    ['history', input, { status: 'ok', start, end, buckets: [{ ...first, metrics }, empty] }],
+    ['history', input, { status: 'no_data', start, end, buckets: [first, empty] }],
+  ] as const) {
+    sample = expected;
+    const tool = tools.get('amadeus_ibm5100_' + path)!(main)!;
+    assert.deepEqual((await tool.execute('id', raw)).details, expected);
+    assert.deepEqual(await readMetrics(path, raw), expected);
+    assert.deepEqual((await tool.execute('id', raw, AbortSignal.abort())).details, { status: 'unavailable' });
+    const query = path === 'history' ? `?metrics=future_sensor&start=${start}&end=${end}&buckets=2` : '';
+    const url = 'http://ibm5100-reader:8080/' + path + query;
+    assert.deepEqual(calls.splice(0), [url, url]);
+  }
 });
 
 test('PC unreachable, missing samples and monitoring failure stay distinct', async t => {
