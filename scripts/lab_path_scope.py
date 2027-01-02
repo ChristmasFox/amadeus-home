@@ -4,6 +4,9 @@ import sys
 
 PLUGINS = "plugins/"
 PLUGIN_ROOTS = {name: f"{PLUGINS}{name}/" for name in ("amadeus", "pubg")}
+PUBG_ONLY = "packages/pubg-intelligence/"
+LAB_PACKAGES = ("packages/presentation/", "packages/pubg-domain/", "packages/pubg-reply/", PUBG_ONLY)
+LAB_PACKAGE_TESTS = tuple(root + "tests/" for root in LAB_PACKAGES)
 IDENTITY = "packages/identity/"
 OPENCLAW = "integrations/openclaw/"
 OPENCLAW_DOCKER = "infra/docker/casaos/openclaw/"
@@ -24,16 +27,22 @@ LAB_PATH_FILES = {
 }
 
 
+def is_package_input(path):
+    return path.startswith(LAB_PACKAGES) and is_runtime_source(path) and not path.startswith(LAB_PACKAGE_TESTS)
+
+
 def is_lab_source(path):
-    return path in LAB_PATH_FILES or path.startswith(LAB_PATH_PREFIXES)
+    return path in LAB_PATH_FILES or path.startswith(LAB_PATH_PREFIXES) or is_package_input(path)
 
 
 # devctl also checks unknown plugins and shared identity changes.
-SOURCE_ROOTS = (PLUGINS, IDENTITY, OPENCLAW)
+SOURCE_ROOTS = (PLUGINS, IDENTITY, OPENCLAW, *LAB_PACKAGES)
 PROMPT_ROOTS = (OPENCLAW + "workspace/", *(root + "skills/" for root in PLUGIN_ROOTS.values()))
 
 
 def is_runtime_source(path):
+    if path.startswith(LAB_PACKAGES):
+        return not path.endswith((".md", "/LICENSE"))
     return (path.startswith(SOURCE_ROOTS)
             and not path.endswith((".json.example", "README.md"))
             and (not path.endswith(".md") or path.startswith(PROMPT_ROOTS)))
@@ -51,6 +60,8 @@ def workflow_group(path):
     plugin = plugin_for(path)
     if plugin:
         return plugin
+    if path.startswith(LAB_PACKAGES) and is_runtime_source(path):
+        return "pubg" if path.startswith(PUBG_ONLY) else "lab-shared"
     if path.startswith(IDENTITY):
         return "identity"
     if path.startswith((OPENCLAW, OPENCLAW_DOCKER)) or path == DEPLOY_SCRIPT:

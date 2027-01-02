@@ -1,7 +1,7 @@
 import { investigateDay } from './daily-investigation.js';
 import { coachBoundary, sources, mobileReport } from './scoreboard.js';
-import { buildPubgToolPresentation, type PubgStatsPresentation } from '@rine-kit/presentation';
-import type { PubgDomainService, StatsToolInput } from '@rine-kit/pubg-domain';
+import { buildPubgToolPresentation, type PubgStatsPresentation } from '@lab/presentation';
+import type { PubgDomainService, StatsToolInput } from '@lab/pubg-domain';
 import type { DailyStatsSource } from './daily-review.js';
 
 /**

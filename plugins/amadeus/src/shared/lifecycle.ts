@@ -1,5 +1,5 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
-import { adaptWorldlineNotification } from '@rine-kit/presentation';
+import { adaptWorldlineNotification } from '@lab/presentation';
 import { configFor, type AmadeusConfig } from '../config.js';
 import {
   forgetTrustedInboundReply,

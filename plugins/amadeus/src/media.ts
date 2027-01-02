@@ -1,6 +1,6 @@
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { withSpan } from '@agent/performance';
-import { adaptWorldlineNotification } from '@rine-kit/presentation';
+import { adaptWorldlineNotification } from '@lab/presentation';
 import type { AmadeusConfig } from './config.js';
 import { requestJson } from './http.js';
 import { ownerEvent, type OwnerNotifier } from './owner.js';

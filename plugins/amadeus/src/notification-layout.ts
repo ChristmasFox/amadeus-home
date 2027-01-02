@@ -1,4 +1,4 @@
-import type { OwnerNotificationPresentation } from '@rine-kit/presentation';
+import type { OwnerNotificationPresentation } from '@lab/presentation';
 
 type Status = OwnerNotificationPresentation['severity'] | 'reminder' | 'drill';
 const marks: Record<Status, string> = {

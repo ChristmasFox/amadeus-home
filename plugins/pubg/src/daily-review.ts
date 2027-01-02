@@ -1,5 +1,5 @@
 import { COMPARISON_HEADER, coachBoundary, type scoreboard } from './scoreboard.js';
-import { renderDailyReview, type PubgStatsPresentation, type SessionReviewPresentation } from '@rine-kit/presentation';
+import { renderDailyReview, type PubgStatsPresentation, type SessionReviewPresentation } from '@lab/presentation';
 import {
   buildSessionReview,
   businessDayWindow,
@@ -20,8 +20,8 @@ import {
   type SquadSession,
   type TelemetryFeatureKey,
   type TelemetryFeatureRecord,
-} from '@rine-kit/pubg-domain';
-import { issueQueryShare, querySharePlayers, queryShareTeamTotals } from '@rine-kit/pubg-reply';
+} from '@lab/pubg-domain';
+import { issueQueryShare, querySharePlayers, queryShareTeamTotals } from '@lab/pubg-reply';
 import {
   checkReviewTarget,
   groupSlug,

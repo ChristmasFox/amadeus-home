@@ -1,7 +1,7 @@
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
-import { formatMetricNumber, type PubgTeamDamagePresentation } from '@rine-kit/presentation';
-import type { ToolEnvelope } from '@rine-kit/pubg-domain';
-import { KURISU_REPLY_EXAMPLES, jsonToolResult as sharedJsonToolResult, type ShareAppender } from '@rine-kit/pubg-reply';
+import { formatMetricNumber, type PubgTeamDamagePresentation } from '@lab/presentation';
+import type { ToolEnvelope } from '@lab/pubg-domain';
+import { KURISU_REPLY_EXAMPLES, jsonToolResult as sharedJsonToolResult, type ShareAppender } from '@lab/pubg-reply';
 import { tacticsReplyGuide, tacticsTotals } from './tactics.js';
 import { commentaryAddressRule } from './group-addressing.js';
 
@@ -260,7 +260,7 @@ function compactTeamDamageReply(reply: UnknownRecord, envelope: ToolEnvelope, gr
 }
 
 /*
- * Presentation and share construction stay in @rine-kit/pubg-reply. Lab applies a compact chat-only rendering for
+ * Presentation and share construction stay in @lab/pubg-reply. Lab applies a compact chat-only rendering for
  * team damage after that shared result is built; the original envelope and presentation remain intact.
  */
 const SLIM_PUBG_DISPLAY_TOOLS = new Set(['pubg_query_stats', 'pubg_compare_stats', 'pubg_query_team_damage']);

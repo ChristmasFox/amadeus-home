@@ -56,7 +56,7 @@ test('Steam and PUBG share one business day: same defaults, same configuration, 
   const fromEnv = businessCalendarFromConfig({}, { PUBG_TIMEZONE: 'Europe/Paris', PUBG_BUSINESS_DAY_START: '04:30' } as NodeJS.ProcessEnv);
   assert.deepEqual([fromEnv.timezone, fromEnv.start], ['Europe/Paris', '04:30']);
   // the same business day boundaries as the PUBG domain gives the daily review for the same instants
-  const domain = await import('@rine-kit/pubg-domain/core');
+  const domain = await import('@lab/pubg-domain/core');
   for (const at of [D9 - 1, D9, D9 + 3 * HOUR, D9 + 20 * HOUR, D9 + 30 * HOUR]) {
     assert.equal(CAL.label(at), domain.businessDayLabel(at, 'Asia/Shanghai', '06:00'));
     const window = domain.businessDayWindow(CAL.label(at), 'Asia/Shanghai', '06:00');

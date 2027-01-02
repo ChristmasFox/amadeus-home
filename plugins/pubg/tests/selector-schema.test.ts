@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Value } from 'typebox/value';
-import { DEFAULT_REVIEW_FEATURE_VERSION, DEFAULT_TELEMETRY_PARSER_VERSION, SqlitePubgRepository } from '@rine-kit/pubg-domain';
+import { DEFAULT_REVIEW_FEATURE_VERSION, DEFAULT_TELEMETRY_PARSER_VERSION, SqlitePubgRepository } from '@lab/pubg-domain';
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { getToolPluginMetadata } from 'openclaw/plugin-sdk/tool-plugin';
 import entry, { ToolOutputSchema, type PluginConfig } from '../src/index.js';

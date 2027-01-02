@@ -7,7 +7,7 @@ import type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext } from 
 import { registerVps } from '../src/capabilities/vps/register.js';
 import { formatDecimalBytes, withByteText } from '../src/shared/units.js';
 import type { AmadeusConfig } from '../src/config.js';
-import { adaptWorldlineNotification } from '@rine-kit/presentation';
+import { adaptWorldlineNotification } from '@lab/presentation';
 import { getVpsUsage, parseVpsServicesProbe, parseVpsSubscriptionProbe, parseVpsSystemProbe, parseVpsTrafficFuseProbe, trafficFuseWorldlineIntent, type VpsTrafficFuseEvent, VPS_SUBSCRIPTION_ACCOUNT_IDS } from '../src/vps.js';
 
 function config(directory: string): AmadeusConfig {

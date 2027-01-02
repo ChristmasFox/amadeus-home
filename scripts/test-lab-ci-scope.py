@@ -8,8 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from lab_auto_release_contract import smoke_scope
 from lab_ci_scope import scope_for, select
-from lab_path_scope import PLUGIN_ROOTS, WORKSPACE_FILES, is_lab_source, is_runtime_source, workflow_group
+from lab_path_scope import LAB_PACKAGES, PLUGIN_ROOTS, WORKSPACE_FILES, is_lab_source, is_runtime_source, workflow_group
 
 
 class ScopeTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class ScopeTests(unittest.TestCase):
                 if not isinstance(node, (ast.List, ast.Tuple, ast.Set)):
                     continue
                 literals = {item.value for item in node.elts if isinstance(item, ast.Constant)}
-                for group in (WORKSPACE_FILES, PLUGIN_ROOTS.values()):
+                for group in (WORKSPACE_FILES, PLUGIN_ROOTS.values(), LAB_PACKAGES):
                     repeated = literals.intersection(group)
                     if len(repeated) >= 2:
                         with self.subTest(script=path.name, line=node.lineno):
@@ -60,6 +61,13 @@ class ScopeTests(unittest.TestCase):
             ("plugins/amadeus/src/README.md", "amadeus", True, False, "amadeus"),
             ("plugins/pubg/src/", "full", True, True, "pubg"),
             ("plugins/pubg-extra/src/a.ts", "full", False, True, "-"),
+            ("packages/presentation/src/a.ts", "full", True, True, "lab-shared"),
+            ("packages/pubg-domain/config/team.json", "full", True, True, "lab-shared"),
+            ("packages/pubg-reply/package.json", "full", True, True, "lab-shared"),
+            ("packages/pubg-intelligence/src/a.ts", "pubg", True, True, "pubg"),
+            ("packages/pubg-intelligence/tests/a.ts", "pubg", False, True, "pubg"),
+            ("packages/pubg-domain/README.md", "docs", False, False, "-"),
+            ("packages/pubg-domain-extra/src/a.ts", "full", False, False, "-"),
             ("packages/identity/src/a.ts", "full", False, True, "identity"),
             ("integrations/openclaw/workspace/a.md", "full", True, True, "openclaw"),
             ("integrations/openclaw/a.json.example", "full", True, False, "openclaw"),
@@ -76,6 +84,11 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(is_lab_source(path), candidate)
                 self.assertEqual(is_runtime_source(path), runtime)
                 self.assertEqual(workflow_group(path), local)
+
+    def test_package_smoke_scope(self):
+        self.assertEqual(smoke_scope(["packages/presentation/src/a.ts"]), {"pubg": True, "voice": False})
+        self.assertTrue(smoke_scope(["pnpm-lock.yaml"], "@lab/presentation")["pubg"])
+        self.assertFalse(smoke_scope(["packages/pubg-reply/tests/a.ts"])["pubg"])
 
     def test_history(self):
         with tempfile.TemporaryDirectory() as tmp:

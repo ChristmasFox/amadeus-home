@@ -1,0 +1,13 @@
+{
+  "name": "@lab/pubg-reply",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lab/presentation": "workspace:*",
+    "@lab/pubg-domain": "workspace:*"
+  }
+}

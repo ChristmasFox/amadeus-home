@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Type } from 'typebox';
-import type { NormalizedMatch } from '@rine-kit/pubg-domain';
-import type { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
+import type { NormalizedMatch } from '@lab/pubg-domain';
+import type { RawTelemetryArchive } from '@lab/pubg-intelligence/archive';
 import { aggregate, batchReader, aggregateDescription, planFields, validPlan } from './aggregate.js';
 
 type Planner = (input: object) => Promise<unknown>;

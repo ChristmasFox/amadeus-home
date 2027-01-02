@@ -8,7 +8,7 @@ import {
   type TeamContext,
   type TelemetryFeatureKey,
   type TelemetryPrefetchAttempt,
-} from '@rine-kit/pubg-domain';
+} from '@lab/pubg-domain';
 import { withPlayerChecks } from './player-checks.js';
 
 const BACKFILL_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;

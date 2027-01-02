@@ -1,6 +1,6 @@
-import { analyzeMatchStory, normalizeWeaponName, type MatchStory } from '@rine-kit/pubg-intelligence';
-import type { ToolEnvelope } from '@rine-kit/pubg-domain';
-import type { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
+import { analyzeMatchStory, normalizeWeaponName, type MatchStory } from '@lab/pubg-intelligence';
+import type { ToolEnvelope } from '@lab/pubg-domain';
+import type { RawTelemetryArchive } from '@lab/pubg-intelligence/archive';
 
 export const deepReviewGuide = [
   '这是群友点的完整复盘，沿用群内人设，自己没参赛，实验室编号不能当作玩家身份。直接跟人说话，别写教练报告、观察/分工标签、标题、审核过程或固定开场。手机阅读，每段两三句，资料丰富时约500至700字，按用户要求调整。',

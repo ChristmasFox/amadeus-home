@@ -161,7 +161,7 @@ flowchart TB
 
 默认查询仍会刷新官方比赛列表。只有明确选择缓存读取时，才会使用 `freshnessMs` 的 5 分钟有效期。
 
-底层数据接口由 `@rine-kit/pubg-domain` 提供。可在 [PUBG Skill](plugins/pubg/skills/pubg/SKILL.md) 查看各工具的调用范围。
+底层数据接口由 `@lab/pubg-domain` 提供。可在 [PUBG Skill](plugins/pubg/skills/pubg/SKILL.md) 查看各工具的调用范围。
 
 </details>
 
@@ -197,9 +197,11 @@ pnpm check:secrets
 | 源码目录 | 用途 |
 | --- | --- |
 | [`plugins/pubg/`](plugins/pubg/) | OpenClaw PUBG 工具 |
-| `@rine-kit/pubg-domain` | Lab 使用的 PUBG API、统计、时间与 Telemetry（源码在 rine-kit 仓库） |
+| `@lab/pubg-domain` | Lab 使用的 PUBG API、统计、时间与 Telemetry |
 | [`packages/identity/`](packages/identity/) | 身份与外部游戏账号绑定 |
-| `@rine-kit/presentation` | 多渠道结果展示（源码在 rine-kit 仓库） |
+| `@lab/presentation` | 多渠道结果展示 |
+| `@lab/pubg-intelligence` | PUBG 数据分析 |
+| `@lab/pubg-reply` | PUBG 回复与证据展示 |
 | [`infra/community/`](infra/community/) | 社区 Docker / 9Router 模型路由 / 安全默认配置 |
 | [`integrations/openclaw/`](integrations/openclaw/) | OpenClaw 集成 |
 | [`plugins/amadeus/`](plugins/amadeus/) | Lab 可选的 HomeLab 扩展插件 |

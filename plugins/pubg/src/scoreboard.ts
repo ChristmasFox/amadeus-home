@@ -1,6 +1,6 @@
 import { playerRanking } from './player-ranking.js';
-import type { NormalizedMatch, SqlitePubgRepository, ToolEnvelope, PubgDomainService } from '@rine-kit/pubg-domain';
-import type { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
+import type { NormalizedMatch, SqlitePubgRepository, ToolEnvelope, PubgDomainService } from '@lab/pubg-domain';
+import type { RawTelemetryArchive } from '@lab/pubg-intelligence/archive';
 import { investigateDay } from './daily-investigation.js';
 import { currentRanks } from './opponent-ranks.js';
 import { battle, add, side, type Battle, type Analysis } from './battle.js';

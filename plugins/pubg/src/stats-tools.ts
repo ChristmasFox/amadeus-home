@@ -1,5 +1,5 @@
 import { IGNORED_RECENT_MATCHES, recentMatchesIgnored, statsSelector } from './recent-matches.js';
-import type { CompareToolInput, Metric, StatsToolInput, TeamDamageQueryInput, ToolSelectorInput } from '@rine-kit/pubg-domain';
+import type { CompareToolInput, Metric, StatsToolInput, TeamDamageQueryInput, ToolSelectorInput } from '@lab/pubg-domain';
 import type { ToolPluginFactoryContext } from 'openclaw/plugin-sdk/tool-plugin';
 import { type PluginConfig, configString } from './runtime.js';
 import {

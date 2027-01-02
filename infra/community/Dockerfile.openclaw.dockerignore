@@ -6,6 +6,15 @@
 !packages/
 !packages/identity/
 !packages/identity/**
+!packages/presentation/
+!packages/presentation/**
+!packages/pubg-domain/
+!packages/pubg-domain/**
+!packages/pubg-intelligence/
+!packages/pubg-intelligence/**
+!packages/pubg-reply/
+!packages/pubg-reply/**
+**/node_modules
 !plugins/
 !plugins/pubg/
 !plugins/pubg/**

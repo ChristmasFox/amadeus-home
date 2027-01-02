@@ -1,0 +1,16 @@
+{
+  "name": "@lab/pubg-intelligence",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./archive": "./src/raw-telemetry-archive.ts",
+    "./backfill": "./src/raw-telemetry-backfill.ts"
+  },
+  "dependencies": {
+    "@lab/pubg-domain": "workspace:*",
+    "ai": "7.0.137",
+    "zod": "^4.6.7"
+  }
+}

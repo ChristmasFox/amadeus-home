@@ -1,8 +1,8 @@
 import { Type, type Static } from 'typebox';
 import { Check } from 'typebox/value';
 import { distance, weapon, type Event, type Person } from './battle.js';
-import type { NormalizedMatch } from '@rine-kit/pubg-domain';
-import type { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
+import type { NormalizedMatch } from '@lab/pubg-domain';
+import type { RawTelemetryArchive } from '@lab/pubg-intelligence/archive';
 
 function choice<const T extends string[]>(...values: T) {
   return Type.Unsafe<T[number]>({ type: 'string', enum: values });

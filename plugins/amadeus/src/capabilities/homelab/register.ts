@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
-import { adaptWorldlineNotification } from '@rine-kit/presentation';
+import { adaptWorldlineNotification } from '@lab/presentation';
 import { configFor, type AmadeusConfig } from '../../config.js';
 import { SPEECH_METRICS_PATH } from '../../delivery-speech.js';
 import { assertMacHostQueryContext, isGroupContext, macHostStatus } from '../macos-host/register.js';

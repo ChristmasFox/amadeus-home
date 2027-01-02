@@ -1,8 +1,8 @@
 # PUBG Stats OpenClaw Plugin
 
 This is the only PUBG business entry in the migrated OpenClaw runtime. It
-registers ten deterministic tools and delegates all data, query, SQLite, and
-Telemetry work to `@rine-kit/pubg-domain`.
+registers deterministic tools and delegates all data, query, SQLite, and
+Telemetry work to `@lab/pubg-domain`.
 
 OpenClaw owns channel transport. `src/conversation.ts` normalizes trusted
 session and sender context before the plugin calls the domain.

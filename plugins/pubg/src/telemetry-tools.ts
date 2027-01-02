@@ -1,10 +1,10 @@
-import { adaptWorldlineNotification } from '@rine-kit/presentation';
+import { adaptWorldlineNotification } from '@lab/presentation';
 import {
   PubgDomainService,
   type PrefetchTelemetryInput,
   type TelemetrySyncReportInput,
   type ToolEnvelope,
-} from '@rine-kit/pubg-domain';
+} from '@lab/pubg-domain';
 import type { ToolPluginFactoryContext } from 'openclaw/plugin-sdk/tool-plugin';
 import type { PluginConfig } from './runtime.js';
 import { PrefetchTelemetryParameters, TelemetrySyncReportParameters } from './tool-schemas.js';

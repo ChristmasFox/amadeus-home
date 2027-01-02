@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { PubgDomainService, ToolEnvelope } from '@rine-kit/pubg-domain';
+import type { PubgDomainService, ToolEnvelope } from '@lab/pubg-domain';
 import { discoveryComplete, observeDiscovery } from './player-checks.js';
 import { sources } from './scoreboard.js';
 

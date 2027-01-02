@@ -4,7 +4,7 @@ import os
 import re
 import subprocess
 
-from lab_path_scope import PLUGIN_ROOTS, RELEASE_FILES, plugin_for
+from lab_path_scope import LAB_PACKAGES, PLUGIN_ROOTS, PUBG_ONLY, RELEASE_FILES, is_runtime_source, plugin_for
 
 REPO = "ChristmasFox/amadeus-lab"
 STEAM_PLAYTIME_INPUTS = {
@@ -28,6 +28,12 @@ def scope_for(paths):
         if path.startswith("infra/macos/ibm5100-power/"):
             if not path.endswith(".md"):
                 plugins.add("amadeus")
+            continue
+        if path.startswith(LAB_PACKAGES):
+            if is_runtime_source(path):
+                if not path.startswith(PUBG_ONLY):
+                    return "full"
+                plugins.add("pubg")
             continue
         name = plugin_for(path)
         if not name or not re.fullmatch(r"(?:src|tests|skills)/.+", path[len(PLUGIN_ROOTS[name]):]):

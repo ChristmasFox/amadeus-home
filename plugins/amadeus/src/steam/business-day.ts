@@ -1,4 +1,4 @@
-import { BUSINESS_DAY_START, DEFAULT_TIMEZONE, businessDayLabel, businessDayWindow, latestCompleteBusinessDay, localTimeOn } from '@rine-kit/pubg-domain/core';
+import { BUSINESS_DAY_START, DEFAULT_TIMEZONE, businessDayLabel, businessDayWindow, latestCompleteBusinessDay, localTimeOn } from '@lab/pubg-domain/core';
 
 /**
  * Steam play time uses the SAME business day as the PUBG daily review: the same day arithmetic (the PUBG domain's own

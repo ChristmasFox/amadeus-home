@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { DEFAULT_REVIEW_FEATURE_VERSION, DEFAULT_TELEMETRY_PARSER_VERSION, SqlitePubgRepository } from '@rine-kit/pubg-domain';
-import { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
+import { DEFAULT_REVIEW_FEATURE_VERSION, DEFAULT_TELEMETRY_PARSER_VERSION, SqlitePubgRepository } from '@lab/pubg-domain';
+import { RawTelemetryArchive } from '@lab/pubg-intelligence/archive';
 import { createRegisteredTools } from './registered-tools.js';
 
 const players = [{ id: 'account.a', name: 'Alpha' }, { id: 'account.b', name: 'Beta' }];

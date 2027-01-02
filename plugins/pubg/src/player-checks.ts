@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { PubgApiClient, type PlayerMatchSnapshot, type SyncState } from '@rine-kit/pubg-domain';
+import { PubgApiClient, type PlayerMatchSnapshot, type SyncState } from '@lab/pubg-domain';
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 

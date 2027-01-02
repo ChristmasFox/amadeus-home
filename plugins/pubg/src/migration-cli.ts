@@ -1,4 +1,4 @@
-import { importLegacyPubgData, SqlitePubgRepository } from '@rine-kit/pubg-domain';
+import { importLegacyPubgData, SqlitePubgRepository } from '@lab/pubg-domain';
 
 interface Arguments {
   apply: boolean;

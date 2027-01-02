@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lab_path_scope import OPENCLAW_DOCKER, PLUGIN_ROOTS, WORKSPACE_FILES
+from lab_path_scope import LAB_PACKAGES, OPENCLAW_DOCKER, PLUGIN_ROOTS, WORKSPACE_FILES, is_package_input
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -218,6 +218,8 @@ def classify(repo: Path, target: str, changed: list[str]) -> tuple[str, list[str
             continue
         if any(under(path, source) for source in source_paths):
             reasons.append(f"Dockerfile COPY/RUN input changed: {path}")
+            continue
+        if target == "openclaw" and path.startswith(LAB_PACKAGES) and not is_package_input(path):
             continue
         package_owner = next((directory for directory in closure if under(path, directory.as_posix())), None)
         if package_owner is not None:

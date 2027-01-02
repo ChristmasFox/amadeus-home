@@ -84,7 +84,7 @@ function resolveKit(root, name, ...parts) {
   return candidates[0];
 }
 
-export function checkArchitecture(root = REPO_ROOT) {
+export function checkArchitecture(root = REPO_ROOT, { labOnly = false } = {}) {
   const errors = [];
   const taskRules = text(root, 'AGENTS.md');
   if (!taskRules.startsWith('# Lab 第一原则 · 永久遵守') || !taskRules.includes('只有 LLM 判断自然语言语义')) {
@@ -94,6 +94,11 @@ export function checkArchitecture(root = REPO_ROOT) {
     errors.push(`AGENTS.md exceeds the ${MAX_AGENT_INSTRUCTION_BYTES}-byte auto-loaded instruction budget`);
   }
   const required = [
+    'packages/presentation/src/pubg-registry.ts',
+    'packages/presentation/src/worldline/contracts.ts',
+    'packages/presentation/src/worldline/policy.ts',
+    'packages/presentation/src/worldline/adapter.ts',
+    'packages/presentation/src/worldline/vocabulary.ts',
     'plugins/amadeus/openclaw.plugin.json',
     'plugins/amadeus/src/index.ts',
     'plugins/pubg/src/index.ts',
@@ -131,28 +136,30 @@ export function checkArchitecture(root = REPO_ROOT) {
     'plugins/amadeus/src/delivery-decoder.ts',
     'plugins/amadeus/src/delivery-settlement.ts',
   ];
+  for (const name of ['presentation', 'pubg-domain', 'pubg-intelligence', 'pubg-reply']) {
+    const manifest = `packages/${name}/package.json`;
+    required.push(`packages/${name}/src/index.ts`);
+    try {
+      if (JSON.parse(text(root, manifest)).name !== `@lab/${name}`) errors.push(`expected @lab/${name} in ${manifest}`);
+    } catch {
+      errors.push(`missing or invalid package manifest: ${manifest}`);
+    }
+  }
   for (const relative of required) if (!existsSync(join(root, relative))) errors.push(`missing required file: ${relative}`);
-  const kitRequired = [
-    ['agent-memory', 'package.json'],
-    ['agent-memory', 'dist/index.js'],
-    ['agent-memory', 'dist/plugin.js'],
-    ['agent-memory', 'dist/contracts.js'],
-    ['agent-memory', 'dist/ports/index.js'],
-    ['agent-memory', 'dist/recall/fusion.js'],
-    ['agent-memory', 'dist/recall/search.js'],
-    ['presentation', 'package.json'],
-    ['presentation', 'dist/src/index.js'],
-    ['presentation', 'dist/src/pubg-registry.js'],
-    ['presentation', 'dist/src/worldline/contracts.js'],
-    ['presentation', 'dist/src/worldline/policy.js'],
-    ['presentation', 'dist/src/worldline/adapter.js'],
-    ['presentation', 'dist/src/worldline/vocabulary.js'],
-    ['pubg-domain', 'package.json'],
-    ['pubg-domain', 'dist/src/index.js'],
-  ];
-  for (const [name, ...parts] of kitRequired) {
-    const resolved = resolveKit(root, name, ...parts);
-    if (!existsSync(resolved)) errors.push(`missing required @rine-kit/${name} file: ${parts.join('/')}`);
+  if (!labOnly) {
+    const kitRequired = [
+      ['agent-memory', 'package.json'],
+      ['agent-memory', 'dist/index.js'],
+      ['agent-memory', 'dist/plugin.js'],
+      ['agent-memory', 'dist/contracts.js'],
+      ['agent-memory', 'dist/ports/index.js'],
+      ['agent-memory', 'dist/recall/fusion.js'],
+      ['agent-memory', 'dist/recall/search.js'],
+    ];
+    for (const [name, ...parts] of kitRequired) {
+      const resolved = resolveKit(root, name, ...parts);
+      if (!existsSync(resolved)) errors.push(`missing required @rine-kit/${name} file: ${parts.join('/')}`);
+    }
   }
 
 
@@ -299,7 +306,7 @@ export function checkArchitecture(root = REPO_ROOT) {
 
   const pubgSource = text(root, 'plugins/pubg/src/index.ts');
   const pubgToolNames = [...pubgSource.matchAll(/name:\s*['"](pubg_[a-z0-9_]+)['"]/gu)].map((match) => match[1]);
-  const sharedRegistry = readFileSync(resolveKit(root, 'presentation', 'dist/src/pubg-registry.js'), 'utf8');
+  const sharedRegistry = text(root, 'packages/presentation/src/pubg-registry.ts');
   const labRegistry = text(root, 'plugins/pubg/src/lab-presentation.ts');
   for (const [,name,entry] of labRegistry.matchAll(/^\s+(pubg_[a-z0-9_]+):\s*\{([^}]*)\}/gmu)) {
     if (!/classification:\s*['"]intermediate['"]/u.test(entry) || !/render:/u.test(entry))
@@ -315,7 +322,7 @@ export function checkArchitecture(root = REPO_ROOT) {
     if (!/(?:classification):\s*['"](?:user-facing|intermediate|scheduled)['"]/u.test(entry)) errors.push(`PUBG presentation registry entry lacks classification: ${name}`);
   }
 
-  checkForbiddenImports(
+  if (!labOnly) checkForbiddenImports(
     root,
     'apps/pubg-saas/src',
     /(?:from\s*|import\s*\()['"](?:@agent\/amadeus-plugin|plugins\/amadeus\/|openclaw|@openclaw\/)/u,
@@ -323,7 +330,7 @@ export function checkArchitecture(root = REPO_ROOT) {
     errors,
   );
 
-  const worldlineSource = readFileSync(resolveKit(root, 'presentation', 'dist/src/worldline/contracts.js'), 'utf8');
+  const worldlineSource = text(root, 'packages/presentation/src/worldline/contracts.ts');
   for (const producer of ['market', 'pubg-sync', 'release', 'codex', 'vps', 'vps-traffic-fuse', 'homelab', 'nas', 'media', 'storage']) {
     if (!worldlineSource.includes(`'${producer}'`)) errors.push(`worldline producer registry lacks coverage: ${producer}`);
   }
@@ -428,7 +435,8 @@ export function checkArchitecture(root = REPO_ROOT) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const errors = checkArchitecture(process.env.ARCHITECTURE_ROOT ? resolve(process.env.ARCHITECTURE_ROOT) : REPO_ROOT);
+  const root = process.env.ARCHITECTURE_ROOT ? resolve(process.env.ARCHITECTURE_ROOT) : REPO_ROOT;
+  const errors = checkArchitecture(root, { labOnly: process.argv.includes('--lab-only') });
   if (errors.length) {
     console.error(errors.map((error) => `ARCHITECTURE_CHECK_FAIL=${error}`).join('\n'));
     process.exitCode = 1;

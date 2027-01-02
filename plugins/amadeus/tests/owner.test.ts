@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
-import type { OwnerNotificationPresentation } from '@rine-kit/presentation';
+import type { OwnerNotificationPresentation } from '@lab/presentation';
 import { enqueueOwnerEvent, isTrustedOwnerContext, notificationParts, OwnerNotifier, ownerEvent, ownerEventForContext, renderOwnerMessage } from '../src/owner.js';
 
 function notification(overrides: Partial<OwnerNotificationPresentation> = {}): OwnerNotificationPresentation {

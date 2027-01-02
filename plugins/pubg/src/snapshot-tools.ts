@@ -7,7 +7,7 @@ import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Static } from 'typebox';
 import { conversationSessionId } from './conversation.js';
 import { observeDiscovery } from './player-checks.js';
-import type { StatsToolInput } from '@rine-kit/pubg-domain';
+import type { StatsToolInput } from '@lab/pubg-domain';
 import type { ToolPluginFactoryContext } from 'openclaw/plugin-sdk/tool-plugin';
 import { type PluginConfig, configString, serviceFor } from './runtime.js';
 import { prepareIdentitySubject } from './identity-subject.js';

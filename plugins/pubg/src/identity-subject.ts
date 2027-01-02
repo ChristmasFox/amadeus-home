@@ -1,7 +1,7 @@
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/core';
 import { conversationIdentity } from './conversation.js';
 import { IdentityStore, type IdentityResolution, type PersonSnapshot } from '@agent/identity';
-import { PubgDomainService, type ToolEnvelope } from '@rine-kit/pubg-domain';
+import { PubgDomainService, type ToolEnvelope } from '@lab/pubg-domain';
 import { PLUGIN_ID, type PluginConfig, configString } from './runtime.js';
 
 export type IdentitySubjectInput = {

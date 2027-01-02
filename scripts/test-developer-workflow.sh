@@ -38,10 +38,13 @@ assert_line "$identity" 'CHANGE_SCOPE_WORKFLOW=AMADEUS_IDENTITY'
 amadeus="$(scope plugins/amadeus/src/identity.ts)"
 assert_line "$amadeus" 'CHANGE_SCOPE_WORKFLOW=AMADEUS_IDENTITY'
 
-# packages/presentation moved to @rine-kit/presentation; shared-presentation
-# workflow no longer has an in-repo path. Amadeus owner notification stays Lab-local.
-presentation="$(scope plugins/amadeus/src/owner.ts)"
-assert_line "$presentation" 'CHANGE_SCOPE_LEVEL=RUNTIME'
+assert_line "$(scope plugins/amadeus/src/owner.ts)" 'CHANGE_SCOPE_LEVEL=RUNTIME'
+for package in presentation pubg-domain pubg-reply; do
+  shared="$(scope "packages/$package/src/index.ts")"
+  assert_line "$shared" 'CHANGE_SCOPE_WORKFLOW=LAB_SHARED'
+  assert_line "$shared" 'DOCKER_IMAGE_SET=openclaw'
+done
+assert_line "$(scope packages/pubg-intelligence/src/index.ts)" 'CHANGE_SCOPE_WORKFLOW=PUBG_DOMAIN_PLUGIN'
 
 assert_line "$(scope plugins/pubg/.env.local)" 'CHANGE_SCOPE_WORKFLOW=ENV_RECREATE_NO_BUILD'
 assert_line "$(scope plugins/amadeus/src/delivery-test.ts)" 'CHANGE_SCOPE_WORKFLOW=AMADEUS_IDENTITY'

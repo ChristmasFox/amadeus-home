@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scopeMatchReviewFacts } from '@rine-kit/pubg-domain';
+import { scopeMatchReviewFacts } from '@lab/pubg-domain';
 import { jsonToolResult } from '../src/index.js';
 import { tacticalReview, tacticsRow } from '../src/tactics.js';
 import { FIXTURES } from './shared-glue-fixtures.js';

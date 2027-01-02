@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from lab_path_scope import IDENTITY, OPENCLAW, OPENCLAW_DOCKER, PLUGIN_ROOTS, VOICE_PREFIX, WORKSPACE_DEPENDENCIES
+from lab_path_scope import IDENTITY, OPENCLAW, OPENCLAW_DOCKER, PLUGIN_ROOTS, VOICE_PREFIX, WORKSPACE_DEPENDENCIES, is_package_input
 
 
 def valid_pubg_stats_smoke(payload: Any) -> bool:
@@ -52,10 +52,10 @@ def smoke_scope(changed_paths: "list[str] | None", dependency_diff: str = "") ->
     if changed_paths is None:
         return {"pubg": True, "voice": True}
     paths = [p.strip() for p in changed_paths if p.strip()]
-    pubg = any(p.startswith(PUBG_SMOKE_PREFIXES) for p in paths)
+    pubg = any(p.startswith(PUBG_SMOKE_PREFIXES) or is_package_input(p) for p in paths)
     if not pubg and any(p in PUBG_SMOKE_DEPENDENCY_FILES for p in paths):
         lowered = dependency_diff.lower()
-        pubg = "pubg" in lowered or "rine-kit" in lowered
+        pubg = "pubg" in lowered or "rine-kit" in lowered or "@lab/presentation" in lowered
     voice = any(
         p.startswith(VOICE_SMOKE_PREFIXES)
         or (p.startswith(PLUGIN_ROOTS["amadeus"] + "src/") and any(m in p.rsplit("/", 1)[-1] for m in VOICE_SMOKE_SOURCE_MARKERS))

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mobileReport, sources } from '../src/scoreboard.js';
-import type { PubgDomainService, ToolEnvelope, NormalizedMatch } from '@rine-kit/pubg-domain';
+import type { PubgDomainService, ToolEnvelope, NormalizedMatch } from '@lab/pubg-domain';
 
 test('rank lookup follows the selected team even when we win and encounter order differs from placement', async t => {
   const service = {} as PubgDomainService;

@@ -2,15 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Value } from 'typebox/value';
-import { PUBG_SKILL_RULES } from '@rine-kit/pubg-reply';
+import { PUBG_SKILL_RULES } from '@lab/pubg-reply';
 import { jsonToolResult, ToolOutputSchema } from '../src/index.js';
 import { FIXTURES } from './shared-glue-fixtures.js';
 
-/*
- * Lab's PUBG reply glue now comes from @rine-kit/pubg-reply. The golden files were produced by Lab's own code BEFORE
- * the switch (rine-kit packages/pubg-reply/scripts/gen-golden-from-lab.ts), so equality here is "Lab answers exactly
- * as it did". The same files are what RINE is compared with.
- */
 const golden = (name: string) =>
   readFileSync(new URL(`./shared-glue-golden/${name}.json`, import.meta.url), 'utf8');
 const share = (_envelope: unknown, displayText: string) => ({

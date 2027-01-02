@@ -1,5 +1,5 @@
 import { record } from './tool-result.js';
-import { businessDayWindow, type ToolEnvelope, type ToolSelectorInput } from '@rine-kit/pubg-domain';
+import { businessDayWindow, type ToolEnvelope, type ToolSelectorInput } from '@lab/pubg-domain';
 
 export const ALL_SELECTOR_TYPES = ['relative_period', 'time_range', 'last_n_matches', 'result_set'] as const;
 export const SEARCH_SELECTOR_TYPES = ['relative_period', 'time_range'] as const;

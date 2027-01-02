@@ -5,7 +5,7 @@ import { record } from './tool-result.js';
 import { LabTelemetryDownloader, LabTelemetryRepository } from './telemetry-recovery.js';
 import { LabPubgApiClient } from './player-checks.js';
 import { normalizePubgApiKey } from './weapon-mastery.js';
-import { queryShareFor as sharedQueryShareFor, type ShareAppender } from '@rine-kit/pubg-reply';
+import { queryShareFor as sharedQueryShareFor, type ShareAppender } from '@lab/pubg-reply';
 import {
   assertTeamConfig,
   PubgDomainService,
@@ -14,8 +14,8 @@ import {
   TelemetryWorker,
   createTeamContext,
   loadTeamConfig,
-} from '@rine-kit/pubg-domain';
-import { RawTelemetryArchive } from '@rine-kit/pubg-intelligence/archive';
+} from '@lab/pubg-domain';
+import { RawTelemetryArchive } from '@lab/pubg-intelligence/archive';
 
 export const PLUGIN_ID = 'pubg';
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregate, validPlan } from '../src/aggregate.js';
-import type { NormalizedMatch } from '@rine-kit/pubg-domain';
+import type { NormalizedMatch } from '@lab/pubg-domain';
 
 const plan: Parameters<typeof aggregate>[2] = {
   side: 'ours',

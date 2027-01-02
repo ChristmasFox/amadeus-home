@@ -3,7 +3,7 @@ import test from 'node:test';
 import { battle } from '../src/battle.js';
 import { scoreboard } from '../src/scoreboard.js';
 import { currentRanks } from '../src/opponent-ranks.js';
-import type { NormalizedMatch } from '@rine-kit/pubg-domain';
+import type { NormalizedMatch } from '@lab/pubg-domain';
 
 const a = { accountId: 'a', teamId: 1 },
   b = { accountId: 'b', teamId: 1 },

@@ -4,9 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-patchedDependencies:
-  '@rine-kit/pubg-domain@0.2.2': eccdd621bd835f22d10ab0211d12d9121284ea54f154aab9accf001511afe489
-
 importers:
 
   .: {}
@@ -127,6 +124,38 @@ importers:
         specifier: 5.9.2
         version: 5.9.2
 
+  packages/presentation: {}
+
+  packages/pubg-domain:
+    dependencies:
+      '@lab/presentation':
+        specifier: workspace:*
+        version: link:../presentation
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/pubg-intelligence:
+    dependencies:
+      '@lab/pubg-domain':
+        specifier: workspace:*
+        version: link:../pubg-domain
+      ai:
+        specifier: 7.0.137
+        version: 7.0.137(zod@4.6.7)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/pubg-reply:
+    dependencies:
+      '@lab/presentation':
+        specifier: workspace:*
+        version: link:../presentation
+      '@lab/pubg-domain':
+        specifier: workspace:*
+        version: link:../pubg-domain
+
   plugins/amadeus:
     dependencies:
       longbridge:
@@ -139,15 +168,15 @@ importers:
       '@agent/performance':
         specifier: workspace:*
         version: link:../../packages/performance
-      '@rine-kit/presentation':
-        specifier: 0.2.2
-        version: 0.2.2
-      '@rine-kit/pubg-domain':
-        specifier: 0.2.2
-        version: 0.2.2(patch_hash=eccdd621bd835f22d10ab0211d12d9121284ea54f154aab9accf001511afe489)
-      '@rine-kit/pubg-reply':
-        specifier: 0.2.2
-        version: 0.2.2
+      '@lab/presentation':
+        specifier: workspace:*
+        version: link:../../packages/presentation
+      '@lab/pubg-domain':
+        specifier: workspace:*
+        version: link:../../packages/pubg-domain
+      '@lab/pubg-reply':
+        specifier: workspace:*
+        version: link:../../packages/pubg-reply
       '@types/node':
         specifier: 22.18.6
         version: 22.18.6
@@ -172,18 +201,18 @@ importers:
       '@agent/identity':
         specifier: workspace:*
         version: link:../../packages/identity
-      '@rine-kit/presentation':
-        specifier: 0.2.2
-        version: 0.2.2
-      '@rine-kit/pubg-domain':
-        specifier: 0.2.2
-        version: 0.2.2(patch_hash=eccdd621bd835f22d10ab0211d12d9121284ea54f154aab9accf001511afe489)
-      '@rine-kit/pubg-intelligence':
-        specifier: 0.2.2
-        version: 0.2.2
-      '@rine-kit/pubg-reply':
-        specifier: 0.2.2
-        version: 0.2.2
+      '@lab/presentation':
+        specifier: workspace:*
+        version: link:../../packages/presentation
+      '@lab/pubg-domain':
+        specifier: workspace:*
+        version: link:../../packages/pubg-domain
+      '@lab/pubg-intelligence':
+        specifier: workspace:*
+        version: link:../../packages/pubg-intelligence
+      '@lab/pubg-reply':
+        specifier: workspace:*
+        version: link:../../packages/pubg-reply
       '@types/node':
         specifier: 22.18.6
         version: 22.18.6
@@ -952,23 +981,11 @@ packages:
   '@rine-kit/presentation@0.1.5':
     resolution: {integrity: sha512-i9oZ6YGWaTt97c0HvKQkMhkXaZ51mutbGsZITsnfJpyPKpLMFs+Cjl9cWfzhGJ35YqEe0VW0jbbWIN4ISTQ7HQ==}
 
-  '@rine-kit/presentation@0.2.2':
-    resolution: {integrity: sha512-47HV/xLx157GOuE6WiOwtQldUrdeNoIlh1c0XgkqbI910mpsv5saL6LIu3tJCGZ6QvovajxdVOIC12CEHmKoZg==}
-
   '@rine-kit/pubg-domain@0.1.5':
     resolution: {integrity: sha512-KRezbcqOFAcQTsDlj7NcNjyz3NaIV5aJ0tKhHWS3tVQlhADd7J9/2QMITxA7hxZFsTiAXDVO8ORs3IDsLdLxuw==}
 
-  '@rine-kit/pubg-domain@0.2.2':
-    resolution: {integrity: sha512-RTOl8JQ1BCmzOSye3cUBBo7pHHEF80lE8m7PYX2+SD9PxrFdz2YU0sKoS5KWbqtAuTBunUF+c1QgJyGYUb5JpA==}
-
   '@rine-kit/pubg-intelligence@0.1.5':
     resolution: {integrity: sha512-0TRI/GTc+DxKAuANFjFnV/ZIgDY/LmGlbGvK12JA7b6hXQ7FfkLRR5chikCzvR7IG0otLcnyBnkuUcdomiiwvA==}
-
-  '@rine-kit/pubg-intelligence@0.2.2':
-    resolution: {integrity: sha512-p68lRhZFNa+cBM25+2+xBapkwA8O8IAUrsYQdu1zZVUOcb992Q0hkJQTZ3iG+0awn4QQ1N1/qMgS3BKksfQ16w==}
-
-  '@rine-kit/pubg-reply@0.2.2':
-    resolution: {integrity: sha512-lODSn9+SXloE8EpqVxzea1fFraePRbQoz8272CxgTzWc7QDWExNDQv9nnIN106JztRPDPO4EeHuHspByHkmcXQ==}
 
   '@rolldown/pluginutils@1.0.0-rc.3':
     resolution: {integrity: sha512-eybk3TjzzzV97Dlj5c+XrBFW57eTNhzod66y9HrBlzJ6NsCrWCp/2kaPS3K9wJmurBC0Tdw4yPjXKZqlznim3Q==}
@@ -3280,16 +3297,9 @@ snapshots:
 
   '@rine-kit/presentation@0.1.5': {}
 
-  '@rine-kit/presentation@0.2.2': {}
-
   '@rine-kit/pubg-domain@0.1.5':
     dependencies:
       '@rine-kit/presentation': 0.1.5
-      zod: 4.6.7
-
-  '@rine-kit/pubg-domain@0.2.2(patch_hash=eccdd621bd835f22d10ab0211d12d9121284ea54f154aab9accf001511afe489)':
-    dependencies:
-      '@rine-kit/presentation': 0.2.2
       zod: 4.6.7
 
   '@rine-kit/pubg-intelligence@0.1.5':
@@ -3297,17 +3307,6 @@ snapshots:
       '@rine-kit/pubg-domain': 0.1.5
       ai: 7.0.137(zod@4.6.7)
       zod: 4.6.7
-
-  '@rine-kit/pubg-intelligence@0.2.2':
-    dependencies:
-      '@rine-kit/pubg-domain': 0.2.2(patch_hash=eccdd621bd835f22d10ab0211d12d9121284ea54f154aab9accf001511afe489)
-      ai: 7.0.137(zod@4.6.7)
-      zod: 4.6.7
-
-  '@rine-kit/pubg-reply@0.2.2':
-    dependencies:
-      '@rine-kit/presentation': 0.2.2
-      '@rine-kit/pubg-domain': 0.2.2(patch_hash=eccdd621bd835f22d10ab0211d12d9121284ea54f154aab9accf001511afe489)
 
   '@rolldown/pluginutils@1.0.0-rc.3': {}
 

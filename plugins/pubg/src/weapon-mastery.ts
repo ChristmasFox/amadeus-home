@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { textResult } from 'openclaw/plugin-sdk/tool-results';
 import { Type } from 'typebox';
-import type { PubgDomainService, ResolvePlayersInput } from '@rine-kit/pubg-domain';
+import type { PubgDomainService, ResolvePlayersInput } from '@lab/pubg-domain';
 
 export type WeaponStatsBucket = Readonly<{
   kills: number;

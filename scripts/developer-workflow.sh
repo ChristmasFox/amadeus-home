@@ -7,12 +7,13 @@ cd "$ROOT_DIR"
 MODE=plan
 BASE_REF=HEAD
 CHECK_SECRETS=0
+LAB_ONLY=0
 FILES=()
 
 usage() {
   cat <<'USAGE'
 Usage:
-  ./scripts/developer-workflow.sh [--plan|--run] [--base <git-ref>] [--check-secrets]
+  ./scripts/developer-workflow.sh [--plan|--run] [--base <git-ref>] [--check-secrets] [--lab-only]
   ./scripts/developer-workflow.sh --files <path> [<path> ...]
 
 The default input is the current diff plus untracked, non-ignored files.
@@ -28,6 +29,7 @@ while (($#)); do
     --run) MODE=run ;;
     --base) (($# >= 2)) || fail '--base requires a git ref.'; BASE_REF="$2"; shift ;;
     --check-secrets) CHECK_SECRETS=1 ;;
+    --lab-only) LAB_ONLY=1 ;;
     --files) shift; (($# > 0)) || fail '--files requires at least one path.'; FILES=("$@"); break ;;
     --help|-h) usage; exit 0 ;;
     *) fail "Unknown option: $1" ;;
@@ -57,7 +59,6 @@ has_pubg=0
 has_frozen_gate=0
 has_identity=0
 has_amadeus=0
-has_presentation=0
 has_speech=0
 has_voice_patch=0
 has_router=0
@@ -84,6 +85,7 @@ for path in "${FILES[@]-}"; do
   esac
   if is_env_path "$path"; then env_count=$((env_count + 1)); continue; fi
   case "$group" in
+    lab-shared) has_pubg=1; has_amadeus=1; continue ;;
     pubg) has_pubg=1; continue ;;
     identity) has_identity=1; continue ;;
     amadeus) has_amadeus=1; continue ;;
@@ -144,32 +146,33 @@ elif ((has_router)); then
   COMPOSE_MODE='explicit --apply: 9Router compose up -d --no-build after checkpoint'
 elif ((has_pubg || has_identity || has_amadeus)); then
   LEVEL=RUNTIME; WORKFLOW=PUBG_DOMAIN_PLUGIN
-  if ((has_identity || has_amadeus)) && ((has_pubg == 0)); then WORKFLOW=AMADEUS_IDENTITY; fi
+  if ((has_pubg == 0)); then
+    WORKFLOW=AMADEUS_IDENTITY
+  elif ((has_amadeus)); then
+    WORKFLOW=LAB_SHARED
+  fi
 elif ((has_storage || has_backup)); then
   LEVEL=FAST; WORKFLOW=STORAGE_RUNTIME
   COMPOSE_MODE='none'
 elif ((has_skuld_docs)); then
   LEVEL=FAST; WORKFLOW=SKULD_CONSISTENCY
   COMPOSE_MODE='none'
-elif ((has_presentation)); then
-  LEVEL=RUNTIME; WORKFLOW=PRESENTATION
 elif ((has_speech)); then
   LEVEL=RUNTIME; WORKFLOW=QWEN3_TTS
 elif ((has_voice_patch)); then
   LEVEL=RUNTIME; WORKFLOW=VOICE_PATCH
 fi
-if ((has_presentation)); then WORKFLOW=SHARED_PRESENTATION; fi
 
 printf 'CHANGE_SCOPE_LEVEL=%s\n' "$LEVEL"
 printf 'CHANGE_SCOPE_WORKFLOW=%s\n' "$WORKFLOW"
 printf 'DOCKER_BUILD=%s\n' "$DOCKER_BUILD"
 printf 'COMPOSE_MODE=%s\n' "$COMPOSE_MODE"
 DOCKER_IMAGE_SET=none
-if ((has_package_meta || has_pubg || has_identity || has_amadeus || has_openclaw_deploy || has_voice_patch || has_presentation)); then
+if ((has_package_meta || has_pubg || has_identity || has_amadeus || has_openclaw_deploy || has_voice_patch)); then
   DOCKER_IMAGE_SET=openclaw
 fi
 if ((has_router)); then
-  if ((has_pubg || has_identity || has_amadeus || has_openclaw_deploy || has_voice_patch || has_presentation)); then
+  if ((has_pubg || has_identity || has_amadeus || has_openclaw_deploy || has_voice_patch)); then
     DOCKER_IMAGE_SET="${DOCKER_IMAGE_SET}+9router"
   else
     DOCKER_IMAGE_SET=9router
@@ -185,8 +188,7 @@ case "$WORKFLOW" in
   FAST) printf '%s\n' 'VERIFY=targeted local tests, affected typecheck, git diff --check; Docker/Compose/deploy are prohibited by default.' ;;
   PUBG_DOMAIN_PLUGIN) printf '%s\n' 'VERIFY=pnpm typecheck:pubg, pnpm test:pubg, git diff --check; deployment remains explicit.' ;;
   AMADEUS_IDENTITY) printf '%s\n' 'VERIFY=pnpm typecheck:amadeus, pnpm test:amadeus, git diff --check; deployment remains explicit.' ;;
-  PRESENTATION) printf '%s\n' 'VERIFY=presentation typecheck/tests, pnpm check:architecture, git diff --check; deployment remains explicit.' ;;
-  SHARED_PRESENTATION) printf '%s\n' 'VERIFY=shared presentation + Lab OpenClaw tests/typechecks; no synchronized version bump or deployment.' ;;
+  LAB_SHARED) printf '%s\n' 'VERIFY=pnpm typecheck:pubg, pnpm test:pubg, pnpm typecheck:amadeus, pnpm test:amadeus, git diff --check; deployment remains explicit.' ;;
   QWEN3_TTS) printf '%s\n' 'VERIFY=Python speech tests, host plist/shell lint, git diff --check; deployment remains explicit.' ;;
   VOICE_PATCH) printf '%s\n' 'VERIFY=pnpm verify:openclaw-patch, git diff --check; Docker/Compose/deploy remain explicit.' ;;
   ROUTER_RELEASE_CONFIG) printf '%s\n' 'VERIFY=9Router adapter tests and compose lint; deployment remains explicit.' ;;
@@ -200,8 +202,13 @@ esac
 if [[ "$MODE" != run ]]; then exit 0; fi
 printf '+ git diff --check\n'
 git diff --check
-printf '+ pnpm check:architecture\n'
-pnpm check:architecture
+if ((LAB_ONLY)); then
+  printf '+ pnpm check:architecture --lab-only\n'
+  pnpm check:architecture --lab-only
+else
+  printf '+ pnpm check:architecture\n'
+  pnpm check:architecture
+fi
 if ((has_openclaw_deploy)); then
   printf '+ bash scripts/test-openclaw-candidate-deploy.sh\n'
   bash scripts/test-openclaw-candidate-deploy.sh
@@ -232,9 +239,6 @@ fi
 if ((has_identity || has_amadeus)); then
   printf '+ pnpm typecheck:amadeus\n'; pnpm typecheck:amadeus
   printf '+ pnpm test:amadeus\n'; pnpm test:amadeus
-fi
-if ((has_presentation)); then
-  printf '+ presentation now comes from @rine-kit/presentation on npm (no local package build)\n'
 fi
 if ((has_router)); then
   printf '+ node infra/docker/casaos/9router/test-asr-bridge.mjs\n'

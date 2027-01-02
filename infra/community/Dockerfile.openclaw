@@ -6,6 +6,8 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/identity ./packages/identity
 COPY packages/presentation ./packages/presentation
 COPY packages/pubg-domain ./packages/pubg-domain
+COPY packages/pubg-intelligence ./packages/pubg-intelligence
+COPY packages/pubg-reply ./packages/pubg-reply
 COPY plugins/pubg ./plugins/pubg
 RUN pnpm install --frozen-lockfile && pnpm build:pubg
 

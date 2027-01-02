@@ -4,7 +4,7 @@ import type {
   GetPeriodReviewInput,
   ResolvePlayersInput,
   SearchMatchesInput,
-} from '@rine-kit/pubg-domain';
+} from '@lab/pubg-domain';
 import type { ToolPluginFactoryContext } from 'openclaw/plugin-sdk/tool-plugin';
 import type { PluginConfig } from './runtime.js';
 import { SEARCH_SELECTOR_TYPES, validateSelector } from './selectors.js';
