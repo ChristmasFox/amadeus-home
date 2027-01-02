@@ -28,12 +28,23 @@ export function prefixStats(key: string, input: Input) {
   snapshots.delete(key);
   snapshots.set(key, next);
   if (snapshots.size > 64) snapshots.delete(snapshots.keys().next().value!);
+  const systemSame = last?.system === next.system;
+  const commonCatalogInput = common(last?.tools, next.tools);
+  const commonToolNames = input.amadeusVisibleNames && common(last?.visibleNames, next.visibleNames);
+  const commonHistory = common(last?.history, next.history);
+  // Local comparison order only. A shorter list can match every remaining entry.
+  let firstChanged: string | undefined;
+  if (last) {
+    if (!systemSame) firstChanged = 'system';
+    else if (commonCatalogInput < Math.max(last.tools.length, next.tools.length)) firstChanged = 'catalogInput';
+    else if (commonToolNames !== undefined && commonToolNames < Math.max(last.visibleNames.length, next.visibleNames.length)) firstChanged = 'visibleNames';
+    else if (commonHistory < Math.max(last.history.length, next.history.length)) firstChanged = 'history';
+  }
   return {
-    cold: !last, systemSame: last?.system === next.system, systemChars: system.length,
-    catalogInput: next.tools.length, commonCatalogInput: common(last?.tools, next.tools),
-    visibleTools: input.amadeusVisibleNames?.length,
-    commonToolNames: input.amadeusVisibleNames && common(last?.visibleNames, next.visibleNames),
-    history: next.history.length, commonHistory: common(last?.history, next.history),
+    cold: !last, firstChanged, systemSame, systemChars: system.length,
+    catalogInput: next.tools.length, commonCatalogInput,
+    visibleTools: input.amadeusVisibleNames?.length, commonToolNames,
+    history: next.history.length, commonHistory,
   };
 }
 

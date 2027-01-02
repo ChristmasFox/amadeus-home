@@ -65,7 +65,7 @@ export default definePluginEntry({
     registerMarket(api);
     registerMacosHost(api);
     registerCollector(api, group => labGroupEnabled(api, group, config));
-    registerIbm5100(api, group => labGroupEnabled(api, group, config));
+    registerIbm5100(api, group => labGroupEnabled(api, group, config), undefined, performanceTrace);
     registerNotification(api);
     registerVps(api);
     registerSteamTools(api);

@@ -2,7 +2,7 @@ import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import type { DiagnosticEventPayload } from 'openclaw/plugin-sdk/diagnostic-runtime';
 import type { SpanEvent } from '@agent/performance';
 import { createJsonlTraceSink, createModelLockEvidenceWriter, createModelLockFetch, withSpan, withTrace } from '@agent/performance';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
 type NativeTrace = {
@@ -23,9 +23,12 @@ type TraceState = {
 
 export interface PerformanceToolTraceRunner {
   runTool<T>(toolCallId: string, toolName: string, task: () => Promise<T>): Promise<T>;
+  deviceReporter(toolCallId: string, runId: string): ((phase: 'receipt' | 'delivery' | 'model', status: string) => void) | undefined;
 }
 
 interface ToolTraceLink {
+  runId: string | undefined;
+  startedAt: number;
   traceId: string;
   parentSpanId?: string;
   correlation: 'correlated' | 'untraced';
@@ -198,11 +201,10 @@ export function registerPerformanceObservability(api: OpenClawPluginApi): Perfor
     return;
   }
   const traces = new Map<string, TraceState>();
-  const toolStarts = new Map<string, number>();
   const modelStarts = new Map<string, number>();
   const untracedModelCallTraceIds = new Map<string, string>();
   const write = output.sink;
-  const toolTraceLinks = new Map<string, ToolTraceLink>();
+  const toolTraceLinks = new Map<string, ToolTraceLink[]>();
   let outputClosed = false;
   const closeOutput = (): void => {
     if (outputClosed) return;
@@ -255,10 +257,23 @@ export function registerPerformanceObservability(api: OpenClawPluginApi): Perfor
   };
   const allow = (traceId: string): boolean => mode === 'full' || sampled(traceId, rawRate);
   const modelStartKey = (traceId: string, callId: string) => traceId + ':' + callId;
-  const toolStartKey = (traceId: string, toolCallId: string) => traceId + ':' + toolCallId;
   const toolTraceRunner: PerformanceToolTraceRunner = {
+    deviceReporter(toolCallId, runId) {
+      const link = toolTraceLinks.get(toolCallId)?.find(item => item.runId === runId);
+      if (!link || !allow(link.traceId)) return;
+      let serial = 0;
+      return (phase, status) => {
+        if (outputClosed) return;
+        const key = link.traceId + ':tool:' + toolCallId;
+        emit({ traceId: link.traceId, trace: { spanId: nativeSpanId(key) }, spanKey: key + ':' + phase + ':' + serial++,
+          name: 'device.' + phase, startAt: performance.now(),
+          status: status.split('.')[0] === 'failed' ? 'error' : 'ok',
+          attributes: { status, toolExecutionId: nativeSpanId(toolCallId), traceCorrelation: link.correlation } });
+      };
+    },
     runTool<T>(toolCallId: string, toolName: string, task: () => Promise<T>): Promise<T> {
-      const link = toolTraceLinks.get(toolCallId);
+      const links = toolTraceLinks.get(toolCallId);
+      const link = links?.length === 1 ? links[0] : undefined;
       if (!link || !allow(link.traceId)) return task();
       return withTrace({ traceId: link.traceId, ...(link.parentSpanId ? { parentSpanId: link.parentSpanId } : {}), sink: write },
         () => withSpan('amadeus.tool_handler', task, {
@@ -420,34 +435,36 @@ export function registerPerformanceObservability(api: OpenClawPluginApi): Perfor
 
   api.on('before_tool_call', (event, context) => {
     const traceId = hookTraceIdOf(event, context);
-    if (!traceId || !allow(traceId) || !event.toolCallId) return;
-    const key = toolStartKey(traceId, event.toolCallId);
+    if (!traceId || !event.toolCallId) return;
     const trace = traceContextOf(event, context);
-    const parentSpanId = typeof trace?.spanId === 'string' && /^[a-f0-9]{16}$/u.test(trace.spanId)
-      ? trace.spanId : undefined;
-    toolTraceLinks.set(event.toolCallId, {
-      traceId,
-      ...(parentSpanId ? { parentSpanId } : {}),
-      correlation: hookTraceCorrelation(event, context),
-    });
+    const links = toolTraceLinks.get(event.toolCallId) ?? [];
+    if (links.length >= 64) return;
+    links.push({ traceId, runId: event.runId ?? context.runId, startedAt: performance.now(),
+      ...(trace?.spanId && /^[a-f0-9]{16}$/u.test(trace.spanId) ? { parentSpanId: trace.spanId } : {}),
+      correlation: hookTraceCorrelation(event, context) });
+    toolTraceLinks.set(event.toolCallId, links);
     if (toolTraceLinks.size > 20_000) toolTraceLinks.delete(toolTraceLinks.keys().next().value!);
-    toolStarts.set(key, performance.now());
-    if (toolStarts.size > 20_000) toolStarts.delete(toolStarts.keys().next().value!);
   });
 
   api.on('after_tool_call', (event, context) => {
-    const toolTraceLink = event.toolCallId ? toolTraceLinks.get(event.toolCallId) : undefined;
-    const traceId = toolTraceLink?.traceId ?? hookTraceIdOf(event, context);
-    if (!traceId || !allow(traceId) || !event.toolCallId) return;
+    if (!event.toolCallId) return;
+    const links = toolTraceLinks.get(event.toolCallId) ?? [];
+    const native = traceIdOf(event, context);
+    const runId = event.runId ?? context.runId;
+    const toolTraceLink = native ? links.find(item => item.traceId === native)
+      : runId ? links.find(item => item.runId === runId) : links.length === 1 ? links[0] : undefined;
+    if (toolTraceLink) links.splice(links.indexOf(toolTraceLink), 1);
+    if (!links.length) toolTraceLinks.delete(event.toolCallId);
+    const traceId = toolTraceLink?.traceId ?? hookTraceIdOf(event, context) ?? randomBytes(16).toString('hex');
+    if (!allow(traceId)) return;
     const now = performance.now();
-    const key = toolStartKey(traceId, event.toolCallId);
-    toolTraceLinks.delete(event.toolCallId);
-    const startedAt = toolStarts.get(key) ?? now - (event.durationMs ?? 0);
-    toolStarts.delete(key);
+    const startedAt = toolTraceLink?.startedAt ?? now - (event.durationMs ?? 0);
+    const status = (event.result as { details?: { status?: unknown } } | undefined)?.details?.status;
     emit({ traceId, trace: traceContextOf(context), spanKey: traceId + ':tool:' + event.toolCallId,
       name: 'tool.execution', startAt: startedAt, endAt: now, durationMs: event.durationMs,
       status: event.error ? 'error' : 'ok',
       attributes: { toolName: event.toolName, toolExecutionId: nativeSpanId(event.toolCallId),
+        ...(status === 'forbidden' || status === 'in_progress' || status === 'unknown' ? { status } : {}),
         traceCorrelation: toolTraceLink?.correlation ?? hookTraceCorrelation(event, context),
         ...(event.error ? { errorCategory: safeErrorCategory(event.error) ?? 'tool_error' } : {}) } });
   });

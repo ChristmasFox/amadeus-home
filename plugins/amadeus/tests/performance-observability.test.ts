@@ -365,3 +365,36 @@ test('run-scoped inbound hook and toolCallId link correlate spans when native tr
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('overlapping tool ids keep run ownership after an asynchronous receipt', t => {
+  t.after(saveEnvironment(traceEnvironment));
+  const directory = mkdtempSync(join(tmpdir(), 'amadeus-device-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'trace.jsonl');
+  delete process.env.AMADEUS_PERFORMANCE_MODEL_LOCK;
+  process.env.AMADEUS_PERFORMANCE_TRACE_MODE = 'full';
+  process.env.AMADEUS_PERFORMANCE_TRACE_PATH = path;
+  process.env.AMADEUS_PERFORMANCE_TRACE_SAMPLE_RATE = '1';
+  const { api, hooks } = makeApi();
+  const runner = registerPerformanceObservability(api)!;
+  const a = { traceId: 'a'.repeat(32), runId: 'PRIVATE_A' };
+  const b = { traceId: 'b'.repeat(32), runId: 'PRIVATE_B' };
+  const call = { toolCallId: 'PRIVATE_ID', toolName: 'fixture' };
+  for (const context of [a, b]) hooks.get('before_tool_call')!(call, context);
+  const report = runner.deviceReporter(call.toolCallId, b.runId)!;
+  assert.equal(runner.deviceReporter(call.toolCallId, 'wrong'), undefined);
+  hooks.get('after_tool_call')!({ ...call, result: { details: { status: 'forbidden' } } }, a);
+  hooks.get('after_tool_call')!({ ...call, result: { details: { status: 'in_progress' } } }, b);
+  report('receipt', 'unknown.unconfirmed');
+  report('delivery', 'failed');
+  report('delivery', 'sent');
+  hooks.get('gateway_stop')!({});
+  const raw = readFileSync(path, 'utf8');
+  assert.ok(!raw.includes('PRIVATE'));
+  const events = raw.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(events.map(e => [e.traceId, e.attributes.status]), [
+    [a.traceId, 'forbidden'], [b.traceId, 'in_progress'], [b.traceId, 'unknown.unconfirmed'],
+    [b.traceId, 'failed'], [b.traceId, 'sent'],
+  ]);
+  assert.equal(new Set(events.map(e => e.spanId)).size, events.length);
+});
